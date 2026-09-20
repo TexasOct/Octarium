@@ -1,0 +1,11 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "Backend spec entry point and English documentation requirement."}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Verify locale state does not leak into Pi, domain, or workspace source data."}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "Verify catalog lookup and formatters are not reimplemented in individual render paths."}
+{"file": ".trellis/spec/backend/pi-rpc-gui-contract.md", "reason": "Verify Pi RPC, session JSONL, and extension data remain verbatim and untouched."}
+{"file": ".trellis/tasks/09-20-gpui-kit-pi-agent-gui-prototype/research/gpui-kit.md", "reason": "Check live switching and controls against installed GPUI Kit behavior."}
+{"file": ".trellis/tasks/09-21-design-project-i18n/research/i18n.md", "reason": "Check implementation against the translation inventory and library constraints."}
+{"file": ".trellis/tasks/09-21-design-project-i18n/research/gpui-scroll.md", "reason": "Verify explicit ScrollHandle ownership, pixel-offset semantics, clamping, and the GPUI integration test."}
+{"file": ".trellis/tasks/09-21-design-project-i18n/research/string-inventory.md", "reason": "Verify every current string surface is translated, preserved, or excluded for a documented reason."}
+{"file": ".trellis/tasks/09-21-design-project-i18n/research/string-inventory-summary.md", "reason": "Verify catalog families and protected verbatim categories remain complete."}
+{"file": ".trellis/tasks/09-21-design-project-i18n/research/string-inventory-addendum.md", "reason": "Verify new theme, activity, subagent, and history surfaces follow the same boundary."}
+{"file": ".trellis/tasks/09-21-design-project-i18n/research/source-snapshot.md", "reason": "Detect source drift that requires re-running the inventory before implementation."}
