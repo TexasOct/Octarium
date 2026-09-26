@@ -25,3 +25,23 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 2: 修复 Project 删除对话框未渲染
+<!-- trellis-session: v=2 fp=41389e624d98f5c4 -->
+
+**Date**: 2026-09-27
+**Task**: 修复 Project 删除对话框未渲染
+**Branch**: `master`
+
+### Summary
+
+定位 Project 删除菜单可登记 AlertDialog 但界面无弹窗的根因：AppView::render 未挂载 Root::render_dialog_layer。接入渲染层，补实际菜单、确认按钮级联删除和取消保留测试；定向测试、cargo check、fmt、LSP 与 diff-check 通过。
+
+### Git Commits
+
+(No commits - planning session)
+
+### Status
+
+[OK] **Completed**
