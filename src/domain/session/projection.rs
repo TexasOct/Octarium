@@ -1,0 +1,785 @@
+use super::activity::{
+    ActivityItem, ActivityKind, ActivityState, DetachedActivityKind, DetachedActivitySnapshot,
+    DetachedActivityState, ToolActivityProjection,
+};
+use super::conversation::{
+    ConversationDrafts, ConversationPhase, ExtensionWidgetState, HistoryApplyMode, HistoryEffect,
+    MarkerKind, TimelineItem, TimelineMarker, TimelineSource, UnknownTimelineItem,
+};
+use super::event::SessionEvent;
+use super::history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind};
+use super::message::{
+    ContentBlock, ExtensionRequest, MessageRole, MessageVisibility, NormalizedMessage,
+};
+use serde_json::Value;
+use std::collections::{BTreeMap, HashSet};
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StreamingMessage {
+    pub blocks: BTreeMap<usize, ContentBlock>,
+}
+
+impl StreamingMessage {
+    fn append_text(&mut self, index: usize, delta: &str, thinking: bool) {
+        let block = self.blocks.entry(index).or_insert_with(|| {
+            if thinking {
+                ContentBlock::Thinking(String::new())
+            } else {
+                ContentBlock::Text(String::new())
+            }
+        });
+        match block {
+            ContentBlock::Text(text) | ContentBlock::Thinking(text) => text.push_str(delta),
+            _ => {}
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ConversationState {
+    pub timeline: Vec<TimelineItem>,
+    pub streaming: Option<StreamingMessage>,
+    pub streaming_hidden: bool,
+    pub steering_queue: Vec<String>,
+    pub follow_up_queue: Vec<String>,
+    pub activities: BTreeMap<String, ActivityItem>,
+    pub pending_extension_request: Option<ExtensionRequest>,
+    pub pending_extension_deadline: Option<Instant>,
+    pub extension_statuses: BTreeMap<String, String>,
+    pub extension_widgets: BTreeMap<String, ExtensionWidgetState>,
+    pub extension_title: Option<String>,
+    pub drafts: ConversationDrafts,
+    pub phase: ConversationPhase,
+    pub last_entry_id: Option<String>,
+    pub leaf_id: Option<String>,
+    pub current_provider: Option<String>,
+    pub current_model: Option<String>,
+    pub current_thinking_level: Option<String>,
+    pub history_entries: Vec<EntryMeta>,
+    pub hidden_history_entries: Vec<Value>,
+    pub hidden_live_messages: Vec<NormalizedMessage>,
+    applied_history_entry_ids: HashSet<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ProjectionSource {
+    History,
+    Live,
+}
+
+impl ConversationState {
+    pub fn is_idle(&self) -> bool {
+        matches!(self.phase, ConversationPhase::Settled)
+            && self.pending_extension_request.is_none()
+            && self.steering_queue.is_empty()
+            && self.follow_up_queue.is_empty()
+            && self.activities.values().all(|activity| {
+                !matches!(
+                    activity.state,
+                    ActivityState::Queued | ActivityState::Running | ActivityState::WaitingForInput
+                )
+            })
+    }
+
+    pub fn blocks_archive(&self) -> bool {
+        !self.steering_queue.is_empty()
+            || !self.follow_up_queue.is_empty()
+            || self.pending_extension_request.is_some()
+            || self.activities.values().any(|activity| {
+                matches!(
+                    activity.state,
+                    ActivityState::Queued | ActivityState::Running | ActivityState::WaitingForInput
+                )
+            })
+    }
+
+    pub fn expire_extension_request(&mut self, now: Instant) -> bool {
+        if self
+            .pending_extension_deadline
+            .is_none_or(|deadline| deadline > now)
+        {
+            return false;
+        }
+        let Some(request) = self.pending_extension_request.take() else {
+            self.pending_extension_deadline = None;
+            return false;
+        };
+        self.pending_extension_deadline = None;
+        self.phase = ConversationPhase::Streaming;
+        self.timeline.push(TimelineItem::Diagnostic(format!(
+            "Extension request {} expired before a response was sent",
+            request.id
+        )));
+        true
+    }
+
+    pub fn reset_history_projection(&mut self) {
+        self.timeline.retain(|item| !item.is_history_derived());
+        self.activities
+            .retain(|_, activity| !activity.history_derived);
+        self.last_entry_id = None;
+        self.leaf_id = None;
+        self.current_provider = None;
+        self.current_model = None;
+        self.current_thinking_level = None;
+        self.history_entries.clear();
+        self.hidden_history_entries.clear();
+        self.applied_history_entry_ids.clear();
+    }
+
+    pub fn apply_history_batch(
+        &mut self,
+        batch: HistoryBatch,
+        mode: HistoryApplyMode,
+    ) -> Vec<HistoryEffect> {
+        let live_projection = if mode == HistoryApplyMode::Full {
+            self.reset_history_projection();
+            Some((
+                std::mem::take(&mut self.timeline),
+                std::mem::take(&mut self.activities),
+            ))
+        } else {
+            None
+        };
+        let history_timeline_start = self.timeline.len();
+        let mut effects = Vec::new();
+
+        for entry in batch.entries {
+            if let Some(id) = &entry.meta.id {
+                if !self.applied_history_entry_ids.insert(id.clone()) {
+                    continue;
+                }
+                self.last_entry_id = Some(id.clone());
+            }
+            self.history_entries.push(entry.meta.clone());
+            self.apply_history_entry(entry, &mut effects);
+        }
+
+        self.leaf_id = batch.leaf_id;
+        if let Some((mut live_timeline, live_activities)) = live_projection {
+            for history_item in &self.timeline {
+                if let Some(index) = live_timeline
+                    .iter()
+                    .position(|candidate| history_item.replaces_live_projection(candidate))
+                {
+                    live_timeline.remove(index);
+                }
+            }
+            self.timeline.extend(live_timeline);
+            self.merge_preserved_live_activities(live_activities);
+        } else {
+            let history_items = self
+                .timeline
+                .drain(history_timeline_start..)
+                .collect::<Vec<_>>();
+            let mut matched_indices = HashSet::new();
+            for history_item in &history_items {
+                if let Some(index) =
+                    self.timeline
+                        .iter()
+                        .enumerate()
+                        .find_map(|(index, candidate)| {
+                            (!matched_indices.contains(&index)
+                                && history_item.replaces_live_projection(candidate))
+                            .then_some(index)
+                        })
+                {
+                    matched_indices.insert(index);
+                }
+            }
+
+            let insertion_index = matched_indices
+                .iter()
+                .copied()
+                .min()
+                .unwrap_or(self.timeline.len());
+            let mut matched_indices = matched_indices.into_iter().collect::<Vec<_>>();
+            matched_indices.sort_unstable_by(|left, right| right.cmp(left));
+            for index in matched_indices {
+                self.timeline.remove(index);
+            }
+            self.timeline
+                .splice(insertion_index..insertion_index, history_items);
+        }
+        effects
+    }
+
+    fn merge_preserved_live_activities(&mut self, live_activities: BTreeMap<String, ActivityItem>) {
+        for (key, mut live_activity) in live_activities {
+            let Some(mut history_activity) = self.activities.remove(&key) else {
+                self.activities.insert(key, live_activity);
+                continue;
+            };
+
+            if Self::is_terminal_activity_state(history_activity.state) {
+                history_activity.history_derived = false;
+                if history_activity.source_tool_call_id.is_none() {
+                    history_activity.source_tool_call_id = live_activity.source_tool_call_id;
+                }
+                self.activities.insert(key, history_activity);
+            } else {
+                live_activity.history_derived = false;
+                if live_activity.source_tool_call_id.is_none() {
+                    live_activity.source_tool_call_id = history_activity.source_tool_call_id;
+                }
+                self.activities.insert(key, live_activity);
+            }
+        }
+    }
+
+    fn is_terminal_activity_state(state: ActivityState) -> bool {
+        !matches!(
+            state,
+            ActivityState::Queued | ActivityState::Running | ActivityState::WaitingForInput
+        )
+    }
+
+    fn apply_history_entry(&mut self, entry: SessionEntry, effects: &mut Vec<HistoryEffect>) {
+        let marker_id = entry
+            .meta
+            .id
+            .clone()
+            .unwrap_or_else(|| format!("history-entry-{}", self.history_entries.len()));
+        let raw = entry.meta.raw;
+
+        match entry.kind {
+            SessionEntryKind::Message(message)
+            | SessionEntryKind::CustomMessage(message)
+            | SessionEntryKind::BranchSummary(message)
+            | SessionEntryKind::Compaction(message) => {
+                self.project_message(message, ProjectionSource::History, &marker_id);
+            }
+            SessionEntryKind::ModelChange { provider, model_id } => {
+                self.current_provider = provider.clone();
+                self.current_model = model_id.clone();
+                let detail = match (provider, model_id) {
+                    (Some(provider), Some(model)) => Some(format!("{provider} / {model}")),
+                    (Some(provider), None) => Some(provider),
+                    (None, Some(model)) => Some(model),
+                    (None, None) => None,
+                };
+                self.timeline.push(TimelineItem::Marker(TimelineMarker {
+                    id: format!("{marker_id}:model"),
+                    kind: MarkerKind::ModelChange,
+                    title: "Model changed".into(),
+                    detail,
+                    state: None,
+                    raw: Some(raw),
+                    source: TimelineSource::History,
+                }));
+            }
+            SessionEntryKind::ThinkingLevelChange { level } => {
+                self.current_thinking_level = level.clone();
+                self.timeline.push(TimelineItem::Marker(TimelineMarker {
+                    id: format!("{marker_id}:thinking"),
+                    kind: MarkerKind::ThinkingLevelChange,
+                    title: "Thinking level changed".into(),
+                    detail: level,
+                    state: None,
+                    raw: Some(raw),
+                    source: TimelineSource::History,
+                }));
+            }
+            SessionEntryKind::SessionInfo { name } => {
+                self.hidden_history_entries.push(raw);
+                effects.push(HistoryEffect::SessionName(name));
+            }
+            SessionEntryKind::Usage
+            | SessionEntryKind::CustomState { .. }
+            | SessionEntryKind::Label
+            | SessionEntryKind::SessionHeader => self.hidden_history_entries.push(raw),
+            SessionEntryKind::Unknown { entry_type } => {
+                self.timeline
+                    .push(TimelineItem::Unknown(UnknownTimelineItem::history(
+                        entry_type, raw,
+                    )));
+            }
+        }
+    }
+
+    fn project_message(
+        &mut self,
+        message: NormalizedMessage,
+        source: ProjectionSource,
+        marker_id: &str,
+    ) {
+        let visible = message.visibility == MessageVisibility::Visible;
+
+        if message.role == MessageRole::ToolResult {
+            self.apply_tool_result(
+                &message.raw,
+                message.tool_call_id.as_deref(),
+                message.is_error,
+                source,
+                message.detached_tool.clone(),
+            );
+        }
+
+        if let Some(snapshots) = message.detached_custom.clone() {
+            for snapshot in snapshots {
+                if visible && Self::is_terminal_detached_state(&snapshot.state) {
+                    self.push_detached_marker(&snapshot, source, marker_id);
+                }
+                self.upsert_detached_activity(snapshot, source);
+            }
+            if !visible {
+                self.retain_hidden_message(message, source);
+            }
+            return;
+        }
+
+        if !visible {
+            self.retain_hidden_message(message, source);
+            return;
+        }
+
+        self.timeline.push(match source {
+            ProjectionSource::History => TimelineItem::HistoryMessage(message),
+            ProjectionSource::Live => TimelineItem::Message(message),
+        });
+    }
+
+    fn retain_hidden_message(&mut self, message: NormalizedMessage, source: ProjectionSource) {
+        match source {
+            ProjectionSource::History => self.hidden_history_entries.push(message.raw),
+            ProjectionSource::Live => self.hidden_live_messages.push(message),
+        }
+    }
+
+    fn apply_tool_result(
+        &mut self,
+        payload: &Value,
+        tool_call_id: Option<&str>,
+        is_error: bool,
+        source: ProjectionSource,
+        projection: Option<ToolActivityProjection>,
+    ) {
+        // An errored tool call cannot confirm a detached launch or status update,
+        // even if its result includes a stale structured snapshot.
+        if is_error {
+            self.finish_tool_activity(tool_call_id, payload, true);
+            return;
+        }
+        let Some(projection) = projection else {
+            self.finish_tool_activity(tool_call_id, payload, false);
+            return;
+        };
+
+        if projection.replaces_tool_activity {
+            if let Some(tool_call_id) = tool_call_id {
+                self.activities.remove(tool_call_id);
+            }
+        } else {
+            self.finish_tool_activity(tool_call_id, payload, is_error);
+        }
+        for snapshot in projection.snapshots {
+            self.upsert_detached_activity(snapshot, source);
+        }
+    }
+
+    fn finish_tool_activity(
+        &mut self,
+        tool_call_id: Option<&str>,
+        payload: &Value,
+        is_error: bool,
+    ) {
+        let Some(tool_call_id) = tool_call_id else {
+            return;
+        };
+        if let Some(activity) = self.activities.get_mut(tool_call_id) {
+            activity.latest = Some(payload.clone());
+            activity.state = if is_error {
+                ActivityState::Failed
+            } else {
+                ActivityState::Succeeded
+            };
+        }
+    }
+
+    fn upsert_detached_activity(
+        &mut self,
+        snapshot: DetachedActivitySnapshot,
+        source: ProjectionSource,
+    ) {
+        let key = snapshot.key();
+        let kind = match snapshot.kind {
+            DetachedActivityKind::BackgroundTask => ActivityKind::BackgroundTask,
+            DetachedActivityKind::Subagent => ActivityKind::Subagent,
+        };
+        let state = Self::detached_activity_state(&snapshot.state);
+        let history_derived = source == ProjectionSource::History;
+
+        if let Some(activity) = self.activities.get_mut(&key) {
+            // A terminal notification can arrive before its launch history or a
+            // delayed status response. Neither should reopen the detached run.
+            if Self::is_terminal_activity_state(activity.state)
+                && !Self::is_terminal_activity_state(state)
+            {
+                if activity.source_tool_call_id.is_none() {
+                    activity.source_tool_call_id = snapshot.source_tool_call_id;
+                }
+                activity.history_derived &= history_derived;
+                return;
+            }
+            activity.label = snapshot.label;
+            activity.kind = kind;
+            activity.state = state;
+            activity.external_id = Some(snapshot.external_id);
+            if activity.source_tool_call_id.is_none() {
+                activity.source_tool_call_id = snapshot.source_tool_call_id;
+            }
+            activity.latest = Some(snapshot.details);
+            activity.history_derived &= history_derived;
+            return;
+        }
+
+        self.activities.insert(
+            key.clone(),
+            ActivityItem {
+                id: key,
+                label: snapshot.label,
+                kind,
+                state,
+                external_id: Some(snapshot.external_id),
+                source_tool_call_id: snapshot.source_tool_call_id,
+                latest: Some(snapshot.details),
+                history_derived,
+            },
+        );
+    }
+
+    fn push_detached_marker(
+        &mut self,
+        snapshot: &DetachedActivitySnapshot,
+        source: ProjectionSource,
+        marker_id: &str,
+    ) {
+        let kind = match snapshot.kind {
+            DetachedActivityKind::BackgroundTask => MarkerKind::BackgroundTask,
+            DetachedActivityKind::Subagent => MarkerKind::Subagent,
+        };
+        let state = Self::detached_activity_state(&snapshot.state);
+        let outcome = match state {
+            ActivityState::Succeeded => "completed",
+            ActivityState::Failed => "failed",
+            ActivityState::Cancelled => "cancelled",
+            ActivityState::Interrupted => "interrupted",
+            ActivityState::Queued | ActivityState::Running | ActivityState::WaitingForInput => {
+                "updated"
+            }
+        };
+        self.timeline.push(TimelineItem::Marker(TimelineMarker {
+            id: format!("{marker_id}:{}", snapshot.key()),
+            kind,
+            title: format!("{} {outcome}", snapshot.kind.label()),
+            detail: Some(format!("{} | {}", snapshot.label, snapshot.external_id)),
+            state: Some(state),
+            raw: Some(snapshot.details.clone()),
+            source: match source {
+                ProjectionSource::History => TimelineSource::History,
+                ProjectionSource::Live => TimelineSource::Live,
+            },
+        }));
+    }
+
+    fn detached_activity_state(state: &DetachedActivityState) -> ActivityState {
+        match state {
+            DetachedActivityState::Queued => ActivityState::Queued,
+            DetachedActivityState::Running => ActivityState::Running,
+            DetachedActivityState::Succeeded => ActivityState::Succeeded,
+            DetachedActivityState::Failed => ActivityState::Failed,
+            DetachedActivityState::Cancelled => ActivityState::Cancelled,
+            DetachedActivityState::Interrupted => ActivityState::Interrupted,
+        }
+    }
+
+    fn is_terminal_detached_state(state: &DetachedActivityState) -> bool {
+        !matches!(
+            state,
+            DetachedActivityState::Queued | DetachedActivityState::Running
+        )
+    }
+
+    pub fn apply(&mut self, event: impl Into<SessionEvent>) {
+        let event = event.into();
+        use super::message::MessageDelta;
+
+        match event {
+            SessionEvent::SessionInfoChanged { .. } => {}
+            SessionEvent::ThinkingLevelChanged { level } => {
+                self.current_thinking_level = Some(level)
+            }
+            SessionEvent::AgentStart => self.phase = ConversationPhase::Streaming,
+            SessionEvent::AgentSettled => {
+                self.phase = ConversationPhase::Settled;
+                self.pending_extension_request = None;
+                self.pending_extension_deadline = None;
+            }
+            SessionEvent::AgentEnd { will_retry } => {
+                self.phase = if will_retry {
+                    ConversationPhase::Retrying
+                } else {
+                    self.phase.clone()
+                };
+            }
+            SessionEvent::MessageStart { message } => {
+                self.phase = ConversationPhase::Streaming;
+                self.streaming_hidden = message.visibility == MessageVisibility::Hidden;
+                self.streaming = Some(StreamingMessage {
+                    blocks: message
+                        .content_blocks()
+                        .iter()
+                        .cloned()
+                        .enumerate()
+                        .collect(),
+                });
+            }
+            SessionEvent::MessageUpdate { delta } => {
+                let draft = self.streaming.get_or_insert_with(Default::default);
+                match delta {
+                    MessageDelta::Text { index, delta } => draft.append_text(index, &delta, false),
+                    MessageDelta::Thinking { index, delta } => {
+                        draft.append_text(index, &delta, true)
+                    }
+                    MessageDelta::TextEnd { index, content } => {
+                        draft.blocks.insert(index, ContentBlock::Text(content));
+                    }
+                    MessageDelta::ThinkingEnd { index, content } => {
+                        draft.blocks.insert(index, ContentBlock::Thinking(content));
+                    }
+                    MessageDelta::ToolStart { index, id, name } => {
+                        draft.blocks.insert(
+                            index,
+                            ContentBlock::ToolCall {
+                                id,
+                                name,
+                                arguments: Value::Object(Default::default()),
+                                argument_buffer: String::new(),
+                            },
+                        );
+                    }
+                    MessageDelta::ToolArguments { index, delta } => {
+                        if let Some(ContentBlock::ToolCall {
+                            argument_buffer, ..
+                        }) = draft.blocks.get_mut(&index)
+                        {
+                            argument_buffer.push_str(&delta);
+                        }
+                    }
+                    MessageDelta::ToolEnd { index, block } => {
+                        draft.blocks.insert(index, block);
+                    }
+                    MessageDelta::Unknown(raw) => {
+                        let index = raw
+                            .get("contentIndex")
+                            .and_then(Value::as_u64)
+                            .and_then(|value| usize::try_from(value).ok())
+                            .unwrap_or_else(|| {
+                                draft
+                                    .blocks
+                                    .keys()
+                                    .next_back()
+                                    .copied()
+                                    .unwrap_or_default()
+                                    .saturating_add(1)
+                            });
+                        draft.blocks.insert(index, ContentBlock::Unknown(raw));
+                    }
+                }
+            }
+            SessionEvent::MessageEnd { message } => {
+                self.streaming = None;
+                self.streaming_hidden = false;
+                if message.was_aborted() {
+                    self.phase = ConversationPhase::Aborted;
+                }
+                let marker_id = format!("live-message-{}", self.timeline.len());
+                self.project_message(message, ProjectionSource::Live, &marker_id);
+            }
+            SessionEvent::ToolStart {
+                tool_call_id,
+                tool_name,
+                args,
+            } => {
+                self.activities.insert(
+                    tool_call_id.clone(),
+                    ActivityItem {
+                        id: tool_call_id,
+                        label: tool_name,
+                        kind: ActivityKind::Tool,
+                        state: ActivityState::Running,
+                        external_id: None,
+                        source_tool_call_id: None,
+                        latest: Some(args),
+                        history_derived: false,
+                    },
+                );
+            }
+            SessionEvent::ToolUpdate {
+                tool_call_id,
+                partial_result,
+                ..
+            } => {
+                if let Some(activity) = self.activities.get_mut(&tool_call_id) {
+                    activity.latest = Some(partial_result);
+                }
+            }
+            SessionEvent::ToolEnd {
+                tool_call_id,
+                result,
+                is_error,
+                projection,
+                ..
+            } => self.apply_tool_result(
+                &result,
+                Some(&tool_call_id),
+                is_error,
+                ProjectionSource::Live,
+                projection,
+            ),
+            SessionEvent::QueueUpdate {
+                steering,
+                follow_up,
+            } => {
+                self.steering_queue = steering;
+                self.follow_up_queue = follow_up;
+                if !self.steering_queue.is_empty() || !self.follow_up_queue.is_empty() {
+                    self.phase = ConversationPhase::Queued;
+                }
+            }
+            SessionEvent::RetryStart { raw } => {
+                self.phase = ConversationPhase::Retrying;
+                self.activities.insert(
+                    "retry".into(),
+                    ActivityItem {
+                        id: "retry".into(),
+                        label: "Automatic retry".into(),
+                        kind: ActivityKind::Retry,
+                        state: ActivityState::Running,
+                        external_id: None,
+                        source_tool_call_id: None,
+                        latest: Some(raw),
+                        history_derived: false,
+                    },
+                );
+            }
+            SessionEvent::RetryEnd { success, raw } => {
+                if let Some(activity) = self.activities.get_mut("retry") {
+                    activity.latest = Some(raw);
+                    activity.state = if success {
+                        ActivityState::Succeeded
+                    } else {
+                        ActivityState::Failed
+                    };
+                }
+            }
+            SessionEvent::CompactionStart { raw } => {
+                self.phase = ConversationPhase::Compacting;
+                self.activities.insert(
+                    "compaction".into(),
+                    ActivityItem {
+                        id: "compaction".into(),
+                        label: "Context compaction".into(),
+                        kind: ActivityKind::Compaction,
+                        state: ActivityState::Running,
+                        external_id: None,
+                        source_tool_call_id: None,
+                        latest: Some(raw),
+                        history_derived: false,
+                    },
+                );
+            }
+            SessionEvent::CompactionEnd {
+                result,
+                aborted,
+                will_retry,
+                error_message,
+                raw,
+            } => {
+                if let Some(activity) = self.activities.get_mut("compaction") {
+                    activity.latest = Some(raw);
+                    activity.state = if aborted {
+                        ActivityState::Cancelled
+                    } else if will_retry {
+                        ActivityState::Queued
+                    } else if error_message.is_some() || result.is_none() {
+                        ActivityState::Failed
+                    } else {
+                        ActivityState::Succeeded
+                    };
+                }
+                self.phase = if will_retry {
+                    ConversationPhase::Retrying
+                } else {
+                    ConversationPhase::Streaming
+                };
+            }
+            SessionEvent::ExtensionRequest(request) => {
+                self.phase = ConversationPhase::WaitingForInput;
+                self.pending_extension_deadline = request
+                    .timeout_ms
+                    .map(|timeout| Instant::now() + Duration::from_millis(timeout));
+                self.pending_extension_request = Some(request);
+            }
+            SessionEvent::ExtensionNotification { message, level, .. } => self
+                .timeline
+                .push(TimelineItem::Notification { message, level }),
+            SessionEvent::ExtensionStatus { key, text, .. } => {
+                if let Some(text) = text {
+                    self.extension_statuses.insert(key, text);
+                } else {
+                    self.extension_statuses.remove(&key);
+                }
+            }
+            SessionEvent::ExtensionWidget {
+                key,
+                lines,
+                placement,
+                ..
+            } => {
+                if let Some(lines) = lines {
+                    self.extension_widgets
+                        .insert(key, ExtensionWidgetState { lines, placement });
+                } else {
+                    self.extension_widgets.remove(&key);
+                }
+            }
+            SessionEvent::ExtensionTitle { title, .. } => self.extension_title = Some(title),
+            SessionEvent::ExtensionEditorText { text, .. } => self.drafts.prompt = text,
+            SessionEvent::ExtensionError { message, raw } => {
+                self.phase = ConversationPhase::Failed;
+                self.timeline.push(TimelineItem::Diagnostic(message));
+                self.timeline
+                    .push(TimelineItem::Unknown(UnknownTimelineItem::live(raw)));
+            }
+            SessionEvent::Diagnostic(message) => {
+                self.timeline.push(TimelineItem::Diagnostic(message))
+            }
+            SessionEvent::Unknown(raw) => self
+                .timeline
+                .push(TimelineItem::Unknown(UnknownTimelineItem::live(raw))),
+            SessionEvent::BashUpdate { raw } => {
+                let id = raw
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("direct-bash")
+                    .to_owned();
+                self.activities.insert(
+                    id.clone(),
+                    ActivityItem {
+                        id,
+                        label: "Direct bash command".into(),
+                        kind: ActivityKind::Bash,
+                        state: ActivityState::Running,
+                        external_id: None,
+                        source_tool_call_id: None,
+                        latest: Some(raw),
+                        history_derived: false,
+                    },
+                );
+            }
+            SessionEvent::TurnStart | SessionEvent::TurnEnd { .. } => {}
+        }
+    }
+}

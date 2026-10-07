@@ -1,4 +1,0 @@
-{"file":".trellis/spec/backend/ui-module-guidelines.md","reason":"Review UI behavior and GPUI integration tests against the feature ownership and testing conventions."}
-{"file":".trellis/tasks/09-25-workspace-project-registry/design.md","reason":"Verify cascade removal preserves stable Project/Workspace identity and metadata consistency invariants."}
-{"file":".trellis/tasks/09-26-workspace-empty-native-drag/prd.md","reason":"Check rename and project deletion compatibility with the established workspace interaction contract."}
-{"file":".trellis/tasks/09-26-project-workspace-rename-delete/research/rename-interaction.md","reason":"Verify the specific menu callback fix, initial selection behavior, and popup focus claims against source evidence."}

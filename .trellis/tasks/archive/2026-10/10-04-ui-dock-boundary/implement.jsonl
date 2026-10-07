@@ -1,0 +1,5 @@
+{"file":".trellis/spec/backend/ui-module-guidelines.md","reason":"UI ownership, dependency direction, narrow visibility and dirty-worktree refactor safety"}
+{"file":".trellis/spec/backend/workspace-switch-contract.md","reason":"Preserve snapshot capture, recursive dock restore, active indexes and saved placeholders"}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"GPUI test attribute and frame/entity boundaries; required verification"}
+{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"Persistence/UI wire compatibility and conversion contracts"}
+{"file":".trellis/tasks/archive/2026-10/10-04-ui-dock-boundary/research/dock-wire.md","reason":"Locked GPUI serde definitions and exact neutral wire representation"}

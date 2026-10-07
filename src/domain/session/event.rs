@@ -1,0 +1,104 @@
+use super::message::{
+    ExtensionNotificationLevel, ExtensionRequest, MessageDelta, NormalizedMessage,
+};
+use serde_json::Value;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum SessionEvent {
+    SessionInfoChanged {
+        name: Option<String>,
+    },
+    ThinkingLevelChanged {
+        level: String,
+    },
+    AgentStart,
+    AgentEnd {
+        will_retry: bool,
+    },
+    AgentSettled,
+    TurnStart,
+    TurnEnd {
+        raw: Value,
+    },
+    MessageStart {
+        message: NormalizedMessage,
+    },
+    MessageUpdate {
+        delta: MessageDelta,
+    },
+    MessageEnd {
+        message: NormalizedMessage,
+    },
+    ToolStart {
+        tool_call_id: String,
+        tool_name: String,
+        args: Value,
+    },
+    ToolUpdate {
+        tool_call_id: String,
+        tool_name: String,
+        partial_result: Value,
+    },
+    ToolEnd {
+        tool_call_id: String,
+        tool_name: String,
+        result: Value,
+        is_error: bool,
+        projection: Option<super::activity::ToolActivityProjection>,
+    },
+    QueueUpdate {
+        steering: Vec<String>,
+        follow_up: Vec<String>,
+    },
+    RetryStart {
+        raw: Value,
+    },
+    RetryEnd {
+        success: bool,
+        raw: Value,
+    },
+    CompactionStart {
+        raw: Value,
+    },
+    CompactionEnd {
+        result: Option<Value>,
+        aborted: bool,
+        will_retry: bool,
+        error_message: Option<String>,
+        raw: Value,
+    },
+    ExtensionRequest(ExtensionRequest),
+    ExtensionNotification {
+        message: String,
+        level: ExtensionNotificationLevel,
+        raw: Value,
+    },
+    ExtensionStatus {
+        key: String,
+        text: Option<String>,
+        raw: Value,
+    },
+    ExtensionWidget {
+        key: String,
+        lines: Option<Vec<String>>,
+        placement: Option<String>,
+        raw: Value,
+    },
+    ExtensionTitle {
+        title: String,
+        raw: Value,
+    },
+    ExtensionEditorText {
+        text: String,
+        raw: Value,
+    },
+    ExtensionError {
+        message: String,
+        raw: Value,
+    },
+    BashUpdate {
+        raw: Value,
+    },
+    Diagnostic(String),
+    Unknown(Value),
+}

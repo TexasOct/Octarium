@@ -1,0 +1,159 @@
+//! Prose and placeholder adapters; information layout lives in information.rs.
+use super::locale::SessionLocale;
+use super::{
+    ContentBlock, ConversationPhase, IconName, MarkerKind, MaterialTokens, MessageRole,
+    NormalizedMessage, RuntimeState, div, theme,
+};
+use crate::i18n::message::MessageId;
+use gpui_kit::component::StyledExt as _;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    Hsla, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
+};
+
+/// Compatibility observation for the first block of a source. Disclosure uses
+/// DisplayKey, so numeric navigation positions never own expansion state.
+pub(super) fn row_key(index: usize) -> String {
+    format!("session-row-{index}")
+}
+
+pub(super) fn runtime_color(state: &RuntimeState, tokens: &MaterialTokens) -> Hsla {
+    match state {
+        RuntimeState::Dormant => tokens.on_surface_variant,
+        RuntimeState::Starting | RuntimeState::Running => tokens.tertiary,
+        RuntimeState::Idle => tokens.success,
+        RuntimeState::WaitingForInput
+        | RuntimeState::Retrying
+        | RuntimeState::Compacting
+        | RuntimeState::Stopping => tokens.warning,
+        RuntimeState::Crashed { .. } => tokens.error,
+    }
+}
+pub(super) fn phase_appearance(
+    phase: &ConversationPhase,
+    tokens: &MaterialTokens,
+) -> Option<(Hsla, &'static str)> {
+    Some(match phase {
+        ConversationPhase::Settled => return None,
+        ConversationPhase::Queued => (tokens.tertiary, "queued"),
+        ConversationPhase::Streaming => (tokens.tertiary, "streaming"),
+        ConversationPhase::Retrying => (tokens.warning, "retrying"),
+        ConversationPhase::Compacting => (tokens.warning, "compacting"),
+        ConversationPhase::WaitingForInput => (tokens.warning, "waiting for input"),
+        ConversationPhase::Failed => (tokens.error, "failed"),
+        ConversationPhase::Aborted => (tokens.on_surface_variant, "aborted"),
+    })
+}
+pub(super) fn marker_icon(kind: MarkerKind) -> IconName {
+    match kind {
+        MarkerKind::ModelChange => IconName::Bot,
+        MarkerKind::ThinkingLevelChange => IconName::Info,
+        MarkerKind::BackgroundTask => IconName::LoaderCircle,
+        MarkerKind::Subagent => IconName::User,
+    }
+}
+
+pub(super) fn message_row(
+    message: &NormalizedMessage,
+    _: bool,
+    _: bool,
+    tokens: &MaterialTokens,
+    locale: &SessionLocale,
+    mono: gpui_kit::SharedString,
+) -> (bool, gpui_kit::Div) {
+    let user = message.role == MessageRole::User;
+    let mut body = div().v_flex().min_w_0().gap(theme::spacing::SM);
+    for (block_index, block) in message.blocks.iter().enumerate() {
+        if let ContentBlock::Text(text) = block {
+            // DisplayKey scopes the row in transcript.rs; this scope keeps
+            // separate prose blocks independent within that retained row.
+            let prose = if serde_json::from_str::<serde_json::Value>(text).is_ok() {
+                super::markdown::render_literal("session-literal-json", text, tokens, mono.clone())
+                    .into_any_element()
+            } else {
+                super::markdown::render("session-message-prose", text, tokens, mono.clone())
+                    .into_any_element()
+            };
+            body = body.child(
+                div()
+                    .id(("session-message-block", block_index))
+                    .min_w_0()
+                    .child(prose),
+            );
+        }
+    }
+    let mut content = div().v_flex().min_w_0().whitespace_normal().child(body);
+    if user {
+        content = content
+            .w_auto()
+            .max_w(gpui_kit::relative(0.8))
+            .rounded(theme::shape::APPEARANCE_PANEL)
+            .bg(tokens.surface_container_high)
+            .px(theme::spacing::MD)
+            .py(theme::spacing::SM);
+    }
+    let role = super::locale::role(&message.role)
+        .map(|id| locale.text(id))
+        .unwrap_or_else(|| message.role.label().to_owned());
+    (
+        false,
+        div()
+            .v_flex()
+            .min_w_0()
+            .items_start()
+            .when(user, |row| row.items_end())
+            .px(theme::spacing::XS)
+            .py(theme::spacing::XS)
+            .child(
+                div()
+                    .id("session-message-content")
+                    .test_support()
+                    .aria_label(role)
+                    .min_w_0()
+                    .w_full()
+                    .h_flex()
+                    .when(user, |row| row.justify_end())
+                    .child(
+                        content
+                            .id(if user {
+                                "session-user-bubble"
+                            } else {
+                                "session-message-surface"
+                            })
+                            .test_support(),
+                    ),
+            ),
+    )
+}
+
+pub(super) fn thinking_placeholder_row(
+    tokens: &MaterialTokens,
+    locale: &SessionLocale,
+) -> (bool, gpui_kit::Div) {
+    let text = locale.text(MessageId::SessionThinking);
+    (
+        false,
+        div()
+            .h_flex()
+            .items_center()
+            .gap(theme::spacing::SM)
+            .px(theme::spacing::XS)
+            .py(theme::spacing::XS)
+            .text_color(tokens.on_surface_variant)
+            .child(
+                gpui_kit::component::spinner::Spinner::new()
+                    .icon(IconName::LoaderCircle)
+                    .color(tokens.tertiary),
+            )
+            .child(
+                div()
+                    .id("session-thinking-placeholder")
+                    .test_support()
+                    .aria_label(text.clone())
+                    .text_size(theme::typography::BODY_SMALL.size)
+                    .line_height(theme::typography::BODY_SMALL.line_height)
+                    .child(text),
+            ),
+    )
+}

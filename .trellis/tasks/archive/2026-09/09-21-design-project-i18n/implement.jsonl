@@ -3,9 +3,9 @@
 {"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "Centralize catalog lookup, state-label adapters, and locale-sensitive formatters."}
 {"file": ".trellis/spec/backend/pi-rpc-gui-contract.md", "reason": "Preserve Pi RPC, session JSONL, extension payload, and GUI metadata ownership boundaries."}
 {"file": ".trellis/tasks/09-20-gpui-kit-pi-agent-gui-prototype/research/gpui-kit.md", "reason": "Use the installed GPUI Kit 0.6 component and rerender patterns for the language selector and live switching."}
-{"file": ".trellis/tasks/09-21-design-project-i18n/research/i18n.md", "reason": "Repository translation inventory and researched Fluent, OS locale, and formatting constraints."}
-{"file": ".trellis/tasks/09-21-design-project-i18n/research/gpui-scroll.md", "reason": "Locked GPUI 0.6 scroll-state APIs and the pixel-offset preservation test contract."}
-{"file": ".trellis/tasks/09-21-design-project-i18n/research/string-inventory.md", "reason": "Authoritative row-by-row catalog, verbatim boundary, argument, and test migration checklist."}
-{"file": ".trellis/tasks/09-21-design-project-i18n/research/string-inventory-summary.md", "reason": "Deduplicated catalog-family and keep-verbatim checklist for implementation review."}
-{"file": ".trellis/tasks/09-21-design-project-i18n/research/string-inventory-addendum.md", "reason": "Theme, background activity, subagent, and session-history surfaces added after the base inventory."}
-{"file": ".trellis/tasks/09-21-design-project-i18n/research/source-snapshot.md", "reason": "SHA-256 baseline that determines when the string inventory must be refreshed."}
+{"file": ".trellis/tasks/archive/2026-09/09-21-design-project-i18n/research/i18n.md", "reason": "Repository translation inventory and researched Fluent, OS locale, and formatting constraints."}
+{"file": ".trellis/tasks/archive/2026-09/09-21-design-project-i18n/research/gpui-scroll.md", "reason": "Locked GPUI 0.6 scroll-state APIs and the pixel-offset preservation test contract."}
+{"file": ".trellis/tasks/archive/2026-09/09-21-design-project-i18n/research/string-inventory.md", "reason": "Authoritative row-by-row catalog, verbatim boundary, argument, and test migration checklist."}
+{"file": ".trellis/tasks/archive/2026-09/09-21-design-project-i18n/research/string-inventory-summary.md", "reason": "Deduplicated catalog-family and keep-verbatim checklist for implementation review."}
+{"file": ".trellis/tasks/archive/2026-09/09-21-design-project-i18n/research/string-inventory-addendum.md", "reason": "Theme, background activity, subagent, and session-history surfaces added after the base inventory."}
+{"file": ".trellis/tasks/archive/2026-09/09-21-design-project-i18n/research/source-snapshot.md", "reason": "SHA-256 baseline that determines when the string inventory must be refreshed."}

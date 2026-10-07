@@ -1,0 +1,5 @@
+{"file":".trellis/spec/backend/ui-module-guidelines.md","reason":"Verify UI dependency direction, narrow adapter visibility and unchanged behavior"}
+{"file":".trellis/spec/backend/workspace-switch-contract.md","reason":"Verify restore, switch capture and retained placeholder contracts"}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Verify meaningful tests and all-target quality gates"}
+{"file":".trellis/tasks/archive/2026-10/10-04-ui-dock-boundary/research/dock-wire.md","reason":"Verify neutral serde and bidirectional GPUI compatibility against installed source"}
+{"file":".trellis/spec/backend/workspace-dock-snapshot-contract.md","reason":"Executable neutral model, UI adapter, serde compatibility and regression contract"}

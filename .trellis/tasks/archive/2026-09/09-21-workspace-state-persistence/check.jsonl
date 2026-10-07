@@ -1,0 +1,4 @@
+{"file":".trellis/spec/backend/index.md","reason":"Backend quality spec entry point."}
+{"file":".trellis/spec/backend/pi-rpc-gui-contract.md","reason":"Review project/workspace/session ownership, restore and persistence boundaries."}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Required patterns and verification expectations for the foundation."}
+{"file":".trellis/tasks/09-21-workspace-multi-pane-interaction/research/implementation-context.md","reason":"Architecture baseline for reviewing the state/persistence foundation."}

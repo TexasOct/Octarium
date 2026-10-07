@@ -1,0 +1,33 @@
+{
+  "id": "workspace-remote-refactor",
+  "name": "workspace-remote-refactor",
+  "title": "Refactor Cargo workspace and remote Pi host",
+  "description": "Plan the workspace-first migration and later headless backend, TCP/TLS and QUIC remote Pi/files service, and SSH-assisted host setup.",
+  "status": "planning",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P1",
+  "creator": "TexasOct",
+  "assignee": "TexasOct",
+  "createdAt": "2026-10-04",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "10-04-split-cargo-workspace",
+    "10-04-extract-backend-capabilities",
+    "10-04-define-remote-protocol",
+    "10-04-implement-remote-tcp-host",
+    "10-04-add-quic-recovery",
+    "10-04-ssh-host-bootstrap"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}

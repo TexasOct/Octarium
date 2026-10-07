@@ -1,0 +1,230 @@
+// Included inside session_controller::tests so this fixture exercises the same
+// fake runtime, controller drain, retained panels and GPUI render path as unit
+// tests. Run: cargo test --release --lib session_performance_fixture -- --nocapture
+fn percentile(samples: &[Duration], percentile: usize) -> Duration {
+    let mut sorted = samples.to_vec();
+    sorted.sort_unstable();
+    sorted[(sorted.len() - 1) * percentile / 100]
+}
+
+#[gpui_kit::test]
+fn session_performance_fixture(cx: &mut TestAppContext) {
+    use crate::pi::protocol::{ContentBlock, MessageRole, NormalizedMessage};
+    use crate::ui::sessions::panel::SessionPanel;
+
+    let (probe, cx) = probe(cx);
+    let backgrounds = [
+        SessionId::new("background-a"),
+        SessionId::new("background-b"),
+    ];
+    let active = SessionId::new("foreground");
+    for id in backgrounds.iter().chain(std::iter::once(&active)) {
+        open(&probe, cx, &id.0);
+        attach(&probe, cx, id);
+    }
+    // One poll batch per background. No timers, subprocesses, or sleeps.
+    let mut seeded = Vec::with_capacity(4_000);
+    for id in &backgrounds {
+        for index in 0..2_000 {
+            seeded.push(pi_event(
+                id,
+                generation(&probe, id),
+                PiEvent::MessageEnd {
+                    message: NormalizedMessage::new(
+                        MessageRole::Assistant,
+                        vec![ContentBlock::Text(format!("{id} row {index}"))],
+                        json!({"role":"assistant"}),
+                    ),
+                },
+            ));
+        }
+    }
+    probe
+        .controller
+        .borrow()
+        .runtime
+        .lock()
+        .unwrap()
+        .queue_poll(seeded);
+    assert!(probe.controller.borrow_mut().request_poll());
+    assert!(run_next_job(&probe));
+    while probe.controller.borrow().queued_events() > 0 || probe.controller.borrow().poll_in_flight
+    {
+        probe.root.update_in(cx, |_, _, cx| {
+            probe.controller.borrow_mut().drain(cx);
+            if probe.controller.borrow().poll_in_flight
+                && probe.controller.borrow().queued_events() == 0
+            {
+                run_jobs(&probe);
+                probe.controller.borrow_mut().drain(cx);
+            }
+        });
+    }
+    for id in &backgrounds {
+        assert_eq!(
+            resource_entity(&probe, id).read_with(cx, |r, _| r.conversation().timeline.len()),
+            2_000
+        );
+    }
+
+    let mut panels = Vec::new();
+    for id in backgrounds.iter().chain(std::iter::once(&active)) {
+        let resource = resource_entity(&probe, id);
+        let panel = probe.root.update_in(cx, |_, window, cx| {
+            cx.new(|cx| SessionPanel::new(id.clone(), resource, window, cx))
+        });
+        panels.push(panel);
+    }
+    probe.root.update(cx, |root, cx| {
+        root.panels = panels.clone();
+        cx.notify();
+    });
+    panels[2].update_in(cx, |panel, window, cx| panel.set_active(true, window, cx));
+    cx.update(|window, cx| window.render_frame(cx));
+    let background_metrics: Vec<_> = backgrounds
+        .iter()
+        .map(|id| resource_entity(&probe, id).read_with(cx, |r, _| r.performance()))
+        .collect();
+    let before: Vec<_> = background_metrics
+        .iter()
+        .map(|p| {
+            (
+                p.inactive_renders.get(),
+                p.scroller_updates.get(),
+                p.row_projections.get(),
+            )
+        })
+        .collect();
+    let active_metrics = resource_entity(&probe, &active).read_with(cx, |r, _| r.performance());
+    let active_updates = active_metrics.scroller_updates.get();
+    let shell_before = probe.root.read_with(cx, |root, _| root.renders.get());
+
+    let mut stream = Vec::new();
+    for index in 0..256 {
+        stream.push(pi_event(
+            &active,
+            generation(&probe, &active),
+            PiEvent::MessageEnd {
+                message: NormalizedMessage::new(
+                    MessageRole::Assistant,
+                    vec![ContentBlock::Text(format!("stream {index}"))],
+                    json!({"role":"assistant"}),
+                ),
+            },
+        ));
+    }
+    probe
+        .controller
+        .borrow()
+        .runtime
+        .lock()
+        .unwrap()
+        .queue_poll(stream);
+    assert!(probe.controller.borrow_mut().request_poll());
+    assert!(run_next_job(&probe));
+    let mut stream_drains = 0;
+    for _ in 0..32 {
+        probe.root.update_in(cx, |_, _, cx| {
+            probe.controller.borrow_mut().drain_with_budget(
+                Duration::from_secs(10),
+                Instant::now,
+                cx,
+            );
+        });
+        stream_drains += 1;
+        cx.update(|window, cx| window.render_frame(cx));
+        if resource_entity(&probe, &active).read_with(cx, |r, _| r.conversation().timeline.len())
+            == 256
+        {
+            break;
+        }
+    }
+    cx.update(|window, cx| window.render_frame(cx));
+    for (metrics, initial) in background_metrics.iter().zip(&before) {
+        assert_eq!(
+            metrics.inactive_renders.get(),
+            initial.0,
+            "unrelated inactive panel re-rendered"
+        );
+        assert_eq!(
+            metrics.scroller_updates.get(),
+            initial.1,
+            "unrelated inactive scroller re-virtualized"
+        );
+        assert_eq!(
+            metrics.row_projections.get(),
+            initial.2,
+            "inactive rows were painted"
+        );
+    }
+    assert_eq!(
+        resource_entity(&probe, &active).read_with(cx, |r, _| r.conversation().timeline.len()),
+        256
+    );
+    // The observer can be delivered once on update and once on paint in the
+    // headless scheduler. Both remain bounded by frames, not event count.
+    assert!(
+        active_metrics.scroller_updates.get() - active_updates <= stream_drains * 2,
+        "scroller updates must remain bounded by observer deliveries per drain/frame"
+    );
+    assert!(
+        active_metrics.scroller_updates.get() - active_updates < 256,
+        "scroller updates must be fewer than streamed events"
+    );
+    assert!(
+        active_metrics.row_projections.get() < 256 * 16,
+        "virtualization must avoid projecting every row per frame"
+    );
+
+    let shell_delta = probe.root.read_with(cx, |root, _| root.renders.get()) - shell_before;
+    let perf = &probe.controller.borrow().performance;
+    let durations: Vec<_> = perf
+        .batches
+        .iter()
+        .filter(|(size, _)| *size > 0)
+        .map(|(_, duration)| *duration)
+        .collect();
+    let renders = active_metrics.render_durations.borrow();
+    let rows = active_metrics.row_durations.borrow();
+    assert!(!durations.is_empty() && !renders.is_empty() && !rows.is_empty());
+    println!(
+        "fixture profile={} background_sessions=2 rows_each=2000 stream_events=256 event_batches={} event_batch_p50_us={} event_batch_p95_us={} panel_renders={} panel_render_p50_us={} panel_render_p95_us={} row_projection_p50_us={} row_projection_p95_us={} root_renders_delta={} active_renders={} inactive_renders={:?} background_notifications={:?} inactive_renders_delta={:?} inactive_row_projections_delta={:?} active_scroller_updates_delta={} active_row_projections={} peak_ui_queue={} peak_runtime_queue={}",
+        if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        },
+        durations.len(),
+        percentile(&durations, 50).as_micros(),
+        percentile(&durations, 95).as_micros(),
+        renders.len(),
+        percentile(&renders, 50).as_micros(),
+        percentile(&renders, 95).as_micros(),
+        percentile(&rows, 50).as_micros(),
+        percentile(&rows, 95).as_micros(),
+        shell_delta,
+        active_metrics.active_renders.get(),
+        background_metrics
+            .iter()
+            .map(|p| p.inactive_renders.get())
+            .collect::<Vec<_>>(),
+        background_metrics
+            .iter()
+            .map(|p| p.notifications.get())
+            .collect::<Vec<_>>(),
+        background_metrics
+            .iter()
+            .zip(&before)
+            .map(|(p, b)| p.inactive_renders.get() - b.0)
+            .collect::<Vec<_>>(),
+        background_metrics
+            .iter()
+            .zip(&before)
+            .map(|(p, b)| p.row_projections.get() - b.2)
+            .collect::<Vec<_>>(),
+        active_metrics.scroller_updates.get() - active_updates,
+        active_metrics.row_projections.get(),
+        perf.peak_queue,
+        perf.peak_runtime_queue
+    );
+}

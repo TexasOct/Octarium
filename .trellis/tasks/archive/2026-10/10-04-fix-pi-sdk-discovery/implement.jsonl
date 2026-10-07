@@ -1,0 +1,4 @@
+{"file":".trellis/spec/backend/pi-rpc-gui-contract.md","reason":"Preserve Pi subprocess and dormant read-only SDK boundaries"}
+{"file":".trellis/spec/backend/session-settings-contract.md","reason":"Preserve session-free model catalog and history semantics"}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Keep fixtures isolated and integrate with Cargo checks"}
+{"file":".trellis/tasks/archive/2026-10/10-04-fix-pi-sdk-discovery/research/managed-install.md","reason":"Verified managed launcher layout, reproduction, and repair boundary"}

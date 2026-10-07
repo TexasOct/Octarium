@@ -1,0 +1,6 @@
+{"file":".trellis/spec/backend/pi-rpc-gui-contract.md","reason":"Preserve existing separation between UI rendering, Pi runtime/protocol, domain projections, file services, persistence, and workspace state while decomposing UI modules."}
+{"file":".trellis/spec/backend/gpui-window-chrome.md","reason":"Maintain platform-specific window chrome, drag-region, control placement, and verification contracts when extracting shell chrome modules."}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Follow project GPUI test, frame-boundary, workspace-shell test scoping, and portable fixture conventions during code movement."}
+{"file":".trellis/spec/backend/workspace-switch-contract.md","reason":"Preserve two-phase workspace switching, dock restoration, and stale-result handling across extracted workspace/session boundaries."}
+{"file":".trellis/spec/guides/code-reuse-thinking-guide.md","reason":"Use existing code before adding shared UI components and abstract only repeated behavior with stable consumers."}
+{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"Keep UI module dependency direction aligned with existing layer ownership and typed contracts."}

@@ -1,0 +1,7 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "Locate current source-backed spec contracts."}
+{"file": ".trellis/tasks/10-04-workspace-remote-refactor/research/parallel-work-map.md", "reason": "Work-package dependencies, exclusive file ownership, integration and rollback contract."}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Preserve test, GPUI event/frame and quality gates."}
+{"file": ".trellis/tasks/10-04-workspace-remote-refactor/research/current-source-map.md", "reason": "Current source ownership, dependencies, resources and extraction hazards."}
+{"file": ".trellis/spec/backend/pi-rpc-gui-contract.md", "reason": "Pi lifecycle, commands, retained resources and filesystem/persistence boundaries."}
+{"file": ".trellis/spec/backend/session-settings-contract.md", "reason": "Dormant startup and model/thinking selection invariants."}
+{"file": ".trellis/tasks/10-04-workspace-remote-refactor/research/remote-contracts.md", "reason": "Accepted service/wire contracts, TLS channel mapping and remote authority."}

@@ -1,0 +1,95 @@
+use super::decode::decode_record;
+use super::event::PiEvent;
+use serde_json::Value;
+
+pub const MAX_RPC_RECORD_BYTES: usize = 16 * 1024 * 1024;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum DecodedRecord {
+    Response(RpcResponse),
+    Event(Box<PiEvent>),
+    Unknown(Value),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RpcResponse {
+    pub id: Option<String>,
+    pub command: Option<String>,
+    pub success: bool,
+    pub data: Option<Value>,
+    pub error: Option<String>,
+    pub raw: Value,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum FrameResult {
+    Record(DecodedRecord),
+    Malformed { line: String, error: String },
+    Oversized,
+}
+
+#[derive(Debug)]
+pub struct JsonlDecoder {
+    buffer: Vec<u8>,
+    max_record_bytes: usize,
+    discarding: bool,
+}
+
+impl Default for JsonlDecoder {
+    fn default() -> Self {
+        Self::new(MAX_RPC_RECORD_BYTES)
+    }
+}
+
+impl JsonlDecoder {
+    pub fn new(max_record_bytes: usize) -> Self {
+        Self {
+            buffer: Vec::new(),
+            max_record_bytes,
+            discarding: false,
+        }
+    }
+
+    pub fn push(&mut self, chunk: &[u8]) -> Vec<FrameResult> {
+        let mut results = Vec::new();
+        for &byte in chunk {
+            if self.discarding {
+                if byte == b'\n' {
+                    self.discarding = false;
+                }
+                continue;
+            }
+
+            if byte == b'\n' {
+                let mut line = std::mem::take(&mut self.buffer);
+                if line.last() == Some(&b'\r') {
+                    line.pop();
+                }
+                if line.is_empty() {
+                    continue;
+                }
+                match String::from_utf8(line) {
+                    Ok(text) => match serde_json::from_str::<Value>(&text) {
+                        Ok(value) => results.push(FrameResult::Record(decode_record(value))),
+                        Err(error) => results.push(FrameResult::Malformed {
+                            line: text,
+                            error: error.to_string(),
+                        }),
+                    },
+                    Err(error) => results.push(FrameResult::Malformed {
+                        line: String::from_utf8_lossy(error.as_bytes()).into_owned(),
+                        error: "record is not valid UTF-8".into(),
+                    }),
+                }
+            } else {
+                self.buffer.push(byte);
+                if self.buffer.len() > self.max_record_bytes {
+                    self.buffer.clear();
+                    self.discarding = true;
+                    results.push(FrameResult::Oversized);
+                }
+            }
+        }
+        results
+    }
+}

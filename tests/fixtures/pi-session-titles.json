@@ -1,0 +1,16 @@
+[
+  {"id":"empty","messages":[],"firstMessage":"(no messages)","display":null},
+  {"id":"assistant","messages":[{"role":"assistant","content":"assistant"}],"firstMessage":"(no messages)","display":null},
+  {"id":"no-content","messages":[{"role":"user","summary":"not user content"},{"role":"user","content":"actual text"}],"firstMessage":"actual text","display":"actual text"},
+  {"id":"images","messages":[{"role":"user","content":[{"type":"image","mimeType":"image/png","data":"AA=="}]},{"role":"user","content":"First prompt"},{"role":"user","content":"Later prompt"}],"firstMessage":"First prompt","display":"First prompt"},
+  {"id":"blocks","messages":[{"role":"user","content":[{"type":"text","text":"one  "},{"type":"thinking","thinking":"ignore"},{"type":"text","text":"two"},{"type":"image","mimeType":"image/png","data":"AA=="}]}],"firstMessage":"one   two","display":"one   two"},
+  {"id":"controls","messages":[{"role":"user","content":"\u0000\t Alpha\nBeta\u007f "}],"firstMessage":"\u0000\t Alpha\nBeta\u007f ","display":"Alpha Beta"},
+  {"id":"unicode","messages":[{"role":"user","content":"\ufeff\u00a0é  日本語\u3000\ufeff"}],"firstMessage":"\ufeff\u00a0é  日本語\u3000\ufeff","display":"é  日本語"},
+  {"id":"nel","messages":[{"role":"user","content":"\u0085Name\u0085"}],"firstMessage":"\u0085Name\u0085","display":"\u0085Name\u0085"},
+  {"id":"whitespace","messages":[{"role":"user","content":" \t "},{"role":"user","content":"later"}],"firstMessage":" \t ","display":""},
+  {"id":"explicit","messages":[{"role":"user","content":"fallback"}],"names":["\ufeff Saved\nname \ufeff"],"firstMessage":"fallback","name":"Saved\nname","display":"Saved name"},
+  {"id":"cleared","messages":[{"role":"user","content":"fallback"}],"names":["Saved",""],"firstMessage":"fallback","display":"fallback"},
+  {"id":"missing-clear","messages":[{"role":"user","content":"fallback"}],"names":["Saved",null],"firstMessage":"fallback","display":"fallback"},
+  {"id":"explicit-c0","messages":[{"role":"user","content":"fallback"}],"names":["\u0000"],"firstMessage":"fallback","name":"\u0000","display":""},
+  {"id":"explicit-del","messages":[{"role":"user","content":"fallback"}],"names":["\u007f"],"firstMessage":"fallback","name":"\u007f","display":""}
+]

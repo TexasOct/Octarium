@@ -1,0 +1,31 @@
+{
+  "type": "response",
+  "id": "gui-7",
+  "command": "get_entries",
+  "success": true,
+  "data": {
+    "leafId": "user-after",
+    "entries": [
+      {"type":"message","id":"system-initial","parentId":null,"timestamp":"2025-01-01T00:00:00.000Z","message":{"role":"system","content":"","sections":{"preamble":"Private prompt checkpoint","tools":"<tools>private declarations</tools>"},"toolsAdded":[{"name":"read","description":"Read files","parameters":{}}],"timestamp":1735689600000}},
+      {"type":"message","id":"user-start","parentId":"system-initial","timestamp":"2025-01-01T00:00:01.000Z","message":{"role":"user","content":"Run the checks","timestamp":1735689601000}},
+      {"type":"model_change","id":"model","parentId":"user-start","timestamp":"2025-01-01T00:00:02.000Z","provider":"anthropic","modelId":"claude-sonnet-4-5"},
+      {"type":"thinking_level_change","id":"thinking","parentId":"model","timestamp":"2025-01-01T00:00:03.000Z","thinkingLevel":"high"},
+      {"type":"message","id":"assistant","parentId":"thinking","timestamp":"2025-01-01T00:00:04.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Starting checks."},{"type":"toolCall","id":"call-bg","name":"bg_run","arguments":{"command":"cargo test"}}],"stopReason":"toolUse","timestamp":1735689604000}},
+      {"type":"message","id":"bg-launch","parentId":"assistant","timestamp":"2025-01-01T00:00:05.000Z","message":{"role":"toolResult","toolCallId":"call-bg","toolName":"bg_run","content":[{"type":"text","text":"Started task"}],"isError":false,"details":{"task":{"id":"task-42","name":"Checks","status":"running","outputPath":"/tmp/task-42.log","startTime":1735689605000}},"timestamp":1735689605000}},
+      {"type":"message","id":"agent-launch","parentId":"bg-launch","timestamp":"2025-01-01T00:00:06.000Z","message":{"role":"toolResult","toolCallId":"call-agent","toolName":"Agent","content":[{"type":"text","text":"Started agents"}],"isError":false,"details":{"status":"background","agentId":"agent-a","description":"Review checks","displayName":"reviewer","modelName":"sonnet"},"timestamp":1735689606000}},
+      {"type":"message","id":"bg-status","parentId":"agent-launch","timestamp":"2025-01-01T00:00:07.000Z","message":{"role":"toolResult","toolCallId":"call-status","toolName":"bg_status","content":[{"type":"text","text":"One task running"}],"isError":false,"details":{"tasks":[{"id":"task-42","name":"Checks","status":"running","outputPath":"/tmp/task-42.log"}]},"timestamp":1735689607000}},
+      {"type":"usage","id":"usage","parentId":"bg-status","timestamp":"2025-01-01T00:00:08.000Z","kind":"message","usage":{"totalTokens":17}},
+      {"type":"custom","id":"extension-state","parentId":"usage","timestamp":"2025-01-01T00:00:09.000Z","customType":"check-state","data":{"private":true}},
+      {"type":"custom_message","id":"hidden","parentId":"extension-state","timestamp":"2025-01-01T00:00:10.000Z","customType":"private-context","content":"Private extension context","display":false},
+      {"type":"custom_message","id":"visible","parentId":"hidden","timestamp":"2025-01-01T00:00:11.000Z","customType":"notice","content":"Checks are running","display":true},
+      {"type":"label","id":"label","parentId":"visible","timestamp":"2025-01-01T00:00:12.000Z","targetId":"user-start","label":"checkpoint"},
+      {"type":"session_info","id":"session-name","parentId":"label","timestamp":"2025-01-01T00:00:13.000Z","name":"Check session"},
+      {"type":"branch_summary","id":"branch","parentId":"session-name","timestamp":"2025-01-01T00:00:14.000Z","fromId":"assistant","summary":"Earlier checks were reviewed."},
+      {"type":"compaction","id":"compact","parentId":"branch","timestamp":"2025-01-01T00:00:15.000Z","firstKeptEntryId":"branch","tokensBefore":50000,"summary":"Checks continue.","systemMessage":{"role":"system","content":"Private compacted checkpoint"}},
+      {"type":"custom_message","id":"bg-done","parentId":"compact","timestamp":"2025-01-01T00:00:16.000Z","customType":"background-task-notification","content":"<background-task>private machine guidance</background-task>","display":true,"details":{"id":"task-42","name":"Checks","status":"completed","outputPath":"/tmp/task-42.log","endTime":1735689616000,"exitCode":0}},
+      {"type":"custom_message","id":"agents-done","parentId":"bg-done","timestamp":"2025-01-01T00:00:17.000Z","customType":"subagent-notification","content":"<subagents>private machine guidance</subagents>","display":true,"details":{"id":"agent-a","description":"Review checks","status":"completed","toolUses":2,"durationMs":11000,"resultPreview":"Reviewed","others":[{"id":"agent-b","description":"Inspect logs","status":"error","error":"Log unavailable","toolUses":1,"durationMs":3000}]}},
+      {"type":"future_entry","id":"future","parentId":"agents-done","timestamp":"2025-01-01T00:00:18.000Z","payload":{"newField":true}},
+      {"type":"message","id":"user-after","parentId":"future","timestamp":"2025-01-01T00:00:19.000Z","message":{"role":"user","content":"Thanks","timestamp":1735689619000}}
+    ]
+  }
+}

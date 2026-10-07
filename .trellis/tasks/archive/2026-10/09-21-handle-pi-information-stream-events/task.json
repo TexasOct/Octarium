@@ -1,0 +1,38 @@
+{
+  "id": "handle-pi-information-stream-events",
+  "name": "handle-pi-information-stream-events",
+  "title": "Handle Pi information stream events",
+  "description": "Parse, normalize, and render Pi information stream events so known lifecycle, message, tool, extension, and runtime-context events no longer appear as unknown or raw transcript blocks.",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "TexasOct",
+  "assignee": "TexasOct",
+  "createdAt": "2026-09-21",
+  "completedAt": "2026-10-04",
+  "branch": "master",
+  "base_branch": "master",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "09-20-gpui-kit-pi-agent-gui-prototype",
+  "relatedFiles": [],
+  "notes": "Completed and archived without a Git commit. The later passing R27/R28 records cover all three reducer follow-up regressions; twelve relevant current source/test fingerprints match. The accepted Session Stream R12/AC10 decision supersedes the historical shelf presentation while retaining activity state and updates. The original optional native shelf step was not run; later stream visual acceptance and parent integration remain open. See research/completion-review.md.",
+  "meta": {
+    "contextMaintenance": {
+      "reviewedAt": "2026-10-04",
+      "archivedAt": "2026-10-04",
+      "disposition": "completed",
+      "implementationComplete": true,
+      "acceptanceComplete": true,
+      "sessionStateCleanupApproved": true,
+      "commitPolicy": "none",
+      "presentationDecisionOwner": "09-27-polish-m3-session-stream",
+      "evidence": ["research/completion-review.md"]
+    }
+  }
+}

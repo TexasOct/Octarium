@@ -1,0 +1,103 @@
+use serde_json::Value;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DetachedActivityKind {
+    BackgroundTask,
+    Subagent,
+}
+
+impl DetachedActivityKind {
+    pub fn key_prefix(&self) -> &'static str {
+        match self {
+            Self::BackgroundTask => "background-task",
+            Self::Subagent => "subagent",
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::BackgroundTask => "Background task",
+            Self::Subagent => "Subagent",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DetachedActivityState {
+    Queued,
+    Running,
+    Succeeded,
+    Failed,
+    Cancelled,
+    Interrupted,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DetachedActivitySnapshot {
+    pub kind: DetachedActivityKind,
+    pub external_id: String,
+    pub label: String,
+    pub state: DetachedActivityState,
+    pub source_tool_call_id: Option<String>,
+    pub output_path: Option<String>,
+    pub error: Option<String>,
+    pub details: Value,
+}
+
+impl DetachedActivitySnapshot {
+    pub fn key(&self) -> String {
+        format!("{}:{}", self.kind.key_prefix(), self.external_id)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToolActivityProjection {
+    pub snapshots: Vec<DetachedActivitySnapshot>,
+    pub replaces_tool_activity: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActivityState {
+    Queued,
+    Running,
+    WaitingForInput,
+    Succeeded,
+    Failed,
+    Cancelled,
+    Interrupted,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActivityKind {
+    Tool,
+    BackgroundTask,
+    Subagent,
+    Retry,
+    Compaction,
+    Bash,
+}
+
+impl ActivityKind {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Tool => "Tool",
+            Self::BackgroundTask => "Background task",
+            Self::Subagent => "Subagent",
+            Self::Retry => "Retry",
+            Self::Compaction => "Compaction",
+            Self::Bash => "Bash",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActivityItem {
+    pub id: String,
+    pub label: String,
+    pub kind: ActivityKind,
+    pub state: ActivityState,
+    pub external_id: Option<String>,
+    pub source_tool_call_id: Option<String>,
+    pub latest: Option<Value>,
+    pub history_derived: bool,
+}

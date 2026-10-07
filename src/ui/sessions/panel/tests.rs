@@ -1,0 +1,394 @@
+use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use gpui_kit::component::StyledExt as _;
+use gpui_kit::component::dock::BasePanel;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, Styled as _, TestAppContext, TestSupportExt as _, VisualTestContext, Window, div,
+};
+use serde_json::{Value, json};
+
+use super::{CloseSink, DraftSlot, ExtensionSink, SessionPanel, StopSink, SubmitSink};
+use crate::domain::workspace::{SESSION_PANEL_NAME, WorkspacePanelPayload};
+use crate::domain::{
+    ActivityItem, ActivityKind, ActivityState, ConversationPhase, ExtensionWidgetState,
+    RuntimeState, SessionId, SessionSummary, TimelineItem, TimelineMarker,
+};
+use crate::pi::protocol::{
+    ContentBlock, ExtensionMethod, ExtensionRequest, MessageRole, NormalizedMessage, PiEvent,
+};
+use crate::pi::runtime::{RuntimeEvent, RuntimeEventKind};
+use crate::ui::sessions::resource::{CloseRequest, ComposerMode, RoutedEvent, SessionResource};
+use crate::ui::workspace::snapshot::encode_panel_state;
+
+mod composer;
+mod extensions;
+mod lifecycle;
+mod locale;
+mod markdown_rendering;
+mod markdown_retention;
+mod opening;
+mod retained_commands;
+mod retained_text;
+mod retry;
+mod settings;
+mod transcript;
+mod viewport_text;
+
+struct Harness {
+    resource: Entity<SessionResource>,
+    panel: Option<Entity<SessionPanel>>,
+    right_pane: bool,
+}
+
+impl Render for Harness {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .h_flex()
+            .child(
+                div()
+                    .id("session-pane-left")
+                    .test_support()
+                    .w_1_2()
+                    .h_full()
+                    .when(!self.right_pane, |pane| {
+                        pane.when_some(self.panel.clone(), |pane, panel| pane.child(panel))
+                    }),
+            )
+            .child(
+                div()
+                    .id("session-pane-right")
+                    .test_support()
+                    .w_1_2()
+                    .h_full()
+                    .when(self.right_pane, |pane| {
+                        pane.when_some(self.panel.clone(), |pane, panel| pane.child(panel))
+                    }),
+            )
+    }
+}
+
+fn summary(name: &str) -> SessionSummary {
+    SessionSummary {
+        id: SessionId::new("session-probe"),
+        session_file: None,
+        workspace_root: PathBuf::from("/workspace"),
+        name: Some(name.to_owned()),
+        first_message: None,
+        name_display: None,
+        last_activity: 0,
+        runtime_state: RuntimeState::Idle,
+        unread_activity: false,
+    }
+}
+
+fn message(text: &str) -> TimelineItem {
+    TimelineItem::Message(NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![ContentBlock::Text(text.to_owned())],
+        json!({ "role": "assistant" }),
+    ))
+}
+
+fn seed(resource: &Entity<SessionResource>, rows: usize, cx: &mut VisualTestContext) {
+    resource.update(cx, |resource, cx| {
+        let timeline = &mut resource.conversation_mut().timeline;
+        for index in 0..rows {
+            timeline.push(message(&format!("timeline row {index}")));
+        }
+        cx.notify();
+    });
+}
+
+fn setup(
+    cx: &mut TestAppContext,
+    timeline_rows: usize,
+) -> (
+    Entity<SessionResource>,
+    Entity<SessionPanel>,
+    &mut VisualTestContext,
+) {
+    let (_, resource, panel, cx) = setup_with_root(cx, timeline_rows);
+    (resource, panel, cx)
+}
+
+#[gpui_kit::test]
+fn large_first_prompt_remains_shared_across_summary_clones_and_title_paints(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::component::dock::Panel as _;
+    let (resource, panel, cx) = setup(cx, 0);
+    let raw = json!({"role":"user","content":"large prompt ".repeat(10_000)});
+    resource.update(cx, |r, _| {
+        r.set_name(None);
+        r.apply_pi_event(PiEvent::MessageEnd {
+            message: crate::pi::protocol::normalize_message(raw.clone()),
+        });
+    });
+    let summary = resource.read_with(cx, |r, _| r.summary().clone());
+    let clone = summary.clone();
+    assert!(std::sync::Arc::ptr_eq(
+        summary.first_message.as_ref().unwrap(),
+        clone.first_message.as_ref().unwrap()
+    ));
+    let title = panel.read_with(cx, |panel, cx| panel.tab_name(cx).unwrap());
+    for _ in 0..4 {
+        let again = panel.read_with(cx, |panel, cx| panel.tab_name(cx).unwrap());
+        assert_eq!(title.as_ptr(), again.as_ptr());
+    }
+    resource.update(cx, |r, _| {
+        r.apply_pi_event(PiEvent::MessageEnd {
+            message: crate::pi::protocol::normalize_message(
+                json!({"role":"user","content":"later"}),
+            ),
+        })
+    });
+    assert!(resource.read_with(cx, |r, _| std::sync::Arc::ptr_eq(
+        summary.first_message.as_ref().unwrap(),
+        r.summary().first_message.as_ref().unwrap()
+    )));
+    assert_eq!(
+        resource.read_with(cx, |r, _| match &r.conversation().timeline[0] {
+            TimelineItem::Message(message) => message.raw.clone(),
+            _ => panic!("user message retained"),
+        }),
+        raw
+    );
+}
+
+#[gpui_kit::test]
+fn title_consumers_follow_first_prompt_explicit_name_and_clear(cx: &mut TestAppContext) {
+    use gpui_kit::component::dock::Panel as _;
+    let (resource, panel, cx) = setup(cx, 0);
+    resource.update(cx, |r, cx| {
+        r.set_name(None);
+        r.apply_pi_event(PiEvent::MessageEnd {
+            message: crate::pi::protocol::normalize_message(
+                json!({"role":"user","content":"First  prompt\ncontinued"}),
+            ),
+        });
+        cx.notify();
+    });
+    for (name, expected) in [
+        (None, "First  prompt continued"),
+        (Some("Saved"), "Saved"),
+        (Some("\u{feff}"), "First  prompt continued"),
+    ] {
+        resource.update(cx, |r, cx| {
+            r.set_name(name.map(str::to_owned));
+            cx.notify();
+        });
+        assert_eq!(
+            panel.read_with(cx, |panel, cx| panel.tab_name(cx).unwrap().to_string()),
+            expected
+        );
+        cx.update(|window, cx| window.render_frame(cx));
+    }
+}
+
+fn setup_with_root(
+    cx: &mut TestAppContext,
+    timeline_rows: usize,
+) -> (
+    Entity<Harness>,
+    Entity<SessionResource>,
+    Entity<SessionPanel>,
+    &mut VisualTestContext,
+) {
+    cx.update(gpui_kit::init);
+    let created = Rc::new(RefCell::new(None));
+    let captured = created.clone();
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let harness = cx.new(|cx| Harness {
+            resource: cx.new(|_| SessionResource::new(summary("Probe session"))),
+            panel: None,
+            right_pane: false,
+        });
+        *captured.borrow_mut() = Some(harness.clone());
+        gpui_kit::component::Root::new(harness, window, cx)
+    });
+    let root = created
+        .borrow_mut()
+        .take()
+        .expect("native Root creates the harness");
+    let resource = root.read_with(cx, |harness, _| harness.resource.clone());
+    seed(&resource, timeline_rows, cx);
+    let panel = cx.update(|window, cx| {
+        root.update(cx, |harness, cx| {
+            let session_id = harness.resource.read(cx).session_id().clone();
+            let panel =
+                cx.new(|cx| SessionPanel::new(session_id, harness.resource.clone(), window, cx));
+            harness.panel = Some(panel.clone());
+            cx.notify();
+            panel
+        })
+    });
+    cx.run_until_parked();
+    (root, resource, panel, cx)
+}
+
+/// Clears the row trace, paints one frame, and reports which rows painted.
+fn paint(panel: &Entity<SessionPanel>, cx: &mut VisualTestContext) -> Vec<usize> {
+    panel.update(cx, |panel, _| panel.rendered_rows.borrow_mut().clear());
+    cx.update(|window, cx| window.render_frame(cx));
+    panel.read_with(cx, |panel, _| panel.rendered_rows.borrow().clone())
+}
+
+fn activate(panel: &Entity<SessionPanel>, active: bool, cx: &mut VisualTestContext) {
+    panel.update_in(cx, |panel, window, cx| panel.set_active(active, window, cx));
+}
+
+fn focus_composer(panel: &Entity<SessionPanel>, cx: &mut VisualTestContext) {
+    paint(panel, cx);
+    let focus = panel.read_with(cx, |panel, cx| {
+        panel
+            .composer
+            .read(cx)
+            .presentation()
+            .focus_handle()
+            .clone()
+    });
+    cx.update(|window, cx| focus.focus(window, cx));
+}
+
+fn visible_draft(panel: &Entity<SessionPanel>, cx: &mut VisualTestContext) -> String {
+    panel.read_with(cx, |panel, cx| panel.composer.read(cx).value().to_string())
+}
+
+/// Two independently retained session panels in one window.
+struct AbHarness {
+    resource_a: Entity<SessionResource>,
+    resource_b: Entity<SessionResource>,
+    panel_a: Option<Entity<SessionPanel>>,
+    panel_b: Option<Entity<SessionPanel>>,
+}
+
+impl Render for AbHarness {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .h_flex()
+            .child(
+                div()
+                    .id("ab-pane-a")
+                    .test_support()
+                    .w_1_2()
+                    .h_full()
+                    .when_some(self.panel_a.clone(), |pane, panel| pane.child(panel)),
+            )
+            .child(
+                div()
+                    .id("ab-pane-b")
+                    .test_support()
+                    .w_1_2()
+                    .h_full()
+                    .when_some(self.panel_b.clone(), |pane, panel| pane.child(panel)),
+            )
+    }
+}
+
+#[allow(clippy::type_complexity)]
+fn setup_ab(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<AbHarness>,
+    Entity<SessionResource>,
+    Entity<SessionResource>,
+    Entity<SessionPanel>,
+    Entity<SessionPanel>,
+    &mut VisualTestContext,
+) {
+    cx.update(gpui_kit::init);
+    let (root, cx) = cx.add_window_view(|_, cx| {
+        let mut summary_a = summary("Session A");
+        summary_a.id = SessionId::new("session-a");
+        let mut summary_b = summary("Session B");
+        summary_b.id = SessionId::new("session-b");
+        AbHarness {
+            resource_a: cx.new(|_| SessionResource::new(summary_a)),
+            resource_b: cx.new(|_| SessionResource::new(summary_b)),
+            panel_a: None,
+            panel_b: None,
+        }
+    });
+    let (resource_a, resource_b) = root.read_with(cx, |harness, _| {
+        (harness.resource_a.clone(), harness.resource_b.clone())
+    });
+    let (panel_a, panel_b) = root.update_in(cx, |harness, window, cx| {
+        let panel_a = cx.new(|cx| {
+            SessionPanel::new(
+                harness.resource_a.read(cx).session_id().clone(),
+                harness.resource_a.clone(),
+                window,
+                cx,
+            )
+        });
+        let panel_b = cx.new(|cx| {
+            SessionPanel::new(
+                harness.resource_b.read(cx).session_id().clone(),
+                harness.resource_b.clone(),
+                window,
+                cx,
+            )
+        });
+        harness.panel_a = Some(panel_a.clone());
+        harness.panel_b = Some(panel_b.clone());
+        cx.notify();
+        (panel_a, panel_b)
+    });
+    cx.run_until_parked();
+    (root, resource_a, resource_b, panel_a, panel_b, cx)
+}
+
+fn render_frame(cx: &mut VisualTestContext) {
+    cx.update(|window, cx| window.render_frame(cx));
+}
+
+fn set_extension_request(
+    resource: &Entity<SessionResource>,
+    request: ExtensionRequest,
+    cx: &mut VisualTestContext,
+) {
+    let deadline = request
+        .timeout_ms
+        .map(|ms| Instant::now() + Duration::from_millis(ms));
+    resource.update(cx, |resource, cx| {
+        let conversation = resource.conversation_mut();
+        conversation.pending_extension_request = Some(request);
+        conversation.pending_extension_deadline = deadline;
+        cx.notify();
+    });
+    cx.run_until_parked();
+}
+
+fn extension_request(id: &str, method: ExtensionMethod) -> ExtensionRequest {
+    ExtensionRequest {
+        id: id.to_owned(),
+        method,
+        title: Some("Choose an option".into()),
+        message: None,
+        options: vec!["alpha".into(), "beta".into()],
+        placeholder: None,
+        prefill: None,
+        timeout_ms: None,
+        raw: json!({}),
+    }
+}
+
+fn focus_extension_input(panel: &Entity<SessionPanel>, cx: &mut VisualTestContext) {
+    let focus = panel.read_with(cx, |panel, cx| {
+        panel
+            .extension_input
+            .read(cx)
+            .presentation()
+            .focus_handle()
+            .clone()
+    });
+    cx.update(|window, cx| focus.focus(window, cx));
+}

@@ -1,0 +1,15 @@
+{"file":".trellis/spec/backend/pi-rpc-gui-contract.md","reason":"Check session identity, lifecycle and history isolation"}
+{"file":".trellis/spec/backend/session-settings-contract.md","reason":"Check local parameters, runtime confirmation and read-only recovery"}
+{"file":".trellis/spec/backend/ui-module-guidelines.md","reason":"Check retained scroll, popup behavior and architectural boundaries"}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Check production TestPlatform interactions and isolated SDK/process fixture evidence"}
+{"file":".trellis/tasks/10-04-session-open-behavior/research/current-flow.md","reason":"Audit all three requested behavior changes and scope"}
+{"file": ".trellis/tasks/10-04-session-open-behavior/research/offline-settings.md", "reason": "Check actual Pi API use and catalog/file read-only ownership"}
+{"file": ".trellis/tasks/10-04-session-open-behavior/research/final-verification.md", "reason": "Historical main-session gates and SDK/native provenance; do not infer current full acceptance"}
+{"file":".trellis/tasks/10-04-session-open-behavior/research/acceptance-review-2026-10-06.md","reason":"Historical pre-follow-up REWORK and checkpoint evidence; current mapping is recorded separately"}
+{"file":".trellis/tasks/10-04-session-open-behavior/research/production-opening-research-2026-10-06.md","reason":"Check shared startup initialization, actual inputs, worker application, first-painted tail and evidence limits"}
+{"file":".trellis/tasks/10-04-session-open-behavior/research/actual-sdk-research-2026-10-06.md","reason":"Check real SDK version, read-only storage/error/trust semantics, zero provider requests and virtual scope"}
+{"file":".trellis/tasks/10-04-session-open-behavior/research/production-opening-verification-2026-10-06.md","reason":"Recorded focused UI commands, refreshed locale/geometry/post-reap assertions, process release and named evidence limits"}
+{"file":".trellis/tasks/10-04-session-open-behavior/research/ui-inspection-2026-10-06.md","reason":"Main source inspection and required locale restoration, post-release prompt count and per-frame history geometry checks"}
+{"file":".trellis/tasks/10-04-session-open-behavior/research/actual-sdk-verification-2026-10-06.md","reason":"Real SDK1.0.4 fail-before and repaired read-only behavior, stable receipts, isolation/release and separate virtual registration scope"}
+{"file":".trellis/tasks/10-04-session-open-behavior/research/independent-check-2026-10-06.md","reason":"Final driver exit repair, actual SDK18, required regression31, architecture12, i18n10 and raw library713/3/0"}
+{"file":".trellis/tasks/10-04-session-open-behavior/research/acceptance-status-2026-10-07.md","reason":"Current criterion mapping, REWORK/BLOCKED_DECISION, delivery reconstruction and unresolved acceptance scope"}

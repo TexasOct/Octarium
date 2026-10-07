@@ -1,0 +1,10 @@
+{"file":".trellis/spec/backend/pi-rpc-gui-contract.md","reason":"Pi process, typed history and session ownership contracts"}
+{"file":".trellis/spec/backend/session-settings-contract.md","reason":"Separate local choices from runtime confirmation; preserve setter synchronization"}
+{"file":".trellis/spec/backend/ui-module-guidelines.md","reason":"UI boundaries, retained panels and transcript scroller invariants"}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"GPUI frame, focus and isolated fixture testing rules"}
+{"file":".trellis/tasks/10-04-session-open-behavior/research/current-flow.md","reason":"Current failure causes, source boundaries and pre-edit snapshot"}
+{"file": ".trellis/tasks/10-04-session-open-behavior/research/offline-settings.md", "reason": "Verified installed Pi session-free catalog, defaults, capabilities and read-only history constraints"}
+{"file":".trellis/tasks/10-04-session-open-behavior/research/acceptance-review-2026-10-06.md","reason":"Historical pre-follow-up REWORK mapping and reusable checkpoint provenance"}
+{"file":".trellis/tasks/10-04-session-open-behavior/research/production-opening-research-2026-10-06.md","reason":"Confirmed startup construction, production controls, worker/frame path and integration evidence boundaries"}
+{"file":".trellis/tasks/10-04-session-open-behavior/research/actual-sdk-research-2026-10-06.md","reason":"Installed SDK1.0.4 APIs, isolated fixtures, transient settings locks and genuine virtual-registration limits"}
+{"file":".trellis/tasks/10-04-session-open-behavior/research/acceptance-status-2026-10-07.md","reason":"Current delivered behavior, executed evidence and open virtual-registration/full-test/commit boundaries"}
