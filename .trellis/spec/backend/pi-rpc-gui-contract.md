@@ -7,10 +7,10 @@ Use this contract whenever code starts Pi, parses Pi RPC or session JSONL, proje
 The contract keeps these owners separate:
 
 - Pi owns session JSONL and conversation history.
-- `src/pi/` owns subprocess I/O and raw protocol decoding.
-- `src/domain.rs` owns replayable GUI projections and state transitions.
-- `src/file/` owns file concepts: containment, the tree model, file resource state, and the retained editor.
-- `src/ui/` renders typed state and dispatches commands through its `app`, `shell`, `workspace`, and `sessions` modules; `src/ui.rs` is the facade and stable `open_app` entry point.
+- `crates/minipi-pi/src/` owns subprocess I/O and raw protocol decoding.
+- `crates/minipi-domain/src/session/` owns replayable GUI projections and state transitions.
+- `crates/minipi-backend/src/files/` owns containment, the tree model, file resource policy and background I/O. The retained GPUI editor lives in `crates/minipi-ui/src/ui/files/editor/`.
+- `crates/minipi-ui/src/ui/` renders typed state and dispatches commands through its `app`, `shell`, `workspace`, and `sessions` modules; `crates/minipi-ui/src/ui.rs` remains the UI facade. Desktop uses `minipi_ui::app::open_app`, delegating to this UI entry point.
 
 ## 2. Signatures
 
@@ -61,7 +61,7 @@ WorkspaceId::from_canonical_root(root: &Path) -> Result<WorkspaceId, IdentityErr
 WorkspaceId::from_persisted_path(path: &Path) -> Result<WorkspaceId, IdentityError>
 OpenTabRegistry::open_or_focus(&mut self, key: WorkspaceTabKey, open: impl FnOnce(&WorkspaceTabKey) -> T) -> Result<OpenTabResult<T>, OpenTabRegistryError>
 WorkspaceSnapshotAdapter::validate_for_restore(snapshot: &WorkspaceSnapshot, service: &WorkspaceService, session_available: impl Fn(&SessionId) -> bool) -> Result<ValidatedWorkspaceSnapshot, WorkspaceRestoreError>
-PersistenceCoordinator::schedule(&mut self, state: UiStateV2) -> Result<u64, String>
+PersistenceCoordinator::schedule(&mut self, state: UiStateV3) -> Result<u64, String>
 PersistenceCoordinator::flush(&self, timeout: Duration) -> Result<u64, String>
 PersistenceCoordinator::shutdown(&mut self, timeout: Duration) -> Result<u64, String>
 PersistenceCoordinator::finalize(self, timeout: Duration) -> PersistenceFinalizeOutcome
@@ -69,16 +69,15 @@ UiMetadataStore::load_workspace_with<R, E>(resolver_for: impl FnOnce(&WorkspaceI
   where R: WorkspaceRestoreResolver, E: Display
 ```
 
-File operations sit behind one module. `src/file/mod.rs` is the only public
-boundary, and its current public surface is limited to `PreviewState`,
-`WorkspaceError`, `WorkspaceNode`, and `WorkspaceService`. File child modules,
-including `editor/controller.rs`, `editor/io.rs`, and `editor/resource.rs`, stay
-private. Phase B2 may add narrow crate-internal re-exports for panel and App
-wiring without exposing nested module paths. `WorkspaceService` and its
-containment and platform write internals live in `src/file/service.rs`, the
-path-indexed tree model in `src/file/tree.rs`, the UI-neutral resource state
-machine in `src/file/state.rs`, and the retained editor, background file I/O,
-and close protocol in `src/file/editor/`.
+File operations sit behind `crates/minipi-backend/src/files.rs`. This facade
+exports selected service, tree, resource and background-I/O types to UI; child
+implementation modules stay crate-internal. `WorkspaceService` and its
+containment/platform-write internals live in `files/service.rs`, the path-indexed
+tree model in `files/tree.rs`, the neutral resource state machine in
+`files/resource.rs`, and background I/O in `files/editor/io.rs`, all within
+backend's `src/`. Retained GPUI input, save-action routing and editor close
+coordination stay in `crates/minipi-ui/src/ui/files/editor/`. Do not widen nested
+implementation paths instead of adding a selected facade export.
 
 ## 3. Contracts
 
@@ -113,7 +112,7 @@ Follow [Composer Model and Thinking](./session-settings-contract.md) for typed s
 
 ### Session history projection
 
-- `src/pi/history/saved.rs::read_saved_history` validates the header identity and hydrates saved history off GPUI, independently of runtime/catalog loading. Current files decode once through `decode_history_batch`; legacy normalization uses the installed SDK's in-memory migration function, never `SessionManager.open` or a JSONL write. The SDK's saved leaf is the last non-header entry; follow its parent chain for active settings, including assistant model metadata, instead of taking the last appended model marker. Preserve all append-order entries for projection/cursor semantics.
+- `crates/minipi-pi/src/history/saved.rs::read_saved_history` validates the header identity and hydrates saved history off GPUI, independently of runtime/catalog loading. Current files decode once through `decode_history_batch`; legacy normalization uses the installed SDK's in-memory migration function, never `SessionManager.open` or a JSONL write. The SDK's saved leaf is the last non-header entry; follow its parent chain for active settings, including assistant model metadata, instead of taking the last appended model marker. Preserve all append-order entries for projection/cursor semantics.
 
 - Decode every `get_entries` payload through `decode_history_batch`; UI code must not switch on raw entry `type` values.
 - Preserve entry `id`, `parentId`, timestamp, append order, and raw payload at the Pi boundary.
@@ -144,26 +143,26 @@ Follow [Composer Model and Thinking](./session-settings-contract.md) for typed s
 
 - Read Pi session JSONL but never modify it directly. Discovery keys historical sessions by the JSONL header `id`, regardless of filename. Before starting `pi --session <path>`, the process supervisor checks that the file's session header `id` matches the requested `SessionId`; missing, invalid, or mismatched headers fail startup before spawning. Keep the correlated `get_state.sessionId` quarantine as the runtime guard if the file changes after validation or Pi returns another identity. New sessions without a file continue to use `--session-id`.
 - Rename through `set_session_name`.
-- GUI metadata version 2 stores application preferences plus project-workspace snapshots. A workspace snapshot stores a validated, GPUI-neutral `DockSnapshot`, navigator state, and expanded workspace-relative directory paths. [Workspace Dock Snapshot](./workspace-dock-snapshot-contract.md) defines its compatibility and UI conversion rules.
+- GUI metadata version 3 (`UiStateV3`) stores application preferences, project/workspace definitions and ordering, active workspace and snapshots. Workspace extraction preserves this existing version; it introduces no migration. A workspace snapshot stores a validated, GPUI-neutral `DockSnapshot`, navigator state, and expanded workspace-relative directory paths. [Workspace Dock Snapshot](./workspace-dock-snapshot-contract.md) defines its compatibility and UI conversion rules.
 - Treat version 1 as retired. Quarantine legacy, corrupt, unsupported, or unrestorable metadata before loading defaults; never partially hydrate or overwrite the invalid source. Recovery defaults have `active_workspace = None` and no workspace snapshots; they never adopt the process current directory.
 - GPUI owns the live recursive pane layout. Persist its dump as neutral `DockSnapshot` data without introducing a second live layout owner. Persist stable session/file panel payloads, never runtime `PanelId` or `NodeId` values.
 - Do not persist unsaved editor text, undo state, live runtime state, loading/error/hover/selection state, or drag state.
 - Coalesce ordinary metadata changes for 300 ms. Serialize, write, flush, `sync_all`, and atomically rename only on the persistence worker, not the UI thread.
 - `active_workspace: Option<WorkspaceId>` is selection, not a hint derived from the process directory. A valid `None` skips resolver construction, mounts no workspace resources, and renders the no-workspace placeholder. A selected workspace is resolved from that exact ID. Persisted IDs are validated lexically without requiring an available directory; live IDs require a canonical existing directory.
 - `load_workspace_with` loads metadata and invokes the resolver factory only for `Some(id)`. `Restored` carries the same validated resolver for mounting. An unavailable selected root retains the metadata and reports availability without falling back to another workspace. A matching resolver that rejects a saved snapshot quarantines the document as `InvalidRestore`. A mismatched resolver must not validate a different workspace.
-- On graceful close, finish dirty-file and active-session decisions, freeze persisted metadata changes, schedule one final complete `UiStateV2` snapshot, then consume the coordinator with `finalize` on a background task before removing the window. `finalize` has one total deadline and returns `Persisted { revision }`, `Failed { error }`, or `TimedOut`; neither a missing worker nor a timeout is success. After a timeout, `Drop` must not retry or extend that deadline.
+- On graceful close, finish dirty-file and active-session decisions, freeze persisted metadata changes, schedule one final complete `UiStateV3` snapshot, then consume the coordinator with `finalize` on a background task before removing the window. `finalize` has one total deadline and returns `Persisted { revision }`, `Failed { error }`, or `TimedOut`; neither a missing worker nor a timeout is success. After a timeout, `Drop` must not retry or extend that deadline.
 - Perform metadata read, quarantine, workspace canonicalization, and restore filesystem validation on the background executor. Apply only the typed result on the GPUI thread and reject stale startup results.
 - Release settled runtimes after the grace period when no queue, dialog, or running activity remains.
 
 ### Workspace
 
 - Canonicalize the workspace root.
-- `src/domain/workspace/restore.rs` owns `WorkspaceRestoreResolver`; `WorkspaceService`
-  implements it in `src/files/service.rs`. Restore and persistence code depend
+- `crates/minipi-domain/src/workspace/restore.rs` owns `WorkspaceRestoreResolver`; `WorkspaceService`
+  implements it in `crates/minipi-backend/src/files/service.rs`. Restore and persistence code depend
   on the trait, not on the file implementation. Dock wire validation belongs to
-  `src/workspaces/dock.rs`.
+  `crates/minipi-backend/src/workspaces/dock.rs`.
 - Reject absolute paths, parent traversal, and canonical targets outside the root.
-- Resolve live file-tab identities through `WorkspaceService::file_id` (`src/file/service.rs`) before registry lookup, registration, focus, or removal. The retained editor controller resolves through the same call in `open_or_focus`, so a symlink alias and its target share one resource. Symlink aliases inside the workspace must converge on one logical tab; symlink escapes are denied.
+- Resolve live file-tab identities through `WorkspaceService::file_id` (`crates/minipi-backend/src/files/service.rs`) before registry lookup, registration, focus, or removal. The retained editor controller resolves through the same call in `open_or_focus`, so a symlink alias and its target share one resource. Symlink aliases inside the workspace must converge on one logical tab; symlink escapes are denied.
 - Validate persisted panel payloads, duplicate logical tabs, layout depth/count, dock version, navigator bounds, and restored paths before `DockArea::load`.
 - Missing but contained file/session resources become unavailable descriptors for later Retry/Remove panels. Invalid or escaping paths invalidate the snapshot.
 - Preview only regular UTF-8 text files up to 1 MiB. Open one file handle, derive metadata from it, and read at most `MAX_PREVIEW_BYTES + 1`; the sentinel byte classifies a growth race as oversized.
@@ -208,7 +207,7 @@ Follow [Composer Model and Thinking](./session-settings-contract.md) for typed s
 | Pi process exits mid-run | mark running activities interrupted; do not replay prompt |
 | extension dialog expires | clear pending dialog and reject late UI response |
 | GUI metadata is corrupt | move it aside and load defaults; preserve Pi sessions |
-| GUI metadata version is 1 or unsupported | quarantine it and start version 2 defaults; do not migrate fields |
+| GUI metadata is legacy or unsupported | quarantine it and start version 3 defaults; do not migrate fields |
 | selected workspace is temporarily unavailable | keep the selected metadata unchanged, report availability, mount nothing, and do not fall back to the process directory |
 | saved workspace fails filesystem/layout validation with a matching available resolver | quarantine the complete source document before creating an unselected default |
 | metadata exceeds 1 MiB or grows during read | stop after limit plus one byte; quarantine as corrupt |
@@ -232,8 +231,8 @@ Follow [Composer Model and Thinking](./session-settings-contract.md) for typed s
 - Good: startup with a saved workspace B while running from directory A validates and mounts B, not A.
 - Base: `active_workspace = None` stays unselected and mounts no workspace service or dock, even if the process directory is valid.
 - Base: an empty session returns `get_state` and `get_entries` with no user messages; the UI stays settled and usable.
-- Base: no version 2 metadata exists; startup renders defaults immediately and applies the background load result when available.
-- Bad: one UI component casts raw JSON fields itself. Move that extraction into `src/pi/protocol.rs` and consume a typed variant.
+- Base: no version 3 metadata exists; startup renders defaults immediately and applies the background load result when available.
+- Bad: one UI component casts raw JSON fields itself. Move that extraction into `crates/minipi-pi/src/protocol.rs` and consume a typed variant.
 - Bad: mark a detached task completed because `bg_run` or `Agent` returned successfully. The result confirms launch, not terminal work state.
 - Bad: parse `<task-id>` or `Status:` from text. Use the structured `details` payload and fall back without inference when it is absent.
 - Bad: a session switch drops another session's runtime. Keep runtimes keyed by session until settled and releasable.
@@ -256,7 +255,7 @@ Follow [Composer Model and Thinking](./session-settings-contract.md) for typed s
 - Detached subagent launch plus individual and grouped completion notifications sharing stable agent IDs.
 - Per-session request and process-generation isolation.
 - Fast provisional session ID generation without collisions.
-- Version 2 metadata round trip, retired-version quarantine, corrupt/unsupported/unrestorable recovery to `active_workspace = None`, bounded reads, debounce coalescing, retry after failure, pre-debounce final snapshot, one-deadline timeout, and final-write errors.
+- Version 3 metadata round trip, retired-version quarantine, corrupt/unsupported/unrestorable recovery to `active_workspace = None`, bounded reads, debounce coalescing, retry after failure, pre-debounce final snapshot, one-deadline timeout, and final-write errors.
 - Restore with selected workspace B and process directory A: verify B's resolver is used and mounted; invalid B paths quarantine; unavailable B retains the selection without fallback. `None` skips the resolver factory and mounts nothing.
 - Close tests assert the final revision is on disk before window removal, late theme/tree metadata changes are rejected, missing coordinator and final schedule failures are not successes, and finalization timeout does not trigger a `Drop` retry.
 - Workspace/tab identity, live and restored symlink-alias convergence, escape rejection, stable missing-file identity, panel payloads, duplicate tabs, unknown panels, dock/layout bounds, and empty-root restoration.
@@ -267,10 +266,10 @@ Follow [Composer Model and Thinking](./session-settings-contract.md) for typed s
 Run:
 
 ```bash
-cargo fmt --check
-cargo check
-cargo test
-cargo clippy --all-targets -- -D warnings
+cargo fmt --all -- --check
+cargo check --workspace --all-targets --locked --offline -j1
+cargo test --workspace --all-targets --locked --offline -j1 -- --test-threads=1
+cargo clippy --workspace --all-targets --all-features --locked --offline -j1 -- -D warnings
 ```
 
 ## 7. Wrong vs Correct
@@ -373,6 +372,6 @@ let preview = workspace.preview(input); // worker/background executor
 let revision = persistence.schedule(metadata.clone())?;
 ```
 
-The file service in `src/file/service.rs` owns containment and canonical file
+The file service in `crates/minipi-backend/src/files/service.rs` owns containment and canonical file
 identity. Preview uses one bounded file handle, and the persistence worker owns
 encoding, flush, and atomic replacement.

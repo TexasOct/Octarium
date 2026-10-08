@@ -1,0 +1,77 @@
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use serde_json::json;
+use tempfile::tempdir;
+
+use super::{
+    ClosePhase, CloseProgress, CloseRequest, CloseStateError, ComposerMode, DEFAULT_STOP_GRACE,
+    EventRejection, RoutedEvent, RuntimeAttachError, ScrollAnchor, SessionResource, StopDirective,
+    WorkspaceSwitchCommit, WorkspaceSwitchError, WorkspaceSwitchPrepare,
+};
+use crate::domain::workspace::{
+    IdentityError, RestorePathError, RestoredPathStatus, WorkspaceFileId, WorkspaceId,
+    WorkspaceRestoreResolver, WorkspaceTabKey,
+};
+use crate::domain::{RuntimeState, SessionId};
+use crate::pi::protocol::{
+    ContentBlock, DecodedRecord, MessageRole, NormalizedMessage, PiEvent, RpcResponse,
+};
+use crate::pi::runtime::{RuntimeEvent, RuntimeEventKind};
+use crate::workspaces::registry::{OpenTabRegistry, OpenTabResult};
+
+fn summary(id: &str) -> crate::domain::SessionSummary {
+    crate::domain::SessionSummary {
+        id: SessionId::new(id),
+        session_file: None,
+        workspace_root: PathBuf::from("/workspace"),
+        name: None,
+        first_message: None,
+        name_display: None,
+        last_activity: 0,
+        runtime_state: RuntimeState::Idle,
+        unread_activity: false,
+    }
+}
+
+fn resource(id: &str) -> SessionResource {
+    SessionResource::new(summary(id))
+}
+
+fn event(session: &str, generation: u64, kind: RuntimeEventKind) -> RuntimeEvent {
+    RuntimeEvent {
+        session_id: SessionId::new(session),
+        generation,
+        kind,
+    }
+}
+
+fn pi_event(session: &str, generation: u64, pi_event: PiEvent) -> RuntimeEvent {
+    event(
+        session,
+        generation,
+        RuntimeEventKind::Record(DecodedRecord::Event(Box::new(pi_event))),
+    )
+}
+
+fn message_end(text: &str) -> PiEvent {
+    PiEvent::MessageEnd {
+        message: NormalizedMessage::new(
+            MessageRole::Assistant,
+            vec![ContentBlock::Text(text.to_owned())],
+            json!({ "role": "assistant" }),
+        ),
+    }
+}
+
+fn queue_update(steering: &[&str]) -> PiEvent {
+    PiEvent::QueueUpdate {
+        steering: steering.iter().map(|item| (*item).to_owned()).collect(),
+        follow_up: Vec::new(),
+    }
+}
+
+mod lifecycle;
+mod routing;
+mod state;
+mod workspace;

@@ -2,7 +2,7 @@
 
 ## Scope and entry points
 
-Apply this contract to `src/ui/sessions/panel/markdown.rs` and conversational text routing. `rows.rs::message_row` renders ordinary user/assistant prose through the Markdown adapter. Strictly valid authored JSON uses literal selectable text. `information/sections.rs` admits only `ContentKind::Text` with Markdown syntax; JSON, incomplete JSON, terminal, source code and actual Thinking keep their literal selection paths.
+Apply this contract to `crates/minipi-ui/src/ui/sessions/panel/markdown.rs` and conversational text routing. `rows.rs::message_row` renders ordinary user/assistant prose through the Markdown adapter. Strictly valid authored JSON uses literal selectable text. `information/sections.rs` admits only `ContentKind::Text` with Markdown syntax; JSON, incomplete JSON, terminal, source code and actual Thinking keep their literal selection paths.
 
 The presentation, provenance, source navigation and scroller owners retain their existing contracts. Markdown does not decode protocol records or mutate normalized source data.
 
@@ -115,7 +115,7 @@ Good: compare stock and configured managed TextView controls, record callback ta
 
 ### 6. Required executed checks
 
-Use `cargo test --locked --offline -j1 --lib ui::sessions::panel::markdown::tests:: -- --test-threads=1` as the original regression loop. Keep all17 original tests and exact failures intact. Minimal controls may isolate stock/configured/plugin behavior, but their pass count must remain separate. Verify actual `TextViewState::push_str`, cumulative replacement, complete/unfinished literal inputs, callback targets, current painted bounds and Source/Plain Copy. Remove temporary probes after retaining their source and raw results.
+Use `cargo test -p minipi-ui --locked --offline -j1 --lib ui::sessions::panel::markdown::tests:: -- --test-threads=1` as the original regression loop. Keep all17 original tests and exact failures intact. Minimal controls may isolate stock/configured/plugin behavior, but their pass count must remain separate. Verify actual `TextViewState::push_str`, cumulative replacement, complete/unfinished literal inputs, callback targets, current painted bounds and Source/Plain Copy. Remove temporary probes after retaining their source and raw results.
 
 Verify host-filtered metadata separately from all-platform offline metadata. An uncached dependency failure remains a raw failed metadata command. Preserve dependency source fingerprints and shared staging. If raw index stat-cache bytes change while logical/staged entries remain equal, record both snapshots and the exact field exception; do not claim byte-identical preservation or infer its writer.
 
@@ -142,7 +142,7 @@ An unclosed candidate is also local. A missing closing bracket must not terminat
 | Paired HTML beside a reference | Literal delimiters retained and shared reference definitions resolved |
 | Full or partial selection after updates | Original source bytes and semantic Plain text remain distinct and exact |
 
-Run `cargo test --locked --offline -j1 --lib reference_label_ast_boundaries -- --test-threads=1` for these six ordinary/mixed controls. They draw the public Markdown path with stock Root, click painted text, drag specific characters, and assert target plus range/document Source/Plain Copy. The full Markdown loop must also retain all17 original tests, direct append and cumulative-update controls, widths/themes and selection leases. Changing product source requires final-source gate receipts; pre-repair passing receipts retain their earlier scope.
+Run `cargo test -p minipi-ui --locked --offline -j1 --lib reference_label_ast_boundaries -- --test-threads=1` for these six ordinary/mixed controls. They draw the public Markdown path with stock Root, click painted text, drag specific characters, and assert target plus range/document Source/Plain Copy. The full Markdown loop must also retain all17 original tests, direct append and cumulative-update controls, widths/themes and selection leases. Changing product source requires final-source gate receipts; pre-repair passing receipts retain their earlier scope.
 
 Wrong: count raw brackets through code spans, recover an outer reference around an existing link, or reject an outer candidate by skipping its whole label. Correct: use maintained AST intervals and emitted reference bounds, reject invalid outer links and continue scanning for eligible inner references.
 
@@ -150,7 +150,7 @@ Wrong: count raw brackets through code spans, recover an outer reference around 
 
 ### 1. Scope and trigger
 
-Use this host for conversational local links and explicit read/edit/write paths. Ordinary, reference, mixed literal and nested-list rendering share the optional host. Literal terminal/source/JSON contents retain their existing selection path.
+Use this host for Markdown local links. Ordinary, reference, mixed literal and nested-list rendering share the optional host. Tool cards, including read/edit/write, do not render separate Open file buttons from their path summaries. Literal terminal/source/JSON contents retain their existing selection path.
 
 ### 2. Signatures
 
@@ -166,11 +166,11 @@ Positive `:line` and `:line:column` suffixes identify the file and do not positi
 
 ### 5. Good, base and bad cases
 
-`/project/src/go.mod:1` opens `src/go.mod` through that project service while Copy retains the suffix. Reopening a loaded dirty file reuses its editor. A stale workspace/closed-owner dialog must not open a replacement project's relative file. A tool's separate Open file control must leave disclosure unchanged.
+`/project/src/go.mod:1` opens `src/go.mod` through that project service while Copy retains the suffix. Reopening a loaded dirty file reuses its editor. A stale workspace/closed-owner dialog must not open a replacement project's relative file. Read/edit/write path summaries remain informational, with no separate Open file control.
 
 ### 6. Required executed checks
 
-Run `cargo test --locked --offline -j1 --lib stream_file_opening_ -- --test-threads=1`. Use actual stock Root links/buttons and observe FilesSurface/dock, editor identity, dirty text, Copy and immediate keyboard input. Include saved-slot explicit selection, passive restore, mixed reference, relative/absolute/location targets, stale/closed owners and denied paths. Stable v4 evidence has seven controls; final-source original17, Markdown, related panel/selection and all-target gates remain required.
+Run `cargo test -p minipi-ui --locked --offline -j1 --lib stream_file_opening_ -- --test-threads=1`. Use actual stock Root links/buttons and observe FilesSurface/dock, editor identity, dirty text, Copy and immediate keyboard input. Include saved-slot explicit selection, passive restore, mixed reference, relative/absolute/location targets, stale/closed owners and denied paths. Stable v4 evidence has seven controls; final-source original17, Markdown, related panel/selection and all-target gates remain required.
 
 ### 7. Wrong versus correct
 

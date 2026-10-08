@@ -6,7 +6,8 @@
 
 ## Overview
 
-This directory contains guidelines for backend development. Fill in each file with your project's specific conventions.
+This directory contains the local desktop's backend and UI contracts. Start with
+the workspace ownership guide before changing packages or cross-package seams.
 
 ---
 
@@ -14,7 +15,7 @@ This directory contains guidelines for backend development. Fill in each file wi
 
 | Guide | Description | Status |
 |-------|-------------|--------|
-| [Directory Structure](./directory-structure.md) | Module organization and file layout | To fill |
+| [Directory Structure](./directory-structure.md) | Six Cargo owners, headless dependencies, public facades, resources and cross-package test seams | Active |
 | [Database Guidelines](./database-guidelines.md) | ORM patterns, queries, migrations | To fill |
 | [Error Handling](./error-handling.md) | Error types, handling strategies | To fill |
 | [Quality Guidelines](./quality-guidelines.md) | Rust/GPUI virtual-window acceptance, frame/action boundaries and shared verification ownership | Active |

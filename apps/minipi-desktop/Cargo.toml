@@ -1,0 +1,18 @@
+[package]
+name = "minipi-desktop"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "minipi-ui"
+path = "src/main.rs"
+
+[dependencies]
+minipi-ui.workspace = true
+gpui-kit.workspace = true
+markdown.workspace = true
+
+[[example]]
+name = "markdown-native-fixture"
+path = "examples/markdown-native-fixture.rs"
+test = false

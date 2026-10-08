@@ -1,0 +1,17 @@
+//! Per-session runtime coordination and retained state, independent of GPUI.
+
+pub(crate) mod resource;
+pub(crate) mod runtime;
+
+pub use resource::settings::{
+    SessionSettings, SettingsFailure, SettingsFailureKind, SettingsIntent, SettingsOperation,
+    SettingsStage,
+};
+pub use resource::{
+    BlockIdentity, ClosePhase, CloseRequest, CloseStateError, ComposerMode, EventRejection,
+    RoutedEvent, RuntimeAttachError, RuntimeLease, SessionResource, StopDirective,
+    TranscriptRevision, WorkspaceSwitchCommit, WorkspaceSwitchError, WorkspaceSwitchPrepare,
+};
+pub use runtime::host::{
+    DeferredIntent, PendingCommand, PendingIntent, PromptReceipt, SessionRuntimeHost,
+};

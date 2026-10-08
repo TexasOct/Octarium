@@ -1,0 +1,3 @@
+//! Pure preference values shared across application boundaries.
+pub mod appearance;
+pub mod locale;

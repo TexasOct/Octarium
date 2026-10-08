@@ -1,0 +1,23 @@
+[package]
+name = "minipi-ui"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "minipi_ui"
+
+[dependencies]
+minipi-domain.workspace = true
+minipi-pi.workspace = true
+minipi-i18n.workspace = true
+minipi-backend.workspace = true
+gpui-kit.workspace = true
+markdown.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+libc.workspace = true
+
+[dev-dependencies]
+gpui-kit = { version = "=0.7.0", features = ["test-support"] }
+tempfile.workspace = true

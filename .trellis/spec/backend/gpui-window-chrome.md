@@ -2,9 +2,12 @@
 
 ## Scope
 
-Use this contract when changing native window options, pane headers, or window controls in `src/ui/shell/chrome.rs`, `src/ui/shell/layout.rs`, and `src/ui/launch.rs`. The public `src/ui.rs` remains a facade. The application has no extra global title-bar row: Sessions, Conversation, and Workspace headers share the top edge.
+Use this contract when changing native window options, pane headers, or window controls in `crates/minipi-ui/src/ui/shell/chrome.rs`, `crates/minipi-ui/src/ui/shell/layout.rs`, and `crates/minipi-ui/src/ui/launch.rs`. The public `crates/minipi-ui/src/ui.rs` remains a facade. The application has no extra global title-bar row: Sessions, Conversation, and Workspace headers share the top edge.
 
-The project currently locks `gpui-kit` and `gpui-component` to 0.6.4 and `gpui-pre` to 0.3.5. Check the locked dependency source again before changing these APIs after an upgrade.
+The project currently locks `gpui-kit`, `gpui-component` and registry `gpui-base`
+to 0.7.0, and `gpui-pre` to 0.3.7. Preserve the exact UI dev dependency with
+`test-support`; see [Directory Structure](./directory-structure.md). Check the
+locked dependency source again before changing these APIs after an upgrade.
 
 ## Window and placement contract
 
@@ -21,7 +24,7 @@ The project currently locks `gpui-kit` and `gpui-component` to 0.6.4 and `gpui-p
 | Windows | Use `WindowControlArea::Drag` for native `HTCAPTION` hit testing. | Mark Min, Max, and Close hit regions with their corresponding `WindowControlArea`; show Restore when maximized. Do not add competing click handlers. |
 | Linux | Spacer only affects layout. | Retain default window decorations and native controls. |
 
-In GPUI 0.3.5, `on_mouse_exit` means the pointer left the **window**, not the element. `on_mouse_move` runs in the bubble phase only while the spacer is hovered; movement while the left button is held is enough to initiate native movement. Use `on_mouse_up_out` for release outside the hitbox and `on_mouse_down_out` to clear stale drag state when the next press begins elsewhere. A hover-exit handler can disarm before the first move callback when the pointer crosses the spacer edge, so omit it from this path.
+The historical GPUI 0.3.5 observation was that `on_mouse_exit` means the pointer left the **window**, not the element. Keep the current spacer handlers and their regression tests: `on_mouse_move` runs in the bubble phase only while the spacer is hovered; movement while the left button is held is enough to initiate native movement. Use `on_mouse_up_out` for release outside the hitbox and `on_mouse_down_out` to clear stale drag state when the next press begins elsewhere. A hover-exit handler can disarm before the first move callback when the pointer crosses the spacer edge, so omit it from this path.
 
 ## Narrow headers
 
@@ -30,6 +33,6 @@ Pane widths can shrink while platform control widths remain fixed. Make header t
 ## Verification
 
 - Unit-test all four Sessions/Workspace visibility combinations against `ChromePlacement` and confirm target-specific window options.
-- Run `cargo fmt --all -- --check`, `cargo check --all-targets`, Clippy, and the test suite. A Cargo build lock or timeout is inconclusive, not a pass or a code failure.
+- Run the workspace formatter, all-target check, strict Clippy and tests in [Directory Structure](./directory-structure.md). A Cargo build lock or timeout is inconclusive, not a pass or a code failure.
 - On macOS, test dragging each available spacer, double click, traffic lights, buttons, banners, pane resizing, session sorting, and narrow sidebars. The flexible spacer is at least 136 px wide.
 - On Windows, repeat the same interactions and inspect the Min/Max/Restore/Close hitboxes at minimum pane widths, maximized and fullscreen. A macOS build cannot prove Windows native hit testing.

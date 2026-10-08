@@ -1,0 +1,18 @@
+[package]
+name = "minipi-backend"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+minipi-domain.workspace = true
+minipi-pi.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+libc.workspace = true
+errno.workspace = true
+sha2.workspace = true
+sys-locale.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

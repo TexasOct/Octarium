@@ -1,0 +1,14 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "Locate current source-backed spec contracts."}
+{"file": ".trellis/spec/backend/directory-structure.md", "reason": "Current six-member ownership, public facades, foo.rs roots, headless dependency and test/resource contracts."}
+{"file": ".trellis/tasks/10-04-split-cargo-workspace/verification.md", "reason": "Independent structural/Rust evidence and remaining native/commit gates; do not treat virtual tests or example compilation as OS acceptance."}
+{"file": ".trellis/tasks/10-04-workspace-remote-refactor/research/parallel-work-map.md", "reason": "Verify branch prerequisites, shared-writer exclusion, immutable-input evidence and final integration."}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Preserve test, GPUI event/frame and quality gates."}
+{"file": ".trellis/tasks/10-04-workspace-remote-refactor/research/current-source-map.md", "reason": "Current source ownership, dependencies, resources and extraction hazards."}
+{"file": ".trellis/spec/backend/ui-module-guidelines.md", "reason": "UI private ownership, public facades, module hierarchy and extraction verification."}
+{"file": ".trellis/spec/backend/pi-rpc-gui-contract.md", "reason": "Pi lifecycle, commands, retained resources and filesystem/persistence boundaries."}
+{"file": ".trellis/spec/backend/session-settings-contract.md", "reason": "Dormant startup and model/thinking selection invariants."}
+{"file": ".trellis/spec/backend/workspace-switch-contract.md", "reason": "Two-phase preparation, exact release acknowledgements and cancellation."}
+{"file": ".trellis/spec/backend/workspace-dock-snapshot-contract.md", "reason": "Neutral dock schema and UI-only GPUI conversion."}
+{"file": ".trellis/spec/backend/markdown-rendering-contract.md", "reason": "Markdown source/selection/virtualization behavior during moves."}
+{"file": ".trellis/spec/backend/i18n-key-contract.md", "reason": "Exact typed key/catalog/argument coverage."}
+{"file": ".trellis/spec/backend/gpui-window-chrome.md", "reason": "Native chrome, close and platform verification."}

@@ -4,7 +4,17 @@
 
 Use this contract when changing session model or thinking controls, selection RPC decoding, retained selection state, or request recovery. It supplements [Pi RPC GUI Contract](./pi-rpc-gui-contract.md) and [UI Module Guidelines](./ui-module-guidelines.md).
 
-Pi owns effective selection, supported levels, defaults, and session JSONL. `src/pi/protocol/settings.rs` decodes typed payloads. `src/pi/offline.rs` runs the embedded session-free SDK helper with read-only file snapshots and memory-backed credential/catalog stores. `src/sessions/resource/settings.rs` owns transient local choices, recorded ancestry settings, and runtime confirmation separately; `src/sessions/runtime/host.rs` owns accepted receipts and unsent work. `src/ui/sessions/controller/opening.rs` loads history and catalogs independently. `src/ui/sessions/controller/settings.rs` coordinates local intents and attached-runtime requests. `src/ui/sessions/panel/settings.rs` renders the retained controls. `src/ui/sessions/resource.rs` remains a compatibility facade.
+Pi owns effective selection, supported levels, defaults, and session JSONL.
+`crates/minipi-pi/src/protocol/settings.rs` decodes typed payloads;
+`crates/minipi-pi/src/offline.rs` runs the embedded session-free SDK helper with
+read-only file snapshots and memory-backed credential/catalog stores.
+`crates/minipi-backend/src/sessions/resource/settings.rs` owns transient local
+choices, recorded ancestry settings and runtime confirmation separately;
+`crates/minipi-backend/src/sessions/runtime/host.rs` owns accepted receipts and
+unsent work. Under `crates/minipi-ui/src/ui/sessions/`, `controller/opening.rs`
+loads history and catalogs independently, `controller/settings.rs` coordinates
+local intents and attached-runtime requests, `panel/settings.rs` renders the
+retained controls, and `resource.rs` remains a compatibility facade.
 
 ## 2. Signatures
 
@@ -22,6 +32,7 @@ Normal requests carry a correlated GUI ID:
 Typed protocol functions take `serde_json::Value`:
 
 ```rust
+decode_payload<T: serde::de::DeserializeOwned>(data: Value) -> Result<T, String>
 decode_model(data: Value) -> Result<AvailableModel, String>
 decode_models(data: Value) -> Result<Vec<AvailableModel>, String>
 decode_levels(data: Value) -> Result<Vec<ThinkingLevel>, String>
@@ -30,6 +41,11 @@ AvailableModel::identity(&self) -> ModelIdentity
 ThinkingLevel::as_str(&self) -> &str
 ThinkingLevel::is_known(&self) -> bool
 ```
+
+The compatibility decoders share `decode_payload` and its Serde error
+translation. `ModelCatalog { models }` and `ThinkingLevels { levels }` are
+exported typed envelopes. Thinking levels serialize as plain strings; known
+names derive from their variant spellings, and unknown strings remain verbatim.
 
 The controller accepts `settings_intent<C: AppContext>(&mut self, id: &SessionId, intent: SettingsIntent, cx: &mut C)`. Intents are `Refresh`, `Model(ModelIdentity)`, `Thinking(ThinkingLevel)`, and `Retry`. The panel sink receives its originating `SessionId`; it never resolves a target from later sidebar or dock selection.
 
@@ -69,7 +85,7 @@ Do not add settings to `UiMetadata`, change global defaults, or patch Pi JSONL. 
 
 ### Installed SDK discovery
 
-`src/pi/offline-settings.mjs` owns SDK discovery for both dormant catalogs and legacy history normalization. Explicit `MINIPI_PI_SDK_PATH` and `PI_PACKAGE_DIR` overrides remain authoritative: a bad explicit SDK directory fails rather than selecting another installation.
+`crates/minipi-pi/src/offline-settings.mjs` owns SDK discovery for both dormant catalogs and legacy history normalization. Explicit `MINIPI_PI_SDK_PATH` and `PI_PACKAGE_DIR` overrides remain authoritative: a bad explicit SDK directory fails rather than selecting another installation.
 
 A selected `MINIPI_PI_PATH` or PATH executable may be a package-owned binary or a managed shell launcher. Follow the launcher's real path and read its sibling `../install/current-version`; the SDK package is `install/releases/<version>/node_modules/@earendil-works/pi-coding-agent`. Walking executable parents alone cannot discover managed releases. Also support `PI_MANAGED_INSTALL_ROOT`. Preserve workspace Node package resolution ahead of the default `~/.pi/agent/install` fallback so an unrelated home installation cannot replace a working local package.
 
@@ -133,11 +149,11 @@ Bad: use display names or filtered row indices as selection identity, infer leve
 - Controller (`controller/tests/settings.rs`): acknowledgement-before-read, clamp/no-op confirmation, read-only recovery, stale startup/state/levels, startup/deferred work, busy/delivery/timeout/exit, idle protection, dormant last-known versus runtime no-op, serialized history and one-shot cursor recovery. `settings_timeout_preserves_history_receipt_for_late_reply_and_retry` asserts the late receipt remains correlated and retry never overlaps history reads.
 - Rendered panel (`panel/tests/settings.rs`): actual pointer opening/search/click and arrow/Enter paths, originating session, busy recheck, unchanged drafts, confirmation focus, Escape, outside-click destination, locale/entity retention, checked thinking interaction, explicit unknown label, and all three draft slots.
 - Native review: final binary with isolated metadata/session roots; searchable provider groups, checked levels, accessible options, long/narrow/short layouts, both locales/themes, pointer/keyboard and focus behavior. Compare UI results with fixture RPC logs. Actual bundled Pi contract checks use dummy local providers and record zero provider requests.
-- SDK discovery (`src/pi/offline-settings.test.mjs`, also run by `pi::offline` Cargo tests): invoke the complete embedded helper with isolated SDK/history fixtures. Cover default home and custom managed roots, direct/symlinked launchers, explicit override precedence, legacy package executables, workspace package resolution, active-version changes, malformed/missing metadata, and failure/fallback behavior. Assert the imported fixture identity and that no launcher ran. A real installed-SDK catalog smoke test must preserve configuration file contents and modification times.
+- SDK discovery (`crates/minipi-pi/src/offline-settings.test.mjs`, also run by `minipi_pi::offline` Cargo tests): invoke the complete embedded helper with isolated SDK/history fixtures. Cover default home and custom managed roots, direct/symlinked launchers, explicit override precedence, legacy package executables, workspace package resolution, active-version changes, malformed/missing metadata, and failure/fallback behavior. Assert the imported fixture identity and that no launcher ran. A real installed-SDK catalog smoke test must preserve configuration file contents and modification times.
 
 Run formatter, locked all-target check/test, strict Clippy, exact Fluent catalog tests, and UI architecture tests. Source/test evidence does not substitute for native popup behavior or actual Pi persistence evidence.
 
-Run the focused discovery suite with `node --test src/pi/offline-settings.test.mjs`.
+Run the focused discovery suite with `node --test crates/minipi-pi/src/offline-settings.test.mjs` and the locked workspace gates in [Directory Structure](./directory-structure.md).
 
 ## 7. Wrong versus correct
 
@@ -196,7 +212,7 @@ Good: conflicting global/project defaults resolve under the SDK trust decision w
 
 ### 6. Required executed checks
 
-Run `cargo run --locked --offline -j1 --example pi_offline_acceptance -- NODE SDK PI_LAUNCHER CURRENT_VERSION RECEIPT_DIR` with verified absolute inputs. Each child clears its environment and supplies isolated HOME, USERPROFILE, agent, workspace, XDG and temporary roots. Record executable/SDK/source fingerprints, raw stdout/stderr/exits, complete file bytes and exact file/directory mtimes, membership, provider connections and HTTP requests, child reap and reader/provider joins. The example checks seventeen production-helper cases and one separately labeled public-SDK virtual-registration case. It validates the embedded helper; it does not establish inherited environment behavior of Rust `run_helper`.
+The earlier acceptance driver used `cargo run --locked --offline -j1 --example pi_offline_acceptance -- NODE SDK PI_LAUNCHER CURRENT_VERSION RECEIPT_DIR` with verified absolute inputs. That example is absent from the accepted workspace baseline; this is a historical receipt contract, not a runnable current target or authority to recreate it. Each driver child clears its environment and supplies isolated HOME, USERPROFILE, agent, workspace, XDG and temporary roots. Record executable/SDK/source fingerprints, raw stdout/stderr/exits, complete file bytes and exact file/directory mtimes, membership, provider connections and HTTP requests, child reap and reader/provider joins. The driver checks seventeen production-helper cases and one separately labeled public-SDK virtual-registration case. It validates the embedded helper; it does not establish inherited environment behavior of Rust `run_helper`. Current workspace discovery tests retain their own narrower evidence scope.
 
 Preserve the unsuccessful seventeen-case pre-repair receipt and its thirteen directory-mtime failures. Discovery stubs and synthetic application capabilities retain their own evidence scope. A wrapper or stub negative control checks driver rejection only and must not count as real SDK acceptance.
 

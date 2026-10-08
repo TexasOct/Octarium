@@ -1,0 +1,43 @@
+pub(crate) mod codec;
+mod command;
+mod content;
+mod decode;
+mod delta;
+mod event;
+mod extension;
+mod message;
+mod response;
+mod rpc;
+mod settings;
+use crate::domain::session::event::SessionEvent;
+pub use crate::domain::session::message::{
+    ContentBlock, ExtensionMethod, ExtensionNotificationLevel, ExtensionRequest, MessageDelta,
+    MessageRole, MessageVisibility, NormalizedMessage,
+};
+pub use crate::pi::activity::{adapt_custom_message, adapt_tool_result};
+pub use command::{PiCommand, PiRequest, StreamingBehavior};
+pub use content::ContentBlockWire;
+pub(crate) use content::normalize_block;
+pub use decode::{decode_record, normalize_message};
+pub use delta::MessageDeltaWire;
+pub use event::{EventWire, KnownEventWire, PiEvent};
+pub use extension::{
+    ExtensionFieldsWire, ExtensionUiRequestWire, ExtensionUiResponse, ExtensionUiResponseKind,
+    ExtensionUiResponsePayload, KnownExtensionMethodWire,
+};
+pub use message::{KnownMessageRoleWire, MessageContentWire, MessageRoleWire, MessageWire};
+pub use response::RpcResponseWire;
+pub use rpc::{DecodedRecord, FrameResult, JsonlDecoder, MAX_RPC_RECORD_BYTES, RpcResponse};
+pub use settings::{
+    AvailableModel, ModelCatalog, ModelIdentity, SelectionSnapshot, ThinkingLevel, ThinkingLevels,
+    decode_levels, decode_model, decode_models, decode_payload, decode_selection,
+};
+
+impl From<PiEvent> for SessionEvent {
+    fn from(event: PiEvent) -> Self {
+        event::into_session_event(event)
+    }
+}
+
+#[cfg(test)]
+mod tests;

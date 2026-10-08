@@ -3,17 +3,18 @@
 ## Scope and trigger
 
 Apply this contract when adding or removing application-owned message keys,
-editing `locales/en-US.ftl` or `locales/zh-CN.ftl`, changing message variables,
+editing `crates/minipi-i18n/locales/en-US.ftl` or
+`crates/minipi-i18n/locales/zh-CN.ftl`, changing message variables,
 or maintaining catalog validation. The key registry lives in
-`src/i18n/message.rs`; Fluent loading and fallback live in
-`src/i18n/catalog.rs`.
+`crates/minipi-i18n/src/message.rs`; Fluent loading and fallback live in
+`crates/minipi-i18n/src/catalog.rs`.
 
 Keep UI, Pi, extension, file, and protocol ownership boundaries unchanged.
 External content is a verbatim value, never a translation lookup key.
 
 ## Signatures and declaration source
 
-One `messages!` invocation generates the `MessageId` enum and both APIs:
+One variants-only `messages!` invocation generates the `MessageId` enum and both APIs:
 
 ```rust
 pub const ALL: &'static [Self];
@@ -38,7 +39,11 @@ derive translation keys from source text or runtime values.
 
 ## Resource and argument contracts
 
-- Rust variants use PascalCase; FTL keys use semantic lowercase kebab-case.
+- Rust variants use ASCII PascalCase identifiers containing only letters and
+  digits and starting with an uppercase letter. Const evaluation derives
+  lowercase kebab-case static key bytes, preserving acronym runs and digits
+  (`FileFilenameNotUtf8` becomes `file-filename-not-utf8`). Invalid identifiers
+  fail const evaluation. Key lookup uses safe UTF-8 conversion without allocation.
 - Registry values and key strings are unique, and the registry is nonempty.
 - Each shipping locale's complete top-level message-ID set equals the
   registry. Compare actual sets, not counts or only the two locales.
@@ -81,7 +86,7 @@ from its returned text, so a returned string alone is not proof of success.
 
 ## Good, base, and bad cases
 
-Base: the existing `LocaleEnglish => "locale-english"` declaration has a
+Base: the existing `LocaleEnglish` declaration derives `locale-english`, has a
 value in both locale resources and formats without arguments.
 
 Good: a new key is declared once, both locale resources contain the same
@@ -94,7 +99,8 @@ falls back to English. That test cannot establish Chinese catalog coverage.
 
 Registry unit tests belong next to the macro. Strict resource checks and
 their in-memory negative fixtures belong in the normal test child module
-`src/i18n/catalog/contract_tests.rs`. They run through ordinary `cargo test`
+`crates/minipi-i18n/src/catalog/contract_tests.rs`. They run through ordinary
+`cargo test -p minipi-i18n`
 without GUI startup, ignored tests, or a custom test feature.
 
 Assert exact locale/registry sets, duplicate and syntax failures, value
@@ -106,16 +112,18 @@ verbatim-preservation tests.
 
 To add a message:
 
-1. Add `Variant => "semantic-key"` to the existing macro invocation.
+1. Add the PascalCase `Variant` to the existing macro invocation; its derived
+   kebab-case key must match the intended Fluent ID and remain unique.
 2. Add its value to both FTL files, with matching variables.
 3. Define typed fixtures for new variable names and semantic assertions for
    new formatting behavior.
 4. Use the enum variant at call sites.
-5. Run `cargo test --locked --lib i18n::catalog`, then normal `cargo test`.
+5. Run `cargo test -p minipi-i18n --lib catalog --locked --offline -j1 -- --test-threads=1`, then the full workspace gates in [Directory Structure](./directory-structure.md).
 
 Removal deletes the declaration and both locale entries together. Rust checks
 remaining variant references; catalog tests check stale translation entries.
-When adding a direct dependency, refresh the root package's lock metadata
+When adding a direct dependency, refresh the member's local package record in
+the root lockfile
 before running checks with `--locked`; do not upgrade resolved crates.
 
 These tests establish catalog completeness and sampled message formatting.

@@ -1,0 +1,217 @@
+use super::{ClosePhase, EventRejection, RoutedEvent, SessionResource};
+use super::{DecodedRecord, PiEvent, RuntimeEvent, RuntimeEventKind, RuntimeState, SessionId};
+use crate::domain::{ActivityState, ConversationPhase};
+
+impl SessionResource {
+    /// Routes one normalized runtime event to its owner resource.
+    ///
+    /// The resource first checks session identity, close phase, and runtime
+    /// generation, so an event for another session, a superseded generation, or
+    /// a released resource can never mutate this state. Typed Pi events are
+    /// applied to the conversation projection. An RPC response is returned to
+    /// the caller untouched: the session controller owns response correlation
+    /// and projection, and this resource never decodes one.
+    pub fn route_runtime_event(&mut self, event: RuntimeEvent) -> RoutedEvent {
+        if let Some(rejection) = self.rejection_for(&event.session_id, event.generation) {
+            return RoutedEvent::Rejected(rejection);
+        }
+
+        match event.kind {
+            RuntimeEventKind::Record(DecodedRecord::Event(pi_event)) => {
+                self.apply_pi_event(*pi_event);
+                RoutedEvent::Applied
+            }
+            RuntimeEventKind::Record(DecodedRecord::Response(response)) => {
+                RoutedEvent::RpcResponse(Box::new(response))
+            }
+            RuntimeEventKind::Record(DecodedRecord::Unknown(raw)) => {
+                self.apply_pi_event(PiEvent::Unknown(raw));
+                RoutedEvent::Applied
+            }
+            RuntimeEventKind::MalformedRecord { line, error } => {
+                // Preserved verbatim from the pre-extraction shell behavior.
+                self.apply_pi_event(PiEvent::Diagnostic(format!(
+                    "Ignored malformed Pi RPC record: {error}. Record: {line}"
+                )));
+                RoutedEvent::Applied
+            }
+            RuntimeEventKind::Stderr(line) => {
+                self.apply_pi_event(PiEvent::Diagnostic(line));
+                RoutedEvent::Applied
+            }
+            RuntimeEventKind::Exited { code } => {
+                self.note_exit(code);
+                RoutedEvent::RuntimeExited { code }
+            }
+        }
+    }
+
+    pub(crate) fn rejection_for(
+        &self,
+        session_id: &SessionId,
+        generation: u64,
+    ) -> Option<EventRejection> {
+        if self.summary.id != *session_id {
+            return Some(EventRejection::ForeignSession);
+        }
+        match self.close {
+            ClosePhase::Closed => return Some(EventRejection::Disposed),
+            ClosePhase::Stopping { .. } => return Some(EventRejection::Closing),
+            ClosePhase::ForceStopping { .. } => return Some(EventRejection::Closing),
+            ClosePhase::Open | ClosePhase::Decision { .. } => {}
+        }
+        if !self.runtime.attached || self.runtime.generation != generation {
+            return Some(EventRejection::StaleGeneration);
+        }
+        None
+    }
+
+    pub fn apply_pi_event(&mut self, pi_event: PiEvent) {
+        if let PiEvent::SessionInfoChanged { name } = pi_event {
+            self.set_name(name);
+            return;
+        }
+        if let PiEvent::MessageStart { message } | PiEvent::MessageEnd { message } = &pi_event {
+            self.cache_first_message(message);
+        }
+        if matches!(pi_event, PiEvent::AgentSettled) {
+            // A background session raises its badge; the foreground session does not.
+            self.summary.unread_activity = !self.presentation.is_active();
+        }
+        let source_len = self.conversation.timeline.len();
+        let generation = self.runtime_generation();
+        match &pi_event {
+            PiEvent::ThinkingLevelChanged { level } => {
+                if !self.settings.operation.as_ref().is_some_and(|op| {
+                    matches!(
+                        op.stage,
+                        super::settings::SettingsStage::Setting
+                            | super::settings::SettingsStage::Synchronizing
+                    )
+                }) && let Some(state) = self.settings.confirmed.as_mut()
+                {
+                    state.thinking_level = Some(level.clone());
+                }
+            }
+            PiEvent::MessageStart { message } => {
+                self.transcript_revision.stream += 1;
+                self.transcript_revision
+                    .start(generation, message.role.clone());
+                if let Some(active) = self.transcript_revision.active.as_mut() {
+                    active.tool_call_id = message.tool_call_id.clone();
+                    active.tool_name = message.tool_name.clone();
+                    active.is_error = message.is_error;
+                }
+            }
+            PiEvent::MessageUpdate { .. } => {
+                self.transcript_revision.stream += 1;
+                if self.transcript_revision.active.is_none() {
+                    self.transcript_revision.start(
+                        generation,
+                        crate::domain::session::message::MessageRole::Assistant,
+                    );
+                }
+            }
+            PiEvent::MessageEnd { .. } => self.transcript_revision.stream += 1,
+            PiEvent::SessionInfoChanged { .. }
+            | PiEvent::AgentStart
+            | PiEvent::AgentEnd { .. }
+            | PiEvent::AgentSettled
+            | PiEvent::TurnStart
+            | PiEvent::TurnEnd { .. }
+            | PiEvent::ToolStart { .. }
+            | PiEvent::ToolUpdate { .. }
+            | PiEvent::ToolEnd { .. }
+            | PiEvent::QueueUpdate { .. }
+            | PiEvent::RetryStart { .. }
+            | PiEvent::RetryEnd { .. }
+            | PiEvent::CompactionStart { .. }
+            | PiEvent::CompactionEnd { .. }
+            | PiEvent::ExtensionRequest(_)
+            | PiEvent::ExtensionNotification { .. }
+            | PiEvent::ExtensionStatus { .. }
+            | PiEvent::ExtensionWidget { .. }
+            | PiEvent::ExtensionTitle { .. }
+            | PiEvent::ExtensionEditorText { .. }
+            | PiEvent::ExtensionError { .. }
+            | PiEvent::BashUpdate { .. }
+            | PiEvent::Diagnostic(_)
+            | PiEvent::Unknown(_) => {}
+        }
+        // Only completion needs the old block correspondence. Other events do
+        // not clone the stream or committed payloads.
+        let completion = match &pi_event {
+            PiEvent::MessageEnd { .. } => {
+                Some(self.conversation.streaming.as_ref().map(|stream| {
+                    stream
+                        .blocks
+                        .iter()
+                        .map(|(index, block)| (*index, super::BlockIdentity::of(block)))
+                        .collect()
+                }))
+            }
+            _ => None,
+        };
+        self.summary.runtime_state = runtime_state_after(&pi_event, &self.summary.runtime_state);
+        self.conversation.apply(pi_event);
+        if source_len != self.conversation.timeline.len() {
+            self.transcript_revision.sources += 1;
+        }
+        if let Some(old_blocks) = completion {
+            self.transcript_revision.complete(
+                old_blocks.as_ref(),
+                &self.conversation.timeline[source_len..],
+                source_len,
+                generation,
+            );
+        }
+    }
+
+    pub fn note_exit(&mut self, code: Option<i32>) {
+        self.settings.invalidate_runtime();
+        let settled = matches!(self.conversation.phase, ConversationPhase::Settled);
+        self.summary.runtime_state = if settled {
+            RuntimeState::Dormant
+        } else {
+            RuntimeState::Crashed {
+                reason: format!("Pi RPC exited with status {code:?}"),
+            }
+        };
+        if !settled {
+            for activity in self.conversation.activities.values_mut() {
+                if activity.state == ActivityState::Running {
+                    activity.state = ActivityState::Interrupted;
+                }
+            }
+        }
+        self.runtime.attached = false;
+        self.transcript_revision.retire();
+    }
+}
+
+/// Runtime-state transition for one typed Pi event.
+///
+/// This is the resource-side single source of truth for the catalog badge. It
+/// replaces the shell-level helper of the same shape once session resources own
+/// runtime state.
+pub(super) fn runtime_state_after(event: &PiEvent, current: &RuntimeState) -> RuntimeState {
+    match event {
+        PiEvent::AgentStart | PiEvent::TurnStart | PiEvent::MessageStart { .. } => {
+            RuntimeState::Running
+        }
+        PiEvent::AgentSettled => RuntimeState::Idle,
+        PiEvent::RetryStart { .. } => RuntimeState::Retrying,
+        PiEvent::RetryEnd { .. } => RuntimeState::Running,
+        PiEvent::CompactionStart { .. } => RuntimeState::Compacting,
+        PiEvent::CompactionEnd { will_retry, .. } => {
+            if *will_retry {
+                RuntimeState::Retrying
+            } else {
+                RuntimeState::Running
+            }
+        }
+        PiEvent::ExtensionRequest(_) => RuntimeState::WaitingForInput,
+        PiEvent::ExtensionError { .. } => current.clone(),
+        _ => current.clone(),
+    }
+}

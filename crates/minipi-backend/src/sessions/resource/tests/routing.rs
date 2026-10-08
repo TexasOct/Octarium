@@ -1,0 +1,300 @@
+use super::{
+    ClosePhase, CloseRequest, DecodedRecord, EventRejection, Instant, PiEvent, RoutedEvent,
+    RpcResponse, RuntimeAttachError, RuntimeEventKind, RuntimeState, event, json, message_end,
+    pi_event, resource,
+};
+
+#[test]
+fn settled_runtime_release_retains_the_logical_scroll_anchor() {
+    let mut resource = resource("idle-release");
+    resource.attach_runtime(1).unwrap();
+    resource.drafts_mut().prompt = "kept draft".to_owned();
+    resource.scroll_mut().anchor_to("row-1", 4.0);
+    resource.route_runtime_event(pi_event("idle-release", 1, PiEvent::AgentSettled));
+    // The idle-release worker applies this same resource transition after its
+    // exact generation stop acknowledgement; timer/worker coverage stays in UI.
+    resource.note_exit(None);
+    assert_eq!(resource.runtime_state(), &RuntimeState::Dormant);
+    assert_eq!(resource.drafts().prompt, "kept draft");
+    assert_eq!(resource.scroll().anchor().unwrap().item_id.clone(), "row-1");
+}
+
+#[test]
+fn events_never_mutate_another_session_resource() {
+    let mut first = resource("session-a");
+    let mut second = resource("session-b");
+    first.attach_runtime(1).unwrap();
+    second.attach_runtime(1).unwrap();
+
+    let intruder = pi_event("session-a", 1, PiEvent::Diagnostic("for a".into()));
+    assert_eq!(
+        second.route_runtime_event(intruder),
+        RoutedEvent::Rejected(EventRejection::ForeignSession)
+    );
+    assert!(second.conversation().timeline.is_empty());
+    assert_eq!(second.runtime_state(), &RuntimeState::Starting);
+
+    let genuine = pi_event("session-a", 1, PiEvent::Diagnostic("for a".into()));
+    assert_eq!(first.route_runtime_event(genuine), RoutedEvent::Applied);
+    assert_eq!(first.conversation().timeline.len(), 1);
+    assert!(second.conversation().timeline.is_empty());
+}
+
+#[test]
+fn attaching_a_second_runtime_is_rejected() {
+    let mut resource = resource("session-1");
+    let lease = resource.attach_runtime(1).unwrap();
+    assert_eq!(lease.generation(), 1);
+    assert_eq!(resource.runtime_state(), &RuntimeState::Starting);
+    assert_eq!(
+        resource.attach_runtime(2),
+        Err(RuntimeAttachError::AlreadyAttached { generation: 1 })
+    );
+
+    assert!(resource.detach_runtime(lease));
+    assert!(!resource.has_runtime());
+    assert!(resource.attach_runtime(2).is_ok());
+}
+
+#[test]
+fn late_generation_events_are_rejected_after_a_runtime_replacement() {
+    let mut resource = resource("session-1");
+    resource.attach_runtime(1).unwrap();
+    assert_eq!(
+        resource.route_runtime_event(pi_event("session-1", 1, PiEvent::AgentStart)),
+        RoutedEvent::Applied
+    );
+    assert_eq!(resource.runtime_state(), &RuntimeState::Running);
+
+    assert_eq!(
+        resource.route_runtime_event(event(
+            "session-1",
+            1,
+            RuntimeEventKind::Exited { code: Some(3) }
+        )),
+        RoutedEvent::RuntimeExited { code: Some(3) }
+    );
+    assert!(matches!(
+        resource.runtime_state(),
+        RuntimeState::Crashed { .. }
+    ));
+
+    resource.attach_runtime(2).unwrap();
+    assert_eq!(
+        resource.route_runtime_event(pi_event("session-1", 1, PiEvent::AgentStart)),
+        RoutedEvent::Rejected(EventRejection::StaleGeneration)
+    );
+    assert_eq!(
+        resource.route_runtime_event(pi_event("session-1", 2, PiEvent::AgentStart)),
+        RoutedEvent::Applied
+    );
+    assert_eq!(resource.runtime_state(), &RuntimeState::Running);
+}
+
+#[test]
+fn events_without_an_attached_runtime_are_stale() {
+    let mut resource = resource("session-1");
+    assert_eq!(
+        resource.route_runtime_event(pi_event("session-1", 1, PiEvent::AgentStart)),
+        RoutedEvent::Rejected(EventRejection::StaleGeneration)
+    );
+    assert_eq!(resource.runtime_state(), &RuntimeState::Idle);
+}
+
+#[test]
+fn inactive_resources_keep_applying_model_updates() {
+    let mut resource = resource("session-1");
+    resource.attach_runtime(1).unwrap();
+    resource.set_active(false);
+    resource.drafts_mut().prompt = "keep me".into();
+    resource.scroll_mut().anchor_to("entry-1", 5.0);
+    resource.set_expanded("entry-1", true);
+
+    assert_eq!(
+        resource.route_runtime_event(pi_event("session-1", 1, message_end("background"))),
+        RoutedEvent::Applied
+    );
+    assert_eq!(resource.conversation().timeline.len(), 1);
+    assert!(!resource.is_active());
+    assert!(!resource.mounts_conversation());
+    assert_eq!(resource.drafts().prompt, "keep me");
+    assert_eq!(resource.scroll().anchor().unwrap().item_id, "entry-1");
+    assert!(resource.is_expanded("entry-1"));
+    assert_eq!(resource.runtime_state(), &RuntimeState::Starting);
+
+    // The catalog runtime badge keeps updating while the panel is suspended.
+    assert_eq!(
+        resource.route_runtime_event(pi_event("session-1", 1, PiEvent::AgentStart)),
+        RoutedEvent::Applied
+    );
+    assert_eq!(resource.runtime_state(), &RuntimeState::Running);
+
+    assert_eq!(
+        resource.route_runtime_event(pi_event("session-1", 1, PiEvent::AgentSettled)),
+        RoutedEvent::Applied
+    );
+    assert_eq!(resource.runtime_state(), &RuntimeState::Idle);
+    assert!(resource.summary().unread_activity);
+    assert!(!resource.is_active());
+    assert_eq!(resource.conversation().timeline.len(), 1);
+    assert_eq!(resource.scroll().anchor().unwrap().offset, 5.0);
+
+    resource.set_active(true);
+    assert!(!resource.summary().unread_activity);
+    assert!(resource.mounts_conversation());
+    assert!(!resource.uses_queue_drafts());
+    assert_eq!(resource.conversation().timeline.len(), 1);
+    assert_eq!(resource.drafts().prompt, "keep me");
+    assert!(resource.is_expanded("entry-1"));
+}
+
+#[test]
+fn transport_diagnostics_and_unknown_records_land_in_the_owning_conversation() {
+    let mut resource = resource("session-1");
+    resource.attach_runtime(1).unwrap();
+
+    assert_eq!(
+        resource.route_runtime_event(event(
+            "session-1",
+            1,
+            RuntimeEventKind::Stderr("boom".into())
+        )),
+        RoutedEvent::Applied
+    );
+    assert_eq!(
+        resource.route_runtime_event(event(
+            "session-1",
+            1,
+            RuntimeEventKind::MalformedRecord {
+                line: "{".into(),
+                error: "unexpected end of input".into(),
+            }
+        )),
+        RoutedEvent::Applied
+    );
+    assert_eq!(
+        resource.route_runtime_event(event(
+            "session-1",
+            1,
+            RuntimeEventKind::Record(DecodedRecord::Unknown(json!({ "type": "brand_new" })))
+        )),
+        RoutedEvent::Applied
+    );
+
+    let timeline = &resource.conversation().timeline;
+    assert_eq!(timeline.len(), 3);
+    assert_eq!(
+        timeline[1],
+        crate::domain::TimelineItem::Diagnostic(
+            "Ignored malformed Pi RPC record: unexpected end of input. Record: {".into()
+        )
+    );
+    assert!(matches!(
+        timeline.last(),
+        Some(crate::domain::TimelineItem::Unknown(_))
+    ));
+}
+
+#[test]
+fn rpc_responses_are_handed_back_without_touching_the_model() {
+    let mut resource = resource("session-1");
+    resource.attach_runtime(1).unwrap();
+    let response = RpcResponse {
+        id: Some("gui-1".into()),
+        command: Some("get_state".into()),
+        success: true,
+        data: Some(json!({ "sessionId": "session-1" })),
+        error: None,
+        raw: json!({ "type": "response" }),
+    };
+
+    match resource.route_runtime_event(event(
+        "session-1",
+        1,
+        RuntimeEventKind::Record(DecodedRecord::Response(response.clone())),
+    )) {
+        RoutedEvent::RpcResponse(actual) => assert_eq!(*actual, response),
+        other => panic!("expected an RPC response handoff, got {other:?}"),
+    }
+    assert!(resource.conversation().timeline.is_empty());
+    assert_eq!(resource.runtime_state(), &RuntimeState::Starting);
+}
+
+#[test]
+fn idle_session_with_a_live_process_releases_its_generation_without_prompting() {
+    let mut resource = resource("session-1");
+    resource.attach_runtime(1).unwrap();
+    assert_eq!(
+        resource.route_runtime_event(pi_event("session-1", 1, PiEvent::AgentSettled)),
+        RoutedEvent::Applied
+    );
+    assert_eq!(resource.runtime_state(), &RuntimeState::Idle);
+    assert!(!resource.has_active_work());
+
+    let now = Instant::now();
+    // No Stop and Close / Cancel prompt for an idle session.
+    assert_eq!(
+        resource.request_close(now),
+        CloseRequest::ReleaseRuntime { generation: 1 }
+    );
+    assert!(!resource.is_disposed());
+    assert!(
+        resource.has_runtime(),
+        "ownership is retained until the ack"
+    );
+    assert!(matches!(
+        resource.close_phase(),
+        ClosePhase::Stopping { generation: 1, .. }
+    ));
+    assert_eq!(resource.request_close(now), CloseRequest::AlreadyClosing);
+    assert_eq!(
+        resource.route_runtime_event(pi_event("session-1", 1, PiEvent::AgentStart)),
+        RoutedEvent::Rejected(EventRejection::Closing)
+    );
+
+    // A stop completion for another generation is ignored.
+    assert!(!resource.note_stopped(2));
+    assert!(resource.has_runtime());
+    assert!(matches!(
+        resource.close_phase(),
+        ClosePhase::Stopping { generation: 1, .. }
+    ));
+
+    assert!(resource.note_stopped(1));
+    assert!(resource.is_disposed());
+    assert!(!resource.has_runtime());
+}
+
+#[test]
+fn backward_or_reused_attach_generations_are_rejected() {
+    let mut resource = resource("session-1");
+    let first = resource.attach_runtime(1).unwrap();
+    assert!(resource.detach_runtime(first));
+
+    assert_eq!(
+        resource.attach_runtime(1),
+        Err(RuntimeAttachError::StaleGeneration {
+            generation: 1,
+            latest: 1,
+        })
+    );
+    assert_eq!(
+        resource.attach_runtime(0),
+        Err(RuntimeAttachError::StaleGeneration {
+            generation: 0,
+            latest: 1,
+        })
+    );
+
+    let second = resource.attach_runtime(2).unwrap();
+    assert_eq!(second.generation(), 2);
+    assert!(resource.detach_runtime(second));
+    assert_eq!(
+        resource.attach_runtime(2),
+        Err(RuntimeAttachError::StaleGeneration {
+            generation: 2,
+            latest: 2,
+        })
+    );
+    assert!(resource.attach_runtime(3).is_ok());
+}

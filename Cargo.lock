@@ -4118,23 +4118,76 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
 
 [[package]]
-name = "minipi-ui"
+name = "minipi-backend"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "errno",
- "fluent-bundle",
- "fluent-syntax",
- "gpui-kit",
- "jiff",
  "libc",
- "markdown",
+ "minipi-domain",
+ "minipi-pi",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "sys-locale",
  "tempfile",
+]
+
+[[package]]
+name = "minipi-desktop"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "markdown",
+ "minipi-ui",
+]
+
+[[package]]
+name = "minipi-domain"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "minipi-i18n"
+version = "0.1.0"
+dependencies = [
+ "fluent-bundle",
+ "fluent-syntax",
+ "jiff",
+ "minipi-domain",
  "unic-langid",
+]
+
+[[package]]
+name = "minipi-pi"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "minipi-domain",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "minipi-ui"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "gpui-kit",
+ "libc",
+ "markdown",
+ "minipi-backend",
+ "minipi-domain",
+ "minipi-i18n",
+ "minipi-pi",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

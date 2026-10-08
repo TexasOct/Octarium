@@ -170,12 +170,14 @@ An index stat-cache change is separate from a changed staged blob; never restore
 an older index over concurrent staging. Do not attribute a disappearance from
 timing alone.
 
-An isolated fixture needs its own package artifacts. A shared Cargo target can
-reuse the normal application despite source-copy hooks. Clone dependency
-artifacts into a private target, clear only this package's artifacts in that
-clone (including its exact `debug/build/minipi-ui` directory), and check the
-fixture switch in the resulting binary before native capture. Keep the normal
-product target intact. Build success alone does not establish which source ran.
+An isolated fixture needs rebuilt desktop and UI package artifacts. A shared
+Cargo target can reuse the normal application despite source-copy hooks. Clone
+dependency artifacts into a private target and invalidate the exact
+`minipi-desktop` and `minipi-ui` package artifacts there, including their own
+`debug/build/` directories when present. Check the fixture switch in the resulting
+binary before native capture. Keep the normal product target intact. Build
+success alone does not establish which source ran. Package and target ownership
+follow [Directory Structure](./directory-structure.md).
 
 ### Keep filesystem capability tests portable
 

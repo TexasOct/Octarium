@@ -2,13 +2,13 @@
 
 ## 1. Scope and trigger
 
-Use this contract when changing workspace layout persistence, dock state types, panel encoding, or the boundary between `src/workspaces/`, `src/persistence/`, and `src/ui/workspace/`.
+Use this contract when changing workspace layout persistence, dock state types, panel encoding, or the boundary between `crates/minipi-backend/src/workspaces/`, `crates/minipi-backend/src/persistence/`, and `crates/minipi-ui/src/ui/workspace/`.
 
-Workspace and persistence code own data and validation. GPUI Kit adapters belong in `src/ui/workspace/snapshot.rs`; mounted layout and retained panels belong in `src/ui/workspace/dock.rs`.
+Workspace and persistence code own data and validation. GPUI Kit adapters belong in `crates/minipi-ui/src/ui/workspace/snapshot.rs`; mounted layout and retained panels belong in `crates/minipi-ui/src/ui/workspace/dock.rs`.
 
 ## 2. Signatures
 
-The neutral types are declared in `workspaces::dock`:
+The neutral types are declared in `minipi_backend::workspaces::dock`:
 
 ```rust
 DockSnapshot
@@ -93,9 +93,9 @@ Compatibility tests belong under the UI snapshot adapter so neutral workspace te
 
 Retain workspace/persistence validation tests and recursive UI restore tests for unavailable placeholders, active indexes, asynchronous saved-slot replacement, live snapshot capture, and unchanged mounted layout after invalid input.
 
-`tests/ui_architecture.rs` scans workspace and persistence sources, including tests, for GPUI and UI dependencies. It also tests the scanner against ordinary, grouped, aliased, and qualified imports. The lexical check complements compilation and behavior tests.
+`crates/minipi-ui/tests/ui_architecture.rs` scans backend workspace and persistence sources, including tests, for GPUI and UI dependencies. It also tests the scanner against ordinary, grouped, aliased, and qualified imports. The lexical check complements compilation and behavior tests.
 
-Run formatting, all-target compilation, Clippy with warnings denied, and all-target tests after changing this boundary.
+Run the workspace formatting, all-target compilation, strict Clippy and all-target tests in [Directory Structure](./directory-structure.md) after changing this boundary.
 
 ## 7. Wrong and correct
 

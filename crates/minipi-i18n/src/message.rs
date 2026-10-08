@@ -1,0 +1,460 @@
+//! Typed application copy and owned arguments, evaluated only at presentation.
+
+mod key;
+
+macro_rules! messages {
+    ($($variant:ident),+ $(,)?) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub enum MessageId { $($variant),+ }
+        impl MessageId {
+            pub const ALL: &'static [Self] = &[$(Self::$variant),+];
+            pub const fn key(self) -> &'static str {
+                match self {
+                    $(Self::$variant => {
+                        const NAME: &str = stringify!($variant);
+                        const BYTES: [u8; key::len(NAME)] = key::bytes(NAME);
+                        match std::str::from_utf8(&BYTES) {
+                            Ok(key) => key,
+                            Err(_) => panic!("message key must be ASCII"),
+                        }
+                    }),+
+                }
+            }
+        }
+    };
+}
+
+messages! {
+    LocaleSystemDefault,
+    LocaleEnglish,
+    LocaleChinese,
+    LocaleTooltip,
+    LocaleAccessibility,
+    SettingsSaveFailed,
+    SettingsReadFailed,
+    CoreUnavailable,
+    CoreReadFailed,
+    CoreSaveFailed,
+    CountQueuedMessages,
+    CountdownRemaining,
+    TimeJustNow,
+    TimeSecondsPast,
+    TimeSecondsFuture,
+    TimeMinutesPast,
+    TimeMinutesFuture,
+    TimeHoursPast,
+    TimeHoursFuture,
+    TimeDaysPast,
+    TimeDaysFuture,
+    TimeAbsolute,
+    TimeAbsoluteUtc,
+    TimeUnavailable,
+    SizeBytes,
+    SizeKib,
+    SizeMib,
+    SizeGib,
+    AppSessionNamePlaceholder,
+    AppNewSessionName,
+    AppProjectNamePlaceholder,
+    AppProjectDescriptionPlaceholder,
+    SessionComposerPlaceholder,
+    SessionExtensionResponsePlaceholder,
+    SessionCommandDisconnected,
+    SessionCommandRefused,
+    SessionExtensionStale,
+    SessionExtensionDisconnected,
+    SessionExtensionRefused,
+    SessionStopDisconnected,
+    SessionEndDisconnected,
+    SessionRuntimeCrashNotice,
+    SessionRuntimeIdle,
+    SessionRuntimeStarting,
+    SessionRuntimeReady,
+    SessionRuntimeRunning,
+    SessionRuntimeWaiting,
+    SessionRuntimeRetrying,
+    SessionRuntimeCompacting,
+    SessionRuntimeStopping,
+    SessionRuntimeCrashed,
+    SessionPhaseQueued,
+    SessionPhaseStreaming,
+    SessionPhaseRetrying,
+    SessionPhaseCompacting,
+    SessionPhaseWaiting,
+    SessionPhaseFailed,
+    SessionPhaseAborted,
+    SessionActivityQueued,
+    SessionActivityRunning,
+    SessionActivityWaiting,
+    SessionActivityDone,
+    SessionActivityFailed,
+    SessionActivityCancelled,
+    SessionActivityInterrupted,
+    SessionKindTool,
+    SessionKindBackgroundTask,
+    SessionKindSubagent,
+    SessionKindRetry,
+    SessionKindCompaction,
+    SessionKindBash,
+    SessionRoleSystem,
+    SessionRoleUser,
+    SessionRoleAssistant,
+    SessionRoleToolResult,
+    SessionRoleBash,
+    SessionRoleBranchSummary,
+    SessionRoleCompactionSummary,
+    SessionNotificationInfo,
+    SessionNotificationWarning,
+    SessionNotificationError,
+    SessionActivityIdentity,
+    SessionStructuredDetailsFor,
+    SessionStructuredDetails,
+    SessionActivity,
+    SessionNoActiveTools,
+    SessionQueueSummary,
+    SessionModePrompt,
+    SessionModeSteer,
+    SessionModeFollowUp,
+    SessionModelUnavailable,
+    SessionModelSelect,
+    SessionModelSearch,
+    SessionModelsEmpty,
+    SessionModelsNoMatch,
+    SessionThinkingSelect,
+    SessionThinkingUnavailable,
+    SessionThinkingUnsupported,
+    SessionSettingsLoading,
+    SessionSettingsChanging,
+    SessionSettingsSynchronizing,
+    SessionSettingsRetry,
+    SessionSettingsReadFailed,
+    SessionSettingsRejected,
+    SessionSettingsSyncFailed,
+    SessionSettingsUnknownOutcome,
+    SessionSettingsBusy,
+    SessionSettingsLastKnown,
+    SessionSteer,
+    SessionFollowUp,
+    SessionMessagePi,
+    SessionThinkingOff,
+    SessionThinkingMinimal,
+    SessionThinkingLow,
+    SessionThinkingMedium,
+    SessionThinkingHigh,
+    SessionThinkingXhigh,
+    SessionThinkingMax,
+    SessionThinkingUnknown,
+    SessionThinkingLevel,
+    SessionStop,
+    SessionStopAccessibility,
+    SessionEnd,
+    SessionEndAccessibility,
+    SessionSend,
+    SessionSendAccessibility,
+    SessionConfirm,
+    SessionDecline,
+    SessionSubmit,
+    SessionCancel,
+    SessionExtensionResponse,
+    SessionExtensionEditorResponse,
+    SessionExtensionWidgets,
+    SessionExtensionSelect,
+    SessionExtensionConfirm,
+    SessionExtensionInput,
+    SessionExtensionEditor,
+    SessionExtensionExpires,
+    SessionExtensionRequest,
+    SessionExtensionMethodRequest,
+    SessionExtensionTitle,
+    SessionExtensionBelongs,
+    SessionExtensionBelongsExpires,
+    SessionUnreadActivity,
+    SessionConversation,
+    SessionJumpLatest,
+    SessionSuspended,
+    SessionTimelineRow,
+    SessionNoConversation,
+    SessionThinking,
+    SessionInput,
+    SessionOutput,
+    SessionToolTitle,
+    SessionImageType,
+    SessionImageUnknownType,
+    SessionUnknownContentBlock,
+    SessionEmptyMessage,
+    SessionMessageError,
+    SessionExpandRecord,
+    SessionCollapseRecord,
+    SessionNotificationUnknown,
+    SessionDiagnostic,
+    SessionRawRecord,
+    SessionMessageRoleSystem,
+    SessionMessageRoleUser,
+    SessionMessageRoleAssistant,
+    SessionMessageRoleToolResult,
+    SessionMessageRoleBash,
+    SessionMessageRoleBranchSummary,
+    SessionMessageRoleCompactionSummary,
+    SessionNavigator,
+    SessionAppearance,
+    SessionNew,
+    SessionArchiveBusy,
+    SessionArchiveFailed,
+    SessionArchived,
+    SessionArchiveAgeNow,
+    SessionArchiveAgeMinutes,
+    SessionArchiveAgeHours,
+    SessionArchiveAgeDays,
+    ShellWorkspaceHeading,
+    ShellHideFiles,
+    ShellShowFiles,
+    ShellRefreshFiles,
+    ShellSelectWorkspacePrompt,
+    ShellWorkspaceUnavailable,
+    ShellEmptyCenter,
+    ShellEmptyCenterHint,
+    ShellCreateSession,
+    NavigatorProjects,
+    NavigatorEmptyProjects,
+    NavigatorNoWorkspace,
+    NavigatorAddProject,
+    NavigatorNewWorkspace,
+    NavigatorProjectOptions,
+    NavigatorWorkspaceOptions,
+    NavigatorRename,
+    NavigatorSave,
+    NavigatorCancel,
+    NavigatorRetry,
+    NavigatorRenameFailed,
+    NavigatorRenameDuplicate,
+    NavigatorRenameInvalid,
+    NavigatorRemoveProject,
+    NavigatorRemoveProjectConfirm,
+    NavigatorRemoveWorkspace,
+    NoticeMetadataRecovered,
+    NoticeDismiss,
+    NoticePiNeedsInput,
+    NoticeInputNeeded,
+    NoticeBackgroundSessionNeedsInput,
+    NoticeOpen,
+    NoticeStopActiveWorkAndClose,
+    NoticeStopAndClose,
+    NoticeCancel,
+    AppearanceHeading,
+    AppearanceColorHeading,
+    AppearanceLight,
+    AppearanceDark,
+    AppearanceSystem,
+    AppearanceModeAccessibility,
+    AppearanceThemePresetAccessibility,
+    ThemePresetTeal,
+    ThemePresetCyan,
+    ThemePresetBlue,
+    ThemePresetIndigo,
+    ThemePresetViolet,
+    ThemePresetRose,
+    ThemePresetAmber,
+    ThemePresetGreen,
+    FileDraft,
+    FileEmptyFolder,
+    FileLoading,
+    FileFolderNotLoaded,
+    FileLoadingFolder,
+    FileUnsupportedFilename,
+    FileUnsupportedFilenames,
+    FileFilenameNotUtf8,
+    FileSymbolicLink,
+    FileFolder,
+    FileOpenFile,
+    FileAccessDenied,
+    FileNotFound,
+    FileFolderNotFound,
+    FileFolderUnreadable,
+    FileCannotOpen,
+    FileOperationFailed,
+    FileActionFailed,
+    FileSave,
+    FileClose,
+    FileStatusSaved,
+    FileStatusDirty,
+    FileStatusSaving,
+    FileStatusConflict,
+    FileStatusDeleted,
+    FileStatusUnsupported,
+    FileStatusFailed,
+    FileClosePrompt,
+    FileConflictPrompt,
+    FileDeletedPrompt,
+    FileWaitingForWrite,
+    FileSaveAction,
+    FileDiscard,
+    FileCancel,
+    FileReload,
+    FileOverwrite,
+    FileDiscardAndClose,
+    FileRecreate,
+    WorkspaceWaitForClose,
+    WorkspaceFinishOrCancelFirst,
+    WorkspaceUnregistered,
+    WorkspaceMissingProject,
+    WorkspaceReadyToSwitch,
+    WorkspaceUnavailableReason,
+    WorkspaceCloseTab,
+    WorkspacePanelUnavailable,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum UiValue {
+    /// External content is interpolated unchanged, never treated as a key.
+    Text(String),
+    Integer(i64),
+    Unsigned(u64),
+    Decimal(f64),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum UiText {
+    Message {
+        id: MessageId,
+        args: Vec<(&'static str, UiValue)>,
+    },
+    Verbatim(String),
+}
+
+impl UiText {
+    pub fn message(id: MessageId) -> Self {
+        Self::Message {
+            id,
+            args: Vec::new(),
+        }
+    }
+
+    pub fn with_arg(mut self, name: &'static str, value: UiValue) -> Self {
+        if let Self::Message { args, .. } = &mut self {
+            args.push((name, value));
+        }
+        self
+    }
+
+    pub fn verbatim(value: impl Into<String>) -> Self {
+        Self::Verbatim(value.into())
+    }
+}
+
+#[cfg(test)]
+pub(super) mod registry_tests {
+    use super::{MessageId, key};
+    use std::collections::{BTreeSet, HashSet};
+
+    // Exercise acronym collisions that ordinary Rust naming conventions avoid.
+    #[allow(clippy::upper_case_acronyms)]
+    mod conversion_fixture {
+        use super::key;
+        messages! { HttpURLValue, URL2Value, Utf8, FileFilenameNotUtf8, Http, HTTP }
+    }
+
+    #[test]
+    fn static_keys_work_in_const_context_and_preserve_acronyms_and_digits() {
+        use conversion_fixture::MessageId as Fixture;
+        const KEY: &str = MessageId::FileFilenameNotUtf8.key();
+        const KEYS: [&str; 4] = [
+            Fixture::HttpURLValue.key(),
+            Fixture::URL2Value.key(),
+            Fixture::Utf8.key(),
+            Fixture::FileFilenameNotUtf8.key(),
+        ];
+        assert_eq!(KEY, "file-filename-not-utf8");
+        assert_eq!(KEYS, ["http-url-value", "url2-value", "utf8", KEY]);
+        assert_eq!(
+            Fixture::ALL,
+            &[
+                Fixture::HttpURLValue,
+                Fixture::URL2Value,
+                Fixture::Utf8,
+                Fixture::FileFilenameNotUtf8,
+                Fixture::Http,
+                Fixture::HTTP,
+            ]
+        );
+        assert!(
+            validate_keys(&[Fixture::Http.key(), Fixture::HTTP.key()])
+                .unwrap_err()
+                .contains("duplicate registry key: http")
+        );
+    }
+
+    #[test]
+    fn rejects_identifiers_outside_ascii_pascal_case_policy() {
+        for name in [
+            "",
+            "sample",
+            "1Sample",
+            "Sample_Key",
+            "Sample-Key",
+            "Sämple",
+            "r#Sample",
+        ] {
+            assert!(
+                std::panic::catch_unwind(|| key::len(name)).is_err(),
+                "{name:?}"
+            );
+        }
+        assert!(std::panic::catch_unwind(|| key::bytes::<1>("Sample")).is_err());
+    }
+
+    pub(crate) fn validate_keys(keys: &[&str]) -> Result<BTreeSet<String>, String> {
+        if keys.is_empty() {
+            return Err("empty message registry".into());
+        }
+        let mut unique = BTreeSet::new();
+        for key in keys {
+            if !key.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+                || !key.split('-').all(|part| {
+                    !part.is_empty()
+                        && part
+                            .bytes()
+                            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+                })
+            {
+                return Err(format!("invalid semantic registry key: {key:?}"));
+            }
+            if !unique.insert((*key).to_owned()) {
+                return Err(format!("duplicate registry key: {key}"));
+            }
+        }
+        Ok(unique)
+    }
+
+    #[test]
+    fn registry_keys_are_unique_and_semantic() {
+        let mut variants = HashSet::new();
+        for id in MessageId::ALL {
+            assert!(variants.insert(*id), "duplicate enum value: {id:?}");
+        }
+        validate_keys(&MessageId::ALL.iter().map(|id| id.key()).collect::<Vec<_>>())
+            .expect("valid typed registry");
+    }
+
+    #[test]
+    fn rejects_empty_duplicate_and_invalid_keys() {
+        assert!(validate_keys(&[]).is_err());
+        assert!(
+            validate_keys(&["sample", "sample"])
+                .unwrap_err()
+                .contains("duplicate")
+        );
+        for key in [
+            "",
+            "Sample",
+            "sample_key",
+            "sample--key",
+            "-sample",
+            "sample-",
+            "1sample",
+            "sämple",
+        ] {
+            assert!(validate_keys(&[key]).is_err(), "{key:?}");
+        }
+        assert!(validate_keys(&["sample-key2"]).is_ok());
+    }
+}

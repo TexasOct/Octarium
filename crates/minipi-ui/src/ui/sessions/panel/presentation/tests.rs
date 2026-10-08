@@ -1,0 +1,997 @@
+use super::{DisplayBody, Presentation, SectionKind};
+use crate::domain::session::message::{
+    ContentBlock, ExtensionNotificationLevel, MessageDelta, MessageRole, MessageVisibility,
+    NormalizedMessage,
+};
+use crate::domain::{
+    MarkerKind, RuntimeState, SessionId, SessionSummary, TimelineItem, TimelineMarker,
+    TimelineSource, UnknownTimelineItem,
+};
+use crate::pi::protocol::PiEvent;
+use crate::sessions::SessionResource;
+use serde_json::json;
+
+fn resource(items: Vec<TimelineItem>) -> SessionResource {
+    let mut resource = SessionResource::new(SessionSummary {
+        id: SessionId::new("projection"),
+        session_file: None,
+        workspace_root: "/workspace".into(),
+        name: None,
+        first_message: None,
+        name_display: None,
+        last_activity: 0,
+        runtime_state: RuntimeState::Idle,
+        unread_activity: false,
+    });
+    resource.conversation_mut().timeline = items;
+    resource
+}
+fn call(id: &str) -> TimelineItem {
+    TimelineItem::Message(NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![ContentBlock::ToolCall {
+            id: id.into(),
+            name: "read".into(),
+            arguments: json!({"path":format!("/repo/{id}.rs")}),
+            argument_buffer: String::new(),
+        }],
+        json!({"role":"assistant"}),
+    ))
+}
+fn result(id: &str) -> TimelineItem {
+    let mut message = NormalizedMessage::new(
+        MessageRole::ToolResult,
+        vec![ContentBlock::Text(format!("output {id}"))],
+        json!({"role":"toolResult"}),
+    );
+    message.tool_call_id = Some(id.into());
+    message.tool_name = Some("read".into());
+    TimelineItem::Message(message)
+}
+fn pairs(p: &Presentation) -> usize {
+    p.rows.iter().filter(|r| matches!(&r.body, DisplayBody::Information(info) if info.sections.iter().any(|s| s.kind == SectionKind::Input) && info.sections.iter().any(|s| s.kind == SectionKind::Output))).count()
+}
+fn recovered(p: &Presentation) -> String {
+    p.rows
+        .iter()
+        .flat_map(|r| match &r.body {
+            DisplayBody::Information(info) => info
+                .sections
+                .iter()
+                .flat_map(|s| s.contents.iter())
+                .map(|c| c.text.to_string())
+                .collect::<Vec<_>>(),
+            DisplayBody::Prose { blocks, .. } => blocks
+                .iter()
+                .filter_map(|b| match b {
+                    ContentBlock::Text(t) => Some(t.clone()),
+                    _ => None,
+                })
+                .collect(),
+            _ => vec![],
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn exact_id_pairs_recover_full_input_output_and_source_locations() {
+    let r = resource(vec![
+        call("a"),
+        call("b"),
+        result("b"),
+        result("a"),
+        result("absent"),
+    ]);
+    let mut p = Presentation::default();
+    p.update(&r, |_, _| true);
+    assert_eq!(p.rows.len(), 3);
+    assert_eq!(pairs(&p), 2);
+    assert_eq!(p.source_location(0, 0), Some((0, Some(SectionKind::Input))));
+    assert_eq!(
+        p.source_location(3, 0),
+        Some((0, Some(SectionKind::Output)))
+    );
+    assert_eq!(
+        p.source_location(2, 0),
+        Some((1, Some(SectionKind::Output)))
+    );
+    let recovered = recovered(&p);
+    for text in ["/repo/a.rs", "/repo/b.rs", "output b", "output absent"] {
+        assert_eq!(recovered.matches(text).count(), 1, "{text}");
+    }
+    assert_eq!(
+        recovered.lines().filter(|line| *line == "output a").count(),
+        1
+    );
+    assert_ne!(p.rows[0].key, p.rows[1].key);
+}
+
+#[test]
+fn missing_empty_whitespace_duplicate_and_preceding_ids_never_associate() {
+    for items in [
+        vec![call(""), result("")],
+        vec![call(" "), result(" ")],
+        vec![result("a"), call("a")],
+        vec![call("a"), call("a"), result("a")],
+        vec![call("a"), result("a"), result("a")],
+        vec![call("a"), result("A")],
+        vec![call(" a"), result("a")],
+    ] {
+        let count = items.len();
+        let r = resource(items);
+        let mut p = Presentation::default();
+        p.update(&r, |_, _| true);
+        assert_eq!(pairs(&p), 0);
+        assert_eq!(p.rows.len(), count);
+        for source in 0..count {
+            assert!(p.source_location(source, 0).is_some());
+        }
+    }
+    let r = resource(vec![call(" a"), result(" a")]);
+    let mut p = Presentation::default();
+    p.update(&r, |_, _| true);
+    assert_eq!(pairs(&p), 1, "exact original nonempty strings remain valid");
+}
+
+#[test]
+fn every_nonoperation_kind_is_a_boundary_even_inside_a_message() {
+    let blocks = [
+        ContentBlock::Text("prose".into()),
+        ContentBlock::Thinking("thought".into()),
+        ContentBlock::Thinking(String::new()),
+        ContentBlock::Thinking(" \n\t".into()),
+        ContentBlock::Image {
+            mime_type: Some("image/png".into()),
+        },
+        ContentBlock::Unknown(json!({"x":1})),
+    ];
+    let mut boundaries: Vec<_> = blocks
+        .into_iter()
+        .map(|block| {
+            TimelineItem::Message(NormalizedMessage::new(
+                MessageRole::Assistant,
+                vec![block],
+                json!({"role":"assistant"}),
+            ))
+        })
+        .collect();
+    for role in [
+        MessageRole::User,
+        MessageRole::System,
+        MessageRole::BashExecution,
+        MessageRole::Custom("custom".into()),
+    ] {
+        boundaries.push(TimelineItem::Message(NormalizedMessage::new(
+            role,
+            vec![ContentBlock::Text("boundary".into())],
+            json!({"role":"boundary"}),
+        )));
+    }
+    boundaries.extend([
+        TimelineItem::Notification {
+            message: "notice".into(),
+            level: ExtensionNotificationLevel::Info,
+        },
+        TimelineItem::Diagnostic("error".into()),
+        TimelineItem::Unknown(UnknownTimelineItem {
+            label: "raw".into(),
+            raw: json!({}),
+            source: TimelineSource::Live,
+        }),
+        TimelineItem::Marker(TimelineMarker {
+            id: "marker".into(),
+            kind: MarkerKind::ModelChange,
+            title: "changed".into(),
+            detail: None,
+            state: None,
+            raw: None,
+            source: TimelineSource::Live,
+        }),
+    ]);
+    for boundary in boundaries {
+        let r = resource(vec![
+            call("a"),
+            boundary,
+            result("a"),
+            call("b"),
+            result("b"),
+        ]);
+        let mut p = Presentation::default();
+        p.update(&r, |_, _| true);
+        assert_eq!(pairs(&p), 1, "unrelated valid b pair stays available");
+        assert_ne!(
+            p.source_location(0, 0).unwrap().0,
+            p.source_location(2, 0).unwrap().0
+        );
+    }
+    let TimelineItem::Message(mut mixed) = call("a") else {
+        unreachable!()
+    };
+    mixed
+        .blocks
+        .push(ContentBlock::Text("intervening prose".into()));
+    mixed.blocks.extend(match call("b") {
+        TimelineItem::Message(m) => m.blocks,
+        _ => unreachable!(),
+    });
+    let r = resource(vec![TimelineItem::Message(mixed), result("a"), result("b")]);
+    let mut p = Presentation::default();
+    p.update(&r, |_, _| true);
+    assert_eq!(pairs(&p), 1);
+    assert_eq!(p.source_location(0, 2), Some((2, Some(SectionKind::Input))));
+    assert_eq!(
+        p.source_location(2, 0),
+        Some((2, Some(SectionKind::Output)))
+    );
+    assert!(recovered(&p).contains("intervening prose"));
+}
+
+#[test]
+fn duplicates_anywhere_in_visible_projection_invalidate_immediately() {
+    let mut r = resource(vec![call("a"), result("a")]);
+    let mut p = Presentation::default();
+    p.update(&r, |_, _| true);
+    let input_key = p.rows[0].key;
+    r.conversation_mut()
+        .timeline
+        .extend([TimelineItem::Diagnostic("boundary".into()), call("a")]);
+    p.update(&r, |_, _| false);
+    assert_eq!(pairs(&p), 0);
+    assert_eq!(p.rows.len(), 4);
+    assert_eq!(p.rows[0].key, input_key);
+    assert!(recovered(&p).contains("output a"));
+    let mut hidden = match call("a") {
+        TimelineItem::Message(m) => m,
+        _ => unreachable!(),
+    };
+    hidden.visibility = MessageVisibility::Hidden;
+    let r = resource(vec![call("a"), result("a"), TimelineItem::Message(hidden)]);
+    let mut p = Presentation::default();
+    p.update(&r, |_, _| true);
+    assert_eq!(pairs(&p), 1);
+}
+
+#[test]
+fn boundary_role_duplicate_calls_invalidate_existing_pairs() {
+    for role in [
+        MessageRole::User,
+        MessageRole::System,
+        MessageRole::Custom("provider".into()),
+        MessageRole::ToolResult,
+    ] {
+        let mut r = resource(vec![call("a"), result("a")]);
+        let mut p = Presentation::default();
+        p.update(&r, |_, _| true);
+        assert_eq!(pairs(&p), 1);
+        let TimelineItem::Message(mut duplicate) = call("a") else {
+            unreachable!()
+        };
+        duplicate.role = role;
+        r.conversation_mut()
+            .timeline
+            .push(TimelineItem::Message(duplicate));
+        p.update(&r, |_, _| false);
+        assert_eq!(pairs(&p), 0, "duplicate calls count even on boundary roles");
+        assert!(p.source_location(1, 0).is_some());
+        assert!(p.source_location(2, 0).is_some());
+        assert!(recovered(&p).contains("output a"));
+    }
+}
+
+#[test]
+fn streamed_boundary_duplicate_invalidates_pair_on_sparse_content_update() {
+    let mut r = resource(vec![call("a")]);
+    let mut p = Presentation::default();
+    let mut start = NormalizedMessage::new(
+        MessageRole::ToolResult,
+        vec![ContentBlock::Text("first".into())],
+        json!({"role":"toolResult"}),
+    );
+    start.tool_call_id = Some("a".into());
+    r.apply_pi_event(PiEvent::MessageStart { message: start });
+    p.update(&r, |_, _| true);
+    assert_eq!(pairs(&p), 1);
+    r.apply_pi_event(PiEvent::MessageUpdate {
+        delta: MessageDelta::ToolStart {
+            index: 7,
+            id: "a".into(),
+            name: "read".into(),
+        },
+    });
+    p.update(&r, |_, _| false);
+    assert_eq!(pairs(&p), 0);
+    assert_eq!(p.rows.len(), 2);
+    assert!(recovered(&p).contains("first"));
+    assert!(p.rows[1].sources.iter().any(|s| s.block_index == 7));
+}
+
+#[test]
+fn deferred_pairing_keeps_all_content_and_revalidates_at_latest() {
+    let r = resource(vec![call("a"), result("a")]);
+    let mut p = Presentation::default();
+    p.update(&r, |_, _| false);
+    assert!(p.pending);
+    assert_eq!(p.rows.len(), 2);
+    assert!(recovered(&p).contains("output a"));
+    p.update(&r, |_, _| true);
+    assert!(!p.pending);
+    assert_eq!(p.rows.len(), 1);
+}
+
+#[test]
+fn unique_history_correspondence_survives_insertion_and_live_history_origin() {
+    let mut r = resource(vec![call("a"), call("b")]);
+    let mut p = Presentation::default();
+    p.update(&r, |_, _| true);
+    let old: Vec<_> = p.rows.iter().map(|r| r.key).collect();
+    r.conversation_mut().timeline = vec![
+        TimelineItem::Diagnostic("new".into()),
+        match call("b") {
+            TimelineItem::Message(m) => TimelineItem::HistoryMessage(m),
+            _ => unreachable!(),
+        },
+        call("a"),
+    ];
+    p.update(&r, |_, _| true);
+    assert_eq!(p.rows[1].key, old[1]);
+    assert_eq!(p.rows[2].key, old[0]);
+    let source_keys: std::collections::HashSet<_> = p
+        .rows
+        .iter()
+        .flat_map(|r| r.sources.iter().map(|s| s.key))
+        .collect();
+    assert_eq!(source_keys.len(), 3);
+}
+
+#[test]
+fn repeated_replacement_candidates_get_fresh_collapsed_identities() {
+    let mut r = resource(vec![call("same"), call("same"), call("unique")]);
+    let mut p = Presentation::default();
+    p.update(&r, |_, _| true);
+    let keys: Vec<_> = p.rows.iter().map(|r| r.key).collect();
+    r.conversation_mut().timeline = vec![call("unique"), call("same"), call("same")];
+    p.update(&r, |_, _| true);
+    assert_eq!(p.rows[0].key, keys[2]);
+    assert!(!keys.contains(&p.rows[1].key));
+    assert!(!keys.contains(&p.rows[2].key));
+}
+
+#[test]
+fn sparse_stream_indexes_id_changes_and_batched_settlement_preserve_only_verified_keys() {
+    let mut r = resource(vec![]);
+    r.attach_runtime(1).unwrap();
+    let mut p = Presentation::default();
+    r.apply_pi_event(PiEvent::MessageUpdate {
+        delta: MessageDelta::Thinking {
+            index: 3,
+            delta: "thought".into(),
+        },
+    });
+    r.apply_pi_event(PiEvent::MessageUpdate {
+        delta: MessageDelta::ToolStart {
+            index: 7,
+            id: "a".into(),
+            name: "read".into(),
+        },
+    });
+    p.update(&r, |_, _| true);
+    assert_eq!(p.rows[0].sources[0].block_index, 3);
+    assert_eq!(p.rows[1].sources[0].block_index, 7);
+    let thinking = p.rows[0].key;
+    let call_a = p.rows[1].key;
+    r.apply_pi_event(PiEvent::MessageUpdate {
+        delta: MessageDelta::ToolStart {
+            index: 7,
+            id: "b".into(),
+            name: "read".into(),
+        },
+    });
+    p.update(&r, |_, _| true);
+    assert_eq!(p.rows[0].key, thinking);
+    assert_ne!(p.rows[1].key, call_a);
+    let before: Vec<_> = p.rows.iter().map(|r| r.key).collect();
+    let final_message = NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![
+            ContentBlock::Thinking("thought".into()),
+            ContentBlock::ToolCall {
+                id: "b".into(),
+                name: "read".into(),
+                arguments: json!({}),
+                argument_buffer: String::new(),
+            },
+        ],
+        json!({"role":"assistant"}),
+    );
+    r.apply_pi_event(PiEvent::MessageEnd {
+        message: final_message,
+    });
+    r.apply_pi_event(PiEvent::TurnEnd { raw: json!({}) });
+    r.apply_pi_event(PiEvent::AgentSettled);
+    p.update(&r, |_, _| true);
+    assert!(
+        p.rows.iter().all(|r| !before.contains(&r.key)),
+        "reindexed final Vec gets fresh identities"
+    );
+    r.apply_pi_event(PiEvent::MessageStart {
+        message: NormalizedMessage::new(
+            MessageRole::Assistant,
+            vec![
+                ContentBlock::Thinking("visible".into()),
+                ContentBlock::Text("text".into()),
+            ],
+            json!({"role":"assistant"}),
+        ),
+    });
+    p.update(&r, |_, _| true);
+    let stream_key = p.rows.last().unwrap().key;
+    let end = NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![
+            ContentBlock::Thinking("visible".into()),
+            ContentBlock::Text("settled text".into()),
+        ],
+        json!({"role":"assistant"}),
+    );
+    r.apply_pi_event(PiEvent::MessageEnd { message: end });
+    r.apply_pi_event(PiEvent::TurnEnd { raw: json!({}) });
+    r.apply_pi_event(PiEvent::AgentSettled);
+    r.apply_pi_event(PiEvent::ExtensionNotification {
+        message: "later".into(),
+        level: ExtensionNotificationLevel::Info,
+        raw: json!({}),
+    });
+    p.update(&r, |_, _| true);
+    assert_eq!(p.rows[p.rows.len() - 2].key, stream_key);
+}
+
+#[test]
+fn streaming_tokens_do_not_visit_or_format_committed_history() {
+    let mut r = resource((0..2_000).map(|i| call(&i.to_string())).collect());
+    let mut p = Presentation::default();
+    r.apply_pi_event(PiEvent::MessageUpdate {
+        delta: MessageDelta::Text {
+            index: 4,
+            delta: "text".into(),
+        },
+    });
+    p.update(&r, |_, _| true);
+    let visits = p.committed_visits;
+    let formatted = p.formatted_atoms;
+    for _ in 0..40 {
+        r.apply_pi_event(PiEvent::MessageUpdate {
+            delta: MessageDelta::Text {
+                index: 4,
+                delta: " token".into(),
+            },
+        });
+        p.update(&r, |_, _| true);
+    }
+    assert_eq!(p.committed_visits, visits);
+    assert_eq!(p.formatted_atoms - formatted, 40);
+    assert!(recovered(&p).ends_with(&" token".repeat(40)));
+}
+
+#[test]
+fn streamed_result_pairs_with_committed_input_and_hands_off_its_source() {
+    let mut r = resource(vec![call("a")]);
+    let mut p = Presentation::default();
+    let mut start = NormalizedMessage::new(
+        MessageRole::ToolResult,
+        vec![ContentBlock::Text("first".into())],
+        json!({"role":"toolResult"}),
+    );
+    start.tool_call_id = Some("a".into());
+    start.tool_name = Some("read".into());
+    r.apply_pi_event(PiEvent::MessageStart {
+        message: start.clone(),
+    });
+    p.update(&r, |_, _| true);
+    assert_eq!(pairs(&p), 1);
+    let row_key = p.rows[0].key;
+    let output_source = p.rows[0].sources.last().unwrap().key;
+    r.apply_pi_event(PiEvent::MessageUpdate {
+        delta: MessageDelta::Text {
+            index: 0,
+            delta: " later".into(),
+        },
+    });
+    p.update(&r, |_, _| true);
+    assert_eq!(p.rows[0].key, row_key);
+    assert!(recovered(&p).contains("first later"));
+    start.blocks = vec![ContentBlock::Text("first later".into())];
+    r.apply_pi_event(PiEvent::MessageEnd { message: start });
+    r.apply_pi_event(PiEvent::AgentSettled);
+    p.update(&r, |_, _| true);
+    assert_eq!(p.rows[0].key, row_key);
+    assert_eq!(p.rows[0].sources.last().unwrap().key, output_source);
+    assert_eq!(
+        p.source_location(1, 0),
+        Some((0, Some(SectionKind::Output)))
+    );
+}
+
+#[test]
+fn paired_stream_output_tokens_do_not_rematch_committed_operations() {
+    let mut items = (0..2000)
+        .map(|i| {
+            TimelineItem::Message(NormalizedMessage::new(
+                MessageRole::Assistant,
+                vec![ContentBlock::Text(format!("prose {i}"))],
+                json!({"role":"assistant"}),
+            ))
+        })
+        .collect::<Vec<_>>();
+    items.push(call("a"));
+    let mut r = resource(items);
+    let mut p = Presentation::default();
+    let mut start = NormalizedMessage::new(
+        MessageRole::ToolResult,
+        vec![ContentBlock::Text("start".into())],
+        json!({"role":"toolResult"}),
+    );
+    start.tool_call_id = Some("a".into());
+    r.apply_pi_event(PiEvent::MessageStart { message: start });
+    p.update(&r, |_, _| true);
+    let matched = p.matched_atoms;
+    let visited = p.committed_visits;
+    let key = p.rows.last().unwrap().key;
+    for _ in 0..40 {
+        r.apply_pi_event(PiEvent::MessageUpdate {
+            delta: MessageDelta::Text {
+                index: 0,
+                delta: " token".into(),
+            },
+        });
+        assert!(p.update(&r, |_, _| true));
+        assert_eq!(p.changed_rows, Some(vec![2000]));
+        assert!(p.previous_rows.is_none());
+        assert_eq!(p.rows.last().unwrap().key, key);
+    }
+    assert_eq!(p.matched_atoms, matched);
+    assert_eq!(p.committed_visits, visited);
+    assert_eq!(pairs(&p), 1);
+    assert!(recovered(&p).contains(&format!("start{}", " token".repeat(40))));
+}
+
+#[test]
+fn retained_partial_output_keeps_its_presentation_but_cannot_handoff_after_exit() {
+    let mut r = resource(vec![]);
+    let mut p = Presentation::default();
+    let mut message = NormalizedMessage::new(
+        MessageRole::ToolResult,
+        vec![ContentBlock::Text("partial output".into())],
+        json!({"role":"toolResult"}),
+    );
+    message.tool_call_id = Some("a".into());
+    r.apply_pi_event(PiEvent::MessageStart {
+        message: message.clone(),
+    });
+    p.update(&r, |_, _| true);
+    let key = p.rows[0].key;
+    r.note_exit(Some(1));
+    p.update(&r, |_, _| true);
+    assert_eq!(p.rows[0].key, key);
+    assert!(
+        matches!(&p.rows[0].body,DisplayBody::Information(info) if info.sections[0].kind==SectionKind::Output)
+    );
+    assert!(r.transcript_revision().active.is_none());
+    r.apply_pi_event(PiEvent::MessageEnd { message });
+    p.update(&r, |_, _| true);
+    assert_ne!(p.rows[0].key, key);
+    assert!(r.transcript_revision().completed.is_empty());
+}
+
+#[test]
+fn mixed_message_metadata_does_not_create_an_operation_boundary_or_hide_prose() {
+    let arguments = json!({"path":"/repo/main.rs"});
+    let message = NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![
+            ContentBlock::Text("intro".into()),
+            ContentBlock::ToolCall {
+                id: "a".into(),
+                name: "read".into(),
+                arguments: arguments.clone(),
+                argument_buffer: String::new(),
+            },
+        ],
+        json!({"role":"assistant","content":[{"type":"text","text":"intro","textSignature":"signature"},{"type":"toolCall","id":"a","name":"read","arguments":arguments}],"timestamp":7}),
+    );
+    let r = resource(vec![TimelineItem::Message(message), result("a")]);
+    let mut p = Presentation::default();
+    p.update(&r, |_, _| true);
+    assert_eq!(pairs(&p), 1);
+    assert_eq!(p.rows.len(), 2);
+    assert_eq!(p.source_location(0, 0), Some((0, None)));
+    assert_eq!(p.source_location(0, 1), Some((1, Some(SectionKind::Input))));
+    assert_eq!(
+        p.source_location(1, 0),
+        Some((1, Some(SectionKind::Output)))
+    );
+    assert_eq!(recovered(&p).matches("intro").count(), 1);
+    assert!(!recovered(&p).contains("signature"));
+}
+
+#[test]
+fn ordinary_mixed_messages_hide_envelopes_and_preserve_authored_blocks() {
+    for role in [
+        MessageRole::User,
+        MessageRole::Assistant,
+        MessageRole::System,
+    ] {
+        let blocks = vec![
+            ContentBlock::Text("{\"authored\":true}".into()),
+            ContentBlock::Thinking("  thought\n\t{\"literal\":true}".into()),
+            ContentBlock::ToolCall {
+                id: "tool".into(),
+                name: "read".into(),
+                arguments: json!({"path":"complete.rs"}),
+                argument_buffer: String::new(),
+            },
+        ];
+        let raw = json!({"role":"mismatched-envelope","content":{"unproven":true},"protocol-secret":"hidden"});
+        let mut message = NormalizedMessage::new(role, blocks.clone(), raw.clone());
+        message.details = Some(json!({"protocol-details":"hidden"}));
+        let r = resource(vec![TimelineItem::Message(message)]);
+        let mut p = Presentation::default();
+        p.update(&r, |_, _| true);
+        assert_eq!(p.rows.len(), 3);
+        let text = recovered(&p);
+        assert!(text.contains("{\"authored\":true}"));
+        assert!(text.contains("  thought\n\t{\"literal\":true}"));
+        assert!(text.contains("complete.rs"));
+        assert!(!text.contains("protocol-"));
+        let DisplayBody::Information(info) = &p.rows[1].body else {
+            panic!("Thinking row")
+        };
+        assert!(info.expandable);
+        assert!(!info.kind.is_tool());
+        assert_eq!(info.sections.len(), 1);
+        let TimelineItem::Message(source) = &r.conversation().timeline[0] else {
+            unreachable!()
+        };
+        assert_eq!(source.raw, raw);
+        assert_eq!(source.blocks, blocks);
+    }
+}
+
+#[test]
+fn empty_committed_thinking_keeps_original_blocks_and_only_visible_source_positions() {
+    for history in [false, true] {
+        let blocks = vec![
+            ContentBlock::Thinking(String::new()),
+            ContentBlock::Text("before".into()),
+            ContentBlock::Thinking(" \n\t".into()),
+            ContentBlock::Thinking("  real\n\tthought".into()),
+            ContentBlock::Text("after".into()),
+            ContentBlock::Thinking("\u{2003}".into()),
+        ];
+        let raw = json!({"role":"assistant","content":"unchanged","signature":"retained"});
+        let message = NormalizedMessage::new(MessageRole::Assistant, blocks.clone(), raw.clone());
+        let item = if history {
+            TimelineItem::HistoryMessage(message)
+        } else {
+            TimelineItem::Message(message)
+        };
+        let r = resource(vec![item.clone()]);
+        let mut p = Presentation::default();
+        assert!(p.update(&r, |_, _| true));
+        assert_eq!(p.rows.len(), 3);
+        assert_eq!(recovered(&p), "before\n  real\n\tthought\nafter");
+        assert_eq!(p.source_location(0, 1), Some((0, None)));
+        assert_eq!(
+            p.source_location(0, 3),
+            Some((1, Some(SectionKind::Detail)))
+        );
+        assert_eq!(p.source_location(0, 4), Some((2, None)));
+        for position in [0, 2, 5] {
+            assert_eq!(p.source_location(0, position), None);
+            assert!(!p.committed[0].atoms[position].visible);
+        }
+        assert_eq!(p.committed[0].atoms.len(), blocks.len());
+        assert_eq!(*p.committed[0].value, item);
+        assert_eq!(r.conversation().timeline, vec![item]);
+    }
+    let r = resource(vec![TimelineItem::HistoryMessage(NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![
+            ContentBlock::Thinking(String::new()),
+            ContentBlock::Thinking(" \n\t".into()),
+        ],
+        json!({"original":true}),
+    ))]);
+    let mut p = Presentation::default();
+    p.update(&r, |_, _| true);
+    assert!(p.rows.is_empty());
+    assert_eq!(p.committed[0].atoms.len(), 2);
+}
+
+#[test]
+fn empty_thinking_inside_a_message_keeps_call_and_result_unpaired() {
+    for text in ["", " \n\t"] {
+        let TimelineItem::Message(mut mixed) = call("a") else {
+            unreachable!()
+        };
+        mixed.blocks.push(ContentBlock::Thinking(text.into()));
+        let r = resource(vec![TimelineItem::Message(mixed), result("a")]);
+        let mut p = Presentation::default();
+        p.update(&r, |_, _| true);
+        assert_eq!(pairs(&p), 0);
+        assert_eq!(p.rows.len(), 2);
+        assert_eq!(p.source_location(0, 0), Some((0, Some(SectionKind::Input))));
+        assert_eq!(p.source_location(0, 1), None);
+        assert_eq!(
+            p.source_location(1, 0),
+            Some((1, Some(SectionKind::Output)))
+        );
+        assert!(recovered(&p).contains("output a"));
+    }
+}
+
+#[test]
+fn mixed_stream_thinking_visibility_rebuilds_rows_without_placeholder_changes() {
+    let mut r = resource(vec![call("committed")]);
+    r.apply_pi_event(PiEvent::MessageStart {
+        message: NormalizedMessage::new(
+            MessageRole::Assistant,
+            vec![],
+            json!({"role":"assistant"}),
+        ),
+    });
+    for delta in [
+        MessageDelta::TextEnd {
+            index: 2,
+            content: "before".into(),
+        },
+        MessageDelta::ThinkingEnd {
+            index: 7,
+            content: " \n\t".into(),
+        },
+        MessageDelta::TextEnd {
+            index: 11,
+            content: "after".into(),
+        },
+    ] {
+        r.apply_pi_event(PiEvent::MessageUpdate { delta });
+    }
+    let mut p = Presentation::default();
+    p.update(&r, |_, _| true);
+    let prose_keys = [p.rows[1].key, p.rows[2].key];
+    let thought_key = p.stream[1].row.key;
+    let visits = p.committed_visits;
+    for text in ["  real\n\tthought", "", "thought again", " \n\t"] {
+        r.apply_pi_event(PiEvent::MessageUpdate {
+            delta: MessageDelta::ThinkingEnd {
+                index: 7,
+                content: text.into(),
+            },
+        });
+        assert!(p.update(&r, |_, _| true));
+        let visible = !text.trim().is_empty();
+        assert_eq!(p.rows.len(), if visible { 4 } else { 3 });
+        assert!(!p.projected_placeholder);
+        assert!(
+            p.previous_rows.is_some(),
+            "visibility changes require row reconciliation"
+        );
+        assert_eq!(p.committed_visits, visits);
+        assert_eq!(p.stream.len(), 3);
+        assert_eq!(p.stream[1].row.key, thought_key);
+        assert_eq!(p.stream[1].row.sources[0].block_index, 7);
+        assert_eq!(p.rows[1].key, prose_keys[0]);
+        assert_eq!(p.rows.last().unwrap().key, prose_keys[1]);
+        assert_eq!(p.rows[1].sources[0].block_index, 2);
+        assert_eq!(p.rows.last().unwrap().sources[0].block_index, 11);
+        if visible {
+            assert_eq!(p.rows[2].key, thought_key);
+            assert!(recovered(&p).contains(text));
+        }
+        assert_eq!(
+            r.conversation().streaming.as_ref().unwrap().blocks[&7],
+            ContentBlock::Thinking(text.into())
+        );
+    }
+}
+
+#[test]
+fn thinking_placeholder_tracks_visible_content_phase_and_hidden_streams() {
+    use crate::domain::ConversationPhase;
+
+    for (blocks, expected) in [
+        (vec![], true),
+        (vec![ContentBlock::Thinking(String::new())], true),
+        (vec![ContentBlock::Thinking(" \n\t".into())], true),
+        (vec![ContentBlock::Thinking(" \n\tthought".into())], false),
+        (vec![ContentBlock::Text(" \n\t".into())], true),
+        (
+            vec![
+                ContentBlock::Thinking(" \n\t".into()),
+                ContentBlock::Text("visible".into()),
+            ],
+            false,
+        ),
+        (vec![ContentBlock::Unknown(json!({"raw":true}))], false),
+    ] {
+        let mut r = resource(vec![]);
+        r.apply_pi_event(PiEvent::MessageStart {
+            message: NormalizedMessage::new(
+                MessageRole::Assistant,
+                blocks,
+                json!({"role":"assistant"}),
+            ),
+        });
+        let mut p = Presentation::default();
+        p.update(&r, |_, _| true);
+        assert_eq!(
+            p.rows
+                .iter()
+                .any(|row| matches!(row.body, DisplayBody::Placeholder)),
+            expected
+        );
+        if expected {
+            assert_eq!(p.rows.len(), 1, "empty streams expose only the placeholder");
+        }
+        r.conversation_mut().streaming_hidden = true;
+        p.update(&r, |_, _| true);
+        assert!(
+            p.rows.is_empty(),
+            "hidden streams expose no placeholder or body"
+        );
+        r.conversation_mut().streaming_hidden = false;
+        r.conversation_mut().phase = ConversationPhase::Settled;
+        p.update(&r, |_, _| true);
+        assert!(
+            !p.rows
+                .iter()
+                .any(|row| matches!(row.body, DisplayBody::Placeholder))
+        );
+    }
+}
+
+#[test]
+fn custom_unknown_and_tool_metadata_stay_primary_only() {
+    for role in [
+        MessageRole::Custom("custom".into()),
+        MessageRole::Unknown("unknown".into()),
+        MessageRole::ToolResult,
+    ] {
+        let raw = json!({"role":role.label(),"content":[{"type":"text","text":"payload"}],"distinct":{"complete":[1,2,3]}});
+        let r = resource(vec![TimelineItem::Message(NormalizedMessage::new(
+            role,
+            vec![ContentBlock::Text("payload".into())],
+            raw.clone(),
+        ))]);
+        let mut p = Presentation::default();
+        p.update(&r, |_, _| true);
+        let text = recovered(&p);
+        assert!(text.contains("payload"), "primary content must remain");
+        assert!(
+            !text.contains("distinct"),
+            "secondary structured metadata must be omitted"
+        );
+        let TimelineItem::Message(source) = &r.conversation().timeline[0] else {
+            unreachable!()
+        };
+        assert_eq!(source.raw, raw);
+    }
+}
+
+#[test]
+fn unproven_envelope_renders_primary_once_and_suppresses_secondary_details() {
+    for role in [
+        MessageRole::Custom("custom".into()),
+        MessageRole::Unknown("unknown".into()),
+    ] {
+        // An unfamiliar envelope (no role/type) that still owns a content
+        // payload, plus an independent secondary details field.
+        let raw = json!({
+            "content": [{"type": "text", "text": "payload"}],
+            "distinct": {"complete": [1, 2, 3]}
+        });
+        let mut message = NormalizedMessage::new(
+            role,
+            vec![ContentBlock::Text("payload".into())],
+            raw.clone(),
+        );
+        message.details = Some(json!({"secondary": "metadata"}));
+        let r = resource(vec![TimelineItem::Message(message)]);
+        let mut p = Presentation::default();
+        p.update(&r, |_, _| true);
+        let text = recovered(&p);
+        assert!(
+            text.contains("payload"),
+            "primary envelope content must remain"
+        );
+        assert!(
+            !text.contains("secondary"),
+            "independent secondary metadata must be omitted"
+        );
+        let contents = p
+            .rows
+            .iter()
+            .flat_map(|row| match &row.body {
+                DisplayBody::Information(info) => info
+                    .sections
+                    .iter()
+                    .flat_map(|section| section.contents.iter())
+                    .collect::<Vec<_>>(),
+                _ => vec![],
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            contents.len(),
+            1,
+            "an unproven envelope renders its primary payload exactly once"
+        );
+        let TimelineItem::Message(source) = &r.conversation().timeline[0] else {
+            unreachable!()
+        };
+        assert_eq!(source.raw, raw, "raw source must remain byte-identical");
+        assert_eq!(
+            source.details,
+            Some(json!({"secondary": "metadata"})),
+            "domain details must remain untouched"
+        );
+    }
+}
+
+#[test]
+fn metadata_only_messages_omit_rows_but_keep_pairing_boundaries() {
+    for role in [
+        MessageRole::Assistant,
+        MessageRole::System,
+        MessageRole::User,
+        MessageRole::Custom("metadata".into()),
+        MessageRole::ToolResult,
+        MessageRole::BashExecution,
+    ] {
+        let raw = json!({"role": role.label(), "content": [], "timestamp": 42, "details": {"secondary": true}});
+        let mut message = NormalizedMessage::new(role, vec![], raw.clone());
+        message.details = Some(json!({"secondary": true}));
+        let r = resource(vec![
+            call("hidden-boundary"),
+            TimelineItem::Message(message),
+            result("hidden-boundary"),
+        ]);
+        let mut p = Presentation::default();
+        p.update(&r, |_, _| true);
+        assert_eq!(
+            p.rows.len(),
+            2,
+            "metadata-only message must have no visible row or gap"
+        );
+        assert_eq!(
+            pairs(&p),
+            0,
+            "the omitted source remains a segment boundary"
+        );
+        assert!(p.source_location(1, 0).is_none());
+        assert!(p.source_location(0, 0).is_some());
+        assert!(p.source_location(2, 0).is_some());
+        let TimelineItem::Message(message) = &r.conversation().timeline[1] else {
+            unreachable!()
+        };
+        assert_eq!(message.raw, raw);
+        assert_eq!(message.details, Some(json!({"secondary": true})));
+    }
+}
+
+#[test]
+fn unknown_message_without_typed_blocks_preserves_primary_raw_once() {
+    let raw = json!({"futurePayload": {"complete": [1, 2, 3]}});
+    let r = resource(vec![TimelineItem::Message(NormalizedMessage::new(
+        MessageRole::Unknown("future".into()),
+        vec![],
+        raw.clone(),
+    ))]);
+    let mut p = Presentation::default();
+    p.update(&r, |_, _| true);
+    assert_eq!(p.rows.len(), 1);
+    assert_eq!(recovered(&p), serde_json::to_string_pretty(&raw).unwrap());
+    assert_eq!(
+        p.source_location(0, 0),
+        Some((0, Some(SectionKind::Detail)))
+    );
+}

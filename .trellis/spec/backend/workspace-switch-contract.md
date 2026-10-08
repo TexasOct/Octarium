@@ -49,7 +49,7 @@ Bad: call ordinary session `request_close` during preparation. An idle runtime m
 
 ## 6. Verification
 
-Run full `cargo +stable test`, `cargo +stable check --all-targets`, `cargo +stable fmt --check`, and `cargo +stable clippy --all-targets -- -D warnings`.
+Run the full workspace formatter, locked/offline all-target check/tests and strict Clippy commands in [Directory Structure](./directory-structure.md). Root commands without `--workspace` select only the default desktop member.
 
 Regression coverage includes file batch Discard/Cancel, save completion retention, edit invalidation, session preflight and exact acknowledgements, later-session cancellation after file approvals, outgoing snapshot capture, target preferences, recursive placeholder replacement, and stale catalog rejection. Native window interaction and unavailable-panel Retry/Remove require separate visual/product checks; passing unit tests does not establish those behaviors.
 
