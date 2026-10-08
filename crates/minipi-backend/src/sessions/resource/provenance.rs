@@ -3,48 +3,10 @@ use std::collections::BTreeMap;
 
 use crate::domain::TimelineItem;
 use crate::domain::session::message::{ContentBlock, MessageRole};
+pub use crate::domain::session::provenance::{BlockIdentity, CompletionHandoff, StreamEpoch};
 
 #[cfg(test)]
 mod tests;
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum BlockIdentity {
-    Text,
-    Thinking,
-    Tool(String),
-    Image,
-    Unknown,
-}
-
-impl BlockIdentity {
-    pub fn of(block: &ContentBlock) -> Self {
-        match block {
-            ContentBlock::Text(_) => Self::Text,
-            ContentBlock::Thinking(_) => Self::Thinking,
-            ContentBlock::ToolCall { id, .. } => Self::Tool(id.clone()),
-            ContentBlock::Image { .. } => Self::Image,
-            ContentBlock::Unknown(_) => Self::Unknown,
-        }
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct StreamEpoch {
-    pub epoch: u64,
-    pub generation: Option<u64>,
-    pub role: MessageRole,
-    pub tool_call_id: Option<String>,
-    pub tool_name: Option<String>,
-    pub is_error: bool,
-}
-
-#[derive(Clone, Debug)]
-pub struct CompletionHandoff {
-    pub stream: StreamEpoch,
-    pub timeline_index: usize,
-    /// Actual streaming indexes that also exist at that final Vec position.
-    pub blocks: BTreeMap<usize, BlockIdentity>,
-}
 
 #[derive(Debug, Default)]
 pub struct TranscriptRevision {
@@ -59,6 +21,15 @@ pub struct TranscriptRevision {
 }
 
 impl TranscriptRevision {
+    pub fn snapshot(&self) -> crate::domain::session::provenance::TranscriptSnapshot {
+        crate::domain::session::provenance::TranscriptSnapshot {
+            sources: self.sources,
+            stream: self.stream,
+            active: self.active.clone(),
+            retained: self.retained.clone(),
+            completed: self.completed.clone(),
+        }
+    }
     pub(super) fn invalidate(&mut self) {
         self.sources += 1;
         self.stream += 1;

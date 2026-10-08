@@ -7,17 +7,21 @@ use crate::domain::workspace::{
     UnavailableResourceReason, WorkspaceFileId, WorkspaceId, WorkspacePanelPayload,
     WorkspaceRestoreResolver, WorkspaceTabKey, decode_panel_payload, encode_panel_payload,
 };
+use crate::pi::protocol::ThinkingLevel;
 #[cfg(test)]
 use crate::workspaces::registry::ProjectIdExt as _;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
 pub const DOCK_STATE_VERSION: usize = 1;
 pub(crate) const STACK_PANEL_NAME: &str = "StackPanel";
 pub const TAB_PANEL_NAME: &str = "TabPanel";
+pub const MAX_SESSION_NAME_BYTES: usize = 256;
+pub const MAX_SESSION_DRAFT_BYTES: usize = 64 * 1024;
+pub const MAX_SESSION_MODEL_FIELD_BYTES: usize = 256;
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
 pub struct DockSnapshot {
@@ -92,6 +96,33 @@ pub enum NavigatorMode {
     Files,
 }
 
+/// Per-session presentation retained alongside an open session leaf so a saved
+/// dock restores the name, unsubmitted prompt draft, and dormant selection.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SessionWorkspaceState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub prompt_draft: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<SessionModelState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_level: Option<ThinkingLevel>,
+}
+
+/// Model fields needed to seed a saved session's dormant selection without
+/// waiting for the Pi catalog to load.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SessionModelState {
+    pub provider: String,
+    #[serde(rename = "modelId", alias = "id")]
+    pub id: String,
+    pub name: String,
+    pub reasoning: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkspaceSnapshot {
@@ -108,6 +139,9 @@ pub struct WorkspaceSnapshot {
     pub files_panel_width: f32,
     #[serde(default)]
     pub expanded_paths: Vec<WorkspaceFileId>,
+    /// Per-session presentation keyed by the session leaf open in this dock.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub sessions: HashMap<SessionId, SessionWorkspaceState>,
 }
 
 impl WorkspaceSnapshot {
@@ -129,6 +163,7 @@ impl WorkspaceSnapshot {
             files_panel_visible: false,
             files_panel_width: 320.0,
             expanded_paths: Vec::new(),
+            sessions: HashMap::new(),
         }
     }
 }
@@ -208,6 +243,9 @@ pub enum WorkspaceRestoreError {
     InvalidPanelPayload(String),
     DuplicateLogicalTab(WorkspaceTabKey),
     PathEscapesWorkspace(WorkspaceFileId),
+    TooManySessionStates,
+    SessionStateWithoutTab(SessionId),
+    InvalidSessionState(SessionId),
 }
 
 impl fmt::Display for WorkspaceRestoreError {
@@ -312,7 +350,61 @@ fn validate_snapshot(
         node_count: 0,
     };
     validate_node(&snapshot.dock.center, 0, &mut context)?;
+    validate_session_states(snapshot, &context.tabs)?;
     Ok(context.tabs)
+}
+
+/// A saved session state must belong to a session leaf in the same dock and
+/// keep bounded, control-free fields.
+fn validate_session_states(
+    snapshot: &WorkspaceSnapshot,
+    tabs: &[RestoredTabDescriptor],
+) -> Result<(), WorkspaceRestoreError> {
+    if snapshot.sessions.len() > MAX_OPEN_TABS {
+        return Err(WorkspaceRestoreError::TooManySessionStates);
+    }
+    let mut open = HashSet::new();
+    for tab in tabs {
+        let key = match tab {
+            RestoredTabDescriptor::Available(key) => Some(key),
+            RestoredTabDescriptor::Unavailable(descriptor) => descriptor.tab_key.as_ref(),
+        };
+        if let Some(WorkspaceTabKey::Session { session_id }) = key {
+            open.insert(session_id);
+        }
+    }
+    for (session_id, state) in &snapshot.sessions {
+        if !open.contains(session_id) {
+            return Err(WorkspaceRestoreError::SessionStateWithoutTab(
+                session_id.clone(),
+            ));
+        }
+        let valid_name = state.name.as_ref().is_none_or(|name| {
+            !name.is_empty()
+                && name.len() <= MAX_SESSION_NAME_BYTES
+                && !name.chars().any(char::is_control)
+        });
+        let valid_draft = state.prompt_draft.len() <= MAX_SESSION_DRAFT_BYTES;
+        let valid_model = state.model.as_ref().is_none_or(|model| {
+            valid_session_field(&model.provider) && valid_session_field(&model.id)
+        });
+        let valid_thinking = state
+            .thinking_level
+            .as_ref()
+            .is_none_or(|level| valid_session_field(level.as_str()));
+        if !(valid_name && valid_draft && valid_model && valid_thinking) {
+            return Err(WorkspaceRestoreError::InvalidSessionState(
+                session_id.clone(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn valid_session_field(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= MAX_SESSION_MODEL_FIELD_BYTES
+        && !value.chars().any(char::is_control)
 }
 
 fn default_files_panel_width() -> f32 {
@@ -911,6 +1003,75 @@ mod tests {
         assert_eq!(
             WorkspaceSnapshotAdapter::validate_structure(&state),
             Err(WorkspaceRestoreError::InvalidStack)
+        );
+    }
+
+    #[test]
+    fn session_workspace_state_round_trips_and_requires_an_open_tab() {
+        let directory = tempdir().unwrap();
+        let resolver = resolver(&directory);
+        let session = SessionId::new("restored");
+        let mut state = snapshot(
+            &resolver,
+            vec![encode_panel_snapshot(&WorkspacePanelPayload::Session(
+                session.clone(),
+            ))],
+        );
+        let saved = SessionWorkspaceState {
+            name: Some("Saved name".into()),
+            prompt_draft: "half a prompt".into(),
+            model: Some(SessionModelState {
+                provider: "p".into(),
+                id: "m".into(),
+                name: "Model".into(),
+                reasoning: true,
+            }),
+            thinking_level: Some(ThinkingLevel::High),
+        };
+        state.sessions.insert(session.clone(), saved.clone());
+        let encoded = serde_json::to_value(&state).unwrap();
+        assert_eq!(
+            encoded["sessions"]["restored"]["promptDraft"],
+            "half a prompt"
+        );
+        assert_eq!(encoded["sessions"]["restored"]["thinkingLevel"], "high");
+        assert_eq!(encoded["sessions"]["restored"]["model"]["modelId"], "m");
+        let decoded: WorkspaceSnapshot = serde_json::from_value(encoded).unwrap();
+        assert_eq!(decoded.sessions.get(&session), Some(&saved));
+        assert!(
+            WorkspaceSnapshotAdapter::validate_for_restore(&decoded, &resolver, |_| true).is_ok()
+        );
+
+        // The nested record rejects an unknown extra field.
+        let mut raw = serde_json::to_value(&state).unwrap();
+        raw["sessions"]["restored"]["extra"] = json!(true);
+        assert!(serde_json::from_value::<WorkspaceSnapshot>(raw).is_err());
+
+        // A record whose session leaf is not open in the dock is rejected.
+        let mut orphan = state.clone();
+        orphan.sessions.clear();
+        orphan
+            .sessions
+            .insert(SessionId::new("closed"), saved.clone());
+        assert_eq!(
+            WorkspaceSnapshotAdapter::validate_structure(&orphan),
+            Err(WorkspaceRestoreError::SessionStateWithoutTab(
+                SessionId::new("closed")
+            ))
+        );
+
+        // A malformed bounded field is rejected.
+        let mut invalid = state;
+        invalid.sessions.insert(
+            session.clone(),
+            SessionWorkspaceState {
+                name: Some("bad\nname".into()),
+                ..saved
+            },
+        );
+        assert_eq!(
+            WorkspaceSnapshotAdapter::validate_structure(&invalid),
+            Err(WorkspaceRestoreError::InvalidSessionState(session))
         );
     }
 

@@ -8,7 +8,7 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::{
     Context, DismissEvent, Entity, Focusable as _, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, Styled as _, WeakEntity, div,
+    MouseButton, ParentElement as _, SharedString, Styled as _, WeakEntity, div,
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -102,7 +102,9 @@ pub(super) fn render(
                                     }
                                 })
                             };
-                            let label = label.clone();
+                            // The item factory clones this label every render, so
+                            // keep it cheap to clone.
+                            let label: SharedString = label.into();
                             menu.item(
                                 PopupMenuItem::element(move |_, _| {
                                     probe(
@@ -110,7 +112,7 @@ pub(super) fn render(
                                         div().flex_1().self_stretch().flex().items_center().child(
                                             gpui_kit::Text::new(
                                                 "locale-choice-label".into(),
-                                                label.clone().into(),
+                                                label.clone(),
                                             ),
                                         ),
                                         Some(activation.clone()),

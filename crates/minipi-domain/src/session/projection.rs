@@ -62,6 +62,58 @@ pub struct ConversationState {
     applied_history_entry_ids: HashSet<String>,
 }
 
+/// Authoritative projection for observers, excluding unsubmitted client drafts.
+#[derive(Clone, Debug)]
+pub struct ConversationSnapshot {
+    pub timeline: Vec<TimelineItem>,
+    pub streaming: Option<StreamingMessage>,
+    pub streaming_hidden: bool,
+    pub steering_queue: Vec<String>,
+    pub follow_up_queue: Vec<String>,
+    pub activities: BTreeMap<String, ActivityItem>,
+    pub pending_extension_request: Option<ExtensionRequest>,
+    pub pending_extension_deadline: Option<Instant>,
+    pub extension_statuses: BTreeMap<String, String>,
+    pub extension_widgets: BTreeMap<String, ExtensionWidgetState>,
+    pub extension_title: Option<String>,
+    pub phase: ConversationPhase,
+    pub last_entry_id: Option<String>,
+    pub leaf_id: Option<String>,
+    pub current_provider: Option<String>,
+    pub current_model: Option<String>,
+    pub current_thinking_level: Option<String>,
+    pub history_entries: Vec<EntryMeta>,
+    pub hidden_history_entries: Vec<Value>,
+    pub hidden_live_messages: Vec<NormalizedMessage>,
+}
+
+impl From<&ConversationState> for ConversationSnapshot {
+    fn from(state: &ConversationState) -> Self {
+        Self {
+            timeline: state.timeline.clone(),
+            streaming: state.streaming.clone(),
+            streaming_hidden: state.streaming_hidden,
+            steering_queue: state.steering_queue.clone(),
+            follow_up_queue: state.follow_up_queue.clone(),
+            activities: state.activities.clone(),
+            pending_extension_request: state.pending_extension_request.clone(),
+            pending_extension_deadline: state.pending_extension_deadline,
+            extension_statuses: state.extension_statuses.clone(),
+            extension_widgets: state.extension_widgets.clone(),
+            extension_title: state.extension_title.clone(),
+            phase: state.phase.clone(),
+            last_entry_id: state.last_entry_id.clone(),
+            leaf_id: state.leaf_id.clone(),
+            current_provider: state.current_provider.clone(),
+            current_model: state.current_model.clone(),
+            current_thinking_level: state.current_thinking_level.clone(),
+            history_entries: state.history_entries.clone(),
+            hidden_history_entries: state.hidden_history_entries.clone(),
+            hidden_live_messages: state.hidden_live_messages.clone(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ProjectionSource {
     History,

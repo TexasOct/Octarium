@@ -6,8 +6,8 @@ use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Axis, Bounds, Context, Entity, FollowMode, IntoElement, ListAlignment,
-    ListOffset, ListState, ParentElement as _, Pixels, Point, Role, Size, Styled as _, Window, div,
-    list, px,
+    ListOffset, ListState, ParentElement as _, Pixels, Point, Role, SharedString, Size,
+    Styled as _, Window, div, list, px,
 };
 use gpui_kit::{InteractiveElement as _, StatefulInteractiveElement as _};
 use std::ops::Range;
@@ -53,7 +53,7 @@ pub(in crate::ui) struct TranscriptScrollerState {
     scrollbar: TranscriptScrollbarHandle,
     callback_pending: bool,
     renderer: Option<RowRenderer>,
-    jump_label: String,
+    jump_label: SharedString,
     #[cfg(test)]
     pub(super) scroll_notifications: usize,
 }
@@ -77,7 +77,7 @@ impl TranscriptScrollerState {
             scrollbar,
             callback_pending: false,
             renderer: None,
-            jump_label: String::new(),
+            jump_label: SharedString::default(),
             #[cfg(test)]
             scroll_notifications: 0,
         }
@@ -184,7 +184,7 @@ impl TranscriptScrollerState {
 
 pub(super) fn render(
     state: Entity<TranscriptScrollerState>,
-    jump_label: String,
+    jump_label: SharedString,
     renderer: impl FnMut(usize, &mut Window, &mut App) -> AnyElement + 'static,
     _window: &mut Window,
     cx: &mut App,
@@ -221,7 +221,7 @@ fn render_view(
     state: Entity<TranscriptScrollerState>,
     scrollbar: TranscriptScrollbarHandle,
     scrolled_up: bool,
-    jump_label: String,
+    jump_label: SharedString,
     mut renderer: impl FnMut(usize, &mut Window, &mut App) -> AnyElement + 'static,
     window: &mut Window,
     cx: &mut App,

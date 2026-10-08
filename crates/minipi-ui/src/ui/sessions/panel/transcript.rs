@@ -101,14 +101,18 @@ pub(super) fn render_conversation(
             .min_w_0()
             .child(super::scroller::render(
                 panel.scroller.clone(),
-                panel.text(MessageId::SessionJumpLatest),
+                panel.text(MessageId::SessionJumpLatest).into(),
                 move |index, _window, cx| {
+                    // Hold one shared projection borrow for the whole row build.
+                    // The row used to copy its `DisplayBody` and section vectors
+                    // on every visible repaint.
+                    let projection = projection.borrow();
                     let stamp = FrameStamp {
                         navigation: scroller
                             .upgrade()
                             .map(|state| state.read(cx).navigation())
                             .unwrap_or(stamp.navigation),
-                        revision: projection.borrow().revision,
+                        revision: projection.revision,
                         ..stamp
                     };
                     #[cfg(test)]
@@ -121,8 +125,10 @@ pub(super) fn render_conversation(
                             .set(row_performance.row_projections.get() + 1);
                     }
                     // No ListState borrow or payload formatting inside paint.
-                    let row = projection.borrow().rows[index].clone();
-                    let expanded = rows.read(cx).is_expanded(&row.key.disclosure());
+                    let row = &projection.rows[index];
+                    // Shared across the aria label, probe scope and element id.
+                    let disclosure = gpui_kit::SharedString::from(row.key.disclosure());
+                    let expanded = rows.read(cx).is_expanded(&disclosure);
                     let tokens = MaterialTokens::current(cx);
                     let body = match &row.body {
                         DisplayBody::Information(_) => {
@@ -130,7 +136,7 @@ pub(super) fn render_conversation(
                             let key = row.key;
                             let weak = weak_panel.clone();
                             information::render_with_file_host(
-                                &row,
+                                row,
                                 expanded,
                                 information::InformationStyle {
                                     tokens: &tokens,
@@ -166,22 +172,16 @@ pub(super) fn render_conversation(
                             )
                             .into_any_element()
                         }
-                        DisplayBody::Prose { role, blocks } => {
-                            let message = super::NormalizedMessage::new(
-                                role.clone(),
-                                blocks.clone(),
-                                serde_json::Value::Null,
-                            );
-                            super::rows::message_row_with_file_host(
-                                &message,
-                                &tokens,
-                                &locale,
-                                cx.theme().mono_font_family.clone(),
-                                file_host.clone(),
-                            )
-                            .1
-                            .into_any_element()
-                        }
+                        DisplayBody::Prose { role, blocks } => super::rows::prose_row(
+                            role,
+                            blocks,
+                            &tokens,
+                            &locale,
+                            cx.theme().mono_font_family.clone(),
+                            file_host.clone(),
+                        )
+                        .1
+                        .into_any_element(),
                         DisplayBody::Placeholder => {
                             super::rows::thinking_placeholder_row(&tokens, &locale)
                                 .1
@@ -198,7 +198,7 @@ pub(super) fn render_conversation(
                     let mut observed = div()
                         .id(compatibility_id)
                         .test_support()
-                        .aria_label(row.key.disclosure().to_string())
+                        .aria_label(disclosure.clone())
                         .w_full()
                         .min_w_0();
                     if matches!(&row.body, DisplayBody::Information(info) if info.expandable) {
@@ -221,7 +221,7 @@ pub(super) fn render_conversation(
                         .child(
                             observed.child(
                                 div()
-                                    .id(row.key.disclosure())
+                                    .id(disclosure)
                                     .test_support()
                                     .w_full()
                                     .min_w_0()

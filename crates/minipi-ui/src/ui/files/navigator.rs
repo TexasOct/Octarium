@@ -150,24 +150,6 @@ impl FilesNavigator {
         self.model.expanded_paths()
     }
 
-    /// Refreshes a directory listing without blocking the UI thread.
-    pub(crate) fn refresh_directory(
-        &mut self,
-        path: &FilesTreePath,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self.closed {
-            return false;
-        }
-        let Ok(request) = self.model.refresh(path) else {
-            return false;
-        };
-        self.sync_tree(cx);
-        self.dispatch(request, window, cx);
-        true
-    }
-
     /// Invalidates all generations before dropping the retained subscriptions/tasks.
     pub(crate) fn teardown(&mut self, cx: &mut Context<Self>) {
         if self.closed {
@@ -328,10 +310,9 @@ impl FilesNavigator {
         }
         let service = self.service.clone();
         let path = request.path.clone();
-        let directory = path.clone();
         let generation = request.generation;
         let background = cx.background_executor().spawn(async move {
-            let result = service.list_dir(directory.as_relative_path());
+            let result = service.list_dir(request.path.as_relative_path());
             DirectoryOutcome { request, result }
         });
         let task = cx.spawn_in(window, async move |navigator, cx| {
@@ -371,10 +352,6 @@ impl FilesNavigator {
     fn project(&mut self, item: TreeProjectionItem) -> TreeItem {
         // Debug's Path representation distinguishes non-UTF-8 paths, unlike lossy labels.
         let id: SharedString = format!("{:?}", item.key).into();
-        Rc::make_mut(&mut self.rows_by_id).insert(id.clone(), (item.kind.clone(), item.is_symlink));
-        if matches!(item.key, TreeProjectionKey::Node(_)) {
-            self.paths_by_id.insert(id.clone(), item.path);
-        }
         let label = match &item.kind {
             TreeProjectionKind::Sentinel => String::new(),
             TreeProjectionKind::Empty => (self.copy)(FilesText::EmptyFolder),
@@ -392,16 +369,21 @@ impl FilesNavigator {
             }
             TreeProjectionKind::Directory | TreeProjectionKind::File => item.name,
         };
+        let disabled = matches!(
+            &item.kind,
+            TreeProjectionKind::Sentinel
+                | TreeProjectionKind::Empty
+                | TreeProjectionKind::Loading
+                | TreeProjectionKind::Error { .. }
+                | TreeProjectionKind::UnsupportedFilename { .. }
+        );
+        Rc::make_mut(&mut self.rows_by_id).insert(id.clone(), (item.kind, item.is_symlink));
+        if matches!(item.key, TreeProjectionKey::Node(_)) {
+            self.paths_by_id.insert(id.clone(), item.path);
+        }
         TreeItem::new(id, label)
             .expanded(item.expanded)
-            .disabled(matches!(
-                item.kind,
-                TreeProjectionKind::Sentinel
-                    | TreeProjectionKind::Empty
-                    | TreeProjectionKind::Loading
-                    | TreeProjectionKind::Error { .. }
-                    | TreeProjectionKind::UnsupportedFilename { .. }
-            ))
+            .disabled(disabled)
             .children(item.children.into_iter().map(|child| self.project(child)))
     }
 
@@ -409,10 +391,13 @@ impl FilesNavigator {
         if self.closed {
             return;
         }
-        let Some(FilesTreePath::Entry(file_id)) = self.paths_by_id.get(id) else {
+        let Some(path) = self.paths_by_id.get(id) else {
             return;
         };
-        let Some(node) = self.model.node(&FilesTreePath::Entry(file_id.clone())) else {
+        let FilesTreePath::Entry(file_id) = path else {
+            return;
+        };
+        let Some(node) = self.model.node(path) else {
             return;
         };
         if node.kind == crate::files::FileNodeKind::File {

@@ -20,9 +20,9 @@ fn selected_panel_end_uses_product_close_coordinator(cx: &mut TestAppContext) {
         // Bind and select the retained dormant panel without starting a real Pi.
         view.bind_session_panel(&id, window, cx);
     });
-    cx.update(|window, cx| {
-        window.render_frame(cx);
-        window.click("session-end", cx);
+    cx.update(|window, cx| window.render_frame(cx));
+    view.update_in(cx, |view, _, cx| {
+        view.request_session_close(&id, cx);
     });
     drain_until(&view, cx, |view, _| {
         !view
@@ -380,6 +380,101 @@ fn only_a_running_close_flush_accepts_a_completion() {
 }
 
 #[gpui_kit::test]
+fn workspace_capture_records_open_session_name_draft_and_selection(cx: &mut TestAppContext) {
+    init_themed_app(cx);
+    let directory = tempfile::tempdir().unwrap();
+    let (view, cx) = cx.add_window_view(AppView::new);
+    view.update_in(cx, |view, _, _| view.saved.startup_metadata_request = None);
+    let id = open_idle_session(&view, cx, directory.path().to_path_buf(), "captured");
+    mount_test_session_dock(&view, cx);
+    view.update_in(cx, |view, window, cx| {
+        view.bind_session_panel(&id, window, cx);
+        let resource = view.session_resource(&id).unwrap();
+        resource.update(cx, |resource, cx| {
+            resource.set_name(Some("Captured name".into()));
+            resource.drafts_mut().prompt = "draft text".into();
+            resource.settings.local = Some(
+                crate::pi::protocol::decode_selection(serde_json::json!({
+                    "sessionId":"captured",
+                    "model":{"provider":"p","id":"m","name":"Model","reasoning":true},
+                    "thinkingLevel":"high"
+                }))
+                .unwrap(),
+            );
+            resource.settings.local_explicit = true;
+            cx.notify();
+        });
+    });
+    view.read_with(cx, |view, cx| {
+        let mut candidate = view.saved.metadata.clone();
+        view.capture_selected_workspace_snapshot(&mut candidate, cx)
+            .unwrap();
+        let workspace = view.saved.metadata.active_workspace.clone().unwrap();
+        let record = candidate.snapshots[&workspace].sessions.get(&id).unwrap();
+        assert_eq!(record.name.as_deref(), Some("Captured name"));
+        assert_eq!(record.prompt_draft, "draft text");
+        let model = record.model.as_ref().unwrap();
+        assert_eq!((model.provider.as_str(), model.id.as_str()), ("p", "m"));
+        assert!(model.reasoning);
+        assert_eq!(
+            record.thinking_level,
+            Some(crate::pi::protocol::ThinkingLevel::High)
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn restored_session_workspace_state_seeds_name_draft_and_selection(cx: &mut TestAppContext) {
+    init_themed_app(cx);
+    let directory = tempfile::tempdir().unwrap();
+    let (view, cx) = cx.add_window_view(AppView::new);
+    view.update_in(cx, |view, _, _| view.saved.startup_metadata_request = None);
+    let id = open_idle_session(&view, cx, directory.path().to_path_buf(), "restored");
+    view.update_in(cx, |view, _, cx| {
+        let workspace = view.saved.metadata.active_workspace.clone().unwrap();
+        view.saved
+            .metadata
+            .snapshots
+            .get_mut(&workspace)
+            .unwrap()
+            .sessions
+            .insert(
+                id.clone(),
+                crate::workspaces::dock::SessionWorkspaceState {
+                    name: Some("Restored name".into()),
+                    prompt_draft: "restored draft".into(),
+                    model: Some(crate::workspaces::dock::SessionModelState {
+                        provider: "p".into(),
+                        id: "m".into(),
+                        name: "Model".into(),
+                        reasoning: true,
+                    }),
+                    thinking_level: Some(crate::pi::protocol::ThinkingLevel::High),
+                },
+            );
+        let resource = view.session_resource(&id).unwrap();
+        resource.update(cx, |resource, cx| {
+            resource.set_name(None);
+            cx.notify();
+        });
+        view.apply_restored_session_state(&id, cx);
+    });
+    view.read_with(cx, |view, cx| {
+        let resource = view.session_resource(&id).unwrap();
+        let resource = resource.read(cx);
+        assert_eq!(resource.summary().name.as_deref(), Some("Restored name"));
+        assert_eq!(resource.drafts().prompt, "restored draft");
+        let local = resource.settings.local.as_ref().unwrap();
+        assert_eq!(local.model.as_ref().unwrap().id, "m");
+        assert_eq!(
+            local.thinking_level,
+            Some(crate::pi::protocol::ThinkingLevel::High)
+        );
+        assert!(resource.settings.local_explicit);
+    });
+}
+
+#[gpui_kit::test]
 fn native_close_flushes_the_snapshot_only_after_dirty_file_teardown(cx: &mut TestAppContext) {
     let (directory, view, surface, alpha, beta, cx) = close_fixture(cx);
     let store = install_close_persistence(&view, cx, directory.path().join("ui-state.json"));
@@ -450,5 +545,52 @@ fn cancelled_dirty_close_allows_persisted_settings_to_change_again(cx: &mut Test
     assert_eq!(
         view.read_with(cx, |view, _| view.saved.metadata.theme_preset),
         ThemePreset::Green
+    );
+}
+
+#[gpui_kit::test]
+fn native_close_keeps_open_session_tabs_in_the_final_snapshot(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().unwrap();
+    let (view, store, cx) = close_flush_fixture(cx, directory.path().join("ui-state.json"));
+    let id = open_idle_session(&view, cx, directory.path().to_path_buf(), "kept");
+    mount_test_session_dock(&view, cx);
+    view.update_in(cx, |view, window, cx| {
+        view.bind_session_panel(&id, window, cx);
+    });
+    assert!(!cx.simulate_close());
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| {
+        assert!(view.shutdown.window_remove_scheduled);
+    });
+    let metadata = store.load_or_recover().0;
+    let workspace = metadata.active_workspace.clone().unwrap();
+    let snapshot = &metadata.snapshots[&workspace];
+    let mut has_session = false;
+    fn walk(node: &crate::workspaces::dock::PanelSnapshot, found: &mut bool) {
+        match &node.info {
+            crate::workspaces::dock::PanelSnapshotInfo::Panel(value) => {
+                if matches!(
+                    crate::domain::workspace::decode_panel_payload(value),
+                    Ok(crate::domain::workspace::DecodedPanelPayload::Known(
+                        crate::domain::workspace::WorkspacePanelPayload::Session(_)
+                    ))
+                ) {
+                    *found = true;
+                }
+            }
+            _ => node.children.iter().for_each(|child| walk(child, found)),
+        }
+    }
+    walk(&snapshot.dock.center, &mut has_session);
+    assert!(
+        has_session,
+        "the final close snapshot must retain the open session tab"
+    );
+    assert_eq!(
+        snapshot
+            .sessions
+            .get(&id)
+            .and_then(|state| state.name.as_deref()),
+        Some("kept")
     );
 }

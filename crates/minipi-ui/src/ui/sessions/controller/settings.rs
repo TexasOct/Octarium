@@ -60,6 +60,9 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
             intent,
             SettingsIntent::Model(_) | SettingsIntent::Thinking(_)
         );
+        // Only a model change waits for the turn to settle; a thinking-level
+        // change is valid while the session is streaming.
+        let requires_settled = matches!(intent, SettingsIntent::Model(_));
         if mutation
             && resource.read_with(cx, |r, _| {
                 r.settings.catalog_loading
@@ -76,10 +79,11 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
         let eligible = resource.read_with(cx, |r, _| {
             matches!(r.close_phase(), ClosePhase::Open)
                 && !r.workspace_switch_prepared()
-                && (!mutation || matches!(r.conversation().phase, ConversationPhase::Settled))
+                && (!requires_settled
+                    || matches!(r.conversation().phase, ConversationPhase::Settled))
         }) && self.sessions.get(id).is_some_and(|o| {
             o.host.pending_settings.is_none()
-                && (!mutation
+                && (!requires_settled
                     || (o.host.pending_prompt.is_none()
                         && !o.host.pending.values().any(|p| p.kind == "prompt")))
         });
@@ -259,10 +263,12 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
             intent,
             SettingsIntent::Model(_) | SettingsIntent::Thinking(_)
         );
+        // Model changes wait for a settled turn; thinking-level changes do not.
+        let requires_settled = matches!(intent, SettingsIntent::Model(_));
         let allowed = resource.read_with(cx, |r, _| {
             matches!(r.close_phase(), ClosePhase::Open)
                 && !r.workspace_switch_prepared()
-                && (!mutation
+                && (!requires_settled
                     || (matches!(r.conversation().phase, ConversationPhase::Settled)
                         && !prompt_pending))
                 && r.settings.operation.is_none()

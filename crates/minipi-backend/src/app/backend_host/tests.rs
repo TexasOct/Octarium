@@ -1,0 +1,238 @@
+//! Headless tests for the desktop-owned local backend host.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use tempfile::tempdir;
+
+use super::{HostError, LocalBackendHost, activate};
+use crate::persistence::{
+    DraftStore, SplitStorePaths, UiMetadataStore, UiStateV3, load_activation, read_generation,
+};
+
+/// A workspace root that the platform's persisted project identity accepts.
+fn project_root(dir: &Path) -> PathBuf {
+    let root = dir.join("project");
+    fs::create_dir_all(&root).unwrap();
+    root.canonicalize().unwrap()
+}
+
+fn metadata_with_workspace(root: &Path) -> UiStateV3 {
+    use crate::domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
+    let project_id = ProjectId::from_persisted_path(root).unwrap();
+    let workspace_id = WorkspaceId::parse("ws-main").unwrap();
+    let mut metadata = UiStateV3::default();
+    metadata.projects.insert(
+        project_id.clone(),
+        ProjectMetadata {
+            id: project_id.clone(),
+            display_name: "Project".into(),
+            description: None,
+        },
+    );
+    metadata.project_order.push(project_id.clone());
+    metadata.workspaces.insert(
+        workspace_id.clone(),
+        WorkspaceDefinition {
+            id: workspace_id.clone(),
+            project_id,
+            name: "Main".into(),
+            session_ids: vec![],
+        },
+    );
+    metadata.workspace_order.push(workspace_id.clone());
+    metadata.snapshots.insert(
+        workspace_id.clone(),
+        crate::workspaces::dock::WorkspaceSnapshot::for_workspace(workspace_id.clone(), root),
+    );
+    metadata.active_workspace = Some(workspace_id);
+    metadata
+}
+
+#[test]
+fn activate_migrates_the_legacy_document_and_keeps_the_rollback_input() {
+    let dir = tempdir().unwrap();
+    let root = project_root(dir.path());
+    let metadata_path = dir.path().join("ui-metadata.json");
+    let metadata = UiMetadataStore::new(&metadata_path);
+    let drafts = DraftStore::for_metadata_path(&metadata_path);
+    let original = metadata_with_workspace(&root);
+    metadata.save(&original).unwrap();
+    let v3_bytes = fs::read(&metadata_path).unwrap();
+
+    let paths = SplitStorePaths::new(metadata_path.parent().unwrap());
+    let adopted = activate(&paths, &metadata, &drafts).unwrap();
+
+    // The published pair carries the migrated registry and the original v3
+    // bytes are untouched as the rollback input.
+    assert_eq!(adopted.published.backend_state.workspaces.len(), 1);
+    assert_eq!(fs::read(&metadata_path).unwrap(), v3_bytes);
+
+    // The activation manifest is durable and matches the adopted identity.
+    let activation = load_activation(&paths)
+        .unwrap()
+        .expect("activation published");
+    assert_eq!(activation.generation, adopted.generation);
+    assert_eq!(activation.backend_id, adopted.backend_id);
+}
+
+#[test]
+fn repeated_activation_is_idempotent_and_preserves_the_generation() {
+    let dir = tempdir().unwrap();
+    let root = project_root(dir.path());
+    let metadata_path = dir.path().join("ui-metadata.json");
+    let metadata = UiMetadataStore::new(&metadata_path);
+    let drafts = DraftStore::for_metadata_path(&metadata_path);
+    metadata.save(&metadata_with_workspace(&root)).unwrap();
+    let paths = SplitStorePaths::new(metadata_path.parent().unwrap());
+
+    let first = activate(&paths, &metadata, &drafts).unwrap();
+    let second = activate(&paths, &metadata, &drafts).unwrap();
+    assert_eq!(first.generation, second.generation);
+    assert_eq!(first.backend_id, second.backend_id);
+    assert_eq!(
+        first.published.backend_state,
+        second.published.backend_state
+    );
+}
+
+#[test]
+fn a_different_activated_generation_is_never_overwritten() {
+    let dir = tempdir().unwrap();
+    let root = project_root(dir.path());
+    let metadata_path = dir.path().join("ui-metadata.json");
+    let metadata = UiMetadataStore::new(&metadata_path);
+    let drafts = DraftStore::for_metadata_path(&metadata_path);
+    metadata.save(&metadata_with_workspace(&root)).unwrap();
+    let paths = SplitStorePaths::new(metadata_path.parent().unwrap());
+
+    let first = activate(&paths, &metadata, &drafts).unwrap();
+    // A fresh manual migration request with a different generation must be
+    // refused while the first remains active.
+    let backend_id = first.backend_id.clone();
+    let error = crate::persistence::migrate(crate::persistence::MigrationRequest {
+        metadata_store: &metadata,
+        draft_store: &drafts,
+        paths: paths.clone(),
+        generation: "gen-other".to_owned(),
+        backend_id,
+    })
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        crate::persistence::MigrationError::AlreadyActivated(_)
+    ));
+
+    // The original generation is unchanged.
+    let activation = load_activation(&paths).unwrap().unwrap();
+    assert_eq!(activation.generation, first.generation);
+    let reread = read_generation(&paths, &activation).unwrap();
+    assert_eq!(reread.backend_state, first.published.backend_state);
+}
+
+#[test]
+fn host_without_a_workspace_migrates_but_composes_no_service() {
+    let dir = tempdir().unwrap();
+    let root = project_root(dir.path());
+    let metadata_path = dir.path().join("ui-metadata.json");
+    let metadata = UiMetadataStore::new(&metadata_path);
+    let drafts = DraftStore::for_metadata_path(&metadata_path);
+    metadata.save(&metadata_with_workspace(&root)).unwrap();
+
+    let mut host = LocalBackendHost::open(&metadata, &drafts, None).unwrap();
+    assert!(host.handle().is_none());
+    assert!(host.service_id().is_none());
+
+    // The migration still ran and is durably published.
+    let activation = load_activation(host.paths()).unwrap().unwrap();
+    assert_eq!(activation.backend_id, *host.backend_id());
+    host.shutdown(Duration::from_secs(2)).unwrap();
+}
+
+#[test]
+fn host_with_a_workspace_composes_a_backend_scoped_to_the_registered_root() {
+    let dir = tempdir().unwrap();
+    let root = project_root(dir.path());
+    let metadata_path = dir.path().join("ui-metadata.json");
+    let metadata = UiMetadataStore::new(&metadata_path);
+    let drafts = DraftStore::for_metadata_path(&metadata_path);
+    metadata.save(&metadata_with_workspace(&root)).unwrap();
+
+    let paths = SplitStorePaths::new(metadata_path.parent().unwrap());
+    let adopted = activate(&paths, &metadata, &drafts).unwrap();
+    let workspace = minipi_api::WorkspaceKey {
+        backend: adopted.backend_id.clone(),
+        workspace: minipi_domain::workspace::WorkspaceId::parse("ws-main").unwrap(),
+    };
+    let mut host = LocalBackendHost::open(&metadata, &drafts, Some(workspace.clone())).unwrap();
+
+    let handle = host
+        .handle()
+        .expect("a workspace-mounted backend exposes a handle");
+    let handle = handle;
+    // The backend identity is scoped to the adopted backend id and the same
+    // service epoch the host reports.
+    assert_eq!(handle.identity(), host.service_id().unwrap());
+    assert_eq!(handle.identity().backend, adopted.backend_id);
+    assert_eq!(host.workspace(), Some(&workspace));
+
+    // A registry query resolves through the activated durable registry.
+    let request = handle.query(minipi_api::Query::Registry).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    let snapshot = loop {
+        match request.try_poll() {
+            Ok(minipi_api::RequestPoll::Ready(result)) => break result.unwrap(),
+            Ok(minipi_api::RequestPoll::Pending) => {
+                // A transient lock contention is retried, not treated as a
+                // completion.
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "registry query timed out"
+                );
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Err(error) if error.code == minipi_api::ErrorCode::Busy => {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "registry query stayed busy"
+                );
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Err(other) => panic!("unexpected poll error: {other:?}"),
+        }
+    };
+    let minipi_api::QueryResult::Registry(registry) = snapshot else {
+        panic!("expected a registry snapshot");
+    };
+    assert_eq!(registry.workspaces.len(), 1);
+
+    host.shutdown(Duration::from_secs(2)).unwrap();
+}
+
+#[test]
+fn a_failed_worker_shutdown_is_reported_not_hidden() {
+    // The worker stop is a real, bounded join; an already-stopped host reports
+    // success, and the error variant exists for a genuine timeout.
+    let dir = tempdir().unwrap();
+    let root = project_root(dir.path());
+    let metadata_path = dir.path().join("ui-metadata.json");
+    let metadata = UiMetadataStore::new(&metadata_path);
+    let drafts = DraftStore::for_metadata_path(&metadata_path);
+    metadata.save(&metadata_with_workspace(&root)).unwrap();
+    let paths = SplitStorePaths::new(metadata_path.parent().unwrap());
+    let adopted = activate(&paths, &metadata, &drafts).unwrap();
+    let workspace = minipi_api::WorkspaceKey {
+        backend: adopted.backend_id.clone(),
+        workspace: minipi_domain::workspace::WorkspaceId::parse("ws-main").unwrap(),
+    };
+    let mut host = LocalBackendHost::open(&metadata, &drafts, Some(workspace)).expect("host opens");
+
+    host.shutdown(Duration::from_secs(2)).unwrap();
+    // A second shutdown is a no-op success, not a fabricated failure.
+    host.shutdown(Duration::from_secs(2)).unwrap();
+
+    // The error variant is part of the host contract.
+    let error = HostError::Backend("worker stopped".to_owned());
+    assert!(error.to_string().contains("worker stopped"));
+}

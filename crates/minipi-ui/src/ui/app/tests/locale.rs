@@ -291,7 +291,6 @@ fn language_menu_switches_locale_and_retains_mounted_state(cx: &mut TestAppConte
             window.find("session-composer-send").label(),
             Some("Send prompt")
         );
-        assert_eq!(window.find("session-end").label(), Some("End this session"));
         assert_eq!(
             window
                 .within(disclosure_key.clone())
@@ -334,7 +333,6 @@ fn language_menu_switches_locale_and_retains_mounted_state(cx: &mut TestAppConte
             window.find("session-composer-send").label(),
             Some("发送提示")
         );
-        assert_eq!(window.find("session-end").label(), Some("结束此会话"));
         assert_eq!(
             window
                 .within(disclosure_key.clone())

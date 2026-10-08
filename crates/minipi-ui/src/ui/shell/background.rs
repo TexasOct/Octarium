@@ -333,6 +333,7 @@ impl AppView {
                         && let Some(controller) = self.session_ui.sessions.as_ref()
                     {
                         controller.borrow_mut().open_retained(summary, window, cx);
+                        self.apply_restored_session_state(&id, cx);
                         self.bind_session_panel(&id, window, cx);
                     }
                 }

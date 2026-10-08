@@ -225,6 +225,47 @@ impl UiMetadataStore {
             metadata_changed: diagnostic.is_some(),
             diagnostic,
         };
+        self.restore_from_load(load, resolver_for)
+    }
+
+    /// Transactional restore against a caller-supplied document instead of the
+    /// on-disk legacy file.
+    ///
+    /// `resolve_startup_metadata` uses this after activating the split store: the
+    /// activated `(backend-state-v1, client-state-v4)` pair is validated first,
+    /// projected back into the legacy client view, and only then handed here. So
+    /// hydration reads the activated owners, and the original `ui-metadata.json`
+    /// stays the untouched rollback snapshot. `metadata_changed` and `diagnostic`
+    /// are threaded through unchanged so the caller keeps the same recovery
+    /// semantics.
+    pub fn load_workspace_from<R, E>(
+        &self,
+        metadata: UiStateV3,
+        metadata_changed: bool,
+        diagnostic: Option<RecoveryDiagnostic>,
+        resolver_for: impl FnOnce(&WorkspaceDefinition, &ProjectMetadata) -> Result<R, E>,
+    ) -> WorkspaceRestoreLoad<R>
+    where
+        R: WorkspaceRestoreResolver,
+        E: fmt::Display,
+    {
+        let load = WorkspaceMetadataLoad {
+            metadata,
+            metadata_changed,
+            diagnostic,
+        };
+        self.restore_from_load(load, resolver_for)
+    }
+
+    fn restore_from_load<R, E>(
+        &self,
+        load: WorkspaceMetadataLoad,
+        resolver_for: impl FnOnce(&WorkspaceDefinition, &ProjectMetadata) -> Result<R, E>,
+    ) -> WorkspaceRestoreLoad<R>
+    where
+        R: WorkspaceRestoreResolver,
+        E: fmt::Display,
+    {
         let Some(selected_workspace) = load.metadata.active_workspace.clone() else {
             return WorkspaceRestoreLoad {
                 load,

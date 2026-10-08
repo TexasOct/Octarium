@@ -57,7 +57,18 @@ pub(super) fn row_probe(
                 bounds,
                 sections: HashMap::new(),
             });
-            if entry.stamp != stamp || entry.expanded != expanded {
+            // Scrolling bumps `stamp.navigation` on every offset change, and clearing
+            // the measured section geometry on that alone made every visible row
+            // re-measure per wheel tick. Invalidate on what actually changes the
+            // layout instead, and add the width check the old rule was missing: a
+            // width change with the same revision and mount used to keep stale
+            // section bounds. The full stamp is still stored, because the anchor
+            // restore path compares `stamp.navigation` against the current offset.
+            if entry.stamp.revision != stamp.revision
+                || entry.stamp.mount != stamp.mount
+                || entry.expanded != expanded
+                || entry.bounds.size.width != bounds.size.width
+            {
                 entry.sections.clear();
             }
             entry.stamp = stamp;
@@ -251,37 +262,41 @@ pub(super) fn render_with_file_host(
         return render_full(row, info, style, locale, geometry, stamp, file_host);
     }
     let (icon, color, semantic) = semantic(info, tokens, locale);
-    let label = info.label.clone().unwrap_or_else(|| match info.kind {
-        InformationKind::Thinking | InformationKind::Raw => semantic.clone(),
-        _ => String::new(),
+    let label = gpui_kit::SharedString::from(match info.label.as_deref() {
+        Some(label) => label,
+        None => match info.kind {
+            InformationKind::Thinking | InformationKind::Raw => semantic.as_str(),
+            _ => "",
+        },
     });
     let preview = if matches!(info.kind, InformationKind::Thinking) {
-        String::new()
+        gpui_kit::SharedString::default()
     } else {
-        info.summary.preview.clone()
+        gpui_kit::SharedString::from(info.summary.preview.as_str())
     };
     let preview = if let Some(state) = info.state {
-        super::tool_summary::bounded(&format!(
+        gpui_kit::SharedString::from(super::tool_summary::bounded(&format!(
             "{} · {}",
             locale.text(super::locale::activity_state(state)),
             preview
-        ))
+        )))
     } else {
         preview
     };
     let accessible = if matches!(info.kind, InformationKind::Thinking) {
-        semantic.clone()
+        semantic
     } else {
         format!(
             "{semantic}: {label} {} {preview}",
             info.summary.target.as_deref().unwrap_or_default()
         )
     };
-    let disclosure = locale.text(if expanded {
+    let accessible = gpui_kit::SharedString::from(accessible);
+    let disclosure = gpui_kit::SharedString::from(locale.text(if expanded {
         MessageId::SessionCollapseRecord
     } else {
         MessageId::SessionExpandRecord
-    });
+    }));
     let tool_disclosure = info.expandable;
     let line = div()
         .id("session-detail-summary")
@@ -358,12 +373,12 @@ pub(super) fn render_with_file_host(
                             .child(label),
                     )
                 })
-                .when_some(info.summary.target.clone(), |d, target| {
+                .when_some(info.summary.target.as_deref(), |d, target| {
                     d.child(
                         div()
                             .id("session-detail-target-label")
                             .test_support()
-                            .aria_label(target.clone())
+                            .aria_label(target)
                             .min_w_0()
                             .flex_shrink(1.)
                             .max_w(gpui_kit::relative(0.4))
@@ -373,7 +388,7 @@ pub(super) fn render_with_file_host(
                                 target
                                     .rsplit(['/', '\\'])
                                     .find(|part| !part.is_empty())
-                                    .unwrap_or(&target)
+                                    .unwrap_or(target)
                                     .to_owned(),
                             ),
                     )
@@ -489,6 +504,7 @@ fn render_full(
         .min_w_0()
         .gap(theme::spacing::XS);
     if let Some(label) = info.label.as_ref().filter(|label| !label.is_empty()) {
+        let label = gpui_kit::SharedString::from(label.as_str());
         contents = contents.child(
             div()
                 .id("session-detail-summary")
@@ -507,25 +523,27 @@ fn render_full(
                         .truncate()
                         .text_size(theme::typography::LABEL_SMALL.size)
                         .text_color(color)
-                        .child(label.clone()),
+                        .child(label),
                 )
                 .when(
                     !has_plain_detail && !info.summary.preview.is_empty(),
                     |header| {
+                        let preview = gpui_kit::SharedString::from(info.summary.preview.as_str());
                         header.child(
                             div()
                                 .id("session-detail-preview")
                                 .test_support()
-                                .aria_label(info.summary.preview.clone())
+                                .aria_label(preview.clone())
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
                                 .text_color(tokens.on_surface_variant)
-                                .child(info.summary.preview.clone()),
+                                .child(preview),
                         )
                     },
                 )
                 .when_some(state, |header, state| {
+                    let state = gpui_kit::SharedString::from(state);
                     header.child(
                         div()
                             .id("session-detail-state")

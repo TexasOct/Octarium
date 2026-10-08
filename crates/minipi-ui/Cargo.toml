@@ -7,6 +7,7 @@ edition.workspace = true
 name = "minipi_ui"
 
 [dependencies]
+minipi-api.workspace = true
 minipi-domain.workspace = true
 minipi-pi.workspace = true
 minipi-i18n.workspace = true

@@ -70,7 +70,7 @@ fn empty_center_actions_follow_the_live_dock(cx: &mut TestAppContext) {
         let mut layout = window.within("main-layout");
         let mut center = layout.within(("resizable-panel", 1usize));
         let empty = center.within("workspace-empty-center");
-        assert!(empty.find("empty-create-session").visible());
+        assert!(empty.find("new-session").visible());
         assert!(empty.find("empty-show-files").visible());
         window.click("empty-show-files", cx);
     });
@@ -79,7 +79,7 @@ fn empty_center_actions_follow_the_live_dock(cx: &mut TestAppContext) {
     });
     cx.update(|window, cx| {
         window.render_frame(cx);
-        window.click("empty-create-session", cx);
+        window.click("new-session", cx);
     });
     view.read_with(cx, |view, _| {
         assert_eq!(view.session_ui.catalog.sessions.len(), 1);

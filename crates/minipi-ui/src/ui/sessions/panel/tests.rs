@@ -13,7 +13,7 @@ use gpui_kit::{
 };
 use serde_json::{Value, json};
 
-use super::{CloseSink, DraftSlot, ExtensionSink, SessionPanel, StopSink, SubmitSink};
+use super::{DraftSlot, ExtensionSink, SessionPanel, StopSink, SubmitSink};
 use crate::domain::workspace::{SESSION_PANEL_NAME, WorkspacePanelPayload};
 use crate::domain::{
     ActivityItem, ActivityKind, ActivityState, ConversationPhase, ExtensionWidgetState,

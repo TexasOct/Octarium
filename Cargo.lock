@@ -4118,12 +4118,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
 
 [[package]]
+name = "minipi-api"
+version = "0.1.0"
+dependencies = [
+ "minipi-domain",
+ "serde",
+]
+
+[[package]]
 name = "minipi-backend"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "errno",
  "libc",
+ "minipi-api",
  "minipi-domain",
  "minipi-pi",
  "serde",
@@ -4181,6 +4190,7 @@ dependencies = [
  "gpui-kit",
  "libc",
  "markdown",
+ "minipi-api",
  "minipi-backend",
  "minipi-domain",
  "minipi-i18n",

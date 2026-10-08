@@ -298,15 +298,8 @@ fn submit_routes_through_the_shell_and_a_refusal_keeps_the_draft(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
-fn end_and_queue_controls_are_compact_accessible_and_switch_draft_slots(cx: &mut TestAppContext) {
+fn queue_controls_are_compact_accessible_and_switch_draft_slots(cx: &mut TestAppContext) {
     let (resource, panel, cx) = setup(cx, 0);
-    let ends: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
-    let end_log = ends.clone();
-    panel.update(cx, |panel, _| {
-        panel.set_close_sink(Rc::new(move |session_id, _| {
-            end_log.borrow_mut().push(session_id.0.clone());
-        }));
-    });
     resource.update(cx, |resource, cx| {
         resource.set_runtime_state(RuntimeState::Running);
         cx.notify();
@@ -325,15 +318,10 @@ fn end_and_queue_controls_are_compact_accessible_and_switch_draft_slots(cx: &mut
             assert!(button.bounds().size.width <= gpui_kit::px(40.0));
             assert!(button.bounds().size.height <= gpui_kit::px(40.0));
         }
-        let end = window.find("session-end");
         let send = window.find("session-composer-send");
-        assert_eq!(end.label(), Some("End this session"));
-        assert_eq!(end.role(), Some(gpui_kit::Role::Button));
         assert_eq!(send.label(), Some("Send prompt"));
-        for button in [end, send] {
-            assert!(button.bounds().size.width <= gpui_kit::px(40.0));
-            assert!(button.bounds().size.height <= gpui_kit::px(40.0));
-        }
+        assert!(send.bounds().size.width <= gpui_kit::px(40.0));
+        assert!(send.bounds().size.height <= gpui_kit::px(40.0));
     });
     cx.update(|window, cx| window.input("steer draft", cx));
     paint(&panel, cx);
@@ -357,8 +345,6 @@ fn end_and_queue_controls_are_compact_accessible_and_switch_draft_slots(cx: &mut
         assert_eq!(resource.composer_mode(), ComposerMode::Steer);
     });
     paint(&panel, cx);
-    cx.update(|window, cx| window.click("session-end", cx));
-    assert_eq!(ends.borrow().as_slice(), ["session-probe"]);
 }
 
 #[gpui_kit::test]

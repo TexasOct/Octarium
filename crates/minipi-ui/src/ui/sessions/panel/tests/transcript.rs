@@ -428,8 +428,8 @@ fn expanded_skill_measures_remaining_full_document_traversal(cx: &mut TestAppCon
         );
     }
     assert!(
-        measurements[1] > measurements[0] * 2,
-        "fit-content custom block traversal still scales with the complete document"
+        measurements[1] < measurements[0] * 2,
+        "windowed Markdown must render near-viewport chunks, not the complete document"
     );
 }
 

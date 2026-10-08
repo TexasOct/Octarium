@@ -88,10 +88,10 @@ impl Content {
             let raw_detail = match kind {
                 MarkerKind::ModelChange | MarkerKind::ThinkingLevelChange => None,
                 MarkerKind::BackgroundTask | MarkerKind::Subagent => {
-                    raw.get("detail").and_then(Value::as_str).map(str::to_owned)
+                    raw.get("detail").and_then(Value::as_str)
                 }
             };
-            detail.is_some() && raw_detail.as_deref() == detail
+            detail.is_some() && raw_detail == detail
         });
         let mut contents: Vec<Self> = detail
             .filter(|_| !represented)

@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+minipi-api.workspace = true
 minipi-domain.workspace = true
 minipi-pi.workspace = true
 anyhow.workspace = true

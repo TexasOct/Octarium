@@ -31,10 +31,19 @@ pub mod sizing {
     use gpui_kit::{Pixels, px};
     pub const APPEARANCE_PREVIEW_HEIGHT: Pixels = px(68.0);
     pub const APPEARANCE_PREVIEW_SCENE_HEIGHT: Pixels = px(28.0);
+    /// Content width of the appearance popover. The mode tiles share it in one
+    /// row and the swatches wrap inside it, matching the rail panel it replaces.
+    pub const APPEARANCE_POPOVER_WIDTH: Pixels = px(240.0);
     pub const SWATCH_TILE: Pixels = px(44.0);
     pub const SWATCH_SAMPLE: Pixels = px(28.0);
     pub const TEXTAREA_HEIGHT: Pixels = px(92.0);
     pub const SESSION_CONTENT_MAX_WIDTH: Pixels = px(880.0);
+    /// Vertical space a pane title row occupies: one compact control row plus the
+    /// `spacing::SM` step above it. Every pane header renders this tall, and the
+    /// file panel's heading uses it too, so the lists under them start at the same
+    /// y. The chrome test `file_panel_heading_matches_the_pane_title_row` compares
+    /// this value against the measured header, so change both together.
+    pub const PANE_HEADER_HEIGHT: Pixels = px(40.0);
 }
 
 /// Material shape roles adapted to dense desktop controls.
@@ -47,6 +56,7 @@ pub mod shape {
     pub const PREVIEW_TILE: Pixels = px(12.0);
     pub const OVERLAY: Pixels = PREVIEW_TILE;
     pub const APPEARANCE_PANEL: Pixels = px(16.0);
+    pub const PANEL: Pixels = APPEARANCE_PANEL;
     pub const MAJOR_SURFACE: Pixels = px(20.0);
     pub const FULL: Pixels = px(9999.0);
 }

@@ -11,10 +11,11 @@ use crate::workspaces::dock::{WorkspaceSnapshot, WorkspaceSnapshotAdapter};
 
 use super::schema::{METADATA_VERSION, UiStateV3};
 
-const MAX_PROJECTS: usize = 16;
+pub(super) const MAX_PROJECTS: usize = 16;
 pub(super) const MAX_WORKSPACES: usize = 16;
 pub(super) const MAX_NAME_BYTES: usize = 256;
 pub(super) const MAX_DESCRIPTION_BYTES: usize = 4096;
+pub(super) const MAX_SESSIONS_PER_WORKSPACE: usize = 512;
 
 impl UiStateV3 {
     /// Validate a complete candidate before publishing any registry mutation.
@@ -422,13 +423,24 @@ impl UiStateV3 {
     }
 }
 
-fn valid_text(value: &str, max: usize) -> bool {
+pub(super) fn valid_text(value: &str, max: usize) -> bool {
     !value.is_empty()
         && value.trim() == value
         && value.len() <= max
         && !value.chars().any(char::is_control)
 }
-fn normalized_name(value: String) -> Result<String, MetadataValidationError> {
+
+/// Registry roots are persisted project identities: absolute and normalized.
+pub(super) fn valid_project_root(path: &std::path::Path) -> bool {
+    ProjectId::from_persisted_path(path).is_ok()
+}
+
+/// A session identity that may be registered but not necessarily opened.
+pub(super) fn valid_session_identity(id: &SessionId) -> bool {
+    valid_session(id)
+}
+
+pub(super) fn normalized_name(value: String) -> Result<String, MetadataValidationError> {
     let value = value.trim().to_owned();
     if valid_text(&value, MAX_NAME_BYTES) {
         Ok(value)
@@ -436,7 +448,6 @@ fn normalized_name(value: String) -> Result<String, MetadataValidationError> {
         Err(MetadataValidationError::InvalidProject)
     }
 }
-const MAX_SESSIONS_PER_WORKSPACE: usize = 512;
 fn valid_session(id: &SessionId) -> bool {
     !id.0.is_empty() && id.0.len() <= 512 && !id.0.chars().any(char::is_control)
 }

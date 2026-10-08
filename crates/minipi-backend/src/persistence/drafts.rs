@@ -82,6 +82,13 @@ impl DraftStore {
         Self { root: root.into() }
     }
 
+    /// The directory this store owns. The desktop uses it to place the legacy
+    /// `drafts-v1` tree beside the metadata document and to keep it intact as
+    /// the migration rollback input.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     fn workspace_dir(&self, workspace: &WorkspaceId) -> PathBuf {
         self.root.join(hex_digest(workspace.as_str().as_bytes()))
     }

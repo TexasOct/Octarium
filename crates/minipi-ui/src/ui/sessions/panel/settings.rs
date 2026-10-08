@@ -3,17 +3,15 @@ use super::{
 };
 use crate::i18n::message::UiValue;
 use crate::pi::protocol::{AvailableModel, ModelIdentity, ThinkingLevel};
-use crate::sessions::{SettingsFailureKind, SettingsIntent, SettingsStage};
+use crate::sessions::{SettingsFailureKind, SettingsIntent};
 use crate::theme::{self, MaterialTokens};
-use crate::ui::components::controls::compact_outline;
 use gpui_kit::StatefulInteractiveElement as _;
-use gpui_kit::assets::IconName;
 use gpui_kit::component::Disableable as _;
-use gpui_kit::component::button::ButtonVariants as _;
+use gpui_kit::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::list::{List, ListDelegate, ListItem, ListState};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::popover::Popover;
-use gpui_kit::component::{Icon, IndexPath, Sizable as _, StyledExt as _};
+use gpui_kit::component::{IndexPath, Sizable as _, StyledExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{Anchor, AppContext as _, SharedString, Task, WeakEntity};
 use gpui_kit::{InteractiveElement as _, ParentElement as _, Styled as _, TestSupportExt as _};
@@ -21,6 +19,21 @@ use std::collections::BTreeMap;
 
 fn model_popup_width(window: &Window) -> gpui_kit::Pixels {
     px(280.).min((window.viewport_size().width - theme::spacing::XXL).max(px(120.)))
+}
+
+/// Shared pressed/open background for the composer setting triggers.
+///
+/// The Kit's ghost variant paints `secondary_active` and `button_active`,
+/// which darken the surface in dark mode and leave the clicked trigger looking
+/// unpressed. A custom variant keeps the resting state transparent while the
+/// hover and open/active states use a primary tint that carries contrast in
+/// both appearances.
+fn setting_trigger_variant(cx: &App) -> ButtonCustomVariant {
+    let tokens = MaterialTokens::current(cx);
+    ButtonCustomVariant::new(cx)
+        .foreground(tokens.on_surface)
+        .hover(tokens.primary.alpha(0.14))
+        .active(tokens.primary.alpha(0.28))
 }
 
 pub(super) type ModelList = ListState<ModelDelegate>;
@@ -243,9 +256,22 @@ impl SessionPanel {
         self.thinking_subscription = None;
         cx.notify();
     }
+    fn thinking_eligible(&self, cx: &App) -> bool {
+        let r = self.resource.read(cx);
+        matches!(r.close_phase(), crate::sessions::ClosePhase::Open)
+            && !r.workspace_switch_prepared()
+            && r.settings.operation.is_none()
+            && !r.settings.catalog_loading
+            && !r.settings.failure.as_ref().is_some_and(|f| {
+                matches!(
+                    f.kind,
+                    SettingsFailureKind::Sync | SettingsFailureKind::UnknownOutcome
+                )
+            })
+    }
     fn thinking_available(&self, cx: &App) -> bool {
         let settings = &self.resource.read(cx).settings;
-        self.settings_eligible(cx)
+        self.thinking_eligible(cx)
             && settings.levels.iter().any(ThinkingLevel::is_known)
             && settings.levels_model.as_ref().is_some_and(|pair| {
                 settings
@@ -371,7 +397,11 @@ impl SessionPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.settings_eligible(cx) {
+        let eligible = match &intent {
+            SettingsIntent::Thinking(_) => self.thinking_eligible(cx),
+            _ => self.settings_eligible(cx),
+        };
+        if eligible {
             self.send_setting_intent(intent, cx);
         } else {
             self.resource.update(cx, |r, cx| {
@@ -472,7 +502,7 @@ impl SessionPanel {
             .track_focus(&list.read(cx).focus_handle(cx))
             .trigger(
                 Button::new("session-model-context")
-                    .ghost()
+                    .custom(setting_trigger_variant(cx))
                     .small()
                     .label(value.clone())
                     .tooltip(value)
@@ -593,10 +623,7 @@ impl SessionPanel {
         let cancel = weak.clone();
         let menu = self.thinking_menu.clone();
         let menu_focus = menu.as_ref().map(|m| m.focus_handle(cx));
-        let busy = !matches!(
-            self.resource.read(cx).conversation().phase,
-            super::ConversationPhase::Settled
-        );
+        let busy = self.resource.read(cx).settings.operation.is_some();
         let popover = Popover::new("session-thinking-popover")
             .appearance(false)
             .anchor(Anchor::BottomLeft)
@@ -604,7 +631,7 @@ impl SessionPanel {
             .overlay_closable(false)
             .trigger(
                 Button::new("session-thinking-level")
-                    .ghost()
+                    .custom(setting_trigger_variant(cx))
                     .small()
                     .label(value)
                     .accessibility_label(label.clone())
@@ -655,99 +682,5 @@ impl SessionPanel {
                 });
             })
             .child(popover)
-    }
-    pub(super) fn render_settings_status(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let settings = &self.resource.read(cx).settings;
-        let pending = settings.operation.is_some();
-        let failed = !pending && settings.failure.is_some();
-        let tokens = MaterialTokens::current(cx);
-        let message = settings
-            .operation
-            .as_ref()
-            .map(|op| {
-                self.text(match op.stage {
-                    SettingsStage::Loading => MessageId::SessionSettingsLoading,
-                    SettingsStage::Setting => MessageId::SessionSettingsChanging,
-                    SettingsStage::Synchronizing => MessageId::SessionSettingsSynchronizing,
-                })
-            })
-            .or_else(|| {
-                settings.failure.as_ref().map(|f| {
-                    self.text(match f.kind {
-                        SettingsFailureKind::Read => MessageId::SessionSettingsReadFailed,
-                        SettingsFailureKind::Rejected => MessageId::SessionSettingsRejected,
-                        SettingsFailureKind::Sync => MessageId::SessionSettingsSyncFailed,
-                        SettingsFailureKind::UnknownOutcome => {
-                            MessageId::SessionSettingsUnknownOutcome
-                        }
-                        SettingsFailureKind::Busy => MessageId::SessionSettingsBusy,
-                    })
-                })
-            });
-        let weak = cx.weak_entity();
-        div()
-            .id("session-settings-status")
-            .role(if failed {
-                gpui_kit::Role::Alert
-            } else {
-                gpui_kit::Role::Status
-            })
-            .aria_label(message.clone().unwrap_or_default())
-            .test_support()
-            .h_flex()
-            .w_full()
-            .min_w_0()
-            .items_center()
-            .gap(theme::spacing::SM)
-            .when(message.is_some(), |row| {
-                row.px(theme::spacing::MD).pb(theme::spacing::SM)
-            })
-            .when_some(message, |row, message| {
-                row.child(
-                    div()
-                        .h_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .items_center()
-                        .gap(theme::spacing::SM)
-                        .text_size(theme::typography::LABEL_SMALL.size)
-                        .line_height(theme::typography::LABEL_SMALL.line_height)
-                        .text_color(if failed {
-                            tokens.error
-                        } else {
-                            tokens.on_surface_variant
-                        })
-                        .when(failed, |message| {
-                            message.child(
-                                div()
-                                    .id("session-settings-error-icon")
-                                    .test_support()
-                                    .flex_shrink_0()
-                                    .child(Icon::new(IconName::CircleX).small()),
-                            )
-                        })
-                        .child(
-                            div()
-                                .id("session-settings-message")
-                                .test_support()
-                                .aria_label(message.clone())
-                                .flex_1()
-                                .min_w_0()
-                                .child(message),
-                        ),
-                )
-            })
-            .children(settings.failure.as_ref().map(|failure| {
-                compact_outline("session-settings-retry")
-                    .icon(IconName::RefreshCw)
-                    .label(self.text(MessageId::SessionSettingsRetry))
-                    .accessibility_label(self.text(MessageId::SessionSettingsRetry))
-                    .tooltip(failure.detail.clone())
-                    .disabled(pending)
-                    .on_click(move |_, _, cx| {
-                        let _ = weak
-                            .update(cx, |p, cx| p.send_setting_intent(SettingsIntent::Retry, cx));
-                    })
-            }))
     }
 }

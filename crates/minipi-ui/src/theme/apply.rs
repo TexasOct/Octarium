@@ -37,6 +37,15 @@ pub fn apply_theme(
         Some(window),
         cx,
     );
+    // gpui-base fills the line-number gutter with a solid quad. Match it to the
+    // editor surface so the panel's own separator is the only gutter marker,
+    // and re-apply on every appearance change because the surface moves.
+    let theme = Theme::global_mut(cx);
+    let gutter = theme.colors.list;
+    std::sync::Arc::make_mut(&mut theme.highlight_theme)
+        .style
+        .editor_gutter_background = Some(gutter);
+    window.refresh();
 }
 
 pub fn effective_mode(preference: AppearancePreference, system: WindowAppearance) -> ThemeMode {

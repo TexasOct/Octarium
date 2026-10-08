@@ -41,6 +41,9 @@ crates/minipi-ui/src/
     │   ├── navigator.rs          # projects and workspace navigation UI
     │   ├── switch.rs             # prepare, confirm, commit, cancel transitions
     │   ├── dock.rs               # recursive dock restore and panel registration
+    │   ├── dock/
+    │   │   ├── presentation.rs   # panel titles and resource-aware close controls
+    │   │   └── skin.rs           # Material dock/tab appearance over stock behavior
     │   ├── snapshot.rs           # neutral snapshot / GPUI conversion and panel encoding
     │   └── files.rs              # FilesSurface mounting and file panel coordination
     ├── files.rs                  # Files surface, retained editor and panel facade
@@ -128,6 +131,103 @@ Current examples:
 
 Do not add fake consumers to justify a shared module or create generic wrappers without repeated, meaningful project behavior.
 
+## Workspace dock appearance
+
+`workspace/dock/skin.rs::dock_area(window, cx)` installs app-owned
+`DockAreaRenderer` and `TabGroupRenderer` implementations through the locked
+Kit's public renderer seam. Delegate stock group actions, active-panel caching,
+drop indicators, side-dock resizing and unknown-panel construction to `DockSkin`.
+Keep layout mutations and snapshot ownership in the existing dock engine and
+workspace coordinator. Registry source and global border tokens stay unchanged.
+
+Inset each tab group's frame with `spacing::XS` inside its resizable slot.
+Resize-handle appearance only paints; it does not reserve a gutter. Do not add
+flex gaps between resizable slots or rewrite persisted split sizes for visual
+spacing. The tab bar and content form a `shape::PANEL` surface with rounded top
+and bottom corners. Tabs retain `shape::CONTROL`; the selected tab uses
+`primary_container` and `on_primary_container` without decorative side borders.
+
+Keep the pane's inner cards identical and level. The conversation dock uses
+`.p(spacing::XS)` on its container, which combines with the tab group's own
+`spacing::XS` frame inset to place the dock card 8 px inside the pane on every
+side. The file panel reaches the same 8 px with `p(spacing::SM)` on
+`files-tree-panel` and `p(spacing::SM)` on the empty placeholder, so an unmounted
+workspace keeps the mounted panel's frame and selecting a workspace does not
+move any edge.
+
+Every center placeholder uses one shared boundary too. `center_placeholder_card`
+renders a `shape::PANEL` card, and each branch wraps it in `.p(spacing::SM)`, so
+an empty workspace, a project with no selected workspace, and an unavailable
+workspace all draw the card the mounted dock draws. Do not paint a placeholder
+flat across the pane: the pane keeps the same container edge whether or not a
+panel is mounted. Do not add a top-only inset to any of these cards either; the
+pane header's own `pt(spacing::SM)` supplies the gap above and the card's bottom
+inset must match it.
+
+The element that paints the card's bottom strip owns the card's bottom corners.
+GPUI's `ContentMask` carries only `bounds`, so `overflow_hidden` clips with a
+rectangle and never with a rounded path; a rounded ancestor background cannot
+round a child that paints over it. `SessionPanel` and `FilePanel` therefore put
+`rounded_b(shape::PANEL)` on their own root, because their `bg(surface)` covers
+the dock's `content_frame` background at the bottom edge. When adding a panel that
+fills its tab group, give its root the bottom radius too, or the card grows
+square corners.
+
+Nothing inside a panel may overflow the card's bottom edge either, or it covers
+that radius the same way. GPUI's default `display` is `Display::Block` and its
+default `position` is `Relative`, so a child with `.size_full()` resolves its
+100% height against the parent's content box while any margin pushes the result
+past the parent. `FilePanel`'s editor viewport is positioned by
+`.absolute()` with `top`/`left`/`right`/`bottom` set to `spacing::XS` for exactly
+this reason: the earlier `.m_1().size_full()` combination overflowed the body by
+4 px, and the enclosing rectangular clip sliced the card's bottom into square
+corners. Inset fills by position, not by margin, and use padding on the parent
+when a fill needs a margin-free inset.
+
+Do not rely on the `content_frame` radius to reach through a child, and prefer
+the radius over adding `overflow_hidden` to a panel root, which would clip
+dialogs and popovers for no gain. `ElementSnapshot` exposes no style fields, so
+verify these corners by source inspection and native review.
+
+The file panel's card is a `v_flex` holding a 32 px `files-panel-heading` bar
+(`FilesText::PanelHeading`) above the tree, with `files-panel-actions` reserved
+beside the heading for adjacent capabilities such as git. The tree keeps the
+`spacing::SM` inset on the card's other three sides.
+Use base `Tabs`/`Tab` for collection/tab semantics, scroll the displayed visible
+tab into view, and map filtered visible positions to original panel indexes in
+selection and drop callbacks. A group with no visible panels draws no tab bar.
+
+Workspace groups always draw tabs, including a single panel. Resource-aware
+close buttons remain in `presentation.rs`; stock closable-tab and side-dock
+toggle controls are not enabled for this center-only workspace. Preserve the
+draggable/droppable and collapsed-group checks, both panel and host-owned drag
+payloads, and trailing-space reorder/append behavior. Toolbar zoom/restore and
+menu actions use the stock action path with typed application translations.
+Run `ui::workspace::dock::skin::tests` for real virtual-window tab activation,
+drag reorder, menu zoom and restore, plus the existing app close/switch tests.
+
+## Settings secondary windows
+
+The rail's appearance and language controls are both hosted by
+`gpui_kit::base::Popover`, so the two settings surfaces behave alike: each opens
+below its trigger, closes on an outside click, and leaves the trigger in place
+while open. `render_appearance_control` builds the appearance one from
+`AppearanceCopy`, which resolves every localized string before the popover content
+runs, because that closure has no `AppView` access. Its click handlers go through a
+retained `WeakEntity<AppView>`.
+
+Keep the appearance panel out of the rail's own layout. Rendering it inline made
+the rail header and list heights depend on whether the panel was open. Do not style
+the `Popover` element itself with padding or margins: `Styled` on a `Popover` styles
+its trigger container, which sits in the header row, so `.p(spacing::SM)` there grows
+the trigger from 32 to 48 and pushes the whole header down. Put the popup's padding
+on its content root instead.
+
+A selection inside the appearance popup leaves it open, so several modes or presets
+can be compared before dismissing it. Assert the shared host through the popup's
+ancestor path (`palette_control_opens_the_same_secondary_window_as_the_locale_selector`)
+rather than through rail geometry.
+
 ## Session stream presentation
 
 Keep assistant prose and outer operational/information/diagnostic bodies unboxed on the shared transcript surface. A content-sized, right-aligned user bubble uses `MaterialTokens.surface_container_high`, `theme::shape::APPEARANCE_PANEL`, and the existing spacing tokens. Cap it at 80% of the available row width and allow long text to wrap. Expanded JSON, incomplete JSON, source-code and terminal sections may use `surface_container_low` with `shape::ROW`; this fill encloses only its section payload. Ordinary text/thinking details and all information headers stay unfilled. Keep assistant and operation content left-aligned, without avatars, tails, shadows or outer borders.
@@ -158,9 +258,11 @@ The locked stock MessageScroller hides precise list/viewport access. `scroller.r
 
 Production row/section probes carry frame, revision, width and disclosure stamps. Read probes and list geometry after the frame, outside child list borrows. While paused, defer valid group creation touching visible sources; stale/missing geometry delays creation across the pane. Apply revalidated pending groups after they leave view, explicit Jump latest or actual tail re-engagement. Split invalid pairs immediately. A measured Output target moves to its standalone header at zero; stale geometry uses the surviving primary source/header or next/previous source fallback. This is a source/header fallback, not a promise of exact subsection pixels. Cancel/rebase queued restores after user navigation, source revision, width or disclosure changes, and verify restoration after mounted layout.
 
-The transcript and composer share `theme::sizing::SESSION_CONTENT_MAX_WIDTH` (880 px) and `theme::spacing::LG` side insets. Keep the scroll viewport full width and cap content, not row count. The composer outer wrapper supplies spacing only; `composer_input_frame` is its single outlined surface. With notices or short windows, the transcript uses `flex_1().min_h_0()` and the composer stays visible. The localized non-interactive Thinking placeholder uses GPUI Kit Spinner while no visible response content exists, honoring reduced motion. Empty/whitespace-only streaming thoughts keep that placeholder; nonempty thought content replaces it with its collapsed interactive Thinking body. Hidden streams expose neither body nor placeholder; settled phase removes the placeholder. Composer Send/Stop follows `ConversationPhase`: settled empty drafts disable Send, sendable drafts enable it, and Streaming/Retrying/Compacting show Stop. Send/Stop/End/queue actions keep their localized icon-only controls and callbacks.
+The transcript and composer share `theme::sizing::SESSION_CONTENT_MAX_WIDTH` (880 px) and `theme::spacing::LG` side insets. Keep the scroll viewport full width and cap content, not row count. The composer outer wrapper supplies spacing only; `composer_input_frame` is its single outlined surface. Use `shape::PANEL`, `surface_container_high`, and `outline_variant.alpha(0.65)` at rest; actual textarea focus changes that same outline to `focus`. Retain both focus/blur subscriptions so the outer frame repaints when focus moves without a draft edit. Keep the inner textarea borderless. With notices or short windows, the transcript uses `flex_1().min_h_0()` and the composer stays visible. The localized non-interactive Thinking placeholder uses GPUI Kit Spinner while no visible response content exists, honoring reduced motion. Empty/whitespace-only streaming thoughts keep that placeholder; nonempty thought content replaces it with its collapsed interactive Thinking body. Hidden streams expose neither body nor placeholder; settled phase removes the placeholder. Composer Send/Stop follows `ConversationPhase`: settled empty drafts disable Send, sendable drafts enable it, and Streaming/Retrying/Compacting show Stop. Send and Stop are localized icon-only controls: Send uses the primary outline variant and Stop the danger outline variant, so both carry a colored fill and border. The composer no longer offers End; sessions close through the workspace tab close control. Queue actions keep their localized icon-only controls and callbacks. Render only the queue-mode labels; the plain Prompt mode label is omitted.
 
 The model chooser shares the composer's input typography. Apply `.text_sm()` directly to model names with `typography::BODY_SMALL.line_height`; the locked Kit's `ListItem` applies `.text_base()` internally, so setting text size only on the popup does not size its names. Enabled names use `on_surface`; disabled names use `on_surface_variant`. Provider headers and model IDs use `typography::LABEL_SMALL` and `on_surface_variant`. Keep names and IDs in a full-width, minimum-zero vertical column with truncation, `spacing::MD` horizontal row/header insets, and `spacing::SM` row padding. Bound that column from the same popup-width helper, reserving the list gutters, row insets, and check slot; the Kit's inner full-width wrapper can otherwise push a long name's check marker into the row's right inset. Confirmed rows use `shape::ROW`, `primary_container`, and the existing check icon. Retain the searchable list entity, viewport bounds, and stock popover border and radius; use `spacing::XS` for popup padding and inner list gutters. Inspect the native popup beside the composer in both themes, including a long model name and its selection marker, and run the existing settings interaction tests.
+
+The model and thinking triggers rest transparent, but their hover, pressed, and open states must stay legible in dark mode. The Kit's ghost variant paints `secondary_active` and `button_active`, which darken the already dark surface and hide the clicked trigger, so both triggers use a custom variant: transparent at rest with a primary tint (`primary.alpha(0.14)` on hover, `primary.alpha(0.28)` on press and while the popover is open) and `on_surface` text. Do not switch these triggers back to `.ghost()` without rechecking dark-mode contrast.
 
 The Pi settings status footer shares the toolbar's `spacing::MD` inset and `spacing::SM` bottom spacing. Keep its message region flexible and Retry intrinsic-width, using `compact_outline`, a refresh icon and the existing `SettingsIntent::Retry` sink. A non-pending failure has `Role::Alert` and the semantic error icon/color; pending status is neutral. Do not render a Last Known fallback. Disable Retry during an operation. The locked Button omits a native disabled flag, so prove suppression by actual activation, not by interpreting a missing snapshot flag. Keep drafts and prompt submission unchanged.
 

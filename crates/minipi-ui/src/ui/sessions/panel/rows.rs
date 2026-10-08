@@ -1,9 +1,10 @@
 //! Prose and placeholder adapters; information layout lives in information.rs.
 use super::locale::SessionLocale;
 use super::{
-    ContentBlock, ConversationPhase, IconName, MarkerKind, MaterialTokens, MessageRole,
-    NormalizedMessage, RuntimeState, div, theme,
+    ConversationPhase, IconName, MarkerKind, MaterialTokens, MessageRole, RuntimeState, div, theme,
 };
+#[cfg(test)]
+use crate::domain::session::message::NormalizedMessage;
 use crate::i18n::message::MessageId;
 use gpui_kit::component::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -63,39 +64,56 @@ pub(super) fn message_row(
     locale: &SessionLocale,
     mono: gpui_kit::SharedString,
 ) -> (bool, gpui_kit::Div) {
-    message_row_with_file_host(message, tokens, locale, mono, None)
+    let blocks = super::presentation::prose_blocks(&message.blocks);
+    prose_row(&message.role, &blocks, tokens, locale, mono, None)
 }
 
-pub(super) fn message_row_with_file_host(
-    message: &NormalizedMessage,
+/// Render a cached prose row.
+///
+/// The blocks arrive already classified and borrowed from the projection cache, so
+/// this path neither parses text nor clones it. One tool result in this workspace
+/// can hold tens of kilobytes, and the row is rebuilt whenever the list repaints.
+pub(super) fn prose_row(
+    role: &MessageRole,
+    blocks: &[super::presentation::ProseBlock],
     tokens: &MaterialTokens,
     locale: &SessionLocale,
     mono: gpui_kit::SharedString,
     file_host: Option<super::FileOpenHost>,
 ) -> (bool, gpui_kit::Div) {
-    let user = message.role == MessageRole::User;
+    let user = *role == MessageRole::User;
     let mut body = div().v_flex().min_w_0().gap(theme::spacing::SM);
-    for (block_index, block) in message.blocks.iter().enumerate() {
-        if let ContentBlock::Text(text) = block {
+    for (block_index, block) in blocks.iter().enumerate() {
+        if let Some(text) = &block.text {
             // DisplayKey scopes the row in transcript.rs; this scope keeps
-            // separate prose blocks independent within that retained row.
-            let prose = if serde_json::from_str::<serde_json::Value>(text).is_ok() {
-                super::markdown::render_literal("session-literal-json", text, tokens, mono.clone())
-                    .into_any_element()
+            // separate prose blocks independent within that retained row. The
+            // text arrives shared, so each repaint clones a refcount rather than
+            // copying the payload.
+            let prose = if block.literal_json {
+                super::markdown::render_literal_shared(
+                    "session-literal-json",
+                    text.clone(),
+                    tokens,
+                    mono.clone(),
+                )
+                .into_any_element()
+            } else if file_host.is_some() {
+                super::markdown::render_shared_with_file_host(
+                    "session-message-prose",
+                    text.clone(),
+                    tokens,
+                    mono.clone(),
+                    file_host.clone(),
+                )
+                .into_any_element()
             } else {
-                if file_host.is_some() {
-                    super::markdown::render_shared_with_file_host(
-                        "session-message-prose",
-                        text.clone().into(),
-                        tokens,
-                        mono.clone(),
-                        file_host.clone(),
-                    )
-                    .into_any_element()
-                } else {
-                    super::markdown::render("session-message-prose", text, tokens, mono.clone())
-                        .into_any_element()
-                }
+                super::markdown::render_shared(
+                    "session-message-prose",
+                    text.clone(),
+                    tokens,
+                    mono.clone(),
+                )
+                .into_any_element()
             };
             body = body.child(
                 div()
@@ -115,9 +133,9 @@ pub(super) fn message_row_with_file_host(
             .px(theme::spacing::MD)
             .py(theme::spacing::SM);
     }
-    let role = super::locale::role(&message.role)
+    let role_label = super::locale::role(role)
         .map(|id| locale.text(id))
-        .unwrap_or_else(|| message.role.label().to_owned());
+        .unwrap_or_else(|| role.label().to_owned());
     (
         false,
         div()
@@ -131,7 +149,7 @@ pub(super) fn message_row_with_file_host(
                 div()
                     .id("session-message-content")
                     .test_support()
-                    .aria_label(role)
+                    .aria_label(role_label)
                     .min_w_0()
                     .w_full()
                     .h_flex()
@@ -153,7 +171,7 @@ pub(super) fn thinking_placeholder_row(
     tokens: &MaterialTokens,
     locale: &SessionLocale,
 ) -> (bool, gpui_kit::Div) {
-    let text = locale.text(MessageId::SessionThinking);
+    let text: gpui_kit::SharedString = locale.text(MessageId::SessionThinking).into();
     (
         false,
         div()

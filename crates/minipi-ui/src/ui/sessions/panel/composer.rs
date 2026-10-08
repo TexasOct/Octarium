@@ -26,10 +26,10 @@ pub(super) fn composer_input_frame(tokens: &MaterialTokens) -> gpui_kit::Div {
         .v_flex()
         .min_w_0()
         .overflow_hidden()
-        .rounded(theme::shape::SURFACE)
+        .rounded(theme::shape::PANEL)
         .border_1()
-        .border_color(tokens.outline)
-        .bg(tokens.surface_container)
+        .border_color(tokens.outline_variant.alpha(0.65))
+        .bg(tokens.surface_container_high)
 }
 
 impl SessionPanel {
@@ -165,17 +165,19 @@ impl SessionPanel {
     pub(super) fn render_composer(
         &self,
         tokens: &MaterialTokens,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
         let resource = self.resource.read(cx);
-        let mode = if !resource.uses_queue_drafts() {
-            self.text(MessageId::SessionModePrompt)
-        } else {
-            match resource.composer_mode() {
+        // The plain Prompt label only repeats the composer placeholder, so it
+        // is dropped. Queue-mode labels stay because they name the active
+        // steering or follow-up draft slot.
+        let mode = resource
+            .uses_queue_drafts()
+            .then(|| match resource.composer_mode() {
                 ComposerMode::Steer => self.text(MessageId::SessionModeSteer),
                 ComposerMode::FollowUp => self.text(MessageId::SessionModeFollowUp),
-            }
-        };
+            });
         let conversation = resource.conversation();
         let queue_mode = resource.runtime_state().blocks_archive();
         let active_generation = matches!(
@@ -231,6 +233,14 @@ impl SessionPanel {
             composer_input_frame(tokens)
                 .id("session-composer-column")
                 .test_support()
+                .when(
+                    self.composer
+                        .read(cx)
+                        .presentation()
+                        .focus_handle()
+                        .is_focused(window),
+                    |frame| frame.border_color(tokens.focus),
+                )
                 .child(
                     Textarea::new(&self.composer)
                         .h(theme::sizing::TEXTAREA_HEIGHT)
@@ -256,13 +266,15 @@ impl SessionPanel {
                                 .gap(theme::spacing::SM)
                                 .child(self.render_model_control(cx))
                                 .child(self.render_thinking_control(cx))
-                                .child(
-                                    div()
-                                        .text_size(theme::typography::LABEL_SMALL.size)
-                                        .line_height(theme::typography::LABEL_SMALL.line_height)
-                                        .text_color(tokens.on_surface_variant)
-                                        .child(mode),
-                                )
+                                .when_some(mode, |this, mode| {
+                                    this.child(
+                                        div()
+                                            .text_size(theme::typography::LABEL_SMALL.size)
+                                            .line_height(theme::typography::LABEL_SMALL.line_height)
+                                            .text_color(tokens.on_surface_variant)
+                                            .child(mode),
+                                    )
+                                })
                                 .when(queue_mode, |this| this.child(queue_controls)),
                         )
                         .child(
@@ -273,7 +285,8 @@ impl SessionPanel {
                                 .when(active_generation, |this| {
                                     this.child(
                                         Button::new("session-stop")
-                                            .ghost()
+                                            .danger()
+                                            .outline()
                                             .small()
                                             .icon(IconName::Close)
                                             .tooltip(self.text(MessageId::SessionStop))
@@ -285,25 +298,11 @@ impl SessionPanel {
                                             })),
                                     )
                                 })
-                                .child(
-                                    Button::new("session-end")
-                                        .ghost()
-                                        .small()
-                                        .icon(gpui_kit::component::Icon::new(
-                                            gpui_kit::assets::IconName::CircleStop,
-                                        ))
-                                        .tooltip(self.text(MessageId::SessionEnd))
-                                        .accessibility_label(
-                                            self.text(MessageId::SessionEndAccessibility),
-                                        )
-                                        .on_click(cx.listener(|panel, _, _, cx| {
-                                            panel.request_end(cx);
-                                        })),
-                                )
                                 .when(!active_generation, |actions| {
                                     actions.child(
                                         Button::new("session-composer-send")
-                                            .ghost()
+                                            .primary()
+                                            .outline()
                                             .small()
                                             .icon(IconName::ArrowUp)
                                             .tooltip(self.text(MessageId::SessionSend))
@@ -317,8 +316,7 @@ impl SessionPanel {
                                     )
                                 }),
                         ),
-                )
-                .child(self.render_settings_status(cx)),
+                ), // .child(self.render_settings_status(cx)),
         )
     }
 }

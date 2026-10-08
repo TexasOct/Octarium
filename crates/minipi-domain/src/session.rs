@@ -7,6 +7,7 @@ pub mod history;
 pub mod identity;
 pub mod message;
 pub mod projection;
+pub mod provenance;
 
 #[cfg(test)]
 mod tests;

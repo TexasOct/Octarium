@@ -18,6 +18,7 @@ struct Harness {
     width: f32,
     plain: bool,
     production: bool,
+    production_id: String,
     repeat: bool,
 }
 
@@ -26,7 +27,13 @@ impl Render for Harness {
         let tokens = crate::theme::MaterialTokens::current(cx);
         let mono: SharedString = "Menlo".into();
         let view = if self.production {
-            super::render("probe", &self.source, &tokens, mono.clone()).into_any_element()
+            super::render(
+                self.production_id.clone(),
+                &self.source,
+                &tokens,
+                mono.clone(),
+            )
+            .into_any_element()
         } else {
             super::rich_text(
                 TextView::new(&self.state),
@@ -86,6 +93,7 @@ fn setup<'a>(
             width,
             plain: false,
             production: false,
+            production_id: "probe".to_owned(),
             repeat: false,
         });
         *capture.borrow_mut() = Some(harness.clone());
@@ -737,4 +745,45 @@ fn link_policy_allows_only_web_and_mail() {
     ] {
         assert_eq!(link_policy(target), LinkPolicy::CopyTarget, "{target}");
     }
+}
+
+#[gpui_kit::test]
+fn nested_extension_registry_and_fragments_are_reused_across_list_items(cx: &mut TestAppContext) {
+    // A list long enough that a per-item rebuild would be obvious.
+    let source = (0..48)
+        .map(|i| format!("- item {i} with **bold** and `code`\n"))
+        .collect::<String>();
+    let (h, cx) = setup(cx, &source, 400.);
+    h.update(cx, |h, cx| {
+        h.production_id = "list-reuse-probe".to_owned();
+        h.production = true;
+        cx.notify();
+    });
+    draw(cx);
+    let owner = "list-reuse-probe";
+
+    let extensions = super::extension_builds_for(owner);
+    let fragments = super::fragment_builds_for(owner);
+    draw(cx);
+    let extension_delta = super::extension_builds_for(owner) - extensions;
+    // Two builds per production frame (document registry plus its id-less
+    // nested registry), independent of the 48 list items.
+    assert!(
+        extension_delta <= 12,
+        "a stable 48-item list rebuilt {extension_delta} registries in one draw"
+    );
+    assert_eq!(
+        super::fragment_builds_for(owner),
+        fragments,
+        "a stable list body must reuse cached block fragments"
+    );
+
+    // A second stable draw repeats the same bounded work instead of scaling
+    // with the document.
+    let extensions = super::extension_builds_for(owner);
+    draw(cx);
+    assert_eq!(
+        super::extension_builds_for(owner) - extensions,
+        extension_delta
+    );
 }

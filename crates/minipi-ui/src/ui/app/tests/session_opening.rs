@@ -297,7 +297,9 @@ fn pump_until(
 }
 
 fn close_runtime(view: &Entity<AppView>, jobs: &Jobs, id: &SessionId, cx: &mut VisualTestContext) {
-    cx.update(|window, cx| window.click("session-end", cx));
+    view.update_in(cx, |view, _, cx| {
+        view.request_session_close(id, cx);
+    });
     frames(cx);
     cx.update(|window, cx| {
         if window.try_find("session-stop-and-close").is_some() {

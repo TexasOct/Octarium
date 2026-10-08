@@ -627,3 +627,46 @@ fn settings_history_is_serialized_recovers_once_and_preserves_leaf(cx: &mut Test
     reply(&p, &id, "get_entries", Some(batch), cx);
     assert_eq!(r.read_with(cx, |r, _| r.conversation().timeline.len()), 2);
 }
+
+#[gpui_kit::test]
+fn thinking_level_changes_mid_stream_while_model_waits_for_settled(cx: &mut TestAppContext) {
+    let (p, cx) = probe(cx);
+    open(&p, cx, "s");
+    let id = SessionId::new("s");
+    attach(&p, cx, &id);
+    seed(&p, &id, cx);
+    let r = resource_entity(&p, &id);
+    r.update(cx, |r, cx| {
+        r.conversation_mut().phase = ConversationPhase::Streaming;
+        cx.notify();
+    });
+    // A model change still waits for the turn to settle.
+    let before = p.controller.borrow().runtime.lock().unwrap().commands.len();
+    p.controller.borrow_mut().settings_intent(
+        &id,
+        SettingsIntent::Model(decode_model(model("b")).unwrap().identity()),
+        cx,
+    );
+    assert_eq!(
+        before,
+        p.controller.borrow().runtime.lock().unwrap().commands.len()
+    );
+    // A thinking-level change is delivered while the session is streaming.
+    p.controller.borrow_mut().settings_intent(
+        &id,
+        SettingsIntent::Thinking(ThinkingLevel::Max),
+        cx,
+    );
+    assert_eq!(
+        p.controller.borrow().runtime.lock().unwrap().last_command()["type"],
+        "set_thinking_level"
+    );
+    assert_eq!(
+        p.controller.borrow().runtime.lock().unwrap().last_command()["level"],
+        "max"
+    );
+    assert_eq!(
+        r.read_with(cx, |r, _| r.settings.operation.as_ref().unwrap().stage),
+        SettingsStage::Setting
+    );
+}

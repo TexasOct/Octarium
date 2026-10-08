@@ -205,10 +205,10 @@ messages! {
     SessionArchiveAgeMinutes,
     SessionArchiveAgeHours,
     SessionArchiveAgeDays,
-    ShellWorkspaceHeading,
     ShellHideFiles,
     ShellShowFiles,
-    ShellRefreshFiles,
+    ShellHideSidebar,
+    ShellShowSidebar,
     ShellSelectWorkspacePrompt,
     ShellWorkspaceUnavailable,
     ShellEmptyCenter,
@@ -265,6 +265,7 @@ messages! {
     FileFilenameNotUtf8,
     FileSymbolicLink,
     FileFolder,
+    FilePanelHeading,
     FileOpenFile,
     FileAccessDenied,
     FileNotFound,
@@ -301,6 +302,9 @@ messages! {
     WorkspaceUnavailableReason,
     WorkspaceCloseTab,
     WorkspacePanelUnavailable,
+    WorkspacePanelOptions,
+    WorkspaceZoomIn,
+    WorkspaceZoomOut,
 }
 
 #[derive(Clone, Debug, PartialEq)]

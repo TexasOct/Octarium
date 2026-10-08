@@ -13,7 +13,7 @@ use gpui_kit::component::dock::BasePanel as _;
 use gpui_kit::{Context, Window};
 
 use crate::ui::sessions::controller::CommandFeedback;
-use crate::ui::sessions::panel::{CloseSink, ExtensionSink, StopSink};
+use crate::ui::sessions::panel::{ExtensionSink, StopSink};
 
 impl AppView {
     pub(in crate::ui) fn session_feedback(
@@ -213,21 +213,11 @@ impl AppView {
                     let _ = owner.borrow_mut().stop_work(id);
                 }
             });
-            let weak = cx.weak_entity();
-            let close: CloseSink = Rc::new(move |id, cx| {
-                let weak = weak.clone();
-                let id = id.clone();
-                cx.spawn(async move |cx| {
-                    let _ = weak.update(cx, |view, cx| view.request_session_close(&id, cx));
-                })
-                .detach();
-            });
             panel.update(cx, |panel, _| {
                 panel.set_submit_sink(submit);
                 panel.set_settings_sink(settings);
                 panel.set_extension_sink(extension);
                 panel.set_stop_sink(stop);
-                panel.set_close_sink(close);
             });
         }
         let locale = self.locale.resolved_locale();

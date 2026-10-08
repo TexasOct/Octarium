@@ -98,16 +98,19 @@ impl fmt::Display for WorkspaceId {
         f.write_str(&self.0)
     }
 }
+
 impl Default for WorkspaceId {
     fn default() -> Self {
         Self::new()
     }
 }
+
 impl Serialize for WorkspaceId {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         s.serialize_str(&self.0)
     }
 }
+
 impl<'de> Deserialize<'de> for WorkspaceId {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         Self::parse(String::deserialize(d)?).map_err(de::Error::custom)

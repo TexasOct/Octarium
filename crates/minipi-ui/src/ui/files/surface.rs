@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 #[cfg(test)]
 use gpui_kit::EntityInputHandler as _;
+use gpui_kit::component::StyledExt as _;
 use gpui_kit::component::dock::BasePanel as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -20,7 +21,6 @@ use super::panel::FilePanel;
 use crate::domain::workspace::{IdentityError, WorkspaceFileId};
 #[cfg(test)]
 use crate::files::CloseDecision;
-use crate::files::FilesTreePath;
 use crate::files::WorkspaceService;
 #[cfg(test)]
 use crate::files::{FileIoExecutor, FileIoRequest};
@@ -220,17 +220,6 @@ impl FilesSurface {
     /// keeps ownership so opening or focusing a tab never recreates its buffer.
     pub(crate) fn panel(&self, file_id: &WorkspaceFileId) -> Option<Entity<FilePanel>> {
         self.panels.get(file_id).cloned()
-    }
-
-    /// Resolve and open a restored workspace-relative file through the same
-    /// background containment path as a user tree activation.
-    pub(crate) fn refresh_tree(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.closed {
-            return false;
-        }
-        self.navigator.update(cx, |navigator, cx| {
-            navigator.refresh_directory(&FilesTreePath::Root, window, cx)
-        })
     }
 
     pub(crate) fn restore_file(
@@ -660,7 +649,37 @@ impl Render for FilesSurface {
                     .rounded(theme::shape::MAJOR_SURFACE)
                     .overflow_hidden()
                     .bg(tokens.surface_container_low)
-                    .child(navigator),
+                    .v_flex()
+                    .child(
+                        div()
+                            .id("files-panel-heading")
+                            .test_support()
+                            .h_flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(theme::spacing::SM)
+                            .flex_shrink_0()
+                            // Matches a pane title row so the tree starts on the
+                            // same y as the rail's list beside it.
+                            .h(theme::sizing::PANE_HEADER_HEIGHT)
+                            .px(theme::spacing::SM)
+                            .text_size(theme::typography::LABEL_MEDIUM.size)
+                            .line_height(theme::typography::LABEL_MEDIUM.line_height)
+                            .text_color(tokens.on_surface)
+                            .child((self.copy)(FilesText::PanelHeading))
+                            // Reserved for adjacent capabilities, such as git
+                            // actions, beside the heading.
+                            .child(
+                                div()
+                                    .id("files-panel-actions")
+                                    .test_support()
+                                    .h_flex()
+                                    .flex_shrink_0()
+                                    .items_center()
+                                    .gap(theme::spacing::XS),
+                            ),
+                    )
+                    .child(div().flex_1().min_w_0().min_h_0().child(navigator)),
             )
             .when_some(open_error, |surface, message| {
                 surface.child(

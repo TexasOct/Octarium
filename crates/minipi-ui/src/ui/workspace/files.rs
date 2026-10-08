@@ -174,6 +174,65 @@ impl AppView {
         .detach();
     }
 
+    /// Seeds a freshly opened session from the workspace snapshot: name, the
+    /// unsubmitted prompt draft, and the dormant model/thinking selection.
+    pub(in crate::ui) fn apply_restored_session_state(
+        &mut self,
+        id: &crate::domain::SessionId,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(workspace) = self.saved.metadata.active_workspace.clone() else {
+            return;
+        };
+        let Some(record) = self
+            .saved
+            .metadata
+            .snapshots
+            .get(&workspace)
+            .and_then(|snapshot| snapshot.sessions.get(id))
+            .cloned()
+        else {
+            return;
+        };
+        let Some(resource) = self.session_resource(id) else {
+            return;
+        };
+        resource.update(cx, |resource, cx| {
+            if resource.summary().name.is_none()
+                && let Some(name) = record.name.clone()
+            {
+                resource.set_name(Some(name));
+            }
+            if resource.drafts().prompt.is_empty() && !record.prompt_draft.is_empty() {
+                resource.drafts_mut().prompt = record.prompt_draft.clone();
+            }
+            if resource.settings.local.is_none()
+                && (record.model.is_some() || record.thinking_level.is_some())
+            {
+                resource.settings.local = Some(crate::pi::protocol::SelectionSnapshot {
+                    session_id: resource.session_id().0.clone(),
+                    model: record
+                        .model
+                        .as_ref()
+                        .map(|model| crate::pi::protocol::AvailableModel {
+                            provider: model.provider.clone(),
+                            id: model.id.clone(),
+                            name: model.name.clone(),
+                            reasoning: model.reasoning,
+                            metadata: Default::default(),
+                        }),
+                    thinking_level: record.thinking_level.clone(),
+                    is_streaming: None,
+                    is_compacting: None,
+                    session_name: None,
+                    session_file: None,
+                });
+                resource.settings.local_explicit = true;
+            }
+            cx.notify();
+        });
+    }
+
     pub(in crate::ui) fn restore_workspace_tabs(
         &mut self,
         tabs: Vec<RestoredTabDescriptor>,
@@ -192,6 +251,7 @@ impl AppView {
                     if let Some(summary) = self.summary_for(&session_id, cx) {
                         if let Some(controller) = self.session_ui.sessions.as_ref() {
                             controller.borrow_mut().open_retained(summary, window, cx);
+                            self.apply_restored_session_state(&session_id, cx);
                             self.bind_session_panel(&session_id, window, cx);
                         }
                     } else {

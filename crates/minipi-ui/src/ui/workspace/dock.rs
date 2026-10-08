@@ -1,8 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::component::dock::{
-    BasePanel, DockArea, DockLayout, DockPlacement, DockSkin, PanelEvent, PanelInfo, PanelState,
-    PanelStyle,
+    BasePanel, DockArea, DockLayout, DockPlacement, PanelEvent, PanelInfo, PanelState,
 };
 use gpui_kit::{
     App, AppContext as _, Context, Empty, Entity, EventEmitter, FocusHandle, Focusable,
@@ -18,14 +17,13 @@ use crate::ui::workspace::snapshot::{dock_from_gpui, dock_to_gpui};
 use crate::workspaces::dock::{DOCK_STATE_VERSION, DockSnapshot};
 
 mod presentation;
+mod skin;
 use presentation::{CloseTarget, handle};
 
 /// One selected workspace's recursive center dock. Logical identity stays in
 /// `WorkspaceTabKey`; GPUI owns all pane and tab placement.
 pub(in crate::ui) struct WorkspaceDock {
     area: Entity<DockArea>,
-    #[allow(dead_code)]
-    skin: std::rc::Rc<DockSkin>,
     panels: HashMap<WorkspaceTabKey, DockPanel>,
     // Known saved leaves awaiting an asynchronously opened resource.
     pending: HashMap<WorkspaceTabKey, Entity<PlaceholderPanel>>,
@@ -277,14 +275,10 @@ fn restore_layout(
 }
 
 impl WorkspaceDock {
-    pub(in crate::ui) fn new(window: &mut Window, cx: &mut App) -> Self {
-        let (area, skin) =
-            DockSkin::dock_area("workspace-center", Some(DOCK_STATE_VERSION), window, cx);
-        skin.set_panel_style(PanelStyle::TabBar, cx);
-        skin.set_toggle_button_visible(false, cx);
+    pub(in crate::ui) fn new(window: &mut Window, cx: &mut Context<AppView>) -> Self {
+        let area = skin::dock_area(window, cx);
         Self {
             area,
-            skin,
             panels: HashMap::new(),
             pending: HashMap::new(),
             unavailable: Vec::new(),

@@ -22,10 +22,59 @@ use crate::theme::{self, MaterialTokens};
 use crate::ui::app::AppView;
 use crate::ui::workspace::switch::{RenameTarget, RowRename};
 
+/// A navigator frame's ordered rows, snapshotted from the registry before the
+/// loop.
+///
+/// The loop bodies call `&self` helpers and register `cx.listener` closures, so
+/// the registry cannot stay borrowed for the duration. Copying just the fields
+/// the rows read avoids deep-copying every project, workspace and session list
+/// on each frame.
+struct NavigatorProjectRow {
+    id: ProjectId,
+    display_name: String,
+    workspaces: Vec<NavigatorWorkspaceRow>,
+}
+
+struct NavigatorWorkspaceRow {
+    id: WorkspaceId,
+    name: String,
+}
+
 impl AppView {
     pub(in crate::ui) fn render_workspace_navigator(&mut self, cx: &mut Context<Self>) -> Div {
         let tokens = MaterialTokens::current(cx);
-        let metadata = self.saved.metadata.clone();
+        let (projects, has_ordered_projects, active_workspace) = {
+            let metadata = &self.saved.metadata;
+            let projects = metadata
+                .project_order
+                .iter()
+                .filter_map(|project_id| {
+                    let project = metadata.projects.get(project_id)?;
+                    let workspaces = metadata
+                        .workspace_order
+                        .iter()
+                        .filter_map(|workspace_id| {
+                            let workset = metadata.workspaces.get(workspace_id)?;
+                            (workset.project_id == *project_id).then(|| NavigatorWorkspaceRow {
+                                id: workspace_id.clone(),
+                                name: workset.name.clone(),
+                            })
+                        })
+                        .collect();
+                    Some(NavigatorProjectRow {
+                        id: project.id.clone(),
+                        display_name: project.display_name.clone(),
+                        workspaces,
+                    })
+                })
+                .collect::<Vec<_>>();
+            (
+                projects,
+                !metadata.project_order.is_empty(),
+                metadata.active_workspace.clone(),
+            )
+        };
+        let root_available = self.workspace.workspace_root.is_some();
         let projects_label = self.locale.i18n.tr(MessageId::NavigatorProjects, &[]);
         let add_project_label = self.locale.i18n.tr(MessageId::NavigatorAddProject, &[]);
         let new_workspace_label = self.locale.i18n.tr(MessageId::NavigatorNewWorkspace, &[]);
@@ -55,8 +104,6 @@ impl AppView {
                     .justify_between()
                     .px(theme::spacing::MD)
                     .py(theme::spacing::SM)
-                    .border_b_1()
-                    .border_color(tokens.outline_variant)
                     .child(projects_label)
                     .child(
                         Button::new("add-project")
@@ -70,19 +117,13 @@ impl AppView {
                             })),
                     ),
             );
-        for project_id in &metadata.project_order {
-            let Some(project) = metadata.projects.get(project_id) else {
-                continue;
-            };
-            let project_edit = self
-                .workspace
-                .rename
-                .as_ref()
-                .filter(|edit| edit.target == RenameTarget::Project(project.id.clone()));
-            let project_id_for_menu = project.id.clone();
+        for project in &projects {
+            let project_edit = self.workspace.rename.as_ref().filter(
+                |edit| matches!(&edit.target, RenameTarget::Project(id) if id == &project.id),
+            );
+            let project_menu_id = project.id.clone();
             let project_rename_label = rename_label.clone();
             let project_remove_label = remove_project_label.clone();
-            let remove_project_id = project.id.clone();
             list = list.child(
                 div()
                     .id(format!("project-row-{}", project.id.as_str()))
@@ -151,8 +192,8 @@ impl AppView {
                                         .dropdown_menu({
                                             let weak = cx.weak_entity();
                                             move |menu, _, _| {
-                                                let id = project_id_for_menu.clone();
-                                                let remove_id = remove_project_id.clone();
+                                                let id = project_menu_id.clone();
+                                                let remove_id = project_menu_id.clone();
                                                 let remove_label = project_remove_label.clone();
                                                 let rename_label = project_rename_label.clone();
                                                 let rename_weak = weak.clone();
@@ -199,28 +240,18 @@ impl AppView {
                         .child(error),
                 );
             }
-            for workspace_id in metadata.workspace_order.iter().filter(|id| {
-                metadata
-                    .workspaces
-                    .get(*id)
-                    .is_some_and(|workset| &workset.project_id == project_id)
-            }) {
-                let Some(workset) = metadata.workspaces.get(workspace_id) else {
-                    continue;
-                };
-                let active = metadata.active_workspace.as_ref() == Some(workspace_id);
-                let unavailable = active && self.workspace.workspace_root.is_none();
-                let id = workspace_id.clone();
-                let menu_id = workspace_id.clone();
+            for workspace in &project.workspaces {
+                let active = active_workspace.as_ref() == Some(&workspace.id);
+                let unavailable = active && !root_available;
+                let id = workspace.id.clone();
                 let workspace_rename_label = rename_label.clone();
                 let workspace_remove_label = remove_workspace_label.clone();
-                let workspace_edit =
-                    self.workspace.rename.as_ref().filter(|edit| {
-                        edit.target == RenameTarget::Workspace(workspace_id.clone())
-                    });
+                let workspace_edit = self.workspace.rename.as_ref().filter(|edit| {
+                    matches!(&edit.target, RenameTarget::Workspace(id) if id == &workspace.id)
+                });
                 list = list.child(
                     div()
-                        .id(workspace_id.as_str().to_owned())
+                        .id(workspace.id.as_str().to_owned())
                         .h_flex()
                         .items_center()
                         .gap(theme::spacing::SM)
@@ -249,7 +280,7 @@ impl AppView {
                         .when_some(workspace_edit, |row, edit| {
                             row.child(self.rename_input(
                                 edit,
-                                format!("rename-workspace-{}", workspace_id.as_str()),
+                                format!("rename-workspace-{}", workspace.id.as_str()),
                                 rename_label.clone(),
                                 cx,
                             ))
@@ -260,7 +291,7 @@ impl AppView {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .child(workset.name.clone()),
+                                    .child(workspace.name.clone()),
                             )
                         })
                         .when(unavailable && workspace_edit.is_none(), |row| {
@@ -268,12 +299,12 @@ impl AppView {
                         })
                         .when(unavailable && workspace_edit.is_none(), |row| {
                             row.child(
-                                Button::new(format!("retry-workspace-{}", workspace_id.as_str()))
+                                Button::new(format!("retry-workspace-{}", workspace.id.as_str()))
                                     .ghost()
                                     .compact()
                                     .label("Retry")
                                     .on_click(cx.listener({
-                                        let id = workspace_id.clone();
+                                        let id = workspace.id.clone();
                                         move |view, _, window, cx| {
                                             view.request_workspace_switch(id.clone(), window, cx)
                                         }
@@ -289,18 +320,18 @@ impl AppView {
                         })
                         .when(workspace_edit.is_none(), |row| {
                             row.child(
-                                Button::new(format!("workspace-menu-{}", workspace_id.as_str()))
+                                Button::new(format!("workspace-menu-{}", workspace.id.as_str()))
                                     .ghost()
                                     .compact()
                                     .icon(IconName::Ellipsis)
                                     .tooltip(workspace_options_label.clone())
                                     .accessibility_label(workspace_options_label.clone())
                                     .dropdown_menu({
-                                        let workspace_id = workspace_id.clone();
+                                        let menu_workspace_id = workspace.id.clone();
                                         let weak = cx.weak_entity();
                                         move |menu, _, _| {
-                                            let rename_id = menu_id.clone();
-                                            let remove_id = workspace_id.clone();
+                                            let rename_id = menu_workspace_id.clone();
+                                            let remove_id = menu_workspace_id.clone();
                                             let remove_label = workspace_remove_label.clone();
                                             let rename_label = workspace_rename_label.clone();
                                             let rename_weak = weak.clone();
@@ -350,7 +381,7 @@ impl AppView {
                 }
             }
         }
-        if metadata.project_order.is_empty() {
+        if !has_ordered_projects {
             list = list.child(
                 div()
                     .px(theme::spacing::MD)
@@ -359,7 +390,7 @@ impl AppView {
                     .child(self.locale.i18n.tr(MessageId::NavigatorEmptyProjects, &[])),
             );
         }
-        if metadata.active_workspace.is_none() {
+        if active_workspace.is_none() {
             list = list.child(
                 div()
                     .px(theme::spacing::MD)

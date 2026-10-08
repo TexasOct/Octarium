@@ -31,22 +31,7 @@ pub enum WorkspaceError {
     Unreadable(String),
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct FileFingerprint {
-    pub size: u64,
-    pub modified_nanos: Option<u128>,
-    pub identity: Option<(u64, u64)>,
-    pub content_digest: [u8; 32],
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-pub enum LineEnding {
-    None,
-    Lf,
-    CrLf,
-    Cr,
-    Mixed,
-}
+pub use minipi_domain::files::{FileFingerprint, LineEnding};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EditableText {

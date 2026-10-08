@@ -185,6 +185,16 @@ impl AppView {
         if !matches!(self.shutdown.session_shutdown, SessionShutdown::Idle) {
             return;
         }
+        // Capture the dock and per-session state while the resources are still
+        // alive: native close releases every session before the final snapshot
+        // is scheduled, so a later capture could no longer read their drafts or
+        // selection.
+        let mut captured = self.saved.metadata.clone();
+        if let Err(error) = self.capture_selected_workspace_snapshot(&mut captured, cx) {
+            self.shell.banner = Some(format!("Could not snapshot the workspace: {error}"));
+        } else {
+            self.saved.metadata = captured;
+        }
         let Some(controller) = self.session_ui.sessions.clone() else {
             self.begin_close_persistence(window, cx);
             return;
@@ -545,6 +555,17 @@ impl AppView {
             self.shell.banner = Some(format!("Could not save GUI metadata: {reason}"));
         }
         self.shutdown.close_flush = CloseFlush::Settled(outcome);
+        // Stop the desktop-owned backend worker within the bounded finalization
+        // deadline, then drain any accepted work. A timeout is reported, never
+        // hidden; the worker observes the stop flag and exits on its own.
+        if let Some(mut host) = self.saved.backend_host.take()
+            && let Err(error) = host.shutdown(minipi_backend::app::BACKEND_SHUTDOWN_TIMEOUT)
+        {
+            eprintln!("Could not stop the local backend before closing: {error}");
+            if self.shell.banner.is_none() {
+                self.shell.banner = Some(format!("Could not stop the local backend: {error}"));
+            }
+        }
         cx.notify();
         self.schedule_window_removal(window, cx);
     }

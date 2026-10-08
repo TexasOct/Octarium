@@ -106,6 +106,37 @@ fn update(r: &mut SessionResource, index: usize) {
 }
 
 #[test]
+fn api_transcript_snapshot_preserves_sparse_production_completion_and_epoch() {
+    let mut r = resource();
+    update(&mut r, 3);
+    let active = r.transcript_revision().snapshot();
+    assert_eq!(active.active.as_ref().unwrap().generation, Some(1));
+    r.apply_pi_event(PiEvent::MessageEnd {
+        message: message(
+            MessageRole::Assistant,
+            vec![
+                ContentBlock::Text("zero".into()),
+                ContentBlock::Text("one".into()),
+                ContentBlock::Text("two".into()),
+                ContentBlock::Text("text".into()),
+            ],
+        ),
+    });
+    let completed = r.transcript_revision().snapshot();
+    assert!(completed.active.is_none());
+    assert_eq!(completed.completed.len(), 1);
+    let handoff = &completed.completed[0];
+    assert_eq!(handoff.stream.epoch, active.active.unwrap().epoch);
+    assert_eq!(handoff.stream.generation, Some(1));
+    assert_eq!(handoff.timeline_index, 0);
+    assert_eq!(handoff.blocks.keys().copied().collect::<Vec<_>>(), vec![3]);
+    assert_eq!(handoff.blocks[&3], BlockIdentity::Text);
+    r.apply_pi_event(PiEvent::Diagnostic("later diagnostic".into()));
+    assert!(r.transcript_revision().sources > completed.sources);
+    assert_eq!(completed.completed[0].blocks.len(), 1);
+}
+
+#[test]
 fn revisions_classify_source_stream_and_noncontent_events() {
     let mut r = resource();
     let sources = r.transcript_revision().sources;

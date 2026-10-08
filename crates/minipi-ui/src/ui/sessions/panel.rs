@@ -38,9 +38,7 @@ use crate::domain::settings::locale::SupportedLocale;
 use crate::domain::workspace::{SESSION_PANEL_NAME, WorkspacePanelPayload};
 use crate::domain::{ActivityState, ConversationPhase, MarkerKind, RuntimeState, SessionId};
 use crate::i18n::message::{MessageId, UiText};
-use crate::pi::protocol::{
-    ContentBlock, ExtensionMethod, ExtensionNotificationLevel, MessageRole, NormalizedMessage,
-};
+use crate::pi::protocol::{ExtensionMethod, ExtensionNotificationLevel, MessageRole};
 use crate::theme::{self, MaterialTokens};
 use crate::ui::sessions::resource::{ComposerMode, SessionResource};
 use crate::ui::workspace::snapshot::encode_panel_state;
@@ -67,13 +65,6 @@ pub(in crate::ui) type ExtensionSink = Rc<dyn Fn(&SessionId, Value, &mut App) ->
 /// only signals intent, so a tab move or an inactive panel can never reach the
 /// supervisor by itself.
 pub(in crate::ui) type StopSink = Rc<dyn Fn(&SessionId, &mut App)>;
-
-/// Requests End (product close) for the owning session through the controller.
-///
-/// The panel never calls `SessionResource::request_close` for this control:
-/// releasing an attached runtime, collecting its generation-bearing
-/// acknowledgement, and removing the retained tab are controller side effects.
-pub(in crate::ui) type CloseSink = Rc<dyn Fn(&SessionId, &mut App)>;
 pub(in crate::ui) type SettingsSink =
     Rc<dyn Fn(&SessionId, crate::sessions::SettingsIntent, &mut App)>;
 
@@ -178,11 +169,11 @@ pub(in crate::ui) struct SessionPanel {
     submit_sink: Option<SubmitSink>,
     extension_sink: Option<ExtensionSink>,
     stop_sink: Option<StopSink>,
-    close_sink: Option<CloseSink>,
     /// Refusal or failure from the last command-path interaction.
     notice: Option<SessionNotice>,
     _resource_observer: Subscription,
     _composer_observer: Subscription,
+    _composer_focus_observers: [Subscription; 2],
     _scroller_observer: Subscription,
     _render_observer: Subscription,
     #[cfg(test)]
@@ -282,6 +273,11 @@ impl SessionPanel {
             panel.store_draft(cx);
             cx.notify();
         });
+        let composer_focus = composer.read(cx).presentation().focus_handle().clone();
+        let composer_focus_observers = [
+            cx.on_focus(&composer_focus, window, |_, _, cx| cx.notify()),
+            cx.on_blur(&composer_focus, window, |_, _, cx| cx.notify()),
+        ];
         let scroller_observer = cx.observe_in(&scroller, window, |panel, _, window, cx| {
             if panel.presentation.borrow().pending || panel.restore_request.is_some() {
                 panel.sync_rows(cx);
@@ -333,10 +329,10 @@ impl SessionPanel {
             submit_sink: None,
             extension_sink: None,
             stop_sink: None,
-            close_sink: None,
             notice: None,
             _resource_observer: resource_observer,
             _composer_observer: composer_observer,
+            _composer_focus_observers: composer_focus_observers,
             _scroller_observer: scroller_observer,
             _render_observer: render_observer,
             #[cfg(test)]
@@ -399,12 +395,6 @@ impl SessionPanel {
     /// weak reference so the panel never keeps the controller alive.
     pub(in crate::ui) fn set_stop_sink(&mut self, sink: StopSink) {
         self.stop_sink = Some(sink);
-    }
-
-    /// Installs the controller-backed End path. See [`CloseSink`] for why the
-    /// panel must not release the runtime itself.
-    pub(in crate::ui) fn set_close_sink(&mut self, sink: CloseSink) {
-        self.close_sink = Some(sink);
     }
 
     #[cfg(test)]
@@ -493,18 +483,6 @@ impl SessionPanel {
         } else {
             self.notice = Some(SessionNotice::warning(UiText::message(
                 MessageId::SessionStopDisconnected,
-            )));
-        }
-        cx.notify();
-    }
-
-    fn request_end(&mut self, cx: &mut Context<Self>) {
-        if let Some(sink) = self.close_sink.clone() {
-            sink(&self.session_id, cx);
-            self.notice = None;
-        } else {
-            self.notice = Some(SessionNotice::warning(UiText::message(
-                MessageId::SessionEndDisconnected,
             )));
         }
         cx.notify();
@@ -689,10 +667,8 @@ impl Render for SessionPanel {
             .flex_shrink_0()
             .items_center()
             .gap(theme::spacing::SM)
-            .px(theme::spacing::SM)
+            .px(theme::spacing::LG)
             .bg(tokens.surface_container_low)
-            .border_b_1()
-            .border_color(tokens.outline_variant)
             .child(
                 div()
                     .flex_1()
@@ -733,6 +709,11 @@ impl Render for SessionPanel {
             .size_full()
             .min_w_0()
             .v_flex()
+            // This panel paints the dock card's bottom strip, so it owns the
+            // card's bottom corners. GPUI clips with a rectangle only, so a
+            // rounded ancestor background cannot round a child that paints over
+            // it.
+            .rounded_b(theme::shape::PANEL)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::copy_details))
             .bg(tokens.surface)
@@ -764,7 +745,7 @@ impl Render for SessionPanel {
                 self.render_extension_widgets(&tokens, cx),
                 |panel, widgets| panel.child(widgets),
             )
-            .child(self.render_composer(&tokens, cx))
+            .child(self.render_composer(&tokens, window, cx))
     }
 }
 

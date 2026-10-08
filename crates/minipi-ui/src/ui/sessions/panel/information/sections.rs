@@ -29,8 +29,9 @@ pub(super) fn render(
     style: &SectionStyle<'_, '_>,
 ) -> gpui_kit::AnyElement {
     let tokens = style.information.tokens;
+    let disclosure = row.key.disclosure();
     let mut body = div()
-        .id(format!("{}-{:?}", row.key.disclosure(), section.kind))
+        .id(format!("{disclosure}-{:?}", section.kind))
         .test_support()
         .v_flex()
         .relative()
@@ -62,10 +63,7 @@ pub(super) fn render(
         );
     }
     for (content_index, content) in section.contents.iter().enumerate() {
-        let payload_id = format!(
-            "{}-payload-{section_index}-{content_index}",
-            row.key.disclosure()
-        );
+        let payload_id = format!("{disclosure}-payload-{section_index}-{content_index}");
         let selection_focus = style.information.selection_focus.clone();
         let mut payload = div()
             .id(payload_id.clone())
@@ -98,7 +96,7 @@ pub(super) fn render(
         let rendered = if !plain_value && content.markdown {
             if style.file_host.is_some() {
                 super::super::markdown::render_shared_with_file_host(
-                    payload_id.clone(),
+                    payload_id,
                     content.text.clone(),
                     tokens,
                     style.information.mono.clone(),
@@ -107,7 +105,7 @@ pub(super) fn render(
                 .into_any_element()
             } else {
                 content
-                    .render_markdown(payload_id.clone(), tokens, style.information.mono.clone())
+                    .render_markdown(payload_id, tokens, style.information.mono.clone())
                     .into_any_element()
             }
         } else {

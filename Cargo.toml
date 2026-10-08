@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["apps/minipi-desktop", "crates/minipi-domain", "crates/minipi-pi", "crates/minipi-i18n", "crates/minipi-backend", "crates/minipi-ui"]
+members = ["apps/minipi-desktop", "crates/minipi-api", "crates/minipi-domain", "crates/minipi-pi", "crates/minipi-i18n", "crates/minipi-backend", "crates/minipi-ui"]
 default-members = ["apps/minipi-desktop"]
 
 [workspace.package]
@@ -9,6 +9,7 @@ edition = "2024"
 
 [workspace.dependencies]
 minipi-domain = { path = "crates/minipi-domain" }
+minipi-api = { path = "crates/minipi-api" }
 minipi-pi = { path = "crates/minipi-pi" }
 minipi-i18n = { path = "crates/minipi-i18n" }
 minipi-backend = { path = "crates/minipi-backend" }

@@ -1,8 +1,8 @@
 {"file": ".trellis/spec/backend/index.md", "reason": "Locate current source-backed spec contracts."}
 {"file": ".trellis/tasks/10-04-workspace-remote-refactor/research/parallel-work-map.md", "reason": "Work-package dependencies, exclusive file ownership, integration and rollback contract."}
 {"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Preserve test, GPUI event/frame and quality gates."}
-{"file": ".trellis/tasks/10-04-workspace-remote-refactor/research/current-source-map.md", "reason": "Current source ownership, dependencies, resources and extraction hazards."}
-{"file": ".trellis/spec/backend/ui-module-guidelines.md", "reason": "UI private ownership, public facades, module hierarchy and extraction verification."}
+{"file": ".trellis/tasks/10-04-extract-backend-capabilities/research/main-8c659c5-boundary-review.md", "reason": "Current six-package source baseline, runtime authority, metadata split and archived native acceptance limits."}
+{"file": ".trellis/spec/backend/ui-module-guidelines.md", "reason": "UI ownership/facades/module/tests. Exceeds the injection limit: read the complete source before UI edits."}
 {"file": ".trellis/spec/backend/pi-rpc-gui-contract.md", "reason": "Pi lifecycle, commands, retained resources and filesystem/persistence boundaries."}
 {"file": ".trellis/spec/backend/session-settings-contract.md", "reason": "Dormant startup and model/thinking selection invariants."}
 {"file": ".trellis/spec/backend/workspace-switch-contract.md", "reason": "Two-phase preparation, exact release acknowledgements and cancellation."}

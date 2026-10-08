@@ -1,5 +1,6 @@
 mod coordinator;
 mod schema;
+mod split;
 mod store;
 mod validation;
 use crate::workspaces::registry::ProjectIdExt as _;

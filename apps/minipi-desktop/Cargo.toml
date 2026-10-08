@@ -11,8 +11,3 @@ path = "src/main.rs"
 minipi-ui.workspace = true
 gpui-kit.workspace = true
 markdown.workspace = true
-
-[[example]]
-name = "markdown-native-fixture"
-path = "examples/markdown-native-fixture.rs"
-test = false

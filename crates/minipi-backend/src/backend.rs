@@ -1,0 +1,801 @@
+//! Local composition of the transport-independent service contract.
+//!
+//! [`LocalBackend`] is the single local owner behind [`minipi_api::Backend`]. It
+//! composes the headless session execution service ([`RuntimeService`], B1-E),
+//! the contained file adapter ([`FileServiceAdapter`], B1-M) and the durable
+//! workspace registry adapter ([`WorkspaceRegistryAdapter`], B1-M), and it
+//! publishes change notifications through one [`EventHub`].
+//!
+//! `command`/`query` only admit a bounded request and return a typed
+//! [`minipi_api::RequestHandle`]; a dedicated worker owns the mutable
+//! authoritative state and performs the real work, so no UI frame ever holds a
+//! service lock.
+//!
+//! Contract boundaries deliberately preserved here:
+//!
+//! - admission is nonblocking; a full or closed queue is a structured error and
+//!   never an accepted operation;
+//! - dropping a handle does not replay or cancel an admitted operation;
+//! - snapshot capture and listener registration share one revision barrier;
+//! - request outcomes are retained separately from the event stream.
+
+use std::collections::{HashMap, VecDeque};
+use std::num::NonZeroUsize;
+#[cfg(test)]
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use minipi_api::events::{BackendEvent, EventHub};
+use minipi_api::files::SaveTarget;
+use minipi_api::identity::{
+    BackendId, EventCursor, RequestId, ResourceKey, ServiceId, SessionKey, WorkspaceKey,
+};
+use minipi_api::requests::{
+    AdmittedRequest, Completion, RequestHandle, RequestQueue, RequestReceiver, RetainedOutcome,
+};
+use minipi_api::snapshots::SessionSnapshot;
+use minipi_api::{
+    Backend, BackendError, BackendHandle, BackendSnapshot, Capabilities, Command, CommandResult,
+    ErrorCode, Query, QueryResult, SnapshotSubscription,
+};
+
+use crate::domain::SessionId;
+use crate::files::api::FileServiceAdapter;
+use crate::sessions::resource::SessionResource;
+use crate::sessions::service::{RuntimeAdapter, RuntimeService};
+use crate::workspaces::api::WorkspaceRegistryAdapter;
+use minipi_domain::session::catalog::SessionCatalog;
+
+/// Bounded admission capacity for the local service queue.
+pub const REQUEST_CAPACITY: usize = 256;
+/// Bounded per-observer event capacity before the stream requires a resync.
+pub const SUBSCRIPTION_CAPACITY: usize = 256;
+/// Bounded retained-request outcomes. Eviction returns `Expired`, never replay.
+pub const OUTCOME_CAPACITY: usize = 1024;
+
+type CommandRequest = RequestHandle<CommandResult>;
+type CommandCompletion = Completion<CommandResult>;
+type QueryRequest = RequestHandle<QueryResult>;
+type QueryCompletion = Completion<QueryResult>;
+
+/// Read-only identity shared with every clone of the handle.
+struct ServiceIdentity {
+    service: ServiceId,
+    capabilities: Capabilities,
+}
+
+/// Mutable authoritative state, owned exclusively by the worker thread.
+struct BackendState<A: RuntimeAdapter + 'static> {
+    sessions: HashMap<SessionId, SessionResource>,
+    workspace: WorkspaceKey,
+    runtime: RuntimeService<A>,
+    files: FileServiceAdapter,
+    registry: WorkspaceRegistryAdapter,
+    /// Retained request outcomes, bounded and eviction-marked as expired.
+    outcomes: HashMap<RequestId, RetainedOutcome>,
+    order: VecDeque<RequestId>,
+    /// Monotonic service-scoped preparation-token sequence for close and release
+    /// coordination. Tokens are never reused across one service lifetime.
+    next_preparation: u64,
+    /// Live session-close preparations keyed by token sequence, with the
+    /// captured session identity and the exact runtime generation the decision
+    /// was recorded for.
+    session_closes: HashMap<u64, SessionClosePreparation>,
+    /// Live workspace-release preparations keyed by token sequence, carrying the
+    /// captured per-session generations that must be revalidated before commit.
+    workspace_releases: HashMap<u64, WorkspaceReleasePreparation>,
+    /// Backend-owned session catalog: active/archived ordering and timestamps.
+    catalog: SessionCatalog,
+    /// Offline model/thinking catalog reader used by the Refresh/Retry intents.
+    offline_reader: crate::pi::offline::OfflineReader,
+}
+
+impl<A: RuntimeAdapter + 'static> BackendState<A> {
+    fn retain(&mut self, id: RequestId, outcome: RetainedOutcome) {
+        if self.outcomes.insert(id.clone(), outcome).is_none() {
+            self.order.push_back(id);
+        }
+        while self.order.len() > OUTCOME_CAPACITY {
+            if let Some(evicted) = self.order.pop_front() {
+                self.outcomes.insert(evicted, RetainedOutcome::Expired);
+            }
+        }
+    }
+}
+
+/// Shared handle state: bounded queues, the event hub, and the completion
+/// registry used by `cancel` and `RequestOutcome` lookups.
+struct Inner {
+    identity: ServiceIdentity,
+    requests: RequestQueue<Command, CommandResult>,
+    query_queue: RequestQueue<Query, QueryResult>,
+    hub: EventHub<BackendSnapshot, BackendEvent>,
+    command_completions: Mutex<HashMap<RequestId, CommandCompletion>>,
+    query_completions: Mutex<HashMap<RequestId, QueryCompletion>>,
+}
+
+/// The local backend handle. Cloneable through [`LocalBackend::handle`].
+pub struct LocalBackend {
+    inner: Arc<Inner>,
+}
+
+/// Owns the worker thread and the exclusive mutable state.
+pub struct LocalBackendWorker<A: RuntimeAdapter + 'static> {
+    inner: Arc<Inner>,
+    state: BackendState<A>,
+    command_rx: RequestReceiver<Command, CommandResult>,
+    query_rx: RequestReceiver<Query, QueryResult>,
+}
+
+/// Parameters required to bring a local backend online.
+pub struct LocalBackendConfig {
+    /// Stable identity persisted once by storage, independent of any endpoint.
+    pub backend_id: BackendId,
+    /// Workspace scope every resource reference is validated against.
+    pub workspace: WorkspaceKey,
+    pub capabilities: Capabilities,
+    /// Reads the workspace's offline model/thinking catalog without starting Pi.
+    /// Production supplies the Pi [`crate::pi::offline::read_settings`]; tests
+    /// inject a deterministic reader. It never consults a developer SDK store
+    /// unless the caller supplies it.
+    pub offline_reader: crate::pi::offline::OfflineReader,
+}
+
+impl LocalBackend {
+    /// Compose a backend over the delivered headless services.
+    ///
+    /// `runtime`, `files` and `registry` must already be scoped to
+    /// `config.workspace`; the worker adopts them unchanged and never
+    /// manufactures state in their place.
+    pub fn new<A: RuntimeAdapter + 'static>(
+        config: LocalBackendConfig,
+        runtime: RuntimeService<A>,
+        files: FileServiceAdapter,
+        registry: WorkspaceRegistryAdapter,
+    ) -> (Self, LocalBackendWorker<A>) {
+        // The service identity of one lifetime is shared with the runtime
+        // service, so a runtime lease issued by the execution owner validates
+        // against this backend without a second epoch. Request/query/hub scopes
+        // all use that same identity.
+        let service = runtime.service_id().clone();
+        debug_assert_eq!(service.backend, config.backend_id);
+        let (requests, command_rx) = RequestQueue::bounded(
+            service.clone(),
+            NonZeroUsize::new(REQUEST_CAPACITY).unwrap(),
+        );
+        let (query_queue, query_rx) = RequestQueue::bounded(
+            service.clone(),
+            NonZeroUsize::new(REQUEST_CAPACITY).unwrap(),
+        );
+        let initial_snapshot = BackendSnapshot {
+            cursor: EventCursor {
+                service: service.clone(),
+                revision: 0,
+            },
+            registry: registry.snapshot(),
+            sessions: Vec::new(),
+        };
+        let hub = EventHub::new(service.clone(), initial_snapshot);
+        let inner = Arc::new(Inner {
+            identity: ServiceIdentity {
+                service: service.clone(),
+                capabilities: config.capabilities,
+            },
+            requests,
+            query_queue,
+            hub,
+            command_completions: Mutex::new(HashMap::new()),
+            query_completions: Mutex::new(HashMap::new()),
+        });
+        let state = BackendState {
+            sessions: HashMap::new(),
+            workspace: config.workspace,
+            runtime,
+            files,
+            registry,
+            outcomes: HashMap::new(),
+            order: VecDeque::new(),
+            next_preparation: 0,
+            session_closes: HashMap::new(),
+            workspace_releases: HashMap::new(),
+            catalog: SessionCatalog::default(),
+            offline_reader: config.offline_reader,
+        };
+        let worker = LocalBackendWorker {
+            inner: Arc::clone(&inner),
+            state,
+            command_rx,
+            query_rx,
+        };
+        (Self { inner }, worker)
+    }
+
+    /// Shared, transport-independent handle for UI capabilities.
+    pub fn handle(&self) -> BackendHandle {
+        Arc::new(Self {
+            inner: Arc::clone(&self.inner),
+        })
+    }
+
+    fn lock_command_completions(
+        &self,
+    ) -> std::sync::MutexGuard<'_, HashMap<RequestId, CommandCompletion>> {
+        self.inner
+            .command_completions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn lock_query_completions(
+        &self,
+    ) -> std::sync::MutexGuard<'_, HashMap<RequestId, QueryCompletion>> {
+        self.inner
+            .query_completions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Backend for LocalBackend {
+    fn identity(&self) -> ServiceId {
+        self.inner.identity.service.clone()
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        self.inner.identity.capabilities.clone()
+    }
+
+    fn command(&self, command: Command) -> Result<CommandRequest, BackendError> {
+        let (handle, completion) = self.inner.requests.admit(command)?;
+        self.lock_command_completions()
+            .insert(handle.id().clone(), completion);
+        Ok(handle)
+    }
+
+    fn query(&self, query: Query) -> Result<QueryRequest, BackendError> {
+        let (handle, completion) = self.inner.query_queue.admit(query)?;
+        self.lock_query_completions()
+            .insert(handle.id().clone(), completion);
+        Ok(handle)
+    }
+
+    fn snapshot_subscribe(
+        &self,
+        _resources: Vec<ResourceKey>,
+        wake: Option<minipi_api::events::Wake>,
+    ) -> Result<SnapshotSubscription, BackendError> {
+        let bootstrap = self
+            .inner
+            .hub
+            .snapshot_subscribe(NonZeroUsize::new(SUBSCRIPTION_CAPACITY).unwrap(), wake)?;
+        Ok(SnapshotSubscription {
+            snapshot: bootstrap.snapshot,
+            subscription: bootstrap.subscription,
+        })
+    }
+
+    fn cancel(&self, request: &RequestId) -> Result<minipi_api::Cancellation, BackendError> {
+        self.inner.identity.service.validate_request(request)?;
+        if let Some(completion) = self.lock_command_completions().get(request).cloned() {
+            return completion.cancel();
+        }
+        if let Some(completion) = self.lock_query_completions().get(request).cloned() {
+            return completion.cancel();
+        }
+        Err(BackendError::new(
+            ErrorCode::NotFound,
+            "no retained request with this identity",
+        ))
+    }
+}
+
+impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+    /// Advancess the service by one bounded step: apply completed start/stop
+    /// lifecycle outcomes, claim one runtime poll batch, route its events
+    /// through the owning retained resources, and republish changed session
+    /// projections. Returns how many requests were executed, mirroring
+    /// [`Self::run_once`], so a caller can loop until both are zero.
+    ///
+    /// This is the production worker step; the process driver (start/poll/stop
+    /// scheduling) lives in the runtime service, and this method only applies
+    /// its completed outcomes. It never blocks on the runtime mutex.
+    pub fn pump(&mut self) -> usize {
+        let budget = std::time::Duration::from_millis(4);
+        self.state.runtime.receive_lifecycle(budget);
+        self.state.runtime.receive_poll_batch();
+        let events = self.state.runtime.take_events();
+        let mut changed: Vec<SessionId> = Vec::new();
+        for event in events {
+            match self.state.runtime.route_event(event) {
+                crate::sessions::service::RoutedExecutionEvent::Delivered(event) => {
+                    let event = *event;
+                    let id = event.session_id.clone();
+                    if let Some(resource) = self.state.sessions.get_mut(&id) {
+                        resource.route_runtime_event(event);
+                        if !changed.contains(&id) {
+                            changed.push(id);
+                        }
+                    }
+                }
+                crate::sessions::service::RoutedExecutionEvent::Released {
+                    session_id,
+                    generation,
+                } => {
+                    if let Some(resource) = self.state.sessions.get_mut(&session_id) {
+                        resource.note_exit(None);
+                        let _ = generation;
+                        if !changed.contains(&session_id) {
+                            changed.push(session_id);
+                        }
+                    }
+                }
+                crate::sessions::service::RoutedExecutionEvent::Rejected => {}
+            }
+        }
+        for id in changed {
+            let _ = self.publish_session(&id);
+        }
+        self.sync_session_runtimes();
+        self.run_once()
+    }
+
+    /// Mirrors each retained resource's runtime slot onto the generation the
+    /// runtime service currently owns, so the projected snapshot reports the
+    /// exact generation the execution owner attached or released. The resource
+    /// remains the projection owner; the service remains the authority.
+    fn sync_session_runtimes(&mut self) {
+        let ids: Vec<SessionId> = self.state.sessions.keys().cloned().collect();
+        for id in ids {
+            let service_generation = self.state.runtime.generation(&id);
+            let Some(resource) = self.state.sessions.get_mut(&id) else {
+                continue;
+            };
+            match (resource.runtime_generation(), service_generation) {
+                (Some(current), Some(live)) if current == live => {}
+                (_, Some(live)) => {
+                    let _ = resource.attach_runtime(live);
+                }
+                (Some(current), None) => {
+                    let _ = resource.note_stopped(current);
+                }
+                (None, None) => {}
+            }
+        }
+    }
+    /// Drain and execute every currently-admitted request. Returns how many
+    /// requests were executed.
+    pub fn run_once(&mut self) -> usize {
+        let mut processed = 0;
+        while let Ok(admitted) = self.command_rx.try_recv() {
+            self.execute_command(admitted);
+            processed += 1;
+        }
+        while let Ok(admitted) = self.query_rx.try_recv() {
+            self.execute_query(admitted);
+            processed += 1;
+        }
+        processed
+    }
+
+    fn execute_command(&mut self, admitted: AdmittedRequest<Command, CommandResult>) {
+        let AdmittedRequest {
+            payload,
+            completion,
+        } = admitted;
+        let id = completion.id().clone();
+        // Pre-execution cancellation is settled here; an already-cancelled
+        // request never reaches the service.
+        match completion.begin_execution() {
+            Ok(true) => {}
+            Ok(false) => {
+                self.state.retain(id, RetainedOutcome::Expired);
+                return;
+            }
+            Err(error) => {
+                self.state.retain(id, RetainedOutcome::Command(Err(error)));
+                return;
+            }
+        }
+        match self.apply_command(id.clone(), payload) {
+            Ok(value) => {
+                let retained = value.clone();
+                let _ = completion.complete(Ok(value));
+                self.state
+                    .retain(id, RetainedOutcome::Command(Ok(Box::new(retained))));
+            }
+            Err(error) => {
+                let _ = completion.complete(Err(error.clone()));
+                self.state.retain(id, RetainedOutcome::Command(Err(error)));
+            }
+        }
+    }
+
+    fn execute_query(&mut self, admitted: AdmittedRequest<Query, QueryResult>) {
+        let AdmittedRequest {
+            payload,
+            completion,
+        } = admitted;
+        let id = completion.id().clone();
+        match completion.begin_execution() {
+            Ok(true) => {}
+            Ok(false) => {
+                self.state.retain(id, RetainedOutcome::Expired);
+                return;
+            }
+            Err(error) => {
+                self.state.retain(id, RetainedOutcome::Query(Err(error)));
+                return;
+            }
+        }
+        match self.apply_query(payload) {
+            Ok(value) => {
+                let retained = value.clone();
+                let _ = completion.complete(Ok(value));
+                self.state
+                    .retain(id, RetainedOutcome::Query(Ok(Box::new(retained))));
+            }
+            Err(error) => {
+                let _ = completion.complete(Err(error.clone()));
+                self.state.retain(id, RetainedOutcome::Query(Err(error)));
+            }
+        }
+    }
+
+    /// Executes one command against the composed services. Every arm performs
+    /// real work; an operation with no composed owner is a typed refusal, never
+    /// a fabricated success.
+    fn apply_command(
+        &mut self,
+        request: RequestId,
+        command: Command,
+    ) -> Result<CommandResult, BackendError> {
+        match command {
+            Command::OpenSession { session } => self.open_session(session),
+            Command::CreateSession { workspace } => self.create_session(workspace),
+            Command::Prompt {
+                session,
+                text,
+                mode,
+            } => self.prompt(request, session, text, mode),
+            Command::RenameSession { session, name } => self.rename_session(session, name),
+            Command::Settings { session, intent } => self.settings(session, intent),
+            Command::ClearQueue { lease } => self.clear_queue(lease),
+            Command::StopWork { lease } => self.stop_work(lease),
+            Command::ReleaseSession { lease } => self.release_session(lease),
+            Command::PrepareSessionClose { session } => self.prepare_session_close(session),
+            Command::CancelSessionClose { token } => self.cancel_session_close(token),
+            Command::CommitSessionClose { token } => self.commit_session_close(token),
+            Command::RespondToExtension {
+                lease,
+                request,
+                answer,
+            } => self.respond_to_extension(lease, request, answer),
+            Command::ArchiveSession {
+                session,
+                archived_at,
+            } => self.archive_session(session, archived_at),
+            Command::RestoreSession { session } => self.restore_session(session),
+            Command::PrepareWorkspaceRelease { workspace } => {
+                self.prepare_workspace_release(workspace)
+            }
+            Command::ApproveWorkspaceRelease { token, leases } => {
+                self.approve_workspace_release(token, leases)
+            }
+            Command::CancelWorkspaceRelease { token } => self.cancel_workspace_release(token),
+            Command::CommitWorkspaceRelease { token } => self.commit_workspace_release(token),
+            Command::RegisterProject {
+                root,
+                display_name,
+                description,
+            } => self.registry_command(|registry| {
+                registry.register_project(root, display_name, description)
+            }),
+            Command::UpdateProject { project } => {
+                self.registry_command(|registry| registry.update_project(project))
+            }
+            Command::RemoveProject { project } => {
+                self.registry_command(|registry| registry.remove_project(&project))
+            }
+            Command::RegisterWorkspace { definition } => {
+                self.registry_command(|registry| registry.register_workspace(definition))
+            }
+            Command::UpdateWorkspace { definition } => {
+                self.registry_command(|registry| registry.update_workspace(definition))
+            }
+            Command::RemoveWorkspace { workspace } => {
+                self.registry_command(|registry| registry.remove_workspace(&workspace.workspace))
+            }
+            Command::SaveFile {
+                file,
+                generation,
+                text,
+                target,
+                line_ending,
+            } => self.save_file(file, generation, &text, &target, line_ending),
+            Command::FlushPersistence => self.flush_persistence(),
+        }
+    }
+
+    /// Runs one durable registry mutation on the worker and republishes the
+    /// registry snapshot to observers under the hub's revision barrier. The
+    /// adapter persists each mutation before returning, so a reported identity
+    /// is already durable when the event is published.
+    fn registry_command(
+        &mut self,
+        change: impl FnOnce(&WorkspaceRegistryAdapter) -> Result<CommandResult, BackendError>,
+    ) -> Result<CommandResult, BackendError> {
+        let result = change(&self.state.registry)?;
+        self.publish_registry()?;
+        Ok(result)
+    }
+
+    /// Publishes the current durable registry projection to every observer.
+    fn publish_registry(&mut self) -> Result<(), BackendError> {
+        let snapshot = self.state.registry.snapshot();
+        self.inner.hub.publish(|state| {
+            state.registry = snapshot.clone();
+            BackendEvent::RegistryChanged(snapshot.clone())
+        })?;
+        Ok(())
+    }
+
+    /// Saves through the composed contained file service. A successful save
+    /// advances the file generation so a later stale save is refused; the
+    /// result echoes the file, its new generation and the on-disk fingerprint.
+    fn save_file(
+        &mut self,
+        file: minipi_api::identity::FileKey,
+        generation: u64,
+        text: &str,
+        target: &SaveTarget,
+        _line_ending: minipi_api::files::LineEnding,
+    ) -> Result<CommandResult, BackendError> {
+        self.validate_workspace(&file.workspace)?;
+        let fingerprint = self.state.files.save(&file, generation, text, target)?;
+        Ok(CommandResult::FileSaved {
+            file,
+            generation: generation + 1,
+            fingerprint,
+        })
+    }
+
+    fn apply_query(&mut self, query: Query) -> Result<QueryResult, BackendError> {
+        match query {
+            Query::Registry => Ok(QueryResult::Registry(self.state.registry.snapshot())),
+            Query::Session { session } => {
+                self.inner
+                    .identity
+                    .service
+                    .validate_workspace(&session.workspace)?;
+                let snapshot = self.session_snapshot(&session)?;
+                Ok(QueryResult::Session(Box::new(snapshot)))
+            }
+            Query::ResolveFile { workspace, path } => {
+                self.validate_workspace(&workspace)?;
+                let key = self.state.files.resolve(&workspace, &path)?;
+                Ok(QueryResult::FileResolved(key))
+            }
+            Query::ListDirectory { workspace, path } => {
+                self.validate_workspace(&workspace)?;
+                let entries = self.state.files.list_directory(&workspace, path.as_ref())?;
+                Ok(QueryResult::Directory(entries))
+            }
+            Query::PreviewFile { file } => {
+                self.validate_workspace(&file.workspace)?;
+                let preview = self.state.files.preview(&file)?;
+                Ok(QueryResult::Preview(preview))
+            }
+            Query::LoadFile { file, generation } => {
+                self.validate_workspace(&file.workspace)?;
+                let text = self.state.files.load(&file, generation)?;
+                Ok(QueryResult::FileLoaded { generation, text })
+            }
+            Query::StatFile { file, generation } => {
+                self.validate_workspace(&file.workspace)?;
+                let fingerprint = self.state.files.stat(&file, generation)?;
+                Ok(QueryResult::FileStat {
+                    file,
+                    generation,
+                    fingerprint,
+                })
+            }
+            Query::RequestOutcome { request } => Ok(QueryResult::RequestOutcome(
+                self.state
+                    .outcomes
+                    .get(&request)
+                    .cloned()
+                    .unwrap_or(RetainedOutcome::Expired),
+            )),
+            Query::DiscoverSessions { workspace } => self.discover_sessions(workspace),
+            Query::History { session, since } => self.session_history(session, since),
+            Query::Settings { session } => self.session_settings(session),
+            Query::ValidateWorkspaceRelease { token } => self.validate_workspace_release(token),
+            Query::WorkspaceReleaseProgress { token } => self.workspace_release_progress(token),
+        }
+    }
+
+    /// Rejects a resource reference that does not belong to this backend's
+    /// workspace scope before any service call.
+    fn validate_workspace(&self, key: &WorkspaceKey) -> Result<(), BackendError> {
+        self.inner.identity.service.validate_workspace(key)?;
+        if key != &self.state.workspace {
+            return Err(BackendError::new(
+                ErrorCode::WrongBackend,
+                "resource belongs to another workspace scope",
+            ));
+        }
+        Ok(())
+    }
+
+    fn session_snapshot(&self, key: &SessionKey) -> Result<SessionSnapshot, BackendError> {
+        let resource = self
+            .state
+            .sessions
+            .get(&key.session)
+            .ok_or_else(|| BackendError::new(ErrorCode::NotOpen, "session is not open"))?;
+        Ok(session_snapshot(resource, key))
+    }
+
+    /// Whether the composed runtime service retained this identity.
+    #[cfg(test)]
+    pub(crate) fn is_session_open(&self, key: &SessionKey) -> bool {
+        self.state.runtime.is_open(&key.session)
+    }
+
+    /// Root the composed service captured for an open identity, if any.
+    #[cfg(test)]
+    pub(crate) fn session_root_of(&self, key: &SessionKey) -> Option<PathBuf> {
+        self.state
+            .sessions
+            .get(&key.session)
+            .map(|resource| resource.summary().workspace_root.clone())
+    }
+
+    /// Generation currently attached by the composed runtime service.
+    #[cfg(test)]
+    pub(crate) fn attached_generation(&self, key: &SessionKey) -> Option<u64> {
+        self.state.runtime.generation(&key.session)
+    }
+
+    /// Test inspection: whether the session's retained conversation projects a
+    /// delivered turn or a deferred prompt version.
+    #[cfg(test)]
+    pub(crate) fn deferred_prompt_version(&self, key: &SessionKey) -> Option<u64> {
+        self.state
+            .runtime
+            .deferred_prompt(&key.session)
+            .map(|receipt| receipt.version)
+    }
+
+    /// Test seam: replace the offline catalog reader so a failing read path can
+    /// be driven deterministically.
+    #[cfg(test)]
+    pub(crate) fn set_offline_reader(&mut self, reader: crate::pi::offline::OfflineReader) {
+        self.state.offline_reader = reader;
+    }
+}
+
+/// Build the observer projection of one authoritative session resource. The
+/// projection excludes unsubmitted client drafts; the transcript stamps are the
+/// production revision's own snapshot.
+fn session_snapshot(resource: &SessionResource, key: &SessionKey) -> SessionSnapshot {
+    SessionSnapshot {
+        key: key.clone(),
+        generation: resource.runtime_generation(),
+        revision: resource.transcript_revision().sources,
+        transcript: resource.transcript_revision().snapshot(),
+        conversation: resource.conversation().into(),
+        settings: settings_snapshot(resource),
+        runtime: resource.runtime_state().clone(),
+    }
+}
+
+fn settings_snapshot(resource: &SessionResource) -> minipi_api::snapshots::SettingsSnapshot {
+    let settings = &resource.settings;
+    minipi_api::snapshots::SettingsSnapshot {
+        local: settings.local.as_ref().map(selection_from_snapshot),
+        recorded: settings
+            .recorded
+            .as_ref()
+            .map(|recorded| minipi_api::snapshots::Selection {
+                model: recorded.model.as_ref().map(model_choice),
+                thinking: recorded
+                    .thinking
+                    .as_ref()
+                    .map(|level| minipi_api::commands::ThinkingChoice(level.as_str().to_owned())),
+            }),
+        confirmed: settings.confirmed.as_ref().map(selection_from_snapshot),
+        confirmed_lease: None,
+        context: settings.context,
+        models: settings.models.iter().map(model_option).collect(),
+        levels_model: settings.levels_model.as_ref().map(model_choice),
+        levels: settings
+            .levels
+            .iter()
+            .map(|level| minipi_api::commands::ThinkingChoice(level.as_str().to_owned()))
+            .collect(),
+        pending: settings.operation.is_some(),
+        failure: None,
+    }
+}
+
+fn selection_from_snapshot(
+    selection: &crate::pi::protocol::SelectionSnapshot,
+) -> minipi_api::snapshots::Selection {
+    minipi_api::snapshots::Selection {
+        model: selection.model.as_ref().map(model_choice_from_available),
+        thinking: selection
+            .thinking_level
+            .as_ref()
+            .map(|level| minipi_api::commands::ThinkingChoice(level.as_str().to_owned())),
+    }
+}
+
+fn model_choice(model: &crate::pi::protocol::ModelIdentity) -> minipi_api::commands::ModelChoice {
+    minipi_api::commands::ModelChoice {
+        provider: model.provider.clone(),
+        id: model.id.clone(),
+    }
+}
+
+fn model_choice_from_available(
+    model: &crate::pi::protocol::AvailableModel,
+) -> minipi_api::commands::ModelChoice {
+    minipi_api::commands::ModelChoice {
+        provider: model.provider.clone(),
+        id: model.id.clone(),
+    }
+}
+
+fn model_option(model: &crate::pi::protocol::AvailableModel) -> minipi_api::snapshots::ModelOption {
+    minipi_api::snapshots::ModelOption {
+        identity: model_choice_from_available(model),
+        name: model.name.clone(),
+        reasoning: model.reasoning,
+        // Per-model levels are read from the runtime's level catalog, not the
+        // model metadata map; the composed owner fills them on sync.
+        levels: Vec::new(),
+    }
+}
+
+/// Allocates a fresh service identity for one backend lifetime.
+///
+/// The same identity scopes the runtime service, the request/query queues and
+/// the event hub, so a lease issued by the execution owner validates against
+/// this backend. Distinct across rapid service lifetimes because it mixes a
+/// process-wide counter with the wall clock. The desktop constructs the runtime
+/// service with this identity; the backend adopts it in [`LocalBackend::new`].
+pub fn allocate_service_id(backend_id: BackendId) -> ServiceId {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let tick = COUNTER.fetch_add(1, Ordering::SeqCst) as u128;
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    ServiceId {
+        backend: backend_id,
+        epoch: (nanos << 32) ^ tick,
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+mod session;
+
+/// One live product-close preparation. Captured at prepare time and revalidated
+/// before the commit acknowledgement, so an intervening exit or replacement
+/// generation cannot satisfy a stale token.
+pub(crate) struct SessionClosePreparation {
+    pub(crate) session: SessionKey,
+    pub(crate) generation: Option<u64>,
+}
+
+/// One live workspace-release preparation. Captures the exact generation each
+/// captured session owned when the release began.
+pub(crate) struct WorkspaceReleasePreparation {
+    pub(crate) workspace: WorkspaceKey,
+    pub(crate) leases: Vec<minipi_api::identity::RuntimeLease>,
+}

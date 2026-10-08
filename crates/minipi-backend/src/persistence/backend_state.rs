@@ -1,0 +1,394 @@
+//! Versioned backend registry document.
+//!
+//! Owns project/workspace definitions and their order-independent registry
+//! revision. Appearance, ordering, selection, dock snapshots and drafts belong
+//! to a client document, never here.
+
+use std::collections::{HashMap, HashSet};
+
+use minipi_api::BackendId;
+use minipi_domain::workspace::{
+    ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId, WorkspaceRestoreResolver,
+};
+use serde::{Deserialize, Serialize};
+
+use super::validation::{
+    MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES, MAX_PROJECTS, MAX_SESSIONS_PER_WORKSPACE,
+    MAX_WORKSPACES, valid_project_root, valid_session_identity, valid_text,
+};
+
+pub const BACKEND_STATE_VERSION: u32 = 1;
+
+/// Backend workspace/session authority, separate from any client preference.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BackendStateV1 {
+    pub version: u32,
+    pub generation: String,
+    pub backend_id: BackendId,
+    pub revision: u64,
+    pub projects: HashMap<ProjectId, ProjectMetadata>,
+    pub workspaces: HashMap<WorkspaceId, WorkspaceDefinition>,
+}
+
+impl BackendStateV1 {
+    pub fn new(generation: String, backend_id: BackendId) -> Self {
+        Self {
+            version: BACKEND_STATE_VERSION,
+            generation,
+            backend_id,
+            revision: 0,
+            projects: HashMap::new(),
+            workspaces: HashMap::new(),
+        }
+    }
+
+    /// Validate version, generation, identity and registry invariants before
+    /// hydration or publication.
+    pub fn validate(&self) -> Result<(), BackendStateError> {
+        if self.version != BACKEND_STATE_VERSION {
+            return Err(BackendStateError::UnsupportedVersion(self.version));
+        }
+        if !super::activation::valid_generation_name(&self.generation) {
+            return Err(BackendStateError::InvalidGeneration);
+        }
+        if self.projects.len() > MAX_PROJECTS || self.workspaces.len() > MAX_WORKSPACES {
+            return Err(BackendStateError::TooManyWorkspaces);
+        }
+        for (id, project) in &self.projects {
+            if id != &project.id
+                || !valid_text(&project.display_name, MAX_NAME_BYTES)
+                || project.description.as_ref().is_some_and(|text| {
+                    text.len() > MAX_DESCRIPTION_BYTES || text.chars().any(char::is_control)
+                })
+                || !valid_project_root(project.id.as_path())
+            {
+                return Err(BackendStateError::InvalidProject);
+            }
+        }
+        let mut owners = HashSet::new();
+        let mut names = HashSet::new();
+        for (workspace_id, definition) in &self.workspaces {
+            if workspace_id != &definition.id
+                || !self.projects.contains_key(&definition.project_id)
+                || !valid_text(&definition.name, MAX_NAME_BYTES)
+            {
+                return Err(BackendStateError::InvalidWorkspace);
+            }
+            if !names.insert((
+                definition.project_id.clone(),
+                definition.name.to_lowercase(),
+            )) {
+                return Err(BackendStateError::DuplicateWorkspaceName);
+            }
+            if definition.session_ids.len() > MAX_SESSIONS_PER_WORKSPACE
+                || definition
+                    .session_ids
+                    .iter()
+                    .any(|session| !valid_session_identity(session))
+            {
+                return Err(BackendStateError::InvalidSessionId);
+            }
+            if definition
+                .session_ids
+                .iter()
+                .any(|session| !owners.insert(session.clone()))
+            {
+                return Err(BackendStateError::DuplicateSessionOwner);
+            }
+        }
+        Ok(())
+    }
+
+    /// Publish a registry mutation and bump the document revision atomically:
+    /// the candidate is validated before it replaces the current state, so a
+    /// rejected change leaves the durable registry untouched.
+    pub fn mutate<T>(
+        &mut self,
+        change: impl FnOnce(&mut Self) -> Result<T, BackendStateError>,
+    ) -> Result<T, BackendStateError> {
+        self.validate()?;
+        let mut candidate = self.clone();
+        let result = change(&mut candidate)?;
+        candidate.validate()?;
+        candidate.revision = self.revision.saturating_add(1);
+        *self = candidate;
+        Ok(result)
+    }
+
+    pub fn register_project(
+        &mut self,
+        mut project: ProjectMetadata,
+    ) -> Result<WorkspaceId, BackendStateError> {
+        self.mutate(|candidate| candidate.register_project_inner(&mut project))
+    }
+
+    pub fn update_project(
+        &mut self,
+        project_id: &ProjectId,
+        display_name: String,
+        description: Option<String>,
+    ) -> Result<(), BackendStateError> {
+        self.mutate(|candidate| {
+            candidate.update_project_inner(project_id, display_name, description)
+        })
+    }
+
+    pub fn remove_project(&mut self, id: &ProjectId) -> Result<(), BackendStateError> {
+        self.mutate(|candidate| {
+            if candidate.workspaces.values().any(|w| &w.project_id == id) {
+                return Err(BackendStateError::ProjectHasWorkspaces);
+            }
+            if candidate.projects.remove(id).is_none() {
+                return Err(BackendStateError::InvalidProject);
+            }
+            Ok(())
+        })
+    }
+
+    pub fn register_workspace(
+        &mut self,
+        definition: WorkspaceDefinition,
+    ) -> Result<(), BackendStateError> {
+        self.mutate(|candidate| {
+            if candidate.workspaces.contains_key(&definition.id) {
+                return Err(BackendStateError::DuplicateWorkspace);
+            }
+            candidate.validate_definition(&definition)?;
+            candidate
+                .workspaces
+                .insert(definition.id.clone(), definition);
+            Ok(())
+        })
+    }
+
+    pub fn update_workspace(
+        &mut self,
+        definition: WorkspaceDefinition,
+    ) -> Result<(), BackendStateError> {
+        self.mutate(|candidate| {
+            if !candidate.workspaces.contains_key(&definition.id) {
+                return Err(BackendStateError::MissingWorkspace);
+            }
+            candidate.workspaces.remove(&definition.id);
+            candidate.validate_definition(&definition)?;
+            candidate
+                .workspaces
+                .insert(definition.id.clone(), definition);
+            Ok(())
+        })
+    }
+
+    pub fn remove_workspace(&mut self, id: &WorkspaceId) -> Result<(), BackendStateError> {
+        self.mutate(|candidate| {
+            if candidate.workspaces.remove(id).is_none() {
+                return Err(BackendStateError::MissingWorkspace);
+            }
+            Ok(())
+        })
+    }
+
+    pub fn assign_session(
+        &mut self,
+        id: &WorkspaceId,
+        session: minipi_domain::SessionId,
+    ) -> Result<(), BackendStateError> {
+        self.mutate(|candidate| {
+            if !valid_session_identity(&session) {
+                return Err(BackendStateError::InvalidSessionId);
+            }
+            if candidate
+                .workspaces
+                .values()
+                .any(|w| w.session_ids.contains(&session))
+            {
+                return Err(BackendStateError::DuplicateSessionOwner);
+            }
+            let workspace = candidate
+                .workspaces
+                .get_mut(id)
+                .ok_or(BackendStateError::MissingWorkspace)?;
+            if workspace.session_ids.len() >= MAX_SESSIONS_PER_WORKSPACE {
+                return Err(BackendStateError::TooManySessions);
+            }
+            workspace.session_ids.push(session);
+            Ok(())
+        })
+    }
+
+    /// The owning workspace of a session, independent of any open tab.
+    pub fn session_owner(&self, id: &minipi_domain::SessionId) -> Option<&WorkspaceId> {
+        self.workspaces
+            .iter()
+            .find_map(|(key, w)| w.session_ids.contains(id).then_some(key))
+    }
+
+    /// Look up the registered project for a workspace root, matching the
+    /// canonical persisted identity used by the v3 reader.
+    pub fn workspace_for_root(&self, root: &std::path::Path) -> Option<&WorkspaceDefinition> {
+        let project = ProjectId::from_persisted_path(root).ok()?;
+        self.workspaces
+            .values()
+            .find(|definition| definition.project_id == project)
+    }
+
+    fn validate_definition(
+        &self,
+        definition: &WorkspaceDefinition,
+    ) -> Result<(), BackendStateError> {
+        if definition.id.as_str().is_empty() {
+            return Err(BackendStateError::InvalidWorkspace);
+        }
+        if !self.projects.contains_key(&definition.project_id) {
+            return Err(BackendStateError::InvalidProject);
+        }
+        if !valid_text(&definition.name, MAX_NAME_BYTES) {
+            return Err(BackendStateError::InvalidWorkspace);
+        }
+        if self.workspaces.values().any(|w| {
+            w.id != definition.id
+                && w.project_id == definition.project_id
+                && w.name.to_lowercase() == definition.name.to_lowercase()
+        }) {
+            return Err(BackendStateError::DuplicateWorkspaceName);
+        }
+        if definition.session_ids.len() > MAX_SESSIONS_PER_WORKSPACE {
+            return Err(BackendStateError::TooManySessions);
+        }
+        Ok(())
+    }
+
+    fn register_project_inner(
+        &mut self,
+        project: &mut ProjectMetadata,
+    ) -> Result<WorkspaceId, BackendStateError> {
+        if let Some(existing) = self.projects.get(&project.id) {
+            let existing_id = existing.id.clone();
+            if let Some(workspace) = self
+                .workspaces
+                .values()
+                .find(|w| w.project_id == existing_id)
+            {
+                return Ok(workspace.id.clone());
+            }
+            let id = self.next_workspace_id();
+            self.workspaces.insert(
+                id.clone(),
+                WorkspaceDefinition {
+                    id: id.clone(),
+                    project_id: existing_id,
+                    name: "Default".into(),
+                    session_ids: Vec::new(),
+                },
+            );
+            return Ok(id);
+        }
+        project.display_name = crate::persistence::validation::normalized_name(std::mem::take(
+            &mut project.display_name,
+        ))
+        .map_err(|_| BackendStateError::InvalidProject)?;
+        if self.projects.len() >= MAX_PROJECTS || self.workspaces.len() >= MAX_WORKSPACES {
+            return Err(BackendStateError::TooManyWorkspaces);
+        }
+        if !valid_project_root(project.id.as_path()) {
+            return Err(BackendStateError::InvalidProject);
+        }
+        let id = self.next_workspace_id();
+        let workspace = WorkspaceDefinition {
+            id: id.clone(),
+            project_id: project.id.clone(),
+            name: "Default".into(),
+            session_ids: Vec::new(),
+        };
+        self.projects.insert(project.id.clone(), project.clone());
+        self.workspaces.insert(id.clone(), workspace);
+        Ok(id)
+    }
+
+    fn update_project_inner(
+        &mut self,
+        id: &ProjectId,
+        display_name: String,
+        description: Option<String>,
+    ) -> Result<(), BackendStateError> {
+        let display_name = crate::persistence::validation::normalized_name(display_name)
+            .map_err(|_| BackendStateError::InvalidProject)?;
+        if description.as_ref().is_some_and(|value| {
+            value.len() > MAX_DESCRIPTION_BYTES || value.chars().any(char::is_control)
+        }) {
+            return Err(BackendStateError::InvalidProject);
+        }
+        let project = self
+            .projects
+            .get_mut(id)
+            .ok_or(BackendStateError::InvalidProject)?;
+        project.display_name = display_name;
+        project.description = description;
+        Ok(())
+    }
+
+    fn next_workspace_id(&self) -> WorkspaceId {
+        loop {
+            let id = WorkspaceId::new();
+            if !self.workspaces.contains_key(&id) {
+                return id;
+            }
+        }
+    }
+}
+
+/// Resolver-bound restore validation for the split backend registry.
+///
+/// The client document owns the neutral dock snapshot; the backend registry
+/// owns the workspace definition and root. A selected workspace that is
+/// temporarily unavailable keeps its registration and reports availability.
+/// This is the validation seam B2/B3 use when composing a split restore; it is
+/// exercised by the split test suite until a caller composes it.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn validate_registered_workspace<R: WorkspaceRestoreResolver>(
+    state: &BackendStateV1,
+    workspace: &WorkspaceId,
+    resolver: &R,
+) -> Result<(), BackendStateError> {
+    let definition = state
+        .workspaces
+        .get(workspace)
+        .ok_or(BackendStateError::MissingWorkspace)?;
+    let project = state
+        .projects
+        .get(&definition.project_id)
+        .ok_or(BackendStateError::InvalidProject)?;
+    if resolver.workspace_identity().ok().as_ref() != Some(workspace) {
+        return Err(BackendStateError::WorkspaceIdentityMismatch);
+    }
+    if resolver.workspace_root() != project.id.as_path() {
+        return Err(BackendStateError::WorkspaceRootMismatch);
+    }
+    Ok(())
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum BackendStateError {
+    UnsupportedVersion(u32),
+    InvalidGeneration,
+    TooManyWorkspaces,
+    TooManySessions,
+    InvalidProject,
+    InvalidWorkspace,
+    InvalidSessionId,
+    DuplicateWorkspaceName,
+    DuplicateWorkspace,
+    DuplicateSessionOwner,
+    ProjectHasWorkspaces,
+    MissingWorkspace,
+    WorkspaceIdentityMismatch,
+    WorkspaceRootMismatch,
+}
+
+impl std::fmt::Display for BackendStateError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{self:?}")
+    }
+}
+
+impl std::error::Error for BackendStateError {}

@@ -1,3 +1,4 @@
+pub mod files;
 pub mod session;
 pub mod settings;
 pub mod workspace;
@@ -10,4 +11,4 @@ pub use session::conversation::{
     MarkerKind, TimelineItem, TimelineMarker, TimelineSource, UnknownTimelineItem,
 };
 pub use session::identity::SessionId;
-pub use session::projection::{ConversationState, StreamingMessage};
+pub use session::projection::{ConversationSnapshot, ConversationState, StreamingMessage};

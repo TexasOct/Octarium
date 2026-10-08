@@ -1,0 +1,21 @@
+//! Transport-independent local service contracts. No Pi envelopes or UI entities.
+pub mod backend;
+pub mod capabilities;
+pub mod commands;
+pub mod error;
+pub mod events;
+pub mod files;
+pub mod identity;
+pub mod queries;
+pub mod requests;
+pub mod snapshots;
+
+pub use backend::{Backend, BackendHandle};
+pub use capabilities::{Capabilities, LocalLifetimePolicy};
+pub use commands::{Command, CommandResult};
+pub use error::{BackendError, ErrorCode};
+pub use events::{Subscription, SubscriptionPoll, Wake};
+pub use identity::{BackendId, FileKey, RequestId, ServiceId, SessionKey, WorkspaceKey};
+pub use queries::{Query, QueryResult};
+pub use requests::{Cancellation, RequestHandle, RequestPoll};
+pub use snapshots::{BackendSnapshot, SnapshotSubscription};

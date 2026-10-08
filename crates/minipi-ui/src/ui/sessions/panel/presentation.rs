@@ -77,10 +77,41 @@ pub(super) struct InformationModel {
 pub(super) enum DisplayBody {
     Prose {
         role: MessageRole,
-        blocks: Vec<ContentBlock>,
+        blocks: Vec<ProseBlock>,
     },
     Information(InformationModel),
     Placeholder,
+}
+
+/// One cached prose block, with the renderer decision the projection already made.
+///
+/// `literal_json` says this block is a literal JSON body rather than Markdown. The
+/// projection settles that once; the render path used to re-parse every block on
+/// every row render, which is what made expanding a large tool result stutter.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct ProseBlock {
+    /// The block's own text, already shared. A repaint then clones a refcount
+    /// instead of copying the payload, and one tool result in this workspace can
+    /// hold tens of kilobytes. `None` for a block kind this row does not render.
+    pub(super) text: Option<gpui_kit::SharedString>,
+    pub(super) literal_json: bool,
+}
+
+/// Classify prose blocks once, while the row is being projected.
+pub(super) fn prose_blocks(blocks: &[ContentBlock]) -> Vec<ProseBlock> {
+    blocks
+        .iter()
+        .map(|block| match block {
+            ContentBlock::Text(text) => ProseBlock {
+                literal_json: serde_json::from_str::<serde_json::Value>(text).is_ok(),
+                text: Some(gpui_kit::SharedString::from(text.as_str())),
+            },
+            _ => ProseBlock {
+                literal_json: false,
+                text: None,
+            },
+        })
+        .collect()
 }
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct DisplayRow {
@@ -262,7 +293,7 @@ impl Presentation {
                 (
                     DisplayBody::Prose {
                         role: role.clone(),
-                        blocks: vec![block.clone()],
+                        blocks: prose_blocks(std::slice::from_ref(block)),
                     },
                     Operation::Boundary,
                 )
@@ -457,7 +488,7 @@ impl Presentation {
                     0,
                     DisplayBody::Prose {
                         role: message.role.clone(),
-                        blocks: message.blocks.clone(),
+                        blocks: prose_blocks(&message.blocks),
                     },
                     Operation::Boundary,
                     BlockIdentity::Text,
@@ -882,9 +913,12 @@ impl Presentation {
                     .iter()
                     .flat_map(|section| &section.contents)
                     .any(|content| !content.text.trim().is_empty()),
-                DisplayBody::Prose { blocks, .. } => blocks.iter().any(
-                    |block| !matches!(block, ContentBlock::Text(text) if text.trim().is_empty()),
-                ),
+                DisplayBody::Prose { blocks, .. } => blocks.iter().any(|block| {
+                    block
+                        .text
+                        .as_ref()
+                        .is_none_or(|text| !text.trim().is_empty())
+                }),
                 _ => true,
             });
         let topology: Vec<_> = self

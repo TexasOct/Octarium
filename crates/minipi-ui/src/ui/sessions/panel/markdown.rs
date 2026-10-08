@@ -1,15 +1,18 @@
 //! Conversational Markdown over the locked Base rich-text parser and selection model.
 use crate::theme;
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::base::{
     InlineElement, InlineRenderContext, MarkdownExtensions, MarkdownNode, MarkdownParseContext,
-    MarkdownPlugin, SelectableText, SelectionFormat, TextView, TextViewStyle, markdown_ast::Node,
+    MarkdownPlugin, SelectableText, SelectionFormat, TextSelectionHandle,
+    TextSelectionRegistration, TextView, TextViewStyle, markdown_ast::Node,
 };
 use gpui_kit::component::button::Button;
 use gpui_kit::component::{IconName, StyledExt as _, WindowExt as _};
 use gpui_kit::{
-    App, AppContext as _, ClickEvent, ClipboardItem, HighlightStyle, InteractiveElement as _,
-    IntoElement, MouseButton, Overflow, ParentElement as _, RenderOnce, SharedString,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div, rems,
+    AnyElement, App, AppContext as _, Bounds, ClickEvent, ClipboardItem, HighlightStyle,
+    InteractiveElement as _, IntoElement, MouseButton, Overflow, ParentElement as _, RenderOnce,
+    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    canvas, div, px, rems, size,
 };
 
 #[path = "markdown/file_targets.rs"]
@@ -37,6 +40,12 @@ static SOURCE_COMPARISONS: std::sync::atomic::AtomicUsize = std::sync::atomic::A
 #[cfg(test)]
 static BLOCK_RENDER_VISITS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 #[cfg(test)]
+static FRAGMENT_BUILDS: std::sync::Mutex<std::collections::BTreeMap<String, usize>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+#[cfg(test)]
+static EXTENSION_BUILDS: std::sync::Mutex<std::collections::BTreeMap<String, usize>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+#[cfg(test)]
 static DOCUMENT_SOURCE_COMPARISONS: std::sync::Mutex<std::collections::BTreeMap<String, usize>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 #[cfg(test)]
@@ -51,6 +60,30 @@ pub(super) fn source_comparisons_for(id: &str) -> usize {
 #[cfg(test)]
 pub(super) fn block_render_visits() -> usize {
     BLOCK_RENDER_VISITS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Test-only count of `fragment_with_definitions` results built (cache misses)
+/// for one document owner.
+#[cfg(test)]
+pub(super) fn fragment_builds_for(owner: &str) -> usize {
+    FRAGMENT_BUILDS
+        .lock()
+        .unwrap()
+        .get(owner)
+        .copied()
+        .unwrap_or_default()
+}
+
+/// Test-only count of Markdown extension registries built for one document
+/// owner.
+#[cfg(test)]
+pub(super) fn extension_builds_for(owner: &str) -> usize {
+    EXTENSION_BUILDS
+        .lock()
+        .unwrap()
+        .get(owner)
+        .copied()
+        .unwrap_or_default()
 }
 #[cfg(test)]
 pub(super) fn source_comparisons() -> usize {
@@ -344,15 +377,59 @@ fn render_code(
 
 type Definitions = std::sync::Arc<std::sync::Mutex<references::DocumentDefinitions>>;
 
+#[cfg(test)]
 fn definitions(source: &str) -> Definitions {
     std::sync::Arc::new(std::sync::Mutex::new(definition_sources(source)))
 }
 
-fn definition_sources(source: &str) -> references::DocumentDefinitions {
+/// Target byte size for one rendered chunk. A chunk never splits a top-level
+/// block, so a single oversized block still becomes its own chunk.
+const CHUNK_TARGET_BYTES: usize = 6 * 1024;
+/// Upper bound on top-level blocks per chunk, so many tiny blocks cannot make
+/// one chunk as expensive as the whole document.
+const CHUNK_MAX_BLOCKS: usize = 16;
+
+/// Split a source at top-level block boundaries into contiguous ranges.
+fn chunk_ranges(source_len: usize, boundaries: &[usize]) -> Vec<std::ops::Range<usize>> {
+    let mut ranges = Vec::new();
+    if boundaries.is_empty() {
+        ranges.push(0..source_len);
+        return ranges;
+    }
+    let mut chunk_start = 0usize;
+    let mut chunk_bytes = 0usize;
+    let mut chunk_blocks = 0usize;
+    for (index, &block_start) in boundaries.iter().enumerate() {
+        let block_end = boundaries.get(index + 1).copied().unwrap_or(source_len);
+        let block_bytes = block_end.saturating_sub(block_start);
+        if chunk_blocks > 0
+            && (chunk_bytes + block_bytes > CHUNK_TARGET_BYTES || chunk_blocks >= CHUNK_MAX_BLOCKS)
+        {
+            ranges.push(chunk_start..block_start);
+            chunk_start = block_start;
+            chunk_bytes = 0;
+            chunk_blocks = 0;
+        }
+        chunk_bytes += block_bytes;
+        chunk_blocks += 1;
+    }
+    if chunk_start < source_len {
+        ranges.push(chunk_start..source_len);
+    }
+    if ranges.is_empty() {
+        ranges.push(0..source_len);
+    }
+    ranges
+}
+
+/// Parse once per source change: definitions plus the top-level block
+/// boundaries the chunk plan is built from.
+fn document_plan(source: &str) -> (references::DocumentDefinitions, Vec<std::ops::Range<usize>>) {
     let mut options = ::markdown::ParseOptions::gfm();
     options.constructs.math_text = true;
     options.constructs.math_flow = true;
     let mut definitions = references::DocumentDefinitions::default();
+    let mut boundaries = Vec::new();
     fn collect(node: &Node, source: &str, out: &mut references::DocumentDefinitions) {
         if let Node::Definition(definition) = node {
             if let Some(position) = node.position()
@@ -368,10 +445,23 @@ fn definition_sources(source: &str) -> references::DocumentDefinitions {
     }
     if let Ok(root) = ::markdown::to_mdast(source, &options) {
         collect(&root, source, &mut definitions);
+        if let Some(children) = root.children() {
+            for child in children {
+                if let Some(position) = child.position() {
+                    boundaries.push(position.start.offset.min(source.len()));
+                }
+            }
+        }
     }
-    definitions
+    (definitions, chunk_ranges(source.len(), &boundaries))
 }
 
+#[cfg(test)]
+fn definition_sources(source: &str) -> references::DocumentDefinitions {
+    document_plan(source).0
+}
+
+#[cfg(test)]
 fn definitions_revision(definitions: &Definitions) -> u64 {
     use std::hash::{Hash as _, Hasher as _};
     let mut hash = std::hash::DefaultHasher::new();
@@ -384,8 +474,6 @@ fn definitions_revision(definitions: &Definitions) -> u64 {
 #[derive(Clone)]
 struct ListDocument {
     items: Vec<ListItem>,
-    definitions: Definitions,
-    references: html_literals::ReferenceTargets,
 }
 
 fn fragment_with_definitions(source: &str, definitions: &Definitions) -> String {
@@ -398,6 +486,85 @@ fn fragment_with_definitions(source: &str, definitions: &Definitions) -> String 
     }
     fragment
 }
+
+/// Per-document cache of `fragment_with_definitions` results.
+///
+/// A stable body keeps one `SharedString` allocation per block, so a nested
+/// TextView hits its pointer-equality fast path instead of re-copying and
+/// re-comparing the fragment on every repaint.
+#[derive(Clone)]
+struct FragmentCache {
+    #[cfg(test)]
+    owner: String,
+    entries: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, SharedString>>>,
+}
+
+impl Default for FragmentCache {
+    fn default() -> Self {
+        Self {
+            #[cfg(test)]
+            owner: String::new(),
+            entries: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+        }
+    }
+}
+
+impl FragmentCache {
+    #[cfg(test)]
+    fn for_owner(owner: impl Into<String>) -> Self {
+        Self {
+            owner: owner.into(),
+            ..Self::default()
+        }
+    }
+
+    #[cfg(not(test))]
+    fn for_owner(_owner: impl Into<String>) -> Self {
+        Self::default()
+    }
+
+    fn fragment(&self, source: &str, definitions: &Definitions) -> SharedString {
+        let mut entries = self.entries.lock().expect("fragment cache lock");
+        if let Some(cached) = entries.get(source) {
+            return cached.clone();
+        }
+        #[cfg(test)]
+        {
+            *FRAGMENT_BUILDS
+                .lock()
+                .unwrap()
+                .entry(self.owner.clone())
+                .or_default() += 1;
+        }
+        let built = SharedString::from(fragment_with_definitions(source, definitions));
+        entries.insert(source.to_owned(), built.clone());
+        built
+    }
+
+    fn clear(&self) {
+        self.entries.lock().expect("fragment cache lock").clear();
+    }
+}
+
+/// Shared captures for one document's Markdown renderers. The block renderers
+/// are rebuilt each frame, but every nested TextView reuses the same fragment
+/// cache and extension registry through this value.
+#[derive(Clone)]
+struct MarkdownRenderContext {
+    #[cfg(test)]
+    owner: String,
+    tokens: theme::MaterialTokens,
+    mono: SharedString,
+    definitions: Definitions,
+    references: html_literals::ReferenceTargets,
+    fragments: FragmentCache,
+    file_host: Option<FileOpenHost>,
+}
+
+/// The id-less registry nested TextViews reuse. Filled once per document
+/// before the first paint, so list items do not rebuild their own parser
+/// configuration on every frame.
+type NestedExtensions = std::sync::Arc<std::sync::OnceLock<MarkdownExtensions>>;
 
 fn list_items(node: &Node, cx: &MarkdownParseContext<'_>) -> Option<Vec<ListItem>> {
     let Node::List(list) = node else { return None };
@@ -448,55 +615,43 @@ fn list_items(node: &Node, cx: &MarkdownParseContext<'_>) -> Option<Vec<ListItem
 
 fn render_list(
     items: &[ListItem],
-    definitions: &Definitions,
-    references: &html_literals::ReferenceTargets,
-    tokens: &theme::MaterialTokens,
-    mono: SharedString,
+    context: &MarkdownRenderContext,
+    nested: Option<&MarkdownExtensions>,
     depth: usize,
-    file_host: Option<FileOpenHost>,
 ) -> gpui_kit::Div {
     let mut list = div().v_flex().min_w_0().w_full().gap(theme::spacing::XS);
     for (index, item) in items.iter().enumerate() {
         let mut content = div().v_flex().flex_1().min_w_0().gap(theme::spacing::XS);
         for (child_index, child) in item.children.iter().enumerate() {
             content = content.child(match child {
-                ListChild::Code { code, offset } => {
-                    render_code(format!("list-code-{offset}"), code, tokens, mono.clone())
-                        .into_any_element()
-                }
-                ListChild::Markdown { source, offset } => rich_text(
-                    TextView::markdown(
-                        format!("list-content-{offset}"),
-                        fragment_with_definitions(source, definitions),
-                    ),
-                    tokens,
-                    mono.clone(),
-                    definitions.clone(),
+                ListChild::Code { code, offset } => render_code(
+                    format!("list-code-{offset}"),
+                    code,
+                    &context.tokens,
+                    context.mono.clone(),
                 )
-                .markdown_extensions(configured_extensions_with_reference_targets(
-                    None,
-                    tokens,
-                    mono.clone(),
-                    definitions.clone(),
-                    false,
-                    references.clone(),
-                ))
-                .file_host(file_host.clone())
                 .into_any_element(),
+                ListChild::Markdown { source, offset } => {
+                    let view = styled_rich_text(
+                        TextView::markdown(
+                            format!("list-content-{offset}"),
+                            context.fragments.fragment(source, &context.definitions),
+                        ),
+                        &context.tokens,
+                        context.mono.clone(),
+                    );
+                    let view = match nested {
+                        Some(nested) => view.markdown_extensions(nested.clone()),
+                        None => view,
+                    };
+                    view.file_host(context.file_host.clone()).into_any_element()
+                }
                 ListChild::List(items) => div()
                     .id(("nested-list", child_index))
                     .test_support()
                     .min_w_0()
                     .w_full()
-                    .child(render_list(
-                        items,
-                        definitions,
-                        references,
-                        tokens,
-                        mono.clone(),
-                        depth + 1,
-                        file_host.clone(),
-                    ))
+                    .child(render_list(items, context, nested, depth + 1))
                     .into_any_element(),
             });
         }
@@ -524,7 +679,7 @@ fn render_list(
                         .test_support()
                         .aria_label(item.marker.clone())
                         .flex_none()
-                        .text_color(tokens.on_surface_variant)
+                        .text_color(context.tokens.on_surface_variant)
                         .child(item.marker.clone()),
                 )
                 .child(content),
@@ -533,88 +688,35 @@ fn render_list(
     list
 }
 
-fn extensions(
-    tokens: &theme::MaterialTokens,
-    mono: SharedString,
-    definitions: Definitions,
-) -> MarkdownExtensions {
-    configured_extensions(None, tokens, mono, definitions, false)
-}
-
-fn configured_extensions(
+/// Build the Markdown extension registry for one document.
+///
+/// Nested TextViews share `nested`, the id-less registry, so a list item or
+/// heading does not rebuild its own parser configuration each frame.
+fn build_extensions(
     id: Option<String>,
-    tokens: &theme::MaterialTokens,
-    mono: SharedString,
-    definitions: Definitions,
-    literal: bool,
-) -> MarkdownExtensions {
-    let revision = definitions_revision(&definitions);
-    configured_extensions_at_revision(id, tokens, mono, definitions, literal, revision)
-}
-
-fn configured_extensions_at_revision(
-    id: Option<String>,
-    tokens: &theme::MaterialTokens,
-    mono: SharedString,
-    definitions: Definitions,
     literal: bool,
     revision: u64,
+    context: &MarkdownRenderContext,
+    nested: NestedExtensions,
 ) -> MarkdownExtensions {
-    let reference_targets = html_literals::ReferenceTargets::from_definitions(definitions.clone());
-    configured_extensions_at_revision_with_reference_targets(
-        id,
-        tokens,
-        mono,
-        definitions,
-        literal,
-        revision,
-        reference_targets,
-        None,
-    )
-}
-
-fn configured_extensions_with_reference_targets(
-    id: Option<String>,
-    tokens: &theme::MaterialTokens,
-    mono: SharedString,
-    definitions: Definitions,
-    literal: bool,
-    references: html_literals::ReferenceTargets,
-) -> MarkdownExtensions {
-    let revision = definitions_revision(&definitions);
-    configured_extensions_at_revision_with_reference_targets(
-        id,
-        tokens,
-        mono,
-        definitions,
-        literal,
-        revision,
-        references,
-        None,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn configured_extensions_at_revision_with_reference_targets(
-    id: Option<String>,
-    tokens: &theme::MaterialTokens,
-    mono: SharedString,
-    definitions: Definitions,
-    literal: bool,
-    revision: u64,
-    references: html_literals::ReferenceTargets,
-    file_host: Option<FileOpenHost>,
-) -> MarkdownExtensions {
-    let tokens = *tokens;
-    let positions = std::sync::Mutex::new(BlockPositions::default());
+    #[cfg(test)]
+    {
+        *EXTENSION_BUILDS
+            .lock()
+            .unwrap()
+            .entry(context.owner.clone())
+            .or_default() += 1;
+    }
     let observe = id.is_some();
     #[cfg(test)]
     let parser_id = id.clone();
-    let observed_mono = mono.clone();
-    let html_mono = mono.clone();
-    let reference_mono = mono.clone();
     let adapted_document_id = id.clone();
-    let list_host = file_host.clone();
+    let parser_context = context.clone();
+    let html_context = context.clone();
+    let reference_context = context.clone();
+    let list_context = context.clone();
+    let observed_context = context.clone();
+    let list_nested = nested.clone();
     MarkdownExtensions::default()
         .plugin(LiteralInline)
         .block_parser(move |node, cx| {
@@ -625,10 +727,10 @@ fn configured_extensions_at_revision_with_reference_targets(
             if literal {
                 return literal_node("minipi-literal-block", node, cx);
             }
-            let index = positions.lock().ok()?.index(node, cx);
+            let index = block_positions_index(node, cx);
             // HTML owns mixed blocks so its maintained multiline-code and Plain
             // range conventions remain explicit. Each block has one participant.
-            if let Some(mut block) = html_literals::parse(node, cx, &references) {
+            if let Some(mut block) = html_literals::parse(node, cx, &parser_context.references) {
                 if observe && matches!(node, Node::Heading(_)) {
                     let index = index?;
                     block.observed = Some((
@@ -646,7 +748,7 @@ fn configured_extensions_at_revision_with_reference_targets(
                         .markdown(source),
                 );
             }
-            if let Some(mut block) = references::parse(node, cx, &definitions) {
+            if let Some(mut block) = references::parse(node, cx, &parser_context.definitions) {
                 if observe && matches!(node, Node::Heading(_)) {
                     let index = index?;
                     block.observed = Some((
@@ -674,7 +776,7 @@ fn configured_extensions_at_revision_with_reference_targets(
                             index,
                             source: source.clone(),
                             label: inline_label(node),
-                            definitions: definitions.clone(),
+                            definitions: parser_context.definitions.clone(),
                             code: code_content(node),
                         },
                     )
@@ -690,26 +792,24 @@ fn configured_extensions_at_revision_with_reference_targets(
             let items = list_items(node, cx)?;
             let source = cx.node_source(node)?.to_owned();
             Some(
-                MarkdownNode::new(
-                    "minipi-list",
-                    ListDocument {
-                        items,
-                        definitions: definitions.clone(),
-                        references: references.clone(),
-                    },
-                )
-                .text(source.clone())
-                .markdown(source),
+                MarkdownNode::new("minipi-list", ListDocument { items })
+                    .text(source.clone())
+                    .markdown(source),
             )
         })
         .block_renderer(html_literals::NAME, move |node, _, _| {
-            html_literals::render(node, &tokens, html_mono.clone(), SelectionFormat::Source)
+            html_literals::render(
+                node,
+                &html_context.tokens,
+                html_context.mono.clone(),
+                SelectionFormat::Source,
+            )
         })
         .block_renderer(references::NAME, move |node, _, _| {
             references::render(
                 node,
-                &tokens,
-                reference_mono.clone(),
+                &reference_context.tokens,
+                reference_context.mono.clone(),
                 SelectionFormat::Source,
             )
         })
@@ -740,12 +840,9 @@ fn configured_extensions_at_revision_with_reference_targets(
                 .w_full()
                 .child(render_list(
                     &list.items,
-                    &list.definitions,
-                    &list.references,
-                    &tokens,
-                    mono.clone(),
+                    &list_context,
+                    list_nested.get(),
                     0,
-                    list_host.clone(),
                 ))
         })
         .block_renderer("minipi-observed-block", move |node, _, _| {
@@ -773,21 +870,21 @@ fn configured_extensions_at_revision_with_reference_targets(
                             block.index
                         ),
                         code,
-                        &tokens,
-                        observed_mono.clone(),
+                        &observed_context.tokens,
+                        observed_context.mono.clone(),
                     )
                     .into_any_element()
                 } else {
-                    rich_text(
+                    rich_text_with(
                         TextView::markdown(
                             "block-text",
-                            fragment_with_definitions(&block.source, &block.definitions),
+                            observed_context
+                                .fragments
+                                .fragment(&block.source, &block.definitions),
                         ),
-                        &tokens,
-                        observed_mono.clone(),
-                        block.definitions.clone(),
+                        &observed_context,
+                        nested.get(),
                     )
-                    .file_host(file_host.clone())
                     .into_any_element()
                 })
         })
@@ -801,6 +898,18 @@ struct BlockPositions {
     fragment: String,
     offset: usize,
     spans: std::collections::BTreeMap<usize, usize>,
+}
+
+thread_local! {
+    /// Parser-local block ordinals. A parse runs on one thread and completes
+    /// without yielding, so a shared nested extension registry stays safe:
+    /// each thread owns its own state and a new source resets it.
+    static BLOCK_POSITIONS: std::cell::RefCell<BlockPositions> =
+        std::cell::RefCell::new(BlockPositions::default());
+}
+
+fn block_positions_index(node: &Node, cx: &MarkdownParseContext<'_>) -> Option<usize> {
+    BLOCK_POSITIONS.with(|positions| positions.try_borrow_mut().ok()?.index(node, cx))
 }
 
 impl BlockPositions {
@@ -853,39 +962,80 @@ fn inline_label(node: &Node) -> String {
     }
 }
 
-fn observed_extensions(
-    id: String,
-    tokens: &theme::MaterialTokens,
-    mono: SharedString,
-    definitions: Definitions,
-    literal: bool,
-    revision: u64,
-    file_host: Option<FileOpenHost>,
-) -> MarkdownExtensions {
-    let references = html_literals::ReferenceTargets::from_definitions(definitions.clone());
-    configured_extensions_at_revision_with_reference_targets(
-        Some(id),
-        tokens,
-        mono,
-        definitions,
-        literal,
-        revision,
-        references,
-        file_host,
-    )
-}
-
+/// Test-only path: build one document context and render a single view.
+#[cfg(test)]
 fn rich_text(
     view: TextView,
     tokens: &theme::MaterialTokens,
     mono: SharedString,
     definitions: Definitions,
 ) -> mapped_view::MappedTextView {
-    styled_rich_text(view, tokens, mono.clone()).markdown_extensions(extensions(
-        tokens,
+    let context = MarkdownRenderContext {
+        owner: String::new(),
+        tokens: *tokens,
         mono,
+        references: html_literals::ReferenceTargets::from_definitions(definitions.clone()),
         definitions,
-    ))
+        fragments: FragmentCache::default(),
+        file_host: None,
+    };
+    let nested = std::sync::Arc::new(std::sync::OnceLock::new());
+    let extensions = build_extensions(
+        None,
+        false,
+        definitions_revision(&context.definitions),
+        &context,
+        nested.clone(),
+    );
+    let _ = nested.set(extensions.clone());
+    rich_text_with(view, &context, Some(&extensions))
+}
+
+/// Test-only builder that lets a fixture supply a prepared `ReferenceTargets`.
+#[cfg(test)]
+fn configured_extensions_with_reference_targets(
+    id: Option<String>,
+    tokens: &theme::MaterialTokens,
+    mono: SharedString,
+    definitions: Definitions,
+    literal: bool,
+    references: html_literals::ReferenceTargets,
+) -> MarkdownExtensions {
+    let context = MarkdownRenderContext {
+        owner: String::new(),
+        tokens: *tokens,
+        mono,
+        references,
+        definitions,
+        fragments: FragmentCache::default(),
+        file_host: None,
+    };
+    let nested = std::sync::Arc::new(std::sync::OnceLock::new());
+    let extensions = build_extensions(
+        id,
+        literal,
+        definitions_revision(&context.definitions),
+        &context,
+        nested.clone(),
+    );
+    let _ = nested.set(extensions.clone());
+    extensions
+}
+
+/// Render a nested TextView against the shared document extensions. A stable
+/// document reuses `nested`, so the nested view never rebuilds its parser
+/// registry.
+fn rich_text_with(
+    view: TextView,
+    context: &MarkdownRenderContext,
+    nested: Option<&MarkdownExtensions>,
+) -> mapped_view::MappedTextView {
+    let view = styled_rich_text(view, &context.tokens, context.mono.clone());
+    let view = match nested {
+        Some(nested) => view.markdown_extensions(nested.clone()),
+        None => view,
+    };
+    view.file_host(context.file_host.clone())
 }
 
 fn styled_rich_text(
@@ -908,6 +1058,10 @@ fn styled_rich_text(
     )
 }
 
+/// `&str` convenience entry point. Production rows hand over a prepared
+/// `SharedString` through [`render_shared`] instead, so a repaint never copies a
+/// multi-kilobyte payload.
+#[cfg(test)]
 pub(super) fn render(
     id: impl Into<String>,
     text: &str,
@@ -917,6 +1071,8 @@ pub(super) fn render(
     render_shared(id, SharedString::from(text), tokens, mono)
 }
 
+/// Literal-body counterpart of the `&str` entry point above.
+#[cfg(test)]
 pub(super) fn render_literal(
     id: impl Into<String>,
     text: &str,
@@ -944,6 +1100,23 @@ pub(super) fn render_shared(
     render_shared_with_file_host(id, source, tokens, mono, None)
 }
 
+/// Literal-body counterpart of [`render_shared`].
+pub(super) fn render_literal_shared(
+    id: impl Into<String>,
+    source: SharedString,
+    tokens: &theme::MaterialTokens,
+    mono: SharedString,
+) -> impl IntoElement {
+    MarkdownView {
+        id: id.into(),
+        source,
+        tokens: *tokens,
+        mono,
+        literal: true,
+        file_host: None,
+    }
+}
+
 pub(super) fn render_shared_with_file_host(
     id: impl Into<String>,
     source: SharedString,
@@ -964,6 +1137,75 @@ pub(super) fn render_shared_with_file_host(
 struct DocumentState {
     updates: updates::DocumentUpdates,
     view: gpui_kit::Entity<gpui_kit::base::TextViewState>,
+    fragments: FragmentCache,
+    heights: Vec<Option<gpui_kit::Pixels>>,
+    visible: Vec<bool>,
+    width: Option<gpui_kit::Pixels>,
+    select_all: Option<TextSelectionHandle>,
+}
+
+impl DocumentState {
+    fn reset_chunks(&mut self) {
+        let count = self.updates.chunks.len();
+        self.heights = vec![None; count];
+        self.visible = vec![false; count];
+        self.width = None;
+    }
+}
+
+/// One top-level block group of a large document. Rendered only while it is
+/// near the viewport; otherwise the container keeps its last measured height.
+#[derive(IntoElement)]
+struct ChunkView {
+    id: String,
+    extensions_id: String,
+    fragment: SharedString,
+    revision: u64,
+    context: MarkdownRenderContext,
+}
+
+impl RenderOnce for ChunkView {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let id = self.id.clone();
+        let fragment = self.fragment.clone();
+        let state = window.use_keyed_state(format!("{id}-chunk-view"), cx, move |_, cx| {
+            gpui_kit::base::TextViewState::markdown(&fragment, cx)
+        });
+        state.update(cx, |view, cx| view.set_text(&self.fragment, cx));
+        let nested = std::sync::Arc::new(std::sync::OnceLock::new());
+        let extensions = build_extensions(
+            Some(self.extensions_id.clone()),
+            false,
+            self.revision,
+            &self.context,
+            nested.clone(),
+        );
+        let _ = nested.set(build_extensions(
+            None,
+            false,
+            self.revision,
+            &self.context,
+            nested.clone(),
+        ));
+        div()
+            .id(id)
+            .test_support()
+            .aria_label(self.fragment)
+            .v_flex()
+            .min_w_0()
+            .w_full()
+            .text_color(self.context.tokens.on_surface)
+            .capture_action(copy_selection)
+            .child(
+                styled_rich_text(
+                    TextView::new(&state),
+                    &self.context.tokens,
+                    self.context.mono.clone(),
+                )
+                .file_host(self.context.file_host.clone())
+                .markdown_extensions(extensions),
+            )
+    }
 }
 
 #[derive(IntoElement)]
@@ -977,16 +1219,25 @@ struct MarkdownView {
 }
 
 impl RenderOnce for MarkdownView {
+    #[allow(clippy::too_many_lines)]
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let source = self.source.clone();
+        let owner = self.id.clone();
         let state =
             window.use_keyed_state(format!("{}-document-state", self.id), cx, move |_, cx| {
+                let updates = updates::DocumentUpdates::new(source.clone());
+                let count = updates.chunks.len();
                 DocumentState {
                     view: cx.new(|cx| gpui_kit::base::TextViewState::markdown(&source, cx)),
-                    updates: updates::DocumentUpdates::new(source),
+                    updates,
+                    fragments: FragmentCache::for_owner(owner),
+                    heights: vec![None; count],
+                    visible: vec![false; count],
+                    width: None,
+                    select_all: None,
                 }
             });
-        let view = state.update(cx, |state, cx| {
+        let (view, definitions, revision, fragments, chunks) = state.update(cx, |state, cx| {
             let update = state.updates.update(self.source.clone());
             if update.compared {
                 #[cfg(test)]
@@ -1002,6 +1253,8 @@ impl RenderOnce for MarkdownView {
             if update.changed {
                 #[cfg(test)]
                 DOCUMENT_STATE_REPLACEMENTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                state.fragments.clear();
+                state.reset_chunks();
                 // set_text is a full parse. push_str would omit definitions
                 // outside Base's reparsed tail and lose appended references.
                 state
@@ -1014,40 +1267,187 @@ impl RenderOnce for MarkdownView {
                 state.view.clone(),
                 state.updates.definitions.clone(),
                 state.updates.definition_revision,
+                state.fragments.clone(),
+                state.updates.chunks.clone(),
             )
         });
-        let (view, definitions, revision) = view;
+        let context = MarkdownRenderContext {
+            #[cfg(test)]
+            owner: self.id.clone(),
+            tokens: self.tokens,
+            mono: self.mono.clone(),
+            references: html_literals::ReferenceTargets::from_definitions(definitions.clone()),
+            definitions,
+            fragments,
+            file_host: self.file_host.clone(),
+        };
         let select_view = view.clone();
-        div()
+        // Only a multi-block document is windowed. A single chunk keeps the
+        // original one-TextView path byte for byte.
+        let chunked = !self.literal && chunks.len() > 1;
+        let mut root = div()
             .id(self.id.clone())
             .test_support()
-            .aria_label(self.source)
+            .aria_label(self.source.clone())
             .v_flex()
             .min_w_0()
             .w_full()
             .text_color(self.tokens.on_surface)
             // Base's TextView Copy handler trims payload whitespace. Capture
             // it before that handler so source bytes survive Copy unchanged.
-            .capture_action(copy_selection)
+            .capture_action(copy_selection);
+        if !chunked {
+            // One nested registry per document/frame. Every list item and
+            // heading reuses it instead of rebuilding the parser config.
+            let nested = std::sync::Arc::new(std::sync::OnceLock::new());
+            let extensions = build_extensions(
+                Some(self.id.clone()),
+                self.literal,
+                revision,
+                &context,
+                nested.clone(),
+            );
+            let _ = nested.set(build_extensions(
+                None,
+                false,
+                revision,
+                &context,
+                nested.clone(),
+            ));
+            return root
+                .capture_action(move |_: &gpui_kit::base::input::SelectAll, window, cx| {
+                    gpui_kit::base::TextSelection::clear(window, cx);
+                    let focus = select_view.read(cx).focus_handle().clone();
+                    focus.focus(window, cx);
+                    select_view.update(cx, |view, cx| view.select_all(cx));
+                    cx.stop_propagation();
+                })
+                .child(
+                    styled_rich_text(TextView::new(&view), &self.tokens, self.mono.clone())
+                        .file_host(self.file_host.clone())
+                        .markdown_extensions(extensions),
+                );
+        }
+        // Chunked document: SelectAll belongs to one hidden participant whose
+        // copy callback returns the complete source. Each visible chunk keeps
+        // its own TextView, so a drag inside a chunk still copies its own
+        // source bytes through the normal participant aggregation.
+        let hidden = state.update(cx, |state, cx| {
+            if state.select_all.is_none() {
+                let fallback = self.source.to_string();
+                let handle = TextSelectionHandle::new(fallback.clone(), cx);
+                let copy = fallback;
+                handle.copy_with(move |_| copy.clone(), cx);
+                state.select_all = Some(handle);
+            }
+            state.select_all.clone()
+        });
+        let (heights, visible) = state.read_with(cx, |state, _| {
+            (state.heights.clone(), state.visible.clone())
+        });
+        // The first chunk keeps the document's own observation ids so existing
+        // heading/code selectors stay stable; later chunks are namespaced.
+        let document_id = self.id.clone();
+        let root_focus = view.read(cx).focus_handle().clone();
+        let mut stack = div()
+            .id(format!("{document_id}-chunks"))
+            .v_flex()
+            .min_w_0()
+            .w_full()
+            .gap(rems(0.5));
+        let stack_focus = root_focus.clone();
+        stack = stack.on_any_mouse_down(move |_, window, cx| stack_focus.focus(window, cx));
+        for (index, range) in chunks.iter().enumerate() {
+            let chunk_source: SharedString = match self.source.as_ref().get(range.clone()) {
+                Some(_) if range.start == 0 && range.end == self.source.len() => {
+                    self.source.clone()
+                }
+                Some(text) => SharedString::from(text.to_owned()),
+                None => SharedString::from(""),
+            };
+            let measured = heights.get(index).copied().flatten();
+            let chunk_visible = visible.get(index).copied().unwrap_or(false);
+            let chunk_id = format!("{document_id}-chunk-{index}");
+            let extensions_id = if index == 0 {
+                document_id.clone()
+            } else {
+                chunk_id.clone()
+            };
+            let content: AnyElement = match measured {
+                Some(height) if !chunk_visible => div().h(height).into_any_element(),
+                _ => {
+                    let fragment = context
+                        .fragments
+                        .fragment(chunk_source.as_ref(), &context.definitions);
+                    ChunkView {
+                        id: chunk_id.clone(),
+                        extensions_id,
+                        fragment,
+                        revision,
+                        context: context.clone(),
+                    }
+                    .into_any_element()
+                }
+            };
+            let probe_state = state.clone();
+            let probe = canvas(
+                move |bounds, window, cx| {
+                    let mut mask = window.content_mask().bounds;
+                    mask.origin.y -= px(600.);
+                    mask.size.height += px(1200.);
+                    let intersects = bounds.intersects(&mask);
+                    probe_state.update(cx, |state, _| {
+                        if index >= state.heights.len() {
+                            return;
+                        }
+                        let width = bounds.size.width;
+                        if state.width != Some(width) {
+                            if state.width.is_some() {
+                                state.heights.iter_mut().for_each(|height| *height = None);
+                                state.visible.iter_mut().for_each(|flag| *flag = false);
+                            }
+                            state.width = Some(width);
+                        }
+                        state.heights[index] = Some(bounds.size.height);
+                        state.visible[index] = intersects;
+                    });
+                },
+                |_, (), _, _| {},
+            )
+            .absolute()
+            .size_full();
+            stack = stack.child(
+                div()
+                    .id(chunk_id)
+                    .relative()
+                    .w_full()
+                    .min_w_0()
+                    .child(probe)
+                    .child(content),
+            );
+        }
+        let register = hidden.clone();
+        let select_focus = root_focus.clone();
+        root = root
+            .track_focus(&root_focus)
             .capture_action(move |_: &gpui_kit::base::input::SelectAll, window, cx| {
                 gpui_kit::base::TextSelection::clear(window, cx);
-                let focus = select_view.read(cx).focus_handle().clone();
-                focus.focus(window, cx);
-                select_view.update(cx, |view, cx| view.select_all(cx));
+                if let Some(handle) = &hidden {
+                    handle.set_local_selection(true, cx);
+                }
+                select_focus.focus(window, cx);
                 cx.stop_propagation();
             })
-            .child(
-                styled_rich_text(TextView::new(&view), &self.tokens, self.mono.clone())
-                    .file_host(self.file_host.clone())
-                    .markdown_extensions(observed_extensions(
-                        self.id,
-                        &self.tokens,
-                        self.mono,
-                        definitions,
-                        self.literal,
-                        revision,
-                        self.file_host,
-                    )),
-            )
+            .on_prepaint(move |bounds, window, cx| {
+                if let Some(handle) = &register {
+                    let empty = Bounds {
+                        origin: bounds.origin,
+                        size: size(px(0.), px(0.)),
+                    };
+                    let hitbox = window.insert_hitbox(empty, gpui_kit::HitboxBehavior::Normal);
+                    handle.register(TextSelectionRegistration::new(hitbox, empty), window, cx);
+                }
+            });
+        root.child(stack)
     }
 }

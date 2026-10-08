@@ -1,5 +1,5 @@
 use super::{
-    CloseRequest, CloseSink, Rc, RefCell, RuntimeState, SESSION_PANEL_NAME, SessionId, StopSink,
+    CloseRequest, Rc, RefCell, RuntimeState, SESSION_PANEL_NAME, SessionId, StopSink,
     TestAppContext, WorkspacePanelPayload, activate, encode_panel_state, render_frame, setup,
     setup_with_root,
 };
@@ -139,30 +139,21 @@ fn resource_close_directives_require_controller_cleanup(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
-fn stop_and_end_reach_the_injected_sinks(cx: &mut TestAppContext) {
+fn stop_reaches_the_injected_sink(cx: &mut TestAppContext) {
     let (resource, panel, cx) = setup(cx, 0);
     let stops: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
-    let ends: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
     let stop_log = stops.clone();
-    let end_log = ends.clone();
     panel.update(cx, |panel, _| {
         let stop: StopSink =
             Rc::new(move |session_id, _| stop_log.borrow_mut().push(session_id.0.clone()));
-        let end: CloseSink =
-            Rc::new(move |session_id, _| end_log.borrow_mut().push(session_id.0.clone()));
         panel.set_stop_sink(stop);
-        panel.set_close_sink(end);
     });
     activate(&panel, true, cx);
     render_frame(cx);
-    // A settled session offers End but no Stop, because there is no active
-    // work to abort.
+    // A settled session offers no Stop, because there is no active work to abort.
     cx.update(|window, _| {
         assert!(window.try_find("session-stop").is_none());
-        assert!(window.try_find("session-end").is_some());
     });
-    cx.update(|window, cx| window.click("session-end", cx));
-    assert_eq!(ends.borrow().as_slice(), ["session-probe".to_owned()]);
     assert!(stops.borrow().is_empty());
 
     resource.update(cx, |resource, cx| {
@@ -223,7 +214,6 @@ fn retrying_and_compacting_offer_stop_instead_of_send(cx: &mut TestAppContext) {
             assert!(window.try_find("session-composer-send").is_none());
             let stop = window.find("session-stop");
             assert_eq!(stop.label(), Some("Stop active work"));
-            assert!(window.try_find("session-end").is_some());
         });
         cx.update(|window, cx| window.click("session-stop", cx));
         assert_eq!(stops.borrow().len(), index + 1);

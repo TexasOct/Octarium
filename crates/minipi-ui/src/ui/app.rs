@@ -118,6 +118,7 @@ impl AppView {
             session_root_override,
             metadata_store,
             persistence,
+            draft_store,
         } = services;
         let metadata = UiStateV3::default();
         theme::apply_theme(metadata.theme_preset, metadata.appearance, window, cx);
@@ -251,12 +252,11 @@ impl AppView {
             },
             saved: crate::ui::shell::persistence::SavedUiState {
                 persistence: Some(persistence),
-                draft_store: crate::persistence::DraftStore::for_metadata_path(
-                    metadata_store.path(),
-                ),
+                draft_store,
                 metadata,
                 metadata_ready: false,
                 startup_metadata_request: Some(startup_request_id),
+                backend_host: None,
             },
             background: crate::ui::shell::background::BackgroundState {
                 session_wake,
@@ -268,7 +268,7 @@ impl AppView {
             appearance: crate::ui::settings::appearance::AppearanceState {
                 pending_theme_overrides:
                     crate::ui::settings::appearance::PendingThemeOverrides::default(),
-                appearance_panel_open: false,
+                popover_open: false,
             },
             locale: LocaleUiState::new(),
             shell: crate::ui::shell::layout::ShellState {
@@ -277,6 +277,8 @@ impl AppView {
                 #[cfg(test)]
                 shell_render_durations: RefCell::new(Vec::new()),
                 shell_panels: crate::ui::shell::layout::ShellPanelPreferences::default(),
+                main_layout: cx.new(|_| gpui_kit::base::ResizableState::default()),
+                divider_held: std::rc::Rc::new(std::cell::Cell::new(false)),
                 banner: None,
                 window_drag_armed: false,
                 project_name_input,

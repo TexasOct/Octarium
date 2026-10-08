@@ -3,6 +3,8 @@
 pub(crate) mod resource;
 pub(crate) mod runtime;
 
+pub mod service;
+
 pub use resource::settings::{
     SessionSettings, SettingsFailure, SettingsFailureKind, SettingsIntent, SettingsOperation,
     SettingsStage,
@@ -14,4 +16,8 @@ pub use resource::{
 };
 pub use runtime::host::{
     DeferredIntent, PendingCommand, PendingIntent, PromptReceipt, SessionRuntimeHost,
+};
+pub use service::{
+    DrainResult, ExecutionFeedback, ExecutionReady, IdleRelease, RetiringStart,
+    RoutedExecutionEvent, RuntimeAdapter, RuntimeService, StartOutcome, WorkerJob, WorkerSpawner,
 };

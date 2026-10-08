@@ -1,11 +1,13 @@
 //! Retained cumulative source and exact document-definition freshness.
-use super::{Definitions, definition_sources};
+use super::{Definitions, document_plan};
 use gpui_kit::SharedString;
 
 pub(super) struct DocumentUpdates {
     source: SharedString,
     pub(super) definitions: Definitions,
     pub(super) definition_revision: u64,
+    /// Contiguous top-level block ranges rendered as separate chunk views.
+    pub(super) chunks: Vec<std::ops::Range<usize>>,
     #[cfg(test)]
     pub(super) definition_parses: usize,
     #[cfg(test)]
@@ -19,10 +21,13 @@ pub(super) struct Update {
 
 impl DocumentUpdates {
     pub(super) fn new(source: SharedString) -> Self {
+        let (definitions, chunks) = document_plan(&source);
+        let definitions = std::sync::Arc::new(std::sync::Mutex::new(definitions));
         Self {
-            definitions: super::definitions(&source),
+            definitions,
             source,
             definition_revision: 0,
+            chunks,
             #[cfg(test)]
             definition_parses: 1,
             #[cfg(test)]
@@ -34,7 +39,8 @@ impl DocumentUpdates {
         let compared = self.source.as_ptr() != source.as_ptr() || self.source.len() != source.len();
         let changed = compared && self.source != source;
         if changed {
-            let next = definition_sources(&source);
+            let (next, chunks) = document_plan(&source);
+            self.chunks = chunks;
             let mut current = self.definitions.lock().expect("document definitions lock");
             if *current != next {
                 *current = next;

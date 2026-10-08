@@ -1,5 +1,7 @@
 //! Dock presentation for one retained workspace file editor.
 
+use gpui_kit::base::input::{EditorState, RopeExt as _};
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::IconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::button::ButtonVariants as _;
@@ -8,9 +10,10 @@ use gpui_kit::component::input::Editor;
 use gpui_kit::component::{Disableable as _, Sizable as _, StyledExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, TestSupportExt as _, WeakEntity, Window, div, px,
+    App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Font,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, TextRun,
+    WeakEntity, Window, canvas, div, fill, point, px, size,
 };
 
 use super::copy::{FilesCopy, FilesText, english_copy};
@@ -498,6 +501,51 @@ impl BasePanel for FilePanel {
     }
 }
 
+/// gpui-base paints the line-number gutter as a filled quad and exposes no
+/// separator, so the panel draws the faint divider itself. The gutter edge is
+/// reproduced from gpui-base's layout: the shaped `"+" * digits` line in the
+/// editor's mono font, plus its right margin and fold-icon reservation.
+fn gutter_separator(editor: Entity<EditorState>, tokens: MaterialTokens) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, cx| {
+            let total_lines = editor.read(cx).text().lines_len();
+            let digits = (total_lines.max(1).ilog10() as usize + 1).clamp(3, 7);
+            let width = window
+                .text_system()
+                .shape_line(
+                    "+".repeat(digits).into(),
+                    cx.theme().mono_font_size,
+                    &[TextRun {
+                        len: digits,
+                        font: Font {
+                            family: cx.theme().mono_font_family.clone(),
+                            ..Default::default()
+                        },
+                        color: tokens.on_surface_variant,
+                        background_color: None,
+                        underline: None,
+                        strikethrough: None,
+                    }],
+                    None,
+                )
+                .width;
+            // 6px right margin and an 18px fold-icon slot, matching
+            // `LINE_NUMBER_RIGHT_MARGIN` and `FOLD_ICON_HITBOX_WIDTH`.
+            let divider = width + px(6.) + px(18.);
+            window.paint_quad(fill(
+                Bounds::new(
+                    point(bounds.left() + divider - px(0.5), bounds.top()),
+                    size(px(1.), bounds.size.height),
+                ),
+                tokens.outline_variant.opacity(0.8),
+            ));
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
 impl Panel for FilePanel {
     fn tab_name(&self, cx: &App) -> Option<SharedString> {
         let name = self
@@ -654,6 +702,11 @@ impl Render for FilePanel {
             .size_full()
             .min_w_0()
             .v_flex()
+            // This panel paints the dock card's bottom strip, so it owns the
+            // card's bottom corners. GPUI clips with a rectangle only, so a
+            // rounded ancestor background cannot round a child that paints over
+            // it.
+            .rounded_b(theme::shape::PANEL)
             .track_focus(&self.focus_handle)
             .when_some(save_controller, |panel, controller| {
                 // Element action listeners are installed during paint. Binding
@@ -685,14 +738,21 @@ impl Render for FilePanel {
                         div()
                             .id("file-editor-viewport")
                             .test_support()
-                            .m_1()
+                            // Inset by position, not by margin. This surface fills
+                            // its parent, and a 100%-height child with a top margin
+                            // pushes its bottom past the parent; the enclosing clip
+                            // is rectangular, so that overflow paints square corners
+                            // over the dock card's rounded bottom.
+                            .absolute()
+                            .top(theme::spacing::XS)
+                            .left(theme::spacing::XS)
+                            .right(theme::spacing::XS)
+                            .bottom(theme::spacing::XS)
                             .rounded(theme::shape::SURFACE)
-                            .size_full()
-                            .flex_1()
-                            .min_h_0()
                             .bg(tokens.surface_container_low)
                             .child(
                                 div()
+                                    .relative()
                                     .size_full()
                                     .min_h_0()
                                     .rounded(theme::shape::SURFACE)
@@ -705,7 +765,8 @@ impl Render for FilePanel {
                                             .size_full()
                                             .min_h_0()
                                             .aria_label(self.file_id.to_string()),
-                                    ),
+                                    )
+                                    .child(gutter_separator(editor, tokens)),
                             ),
                     )
                 },

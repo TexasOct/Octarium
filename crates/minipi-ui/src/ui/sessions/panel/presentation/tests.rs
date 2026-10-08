@@ -63,10 +63,7 @@ fn recovered(p: &Presentation) -> String {
                 .collect::<Vec<_>>(),
             DisplayBody::Prose { blocks, .. } => blocks
                 .iter()
-                .filter_map(|b| match b {
-                    ContentBlock::Text(t) => Some(t.clone()),
-                    _ => None,
-                })
+                .filter_map(|b| b.text.as_ref().map(|t| t.to_string()))
                 .collect(),
             _ => vec![],
         })
@@ -994,4 +991,68 @@ fn unknown_message_without_typed_blocks_preserves_primary_raw_once() {
         p.source_location(0, 0),
         Some((0, Some(SectionKind::Detail)))
     );
+}
+
+/// The shape of a session recorded in this workspace: one system message whose
+/// payload sits in non-block fields, plus ordinary tool results and replies.
+fn large_raw_items() -> Vec<TimelineItem> {
+    let tools = (0..47)
+        .map(|i| json!({ "name": format!("tool-{i}"), "description": "d".repeat(600) }))
+        .collect::<Vec<_>>();
+    let mut items = vec![TimelineItem::Message(NormalizedMessage::new(
+        MessageRole::System,
+        vec![],
+        json!({ "sections": "s".repeat(120_000), "toolsAdded": tools }),
+    ))];
+    for i in 0..27 {
+        items.push(TimelineItem::Message(NormalizedMessage::new(
+            MessageRole::ToolResult,
+            vec![ContentBlock::Text("t".repeat(2_000))],
+            json!({ "index": i }),
+        )));
+    }
+    for i in 0..16 {
+        items.push(TimelineItem::Message(NormalizedMessage::new(
+            MessageRole::Assistant,
+            vec![ContentBlock::Text(format!("answer {i}"))],
+            json!({ "index": i }),
+        )));
+    }
+    items
+}
+
+#[test]
+fn projection_cost_tracks_the_session_shape() {
+    let items = large_raw_items();
+    let mut p = Presentation::default();
+    let projected_started = std::time::Instant::now();
+    assert!(p.update(&resource(items.clone()), |_, _| true));
+    let projected = projected_started.elapsed();
+
+    // The payload-bearing record must not become a row: a metadata-only message
+    // is a pairing boundary, not display content.
+    assert_eq!(p.rows.len(), 43, "one record contributes no row");
+
+    // Isolate what the huge payload costs the projection: the same shape with a
+    // small raw system message.
+    let mut small_raw = items.clone();
+    if let TimelineItem::Message(message) = &mut small_raw[0] {
+        message.raw = json!({ "sections": "s", "toolsAdded": [] });
+    }
+    let small_started = std::time::Instant::now();
+    let mut small_projection = Presentation::default();
+    assert!(small_projection.update(&resource(small_raw), |_, _| true));
+    let small_projected = small_started.elapsed();
+    assert_eq!(small_projection.rows.len(), p.rows.len());
+
+    eprintln!(
+        "items={} rows={} projection={projected:?} projection_small_raw={small_projected:?}",
+        items.len(),
+        p.rows.len(),
+    );
+
+    // An unchanged timeline reuses every cached atom.
+    let mut again = Presentation::default();
+    again.update(&resource(items.clone()), |_, _| true);
+    assert!(!again.update(&resource(items), |_, _| true));
 }

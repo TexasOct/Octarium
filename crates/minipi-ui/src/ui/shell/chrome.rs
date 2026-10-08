@@ -16,9 +16,23 @@ use gpui_kit::{
 use crate::theme::MaterialTokens;
 
 pub(in crate::ui) const MACOS_TRAFFIC_LIGHT_INSET: Pixels = px(80.);
+/// Horizontal origin kept from `TitleBar::window_options`.
+#[cfg(target_os = "macos")]
+pub(in crate::ui) const MACOS_TRAFFIC_LIGHT_X: Pixels = px(9.);
+/// Vertical origin for [`TitlebarOptions::traffic_light_position`].
+///
+/// `TitleBar::window_options` passes 9, which centres the lights on the platform
+/// title bar. This app's pane header is taller, so the lights move down to share
+/// the header control row's centre line. The chrome test
+/// `window_options_match_platform_chrome_strategy` asserts that relation instead
+/// of the literal value, so changing either height keeps them aligned.
+#[cfg(target_os = "macos")]
+pub(in crate::ui) const MACOS_TRAFFIC_LIGHT_Y: Pixels = px(14.);
 // The spacer is a sibling of the controls. A minimum here must remain available
-// after the title and controls have laid out, especially in the narrow Sessions pane.
-pub(in crate::ui) const MACOS_DRAG_MIN_WIDTH: Pixels = px(136.);
+// after the title and controls have laid out, especially in the narrow Sessions
+// pane, which carries the traffic-light inset and two compact controls at its
+// 280px minimum width. The spacer still receives 96px there.
+pub(in crate::ui) const MACOS_DRAG_MIN_WIDTH: Pixels = px(88.);
 pub(in crate::ui) const MACOS_WORKSPACE_DRAG_MIN_WIDTH: Pixels = px(136.);
 #[cfg(target_os = "windows")]
 pub(in crate::ui) const WINDOWS_CONTROL_WIDTH: Pixels = px(35.);
@@ -139,7 +153,15 @@ impl AppView {
 pub(in crate::ui) fn app_window_options() -> WindowOptions {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
-        gpui_kit::component::TitleBar::window_options()
+        let mut options = gpui_kit::component::TitleBar::window_options();
+        #[cfg(target_os = "macos")]
+        if let Some(titlebar) = options.titlebar.as_mut() {
+            titlebar.traffic_light_position = Some(gpui_kit::point(
+                MACOS_TRAFFIC_LIGHT_X,
+                MACOS_TRAFFIC_LIGHT_Y,
+            ));
+        }
+        options
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {

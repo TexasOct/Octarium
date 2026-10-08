@@ -1,0 +1,207 @@
+//! Versioned client document: desktop preferences plus backend-scoped
+//! navigation and dock snapshots.
+//!
+//! Appearance, theme, locale, active selection, ordering and the neutral dock
+//! snapshots are client-owned. Workspace definitions and contained roots are
+//! backend-owned, and unsubmitted drafts live in their own client namespace.
+//! A client entry therefore only *references* backend identities by scope.
+
+use minipi_api::{BackendId, WorkspaceKey};
+use minipi_domain::settings::appearance::{AppearancePreference, ThemePreset};
+use minipi_domain::workspace::{ProjectId, WorkspaceId};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+
+use crate::workspaces::dock::{WorkspaceSnapshot, WorkspaceSnapshotAdapter};
+
+use super::activation::valid_generation_name;
+use super::validation::{MAX_WORKSPACES, valid_text};
+
+pub const CLIENT_STATE_VERSION: u32 = 4;
+const MAX_CLIENT_BACKENDS: usize = 16;
+const MAX_LOCALE_BYTES: usize = 64;
+
+/// Client preferences and navigation for one backend namespace.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ClientBackendState {
+    pub backend_id: BackendId,
+    /// Project ordering scoped to this backend. Not a definition owner.
+    pub project_order: Vec<ProjectId>,
+    /// Workspace ordering scoped to this backend. Not a definition owner.
+    pub workspace_order: Vec<WorkspaceId>,
+    /// Neutral dock/navigator snapshots keyed by workspace identity.
+    pub snapshots: HashMap<WorkspaceId, WorkspaceSnapshot>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ClientStateV4 {
+    pub version: u32,
+    pub generation: String,
+    pub appearance: AppearancePreference,
+    pub theme_preset: ThemePreset,
+    pub locale_override: Option<String>,
+    /// `None` remains unselected; it is never derived from the process dir.
+    pub active_workspace: Option<WorkspaceKey>,
+    pub backends: Vec<ClientBackendState>,
+}
+
+impl ClientStateV4 {
+    /// Defaults for a backend namespace with no client entry yet.
+    pub fn new(generation: String, backend_id: BackendId) -> Self {
+        Self {
+            version: CLIENT_STATE_VERSION,
+            generation,
+            appearance: AppearancePreference::System,
+            theme_preset: ThemePreset::Teal,
+            locale_override: None,
+            active_workspace: None,
+            backends: vec![ClientBackendState {
+                backend_id,
+                project_order: Vec::new(),
+                workspace_order: Vec::new(),
+                snapshots: HashMap::new(),
+            }],
+        }
+    }
+
+    /// Validate version, generation, uniqueness and neutral snapshot structure.
+    ///
+    /// The optional registry argument allows cross-checking that ordering and
+    /// snapshots reference registered backend identities without making the
+    /// client document an authority for those definitions.
+    pub fn validate(
+        &self,
+        backend: &super::backend_state::BackendStateV1,
+    ) -> Result<(), ClientStateError> {
+        if self.version != CLIENT_STATE_VERSION {
+            return Err(ClientStateError::UnsupportedVersion(self.version));
+        }
+        if !valid_generation_name(&self.generation) {
+            return Err(ClientStateError::InvalidGeneration);
+        }
+        if self.locale_override.as_ref().is_some_and(|locale| {
+            locale.is_empty()
+                || locale.len() > MAX_LOCALE_BYTES
+                || locale.chars().any(char::is_control)
+        }) {
+            return Err(ClientStateError::InvalidLocale);
+        }
+        if self.backends.len() > MAX_CLIENT_BACKENDS {
+            return Err(ClientStateError::TooManyBackends);
+        }
+        let mut seen = HashSet::new();
+        for entry in &self.backends {
+            if !seen.insert(entry.backend_id.clone()) {
+                return Err(ClientStateError::DuplicateBackend);
+            }
+        }
+        let Some(active) = &self.active_workspace else {
+            return Ok(());
+        };
+        let entry = self
+            .backends
+            .iter()
+            .find(|entry| entry.backend_id == active.backend)
+            .ok_or(ClientStateError::UnknownActiveBackend)?;
+        if !backend.workspaces.contains_key(&active.workspace) {
+            return Err(ClientStateError::UnknownActiveWorkspace);
+        }
+        let _ = entry;
+        Ok(())
+    }
+
+    /// Cross-validate the client entry for the active backend against the
+    /// backend registry: ordering references must be registered and neutral
+    /// snapshots must match a registered workspace root.
+    pub fn validate_against_registry(
+        &self,
+        backend: &super::backend_state::BackendStateV1,
+    ) -> Result<(), ClientStateError> {
+        self.validate(backend)?;
+        let Some(entry) = self
+            .backends
+            .iter()
+            .find(|e| e.backend_id == backend.backend_id)
+        else {
+            return Ok(());
+        };
+        validate_order_references(&entry.project_order, backend.projects.keys().cloned())
+            .map_err(|_| ClientStateError::InvalidOrder)?;
+        validate_order_references(&entry.workspace_order, backend.workspaces.keys().cloned())
+            .map_err(|_| ClientStateError::InvalidOrder)?;
+        for (workspace_id, snapshot) in &entry.snapshots {
+            let Some(definition) = backend.workspaces.get(workspace_id) else {
+                return Err(ClientStateError::SnapshotWithoutWorkspace);
+            };
+            let Some(project) = backend.projects.get(&definition.project_id) else {
+                return Err(ClientStateError::SnapshotWithoutWorkspace);
+            };
+            if workspace_id != &snapshot.workspace_id
+                || snapshot.workspace_root != project.id.as_path()
+            {
+                return Err(ClientStateError::WorkspaceKeyMismatch);
+            }
+            let tabs = WorkspaceSnapshotAdapter::validate_structure(snapshot)
+                .map_err(|error| ClientStateError::InvalidSnapshot(error.to_string()))?;
+            for tab in tabs {
+                if let crate::workspaces::dock::RestoredTabDescriptor::Available(
+                    minipi_domain::workspace::WorkspaceTabKey::Session { session_id },
+                ) = tab
+                    && !definition.session_ids.contains(&session_id)
+                {
+                    return Err(ClientStateError::ForeignSessionTab);
+                }
+            }
+        }
+        if entry.project_order.len() > MAX_WORKSPACES
+            || entry.workspace_order.len() > MAX_WORKSPACES
+        {
+            return Err(ClientStateError::InvalidOrder);
+        }
+        Ok(())
+    }
+}
+
+fn validate_order_references<T: Eq + std::hash::Hash + Clone>(
+    order: &[T],
+    keys: impl Iterator<Item = T>,
+) -> Result<(), ()> {
+    let expected: HashSet<_> = keys.collect();
+    let actual: HashSet<_> = order.iter().cloned().collect();
+    if actual != expected || actual.len() != order.len() {
+        Err(())
+    } else {
+        Ok(())
+    }
+}
+
+/// Human-readable workspace reference validation for client ordering entries.
+pub fn valid_workspace_reference(value: &str) -> bool {
+    valid_text(value, 128)
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ClientStateError {
+    UnsupportedVersion(u32),
+    InvalidGeneration,
+    InvalidLocale,
+    TooManyBackends,
+    DuplicateBackend,
+    UnknownActiveBackend,
+    UnknownActiveWorkspace,
+    InvalidOrder,
+    SnapshotWithoutWorkspace,
+    WorkspaceKeyMismatch,
+    InvalidSnapshot(String),
+    ForeignSessionTab,
+}
+
+impl std::fmt::Display for ClientStateError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{self:?}")
+    }
+}
+
+impl std::error::Error for ClientStateError {}
