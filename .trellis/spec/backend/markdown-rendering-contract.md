@@ -20,7 +20,7 @@ The current resolved dependency boundary is GPUI Kit/Base 0.7.0 and gpui-pre 0.3
 
 Verify the dependency source with `cargo metadata --locked --format-version 1` and `cargo tree --locked -i gpui-base`. The Base package must have version `0.7.0`, source `registry+https://github.com/rust-lang/crates.io-index` and a manifest under the Cargo registry, with no local override. Its lock checksum is `64bb52b29a8dcdc8d3f595b8b0839c076f237572ab601ba4577d3da8ae085728`. Do not restore a path/Git fork or edit the downloaded registry package to make tests pass. Dependency upgrades and replacement renderers require separate scope.
 
-Registry-only verification retains three failing regressions: `append_retains_previously_committed_reference_targets`, `production_references_resolve_in_heading_list_and_incremental_updates` and `unsupported_html_images_and_math_remain_literal_and_copy_exactly`. They cover reference context/document definitions and inline HTML/plugin ordering previously changed by the removed patch. Keep their assertions intact and report Markdown acceptance as unfinished; successful compilation does not prove these behaviors. Historical evidence is in `.trellis/tasks/archive/2026-10/09-27-polish-m3-session-stream/research/execution-logs/base-registry-removal` and `base-registry-check`. Current stock/configured/geometry/append/MDX controls are recorded in `.trellis/tasks/10-04-markdown-rendering-goal/research/registry-boundary-diagnosis-2026-10-07.md`.
+The registry-only diagnosis through 2026-10-07 retained three failing regressions: `append_retains_previously_committed_reference_targets`, `production_references_resolve_in_heading_list_and_incremental_updates` and `unsupported_html_images_and_math_remain_literal_and_copy_exactly`. Keep their original assertions intact. Historical evidence is in `.trellis/tasks/archive/2026-10/09-27-polish-m3-session-stream/research/execution-logs/base-registry-removal`, `base-registry-check` and `.trellis/tasks/archive/2026-10/10-04-markdown-rendering-goal/research/registry-boundary-diagnosis-2026-10-07.md`. Application-owned repairs use public extensions while preserving registry packages. The accepted 2026-10-08 v4 source passes unchanged originals17, Markdown79 and library785; source-bound receipts are under `research/acceptance-reconciliation-2026-10-08/p4-repair/` within that task, and `p3-final-review.md` independently accepts the20-path combined source. Earlier v2/v3 receipts retain their predecessor scope.
 
 ## Source and identity contracts
 
@@ -122,3 +122,56 @@ Verify host-filtered metadata separately from all-platform offline metadata. An 
 ### 7. Wrong versus correct
 
 Wrong: declare inline plugins absent, assume they receive every inline syntax node, equate exact Source Copy with readable literal display, or count defect-describing diagnostics as repaired acceptance. Correct: inspect the public trait and actual converter order, compare stock/configured controls, preserve each separate contract and retain the failed original loop until a supported repair is verified.
+
+## Application-owned document reference compensation
+
+The private `references`, `html_literals`, `mapped_view` and `updates` modules adapt verified omissions through public Base extensions. Retain the maintained Markdown AST, the original source and the general renderer. Definitions belong to one document store; canonical labels keep the first definition's URL and title. Both reference and literal blocks consume that store. Cumulative replacements reuse document state and call public `TextViewState::set_text`; direct `push_str` controls remain separate. The parser revision reserves its low bit for literal mode with `revision.wrapping_mul(2) | u64::from(literal)`.
+
+`references::resolved_references(node, source, definitions)` supplements missing reference nodes only inside an eligible maintained paragraph or heading. Emitted LinkReference identifier and end positions bound the corresponding candidate. Label bracket matching skips InlineCode, Html, Image, ImageReference, InlineMath and existing direct-link intervals collected from the AST. Brackets inside such intervals are content, so ``[`a]b`][r]`` must preserve and display `a]b`.
+
+A missing outer candidate must not surround an emitted Link or LinkReference. After rejecting it, advance inside the label so an eligible inner reference remains discoverable. Advancing directly beyond the outer closing bracket loses the inner reference's activation. For `[outer [inner][i]][o]`, the maintained parser determines the remaining outer text and any separate `[o]` shortcut; the inner link must retain the `i` target. Do not infer visible output by stripping all outer delimiters.
+
+An unclosed candidate is also local. A missing closing bracket must not terminate compensation for the whole paragraph or suppress a later emitted inner reference. `prefix [unclosed [inner][i] suffix` must retain the `i` activation when its definition exists. Precompute opaque-aware and raw bracket pairs once per inline span, process escapes in order and bound raw-label reads to1000 characters. Failed outer/second labels must advance locally;128 unfinished prefixes must not cause repeated whole-suffix scans.
+
+| Input or transition | Required result |
+| --- | --- |
+| Code containing `]` inside an ordinary or mixed HTML reference label | Code character retained, reference target correct, precise Source/Plain range Copy |
+| Missing outer reference surrounding an existing inner direct link | Inner direct target retained; no outer-target override |
+| Missing outer reference surrounding an emitted inner reference link | Reject outer compensation, continue discovering the inner reference, retain its target |
+| Unclosed outer candidate before an emitted inner reference | Continue beyond the failed candidate; retain actual inner activation and exact Source/Plain Copy |
+| Paired HTML beside a reference | Literal delimiters retained and shared reference definitions resolved |
+| Full or partial selection after updates | Original source bytes and semantic Plain text remain distinct and exact |
+
+Run `cargo test --locked --offline -j1 --lib reference_label_ast_boundaries -- --test-threads=1` for these six ordinary/mixed controls. They draw the public Markdown path with stock Root, click painted text, drag specific characters, and assert target plus range/document Source/Plain Copy. The full Markdown loop must also retain all17 original tests, direct append and cumulative-update controls, widths/themes and selection leases. Changing product source requires final-source gate receipts; pre-repair passing receipts retain their earlier scope.
+
+Wrong: count raw brackets through code spans, recover an outer reference around an existing link, or reject an outer candidate by skipping its whole label. Correct: use maintained AST intervals and emitted reference bounds, reject invalid outer links and continue scanning for eligible inner references.
+
+## Stream file-opening host
+
+### 1. Scope and trigger
+
+Use this host for conversational local links and explicit read/edit/write paths. Ordinary, reference, mixed literal and nested-list rendering share the optional host. Literal terminal/source/JSON contents retain their existing selection path.
+
+### 2. Signatures
+
+`file_targets::parse_file_target(&str) -> Option<FileTarget>` preserves `original` and separates `path`, positive `line` and `column`. `FileOpenSink` is `Arc<dyn Fn(&FileTarget, &mut Window, &mut App) -> bool + Send + Sync>`; `FileOpenHost` pairs it with the localized label. `AppView::session_file_open_sink(session_id, panel_id, cx)` captures the owning workspace/root, weak AppView and weak FilesSurface. A true result means the host accepted the retained opening request.
+
+### 3. Contracts and ownership
+
+The UI host checks workspace-switch/closing state, session ownership, panel identity and mounted surface before opening. Relative paths bind the captured workspace; absolute paths are converted under its root. Existing file services resolve canonical identity and containment off the UI thread. Reopen through FilesSurface/FileEditorController, preserving dirty buffers. The asynchronous FilesPanelOpened subscription checks current surface identity and distinguishes explicit opening from passive restoration. Explicit saved-slot opens select/focus their target; restoration preserves the saved active tab.
+
+### 4. Validation and errors
+
+Positive `:line` and `:line:column` suffixes identify the file and do not position the cursor. Schemes, fragments, query syntax, control characters, invalid/nonpositive locations and missing hosts retain explicit Copy fallback. HTTP/HTTPS/mail policy remains external. Preserve original target display and exact Copy. Invalid/outside paths use the existing localized CannotOpen behavior.
+
+### 5. Good, base and bad cases
+
+`/project/src/go.mod:1` opens `src/go.mod` through that project service while Copy retains the suffix. Reopening a loaded dirty file reuses its editor. A stale workspace/closed-owner dialog must not open a replacement project's relative file. A tool's separate Open file control must leave disclosure unchanged.
+
+### 6. Required executed checks
+
+Run `cargo test --locked --offline -j1 --lib stream_file_opening_ -- --test-threads=1`. Use actual stock Root links/buttons and observe FilesSurface/dock, editor identity, dirty text, Copy and immediate keyboard input. Include saved-slot explicit selection, passive restore, mixed reference, relative/absolute/location targets, stale/closed owners and denied paths. Stable v4 evidence has seven controls; final-source original17, Markdown, related panel/selection and all-target gates remain required.
+
+### 7. Wrong versus correct
+
+Wrong: dispatch from a Root overlay assuming sibling SessionPanel/AppView action ancestry, re-enter a held Window with synchronous update_in, recreate an editor to focus it, or treat passive restoration as explicit selection. Correct: use WeakEntity::update with the callback-supplied Window, retain existing asynchronous update_in where appropriate, carry opening intent and test the actual click-to-editor path.

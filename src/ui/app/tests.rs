@@ -609,6 +609,7 @@ mod appearance;
 mod background;
 mod chrome;
 mod close;
+mod file_opening;
 mod files;
 mod locale;
 mod persistence;

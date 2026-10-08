@@ -219,6 +219,7 @@ fn semantic(
     }
 }
 
+#[cfg(test)]
 pub(super) fn render(
     row: &DisplayRow,
     expanded: bool,
@@ -228,12 +229,26 @@ pub(super) fn render(
     stamp: FrameStamp,
     toggle: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
 ) -> gpui_kit::Div {
+    render_with_file_host(row, expanded, style, locale, geometry, stamp, None, toggle)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn render_with_file_host(
+    row: &DisplayRow,
+    expanded: bool,
+    style: InformationStyle<'_>,
+    locale: &SessionLocale,
+    geometry: Geometry,
+    stamp: FrameStamp,
+    file_host: Option<super::FileOpenHost>,
+    toggle: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
+) -> gpui_kit::Div {
     let tokens = style.tokens;
     let DisplayBody::Information(info) = &row.body else {
         unreachable!()
     };
     if !info.kind.supports_disclosure() {
-        return render_full(row, info, style, locale, geometry, stamp);
+        return render_full(row, info, style, locale, geometry, stamp, file_host);
     }
     let (icon, color, semantic) = semantic(info, tokens, locale);
     let label = info.label.clone().unwrap_or_else(|| match info.kind {
@@ -406,6 +421,20 @@ pub(super) fn render(
     } else {
         body = body.child(header.child(line));
     }
+    if let Some((host, target)) = file_host.clone().zip(
+        info.summary
+            .target
+            .as_deref()
+            .and_then(super::markdown::parse_file_target),
+    ) {
+        body = body.child(
+            gpui_kit::component::button::Button::new("stream-open-file")
+                .label(host.label.clone())
+                .on_click(move |_, window, cx| {
+                    (host.open)(&target, window, cx);
+                }),
+        );
+    }
     if expanded && info.expandable {
         let section_style = sections::SectionStyle {
             information: &style,
@@ -415,6 +444,7 @@ pub(super) fn render(
             expanded,
             inset: TEXT_INSET,
             labels: true,
+            file_host: file_host.clone(),
         };
         for (section_index, section) in info.sections.iter().enumerate() {
             body = body.child(sections::render(
@@ -447,6 +477,7 @@ fn render_full(
     locale: &SessionLocale,
     geometry: Geometry,
     stamp: FrameStamp,
+    file_host: Option<super::FileOpenHost>,
 ) -> gpui_kit::Div {
     let tokens = style.tokens;
     let (icon, color, semantic) = semantic(info, tokens, locale);
@@ -530,6 +561,7 @@ fn render_full(
         expanded: false,
         inset: px(0.),
         labels: false,
+        file_host,
     };
     for (index, section) in info.sections.iter().enumerate() {
         contents = contents.child(sections::render(row, section, index, &section_style));

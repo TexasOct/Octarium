@@ -19,6 +19,7 @@ pub(super) struct SectionStyle<'a, 'b> {
     pub(super) expanded: bool,
     pub(super) inset: Pixels,
     pub(super) labels: bool,
+    pub(super) file_host: Option<super::super::FileOpenHost>,
 }
 
 pub(super) fn render(
@@ -95,9 +96,20 @@ pub(super) fn render(
                         | crate::domain::MarkerKind::ThinkingLevelChange))
         );
         let rendered = if !plain_value && content.markdown {
-            content
-                .render_markdown(payload_id.clone(), tokens, style.information.mono.clone())
+            if style.file_host.is_some() {
+                super::super::markdown::render_shared_with_file_host(
+                    payload_id.clone(),
+                    content.text.clone(),
+                    tokens,
+                    style.information.mono.clone(),
+                    style.file_host.clone(),
+                )
                 .into_any_element()
+            } else {
+                content
+                    .render_markdown(payload_id.clone(), tokens, style.information.mono.clone())
+                    .into_any_element()
+            }
         } else {
             content
                 .render(

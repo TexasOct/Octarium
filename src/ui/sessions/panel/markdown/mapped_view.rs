@@ -1,0 +1,89 @@
+//! One Copy-format and document-action owner for both scoped block adapters.
+use super::{html_literals, references};
+use crate::theme;
+use gpui_kit::base::{
+    MarkdownExtensions, SelectionFormat, TextSelection, TextView, input::SelectAll,
+};
+use gpui_kit::{
+    InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Styled as _, div,
+};
+
+pub(super) struct MappedTextView {
+    view: TextView,
+    tokens: theme::MaterialTokens,
+    mono: SharedString,
+    format: SelectionFormat,
+    file_host: Option<super::FileOpenHost>,
+}
+
+impl MappedTextView {
+    pub(super) fn new(view: TextView, tokens: theme::MaterialTokens, mono: SharedString) -> Self {
+        Self {
+            view,
+            tokens,
+            mono,
+            format: SelectionFormat::Source,
+            file_host: None,
+        }
+        .selection_format(SelectionFormat::Source)
+    }
+
+    pub(super) fn selection_format(mut self, format: SelectionFormat) -> Self {
+        self.format = format;
+        let tokens = self.tokens;
+        let html_mono = self.mono.clone();
+        let reference_mono = self.mono.clone();
+        let html_host = self.file_host.clone();
+        let reference_host = self.file_host.clone();
+        self.view = self
+            .view
+            .selection_format(format)
+            .markdown_block_renderer(html_literals::NAME, move |node, _, _| {
+                html_literals::render_with_file_host(
+                    node,
+                    &tokens,
+                    html_mono.clone(),
+                    format,
+                    html_host.clone(),
+                )
+            })
+            .markdown_block_renderer(references::NAME, move |node, _, _| {
+                references::render_with_file_host(
+                    node,
+                    &tokens,
+                    reference_mono.clone(),
+                    format,
+                    reference_host.clone(),
+                )
+            });
+        self
+    }
+
+    pub(super) fn markdown_extensions(mut self, extensions: MarkdownExtensions) -> Self {
+        self.view = self.view.markdown_extensions(extensions);
+        let format = self.format;
+        self.selection_format(format)
+    }
+
+    pub(super) fn file_host(mut self, host: Option<super::FileOpenHost>) -> Self {
+        self.file_host = host.clone();
+        self.view = self.view.on_link_click(move |target, event, window, cx| {
+            super::activate_link_with_file_host(target, event, host.clone(), window, cx);
+        });
+        let format = self.format;
+        self.selection_format(format)
+    }
+}
+
+impl IntoElement for MappedTextView {
+    type Element = <gpui_kit::Div as IntoElement>::Element;
+
+    fn into_element(self) -> Self::Element {
+        div()
+            .min_w_0()
+            .w_full()
+            .capture_action(|_: &SelectAll, window, cx| TextSelection::clear(window, cx))
+            .child(self.view)
+            .into_element()
+    }
+}

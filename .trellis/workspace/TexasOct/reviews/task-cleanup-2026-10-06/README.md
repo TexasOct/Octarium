@@ -6,7 +6,7 @@
 
 | 任务 | 结论 | 处理 |
 | --- | --- | --- |
-| [session-open-behavior](../../../../tasks/10-04-session-open-behavior/research/acceptance-review-2026-10-06.md) | REWORK | 复用当前具名分层回归；保留完整生产 shell/worker/滚轮路径及实装 SDK1.0.4 合同补证。纠正 master 分支和旧原生待办，重新标记完整验收条件。 |
+| [session-open-behavior](../../../../tasks/archive/2026-10/10-04-session-open-behavior/research/acceptance-review-2026-10-06.md) | REWORK | 复用当前具名分层回归；保留完整生产 shell/worker/滚轮路径及实装 SDK1.0.4 合同补证。纠正 master 分支和旧原生待办，重新标记完整验收条件。 |
 | [markdown-rendering-goal](../../../../tasks/10-04-markdown-rendering-goal/research/acceptance-review-2026-10-06.md) | REWORK | 保留三个原始失败、缺失 brief/导出/baseline 的来源，以及跨任务债务。修复两个失效 context 条目，标注旧 Goal/0.6.4/local-port/native 指令为历史。 |
 | [workspace-remote-refactor](../../../../tasks/10-04-workspace-remote-refactor/prd.md) 与六个子任务 | 保留 planning | 属于未实施的未来计划；上下游门槛和六个交付边界保留。F0-G 由父任务拥有，没有缺失的第七个子任务。补充 registry Base0.7.0 基线，禁止从旧示例恢复 vendor override。 |
 

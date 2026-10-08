@@ -1,0 +1,29 @@
+{
+  "verdict": "PASS",
+  "archive": ".trellis/tasks/archive/2026-10/10-04-markdown-rendering-goal",
+  "date": "2026-10-08",
+  "current_scope_acceptance": "PASS",
+  "closure": "completed_and_verified",
+  "task_files_verified_before_this_receipt": 4029,
+  "source_files_preserved": 20,
+  "frozen_delivery_files_preserved": 1660,
+  "unrelated_repo_files_preserved": 391,
+  "only_external_edit": ".trellis/spec/backend/markdown-rendering-contract.md",
+  "external_edit_scope": "archive evidence path updated",
+  "head": "3101f97f5a721f899e81653379f9e209d8a17d58",
+  "branch": "main",
+  "index_sha256": "255726114bae5ca35f6c551cc09081976061b88f094cf12cfe77c4fcebdc6657",
+  "staged_paths": [],
+  "no_commit": true,
+  "matching_session_files_removed": [
+    "pi_01a11765-2679-7654-9430-2534b3cda569.json"
+  ],
+  "other_session_files_unchanged": true,
+  "remaining_active_task_count": 7,
+  "context_validation": "PASS: implement8/check8; existing oversized-spec warning unchanged",
+  "primary_document_links": "PASS:32 checked,0 missing",
+  "historical_rework_and_original_notes_retained": true,
+  "safety_snapshot": "/var/folders/z1/x_q902n155vc8_nypm6nw_sc0000gn/T/minipi-markdown-archive-20261008-bflu2926",
+  "full_verification_receipt": "/var/folders/z1/x_q902n155vc8_nypm6nw_sc0000gn/T/minipi-markdown-archive-20261008-bflu2926/archive-verification.json",
+  "product_tests_rerun_for_archive": false
+}

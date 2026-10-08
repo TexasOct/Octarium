@@ -1,6 +1,30 @@
 # Implementation and verification
 
-## Current acceptance follow-up, 2026-10-06
+## Current reconciliation wave, 2026-10-08
+
+Current source acceptance and formal delivery are complete. The user requested synchronization and archive; task closure is `completed_and_verified` with the limitations recorded in `archive-note.md`. This administrative step reuses verified current-source evidence and runs no new Cargo gates. The delivered report/package retain their frozen export-time metadata; current closure lives in the outer task record.
+
+The authorized [Stream file-opening amendment](research/acceptance-reconciliation-2026-10-08/file-opening-amendment.md), scanner repair and stable v4 gates are complete. [Implementation](research/acceptance-reconciliation-2026-10-08/p3-implementation.md) and [independent combined review](research/acceptance-reconciliation-2026-10-08/p3-final-review.md) return PASS. The interrupted provider run is preserved separately; its known writer resumed through the same protocol and released source/Cargo ownership after final verification and cleanup.
+
+The [three-lane reconciliation plan](research/acceptance-reconciliation-2026-10-08/plan.md) is executed. Originals and gates returned PASS; the independent review returned REWORK for a current P2 in reference-label scanning. One writer then executed the [bounded follow-up](research/acceptance-reconciliation-2026-10-08/p2-followup.md), reproduced the defects and repaired only the shared scanner plus two test modules. A second actual failure showed that skipping a rejected outer label lost a valid inner reference; that same-root boundary is repaired too. All attempts and predecessor-source passing receipts retain their original scope.
+
+- [x] Collect all three independent worktree audits on integrated main.
+- [x] Preserve the integrated pre-repair source and protected/nonowned/index identity.
+- [x] Retain real failing boundary controls, repair the scanner and verify six controls.
+- [x] Repair candidate-local incomplete scanning and validate the real public-path red/green controls.
+- [x] Add the actual Open file dialog/tool path route, retained-buffer/owner guards and explicit saved-slot selection.
+- [x] Run combined-source Markdown79 including unchanged originals17, feature7, retention4, routing2 and commands5.
+- [x] Run formatter, all-target check, strict all-feature Clippy, all-target library785/architecture12 and binary/example builds on the same v4 source.
+- [x] Verify i18n15, original app locale7 and panel locale1 selected names within the complete run.
+- [x] Preserve quiet-batch residue at each completed run and v1/v2/v3/v4 supervisor cleanup/absence receipts; release source/Cargo ownership.
+- [x] Update the Markdown contract with emitted bounds, opaque intervals and eligible inner references.
+- [x] Resolve fresh independent final-source review for all20 owned paths and stable v4 gates.
+- [x] Export the formal scoped report/patch/manifest and verify all20 reconstructed hashes in `delivery-v4/`.
+- [x] Synchronize source acceptance and retain missing historical export/baseline limitations.
+
+Accepted v4 nine-path digest: `3a56844c00e0d415acdf623869235f6ee0cdaf046460bcbaff3bcb9ce2ddbebc`; full20-path digest: `0cffcf41c5e5c3bdc9e4a8177deaba5669e6f2a15207a4e8ee5f1275379e9844`. Parent verification checked all11 final receipts,779 v4 artifact hashes,248 registry inputs and actual selected names. The scope-map retains nine checkpoint baselines, nine verified UI snapshots and two absent files. V2 digest `8cf42658911da09fdc84f7766385ee6a62dbce6a8e1ceb17e689b9d8728855d8` and its REWORK review remain predecessor evidence; v3 scanner-only passing gates retain their separate source. Registry versions, originals,235 captured inputs, index and refs remain unchanged outside declared ownership. Earlier execution and diagnostic lists below are historical records.
+
+## Historical acceptance follow-up, 2026-10-06
 
 The [acceptance review](research/acceptance-review-2026-10-06.md) is REWORK. Keep registry Base0.7.0, original reference/append/literal-HTML tests and source-Copy contracts intact. Repairing those product contracts and producing a verifiable export remain outstanding; this maintenance pass changes no product code and reruns no already-current Cargo gates.
 

@@ -54,6 +54,7 @@ pub(super) fn marker_icon(kind: MarkerKind) -> IconName {
     }
 }
 
+#[cfg(test)]
 pub(super) fn message_row(
     message: &NormalizedMessage,
     _: bool,
@@ -61,6 +62,16 @@ pub(super) fn message_row(
     tokens: &MaterialTokens,
     locale: &SessionLocale,
     mono: gpui_kit::SharedString,
+) -> (bool, gpui_kit::Div) {
+    message_row_with_file_host(message, tokens, locale, mono, None)
+}
+
+pub(super) fn message_row_with_file_host(
+    message: &NormalizedMessage,
+    tokens: &MaterialTokens,
+    locale: &SessionLocale,
+    mono: gpui_kit::SharedString,
+    file_host: Option<super::FileOpenHost>,
 ) -> (bool, gpui_kit::Div) {
     let user = message.role == MessageRole::User;
     let mut body = div().v_flex().min_w_0().gap(theme::spacing::SM);
@@ -72,8 +83,19 @@ pub(super) fn message_row(
                 super::markdown::render_literal("session-literal-json", text, tokens, mono.clone())
                     .into_any_element()
             } else {
-                super::markdown::render("session-message-prose", text, tokens, mono.clone())
+                if file_host.is_some() {
+                    super::markdown::render_shared_with_file_host(
+                        "session-message-prose",
+                        text.clone().into(),
+                        tokens,
+                        mono.clone(),
+                        file_host.clone(),
+                    )
                     .into_any_element()
+                } else {
+                    super::markdown::render("session-message-prose", text, tokens, mono.clone())
+                        .into_any_element()
+                }
             };
             body = body.child(
                 div()

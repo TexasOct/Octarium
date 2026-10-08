@@ -12,8 +12,22 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div, rems,
 };
 
+#[path = "markdown/file_targets.rs"]
+mod file_targets;
+#[path = "markdown/html_literals.rs"]
+mod html_literals;
+#[path = "markdown/mapped_view.rs"]
+mod mapped_view;
+#[path = "markdown/references.rs"]
+mod references;
 #[cfg(test)]
+#[path = "markdown/tests.rs"]
 mod tests;
+#[path = "markdown/updates.rs"]
+mod updates;
+pub(crate) use file_targets::{FileOpenHost, parse_file_target};
+pub(crate) type FileOpenSink = file_targets::FileOpenSink;
+pub(crate) type FileTarget = file_targets::FileTarget;
 
 #[cfg(test)]
 static DOCUMENT_STATE_REPLACEMENTS: std::sync::atomic::AtomicUsize =
@@ -106,6 +120,16 @@ fn link_policy(target: &str) -> LinkPolicy {
 }
 
 fn activate_link(target: &SharedString, event: &ClickEvent, window: &mut Window, cx: &mut App) {
+    activate_link_with_file_host(target, event, None, window, cx);
+}
+
+fn activate_link_with_file_host(
+    target: &SharedString,
+    event: &ClickEvent,
+    host: Option<FileOpenHost>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let activate = match event {
         ClickEvent::Mouse(click) => {
             matches!(click.up.button, MouseButton::Left | MouseButton::Middle)
@@ -116,12 +140,28 @@ fn activate_link(target: &SharedString, event: &ClickEvent, window: &mut Window,
     if !activate {
         return;
     }
+    if let Some(host) = host {
+        activate_target_with_file_host(target, Some(host), window, cx);
+    } else {
+        activate_target(target, window, cx);
+    }
+}
+
+fn activate_target(target: &SharedString, window: &mut Window, cx: &mut App) {
+    activate_target_with_file_host(target, None, window, cx);
+}
+
+fn activate_target_with_file_host(
+    target: &SharedString,
+    host: Option<FileOpenHost>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     match link_policy(target) {
         LinkPolicy::External => cx.open_url(target),
         LinkPolicy::CopyTarget => {
-            // There is no contained file-navigation sink in this row adapter.
-            // Display the original target and require the explicit Copy action.
             let target = target.clone();
+            let open = host.zip(parse_file_target(&target));
             window.open_dialog(cx, move |dialog, _, _| {
                 let copy = target.clone();
                 dialog
@@ -136,17 +176,29 @@ fn activate_link(target: &SharedString, event: &ClickEvent, window: &mut Window,
                             .child(SelectableText::new("target-selection", target.clone())),
                     )
                     .footer(
-                        div().h_flex().justify_end().child(
-                            Button::new("markdown-copy-target")
-                                .compact()
-                                .icon(IconName::Copy)
-                                .tooltip(target.clone())
-                                .on_click(move |_, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(
-                                        copy.to_string(),
-                                    ));
-                                }),
-                        ),
+                        div()
+                            .h_flex()
+                            .justify_end()
+                            .children(open.clone().map(|(host, target)| {
+                                Button::new("markdown-open-file")
+                                    .label(host.label.clone())
+                                    .on_click(move |_, window, cx| {
+                                        if (host.open)(&target, window, cx) {
+                                            window.close_dialog(cx);
+                                        }
+                                    })
+                            }))
+                            .child(
+                                Button::new("markdown-copy-target")
+                                    .compact()
+                                    .icon(IconName::Copy)
+                                    .tooltip(target.clone())
+                                    .on_click(move |_, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            copy.to_string(),
+                                        ));
+                                    }),
+                            ),
                     )
             });
         }
@@ -290,19 +342,23 @@ fn render_code(
         ))
 }
 
-type Definitions = std::sync::Arc<std::sync::Mutex<std::collections::BTreeMap<usize, String>>>;
+type Definitions = std::sync::Arc<std::sync::Mutex<references::DocumentDefinitions>>;
 
 fn definitions(source: &str) -> Definitions {
+    std::sync::Arc::new(std::sync::Mutex::new(definition_sources(source)))
+}
+
+fn definition_sources(source: &str) -> references::DocumentDefinitions {
     let mut options = ::markdown::ParseOptions::gfm();
     options.constructs.math_text = true;
     options.constructs.math_flow = true;
-    let mut definitions = std::collections::BTreeMap::new();
-    fn collect(node: &Node, source: &str, out: &mut std::collections::BTreeMap<usize, String>) {
-        if matches!(node, Node::Definition(_)) {
+    let mut definitions = references::DocumentDefinitions::default();
+    fn collect(node: &Node, source: &str, out: &mut references::DocumentDefinitions) {
+        if let Node::Definition(definition) = node {
             if let Some(position) = node.position()
                 && let Some(value) = source.get(position.start.offset..position.end.offset)
             {
-                out.insert(position.start.offset, value.to_owned());
+                out.insert(position.start.offset, value.to_owned(), definition);
             }
         } else if let Some(children) = node.children() {
             for child in children {
@@ -313,7 +369,7 @@ fn definitions(source: &str) -> Definitions {
     if let Ok(root) = ::markdown::to_mdast(source, &options) {
         collect(&root, source, &mut definitions);
     }
-    std::sync::Arc::new(std::sync::Mutex::new(definitions))
+    definitions
 }
 
 fn definitions_revision(definitions: &Definitions) -> u64 {
@@ -329,6 +385,7 @@ fn definitions_revision(definitions: &Definitions) -> u64 {
 struct ListDocument {
     items: Vec<ListItem>,
     definitions: Definitions,
+    references: html_literals::ReferenceTargets,
 }
 
 fn fragment_with_definitions(source: &str, definitions: &Definitions) -> String {
@@ -392,9 +449,11 @@ fn list_items(node: &Node, cx: &MarkdownParseContext<'_>) -> Option<Vec<ListItem
 fn render_list(
     items: &[ListItem],
     definitions: &Definitions,
+    references: &html_literals::ReferenceTargets,
     tokens: &theme::MaterialTokens,
     mono: SharedString,
     depth: usize,
+    file_host: Option<FileOpenHost>,
 ) -> gpui_kit::Div {
     let mut list = div().v_flex().min_w_0().w_full().gap(theme::spacing::XS);
     for (index, item) in items.iter().enumerate() {
@@ -414,6 +473,15 @@ fn render_list(
                     mono.clone(),
                     definitions.clone(),
                 )
+                .markdown_extensions(configured_extensions_with_reference_targets(
+                    None,
+                    tokens,
+                    mono.clone(),
+                    definitions.clone(),
+                    false,
+                    references.clone(),
+                ))
+                .file_host(file_host.clone())
                 .into_any_element(),
                 ListChild::List(items) => div()
                     .id(("nested-list", child_index))
@@ -423,9 +491,11 @@ fn render_list(
                     .child(render_list(
                         items,
                         definitions,
+                        references,
                         tokens,
                         mono.clone(),
                         depth + 1,
+                        file_host.clone(),
                     ))
                     .into_any_element(),
             });
@@ -478,18 +548,123 @@ fn configured_extensions(
     definitions: Definitions,
     literal: bool,
 ) -> MarkdownExtensions {
+    let revision = definitions_revision(&definitions);
+    configured_extensions_at_revision(id, tokens, mono, definitions, literal, revision)
+}
+
+fn configured_extensions_at_revision(
+    id: Option<String>,
+    tokens: &theme::MaterialTokens,
+    mono: SharedString,
+    definitions: Definitions,
+    literal: bool,
+    revision: u64,
+) -> MarkdownExtensions {
+    let reference_targets = html_literals::ReferenceTargets::from_definitions(definitions.clone());
+    configured_extensions_at_revision_with_reference_targets(
+        id,
+        tokens,
+        mono,
+        definitions,
+        literal,
+        revision,
+        reference_targets,
+        None,
+    )
+}
+
+fn configured_extensions_with_reference_targets(
+    id: Option<String>,
+    tokens: &theme::MaterialTokens,
+    mono: SharedString,
+    definitions: Definitions,
+    literal: bool,
+    references: html_literals::ReferenceTargets,
+) -> MarkdownExtensions {
+    let revision = definitions_revision(&definitions);
+    configured_extensions_at_revision_with_reference_targets(
+        id,
+        tokens,
+        mono,
+        definitions,
+        literal,
+        revision,
+        references,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn configured_extensions_at_revision_with_reference_targets(
+    id: Option<String>,
+    tokens: &theme::MaterialTokens,
+    mono: SharedString,
+    definitions: Definitions,
+    literal: bool,
+    revision: u64,
+    references: html_literals::ReferenceTargets,
+    file_host: Option<FileOpenHost>,
+) -> MarkdownExtensions {
     let tokens = *tokens;
     let positions = std::sync::Mutex::new(BlockPositions::default());
-    let revision = definitions_revision(&definitions);
     let observe = id.is_some();
+    #[cfg(test)]
+    let parser_id = id.clone();
     let observed_mono = mono.clone();
+    let html_mono = mono.clone();
+    let reference_mono = mono.clone();
+    let adapted_document_id = id.clone();
+    let list_host = file_host.clone();
     MarkdownExtensions::default()
         .plugin(LiteralInline)
         .block_parser(move |node, cx| {
+            #[cfg(test)]
+            if let Some(id) = &parser_id {
+                updates::record_parse(id);
+            }
             if literal {
                 return literal_node("minipi-literal-block", node, cx);
             }
-            let index = positions.lock().ok()?.index(node, cx)?;
+            let index = positions.lock().ok()?.index(node, cx);
+            // HTML owns mixed blocks so its maintained multiline-code and Plain
+            // range conventions remain explicit. Each block has one participant.
+            if let Some(mut block) = html_literals::parse(node, cx, &references) {
+                if observe && matches!(node, Node::Heading(_)) {
+                    let index = index?;
+                    block.observed = Some((
+                        format!(
+                            "{}-markdown-{index}",
+                            adapted_document_id.as_deref().unwrap_or("markdown")
+                        ),
+                        inline_label(node),
+                    ));
+                }
+                let source = cx.node_source(node)?.to_owned();
+                return Some(
+                    MarkdownNode::new(html_literals::NAME, block.clone())
+                        .text(block.text.clone())
+                        .markdown(source),
+                );
+            }
+            if let Some(mut block) = references::parse(node, cx, &definitions) {
+                if observe && matches!(node, Node::Heading(_)) {
+                    let index = index?;
+                    block.observed = Some((
+                        format!(
+                            "{}-markdown-{index}",
+                            adapted_document_id.as_deref().unwrap_or("markdown")
+                        ),
+                        inline_label(node),
+                    ));
+                }
+                let source = cx.node_source(node)?.to_owned();
+                return Some(
+                    MarkdownNode::new(references::NAME, block.clone())
+                        .text(block.text.clone())
+                        .markdown(source),
+                );
+            }
+            let index = index?;
             if observe && matches!(node, Node::Heading(_) | Node::Code(_)) {
                 let source = cx.node_source(node)?.to_owned();
                 return Some(
@@ -520,10 +695,22 @@ fn configured_extensions(
                     ListDocument {
                         items,
                         definitions: definitions.clone(),
+                        references: references.clone(),
                     },
                 )
                 .text(source.clone())
                 .markdown(source),
+            )
+        })
+        .block_renderer(html_literals::NAME, move |node, _, _| {
+            html_literals::render(node, &tokens, html_mono.clone(), SelectionFormat::Source)
+        })
+        .block_renderer(references::NAME, move |node, _, _| {
+            references::render(
+                node,
+                &tokens,
+                reference_mono.clone(),
+                SelectionFormat::Source,
             )
         })
         .block_renderer("minipi-literal-block", |node, _, _| {
@@ -554,9 +741,11 @@ fn configured_extensions(
                 .child(render_list(
                     &list.items,
                     &list.definitions,
+                    &list.references,
                     &tokens,
                     mono.clone(),
                     0,
+                    list_host.clone(),
                 ))
         })
         .block_renderer("minipi-observed-block", move |node, _, _| {
@@ -598,10 +787,13 @@ fn configured_extensions(
                         observed_mono.clone(),
                         block.definitions.clone(),
                     )
+                    .file_host(file_host.clone())
                     .into_any_element()
                 })
         })
-        .parser_revision(revision ^ u64::from(literal))
+        // Keep mode in its own bit: a definition revision advance and a mode
+        // toggle in the same frame must both invalidate the parser.
+        .parser_revision(revision.wrapping_mul(2) | u64::from(literal))
 }
 
 #[derive(Default)]
@@ -667,8 +859,20 @@ fn observed_extensions(
     mono: SharedString,
     definitions: Definitions,
     literal: bool,
+    revision: u64,
+    file_host: Option<FileOpenHost>,
 ) -> MarkdownExtensions {
-    configured_extensions(Some(id), tokens, mono, definitions, literal)
+    let references = html_literals::ReferenceTargets::from_definitions(definitions.clone());
+    configured_extensions_at_revision_with_reference_targets(
+        Some(id),
+        tokens,
+        mono,
+        definitions,
+        literal,
+        revision,
+        references,
+        file_host,
+    )
 }
 
 fn rich_text(
@@ -676,17 +880,32 @@ fn rich_text(
     tokens: &theme::MaterialTokens,
     mono: SharedString,
     definitions: Definitions,
-) -> TextView {
-    view.style(text_style(tokens, mono.clone()))
-        .markdown_extensions(extensions(tokens, mono, definitions))
-        .selection_format(SelectionFormat::Source)
-        .selectable(true)
-        .scrollable(false)
-        .on_link_click(activate_link)
-        .min_w_0()
-        .w_full()
-        .text_size(theme::typography::BODY_MEDIUM.size)
-        .line_height(theme::typography::BODY_MEDIUM.line_height)
+) -> mapped_view::MappedTextView {
+    styled_rich_text(view, tokens, mono.clone()).markdown_extensions(extensions(
+        tokens,
+        mono,
+        definitions,
+    ))
+}
+
+fn styled_rich_text(
+    view: TextView,
+    tokens: &theme::MaterialTokens,
+    mono: SharedString,
+) -> mapped_view::MappedTextView {
+    mapped_view::MappedTextView::new(
+        view.style(text_style(tokens, mono.clone()))
+            .selection_format(SelectionFormat::Source)
+            .selectable(true)
+            .scrollable(false)
+            .on_link_click(activate_link)
+            .min_w_0()
+            .w_full()
+            .text_size(theme::typography::BODY_MEDIUM.size)
+            .line_height(theme::typography::BODY_MEDIUM.line_height),
+        *tokens,
+        mono,
+    )
 }
 
 pub(super) fn render(
@@ -710,6 +929,7 @@ pub(super) fn render_literal(
         tokens: *tokens,
         mono,
         literal: true,
+        file_host: None,
     }
 }
 
@@ -721,19 +941,29 @@ pub(super) fn render_shared(
     tokens: &theme::MaterialTokens,
     mono: SharedString,
 ) -> impl IntoElement {
+    render_shared_with_file_host(id, source, tokens, mono, None)
+}
+
+pub(super) fn render_shared_with_file_host(
+    id: impl Into<String>,
+    source: SharedString,
+    tokens: &theme::MaterialTokens,
+    mono: SharedString,
+    file_host: Option<FileOpenHost>,
+) -> impl IntoElement {
     MarkdownView {
         id: id.into(),
         source,
         tokens: *tokens,
         mono,
         literal: false,
+        file_host,
     }
 }
 
 struct DocumentState {
-    source: SharedString,
+    updates: updates::DocumentUpdates,
     view: gpui_kit::Entity<gpui_kit::base::TextViewState>,
-    definitions: Definitions,
 }
 
 #[derive(IntoElement)]
@@ -743,6 +973,7 @@ struct MarkdownView {
     tokens: theme::MaterialTokens,
     mono: SharedString,
     literal: bool,
+    file_host: Option<FileOpenHost>,
 }
 
 impl RenderOnce for MarkdownView {
@@ -751,17 +982,13 @@ impl RenderOnce for MarkdownView {
         let state =
             window.use_keyed_state(format!("{}-document-state", self.id), cx, move |_, cx| {
                 DocumentState {
-                    definitions: definitions(&source),
                     view: cx.new(|cx| gpui_kit::base::TextViewState::markdown(&source, cx)),
-                    source,
+                    updates: updates::DocumentUpdates::new(source),
                 }
             });
         let view = state.update(cx, |state, cx| {
-            // Stable content reuses the same allocation, so pointer identity
-            // skips the whole-string equality scan on ordinary wheel redraws.
-            let changed = if std::ptr::eq(state.source.as_ptr(), self.source.as_ptr()) {
-                false
-            } else {
+            let update = state.updates.update(self.source.clone());
+            if update.compared {
                 #[cfg(test)]
                 {
                     SOURCE_COMPARISONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -771,23 +998,25 @@ impl RenderOnce for MarkdownView {
                         .entry(self.id.clone())
                         .or_default() += 1;
                 }
-                state.source != self.source
-            };
-            if changed {
+            }
+            if update.changed {
                 #[cfg(test)]
                 DOCUMENT_STATE_REPLACEMENTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                *state.definitions.lock().expect("definitions lock") = definitions(&self.source)
-                    .lock()
-                    .expect("new definitions lock")
-                    .clone();
+                // set_text is a full parse. push_str would omit definitions
+                // outside Base's reparsed tail and lose appended references.
                 state
                     .view
                     .update(cx, |view, cx| view.set_text(&self.source, cx));
             }
-            state.source = self.source.clone();
-            (state.view.clone(), state.definitions.clone())
+            #[cfg(test)]
+            updates::record(&self.id, &state.updates, state.view.entity_id());
+            (
+                state.view.clone(),
+                state.updates.definitions.clone(),
+                state.updates.definition_revision,
+            )
         });
-        let (view, definitions) = view;
+        let (view, definitions, revision) = view;
         let select_view = view.clone();
         div()
             .id(self.id.clone())
@@ -808,19 +1037,17 @@ impl RenderOnce for MarkdownView {
                 cx.stop_propagation();
             })
             .child(
-                rich_text(
-                    TextView::new(&view),
-                    &self.tokens,
-                    self.mono.clone(),
-                    definitions.clone(),
-                )
-                .markdown_extensions(observed_extensions(
-                    self.id,
-                    &self.tokens,
-                    self.mono,
-                    definitions,
-                    self.literal,
-                )),
+                styled_rich_text(TextView::new(&view), &self.tokens, self.mono.clone())
+                    .file_host(self.file_host.clone())
+                    .markdown_extensions(observed_extensions(
+                        self.id,
+                        &self.tokens,
+                        self.mono,
+                        definitions,
+                        self.literal,
+                        revision,
+                        self.file_host,
+                    )),
             )
     }
 }

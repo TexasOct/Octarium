@@ -3,7 +3,7 @@
   "name": "session-open-behavior",
   "title": "Adjust session opening and draft parameters",
   "description": "Keep draft model and thinking selection local, hydrate saved history at the latest content, and remove Last Known composer text",
-  "status": "in_progress",
+  "status": "completed",
   "dev_type": null,
   "scope": null,
   "package": null,
@@ -11,7 +11,7 @@
   "creator": "TexasOct",
   "assignee": "TexasOct",
   "createdAt": "2026-10-04",
-  "completedAt": null,
+  "completedAt": "2026-10-08",
   "branch": "main",
   "base_branch": "main",
   "worktree_path": null,
@@ -35,7 +35,12 @@
       "historicalLibraryPassed": 599,
       "historicalArchitecturePassed": 10,
       "reusedCheckpointInputs": 224,
-      "reusedLibraryResult": {"passed": 706, "failed": 3, "ignored": 0, "rawPassed": false},
+      "reusedLibraryResult": {
+        "passed": 706,
+        "failed": 3,
+        "ignored": 0,
+        "rawPassed": false
+      },
       "productTestsRunInMaintenance": false,
       "sourceChanged": false,
       "GoalMode": false
@@ -53,11 +58,23 @@
       "selectedSdkVersion": "1.0.4",
       "actualHelperContractValidatedForSelectedSdk": true,
       "dormantVirtualRegistrationValidated": false,
-      "sdkCases": {"helper": 17, "separatePublicRegistration": 1, "completed": 18, "passed": 18, "exit": 0},
+      "sdkCases": {
+        "helper": 17,
+        "separatePublicRegistration": 1,
+        "completed": 18,
+        "passed": 18,
+        "exit": 0
+      },
       "configuredProviderConnections": 0,
       "configuredProviderRequests": 0,
       "virtualRouteCalls": 0,
-      "exitSevenNegativeControl": {"completed": 18, "exitSevenCases": 13, "acceptedExitSevenCases": 0, "exit": 1, "countsAsSdkAcceptance": false},
+      "exitSevenNegativeControl": {
+        "completed": 18,
+        "exitSevenCases": 13,
+        "acceptedExitSevenCases": 0,
+        "exit": 1,
+        "countsAsSdkAcceptance": false
+      },
       "requiredRegressionPasses": 31,
       "architecturePasses": 12,
       "i18nCatalogPasses": 10,
@@ -65,7 +82,13 @@
       "lockedOfflineAllTargetCheckPassed": true,
       "strictClippyPassed": true,
       "qualifiedTaskChecksPassed": true,
-      "libraryResult": {"passed": 713, "failed": 3, "ignored": 0, "exit": 101, "rawPassed": false},
+      "libraryResult": {
+        "passed": 713,
+        "failed": 3,
+        "ignored": 0,
+        "exit": 101,
+        "rawPassed": false
+      },
       "failureSet": [
         "ui::sessions::panel::markdown::tests::append_retains_previously_committed_reference_targets",
         "ui::sessions::panel::markdown::tests::production_references_resolve_in_heading_list_and_incremental_updates",

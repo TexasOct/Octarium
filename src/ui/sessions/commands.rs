@@ -179,6 +179,9 @@ impl AppView {
         let Some(panel) = controller.borrow().panel(id).cloned() else {
             return;
         };
+        if let Some(sink) = self.session_file_open_sink(id, panel.entity_id(), cx) {
+            panel.update(cx, |panel, _| panel.set_file_open_sink(sink));
+        }
         if self.session_ui.bound_panels.insert(id.clone()) {
             let submit_owner = Rc::downgrade(&controller);
             let submit: sessions::panel::SubmitSink = Rc::new(move |id, message, cx| {

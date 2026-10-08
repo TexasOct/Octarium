@@ -149,6 +149,7 @@ pub(in crate::ui) struct SessionPanel {
     model_trigger_focus: FocusHandle,
     thinking_trigger_focus: FocusHandle,
     settings_sink: Option<SettingsSink>,
+    file_open_sink: Option<FileOpenSink>,
     /// Per-panel single-line answer for an `Input` extension request.
     ///
     /// Retained by the panel so two open tabs never share one dialog buffer and
@@ -197,6 +198,7 @@ mod extensions;
 mod information;
 mod locale;
 mod markdown;
+pub(in crate::ui) use markdown::{FileOpenHost, FileOpenSink, FileTarget};
 mod presentation;
 mod retained_text;
 mod rows;
@@ -317,6 +319,7 @@ impl SessionPanel {
             model_trigger_focus: cx.focus_handle(),
             thinking_trigger_focus: cx.focus_handle(),
             settings_sink: None,
+            file_open_sink: None,
             extension_input,
             extension_editor,
             bound_extension_request: initial_extension_request,
@@ -380,6 +383,11 @@ impl SessionPanel {
     }
     pub(in crate::ui) fn set_settings_sink(&mut self, sink: SettingsSink) {
         self.settings_sink = Some(sink);
+    }
+
+    pub(in crate::ui) fn set_file_open_sink(&mut self, sink: FileOpenSink) {
+        self.file_open_sink = Some(sink);
+        self.render_inputs_dirty = true;
     }
 
     /// Installs the shell's command path for extension-dialog replies.

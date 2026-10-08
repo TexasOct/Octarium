@@ -70,6 +70,13 @@ pub(super) fn render_conversation(
     }
     let projection = panel.presentation.clone();
     let rows = resource.clone();
+    let file_host = panel
+        .file_open_sink
+        .as_ref()
+        .map(|open| super::FileOpenHost {
+            label: panel.text(MessageId::FileOpenFile).into(),
+            open: open.clone(),
+        });
     let locale = panel.locale.clone();
     let geometry = panel.geometry.clone();
     let weak_panel = cx.weak_entity();
@@ -122,7 +129,7 @@ pub(super) fn render_conversation(
                             let resource = rows.clone();
                             let key = row.key;
                             let weak = weak_panel.clone();
-                            information::render(
+                            information::render_with_file_host(
                                 &row,
                                 expanded,
                                 information::InformationStyle {
@@ -133,6 +140,7 @@ pub(super) fn render_conversation(
                                 &locale,
                                 geometry.clone(),
                                 stamp,
+                                file_host.clone(),
                                 move |_, _, cx| {
                                     resource.update(cx, |resource, cx| {
                                         let next = !resource.is_expanded(&key.disclosure());
@@ -164,13 +172,12 @@ pub(super) fn render_conversation(
                                 blocks.clone(),
                                 serde_json::Value::Null,
                             );
-                            super::rows::message_row(
+                            super::rows::message_row_with_file_host(
                                 &message,
-                                false,
-                                false,
                                 &tokens,
                                 &locale,
                                 cx.theme().mono_font_family.clone(),
+                                file_host.clone(),
                             )
                             .1
                             .into_any_element()

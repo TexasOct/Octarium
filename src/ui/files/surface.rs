@@ -32,7 +32,10 @@ use crate::theme::{self, MaterialTokens};
 pub(crate) struct FilesExpansionChanged;
 
 #[derive(Clone, Debug)]
-pub(crate) struct FilesPanelOpened(pub(crate) WorkspaceFileId);
+pub(crate) struct FilesPanelOpened {
+    pub(crate) file_id: WorkspaceFileId,
+    pub(crate) explicit: bool,
+}
 
 pub(crate) struct FilesSurface {
     copy: FilesCopy,
@@ -484,7 +487,7 @@ impl FilesSurface {
         if self.closed {
             return;
         }
-        self.restoring.remove(file_id);
+        let explicit = !self.restoring.remove(file_id);
         if self.cancelled_restores.remove(file_id) {
             self.controller.update(cx, |controller, cx| {
                 controller.request_close(file_id, window, cx);
@@ -515,7 +518,10 @@ impl FilesSurface {
             })
         });
         self.select_file(Some(file_id.clone()), window, cx);
-        cx.emit(FilesPanelOpened(file_id.clone()));
+        cx.emit(FilesPanelOpened {
+            file_id: file_id.clone(),
+            explicit,
+        });
     }
 
     fn remove_file(

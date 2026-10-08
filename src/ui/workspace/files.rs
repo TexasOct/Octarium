@@ -67,6 +67,70 @@ pub(in crate::ui) fn schedule_files_expansion(
 }
 
 impl AppView {
+    pub(in crate::ui) fn session_file_open_sink(
+        &self,
+        id: &crate::domain::SessionId,
+        panel_id: gpui_kit::EntityId,
+        cx: &Context<Self>,
+    ) -> Option<crate::ui::sessions::panel::FileOpenSink> {
+        let origin = self.saved.metadata.active_workspace.clone()?;
+        let root = self.workspace.workspace_root.clone()?;
+        let surface = self.file_ui.files_surface.as_ref()?.downgrade();
+        let session = id.clone();
+        let owner = cx.weak_entity();
+        Some(std::sync::Arc::new(
+            move |target: &crate::ui::sessions::panel::FileTarget, window, cx| {
+                owner
+                    .update(cx, |view, cx| {
+                        if view.workspace_switch_committing()
+                            || view.shutdown.closing_sessions.contains(&session)
+                            || view.saved.metadata.active_workspace.as_ref() != Some(&origin)
+                            || view.saved.metadata.session_owner(&session) != Some(&origin)
+                            || view.session_ui.sessions.as_ref().and_then(|controller| {
+                                controller
+                                    .borrow()
+                                    .panel(&session)
+                                    .map(|panel| panel.entity_id())
+                            }) != Some(panel_id)
+                        {
+                            return false;
+                        }
+                        let Some(surface) = surface.upgrade() else {
+                            return false;
+                        };
+                        if view
+                            .file_ui
+                            .files_surface
+                            .as_ref()
+                            .is_none_or(|mounted| mounted.entity_id() != surface.entity_id())
+                        {
+                            return false;
+                        }
+                        let relative = if target.path.is_absolute() {
+                            target.path.strip_prefix(&root).ok()
+                        } else {
+                            Some(target.path.as_path())
+                        };
+                        let file = relative.and_then(|path| WorkspaceFileId::new(path).ok());
+                        let Some(file) = file else {
+                            view.shell.banner = Some(crate::ui::files::copy::translate(
+                                &mut view.locale.i18n,
+                                crate::ui::files::copy::FilesText::CannotOpen {
+                                    path: target.original.clone(),
+                                    error: crate::files::service::WorkspaceError::Denied,
+                                },
+                            ));
+                            cx.notify();
+                            return false;
+                        };
+                        // The retained editor resolves containment/canonical identity
+                        // off the UI thread; location metadata does not change the path.
+                        surface.update(cx, |surface, cx| surface.open_file(&file, window, cx)) != 0
+                    })
+                    .unwrap_or(false)
+            },
+        ))
+    }
     pub(in crate::ui) fn restore_workspace_drafts(
         &mut self,
         window: &mut Window,
@@ -168,11 +232,26 @@ impl AppView {
             cx.subscribe(&surface, move |_, emitter, event: &FilesPanelOpened, cx| {
                 let weak = view_weak.clone();
                 let surface = emitter.clone();
-                let file_id = event.0.clone();
+                let file_id = event.file_id.clone();
+                let explicit = event.explicit;
                 cx.spawn(async move |_window, cx| {
-                    let _ = weak.update_in(cx, |view, window, cx| {
-                        view.open_file_panel(&surface, &file_id, window, cx);
-                    });
+                    let _ =
+                        weak.update_in(cx, |view, window, cx| {
+                            view.open_file_panel(&surface, &file_id, window, cx);
+                            if explicit
+                                && !view.workspace_switch_committing()
+                                && view.file_ui.files_surface.as_ref().is_some_and(|mounted| {
+                                    mounted.entity_id() == surface.entity_id()
+                                })
+                                && let Some(dock) = view.workspace.workspace_dock.as_ref()
+                            {
+                                dock.select(
+                                    &crate::domain::workspace::WorkspaceTabKey::file(file_id),
+                                    window,
+                                    cx,
+                                );
+                            }
+                        });
                 })
                 .detach();
             });
@@ -219,6 +298,14 @@ impl AppView {
         cx: &mut Context<Self>,
     ) {
         if self.workspace_switch_committing() {
+            return;
+        }
+        if self
+            .file_ui
+            .files_surface
+            .as_ref()
+            .is_none_or(|mounted| mounted.entity_id() != surface.entity_id())
+        {
             return;
         }
         let Some(panel) = surface.read(cx).panel(file_id) else {
