@@ -23,3 +23,8 @@ libc.workspace = true
 [dev-dependencies]
 gpui-kit = { version = "=0.7.0", features = ["test-support"] }
 tempfile.workspace = true
+
+[[test]]
+name = "native_markdown_width"
+path = "tests/native_markdown_width.rs"
+harness = false

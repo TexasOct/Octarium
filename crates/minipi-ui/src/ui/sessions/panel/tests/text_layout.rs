@@ -471,3 +471,68 @@ fn panel_prose_text_roots_use_the_reading_column_text_width(cx: &mut TestAppCont
         });
     }
 }
+
+#[gpui_kit::test]
+fn original_screenshot_paragraph_reflows_and_copies_without_source_changes(
+    cx: &mut TestAppContext,
+) {
+    let stored = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/stream_original_overflow.md"
+    ));
+    let source = stored.strip_suffix('\n').expect("fixture final newline");
+    assert_eq!(source.len(), 3096);
+    assert_eq!(source.chars().count(), 1988);
+    assert!(!source.contains('\n'));
+    for appearance in [
+        crate::theme::AppearancePreference::Light,
+        crate::theme::AppearancePreference::Dark,
+    ] {
+        let (fixture, cx) = setup_fixture(cx, source, 848.);
+        cx.simulate_resize(size(px(2400.), px(2400.)));
+        cx.update(|window, cx| {
+            crate::theme::apply_theme(crate::theme::ThemePreset::default(), appearance, window, cx)
+        });
+        let tokens = cx.update(|_, cx| MaterialTokens::current(cx));
+        for width in [848., 836., 576., 406., 296., 848.] {
+            fixture.update(cx, |fixture, cx| {
+                fixture.width = width;
+                cx.notify();
+            });
+            draw(cx);
+            super::super::markdown::clear_text_root_observations();
+            draw(cx);
+            let roots = super::super::markdown::text_root_observations();
+            assert!(!roots.is_empty());
+            for root in roots {
+                assert_eq!(root.content_width, px(width));
+                assert_eq!(
+                    root.text_style.font_family.as_ref(),
+                    typography::MARKDOWN_FONT_FAMILY
+                );
+                assert_eq!(
+                    root.text_style.font_size.to_pixels(root.rem_size),
+                    typography::BODY_MEDIUM.size
+                );
+            }
+            cx.update(|window, _| {
+                let region = window.find("text-fixture").bounds();
+                let mut quads = run_quads(window, region, &[text_background()]);
+                let code_quads = run_quads(window, region, &[code_background(&tokens)]);
+                assert!(!quads.is_empty(), "ordinary text runs must paint");
+                assert!(
+                    code_quads.len() >= 52,
+                    "all 52 inline-code spans must paint"
+                );
+                quads.extend(code_quads);
+                assert!(
+                    quads
+                        .iter()
+                        .all(|quad| quad.right() <= region.right() + px(1.)),
+                    "{appearance:?}/{width}: painted overflow"
+                );
+            });
+            assert_eq!(copy_all(cx), source, "{appearance:?}/{width}: Source Copy");
+        }
+    }
+}

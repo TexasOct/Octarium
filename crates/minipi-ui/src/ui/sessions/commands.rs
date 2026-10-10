@@ -48,7 +48,8 @@ impl AppView {
             return;
         }
         let Some(workspace_root) = self.workspace.workspace_root.clone() else {
-            self.shell.push_banner("Select a workspace before starting a session".into());
+            self.shell
+                .push_banner("Select a workspace before starting a session".into());
             cx.notify();
             return;
         };
@@ -67,7 +68,8 @@ impl AppView {
             .map_err(|error| error.to_string())
             .and_then(|_| self.schedule_candidate_metadata(candidate))
         {
-            self.shell.push_banner(format!("Could not register session: {error}"));
+            self.shell
+                .push_banner(format!("Could not register session: {error}"));
             cx.notify();
             return;
         }
@@ -107,7 +109,8 @@ impl AppView {
             return;
         }
         if self.saved.metadata.session_owner(&id) != self.saved.metadata.active_workspace.as_ref() {
-            self.shell.push_banner("Import this session into its own workspace before opening it".into());
+            self.shell
+                .push_banner("Import this session into its own workspace before opening it".into());
             cx.notify();
             return;
         }

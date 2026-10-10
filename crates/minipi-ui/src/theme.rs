@@ -99,6 +99,15 @@ pub struct TypeToken {
 pub mod typography {
     use super::TypeToken;
     use gpui_kit::px;
+
+    // Pinned Base InlineFlow wraps ordinary spans using isolated-character
+    // widths. CoreText's system UI font can widen mixed CJK/Latin runs after
+    // shaping; this body family passes the native containment regression.
+    #[cfg(target_os = "macos")]
+    pub const MARKDOWN_FONT_FAMILY: &str = "Helvetica Neue";
+    #[cfg(not(target_os = "macos"))]
+    pub const MARKDOWN_FONT_FAMILY: &str = ".SystemUIFont";
+
     pub const LABEL_SMALL: TypeToken = TypeToken {
         size: px(11.0),
         line_height: px(16.0),

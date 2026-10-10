@@ -52,6 +52,54 @@ Use `MaterialTokens` for foreground, secondary text, links, selection, borders a
 
 At 400 and 1200 px in both themes, long URLs and inline/fenced code must wrap or remain inside an intentional local scroll region. Tables may scroll internally below their column floor. Verify the mask and actual horizontal scrolling; measuring only the full-width outer element does not establish containment.
 
+## Native font containment
+
+`MappedTextView` inherits `theme::typography::MARKDOWN_FONT_FAMILY` together
+with `BODY_MEDIUM` size and line height. On macOS this family is `Helvetica Neue`;
+other platforms retain `.SystemUIFont`. The macOS choice compensates for the
+pinned mixed-flow wrapper's isolated-character estimates without changing Base,
+the source, the Markdown AST or code fonts. It is a typography mitigation for
+the reproduced overflow, not a change to Base's wrapping algorithm.
+
+CoreText can give `.SystemUIFont` mixed CJK/Latin fragments a larger shaped width
+than the sum of isolated characters. The saved Stream paragraph reproduced
+54.5 px overflow at an 848 px text width. Disabling `kern` did not change that
+result. With the configured body family, the same paragraph remains contained
+at 848, 836, 576, 406 and 296 px, including restoration to 848 px. Do not infer
+the precise CoreText cause from this comparison.
+
+The default `TestAppContext` uses `NoopTextSystem`, which concealed the mismatch.
+The `native_markdown_width` target uses `harness = false` so macOS platform
+construction runs on the process main thread, then injects its text system into
+`TestAppContext::build_with_text_system`. Rendering still uses virtual
+`TestWindow`, stock Root and the existing registry TextView. No desktop window
+or system clipboard is involved. Its non-macOS branch reports that CoreText
+verification does not apply.
+
+| Observation | Required interpretation |
+| --- | --- |
+| Noop geometry passes | Virtual layout evidence; native font containment remains separate |
+| Native stock TextView contains the exact saved paragraph | The configured family passes the pinned mixed-flow case |
+| Production root resolves another family | Adapter regression, even if the native stock fixture passes |
+| Source Copy differs after resize | Source/selection regression; width containment alone is insufficient |
+| Deliberately overwide layout remains contained | The paint observation is ineffective and must be repaired |
+
+Run both controls:
+
+```sh
+cargo test -p minipi-ui --test native_markdown_width --locked --offline -j1
+cargo test -p minipi-ui --lib ui::sessions::panel::tests::text_layout:: --locked --offline -j1 -- --test-threads=1
+```
+
+The private adapter regression checks resolved font/size/width, painted ordinary
+and code runs, and complete Source Copy after resizing in both appearances.
+The native target checks the original, reduced, plain and mixed-punctuation
+inputs, plus an actual overwide negative control. Retain the exact original
+fixture bytes and the existing selection, table-wheel, chunk and scroll-anchor
+regressions. Neither target establishes native desktop pixels or all scripts'
+font behavior. Keep production module visibility private; do not retain the
+temporary diagnostic executable's widened module access in product source.
+
 ## Required regressions
 
 Test paragraphs, soft/hard breaks, inline code, strong/emphasis/strike, formatted headings, inline and reference links, autolinks/local targets, ordered starts, nested/multiline lists, quotes, rules, labelled longer/tilde fences, incomplete streams, GFM tables and tasks. Cover literal HTML/images/math, authored JSON and typed excluded output.

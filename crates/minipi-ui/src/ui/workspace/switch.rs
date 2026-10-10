@@ -38,7 +38,8 @@ impl AppView {
         cx: &mut Context<Self>,
     ) {
         if self.workspace_switch_committing() {
-            self.shell.push_banner(self.locale.i18n.tr(MessageId::WorkspaceWaitForClose, &[]));
+            self.shell
+                .push_banner(self.locale.i18n.tr(MessageId::WorkspaceWaitForClose, &[]));
             cx.notify();
             return;
         }
@@ -72,7 +73,8 @@ impl AppView {
             return;
         }
         let Some(workset) = self.saved.metadata.workspaces.get(&id) else {
-            self.shell.push_banner(self.locale.i18n.tr(MessageId::WorkspaceUnregistered, &[]));
+            self.shell
+                .push_banner(self.locale.i18n.tr(MessageId::WorkspaceUnregistered, &[]));
             cx.notify();
             return;
         };
@@ -82,7 +84,8 @@ impl AppView {
             .projects
             .contains_key(&workset.project_id)
         {
-            self.shell.push_banner(self.locale.i18n.tr(MessageId::WorkspaceMissingProject, &[]));
+            self.shell
+                .push_banner(self.locale.i18n.tr(MessageId::WorkspaceMissingProject, &[]));
             cx.notify();
             return;
         }
@@ -163,7 +166,9 @@ impl AppView {
                             if let Some(snapshot) = view.saved.metadata.snapshots.get(&id)
                                 && let Err(error) = dock.load(snapshot.dock.clone(), window, cx)
                             {
-                                view.shell.push_banner(format!("Could not restore workspace layout: {error}"));
+                                view.shell.push_banner(format!(
+                                    "Could not restore workspace layout: {error}"
+                                ));
                             }
                             view.workspace.workspace_dock = Some(dock);
                             let mut controller =
@@ -200,12 +205,10 @@ impl AppView {
                         });
                         view.confirm_workspace_switch(window, cx);
                     }
-                    Err(error) => {
-                        view.shell.push_banner(view.locale.i18n.tr(
-                            MessageId::WorkspaceUnavailableReason,
-                            &[("reason", UiValue::Text(error))],
-                        ))
-                    }
+                    Err(error) => view.shell.push_banner(view.locale.i18n.tr(
+                        MessageId::WorkspaceUnavailableReason,
+                        &[("reason", UiValue::Text(error))],
+                    )),
                 }
                 cx.notify();
             });
@@ -473,7 +476,8 @@ impl AppView {
                 self.continue_workspace_switch(window, cx);
             }
             outcome => {
-                self.shell.push_banner(format!("Session approval changed: {outcome:?}"));
+                self.shell
+                    .push_banner(format!("Session approval changed: {outcome:?}"));
                 cx.notify();
             }
         }
@@ -519,17 +523,20 @@ impl AppView {
         }
         let mut outgoing = self.saved.metadata.clone();
         if let Err(error) = self.capture_selected_workspace_snapshot(&mut outgoing, cx) {
-            self.shell.push_banner(format!("Could not snapshot the current workspace: {error}"));
+            self.shell
+                .push_banner(format!("Could not snapshot the current workspace: {error}"));
             cx.notify();
             return;
         }
         if let Err(error) = outgoing.validate() {
-            self.shell.push_banner(format!("Could not validate workspace state: {error}"));
+            self.shell
+                .push_banner(format!("Could not validate workspace state: {error}"));
             cx.notify();
             return;
         }
         if self.saved.persistence.is_none() {
-            self.shell.push_banner("GUI metadata persistence is unavailable; workspace unchanged".into());
+            self.shell
+                .push_banner("GUI metadata persistence is unavailable; workspace unchanged".into());
             cx.notify();
             return;
         }
@@ -540,7 +547,8 @@ impl AppView {
             .unwrap()
             .schedule(outgoing.clone())
         {
-            self.shell.push_banner(format!("Could not save outgoing workspace state: {error}"));
+            self.shell
+                .push_banner(format!("Could not save outgoing workspace state: {error}"));
             cx.notify();
             return;
         }
@@ -567,7 +575,8 @@ impl AppView {
             if let Err(error) = surface.update(cx, |surface, cx| {
                 surface.release_captured_drafts(&captured, window, cx)
             }) {
-                self.shell.push_banner(format!("File teardown failed after draft capture: {error}"));
+                self.shell
+                    .push_banner(format!("File teardown failed after draft capture: {error}"));
                 cx.notify();
                 return;
             }
@@ -781,7 +790,8 @@ impl AppView {
         if let Some(snapshot) = self.saved.metadata.snapshots.get(&id)
             && let Err(error) = dock.load(snapshot.dock.clone(), window, cx)
         {
-            self.shell.push_banner(format!("Could not restore workspace layout: {error}"));
+            self.shell
+                .push_banner(format!("Could not restore workspace layout: {error}"));
         }
         self.workspace.workspace_dock = Some(dock);
         let mut controller = crate::ui::sessions::controller::SessionController::new(

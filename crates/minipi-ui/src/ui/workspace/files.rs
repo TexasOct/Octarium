@@ -244,7 +244,8 @@ impl AppView {
             match tab {
                 RestoredTabDescriptor::Available(WorkspaceTabKey::Session { session_id }) => {
                     if self.saved.metadata.session_owner(&session_id) != owner.as_ref() {
-                        self.shell.push_banner(format!("Refused a foreign session tab: {session_id:?}"));
+                        self.shell
+                            .push_banner(format!("Refused a foreign session tab: {session_id:?}"));
                         continue;
                     }
                     if let Some(summary) = self.summary_for(&session_id, cx) {
@@ -509,12 +510,15 @@ impl AppView {
         }
         let paths = surface.read(cx).expanded_paths(cx);
         let Some(persistence) = self.saved.persistence.as_mut() else {
-            self.shell.push_banner("Could not save GUI metadata: persistence coordinator is unavailable".into());
+            self.shell.push_banner(
+                "Could not save GUI metadata: persistence coordinator is unavailable".into(),
+            );
             cx.notify();
             return;
         };
         if let Err(error) = schedule_files_expansion(&mut self.saved.metadata, persistence, paths) {
-            self.shell.push_banner(format!("Could not save GUI metadata: {error}"));
+            self.shell
+                .push_banner(format!("Could not save GUI metadata: {error}"));
             cx.notify();
         }
     }

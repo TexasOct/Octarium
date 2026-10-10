@@ -91,6 +91,7 @@ impl IntoElement for MappedTextView {
             // `Inline`/`StyledText` path and the inline-code `InlineFlow` path.
             .text_size(theme::typography::BODY_MEDIUM.size)
             .line_height(theme::typography::BODY_MEDIUM.line_height)
+            .font_family(theme::typography::MARKDOWN_FONT_FAMILY)
             .capture_action(|_: &SelectAll, window, cx| TextSelection::clear(window, cx))
             .child(super::text_layout::TextRootProbe::new(
                 self.view.into_any_element(),
