@@ -15,6 +15,8 @@ use gpui_kit::{
     canvas, div, px, rems, size,
 };
 
+#[path = "markdown/chunk_layout.rs"]
+pub(super) mod chunk_layout;
 #[path = "markdown/file_targets.rs"]
 mod file_targets;
 #[path = "markdown/html_literals.rs"]
@@ -26,9 +28,16 @@ mod references;
 #[cfg(test)]
 #[path = "markdown/tests.rs"]
 mod tests;
+#[path = "markdown/text_layout.rs"]
+mod text_layout;
 #[path = "markdown/updates.rs"]
 mod updates;
 pub(crate) use file_targets::{FileOpenHost, parse_file_target};
+#[cfg(test)]
+pub(super) use text_layout::{
+    ShapedText, TextRoot, clear as clear_text_root_observations,
+    recorded as text_root_observations, shape_lines as shape_text_lines,
+};
 pub(crate) type FileOpenSink = file_targets::FileOpenSink;
 pub(crate) type FileTarget = file_targets::FileTarget;
 
@@ -95,6 +104,50 @@ pub(super) fn source_comparisons() -> usize {
 #[cfg(test)]
 pub(super) fn document_state_replacements() -> usize {
     DOCUMENT_STATE_REPLACEMENTS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Test-only geometry of one windowed document, captured at render time from
+/// the chunk layout the frame was built against. `current` marks a height
+/// measured under the live layout key; a stale estimate reports `false`.
+#[cfg(test)]
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct ChunkGeometry {
+    pub(super) key_width: Option<f32>,
+    pub(super) key_fingerprint: Option<u64>,
+    pub(super) heights: Vec<Option<f32>>,
+    pub(super) current: Vec<bool>,
+    pub(super) visible: Vec<bool>,
+}
+
+#[cfg(test)]
+static CHUNK_GEOMETRY: std::sync::Mutex<std::collections::BTreeMap<String, ChunkGeometry>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+#[cfg(test)]
+pub(super) fn chunk_geometry_for(id: &str) -> Option<ChunkGeometry> {
+    CHUNK_GEOMETRY.lock().unwrap().get(id).cloned()
+}
+
+#[cfg(test)]
+fn record_chunk_geometry(owner: &str, layout: &chunk_layout::ChunkLayout) {
+    let mut heights = Vec::with_capacity(layout.len());
+    let mut current = Vec::with_capacity(layout.len());
+    let mut visible = Vec::with_capacity(layout.len());
+    for index in 0..layout.len() {
+        heights.push(layout.height(index).map(f32::from));
+        current.push(layout.is_current(index));
+        visible.push(layout.is_visible(index));
+    }
+    CHUNK_GEOMETRY.lock().unwrap().insert(
+        owner.to_owned(),
+        ChunkGeometry {
+            key_width: layout.key().map(|key| f32::from(key.width())),
+            key_fingerprint: layout.key().map(chunk_layout::LayoutKey::fingerprint),
+            heights,
+            current,
+            visible,
+        },
+    );
 }
 
 /// Ordinary output is eligible for rich text only after its owner excludes
@@ -254,9 +307,17 @@ fn text_style(tokens: &theme::MaterialTokens, mono: SharedString) -> TextViewSty
         .font_family(mono)
         .text_size(theme::typography::BODY_SMALL.size)
         .line_height(theme::typography::BODY_SMALL.line_height);
+    // Base retains the horizontal track at `max(viewport, sum of column floors)`.
+    // Its authored cell widths snap separately from the summed track width; a
+    // large number of narrow cells can therefore extend past the scroll range.
+    // Keep Base's shared column floors. A negative one-pixel trailing margin
+    // gives flex layout room to absorb per-cell rounding; cell padding keeps
+    // the text inside the viewport, including the final column.
+    // The track, padding, typography, and source mapping remain owned by Base.
     let mut table = gpui_kit::StyleRefinement::default();
     table.overflow.x = Some(Overflow::Scroll);
     let mut table_head = div().bg(tokens.surface.alpha(0.0));
+    let mut table_cell = div().mr(-px(1.));
     TextViewStyle::default()
         .with_foreground(tokens.on_surface)
         .with_muted_foreground(tokens.on_surface_variant)
@@ -280,6 +341,7 @@ fn text_style(tokens: &theme::MaterialTokens, mono: SharedString) -> TextViewSty
         })
         .with_table(table)
         .with_table_head(table_head.style().clone())
+        .with_table_cell(table_cell.style().clone())
 }
 
 /// HTML and images are source text, including their delimiters and targets.
@@ -1050,9 +1112,7 @@ fn styled_rich_text(
             .scrollable(false)
             .on_link_click(activate_link)
             .min_w_0()
-            .w_full()
-            .text_size(theme::typography::BODY_MEDIUM.size)
-            .line_height(theme::typography::BODY_MEDIUM.line_height),
+            .w_full(),
         *tokens,
         mono,
     )
@@ -1138,18 +1198,14 @@ struct DocumentState {
     updates: updates::DocumentUpdates,
     view: gpui_kit::Entity<gpui_kit::base::TextViewState>,
     fragments: FragmentCache,
-    heights: Vec<Option<gpui_kit::Pixels>>,
-    visible: Vec<bool>,
-    width: Option<gpui_kit::Pixels>,
+    layout: chunk_layout::ChunkLayout,
     select_all: Option<TextSelectionHandle>,
 }
 
 impl DocumentState {
     fn reset_chunks(&mut self) {
         let count = self.updates.chunks.len();
-        self.heights = vec![None; count];
-        self.visible = vec![false; count];
-        self.width = None;
+        self.layout.reset(count);
     }
 }
 
@@ -1226,14 +1282,13 @@ impl RenderOnce for MarkdownView {
         let state =
             window.use_keyed_state(format!("{}-document-state", self.id), cx, move |_, cx| {
                 let updates = updates::DocumentUpdates::new(source.clone());
-                let count = updates.chunks.len();
+                let mut layout = chunk_layout::ChunkLayout::new();
+                layout.reset(updates.chunks.len());
                 DocumentState {
                     view: cx.new(|cx| gpui_kit::base::TextViewState::markdown(&source, cx)),
                     updates,
                     fragments: FragmentCache::for_owner(owner),
-                    heights: vec![None; count],
-                    visible: vec![false; count],
-                    width: None,
+                    layout,
                     select_all: None,
                 }
             });
@@ -1342,12 +1397,12 @@ impl RenderOnce for MarkdownView {
             }
             state.select_all.clone()
         });
-        let (heights, visible) = state.read_with(cx, |state, _| {
-            (state.heights.clone(), state.visible.clone())
-        });
+        let layout = state.read_with(cx, |state, _| state.layout.clone());
         // The first chunk keeps the document's own observation ids so existing
         // heading/code selectors stay stable; later chunks are namespaced.
         let document_id = self.id.clone();
+        let metrics = chunk_layout::TextMetrics::theme(window.rem_size());
+        let mono = context.mono.clone();
         let root_focus = view.read(cx).focus_handle().clone();
         let mut stack = div()
             .id(format!("{document_id}-chunks"))
@@ -1357,6 +1412,8 @@ impl RenderOnce for MarkdownView {
             .gap(rems(0.5));
         let stack_focus = root_focus.clone();
         stack = stack.on_any_mouse_down(move |_, window, cx| stack_focus.focus(window, cx));
+        #[cfg(test)]
+        record_chunk_geometry(&document_id, &layout);
         for (index, range) in chunks.iter().enumerate() {
             let chunk_source: SharedString = match self.source.as_ref().get(range.clone()) {
                 Some(_) if range.start == 0 && range.end == self.source.len() => {
@@ -1365,17 +1422,24 @@ impl RenderOnce for MarkdownView {
                 Some(text) => SharedString::from(text.to_owned()),
                 None => SharedString::from(""),
             };
-            let measured = heights.get(index).copied().flatten();
-            let chunk_visible = visible.get(index).copied().unwrap_or(false);
+            // An offscreen chunk with a stored height (measured or a stale
+            // estimate) renders a spacer. Only a chunk that lays out real
+            // content may report a measurement, so an old spacer height can
+            // never be adopted as a new-width measurement.
+            let reserve = if layout.needs_layout(index) {
+                None
+            } else {
+                layout.height(index)
+            };
             let chunk_id = format!("{document_id}-chunk-{index}");
             let extensions_id = if index == 0 {
                 document_id.clone()
             } else {
                 chunk_id.clone()
             };
-            let content: AnyElement = match measured {
-                Some(height) if !chunk_visible => div().h(height).into_any_element(),
-                _ => {
+            let content: AnyElement = match reserve {
+                Some(height) => div().h(height).into_any_element(),
+                None => {
                     let fragment = context
                         .fragments
                         .fragment(chunk_source.as_ref(), &context.definitions);
@@ -1390,26 +1454,26 @@ impl RenderOnce for MarkdownView {
                 }
             };
             let probe_state = state.clone();
+            let measure = reserve.is_none();
+            let mono = mono.clone();
             let probe = canvas(
                 move |bounds, window, cx| {
                     let mut mask = window.content_mask().bounds;
                     mask.origin.y -= px(600.);
                     mask.size.height += px(1200.);
                     let intersects = bounds.intersects(&mask);
-                    probe_state.update(cx, |state, _| {
-                        if index >= state.heights.len() {
-                            return;
+                    let key =
+                        chunk_layout::LayoutKey::for_render(bounds.size.width, &mono, metrics);
+                    let measurement = measure.then_some(bounds.size.height);
+                    probe_state.update(cx, |state, cx| {
+                        let outcome = state.layout.observe(index, key, measurement, intersects);
+                        // Commit or advance the version, then arrange one
+                        // follow-up layout pass. Duplicate notifications on the
+                        // same entity coalesce, and a stable frame reports no
+                        // change, so this cannot loop.
+                        if outcome.version_changed || outcome.value_changed {
+                            cx.notify();
                         }
-                        let width = bounds.size.width;
-                        if state.width != Some(width) {
-                            if state.width.is_some() {
-                                state.heights.iter_mut().for_each(|height| *height = None);
-                                state.visible.iter_mut().for_each(|flag| *flag = false);
-                            }
-                            state.width = Some(width);
-                        }
-                        state.heights[index] = Some(bounds.size.height);
-                        state.visible[index] = intersects;
                     });
                 },
                 |_, (), _, _| {},

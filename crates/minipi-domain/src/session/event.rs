@@ -99,6 +99,9 @@ pub enum SessionEvent {
     BashUpdate {
         raw: Value,
     },
-    Diagnostic(String),
+    Diagnostic {
+        message: String,
+        origin: super::conversation::DiagnosticOrigin,
+    },
     Unknown(Value),
 }

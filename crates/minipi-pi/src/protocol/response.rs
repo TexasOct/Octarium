@@ -40,11 +40,74 @@ impl RpcResponseWire {
     }
 }
 
+/// Tolerant semantic projection of clear_queue data; raw responses stay unchanged.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ClearedQueue {
+    pub steering: Vec<String>,
+    pub follow_up: Vec<String>,
+}
+
+#[derive(Default, Deserialize)]
+struct ClearedQueueWire {
+    #[serde(default, deserialize_with = "codec::optional_strings")]
+    steering: Option<Vec<String>>,
+    #[serde(
+        default,
+        rename = "followUp",
+        deserialize_with = "codec::optional_strings"
+    )]
+    follow_up: Option<Vec<String>>,
+}
+
+pub fn decode_cleared_queue(data: Value) -> ClearedQueue {
+    let wire = super::settings::decode_payload::<ClearedQueueWire>(data).unwrap_or_default();
+    ClearedQueue {
+        steering: wire.steering.unwrap_or_default(),
+        follow_up: wire.follow_up.unwrap_or_default(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::RpcResponseWire;
     use crate::protocol::{DecodedRecord, decode_record};
     use serde_json::{Value, json};
+
+    #[test]
+    fn clear_queue_semantics_filter_lists_without_changing_response_raw_or_presence() {
+        for data in [
+            None,
+            Some(Value::Null),
+            Some(json!(false)),
+            Some(json!([])),
+            Some(json!({})),
+            Some(json!({"steering":null,"followUp":"wrong"})),
+            Some(
+                json!({"steering":["",42,"  \t\n",null,"後で 🦀","end"],"followUp":[{},"é\n",false,""]}),
+            ),
+        ] {
+            let mut raw = json!({"type":"response","id":"real","command":"clear_queue","success":true,"future":{"retain":[null,42]}});
+            if let Some(value) = data.clone() {
+                raw["data"] = value;
+            }
+            let DecodedRecord::Response(response) = decode_record(raw.clone()) else {
+                panic!("response routing");
+            };
+            let text = super::decode_cleared_queue(response.data.clone().unwrap_or(Value::Null));
+            if data
+                .as_ref()
+                .is_some_and(|d| d.get("steering").is_some_and(Value::is_array))
+            {
+                assert_eq!(text.steering, vec!["", "  \t\n", "後で 🦀", "end"]);
+                assert_eq!(text.follow_up, vec!["é\n", ""]);
+            } else {
+                assert_eq!(text, super::ClearedQueue::default());
+            }
+            assert_eq!(response.data, data);
+            assert_eq!(response.raw, raw);
+            assert_eq!(response.raw["future"], json!({"retain":[null,42]}));
+        }
+    }
 
     #[test]
     fn response_wire_matches_existing_tolerant_fields_and_raw() {

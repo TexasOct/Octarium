@@ -3,7 +3,8 @@ use super::{
     RuntimeEventKind, RuntimeState, SessionPanel, SessionResource, TestAppContext, TimelineItem,
     TimelineMarker, activate, json, message, paint, setup, setup_with_root,
 };
-use crate::domain::{ConversationPhase, StreamingMessage};
+use crate::domain::{ConversationPhase, DiagnosticOrigin, StreamingMessage};
+use crate::sessions::{SettingsIntent, SettingsStage};
 use crate::ui::sessions::panel::presentation::SectionKind;
 use gpui_kit::AppContext as _;
 use gpui_kit::component::ActiveTheme as _;
@@ -82,6 +83,15 @@ fn thinking(text: &str) -> TimelineItem {
         vec![ContentBlock::Thinking(text.into())],
         json!({"role":"assistant"}),
     ))
+}
+
+/// One stream diagnostic with an explicit origin. The retry tests build the
+/// retryable origin; every other row here is a plain, non-retryable failure.
+fn diagnostic(message: impl Into<String>, origin: DiagnosticOrigin) -> TimelineItem {
+    TimelineItem::Diagnostic {
+        message: message.into(),
+        origin,
+    }
 }
 fn theme(appearance: crate::theme::AppearancePreference, cx: &mut VisualTestContext) {
     cx.update(|window, cx| {
@@ -1692,7 +1702,7 @@ fn mixed_stream_rows_have_compact_rendered_gaps(cx: &mut TestAppContext) {
                 message: "notice".into(),
                 level: crate::pi::protocol::ExtensionNotificationLevel::Warning,
             },
-            TimelineItem::Diagnostic("error".into()),
+            diagnostic("error", DiagnosticOrigin::Unspecified),
         ],
         cx,
     );
@@ -1778,7 +1788,10 @@ fn user_bubbles_size_align_and_wrap_for_live_and_history_messages(cx: &mut TestA
                     .within("session-row-3")
                     .find("session-message-surface")
                     .bounds();
-                assert!((assistant.origin.x - column.origin.x).abs() < gpui_kit::px(12.));
+                assert_eq!(
+                    assistant.origin.x,
+                    column.origin.x + crate::theme::sizing::STREAM_CONTENT_INSET
+                );
             });
         }
     }
@@ -1793,7 +1806,10 @@ fn transcript_and_input_share_a_centered_bounded_column(cx: &mut TestAppContext)
         crate::theme::AppearancePreference::Dark,
     ] {
         theme(appearance, cx);
-        for width in [1200., 360.] {
+        // The middle entry puts the pane in the 880..912 px band, where a column
+        // capped only by the maximum width used to be wider than a composer frame
+        // that is also inset by `composer_spacing`'s `spacing::LG`.
+        for width in [1200., 590., 470., 360.] {
             cx.simulate_resize(gpui_kit::size(
                 gpui_kit::px(width * 2.),
                 gpui_kit::px(1600.),
@@ -1803,6 +1819,12 @@ fn transcript_and_input_share_a_centered_bounded_column(cx: &mut TestAppContext)
                 let pane = w.find("session-pane-left").bounds();
                 let c = w.find("session-reading-column-1").bounds();
                 let input = w.find("session-composer-column").bounds();
+                assert!(
+                    c.right() <= input.right(),
+                    "width {width}: the reading column reaches {:?} past the input container {:?}",
+                    c.right(),
+                    input.right()
+                );
                 assert!(c.size.width <= crate::theme::sizing::SESSION_CONTENT_MAX_WIDTH);
                 assert_eq!(c.origin.x, input.origin.x);
                 assert_eq!(c.size.width, input.size.width);
@@ -1836,8 +1858,13 @@ fn short_panel_keeps_single_frame_composer_visible_below_shrinking_transcript(
         assert!(outer.style().background.is_none());
         assert!(outer.style().border_color.is_none());
         assert_eq!(outer.style().border_widths, default.style().border_widths);
-        assert!(inner.style().background.is_some());
-        assert!(inner.style().border_color.is_some());
+        // The input area is exposed on the stream surface: no fill of its own, and
+        // one resting outline in the outline-variant role that focus recolours.
+        assert!(inner.style().background.is_none());
+        assert_eq!(
+            inner.style().border_color,
+            Some(tokens.outline_variant.alpha(0.65))
+        );
     });
     activate(&p, true, cx);
     cx.simulate_resize(gpui_kit::size(gpui_kit::px(720.), gpui_kit::px(420.)));
@@ -1880,7 +1907,7 @@ fn informational_rows_have_inline_content_without_standalone_title_lines(cx: &mu
     })
     .collect();
     items.extend([
-        TimelineItem::Diagnostic("real diagnostic failure".into()),
+        diagnostic("real diagnostic failure", DiagnosticOrigin::Unspecified),
         thinking("a brief thought"),
         TimelineItem::Unknown(crate::domain::UnknownTimelineItem {
             label: "custom event".into(),
@@ -1904,21 +1931,20 @@ fn informational_rows_have_inline_content_without_standalone_title_lines(cx: &mu
                 let row = w.within(format!("session-row-{i}"));
                 let text = row.find("session-detail-text-column").bounds().origin.x;
                 let icon = row.find("session-row-leading-icon").bounds().origin.x;
-                if i < 7 && i != 5 {
-                    assert_eq!(*text_x.get_or_insert(text), text);
-                    assert_eq!(*icon_x.get_or_insert(icon), icon);
+                // Every information row now leads with the same single 16 px
+                // affordance, so disclosure rows share the direct rows' offsets
+                // instead of reserving a second slot.
+                assert_eq!(*text_x.get_or_insert(text), text);
+                assert_eq!(*icon_x.get_or_insert(icon), icon);
+                if i == 5 || i == 7 {
+                    // The resting content is the semantic icon; the arrow shares
+                    // its box and only surfaces under the pointer.
+                    assert!(row.try_find("session-detail-expand-affordance").is_some());
+                    assert!(row.find("session-row-leading-icon").visible());
+                    assert!(!row.find("session-detail-leading-chevron").visible());
+                } else {
                     assert!(row.try_find("session-detail-expand-affordance").is_none());
                     assert!(row.find("session-detail-expanded-content").visible());
-                } else {
-                    assert_eq!(
-                        text,
-                        text_x.unwrap() + gpui_kit::px(16.) + crate::theme::spacing::XS
-                    );
-                    assert_eq!(
-                        icon,
-                        icon_x.unwrap() + gpui_kit::px(16.) + crate::theme::spacing::XS
-                    );
-                    assert!(row.find("session-detail-leading-chevron").visible());
                 }
             }
             assert!(
@@ -1951,7 +1977,7 @@ fn operational_rows_recede_behind_readable_assistant_prose(cx: &mut TestAppConte
             message("Readable answer.\nSecond line."),
             call("a", json!({"path":"src"})),
             result("missing", "output"),
-            TimelineItem::Diagnostic("diagnostic".into()),
+            diagnostic("diagnostic", DiagnosticOrigin::Unspecified),
         ],
         cx,
     );
@@ -2171,7 +2197,7 @@ fn raw_unknown_and_long_diagnostics_are_complete_without_disclosure(cx: &mut Tes
                 raw: json!({"payload":raw}),
                 source: crate::domain::TimelineSource::Live,
             }),
-            TimelineItem::Diagnostic(diag.clone()),
+            diagnostic(diag.clone(), DiagnosticOrigin::Unspecified),
         ],
         cx,
     );
@@ -2206,7 +2232,7 @@ fn row_roots_and_nested_details_have_no_persistent_card_style(cx: &mut TestAppCo
             thinking("thought"),
             call("a", json!({"path":"file"})),
             result("missing", "output"),
-            TimelineItem::Diagnostic("error".into()),
+            diagnostic("error", DiagnosticOrigin::Unspecified),
         ],
         cx,
     );
@@ -2226,6 +2252,7 @@ fn row_roots_and_nested_details_have_no_persistent_card_style(cx: &mut TestAppCo
                     tokens: &tokens,
                     mono: cx.theme().mono_font_family.clone(),
                     selection_focus: &p.read(cx).focus_handle,
+                    open_image: None,
                 },
                 &locale,
                 std::rc::Rc::default(),
@@ -2253,7 +2280,10 @@ fn long_tools_expand_while_long_diagnostics_are_always_complete(cx: &mut TestApp
         &r,
         vec![
             call("a", json!({"payload":"tool argument\n".repeat(60)})),
-            TimelineItem::Diagnostic("diagnostic line\n".repeat(60)),
+            diagnostic(
+                "diagnostic line\n".repeat(60),
+                DiagnosticOrigin::Unspecified,
+            ),
         ],
         cx,
     );
@@ -2278,6 +2308,112 @@ fn long_tools_expand_while_long_diagnostics_are_always_complete(cx: &mut TestApp
             Some("diagnostic line\n".repeat(60).as_str())
         );
     });
+}
+
+#[gpui_kit::test]
+fn diagnostic_retry_is_only_rendered_for_a_retryable_origin(cx: &mut TestAppContext) {
+    let (r, p, cx) = setup(cx, 0);
+    install(
+        &r,
+        vec![
+            diagnostic("model discovery failed", DiagnosticOrigin::ModelDiscovery),
+            diagnostic("malformed record", DiagnosticOrigin::Unspecified),
+        ],
+        cx,
+    );
+    activate(&p, true, cx);
+    draw(&p, cx);
+    let retryable = key(&p, 0, 0, cx);
+    let plain = key(&p, 1, 0, cx);
+    cx.update(|w, _| {
+        {
+            let row = w.within(retryable.clone());
+            let retry = row.find(format!("{retryable}-diagnostic-retry"));
+            assert_eq!(retry.role(), Some(gpui_kit::Role::Button));
+            assert_eq!(retry.label(), Some("Retry"));
+            // The payload keeps its own single copy affordance; retry does not
+            // replace or duplicate it.
+            assert_eq!(
+                row.find(format!("{retryable}-payload-0-0-copy")).label(),
+                Some("Copy payload")
+            );
+        }
+        // The plain origin gets no control at all.
+        assert!(
+            w.within(plain.clone())
+                .try_find(format!("{plain}-diagnostic-retry"))
+                .is_none()
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn diagnostic_retry_dispatches_the_settings_refresh_intent(cx: &mut TestAppContext) {
+    let (r, p, cx) = setup(cx, 0);
+    let intents = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let received = intents.clone();
+    let submissions = std::rc::Rc::new(std::cell::Cell::new(0));
+    let submitted = submissions.clone();
+    p.update(cx, |panel, _| {
+        panel.set_settings_sink(std::rc::Rc::new(move |id, intent, _| {
+            received.borrow_mut().push((id.clone(), intent));
+        }));
+        panel.set_submit_sink(std::rc::Rc::new(move |_, _, _| {
+            submitted.set(submitted.get() + 1);
+            true
+        }));
+    });
+    install(
+        &r,
+        vec![diagnostic(
+            "model discovery failed",
+            DiagnosticOrigin::ModelDiscovery,
+        )],
+        cx,
+    );
+    activate(&p, true, cx);
+    draw(&p, cx);
+    let retry = key(&p, 0, 0, cx);
+    cx.update(|window, cx| window.click(format!("{retry}-diagnostic-retry"), cx));
+    cx.run_until_parked();
+    assert_eq!(intents.borrow().len(), 1);
+    assert_eq!(intents.borrow()[0].0.0, "session-probe");
+    assert_eq!(intents.borrow()[0].1, SettingsIntent::Refresh);
+    assert_eq!(submissions.get(), 0);
+}
+
+#[gpui_kit::test]
+fn diagnostic_retry_is_disabled_while_a_settings_operation_is_pending(cx: &mut TestAppContext) {
+    let (r, p, cx) = setup(cx, 0);
+    let intents = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let received = intents.clone();
+    p.update(cx, |panel, _| {
+        panel.set_settings_sink(std::rc::Rc::new(move |_, intent, _| {
+            received.borrow_mut().push(intent);
+        }));
+    });
+    install(
+        &r,
+        vec![diagnostic(
+            "model discovery failed",
+            DiagnosticOrigin::ModelDiscovery,
+        )],
+        cx,
+    );
+    r.update(cx, |resource, cx| {
+        resource
+            .settings
+            .begin(SettingsStage::Loading, std::time::Instant::now());
+        cx.notify();
+    });
+    activate(&p, true, cx);
+    draw(&p, cx);
+    let retry = key(&p, 0, 0, cx);
+    // The locked Button omits its native disabled flag; activation proves
+    // suppression, as with the settings footer's pending retry.
+    cx.update(|window, cx| window.click(format!("{retry}-diagnostic-retry"), cx));
+    cx.run_until_parked();
+    assert!(intents.borrow().is_empty());
 }
 
 #[gpui_kit::test]
@@ -2328,10 +2464,25 @@ fn single_disclosure_stable_header_full_payload_and_detail_selection(cx: &mut Te
                 let header = row.find("session-detail-summary");
                 assert_eq!(header.bounds().size, before.0);
                 assert_eq!(header.label(), Some(before.2.as_str()));
+                // The expanded body keeps a small indent from the row edge rather
+                // than aligning under the header text column, which is what the
+                // retired 48 px inset produced.
+                let row_bounds = w.find("session-row-0").bounds();
+                let block = w
+                    .within(format!("{id}-Input"))
+                    .find(format!("{id}-payload-0-0"));
+                assert_eq!(
+                    block.bounds().origin.x,
+                    row_bounds.origin.x + super::super::information::BODY_INSET
+                );
+                assert!(block.bounds().origin.x < before.1);
                 let payload = w
                     .within(format!("{id}-Input"))
                     .find("session-detail-expanded-content");
-                assert_eq!(payload.bounds().origin.x, before.1);
+                assert_eq!(
+                    payload.bounds().origin.x,
+                    block.bounds().origin.x + crate::theme::spacing::MD
+                );
                 assert_eq!(
                     payload.label(),
                     Some(serde_json::to_string_pretty(&input).unwrap().as_str())
@@ -2397,7 +2548,10 @@ fn tools_and_thinking_collapse_and_direct_information_has_no_arrow_inset(cx: &mu
             false,
         ),
         (
-            TimelineItem::Diagnostic("complete diagnostic detail ".repeat(12)),
+            diagnostic(
+                "complete diagnostic detail ".repeat(12),
+                DiagnosticOrigin::Unspecified,
+            ),
             false,
         ),
         (
@@ -2423,42 +2577,62 @@ fn tools_and_thinking_collapse_and_direct_information_has_no_arrow_inset(cx: &mu
                 ));
                 draw(&p, cx);
                 let id = key(&p, 0, 0, cx);
+                // One reading-column offset per viewport width; the shared slot
+                // only has to hold across the information kinds of one width.
+                let mut leading = None;
+                // Merging the retired arrow slot and the semantic-icon slot into
+                // one affordance removed 16 px plus `spacing::XS` from disclosure
+                // rows, so no information kind may start further left than another.
                 let header = cx.update(|window, _| {
                     let row_bounds = window.find(id.clone()).bounds();
                     let row = window.within(id.clone());
+                    let icon = row.find("session-row-leading-icon");
+                    let column = row.find("session-detail-text-column");
+                    let slot = row.try_find("session-detail-expand-affordance");
+                    assert_eq!(icon.bounds().size.width, gpui_kit::px(16.));
                     assert_eq!(
-                        row.try_find("session-detail-leading-chevron").is_some(),
-                        tool_arrow
+                        icon.bounds().origin.x,
+                        row_bounds.origin.x + crate::theme::sizing::STREAM_CONTENT_INSET
                     );
-                    assert!(row.find("session-row-leading-icon").visible());
+                    assert_eq!(
+                        column.bounds().origin.x,
+                        icon.bounds().origin.x + gpui_kit::px(16.) + crate::theme::spacing::SM
+                    );
+                    assert_eq!(
+                        *leading.get_or_insert((icon.bounds().origin.x, column.bounds().origin.x)),
+                        (icon.bounds().origin.x, column.bounds().origin.x),
+                        "every information row leads with the same single affordance"
+                    );
                     if tool_arrow {
-                        assert_eq!(
-                            row.find("session-detail-expand-affordance")
-                                .bounds()
-                                .size
-                                .width,
-                            gpui_kit::px(16.)
-                        );
+                        // The slot is the one leading box: the semantic icon rests
+                        // in it and the arrow shares its bounds, surfacing only
+                        // under the pointer.
+                        let slot = slot.expect("a disclosure row keeps one affordance");
+                        assert_eq!(slot.bounds(), icon.bounds());
+                        assert!(icon.visible());
+                        let chevron = row.find("session-detail-leading-chevron");
+                        assert_eq!(chevron.bounds(), icon.bounds());
+                        assert!(!chevron.visible());
                         assert!(row.try_find("session-detail-expanded-content").is_none());
                         Some(row.find("session-detail-summary").bounds())
                     } else {
-                        assert!(row.try_find("session-detail-expand-affordance").is_none());
+                        assert!(slot.is_none());
+                        assert!(row.try_find("session-detail-leading-chevron").is_none());
                         assert!(row.try_find(format!("{id}-header")).is_none());
-                        let icon = row.find("session-row-leading-icon").bounds();
-                        let column = row.find("session-detail-text-column").bounds();
                         let payload = window
                             .within(format!("{id}-payload-0-0"))
                             .find("session-detail-expanded-content");
                         assert!(payload.visible());
-                        assert_eq!(
-                            icon.origin.x,
-                            row_bounds.origin.x + crate::theme::spacing::XS
+                        // Direct information keeps its payload block aligned with
+                        // the header text column. A filled payload insets the text
+                        // by its own horizontal padding; plain text stays flush.
+                        let block = window.find(format!("{id}-payload-0-0"));
+                        assert_eq!(block.bounds().origin.x, column.bounds().origin.x);
+                        let inset = payload.bounds().origin.x - block.bounds().origin.x;
+                        assert!(
+                            inset == gpui_kit::px(0.) || inset == crate::theme::spacing::MD,
+                            "payload text inset was {inset:?}"
                         );
-                        assert_eq!(
-                            column.origin.x,
-                            icon.origin.x + gpui_kit::px(16.) + crate::theme::spacing::SM
-                        );
-                        assert_eq!(payload.bounds().origin.x, column.origin.x);
                         None
                     }
                 });
@@ -2519,6 +2693,353 @@ fn tools_and_thinking_collapse_and_direct_information_has_no_arrow_inset(cx: &mu
                 cx.simulate_event(gpui_kit::KeyUpEvent { keystroke });
                 draw(&p, cx);
                 assert!(!expanded(&p, 0, 0, cx));
+            }
+        }
+    }
+}
+
+/// One leading affordance serves both glyphs: the semantic icon rests in it and
+/// the disclosure arrow takes over while the pointer is on that header, still
+/// pointing at the state a click would move to. The swap is driven by GPUI's
+/// group hover, so it is exercised here through real pointer input.
+#[gpui_kit::test]
+fn one_leading_affordance_swaps_to_the_disclosure_arrow_only_while_hovered(
+    cx: &mut TestAppContext,
+) {
+    let (r, p, cx) = setup(cx, 0);
+    activate(&p, true, cx);
+    install(
+        &r,
+        vec![
+            call("first-affordance", json!({"path":"/repo/first.rs"})),
+            call("second-affordance", json!({"path":"/repo/second.rs"})),
+            TimelineItem::Diagnostic {
+                message: "directly visible detail".into(),
+                origin: crate::domain::DiagnosticOrigin::Unspecified,
+            },
+        ],
+        cx,
+    );
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(2400.), gpui_kit::px(1600.)));
+    draw(&p, cx);
+    let first = key(&p, 0, 0, cx);
+    let second = key(&p, 1, 0, cx);
+    let direct = key(&p, 2, 0, cx);
+    // (semantic icon visible, arrow visible, announced affordance action)
+    let leading = |cx: &mut VisualTestContext, id: &str| {
+        cx.update(|window, _| {
+            let row = window.within(id.to_owned());
+            (
+                row.find("session-row-leading-icon").visible(),
+                row.try_find("session-detail-leading-chevron")
+                    .map(|chevron| chevron.visible()),
+                row.try_find("session-detail-expand-affordance")
+                    .and_then(|slot| slot.label().map(str::to_owned)),
+            )
+        })
+    };
+    // At rest only the semantic icon shows, in both disclosure rows alike.
+    assert_eq!(
+        leading(cx, &first),
+        (true, Some(false), Some("Expand full output".to_owned()))
+    );
+    assert_eq!(
+        leading(cx, &second),
+        (true, Some(false), Some("Expand full output".to_owned()))
+    );
+    // A row without disclosure never gains an arrow or an affordance slot.
+    assert_eq!(leading(cx, &direct), (true, None, None));
+    // The slot is the trigger, so a pointer on the header text leaves the
+    // semantic icon in place.
+    cx.update(|window, cx| {
+        window
+            .within(first.clone())
+            .hover("session-detail-text-column", cx)
+    });
+    draw(&p, cx);
+    assert_eq!(
+        leading(cx, &first),
+        (true, Some(false), Some("Expand full output".to_owned())),
+        "the header text must not reveal the arrow"
+    );
+    cx.update(|window, cx| {
+        window
+            .within(first.clone())
+            .hover("session-detail-expand-affordance", cx)
+    });
+    draw(&p, cx);
+    assert_eq!(
+        leading(cx, &first),
+        (false, Some(true), Some("Expand full output".to_owned())),
+        "the hovered affordance replaces the semantic icon with the arrow"
+    );
+    assert_eq!(
+        leading(cx, &second),
+        (true, Some(false), Some("Expand full output".to_owned())),
+        "a hovered row must not reveal another row's arrow"
+    );
+    assert_eq!(leading(cx, &direct), (true, None, None));
+    // Expanding flips the announced action, which is the same state that picks
+    // the chevron's direction. The click moves the pointer to the header centre,
+    // off the slot, so the arrow leaves and the slot is hovered again after.
+    cx.update(|window, cx| {
+        window
+            .within(first.clone())
+            .click(format!("{first}-header"), cx)
+    });
+    draw(&p, cx);
+    assert!(expanded(&p, 0, 0, cx));
+    assert_eq!(
+        leading(cx, &first),
+        (true, Some(false), Some("Collapse full output".to_owned()))
+    );
+    cx.update(|window, cx| {
+        window
+            .within(first.clone())
+            .hover("session-detail-expand-affordance", cx)
+    });
+    draw(&p, cx);
+    assert_eq!(
+        leading(cx, &first),
+        (false, Some(true), Some("Collapse full output".to_owned()))
+    );
+    // Leaving restores the semantic icon and keeps the announced action.
+    cx.simulate_mouse_move(
+        gpui_kit::point(gpui_kit::px(1.), gpui_kit::px(1.)),
+        None,
+        gpui_kit::Modifiers::default(),
+    );
+    draw(&p, cx);
+    assert_eq!(
+        leading(cx, &first),
+        (true, Some(false), Some("Collapse full output".to_owned()))
+    );
+    assert_eq!(
+        leading(cx, &second),
+        (true, Some(false), Some("Expand full output".to_owned()))
+    );
+}
+
+/// A labelled Input/Output section also names its payload's format, because
+/// structured JSON, source code and terminal output are not distinguishable
+/// from their own text. Plain text keeps the label alone, and a streaming
+/// argument buffer reads as unfinished JSON rather than as complete input.
+#[gpui_kit::test]
+fn labelled_sections_name_their_payload_format(cx: &mut TestAppContext) {
+    use crate::domain::settings::locale::SupportedLocale;
+    use crate::i18n::message::MessageId;
+    let (r, p, cx) = setup(cx, 0);
+    activate(&p, true, cx);
+    // Streaming arguments differ from their parsed value, which is what selects
+    // the incomplete-JSON payload.
+    let streaming = TimelineItem::Message(NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![ContentBlock::ToolCall {
+            id: "streaming".into(),
+            name: "read".into(),
+            arguments: json!({"path":"/repo/src/main.rs"}),
+            argument_buffer: "{\"path\":\"/repo/src/ma".into(),
+        }],
+        json!({"role":"assistant"}),
+    ));
+    let bash = TimelineItem::Message(NormalizedMessage::new(
+        MessageRole::BashExecution,
+        vec![ContentBlock::Text("$ cargo check".into())],
+        json!({"role":"bashExecution","command":"cargo check"}),
+    ));
+    let mut plain = NormalizedMessage::new(
+        MessageRole::ToolResult,
+        vec![ContentBlock::Text("three matching lines".into())],
+        json!({"role":"toolResult"}),
+    );
+    plain.tool_call_id = Some("plain".into());
+    plain.tool_name = Some("grep".into());
+    /// One fixture: its name, the timeline it installs, and each labelled
+    /// section with the format it must name (`None` for a section that must
+    /// stay unlabelled).
+    type Section = (&'static str, Option<MessageId>);
+    type Case = (&'static str, Vec<TimelineItem>, Vec<Section>);
+    let cases: Vec<Case> = vec![
+        (
+            "grouped tool call and result",
+            vec![
+                call("a", json!({"path":"/repo/src/main.rs"})),
+                result("a", "pub fn main() {}\n"),
+            ],
+            vec![
+                ("Input", Some(MessageId::SessionPayloadJson)),
+                ("Output", Some(MessageId::SessionPayloadCode)),
+            ],
+        ),
+        (
+            "streaming arguments",
+            vec![streaming],
+            vec![("Input", Some(MessageId::SessionPayloadIncompleteJson))],
+        ),
+        (
+            "bash execution",
+            vec![bash],
+            vec![("Output", Some(MessageId::SessionPayloadTerminal))],
+        ),
+        (
+            "plain text result",
+            vec![TimelineItem::Message(plain)],
+            vec![("Output", None)],
+        ),
+    ];
+    for locale in [SupportedLocale::EnUs, SupportedLocale::ZhCn] {
+        p.update_in(cx, |panel, window, cx| panel.set_locale(locale, window, cx));
+        for (name, items, sections) in &cases {
+            install(&r, items.clone(), cx);
+            if !expanded(&p, 0, 0, cx) {
+                click(&p, 0, 0, cx);
+            }
+            for appearance in [
+                crate::theme::AppearancePreference::Light,
+                crate::theme::AppearancePreference::Dark,
+            ] {
+                theme(appearance, cx);
+                for width in [400., 1200.] {
+                    cx.simulate_resize(gpui_kit::size(
+                        gpui_kit::px(width * 2.),
+                        gpui_kit::px(1600.),
+                    ));
+                    draw(&p, cx);
+                    let id = key(&p, 0, 0, cx);
+                    let expected: Vec<(String, Option<String>)> = p.read_with(cx, |panel, _| {
+                        sections
+                            .iter()
+                            .map(|(section, format)| {
+                                (
+                                    section.to_string(),
+                                    format.map(|format| panel.locale.text(format)),
+                                )
+                            })
+                            .collect()
+                    });
+                    cx.update(|window, _| {
+                        for (section, format) in &expected {
+                            let section_id = format!("{id}-{section}");
+                            assert!(
+                                window
+                                    .within(section_id.clone())
+                                    .find("session-detail-expanded-content")
+                                    .visible(),
+                                "{name}: {section} body is not visible"
+                            );
+                            match (format, window.within(section_id).try_find("payload-format")) {
+                                (Some(format), Some(chip)) => assert_eq!(
+                                    chip.label(),
+                                    Some(format.as_str()),
+                                    "{name}: {section} format label"
+                                ),
+                                (Some(format), None) => {
+                                    panic!("{name}: {section} is missing the {format} label")
+                                }
+                                (None, Some(chip)) => panic!(
+                                    "{name}: {section} should not name a format, found {:?}",
+                                    chip.label()
+                                ),
+                                (None, None) => {}
+                            }
+                        }
+                    });
+                }
+            }
+        }
+    }
+}
+
+/// Every expanded payload owns a copy control, and each one writes that payload's
+/// exact source: a control never copies a sibling's text, a Thinking body is
+/// covered even though its section carries no label row, and the control works
+/// beside the selection-Copy path rather than replacing it.
+#[gpui_kit::test]
+fn expanded_payload_copy_controls_write_their_own_source(cx: &mut TestAppContext) {
+    use crate::domain::settings::locale::SupportedLocale;
+    use crate::i18n::message::MessageId;
+    use gpui_kit::ClipboardItem;
+    const SENTINEL: &str = "minipi-copy-sentinel";
+    let clipboard = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .unwrap_or_default()
+        })
+    };
+    let (r, p, cx) = setup(cx, 0);
+    activate(&p, true, cx);
+    install(
+        &r,
+        vec![
+            call("a", json!({"path":"/repo/src/main.rs"})),
+            result("a", "pub fn main() {}\n"),
+            thinking("literal **thought** markers"),
+        ],
+        cx,
+    );
+    // Each case names its timeline source and the sections inside its row, with
+    // the index each section occupies so the payload ids can be derived.
+    type Section = (&'static str, usize);
+    type Case = (&'static str, usize, Vec<Section>);
+    let cases: Vec<Case> = vec![
+        (
+            "grouped tool call and result",
+            0,
+            vec![("Input", 0), ("Output", 1)],
+        ),
+        ("thinking", 2, vec![("Detail", 0)]),
+    ];
+    for locale in [SupportedLocale::EnUs, SupportedLocale::ZhCn] {
+        p.update_in(cx, |panel, window, cx| panel.set_locale(locale, window, cx));
+        for (name, source, sections) in &cases {
+            if !expanded(&p, *source, 0, cx) {
+                click(&p, *source, 0, cx);
+            }
+            draw(&p, cx);
+            let id = key(&p, *source, 0, cx);
+            let label = p.read_with(cx, |panel, _| {
+                panel.locale.text(MessageId::SessionCopyPayload)
+            });
+            for (section, index) in sections {
+                let payload_id = format!("{id}-payload-{index}-0");
+                let copy_id = format!("{payload_id}-copy");
+                let control_id = format!("{payload_id}-copy-control");
+                let (expected, control_inside) = cx.update(|window, _| {
+                    let payload = window.within(payload_id.clone());
+                    let expected = payload
+                        .find("session-detail-expanded-content")
+                        .label()
+                        .unwrap_or_else(|| panic!("{name}: {section} has no payload text"))
+                        .to_string();
+                    // A missing control panics here rather than passing quietly.
+                    let control = window.find(copy_id.clone());
+                    assert_eq!(
+                        control.label(),
+                        Some(label.as_str()),
+                        "{name}: {section} copy control label"
+                    );
+                    let payload_bounds = window.find(payload_id.clone()).bounds();
+                    (
+                        expected,
+                        payload_bounds.contains(&control.bounds().center()),
+                    )
+                });
+                assert!(
+                    control_inside,
+                    "{name}: {section} copy control escaped its payload"
+                );
+                // A sentinel makes a click that never reached the control visible
+                // instead of silently matching whatever was already on the clipboard.
+                cx.update(|_, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(SENTINEL.into()))
+                });
+                cx.update(|window, cx| window.click(control_id, cx));
+                assert_eq!(
+                    clipboard(cx),
+                    expected,
+                    "{name}: {section} copy wrote the wrong source"
+                );
             }
         }
     }
@@ -2957,7 +3478,10 @@ fn observed_stream_disclosure_survives_batched_completion_and_next_epoch(cx: &mu
             ),
         });
         r.apply_pi_event(PiEvent::AgentSettled);
-        r.apply_pi_event(PiEvent::Diagnostic("later notice".into()));
+        r.apply_pi_event(PiEvent::Diagnostic {
+            message: "later notice".into(),
+            origin: DiagnosticOrigin::Unspecified,
+        });
         cx.notify();
     });
     draw(&p, cx);
@@ -2987,7 +3511,7 @@ fn restore_is_verified_after_layout_and_user_navigation_cancels_old_request(
     r.update(cx, |r, cx| {
         r.conversation_mut()
             .timeline
-            .insert(0, TimelineItem::Diagnostic("inserted".into()));
+            .insert(0, diagnostic("inserted", DiagnosticOrigin::Unspecified));
         cx.notify();
     });
     cx.update(|w, cx| w.draw(cx).clear(cx));
@@ -3022,9 +3546,10 @@ fn restore_is_verified_after_layout_and_user_navigation_cancels_old_request(
         assert!(p.restore_request.is_none());
     });
     r.update(cx, |r, cx| {
-        r.conversation_mut()
-            .timeline
-            .insert(0, TimelineItem::Diagnostic("second insertion".into()));
+        r.conversation_mut().timeline.insert(
+            0,
+            diagnostic("second insertion", DiagnosticOrigin::Unspecified),
+        );
         cx.notify();
     });
     cx.update(|w, cx| w.draw(cx).clear(cx));
@@ -3075,7 +3600,7 @@ fn scrollbar_restore_race(cx: &mut TestAppContext, drag: bool) {
     r.update(cx, |r, cx| {
         r.conversation_mut()
             .timeline
-            .insert(0, TimelineItem::Diagnostic("inserted".into()));
+            .insert(0, diagnostic("inserted", DiagnosticOrigin::Unspecified));
         cx.notify();
     });
     cx.update(|w, cx| w.draw(cx).clear(cx));
@@ -3169,7 +3694,8 @@ fn scrollbar_track_cancels_same_row_pending_restore(cx: &mut TestAppContext) {
 fn scroller_rejects_invalid_indexes_sanitizes_offsets_and_clamps_collapse(cx: &mut TestAppContext) {
     let (r, p, cx) = setup(cx, 0);
     let mut items = vec![result("unknown", &"line output\n".repeat(120))];
-    items.extend((0..100).map(|i| TimelineItem::Diagnostic(format!("notice {i}"))));
+    items
+        .extend((0..100).map(|i| diagnostic(format!("notice {i}"), DiagnosticOrigin::Unspecified)));
     install(&r, items, cx);
     activate(&p, true, cx);
     draw(&p, cx);
@@ -3371,4 +3897,245 @@ fn measured_output_with_metadata_splits_to_its_header_without_explicit_navigatio
     assert_eq!(top.item_ix, location);
     assert_eq!(top.offset_in_item, gpui_kit::px(0.));
     assert!(expanded(&p, 1, 0, cx));
+}
+
+#[gpui_kit::test]
+fn wide_markdown_table_stays_inside_the_reading_column(cx: &mut TestAppContext) {
+    let (r, p, cx) = setup(cx, 0);
+    activate(&p, true, cx);
+    // One cell holds an unbreakable token wider than the column, and the prose
+    // around the table must still wrap at the column rather than at the table.
+    let long = "/Users/someone/Workspace/a-very-long-project-name/crates/minipi-ui/src/ui/sessions/panel/markdown.rs";
+    let source = format!(
+        "布局说明见下表：\n\n| 目录 | 角色 | 对应实验 |\n|---|---|---|\n| mr/ | MapReduce coordinator / worker / rpc | Lab 1 |\n| main/ | 多个独立入口 {long} | Lab 1 及历史入口 |\n| models1/ | kv.go, KV 语义模型 | Lab 2 |\n\n这一段文字应该按阅读列换行，而不是被上面的表格撑宽，因为表格的轨道宽度不应该参与文档的宽度测量。"
+    );
+    let table_span = source.find('|').expect("table start");
+    install(
+        &r,
+        vec![TimelineItem::Message(NormalizedMessage::new(
+            MessageRole::Assistant,
+            vec![ContentBlock::Text(source)],
+            json!({"role":"assistant"}),
+        ))],
+        cx,
+    );
+    for width in [1200., 360.] {
+        cx.simulate_resize(gpui_kit::size(
+            gpui_kit::px(width * 2.),
+            gpui_kit::px(1600.),
+        ));
+        draw(&p, cx);
+        cx.update(|w, _| {
+            let column = w.find("session-reading-column-0").bounds();
+            let markdown = w.find("session-message-prose").bounds();
+            // The render area is the bounded row width, not a fit-content one, so
+            // the table wraps inside it instead of measuring the document wider.
+            let bounded = column.size.width - crate::theme::sizing::STREAM_CONTENT_INSET * 2.;
+            assert_eq!(
+                markdown.size.width, bounded,
+                "window {width}: the Markdown render area must be the bounded row width"
+            );
+            assert!(
+                w.try_find(("table", table_span)).is_none()
+                    || w.find(("table", table_span)).bounds().size.width <= bounded,
+                "window {width}: the table block measures wider than its render area"
+            );
+            assert!(
+                markdown.size.width <= crate::theme::sizing::SESSION_CONTENT_MAX_WIDTH,
+                "window {width}: markdown root measured {:?} wide, column {:?}",
+                markdown.size,
+                column.size
+            );
+            assert!(
+                markdown.right() <= column.right() + gpui_kit::px(1.),
+                "window {width}: markdown right {:?} passes the column right {:?}",
+                markdown.right(),
+                column.right()
+            );
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn no_stream_content_crosses_the_user_bubble_right_boundary(cx: &mut TestAppContext) {
+    use crate::domain::DiagnosticOrigin;
+    let (r, p, cx) = setup(cx, 0);
+    activate(&p, true, cx);
+    install(
+        &r,
+        vec![
+            TimelineItem::Message(NormalizedMessage::new(
+                MessageRole::User,
+                vec![ContentBlock::Text("你好".into())],
+                json!({"role":"user"}),
+            )),
+            TimelineItem::Message(NormalizedMessage::new(
+                MessageRole::Assistant,
+                vec![ContentBlock::Text(
+                    "正文段落需要足够长才能看出右边界在哪里，所以这里重复一些文字。".repeat(8),
+                )],
+                json!({"role":"assistant"}),
+            )),
+            call("boundary", json!({"path":"/repo/main.rs"})),
+            TimelineItem::Diagnostic {
+                message: "直接显示的信息也应该停在同一条右边界上。".repeat(4),
+                origin: DiagnosticOrigin::Unspecified,
+            },
+        ],
+        cx,
+    );
+    click(&p, 2, 0, cx);
+    draw(&p, cx);
+    let tool = key(&p, 2, 0, cx);
+    let diagnostic = key(&p, 3, 0, cx);
+    for width in [1200., 360.] {
+        cx.simulate_resize(gpui_kit::size(
+            gpui_kit::px(width * 2.),
+            gpui_kit::px(1600.),
+        ));
+        draw(&p, cx);
+        cx.update(|w, _| {
+            // The user bubble is the reference boundary for every other row.
+            let bubble = w
+                .within("session-row-0")
+                .find("session-user-bubble")
+                .bounds()
+                .right();
+            // The stream content shares the column with the bubble and is inset by
+            // `STREAM_CONTENT_INSET` on both sides, so the bubble's own right edge
+            // is the boundary it must stay within.
+            let limit = bubble;
+            let assistant = w
+                .within("session-row-1")
+                .find("session-message-prose")
+                .bounds()
+                .right();
+            let payload = w
+                .within(tool.clone())
+                .find("session-detail-expanded-content")
+                .bounds()
+                .right();
+            // `session-diagnostic-content` is the full-width body box, so its own
+            // bounds are the row edge; the payload inside it is the content edge.
+            let direct = w
+                .within("session-row-3")
+                .find(format!("{diagnostic}-payload-0-0"))
+                .bounds()
+                .right();
+            for (name, right) in [
+                ("assistant markdown", assistant),
+                ("expanded payload", payload),
+                ("direct information", direct),
+            ] {
+                assert!(
+                    right <= limit,
+                    "window {width}: {name} right {right:?} crosses the bubble boundary {limit:?} (bubble {bubble:?})"
+                );
+            }
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn no_painted_transcript_content_crosses_the_shared_right_boundary(cx: &mut TestAppContext) {
+    let (r, p, cx) = setup(cx, 0);
+    activate(&p, true, cx);
+    // The shape from the reported screenshot: headings, an inline-code chip, a
+    // fenced code block, a blockquote and long CJK prose.
+    let source = [
+        "### 现状核对",
+        "",
+        "3A 目前是过的：",
+        "",
+        "```",
+        "go test -run '3A' -count=1 ./raft1/   ->  ok  6.5840/raft1  13.801s",
+        "```",
+        "",
+        "但加 `-race` 之后 TestManyElections3A 直接失败，这就是进 3B 之前该处理的部分。",
+        "",
+        "> Read at 0x1a2b3c4d5e6f by goroutine 42",
+        "",
+        "报告里出现的行号还包括 172、199、273、284、344、386。修法很简单：sendHeartbeat 开头加锁取 term，Call 返回后再加锁判断任期和状态；becomeLeader 派生出的那些 goroutine 同理。",
+    ]
+    .join("\n");
+    install(
+        &r,
+        vec![TimelineItem::Message(NormalizedMessage::new(
+            MessageRole::Assistant,
+            vec![ContentBlock::Text(source)],
+            json!({"role":"assistant"}),
+        ))],
+        cx,
+    );
+    for width in [1200., 900.] {
+        cx.simulate_resize(gpui_kit::size(
+            gpui_kit::px(width * 2.),
+            gpui_kit::px(1600.),
+        ));
+        draw(&p, cx);
+        cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let column = window.find("session-reading-column-0").bounds();
+            // Every row insets its content by `STREAM_CONTENT_INSET` from the
+            // reading column's right edge, which is the input container's right
+            // edge.
+            let boundary = column.right() - crate::theme::sizing::STREAM_CONTENT_INSET;
+            let composer_top = window.find("session-composer-column").bounds().top();
+            // Content lives inside the reading column; anything above it is chrome.
+            let column_top = gpui_kit::ScaledPixels::from(column.top().as_f32() * scale);
+            let boundary = gpui_kit::ScaledPixels::from(boundary.as_f32() * scale);
+            let composer_top = gpui_kit::ScaledPixels::from(composer_top.as_f32() * scale);
+            let left = gpui_kit::ScaledPixels::from(column.left().as_f32() * scale);
+            let offenders = window
+                .painted_quads()
+                .into_iter()
+                // Skip the full-bleed pane fills; keep quads that start inside the
+                // reading column and sit above the composer.
+                .filter(|q| {
+                    q.bounds.origin.x >= left
+                        && q.bounds.origin.y >= column_top
+                        && q.bounds.origin.y < composer_top
+                        // A fractional layout may land on a sub-pixel edge.
+                        && q.bounds.right() > boundary + gpui_kit::ScaledPixels::from(scale)
+                })
+                .map(|q| (q.bounds.origin.x, q.bounds.origin.y, q.bounds.right()))
+                .collect::<Vec<_>>();
+            assert!(
+                offenders.is_empty(),
+                "window {width}: boundary {boundary:?} column left {left:?}: {} quads cross (x, y, right in scaled px): {:?}",
+                offenders.len(),
+                &offenders[..offenders.len().min(8)]
+            );
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn a_scrollable_stream_keeps_the_composer_column(cx: &mut TestAppContext) {
+    // The short fixtures above never scroll, so they never paint a scrollbar.
+    // A long stream does, and that is the case the shared content box has to
+    // survive: the reading column and the composer frame must still be one box.
+    let (_, p, cx) = setup(cx, 60);
+    activate(&p, true, cx);
+    for width in [1200., 470.] {
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(width * 2.), gpui_kit::px(700.)));
+        draw(&p, cx);
+        cx.update(|w, _| {
+            let input = w.find("session-composer-column").bounds();
+            let column = (0..60usize)
+                .find_map(|index| {
+                    w.try_find(format!("session-reading-column-{index}"))
+                        .map(|snapshot| snapshot.bounds())
+                })
+                .expect("a scrollable stream paints at least one reading column");
+            assert_eq!(column.origin.x, input.origin.x, "width {width}");
+            assert_eq!(column.size.width, input.size.width, "width {width}");
+            assert!(
+                column.right() <= input.right(),
+                "width {width}: column {:?} input {:?}",
+                column.right(),
+                input.right()
+            );
+        });
+    }
 }

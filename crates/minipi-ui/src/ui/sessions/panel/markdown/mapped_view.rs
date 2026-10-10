@@ -82,8 +82,19 @@ impl IntoElement for MappedTextView {
         div()
             .min_w_0()
             .w_full()
+            // Keep the text root wrapping on its own inherited typography even
+            // if an ancestor carries `white-space: nowrap`; Base's `InlineFlow`
+            // only wraps when the resolved `white_space` is `Normal`.
+            .whitespace_normal()
+            // The adapter, not the Base text root, owns the body typography, so
+            // the same resolved size and line height reach both the ordinary
+            // `Inline`/`StyledText` path and the inline-code `InlineFlow` path.
+            .text_size(theme::typography::BODY_MEDIUM.size)
+            .line_height(theme::typography::BODY_MEDIUM.line_height)
             .capture_action(|_: &SelectAll, window, cx| TextSelection::clear(window, cx))
-            .child(self.view)
+            .child(super::text_layout::TextRootProbe::new(
+                self.view.into_any_element(),
+            ))
             .into_element()
     }
 }

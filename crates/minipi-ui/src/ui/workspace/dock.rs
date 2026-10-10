@@ -105,7 +105,8 @@ impl AppView {
             .capture_selected_workspace_snapshot(&mut candidate, cx)
             .and_then(|_| self.schedule_candidate_metadata(candidate));
         if let Err(error) = result {
-            self.shell.banner = Some(format!("Could not save GUI metadata: {error}"));
+            self.shell
+                .push_banner(format!("Could not save GUI metadata: {error}"));
         }
     }
 }
@@ -546,6 +547,12 @@ mod tests {
             let stale = known.downgrade();
             let known_id = known.entity_id();
             let unknown_id = dock.unavailable[1].entity_id();
+            // `AppView::new` parks the real startup load before this fixture
+            // overrides metadata, so the developer's persisted workspace can
+            // already have queued restore ids. Clear them so the manual seed
+            // below is the only pending session and the close assertion is
+            // deterministic rather than dependent on the machine's state.
+            view.workspace.restore_pending_sessions.clear();
             view.workspace
                 .restore_pending_sessions
                 .push(session.clone());

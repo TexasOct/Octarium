@@ -9,7 +9,10 @@ use crate::domain::session::message::{
     ContentBlock, MessageRole, MessageVisibility, NormalizedMessage,
 };
 use crate::domain::{ConversationPhase, TimelineItem};
-use crate::sessions::{BlockIdentity, SessionResource};
+use crate::sessions::BlockIdentity;
+#[cfg(test)]
+use crate::sessions::SessionResource;
+use crate::ui::sessions::resource::TranscriptRead;
 
 #[cfg(test)]
 mod tests;
@@ -49,7 +52,9 @@ pub(super) enum InformationKind {
     Thinking,
     Terminal,
     Notice(crate::domain::session::message::ExtensionNotificationLevel),
-    Diagnostic,
+    /// A failure record with its typed origin. The origin, not the message
+    /// text, decides whether the row can offer a retry.
+    Diagnostic(crate::domain::DiagnosticOrigin),
     Marker(crate::domain::MarkerKind),
     Raw,
     Image,
@@ -347,7 +352,7 @@ impl Presentation {
                 ),
                 Operation::Boundary,
             ),
-            ContentBlock::Image { mime_type } => (
+            ContentBlock::Image { mime_type, .. } => (
                 Self::info(
                     InformationKind::Image,
                     mime_type.clone(),
@@ -618,8 +623,8 @@ impl Presentation {
                     || message.chars().any(char::is_whitespace)
                         && tool_summary::bounded(message) != *message,
             ),
-            TimelineItem::Diagnostic(message) => Self::info(
-                InformationKind::Diagnostic,
+            TimelineItem::Diagnostic { message, origin } => Self::info(
+                InformationKind::Diagnostic(*origin),
                 None,
                 tool_summary::bounded(message),
                 vec![Content::text(message.clone())],
@@ -665,12 +670,11 @@ impl Presentation {
         }
     }
 
-    fn refresh_sources(&mut self, resource: &SessionResource) {
-        let revision = resource.transcript_revision();
+    fn refresh_sources(&mut self, revision: TranscriptRead<'_>) {
         if self.source_revision == Some(revision.sources) {
             return;
         }
-        let timeline = &resource.conversation().timeline;
+        let timeline = revision.timeline;
         self.call_counts.clear();
         self.result_counts.clear();
         for item in timeline {
@@ -790,23 +794,17 @@ impl Presentation {
         self.source_revision = Some(revision.sources);
     }
 
-    fn refresh_stream(&mut self, resource: &SessionResource) {
-        let revision = resource.transcript_revision();
+    fn refresh_stream(&mut self, revision: TranscriptRead<'_>) {
         if self.stream_revision == Some(revision.stream)
             && self.stream_source_revision == self.source_revision
         {
             return;
         }
         self.stream_source_revision = self.source_revision;
-        let semantics = revision.active.as_ref().or(revision.retained.as_ref());
+        let semantics = revision.active.or(revision.retained);
         let epoch = semantics.map(|s| (s.epoch, s.generation));
         let old = std::mem::take(&mut self.stream);
-        if let Some(stream) = resource
-            .conversation()
-            .streaming
-            .as_ref()
-            .filter(|_| !resource.conversation().streaming_hidden)
-        {
+        if let Some(stream) = revision.streaming.filter(|_| !revision.streaming_hidden) {
             let role = semantics
                 .map(|s| s.role.clone())
                 .unwrap_or(MessageRole::Assistant);
@@ -894,19 +892,27 @@ impl Presentation {
 
     /// Refresh cached payloads, then form only the pairs permitted by viewport
     /// policy. Existing invalid pairs always disappear on this pass.
+    #[cfg(test)]
     pub(super) fn update(
         &mut self,
         resource: &SessionResource,
         may_form: impl Fn(&DisplayRow, &DisplayRow) -> bool,
     ) -> bool {
+        self.update_read(TranscriptRead::from_legacy(resource), may_form)
+    }
+
+    pub(super) fn update_read(
+        &mut self,
+        conversation: TranscriptRead<'_>,
+        may_form: impl Fn(&DisplayRow, &DisplayRow) -> bool,
+    ) -> bool {
         self.previous_rows = None;
         self.changed_rows = None;
         let previous_source_revision = self.source_revision;
-        self.refresh_sources(resource);
-        self.refresh_stream(resource);
-        let conversation = resource.conversation();
+        self.refresh_sources(conversation);
+        self.refresh_stream(conversation);
         let placeholder = !conversation.streaming_hidden
-            && conversation.phase == ConversationPhase::Streaming
+            && *conversation.phase == ConversationPhase::Streaming
             && !self.stream.iter().any(|atom| match &atom.row.body {
                 DisplayBody::Information(info) if info.kind == InformationKind::Thinking => info
                     .sections
@@ -935,7 +941,6 @@ impl Presentation {
             .collect();
         let stream_call_ids: Vec<_> = conversation
             .streaming
-            .as_ref()
             .filter(|_| !conversation.streaming_hidden)
             .into_iter()
             .flat_map(|stream| stream.blocks.values())

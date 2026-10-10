@@ -23,7 +23,6 @@ pub(in crate::ui) struct LocaleUiState {
     pub(in crate::ui) preference: LocalePreference,
     pub(in crate::ui) i18n: I18n,
     pub(in crate::ui) pending_override: Option<LocalePreference>,
-    pub(in crate::ui) save_error: Option<String>,
     menu: Rc<RefCell<menu::MenuState>>,
 }
 
@@ -34,7 +33,6 @@ impl LocaleUiState {
             preference,
             i18n: I18n::new(locale),
             pending_override: None,
-            save_error: None,
             menu: Rc::default(),
         }
     }
@@ -84,19 +82,18 @@ impl AppView {
         let changed = self.locale.preference != preference;
         let persisted = preference.persisted_override().map(str::to_owned);
         let persisted_changed = self.saved.metadata.locale_override != persisted;
-        if !self.saved.metadata_ready {
+        if !self.saved.metadata_ready || self.saved.client_preferences.is_none() {
             self.locale.pending_override = Some(preference);
         }
         self.locale.preference = preference;
         self.locale.i18n.set_locale(resolved);
         self.saved.metadata.locale_override = persisted;
-        self.locale.save_error = None;
         self.apply_locale_to_retained(window, cx);
         if self.saved.metadata_ready
             && (changed || persisted_changed)
-            && let Err(error) = self.schedule_snapshot()
+            && let Err(error) = self.schedule_client_preferences()
         {
-            self.locale.save_error = Some(error);
+            self.show_settings_save_error(error);
         }
         // The AppView, dock, Pi supervisor and retained panel/scroller entities
         // remain in place. The integration hook refreshes each owner's copy.

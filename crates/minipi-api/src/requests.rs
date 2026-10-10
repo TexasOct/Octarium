@@ -168,23 +168,41 @@ pub struct AdmittedRequest<P, T> {
     pub payload: P,
     pub completion: Completion<T>,
 }
-pub struct RequestQueue<P, T> {
+/// One service lifetime's request namespace, shared across command/query queues.
+/// Identity and sequence travel together, so queues cannot mix service ownership.
+#[derive(Clone)]
+pub struct RequestSequence {
+    inner: Arc<ServiceSequence>,
+}
+struct ServiceSequence {
     service: ServiceId,
     next: Mutex<u64>,
+}
+impl RequestSequence {
+    pub fn new(service: ServiceId) -> Self {
+        Self {
+            inner: Arc::new(ServiceSequence {
+                service,
+                next: Mutex::new(0),
+            }),
+        }
+    }
+}
+pub struct RequestQueue<P, T> {
+    sequence: RequestSequence,
     sender: mpsc::SyncSender<AdmittedRequest<P, T>>,
 }
 pub struct RequestReceiver<P, T>(mpsc::Receiver<AdmittedRequest<P, T>>);
 impl<P, T: Clone> RequestQueue<P, T> {
     pub fn bounded(service: ServiceId, capacity: NonZeroUsize) -> (Self, RequestReceiver<P, T>) {
+        Self::bounded_with_sequence(RequestSequence::new(service), capacity)
+    }
+    pub fn bounded_with_sequence(
+        sequence: RequestSequence,
+        capacity: NonZeroUsize,
+    ) -> (Self, RequestReceiver<P, T>) {
         let (sender, receiver) = mpsc::sync_channel(capacity.get());
-        (
-            Self {
-                service,
-                next: Mutex::new(0),
-                sender,
-            },
-            RequestReceiver(receiver),
-        )
+        (Self { sequence, sender }, RequestReceiver(receiver))
     }
     /// Rejected payloads have no handle or externally observable operation ID.
     pub fn submit(&self, payload: P) -> Result<RequestHandle<T>, BackendError> {
@@ -192,13 +210,13 @@ impl<P, T: Clone> RequestQueue<P, T> {
     }
     /// The backend retains control before exposing the observer handle to a client.
     pub fn admit(&self, payload: P) -> Result<(RequestHandle<T>, Completion<T>), BackendError> {
-        let mut next = self.next.try_lock().map_err(lock_error)?;
+        let mut next = self.sequence.inner.next.try_lock().map_err(lock_error)?;
         let sequence = next
             .checked_add(1)
             .ok_or_else(|| BackendError::new(ErrorCode::Closed, "request sequence exhausted"))?;
         let completion = Completion {
             id: RequestId {
-                service: self.service.clone(),
+                service: self.sequence.inner.service.clone(),
                 sequence,
             },
             shared: Arc::new(Shared {

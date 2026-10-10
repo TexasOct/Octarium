@@ -383,7 +383,7 @@ impl AppView {
         if self.reject_persisted_mutation_while_closing(cx) {
             return;
         }
-        if !self.saved.metadata_ready {
+        if !self.saved.metadata_ready || self.saved.client_preferences.is_none() {
             self.appearance
                 .pending_theme_overrides
                 .record_appearance(appearance);
@@ -405,7 +405,7 @@ impl AppView {
         if self.reject_persisted_mutation_while_closing(cx) {
             return;
         }
-        if !self.saved.metadata_ready {
+        if !self.saved.metadata_ready || self.saved.client_preferences.is_none() {
             self.appearance
                 .pending_theme_overrides
                 .record_theme_preset(theme_preset);
@@ -423,8 +423,10 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.saved.metadata_ready {
-            self.locale.save_error = self.schedule_snapshot().err();
+        if self.saved.metadata_ready
+            && let Err(error) = self.schedule_client_preferences()
+        {
+            self.show_settings_save_error(error);
         }
         theme::apply_theme(
             self.saved.metadata.theme_preset,

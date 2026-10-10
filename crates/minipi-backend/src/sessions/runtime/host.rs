@@ -47,6 +47,8 @@ pub struct SessionRuntimeHost<F> {
     pub pending_settings_deadline: Option<Instant>,
     pub history_refresh: bool,
     pub pending: HashMap<String, PendingCommand>,
+    /// Protects an admitted queue operation through its single absolute deadline.
+    pub(crate) queue_control_deadline: Option<Instant>,
     pub abort_after_clear: Option<String>,
     pub recovering_history: bool,
     pub quarantined: Option<u64>,
@@ -69,6 +71,7 @@ impl<F> Default for SessionRuntimeHost<F> {
             pending_settings_deadline: None,
             history_refresh: false,
             pending: HashMap::new(),
+            queue_control_deadline: None,
             abort_after_clear: None,
             recovering_history: false,
             quarantined: None,
@@ -140,6 +143,7 @@ impl<F> SessionRuntimeHost<F> {
         self.pending_settings_deadline = None;
         self.history_refresh = false;
         self.pending.clear();
+        self.queue_control_deadline = None;
         self.abort_after_clear = None;
         self.recovering_history = false;
         self.idle_since = None;

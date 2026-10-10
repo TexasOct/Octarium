@@ -77,6 +77,7 @@ pub enum Command {
     RespondToExtension {
         lease: RuntimeLease,
         request: String,
+        version: ExtensionRequestVersion,
         answer: ExtensionAnswer,
     },
     ArchiveSession {
@@ -140,6 +141,29 @@ pub struct ReleasePreparation {
     pub token: PreparationToken,
     pub leases: Vec<RuntimeLease>,
 }
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum QueueControlKind {
+    ClearQueue,
+    StopWork,
+}
+/// Original queued strings in Pi order; clients own draft restoration.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct QueuedText {
+    pub steering: Vec<String>,
+    pub follow_up: Vec<String>,
+}
+/// Terminal operation evidence. Inspect each phase: this result can contain errors.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct QueueControlReceipt {
+    pub kind: QueueControlKind,
+    pub lease: RuntimeLease,
+    pub request: RequestId,
+    /// First admitted original request, shared by coalesced observers.
+    pub operation: RequestId,
+    pub clear: Result<QueuedText, crate::BackendError>,
+    /// None means no abort was issued or intended. See kind and clear outcome.
+    pub abort: Option<Result<(), crate::BackendError>>,
+}
 #[derive(Clone, Debug)]
 pub enum CommandResult {
     Applied {
@@ -148,6 +172,7 @@ pub enum CommandResult {
     SessionOpened(SessionKey),
     SessionCreated(SessionKey),
     Delivered(DeliveryReceipt),
+    QueueControlled(QueueControlReceipt),
     Released {
         lease: RuntimeLease,
     },

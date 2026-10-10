@@ -26,7 +26,7 @@ pub use extension::{
     ExtensionUiResponsePayload, KnownExtensionMethodWire,
 };
 pub use message::{KnownMessageRoleWire, MessageContentWire, MessageRoleWire, MessageWire};
-pub use response::RpcResponseWire;
+pub use response::{ClearedQueue, RpcResponseWire, decode_cleared_queue};
 pub use rpc::{DecodedRecord, FrameResult, JsonlDecoder, MAX_RPC_RECORD_BYTES, RpcResponse};
 pub use settings::{
     AvailableModel, ModelCatalog, ModelIdentity, SelectionSnapshot, ThinkingLevel, ThinkingLevels,

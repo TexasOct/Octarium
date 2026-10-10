@@ -1,6 +1,7 @@
 mod schema;
 pub use schema::{EventWire, KnownEventWire};
 
+use crate::domain::session::conversation::DiagnosticOrigin;
 use crate::domain::session::event::SessionEvent;
 use crate::domain::session::message::{
     ExtensionNotificationLevel, ExtensionRequest, MessageDelta, MessageRole, NormalizedMessage,
@@ -103,7 +104,10 @@ pub enum PiEvent {
     BashUpdate {
         raw: Value,
     },
-    Diagnostic(String),
+    Diagnostic {
+        message: String,
+        origin: DiagnosticOrigin,
+    },
     Unknown(Value),
 }
 
@@ -228,7 +232,7 @@ pub(super) fn into_session_event(event: PiEvent) -> SessionEvent {
         }
         PiEvent::ExtensionError { message, raw } => SessionEvent::ExtensionError { message, raw },
         PiEvent::BashUpdate { raw } => SessionEvent::BashUpdate { raw },
-        PiEvent::Diagnostic(message) => SessionEvent::Diagnostic(message),
+        PiEvent::Diagnostic { message, origin } => SessionEvent::Diagnostic { message, origin },
         PiEvent::Unknown(raw) => SessionEvent::Unknown(raw),
     }
 }

@@ -882,7 +882,7 @@ fn pending_session_deadline_keeps_files_and_persistence_alive(cx: &mut TestAppCo
     // so that worker may legitimately report Stopped as soon as it runs.
     view.read_with(cx, |view, cx| {
             assert!(matches!(&view.shutdown.session_shutdown, SessionShutdown::Stopping { timed_out: true, pending, .. } if pending.contains(&id)));
-            assert!(view.shell.banner.as_deref().unwrap().contains("did not stop"));
+            assert!(view.shell.latest_banner().unwrap().contains("did not stop"));
             assert!(view.session_ui.sessions.as_ref().unwrap().borrow().is_open(&id));
             assert!(matches!(
                 resource.read_with(cx, |resource, _| resource.close_phase()),

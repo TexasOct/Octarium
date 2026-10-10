@@ -4,7 +4,10 @@ mod backend_host;
 mod config;
 mod services;
 
-pub use backend_host::{AdoptedSplit, HostError, LocalBackendHost, activate, desktop_capabilities};
+pub use backend_host::{
+    AdoptedSplit, HostBinding, HostError, HostRebindPhase, HostRebindPoll, HostTransition,
+    LocalBackendHost, activate, desktop_capabilities,
+};
 pub use config::StartupConfig;
 pub use services::{AppServices, BACKEND_SHUTDOWN_TIMEOUT};
 

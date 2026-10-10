@@ -113,7 +113,7 @@ impl AppView {
                         };
                         let file = relative.and_then(|path| WorkspaceFileId::new(path).ok());
                         let Some(file) = file else {
-                            view.shell.banner = Some(crate::ui::files::copy::translate(
+                            view.shell.push_banner(crate::ui::files::copy::translate(
                                 &mut view.locale.i18n,
                                 crate::ui::files::copy::FilesText::CannotOpen {
                                     path: target.original.clone(),
@@ -162,7 +162,7 @@ impl AppView {
                     return;
                 }
                 if !errors.is_empty() {
-                    view.shell.banner = Some(format!(
+                    view.shell.push_banner(format!(
                         "Some workspace drafts could not be restored: {}",
                         errors.join("; ")
                     ));
@@ -244,8 +244,7 @@ impl AppView {
             match tab {
                 RestoredTabDescriptor::Available(WorkspaceTabKey::Session { session_id }) => {
                     if self.saved.metadata.session_owner(&session_id) != owner.as_ref() {
-                        self.shell.banner =
-                            Some(format!("Refused a foreign session tab: {session_id:?}"));
+                        self.shell.push_banner(format!("Refused a foreign session tab: {session_id:?}"));
                         continue;
                     }
                     if let Some(summary) = self.summary_for(&session_id, cx) {
@@ -510,13 +509,12 @@ impl AppView {
         }
         let paths = surface.read(cx).expanded_paths(cx);
         let Some(persistence) = self.saved.persistence.as_mut() else {
-            self.shell.banner =
-                Some("Could not save GUI metadata: persistence coordinator is unavailable".into());
+            self.shell.push_banner("Could not save GUI metadata: persistence coordinator is unavailable".into());
             cx.notify();
             return;
         };
         if let Err(error) = schedule_files_expansion(&mut self.saved.metadata, persistence, paths) {
-            self.shell.banner = Some(format!("Could not save GUI metadata: {error}"));
+            self.shell.push_banner(format!("Could not save GUI metadata: {error}"));
             cx.notify();
         }
     }

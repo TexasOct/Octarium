@@ -34,6 +34,8 @@ pub enum ContentBlockWire {
             deserialize_with = "codec::optional_string"
         )]
         mime_type: Option<String>,
+        #[serde(default, deserialize_with = "codec::optional_string")]
+        data: Option<String>,
     },
 }
 
@@ -52,7 +54,7 @@ impl ContentBlockWire {
                 arguments,
                 argument_buffer: String::new(),
             },
-            Self::Image { mime_type } => ContentBlock::Image { mime_type },
+            Self::Image { mime_type, data } => ContentBlock::Image { mime_type, data },
         }
     }
 }
@@ -94,9 +96,10 @@ mod tests {
                 },
             ),
             (
-                json!({"type":"image","mimeType":"image/png","data":"bytes"}),
+                json!({"type":"image","mimeType":"image/png","data":"AA=="}),
                 ContentBlock::Image {
                     mime_type: Some("image/png".into()),
+                    data: Some("AA==".into()),
                 },
             ),
         ] {
@@ -119,8 +122,11 @@ mod tests {
                 ContentBlock::Thinking(String::new())
             );
             assert_eq!(
-                normalize_block(json!({"type":"image","mimeType":malformed})),
-                ContentBlock::Image { mime_type: None }
+                normalize_block(json!({"type":"image","mimeType":malformed,"data":malformed})),
+                ContentBlock::Image {
+                    mime_type: None,
+                    data: None,
+                }
             );
             assert_eq!(
                 normalize_block(
@@ -144,7 +150,19 @@ mod tests {
         );
         assert_eq!(
             normalize_block(json!({"type":"image"})),
-            ContentBlock::Image { mime_type: None }
+            ContentBlock::Image {
+                mime_type: None,
+                data: None,
+            }
+        );
+        // A non-string payload is dropped while the mime type survives, so the
+        // placeholder keeps naming the declared format.
+        assert_eq!(
+            normalize_block(json!({"type":"image","mimeType":"image/png","data":42})),
+            ContentBlock::Image {
+                mime_type: Some("image/png".into()),
+                data: None,
+            }
         );
         assert_eq!(
             normalize_block(json!({"type":"toolCall"})),

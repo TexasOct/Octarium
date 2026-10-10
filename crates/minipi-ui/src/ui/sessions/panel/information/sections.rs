@@ -1,14 +1,18 @@
-use super::{FrameStamp, Geometry, InformationStyle, section_probe};
+use super::{
+    FrameStamp, Geometry, InformationStyle, PAYLOAD_COPY_CONTROL, PAYLOAD_COPY_SLOT, section_probe,
+};
 use crate::i18n::message::MessageId;
 use crate::theme;
+use crate::ui::sessions::panel::content::{Content, ContentKind};
 use crate::ui::sessions::panel::locale::SessionLocale;
 use crate::ui::sessions::panel::presentation::{
     DetailSection, DisplayBody, DisplayRow, InformationKind, SectionKind,
 };
-use gpui_kit::component::StyledExt as _;
+use gpui_kit::ClipboardItem;
+use gpui_kit::component::{Icon, IconName, StyledExt as _};
 use gpui_kit::{
     InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, TestSupportExt as _, div, px,
 };
 
 pub(super) struct SectionStyle<'a, 'b> {
@@ -18,8 +22,36 @@ pub(super) struct SectionStyle<'a, 'b> {
     pub(super) stamp: FrameStamp,
     pub(super) expanded: bool,
     pub(super) inset: Pixels,
+    /// Right padding for a section, kept separate from `inset` because the two
+    /// render paths reach the shared right boundary from different starting
+    /// points: the disclosure path from the row edge, direct information from a
+    /// body that already carries the inset.
+    pub(super) right_inset: Pixels,
     pub(super) labels: bool,
     pub(super) file_host: Option<super::super::FileOpenHost>,
+}
+
+/// Format label for a filled payload. Plain text and literal Thinking render no
+/// label, because their content already says what it is; the filled payloads do,
+/// because structured JSON, source code and terminal output are not
+/// distinguishable from their own text.
+fn payload_format(content: &Content) -> Option<MessageId> {
+    match content.kind {
+        ContentKind::Json => Some(MessageId::SessionPayloadJson),
+        ContentKind::IncompleteJson => Some(MessageId::SessionPayloadIncompleteJson),
+        ContentKind::Code => Some(MessageId::SessionPayloadCode),
+        ContentKind::Terminal => Some(MessageId::SessionPayloadTerminal),
+        ContentKind::Text | ContentKind::Thinking | ContentKind::Image => None,
+    }
+}
+
+/// One format label for the section, and only when every filled payload agrees.
+/// A mixed section stays unlabelled rather than naming one payload's format for
+/// the whole section.
+fn shared_format(section: &DetailSection) -> Option<MessageId> {
+    let mut formats = section.contents.iter().filter_map(payload_format);
+    let first = formats.next()?;
+    formats.all(|format| format == first).then_some(first)
 }
 
 pub(super) fn render(
@@ -38,8 +70,8 @@ pub(super) fn render(
         .w_full()
         .min_w_0()
         .pl(style.inset)
-        .pr(theme::spacing::XS)
-        .gap(theme::spacing::XS)
+        .pr(style.right_inset)
+        .gap(theme::spacing::SM)
         .child(section_probe(
             row.key,
             section.sources.iter().map(|source| source.key).collect(),
@@ -55,15 +87,41 @@ pub(super) fn render(
     if style.labels
         && let Some(label) = label
     {
-        body = body.child(
-            div()
-                .text_color(tokens.on_surface_variant)
-                .text_size(theme::typography::LABEL_SMALL.size)
-                .child(style.locale.text(label)),
-        );
+        let mut label_row = div()
+            .h_flex()
+            .items_center()
+            .justify_between()
+            .gap(theme::spacing::SM)
+            .text_color(tokens.on_surface_variant)
+            .text_size(theme::typography::LABEL_SMALL.size)
+            .child(style.locale.text(label));
+        if let Some(format) = shared_format(section) {
+            let format = style.locale.text(format);
+            label_row = label_row.child(
+                div()
+                    .id("payload-format")
+                    .test_support()
+                    .aria_label(format.clone())
+                    .flex_shrink_0()
+                    .child(format),
+            );
+        }
+        body = body.child(label_row);
     }
+    let copy_label = style.locale.text(MessageId::SessionCopyPayload);
     for (content_index, content) in section.contents.iter().enumerate() {
         let payload_id = format!("{disclosure}-payload-{section_index}-{content_index}");
+        // The renderers below consume `payload_id`, so the copy control's ids are
+        // derived up front rather than after that move.
+        let copy_id = format!("{payload_id}-copy");
+        let copy_control_id = format!("{payload_id}-copy-control");
+        // Anchor the control to the payload's first text line: a filled surface
+        // starts its text one `spacing::SM` step in, a plain payload at its top.
+        let copy_top = if content.has_surface() {
+            theme::spacing::SM
+        } else {
+            px(0.)
+        };
         let selection_focus = style.information.selection_focus.clone();
         let mut payload = div()
             .id(payload_id.clone())
@@ -71,6 +129,7 @@ pub(super) fn render(
             .aria_label(content.text.clone())
             .min_w_0()
             .w_full()
+            .relative()
             .text_color(tokens.on_surface)
             .capture_any_mouse_down(move |event, window, cx| {
                 if event.button == gpui_kit::MouseButton::Left {
@@ -78,14 +137,19 @@ pub(super) fn render(
                 }
             });
         if content.has_surface() {
+            // The surface encloses its own payload. It used to bleed past the body
+            // inset with negative margins so its text re-aligned with the retired
+            // 48 px header column; the compact inset needs no compensation.
             payload = payload
-                .ml(-theme::spacing::SM)
-                .mr(-theme::spacing::XS)
-                .px(theme::spacing::SM)
+                .pl(theme::spacing::MD)
                 .py(theme::spacing::SM)
                 .rounded(theme::shape::ROW)
                 .bg(tokens.surface_container_low);
         }
+        // The copy control overlays this payload's top-right corner, so the slot is
+        // reserved whether or not the payload carries a filled surface. Setting the
+        // right padding after the surface keeps `pl` from being overwritten.
+        payload = payload.pr(PAYLOAD_COPY_SLOT);
         let plain_value = matches!(
             &row.body,
             DisplayBody::Information(info)
@@ -93,7 +157,9 @@ pub(super) fn render(
                     | InformationKind::Marker(crate::domain::MarkerKind::ModelChange
                         | crate::domain::MarkerKind::ThinkingLevelChange))
         );
-        let rendered = if !plain_value && content.markdown {
+        let rendered = if let Some(thumbnail) = image_thumbnail(content, &payload_id, style) {
+            thumbnail
+        } else if !plain_value && content.markdown {
             if style.file_host.is_some() {
                 super::super::markdown::render_shared_with_file_host(
                     payload_id,
@@ -117,16 +183,105 @@ pub(super) fn render(
                 .into_any_element()
         };
         body = body.child(
-            payload.child(
-                div()
-                    .id("session-detail-expanded-content")
-                    .test_support()
-                    .aria_label(content.text.clone())
-                    .min_w_0()
-                    .w_full()
-                    .child(rendered),
-            ),
+            payload
+                .child(
+                    div()
+                        .id("session-detail-expanded-content")
+                        .test_support()
+                        .aria_label(content.text.clone())
+                        .min_w_0()
+                        .w_full()
+                        .child(rendered),
+                )
+                .child(
+                    div()
+                        .id(copy_id)
+                        .test_support()
+                        .aria_label(copy_label.clone())
+                        .absolute()
+                        .top(copy_top)
+                        // Sit inside the slot the payload already reserved on its
+                        // right: the slot is the square control plus one
+                        // `spacing::XS` of right inset, so anchoring here keeps
+                        // the control off the text area. The section's own right
+                        // inset has already placed the payload at the shared text
+                        // edge, so re-applying it here would subtract it twice
+                        // and let the control overlap the payload text.
+                        .right(PAYLOAD_COPY_SLOT - PAYLOAD_COPY_CONTROL)
+                        .child(
+                            // The base button takes application-supplied sizing, so
+                            // this stays a square: the kit's higher level button is a
+                            // fixed 32 px icon button and would dwarf the payload.
+                            gpui_kit::base::Button::new(copy_control_id)
+                                .accessibility_label(copy_label.clone())
+                                .w(PAYLOAD_COPY_CONTROL)
+                                .h(PAYLOAD_COPY_CONTROL)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(theme::shape::BADGE)
+                                .cursor_pointer()
+                                .text_color(tokens.on_surface_variant)
+                                .hover(|style| style.bg(tokens.hover))
+                                .on_click({
+                                    // The payload's own shared string is the source of
+                                    // truth, so this copies exactly what the row
+                                    // renders instead of a reshaped selection.
+                                    let source = content.text.clone();
+                                    move |_, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            source.to_string(),
+                                        ));
+                                    }
+                                })
+                                .child(Icon::new(IconName::Copy).size_4()),
+                        ),
+                ),
         );
     }
     body.pb(theme::spacing::XS).into_any_element()
+}
+
+/// One bounded in-memory image payload. The payload's prepared bytes are the
+/// element source; the text placeholder remains available to the collapse
+/// preview and to a corrupt payload that decodes to no frame.
+fn image_thumbnail(
+    content: &Content,
+    payload_id: &str,
+    style: &SectionStyle<'_, '_>,
+) -> Option<gpui_kit::AnyElement> {
+    let image = content.image_payload()?;
+    let label = style.locale.text(MessageId::SessionImageOpen);
+    let placeholder = content.text.clone();
+    let tone = style.information.tokens.on_surface_variant;
+    let mut thumbnail = div()
+        .id(format!("{payload_id}-image"))
+        .test_support()
+        .aria_label(label)
+        .w_full()
+        .max_w(super::IMAGE_THUMBNAIL_WIDTH)
+        .h(super::IMAGE_THUMBNAIL_HEIGHT)
+        .rounded(theme::shape::BADGE)
+        .overflow_hidden()
+        .child(
+            gpui_kit::img(image.clone())
+                .size_full()
+                .object_fit(gpui_kit::ObjectFit::Contain)
+                // A declared format with corrupt bytes keeps the text
+                // placeholder instead of an empty box.
+                .with_fallback(move || {
+                    div()
+                        .text_color(tone)
+                        .child(placeholder.clone())
+                        .into_any_element()
+                }),
+        );
+    if let Some(open) = style.information.open_image.clone() {
+        let image = image.clone();
+        let text = content.text.clone();
+        thumbnail = thumbnail
+            .cursor_pointer()
+            .on_click(move |_, _, cx| open(&image, &text, cx));
+    }
+    Some(thumbnail.into_any_element())
 }

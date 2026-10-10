@@ -3,8 +3,9 @@ use super::activity::{
     DetachedActivityState, ToolActivityProjection,
 };
 use super::conversation::{
-    ConversationDrafts, ConversationPhase, ExtensionWidgetState, HistoryApplyMode, HistoryEffect,
-    MarkerKind, TimelineItem, TimelineMarker, TimelineSource, UnknownTimelineItem,
+    ConversationDrafts, ConversationPhase, DiagnosticOrigin, ExtensionWidgetState,
+    HistoryApplyMode, HistoryEffect, MarkerKind, TimelineItem, TimelineMarker, TimelineSource,
+    UnknownTimelineItem,
 };
 use super::event::SessionEvent;
 use super::history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind};
@@ -56,6 +57,9 @@ pub struct ConversationState {
     pub current_provider: Option<String>,
     pub current_model: Option<String>,
     pub current_thinking_level: Option<String>,
+    /// Prompt tokens reported by the most recent model response, which is the
+    /// conversation's current context occupancy.
+    pub context_tokens: Option<u64>,
     pub history_entries: Vec<EntryMeta>,
     pub hidden_history_entries: Vec<Value>,
     pub hidden_live_messages: Vec<NormalizedMessage>,
@@ -82,6 +86,7 @@ pub struct ConversationSnapshot {
     pub current_provider: Option<String>,
     pub current_model: Option<String>,
     pub current_thinking_level: Option<String>,
+    pub context_tokens: Option<u64>,
     pub history_entries: Vec<EntryMeta>,
     pub hidden_history_entries: Vec<Value>,
     pub hidden_live_messages: Vec<NormalizedMessage>,
@@ -107,6 +112,7 @@ impl From<&ConversationState> for ConversationSnapshot {
             current_provider: state.current_provider.clone(),
             current_model: state.current_model.clone(),
             current_thinking_level: state.current_thinking_level.clone(),
+            context_tokens: state.context_tokens,
             history_entries: state.history_entries.clone(),
             hidden_history_entries: state.hidden_history_entries.clone(),
             hidden_live_messages: state.hidden_live_messages.clone(),
@@ -118,6 +124,21 @@ impl From<&ConversationState> for ConversationSnapshot {
 enum ProjectionSource {
     History,
     Live,
+}
+
+/// Prompt size of the latest response, read from the message's usage block.
+///
+/// `input + cacheRead + cacheWrite` is what the provider actually read as
+/// context. `totalTokens` already includes the new output, so it serves only as
+/// a fallback when the split fields are absent.
+fn context_tokens_from_usage(raw: &Value) -> Option<u64> {
+    let usage = raw.get("usage")?;
+    let part = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
+    let prompt = part("input") + part("cacheRead") + part("cacheWrite");
+    if prompt > 0 {
+        return Some(prompt);
+    }
+    usage.get("totalTokens").and_then(Value::as_u64)
 }
 
 impl ConversationState {
@@ -159,10 +180,13 @@ impl ConversationState {
         };
         self.pending_extension_deadline = None;
         self.phase = ConversationPhase::Streaming;
-        self.timeline.push(TimelineItem::Diagnostic(format!(
-            "Extension request {} expired before a response was sent",
-            request.id
-        )));
+        self.timeline.push(TimelineItem::Diagnostic {
+            message: format!(
+                "Extension request {} expired before a response was sent",
+                request.id
+            ),
+            origin: DiagnosticOrigin::Unspecified,
+        });
         true
     }
 
@@ -175,6 +199,7 @@ impl ConversationState {
         self.current_provider = None;
         self.current_model = None;
         self.current_thinking_level = None;
+        self.context_tokens = None;
         self.history_entries.clear();
         self.hidden_history_entries.clear();
         self.applied_history_entry_ids.clear();
@@ -356,6 +381,9 @@ impl ConversationState {
         source: ProjectionSource,
         marker_id: &str,
     ) {
+        if let Some(tokens) = context_tokens_from_usage(&message.raw) {
+            self.context_tokens = Some(tokens);
+        }
         let visible = message.visibility == MessageVisibility::Visible;
 
         if message.role == MessageRole::ToolResult {
@@ -801,13 +829,16 @@ impl ConversationState {
             SessionEvent::ExtensionEditorText { text, .. } => self.drafts.prompt = text,
             SessionEvent::ExtensionError { message, raw } => {
                 self.phase = ConversationPhase::Failed;
-                self.timeline.push(TimelineItem::Diagnostic(message));
+                self.timeline.push(TimelineItem::Diagnostic {
+                    message,
+                    origin: DiagnosticOrigin::Unspecified,
+                });
                 self.timeline
                     .push(TimelineItem::Unknown(UnknownTimelineItem::live(raw)));
             }
-            SessionEvent::Diagnostic(message) => {
-                self.timeline.push(TimelineItem::Diagnostic(message))
-            }
+            SessionEvent::Diagnostic { message, origin } => self
+                .timeline
+                .push(TimelineItem::Diagnostic { message, origin }),
             SessionEvent::Unknown(raw) => self
                 .timeline
                 .push(TimelineItem::Unknown(UnknownTimelineItem::live(raw))),
@@ -833,5 +864,28 @@ impl ConversationState {
             }
             SessionEvent::TurnStart | SessionEvent::TurnEnd { .. } => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::context_tokens_from_usage;
+    use serde_json::json;
+
+    #[test]
+    fn context_tokens_prefer_the_prompt_over_total() {
+        // `input + cacheRead + cacheWrite` is the context the provider read.
+        assert_eq!(
+            context_tokens_from_usage(&json!({
+                "usage": {"input": 256, "cacheRead": 46976, "cacheWrite": 0, "totalTokens": 47598}
+            })),
+            Some(47232)
+        );
+        // Without the split fields, the reported total is the only signal.
+        assert_eq!(
+            context_tokens_from_usage(&json!({"usage": {"totalTokens": 900}})),
+            Some(900)
+        );
+        assert_eq!(context_tokens_from_usage(&json!({"role": "user"})), None);
     }
 }

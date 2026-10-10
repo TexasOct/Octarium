@@ -169,7 +169,7 @@ fn native_close_persists_long_debounce_snapshot_before_removing_window(cx: &mut 
     view.read_with(cx, |view, _| {
         assert_eq!(view.saved.metadata.theme_preset, ThemePreset::Amber);
         assert_eq!(
-            view.shell.banner.as_deref(),
+            view.shell.latest_banner(),
             Some("Saved settings cannot change while the window is closing")
         );
     });
@@ -178,11 +178,12 @@ fn native_close_persists_long_debounce_snapshot_before_removing_window(cx: &mut 
 
     view.read_with(cx, |view, _| {
         assert!(view.shutdown.window_remove_scheduled);
-        // Amber differs from the default Teal: its preference write is
-        // revision 1; the explicit close-boundary snapshot is revision 2.
+        // Theme selections are written to the activated client document, not
+        // the legacy coordinator, so the close-boundary snapshot is the only
+        // legacy revision: revision 1.
         assert_eq!(
             view.shutdown.close_flush,
-            CloseFlush::Settled(CloseFlushOutcome::Persisted { revision: 2 })
+            CloseFlush::Settled(CloseFlushOutcome::Persisted { revision: 1 })
         );
         // The snapshot is already on disk at the moment removal is queued.
         assert_eq!(store.load_or_recover().0.theme_preset, ThemePreset::Amber);
@@ -198,6 +199,8 @@ fn native_close_persists_the_explicitly_scheduled_final_revision(cx: &mut TestAp
 
     // Overtake the pending snapshot with a distinguishable stale one. If the
     // close path flushed "whatever was pending", Violet would reach disk.
+    // A theme selection no longer schedules a legacy revision, so this stale
+    // snapshot is the first one.
     view.update_in(cx, |view, _, _| {
         let stale = UiStateV3 {
             theme_preset: ThemePreset::Violet,
@@ -211,8 +214,8 @@ fn native_close_persists_the_explicitly_scheduled_final_revision(cx: &mut TestAp
             .schedule(stale)
             .unwrap();
         assert_eq!(
-            revision, 2,
-            "revision 1 selected Amber; the stale snapshot follows"
+            revision, 1,
+            "a theme selection writes to the client document, so the stale legacy snapshot is first"
         );
         assert_eq!(view.saved.metadata.theme_preset, ThemePreset::Amber);
     });
@@ -224,7 +227,7 @@ fn native_close_persists_the_explicitly_scheduled_final_revision(cx: &mut TestAp
         assert!(view.shutdown.window_remove_scheduled);
         assert_eq!(
             view.shutdown.close_flush,
-            CloseFlush::Settled(CloseFlushOutcome::Persisted { revision: 3 }),
+            CloseFlush::Settled(CloseFlushOutcome::Persisted { revision: 2 }),
             "the close boundary must be its own revision after the stale snapshot"
         );
         assert_eq!(view.saved.metadata.theme_preset, ThemePreset::Amber);
@@ -258,7 +261,7 @@ fn native_close_reports_persistence_failure_and_still_removes_window(cx: &mut Te
             "unexpected reason: {reason}"
         );
         assert_eq!(
-            view.shell.banner.as_deref(),
+            view.shell.latest_banner(),
             Some(format!("Could not save GUI metadata: {reason}").as_str())
         );
     });
@@ -292,7 +295,7 @@ fn native_close_without_a_coordinator_reports_failure_and_removes_window(cx: &mu
         };
         assert_eq!(reason, CLOSE_PERSISTENCE_UNAVAILABLE);
         assert_eq!(
-            view.shell.banner.as_deref(),
+            view.shell.latest_banner(),
             Some(format!("Could not save GUI metadata: {CLOSE_PERSISTENCE_UNAVAILABLE}").as_str())
         );
     });
@@ -330,7 +333,7 @@ fn native_close_reports_a_failed_final_schedule(cx: &mut TestAppContext) {
         };
         assert!(reason.contains("shut down"), "unexpected reason: {reason}");
         assert_eq!(
-            view.shell.banner.as_deref(),
+            view.shell.latest_banner(),
             Some(format!("Could not save GUI metadata: {reason}").as_str())
         );
     });
@@ -354,9 +357,11 @@ fn native_close_starts_one_final_flush_for_repeated_close_requests(cx: &mut Test
     cx.run_until_parked();
     view.read_with(cx, |view, _| {
         assert!(view.shutdown.window_remove_scheduled);
+        // The theme selection writes to the client document, so the close
+        // boundary is the only legacy revision.
         assert_eq!(
             view.shutdown.close_flush,
-            CloseFlush::Settled(CloseFlushOutcome::Persisted { revision: 2 })
+            CloseFlush::Settled(CloseFlushOutcome::Persisted { revision: 1 })
         );
     });
     assert_eq!(store.load_or_recover().0.theme_preset, ThemePreset::Amber);

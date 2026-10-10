@@ -1,3 +1,4 @@
+use super::layout;
 use super::{
     Button, ComposerMode, Context, IconName, MaterialTokens, SessionResource, Textarea, Window,
     div, theme,
@@ -14,22 +15,28 @@ pub(super) fn composer_spacing() -> gpui_kit::Div {
     div()
         .flex_shrink_0()
         .min_w_0()
-        .px(theme::spacing::LG)
-        .py(theme::spacing::MD)
+        .px(layout::GUTTER)
+        .pb(theme::spacing::MD)
 }
 
+/// The composer's input area, exposed directly on the stream surface instead of
+/// nesting a container of its own: it draws one border and no fill. The radius is
+/// `shape::ROW`, not `shape::PANEL`: a 16 px corner arc reached to within two
+/// pixels of the first text line, so the border curve cut across it.
+/// `composer_spacing` still supplies the side insets that hold the composer and the
+/// stream content on one reading column, and the input/toolbar padding below
+/// (`layout::composer_input_padding` / `composer_toolbar_padding`) carries the
+/// draft text and the controls to the shared text inset inside this frame.
 pub(super) fn composer_input_frame(tokens: &MaterialTokens) -> gpui_kit::Div {
-    div()
-        .w_full()
-        .max_w(theme::sizing::SESSION_CONTENT_MAX_WIDTH)
-        .mx_auto()
+    // The same column the transcript's reading column uses, so the stream's
+    // containing block and this frame are one pair of edges rather than two
+    // expressions that have to agree.
+    layout::column()
         .v_flex()
-        .min_w_0()
         .overflow_hidden()
-        .rounded(theme::shape::PANEL)
+        .rounded(theme::shape::ROW)
         .border_1()
         .border_color(tokens.outline_variant.alpha(0.65))
-        .bg(tokens.surface_container_high)
 }
 
 impl SessionPanel {
@@ -242,11 +249,23 @@ impl SessionPanel {
                     |frame| frame.border_color(tokens.focus),
                 )
                 .child(
-                    Textarea::new(&self.composer)
-                        .h(theme::sizing::TEXTAREA_HEIGHT)
-                        .appearance(false)
-                        .bordered(false)
-                        .aria_label(self.text(MessageId::SessionMessagePi)),
+                    // Observed so tests can measure the Kit input frame the
+                    // production composer actually mounts. The wrapper is a
+                    // plain full-width block, so it adds no layout of its own.
+                    div()
+                        .id("session-composer-input")
+                        .test_support()
+                        .w_full()
+                        .min_w_0()
+                        .child(
+                            Textarea::new(&self.composer)
+                                .with_size(layout::COMPOSER_SIZE)
+                                .h(theme::sizing::TEXTAREA_HEIGHT)
+                                .px(layout::composer_input_padding())
+                                .appearance(false)
+                                .bordered(false)
+                                .aria_label(self.text(MessageId::SessionMessagePi)),
+                        ),
                 )
                 .child(
                     div()
@@ -255,7 +274,7 @@ impl SessionPanel {
                         .justify_between()
                         .flex_wrap()
                         .gap(theme::spacing::SM)
-                        .px(theme::spacing::MD)
+                        .px(layout::composer_toolbar_padding())
                         .pb(theme::spacing::SM)
                         .child(
                             div()
@@ -266,6 +285,7 @@ impl SessionPanel {
                                 .gap(theme::spacing::SM)
                                 .child(self.render_model_control(cx))
                                 .child(self.render_thinking_control(cx))
+                                .child(self.render_context_control(cx))
                                 .when_some(mode, |this, mode| {
                                     this.child(
                                         div()

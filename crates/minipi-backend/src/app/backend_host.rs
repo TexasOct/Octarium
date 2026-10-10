@@ -24,7 +24,7 @@ use std::time::Duration;
 use minipi_api::Backend as _;
 use minipi_api::BackendId;
 
-use crate::backend::{LocalBackend, LocalBackendConfig, allocate_service_id};
+use crate::backend::{LocalBackend, LocalBackendConfig, try_allocate_service_id};
 use crate::files::WorkspaceService;
 use crate::files::api::FileServiceAdapter;
 use crate::persistence::{
@@ -116,6 +116,21 @@ pub struct LocalBackendHost {
     session_drafts: std::sync::Arc<MemorySessionDrafts>,
     file_drafts: Option<GenerationDraftStore>,
     workspace: Option<minipi_api::WorkspaceKey>,
+    session_root_override: Option<PathBuf>,
+    owner: u64,
+    revision: u64,
+    next_transition: u64,
+    transition: Option<binding::TransitionState>,
+    candidate_cleanup: Option<Box<LocalBackendHost>>,
+    predecessor: Option<(HostTransition, HostRebindPoll)>,
+    retirement_deadline: Option<std::time::Instant>,
+    retirement_error: Option<String>,
+    closed: bool,
+    finished_at: std::sync::Arc<std::sync::Mutex<Option<std::time::Instant>>>,
+    #[cfg(test)]
+    factory: Option<binding::TestFactory>,
+    #[cfg(test)]
+    validation_hook: Option<binding::ValidationHook>,
 }
 
 impl LocalBackendHost {
@@ -135,11 +150,32 @@ impl LocalBackendHost {
         Self::compose(paths, adopted, workspace)
     }
 
+    /// Open using the captured process policy for the exact session directory.
+    pub fn open_with_session_root_override(
+        metadata_store: &UiMetadataStore,
+        draft_store: &DraftStore,
+        workspace: Option<minipi_api::WorkspaceKey>,
+        session_root_override: Option<PathBuf>,
+    ) -> Result<Self, HostError> {
+        let paths = paths_for_metadata_store(metadata_store);
+        let adopted = activate(&paths, metadata_store, draft_store)?;
+        Self::compose_configured(paths, adopted, workspace, session_root_override)
+    }
+
     /// Adopt an already-activated split store (repeat startup). The activation
     /// manifest's identity must match, and the pair is validated before use.
     pub fn open_published(
         metadata_store: &UiMetadataStore,
         workspace: Option<minipi_api::WorkspaceKey>,
+    ) -> Result<Self, HostError> {
+        Self::open_published_with_session_root_override(metadata_store, workspace, None)
+    }
+
+    /// Reopen the published pair with the same captured directory policy.
+    pub fn open_published_with_session_root_override(
+        metadata_store: &UiMetadataStore,
+        workspace: Option<minipi_api::WorkspaceKey>,
+        session_root_override: Option<PathBuf>,
     ) -> Result<Self, HostError> {
         let paths = paths_for_metadata_store(metadata_store);
         let activation = load_activation(&paths)?.ok_or_else(|| {
@@ -151,7 +187,7 @@ impl LocalBackendHost {
             backend_id: activation.backend_id.clone(),
             published,
         };
-        Self::compose(paths, adopted, workspace)
+        Self::compose_configured(paths, adopted, workspace, session_root_override)
     }
 
     fn compose(
@@ -159,6 +195,51 @@ impl LocalBackendHost {
         adopted: AdoptedSplit,
         workspace: Option<minipi_api::WorkspaceKey>,
     ) -> Result<Self, HostError> {
+        Self::compose_configured(paths, adopted, workspace, None)
+    }
+
+    fn compose_configured(
+        paths: SplitStorePaths,
+        adopted: AdoptedSplit,
+        workspace: Option<minipi_api::WorkspaceKey>,
+        session_root_override: Option<PathBuf>,
+    ) -> Result<Self, HostError> {
+        let runtime_root_override = session_root_override.clone();
+        let mut host = Self::compose_with(
+            paths,
+            adopted,
+            workspace,
+            |service_id, root| {
+                RuntimeService::new(
+                    service_id,
+                    crate::pi::runtime::RuntimeSupervisor::new(
+                        crate::pi::runtime::RuntimeSupervisor::default_pi_path(),
+                    ),
+                    runtime_root_override.unwrap_or_else(|| default_session_root(root)),
+                )
+            },
+            std::sync::Arc::new(crate::pi::offline::read_settings),
+        )?;
+        host.session_root_override = session_root_override;
+        Ok(host)
+    }
+
+    fn compose_with<A: crate::sessions::service::RuntimeAdapter + 'static>(
+        paths: SplitStorePaths,
+        adopted: AdoptedSplit,
+        workspace: Option<minipi_api::WorkspaceKey>,
+        runtime: impl FnOnce(minipi_api::ServiceId, &Path) -> RuntimeService<A>,
+        offline_reader: crate::pi::offline::OfflineReader,
+    ) -> Result<Self, HostError> {
+        let owner = binding::allocate_owner()?;
+        if workspace
+            .as_ref()
+            .is_some_and(|key| key.backend != adopted.backend_id)
+        {
+            return Err(HostError::Workspace(
+                "workspace belongs to another backend".into(),
+            ));
+        }
         let session_drafts = std::sync::Arc::new(MemorySessionDrafts::new());
         let file_drafts = workspace.as_ref().map(|key| {
             GenerationDraftStore::new(
@@ -182,6 +263,21 @@ impl LocalBackendHost {
                 session_drafts,
                 file_drafts,
                 workspace: None,
+                session_root_override: None,
+                owner,
+                revision: 1,
+                next_transition: 0,
+                transition: None,
+                candidate_cleanup: None,
+                predecessor: None,
+                retirement_deadline: None,
+                retirement_error: None,
+                closed: false,
+                finished_at: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                #[cfg(test)]
+                factory: None,
+                #[cfg(test)]
+                validation_hook: None,
             });
         };
 
@@ -216,38 +312,65 @@ impl LocalBackendHost {
         )
         .map_err(|error| HostError::Backend(error.detail))?;
 
-        let service_id = allocate_service_id(adopted.backend_id.clone());
-        let runtime = RuntimeService::new(
-            service_id,
-            crate::pi::runtime::RuntimeSupervisor::new(
-                crate::pi::runtime::RuntimeSupervisor::default_pi_path(),
-            ),
-            default_session_root(&project_root),
-        );
+        let snapshot = registry.snapshot();
+        let projects: std::collections::HashMap<_, _> = snapshot
+            .projects
+            .into_iter()
+            .map(|project| (project.id.clone(), project))
+            .collect();
+        let workspaces: std::collections::HashMap<_, _> = snapshot
+            .workspaces
+            .into_iter()
+            .map(|workspace| (workspace.id.clone(), workspace))
+            .collect();
+        if projects != adopted.published.backend_state.projects
+            || workspaces != adopted.published.backend_state.workspaces
+        {
+            return Err(HostError::Backend(
+                "registry changed during host composition".into(),
+            ));
+        }
+
+        let service_id = try_allocate_service_id(adopted.backend_id.clone())
+            .map_err(|error| HostError::Backend(error.to_string()))?;
+        let runtime = runtime(service_id, &project_root);
         let config = LocalBackendConfig {
             backend_id: adopted.backend_id.clone(),
             workspace: workspace.clone(),
             capabilities: desktop_capabilities(),
-            offline_reader: std::sync::Arc::new(crate::pi::offline::read_settings),
+            offline_reader,
         };
         let (backend, mut worker) = LocalBackend::new(config, runtime, files, registry);
 
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let worker_stop = std::sync::Arc::clone(&stop);
+        let finished_at = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let worker_finished_at = std::sync::Arc::clone(&finished_at);
         let worker_handle = thread::Builder::new()
             .name("minipi-local-backend".to_owned())
             .spawn(move || {
-                while !worker_stop.load(Ordering::Acquire) {
+                loop {
+                    if worker_stop.load(Ordering::Acquire) {
+                        worker.begin_retirement();
+                    }
                     if worker.pump() == 0 {
                         // No admitted work and no lifecycle progress: park
                         // briefly so the loop does not spin. The desktop wakes
                         // it by submitting through the handle.
                         thread::sleep(Duration::from_millis(5));
                     }
+                    if worker_stop.load(Ordering::Acquire) {
+                        match worker.finish_retirement() {
+                            Ok(true) => break,
+                            Ok(false) => {}
+                            Err(error) if error.code == minipi_api::ErrorCode::Busy => {}
+                            Err(error) => panic!("backend retirement failed: {error}"),
+                        }
+                    }
                 }
-                // Drain anything admitted before shutdown so an accepted
-                // operation is not silently dropped.
-                worker.pump();
+                drop(worker);
+                *worker_finished_at.lock().expect("worker completion clock") =
+                    Some(std::time::Instant::now());
             })
             .map_err(|error| {
                 HostError::Backend(format!("backend worker failed to start: {error}"))
@@ -263,6 +386,21 @@ impl LocalBackendHost {
             session_drafts,
             file_drafts,
             workspace: Some(workspace),
+            session_root_override: None,
+            owner,
+            revision: 1,
+            next_transition: 0,
+            transition: None,
+            candidate_cleanup: None,
+            predecessor: None,
+            retirement_deadline: None,
+            retirement_error: None,
+            closed: false,
+            finished_at,
+            #[cfg(test)]
+            factory: None,
+            #[cfg(test)]
+            validation_hook: None,
         })
     }
 
@@ -310,24 +448,104 @@ impl LocalBackendHost {
     /// joined on drop only if it is already stopping; callers that care about
     /// the exact finalization deadline must call `shutdown` explicitly.
     pub fn shutdown(&mut self, timeout: Duration) -> Result<(), HostError> {
-        self.stop.store(true, Ordering::Release);
-        let Some(handle) = self.worker.take() else {
-            return Ok(());
-        };
-        let deadline = std::time::Instant::now() + timeout;
-        while !handle.is_finished() && std::time::Instant::now() < deadline {
+        if !self.closed {
+            self.closed = true;
+            if let Some(revision) = self.revision.checked_add(1) {
+                self.revision = revision;
+            }
+            // Closed admission invalidates every binding even when the
+            // revision has no successor. Cleanup still uses the real worker;
+            // exhaustion never issues a wrapped or replacement binding.
+        }
+        let deadline = *self
+            .retirement_deadline
+            .get_or_insert_with(|| std::time::Instant::now() + timeout);
+        let outgoing_retirement = self.start_retirement(deadline);
+        loop {
+            match self.poll_candidate_cleanup() {
+                Ok(true) => break,
+                Err(error) => {
+                    self.retirement_error.get_or_insert(error.to_string());
+                    break;
+                }
+                Ok(false) if std::time::Instant::now() >= deadline => {
+                    self.retirement_error.get_or_insert(
+                        "candidate cleanup did not retire within the shutdown deadline".into(),
+                    );
+                    break;
+                }
+                Ok(false) => thread::sleep(Duration::from_millis(2)),
+            }
+        }
+        outgoing_retirement?;
+        if let Some(mut transition) = self.transition.take() {
+            if let Err(error) = transition.join_validation(deadline) {
+                self.retirement_error.get_or_insert(error.to_string());
+            }
+            if let Some(candidate) = transition.candidate.as_mut() {
+                let result = candidate
+                    .shutdown(deadline.saturating_duration_since(std::time::Instant::now()));
+                if let Err(error) = result {
+                    self.retirement_error.get_or_insert(error.to_string());
+                }
+            }
+            self.transition = Some(transition);
+        }
+        while !self.poll_retirement()? {
+            self.start_retirement(deadline)?;
             thread::sleep(Duration::from_millis(2));
         }
-        if handle.is_finished() {
-            let _ = handle.join();
-            Ok(())
-        } else {
-            // Report the timeout honestly; the thread observes the flag and
-            // exits on its own, but the caller must not treat that as success.
-            Err(HostError::Backend(
-                "local backend worker did not stop within the deadline".to_owned(),
-            ))
+        Ok(())
+    }
+
+    fn start_retirement(&mut self, deadline: std::time::Instant) -> Result<(), HostError> {
+        self.retirement_deadline.get_or_insert(deadline);
+        if let Some(backend) = &self.backend {
+            match backend.begin_retirement() {
+                Ok(()) => {}
+                Err(error) if error.code == minipi_api::ErrorCode::Busy => return Ok(()),
+                Err(error) => return Err(HostError::Backend(error.to_string())),
+            }
         }
+        self.stop.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    fn poll_retirement(&mut self) -> Result<bool, HostError> {
+        if self.worker.as_ref().is_some_and(JoinHandle::is_finished) {
+            let completion = match self.finished_at.try_lock() {
+                Ok(value) => *value,
+                Err(std::sync::TryLockError::WouldBlock) => return Ok(false),
+                Err(_) => {
+                    self.retirement_error
+                        .get_or_insert("worker completion clock poisoned".into());
+                    None
+                }
+            };
+            if self.worker.take().expect("finished worker").join().is_err() {
+                self.retirement_error
+                    .get_or_insert("local backend worker panicked".into());
+            }
+            if completion.is_some_and(|finished| {
+                self.retirement_deadline
+                    .is_some_and(|deadline| finished > deadline)
+            }) {
+                self.retirement_error.get_or_insert(
+                    "local backend worker completed after the retirement deadline".into(),
+                );
+            }
+        } else if self.worker.is_some()
+            && self
+                .retirement_deadline
+                .is_some_and(|deadline| std::time::Instant::now() >= deadline)
+        {
+            self.retirement_error
+                .get_or_insert("local backend worker did not stop within the deadline".into());
+        }
+        if let Some(error) = &self.retirement_error {
+            return Err(HostError::Backend(error.clone()));
+        }
+        Ok(self.worker.is_none())
     }
 }
 
@@ -335,6 +553,9 @@ impl Drop for LocalBackendHost {
     fn drop(&mut self) {
         // Best effort: signal the worker even if shutdown was never called.
         self.stop.store(true, Ordering::Release);
+        if let Some(backend) = &self.backend {
+            let _ = backend.begin_retirement();
+        }
         if let Some(handle) = self.worker.take()
             && handle.is_finished()
         {
@@ -413,3 +634,6 @@ pub fn desktop_capabilities() -> minipi_api::Capabilities {
 
 #[cfg(test)]
 mod tests;
+
+mod binding;
+pub use binding::{HostBinding, HostRebindPhase, HostRebindPoll, HostTransition};

@@ -134,12 +134,47 @@ Follow [Composer Model and Thinking](./session-settings-contract.md) for typed s
 
 ### Extensions
 
+- The composed Backend editor observation and retirement seam has independent
+  PASS/findings[] with acceptance:none. Set_editor_text stays fire-and-forget;
+  the existing missing/null/non-string-to-empty codec and raw data stay intact.
+  EditorTextObservation retains exact RuntimeLease/version/text through shared
+  queries/events/bootstrap. Only actual routing/resource Applied plus current
+  eligibility and admission held through allocation permits a fresh version.
+  Active contention/poison preserves old text without allocation/publication;
+  genuine retirement invalidates once using the existing RuntimeService retiring
+  owner. Successful preparation clears, failed capture preserves and cancellation
+  does not resurrect. Lifetime/identity/exhaustion and nonmutating observation
+  rules are in [the composed editor record](../../tasks/10-04-extract-backend-capabilities/research/editor-text-observation-contract.md#independent-composed-editor-observation-and-retirement-acceptance).
+  This adds no client draft owner and accepts no production editor/composer flow.
+- Bounded Backend reply/version/expiry ordering has independent PASS under
+  [Backend Extension Replies](./extension-reply-contract.md). RespondToExtension
+  requires the observed nonzero version and actual RuntimeLease. Identical
+  routed replacement requests receive fresh versions. Dedicated typed delivery
+  creates no ordinary receipt or fabricated acknowledgement and never replays
+  an accepted response. Current identity/method checks precede actual service
+  lifecycle/start/queue/lock/status/generation admission; deadline follows those
+  checks. Only service-validated matched expiry clears/publishes the diagnostic
+  and Streaming/Running state. Guard refusals preserve the exact pending dialog
+  even when already expired. This accepts no production typed UI/editor flow.
 - `select`, `confirm`, `input`, and `editor` are blocking dialogs.
 - `notify`, `setStatus`, `setWidget`, `setTitle`, and `set_editor_text` are fire-and-forget and must not block archive.
 - Do not send a dialog response after its timeout expires.
 - A background dialog marks only its owner session as waiting and must not steal focus.
 
 ### Sessions and metadata
+
+The independently checked typed discovery adapter uses Query::DiscoverSessions
+and the actual catalog consumer without opening Backend sessions or duplicating
+legacy runtime/resource authority. Original request identity survives overflow/
+Busy; typed errors after admission never start legacy discovery. Raw captured
+MINIPI_SESSION_DIR reaches configured host opening: Some is the exact directory,
+None retains per-target defaults through candidates/publication/recovery. No
+transition rereads environment or persists a resolved default. See
+[the observer/discovery contract](../../tasks/10-04-extract-backend-capabilities/research/typed-observer-discovery-contract.md)
+for source-bound signatures, guards, frame behavior and limits. Full typed panel,
+settings, typed context-window/editor-text consumption and native/Pi/provider
+behavior remain separate open gates. The headless editor DTO/retirement contract
+has the bounded independent acceptance recorded above.
 
 - Read Pi session JSONL but never modify it directly. Discovery keys historical sessions by the JSONL header `id`, regardless of filename. Before starting `pi --session <path>`, the process supervisor checks that the file's session header `id` matches the requested `SessionId`; missing, invalid, or mismatched headers fail startup before spawning. Keep the correlated `get_state.sessionId` quarantine as the runtime guard if the file changes after validation or Pi returns another identity. New sessions without a file continue to use `--session-id`.
 - Rename through `set_session_name`.
@@ -155,6 +190,15 @@ Follow [Composer Model and Thinking](./session-settings-contract.md) for typed s
 - Release settled runtimes after the grace period when no queue, dialog, or running activity remains.
 
 ### Workspace
+
+The desktop host's bounded headless replacement/recovery lifecycle has fresh
+independent PASS under [workspace host binding](./workspace-switch-contract.md#headless-workspace-host-binding-after-independent-repair-pass).
+It retains original release requests and exact stop/drain evidence, private
+candidate cleanup and validation workers through genuine join, and immutable
+absolute-deadline failures. Recovery requires original successful teardown and
+healthy cleanup; it sends no release replay and cannot revive a retired runtime.
+Session draft Arc/data remains client-host-owned. This accepts no production
+typed controller, composer, close/switch callback or native Pi/provider flow.
 
 - Canonicalize the workspace root.
 - `crates/minipi-domain/src/workspace/restore.rs` owns `WorkspaceRestoreResolver`; `WorkspaceService`

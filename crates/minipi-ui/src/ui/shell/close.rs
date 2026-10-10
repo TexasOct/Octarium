@@ -7,7 +7,10 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use crate::domain::SessionId;
-use crate::persistence::{PersistenceCoordinator, PersistenceFinalizeOutcome};
+use crate::persistence::{
+    ClientPreferenceCoordinator, ClientPreferenceFinalizeOutcome, PersistenceCoordinator,
+    PersistenceFinalizeOutcome,
+};
 use crate::pi::runtime::RuntimeSupervisor;
 
 use gpui_kit::{Context, Window};
@@ -71,20 +74,68 @@ impl CloseFlush {
 /// `flush`, `sync_all`, and atomic replace.
 pub(in crate::ui) fn finalize_persisted_snapshot(
     persistence: PersistenceCoordinator,
+    deadline: Instant,
 ) -> CloseFlushOutcome {
-    match persistence.finalize(CLOSE_FLUSH_TIMEOUT) {
-        PersistenceFinalizeOutcome::Persisted { revision } => {
-            CloseFlushOutcome::Persisted { revision }
-        }
-        PersistenceFinalizeOutcome::Failed { error } => CloseFlushOutcome::Failed { reason: error },
-        PersistenceFinalizeOutcome::TimedOut => CloseFlushOutcome::Failed {
-            reason: format!(
-                "timed out after {} seconds waiting for GUI metadata shutdown",
-                CLOSE_FLUSH_TIMEOUT.as_secs()
-            ),
-        },
+    let metadata = match persistence.finalize(deadline.saturating_duration_since(Instant::now())) {
+        PersistenceFinalizeOutcome::Persisted { revision } => Ok(revision),
+        PersistenceFinalizeOutcome::Failed { error } => Err(error),
+        PersistenceFinalizeOutcome::TimedOut => Err(format!(
+            "timed out after {} seconds waiting for GUI metadata shutdown",
+            CLOSE_FLUSH_TIMEOUT.as_secs()
+        )),
+    };
+    match metadata {
+        Ok(revision) => CloseFlushOutcome::Persisted { revision },
+        Err(reason) => CloseFlushOutcome::Failed { reason },
     }
 }
+
+/// Consumes the client-preference coordinator and waits for its one bounded
+/// final flush.
+///
+/// This is the close-boundary writer for appearance/theme/locale in the
+/// activated `client-state-v4.json`. Like the metadata flush it runs on a
+/// background task, so the encode, write, `sync_all` and atomic replace stay
+/// off the UI thread. `Ok(())` is reported even when no split pair was adopted,
+/// because then there is no client document to flush.
+pub(in crate::ui) fn finalize_client_preferences(
+    preferences: Option<ClientPreferenceCoordinator>,
+    deadline: Instant,
+) -> Result<(), String> {
+    let Some(preferences) = preferences else {
+        return Ok(());
+    };
+    match preferences.finalize(deadline.saturating_duration_since(Instant::now())) {
+        ClientPreferenceFinalizeOutcome::Persisted { .. } => Ok(()),
+        ClientPreferenceFinalizeOutcome::Failed { error } => Err(error),
+        ClientPreferenceFinalizeOutcome::TimedOut => Err(format!(
+            "timed out after {} seconds waiting for client preference shutdown",
+            CLOSE_FLUSH_TIMEOUT.as_secs()
+        )),
+    }
+}
+
+fn finalize_close_writers(
+    timeout: Duration,
+    preferences: impl FnOnce(Instant) -> Result<(), String>,
+    metadata: impl FnOnce(Instant) -> CloseFlushOutcome,
+) -> CloseFlushOutcome {
+    let deadline = Instant::now() + timeout;
+    let preference_result = preferences(deadline);
+    let mut outcome = metadata(deadline);
+    if let Err(mut reason) = preference_result {
+        if let CloseFlushOutcome::Failed {
+            reason: metadata_reason,
+        } = outcome
+        {
+            reason.push_str("; ");
+            reason.push_str(&metadata_reason);
+        }
+        outcome = CloseFlushOutcome::Failed { reason };
+    }
+    outcome
+}
+
 impl AppView {
     /// Route native close through dirty-file and session decisions before final persistence.
     pub(in crate::ui) fn request_window_close(
@@ -93,7 +144,8 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> bool {
         if self.workspace_switch_committing() {
-            self.shell.banner = Some("Wait for the outgoing workspace to finish closing".into());
+            self.shell
+                .push_banner("Wait for the outgoing workspace to finish closing".into());
             cx.notify();
             return false;
         }
@@ -191,7 +243,8 @@ impl AppView {
         // selection.
         let mut captured = self.saved.metadata.clone();
         if let Err(error) = self.capture_selected_workspace_snapshot(&mut captured, cx) {
-            self.shell.banner = Some(format!("Could not snapshot the workspace: {error}"));
+            self.shell
+                .push_banner(format!("Could not snapshot the workspace: {error}"));
         } else {
             self.saved.metadata = captured;
         }
@@ -327,7 +380,7 @@ impl AppView {
             self.finish_session_shutdown(window, cx);
         } else if !*timed_out && decision.is_none() && Instant::now() >= *deadline {
             *timed_out = true;
-            self.shell.banner = Some(
+            self.shell.push_banner(
                 "Pi sessions did not stop within the close deadline; the window remains open"
                     .into(),
             );
@@ -409,7 +462,7 @@ impl AppView {
                 controller.borrow_mut().cancel_close(&pending_id, cx);
             }
             self.shutdown.native_close_cancelled = true;
-            self.shell.banner = None;
+            self.shell.clear_banner();
             self.shutdown.closing_sessions.retain(|id| {
                 controller.borrow().resource(id).is_some_and(|resource| {
                     !matches!(
@@ -483,6 +536,7 @@ impl AppView {
             .capture_selected_workspace_snapshot(&mut final_state, cx)
             .and_then(|_| {
                 self.saved.metadata = final_state;
+                self.schedule_client_preferences()?;
                 self.schedule_final_close_snapshot()
             })
         {
@@ -494,10 +548,17 @@ impl AppView {
             .persistence
             .take()
             .expect("a scheduled final snapshot implies the coordinator is present");
+        // Both writers share one deadline. Each consumes its coordinator even
+        // if the remaining budget is zero, so Drop cannot extend the wait.
+        let client_preferences = self.saved.client_preferences.take();
         self.shutdown.close_flush = CloseFlush::Running;
-        let finalize = cx
-            .background_executor()
-            .spawn(async move { finalize_persisted_snapshot(persistence) });
+        let finalize = cx.background_executor().spawn(async move {
+            finalize_close_writers(
+                CLOSE_FLUSH_TIMEOUT,
+                |deadline| finalize_client_preferences(client_preferences, deadline),
+                |deadline| finalize_persisted_snapshot(persistence, deadline),
+            )
+        });
         cx.spawn_in(window, async move |this, cx| {
             let outcome = finalize.await;
             let _ = this.update_in(cx, |view, window, cx| {
@@ -552,7 +613,8 @@ impl AppView {
             // the source of truth, and the reason is surfaced like any other
             // save failure.
             eprintln!("Could not save GUI metadata before closing: {reason}");
-            self.shell.banner = Some(format!("Could not save GUI metadata: {reason}"));
+            self.shell
+                .push_banner(format!("Could not save GUI metadata: {reason}"));
         }
         self.shutdown.close_flush = CloseFlush::Settled(outcome);
         // Stop the desktop-owned backend worker within the bounded finalization
@@ -562,9 +624,8 @@ impl AppView {
             && let Err(error) = host.shutdown(minipi_backend::app::BACKEND_SHUTDOWN_TIMEOUT)
         {
             eprintln!("Could not stop the local backend before closing: {error}");
-            if self.shell.banner.is_none() {
-                self.shell.banner = Some(format!("Could not stop the local backend: {error}"));
-            }
+            self.shell
+                .push_banner(format!("Could not stop the local backend: {error}"));
         }
         cx.notify();
         self.schedule_window_removal(window, cx);
@@ -594,4 +655,53 @@ pub(in crate::ui) struct ShutdownState {
     pub(in crate::ui) product_close_decision: Option<crate::domain::SessionId>,
     pub(in crate::ui) closing_sessions: std::collections::HashSet<crate::domain::SessionId>,
     pub(in crate::ui) window_remove_scheduled: bool,
+}
+
+#[cfg(test)]
+mod persistence_deadline_tests {
+    use super::{CloseFlushOutcome, finalize_close_writers};
+    use std::cell::Cell;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn two_blocked_writers_share_one_total_deadline_and_report_both_failures() {
+        let (_sender, receiver) = mpsc::channel::<()>();
+        let first_deadline = Cell::new(None);
+        let started = Instant::now();
+        let result = finalize_close_writers(
+            Duration::from_millis(40),
+            |deadline| {
+                first_deadline.set(Some(deadline));
+                assert!(
+                    receiver
+                        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                        .is_err()
+                );
+                Err("client timed out".into())
+            },
+            |deadline| {
+                assert_eq!(Some(deadline), first_deadline.get());
+                assert_eq!(
+                    deadline.saturating_duration_since(Instant::now()),
+                    Duration::ZERO
+                );
+                assert!(
+                    receiver
+                        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                        .is_err()
+                );
+                CloseFlushOutcome::Failed {
+                    reason: "metadata timed out".into(),
+                }
+            },
+        );
+        assert_eq!(
+            result,
+            CloseFlushOutcome::Failed {
+                reason: "client timed out; metadata timed out".into()
+            }
+        );
+        assert!(started.elapsed() < Duration::from_millis(200));
+    }
 }

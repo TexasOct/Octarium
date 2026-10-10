@@ -532,7 +532,27 @@ fn install_close_persistence(
 ) -> UiMetadataStore {
     let store = UiMetadataStore::new(metadata_path);
     let coordinator = PersistenceCoordinator::with_debounce(store.clone(), Duration::from_secs(30));
-    view.update_in(cx, |view, _, _| view.saved.persistence = Some(coordinator));
+    let root = store.path().ancestors().find(|path| path.is_dir()).unwrap();
+    let client_dir = tempfile::Builder::new()
+        .prefix("close-client-")
+        .tempdir_in(root)
+        .unwrap()
+        .keep();
+    let client_metadata = UiMetadataStore::new(client_dir.join("input.json"));
+    let drafts = crate::persistence::DraftStore::for_metadata_path(client_metadata.path());
+    let adopted = minipi_backend::app::activate_for_desktop(&client_metadata, &drafts).unwrap();
+    let client_store = crate::persistence::ClientPreferenceStore::new(
+        crate::persistence::paths_for_metadata_store(&client_metadata),
+        adopted.generation,
+    );
+    client_store.load().unwrap();
+    view.update_in(cx, |view, _, _| {
+        view.saved.persistence = Some(coordinator);
+        view.saved.client_preferences = Some(crate::persistence::ClientPreferenceCoordinator::new(
+            client_store.clone(),
+        ));
+        view.saved.client_preference_store = Some(client_store);
+    });
     store
 }
 
@@ -583,7 +603,7 @@ fn startup_fixture(
         view.session_ui.catalog = Default::default();
         view.session_ui.sessions = None;
         view.session_ui.bound_panels.clear();
-        view.shell.banner = None;
+        view.shell.clear_banner();
         view.saved.persistence = Some(PersistenceCoordinator::with_debounce(
             store.clone(),
             Duration::from_secs(30),
@@ -609,12 +629,15 @@ fn arm_pending_startup(view: &Entity<AppView>, cx: &mut VisualTestContext) {
 mod appearance;
 mod background;
 mod chrome;
+mod client_preferences;
 mod close;
 mod file_opening;
 mod files;
 mod locale;
+mod notices;
 mod persistence;
 mod session_opening;
 mod sessions;
 mod startup;
+mod stream_window_layout;
 mod workspace;

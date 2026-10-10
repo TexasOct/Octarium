@@ -11,7 +11,9 @@ use gpui_kit::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::list::{List, ListDelegate, ListItem, ListState};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::popover::Popover;
-use gpui_kit::component::{IndexPath, Sizable as _, StyledExt as _};
+use gpui_kit::component::progress::ProgressCircle;
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{IndexPath, Sizable as _, Size, StyledExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{Anchor, AppContext as _, SharedString, Task, WeakEntity};
 use gpui_kit::{InteractiveElement as _, ParentElement as _, Styled as _, TestSupportExt as _};
@@ -19,6 +21,19 @@ use std::collections::BTreeMap;
 
 fn model_popup_width(window: &Window) -> gpui_kit::Pixels {
     px(280.).min((window.viewport_size().width - theme::spacing::XXL).max(px(120.)))
+}
+
+/// Groups a token count in threes so the rich tooltip stays readable.
+fn grouped_tokens(value: u64) -> String {
+    let digits = value.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, ch) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
 }
 
 /// Shared pressed/open background for the composer setting triggers.
@@ -377,6 +392,14 @@ impl SessionPanel {
             sink(&self.session_id, intent, cx);
         }
     }
+    /// Re-runs the failed model-discovery read from a Stream diagnostic row.
+    ///
+    /// This reuses the model popover's `SettingsIntent::Refresh` path, so the
+    /// controller keeps ownership of eligibility, busy suppression and the
+    /// originating session identity.
+    pub(super) fn retry_model_discovery(&mut self, cx: &mut App) {
+        self.send_setting_intent(SettingsIntent::Refresh, cx);
+    }
     fn settings_eligible(&self, cx: &App) -> bool {
         let r = self.resource.read(cx);
         matches!(r.conversation().phase, super::ConversationPhase::Settled)
@@ -682,5 +705,118 @@ impl SessionPanel {
                 });
             })
             .child(popover)
+    }
+
+    /// Context-window ring for the composer toolbar.
+    ///
+    /// The percent is the latest response's prompt tokens over the selected
+    /// model's `contextWindow`. It stays hidden until both values are known.
+    /// The ring color steps primary to warning to error at 75% and 90%.
+    pub(super) fn render_context_control(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let Some(used) = self.resource.read(cx).conversation().context_tokens else {
+            return div().into_any_element();
+        };
+        let Some(window) = self.context_window(cx).filter(|window| *window > 0) else {
+            return div().into_any_element();
+        };
+        let percent = (used as f32 / window as f32 * 100.).clamp(0., 100.);
+        let tokens = MaterialTokens::current(cx);
+        let color = if percent >= 90. {
+            tokens.error
+        } else if percent >= 75. {
+            tokens.warning
+        } else {
+            tokens.primary
+        };
+        let label = self.locale.tr(
+            MessageId::SessionContextUsage,
+            &[("percent", UiValue::Text(format!("{percent:.0}%")))],
+        );
+        let percent_text = format!("{percent:.1}%");
+        let detail = self.locale.tr(
+            MessageId::SessionContextDetail,
+            &[
+                ("used", UiValue::Text(grouped_tokens(used))),
+                ("window", UiValue::Text(grouped_tokens(window))),
+            ],
+        );
+        div()
+            .id("session-context-usage")
+            .flex_shrink_0()
+            .tooltip(move |window, cx| {
+                let percent_text = percent_text.clone();
+                let detail = detail.clone();
+                Tooltip::element(move |_, _| {
+                    div()
+                        .v_flex()
+                        .gap(theme::spacing::XS)
+                        .child(
+                            div()
+                                .text_size(theme::typography::TITLE_SMALL.size)
+                                .line_height(theme::typography::TITLE_SMALL.line_height)
+                                .font_semibold()
+                                .text_color(tokens.on_surface)
+                                .child(percent_text.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_size(theme::typography::BODY_MEDIUM.size)
+                                .line_height(theme::typography::BODY_MEDIUM.line_height)
+                                .text_color(tokens.on_surface_variant)
+                                .child(detail.clone()),
+                        )
+                })
+                // M3 rich tooltip: 12 dp corner and padding around a title /
+                // supporting-text stack.
+                .rounded(px(12.))
+                .p(theme::spacing::MD)
+                .build(window, cx)
+            })
+            .child(
+                ProgressCircle::new("session-context-ring")
+                    .value(percent)
+                    .color(color)
+                    .accessibility_label(label)
+                    .with_size(Size::Size(px(16.))),
+            )
+            .test_support()
+            .into_any_element()
+    }
+
+    /// Context window of the selected model, falling back to the live session's
+    /// provider and model when the settings snapshot has no confirmed model.
+    fn context_window(&self, cx: &App) -> Option<u64> {
+        let resource = self.resource.read(cx);
+        let settings = &resource.settings;
+        let model = settings
+            .displayed()
+            .and_then(|s| s.model.as_ref())
+            .or_else(|| {
+                let conversation = resource.conversation();
+                let provider = conversation.current_provider.as_deref()?;
+                let id = conversation.current_model.as_deref()?;
+                settings
+                    .models
+                    .iter()
+                    .find(|model| model.provider == provider && model.id == id)
+            })?;
+        model
+            .metadata
+            .get("contextWindow")
+            .and_then(serde_json::Value::as_u64)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::grouped_tokens;
+
+    #[test]
+    fn token_counts_are_grouped_in_threes() {
+        assert_eq!(grouped_tokens(0), "0");
+        assert_eq!(grouped_tokens(999), "999");
+        assert_eq!(grouped_tokens(1000), "1,000");
+        assert_eq!(grouped_tokens(81635), "81,635");
+        assert_eq!(grouped_tokens(1000000), "1,000,000");
     }
 }

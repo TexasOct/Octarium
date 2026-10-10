@@ -855,6 +855,37 @@ fn retry_locale(cx: &mut TestAppContext, final_locale_index: usize) {
     while !jobs.lock().unwrap().is_empty() {
         job(&jobs, 0, &view, cx);
     }
+    // The failed catalog read surfaces as a Stream diagnostic whose own row
+    // carries the retry affordance the removed composer footer used to own.
+    let panel = view
+        .read_with(cx, |view, _| {
+            view.session_ui
+                .sessions
+                .as_ref()
+                .and_then(|controller| controller.borrow().panel(&id).cloned())
+        })
+        .expect("session panel is bound after opening");
+    // The broken history and the failed catalog read each surface a
+    // diagnostic; only the retryable model-discovery one carries a Retry.
+    let diagnostic_keys = panel.read_with(cx, |panel, _| {
+        vec![
+            panel.locale_disclosure_probe(0, 0),
+            panel.locale_disclosure_probe(1, 0),
+        ]
+    });
+    let display_key = cx
+        .update(|window, _| {
+            diagnostic_keys
+                .iter()
+                .find(|display| {
+                    window
+                        .try_find(format!("{display}-diagnostic-retry"))
+                        .is_some()
+                })
+                .cloned()
+        })
+        .expect("the retryable model-discovery diagnostic is rendered");
+    let retry_id = format!("{display_key}-diagnostic-retry");
     let resource = view.read_with(cx, |view, _| view.session_resource(&id).unwrap());
     resource.update(cx, |r, _| {
         r.drafts_mut().steer = "retry steer exact".into();
@@ -881,13 +912,24 @@ fn retry_locale(cx: &mut TestAppContext, final_locale_index: usize) {
                     "Language"
                 })
             );
-            assert!(window.find("session-settings-retry").visible());
-            let status = window.find("session-settings-status");
-            assert_eq!(status.role(), Some(gpui_kit::Role::Alert));
-            let label = status.label().unwrap_or_default();
-            assert!(!label.contains("Last known Pi settings"));
-            assert!(!label.contains("上次已知"));
-            assert!(window.find("session-settings-message").visible());
+            // The composer footer is gone, so none of its selectors exist.
+            assert!(window.try_find("session-settings-status").is_none());
+            assert!(window.try_find("session-settings-retry").is_none());
+            assert!(window.try_find("session-settings-message").is_none());
+            // The Stream diagnostic row owns the localized failure text and a
+            // real Retry button, and never claims a Last Known footer.
+            let retry = window.find(retry_id.clone());
+            assert_eq!(retry.role(), Some(gpui_kit::Role::Button));
+            assert_eq!(
+                retry.label(),
+                Some(if locale_index == 2 { "重试" } else { "Retry" })
+            );
+            let row = window.within(display_key.clone());
+            let content = row.find("session-diagnostic-content");
+            let content_label = content.label().unwrap_or_default();
+            assert!(content_label.contains("isolated catalog read failed"));
+            assert!(!content_label.contains("Last known Pi settings"));
+            assert!(!content_label.contains("上次已知"));
         });
     }
     let bytes = format!(
@@ -896,8 +938,7 @@ fn retry_locale(cx: &mut TestAppContext, final_locale_index: usize) {
         json!({"type":"message","id":"recovered","parentId":null,"message":{"role":"user","content":"recovered original 中文"}})
     );
     std::fs::write(&path, &bytes).unwrap();
-    let retry_point =
-        cx.update(|window, _| window.find("session-settings-retry").bounds().center());
+    let retry_point = cx.update(|window, _| window.find(retry_id.clone()).bounds().center());
     cx.simulate_click(retry_point, Default::default());
     frames(cx);
     let pending_jobs = jobs.lock().unwrap().len();

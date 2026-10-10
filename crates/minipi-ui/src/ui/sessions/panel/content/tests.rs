@@ -289,3 +289,92 @@ fn only_identified_source_read_output_becomes_code_and_thinking_stays_unfilled()
     let content = Content::blocks(&[ContentBlock::Thinking("42".into())], true);
     assert!(!content[0].has_surface());
 }
+
+/// A 1x1 RGBA PNG: a real decodable payload, not just base64-shaped text.
+const PNG_1X1: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+
+fn image(mime_type: Option<&str>, data: Option<&str>) -> ContentBlock {
+    ContentBlock::Image {
+        mime_type: mime_type.map(str::to_owned),
+        data: data.map(str::to_owned),
+    }
+}
+
+#[test]
+fn image_payload_prepares_bytes_and_keeps_the_placeholder_when_unusable() {
+    let decoded = super::image_decodes();
+    let contents = Content::blocks(&[image(Some("image/png"), Some(PNG_1X1))], false);
+    assert_eq!(contents.len(), 1);
+    assert_eq!(contents[0].kind, ContentKind::Image);
+    // The text representation survives beside the prepared bytes, so the
+    // collapsed preview, the accessible label and Copy keep their wording.
+    assert_eq!(contents[0].text.as_ref(), "[image: image/png]");
+    let prepared = contents[0].image_payload().expect("prepared image");
+    assert_eq!(prepared.format(), gpui_kit::ImageFormat::Png);
+    assert_eq!(&prepared.bytes()[..8], b"\x89PNG\r\n\x1a\n");
+    assert_eq!(super::image_decodes(), decoded + 1);
+    assert!(contents[0].has_surface());
+
+    // Absent data never reaches the decoder; malformed base64 and a format
+    // GPUI cannot read keep the same text placeholder as before this change.
+    let absent = Content::blocks(&[image(Some("image/png"), None)], false);
+    assert_eq!(super::image_decodes(), decoded + 1);
+    for (mime_type, data, placeholder) in [
+        (Some("image/png"), None, "[image: image/png]"),
+        (Some("image/png"), Some("not*base64"), "[image: image/png]"),
+        (
+            Some("image/not-a-format"),
+            Some("AA=="),
+            "[image: image/not-a-format]",
+        ),
+        (None, Some("AA=="), "[image: unknown]"),
+    ] {
+        let contents = Content::blocks(&[image(mime_type, data)], false);
+        assert_eq!(contents.len(), 1);
+        assert_eq!(
+            contents[0].kind,
+            ContentKind::Text,
+            "{mime_type:?} {data:?}"
+        );
+        assert!(contents[0].image_payload().is_none());
+        assert_eq!(contents[0].text.as_ref(), placeholder);
+    }
+    assert_eq!(absent[0].kind, ContentKind::Text);
+}
+
+#[test]
+fn image_content_correspondence_stays_conservative_on_any_mismatch() {
+    let block = image(Some("image/png"), Some("AA=="));
+    let raw = json!({
+        "role": "toolResult",
+        "content": [{"type": "image", "mimeType": "image/png", "data": "AA=="}],
+    });
+    let envelope = metadata(
+        &raw,
+        None,
+        std::slice::from_ref(&block),
+        &MessageRole::ToolResult,
+    );
+    assert!(!envelope.owns_payload);
+    assert!(envelope.is_empty());
+
+    for raw in [
+        // The mime type, the payload or the block count disagree with the
+        // normalized block, so the raw envelope must stay represented in full.
+        json!({"role": "toolResult", "content": [{"type": "image", "mimeType": "image/jpeg", "data": "AA=="}]}),
+        json!({"role": "toolResult", "content": [{"type": "image", "mimeType": "image/png", "data": "AQ=="}]}),
+        json!({"role": "toolResult", "content": [
+            {"type": "image", "mimeType": "image/png", "data": "AA=="},
+            {"type": "text", "text": "extra"},
+        ]}),
+    ] {
+        let envelope = metadata(
+            &raw,
+            None,
+            std::slice::from_ref(&block),
+            &MessageRole::ToolResult,
+        );
+        assert!(envelope.owns_payload, "{raw}");
+        assert_eq!(envelope.len(), 1, "{raw}");
+    }
+}

@@ -26,6 +26,7 @@ fluent-bundle = "=0.16.0"
 unic-langid = "=0.9.6"
 sys-locale = "=0.3.2"
 jiff = "=0.2.35"
+base64 = "=0.22.1"
 
 fluent-syntax = "=0.12.0"
 tempfile = "3.15"

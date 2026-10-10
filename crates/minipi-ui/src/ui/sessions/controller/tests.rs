@@ -20,7 +20,9 @@ use super::{
     SessionController, SessionRuntime, StartOutcome, WorkerSpawner, WorkspaceCommitOutcome,
     WorkspacePrepareOutcome, WorkspaceReleaseProgress, WorkspaceValidateOutcome,
 };
-use crate::domain::{ActivityState, ConversationPhase, RuntimeState, SessionId, TimelineItem};
+use crate::domain::{
+    ActivityState, ConversationPhase, DiagnosticOrigin, RuntimeState, SessionId, TimelineItem,
+};
 use crate::pi::protocol::{DecodedRecord, ExtensionMethod, ExtensionRequest, PiEvent, RpcResponse};
 use crate::pi::runtime::{EventReadyWake, RuntimeCommandError, RuntimeStatus, RuntimeStopOutcome};
 use crate::ui::sessions::resource::{
@@ -401,10 +403,19 @@ fn diagnostics(resource: &Entity<SessionResource>, cx: &mut VisualTestContext) -
         .read_with(cx, |resource, _| resource.conversation().timeline.clone())
         .into_iter()
         .filter_map(|item| match item {
-            TimelineItem::Diagnostic(message) => Some(message),
+            TimelineItem::Diagnostic { message, .. } => Some(message),
             _ => None,
         })
         .collect()
+}
+
+/// A test diagnostic with no retry origin. Model-discovery origins are built
+/// explicitly where the retry path is under test.
+fn diagnostic_event(message: impl Into<String>) -> PiEvent {
+    PiEvent::Diagnostic {
+        message: message.into(),
+        origin: DiagnosticOrigin::Unspecified,
+    }
 }
 
 fn history(entries: Value, leaf: &str) -> Value {
@@ -456,3 +467,5 @@ mod projection;
 mod startup;
 mod stop;
 mod workspace;
+
+mod typed_client;

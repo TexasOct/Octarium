@@ -1,8 +1,8 @@
 use super::{
     Arc, CommandFeedback, Duration, EVENT_BUDGET, EVENT_QUOTA, Instant, LIFECYCLE_QUOTA, Ordering,
-    PiEvent, RuntimeEvent, RuntimeEventKind, RuntimeStopOutcome, SessionId, StartOutcome,
-    TestAppContext, attach, diagnostics, drain_all, generation, open, pi_event, probe, push_event,
-    resource_entity, run_jobs, run_next_job,
+    RuntimeEvent, RuntimeEventKind, RuntimeStopOutcome, SessionId, StartOutcome, TestAppContext,
+    attach, diagnostic_event, diagnostics, drain_all, generation, open, pi_event, probe,
+    push_event, resource_entity, run_jobs, run_next_job,
 };
 
 #[gpui_kit::test]
@@ -80,13 +80,9 @@ fn event_after_empty_poll_wakes_one_frame_and_projects_only_matching_generation(
         runtime.enqueue_event(pi_event(
             &id,
             generation - 1,
-            PiEvent::Diagnostic("stale event".into()),
+            diagnostic_event("stale event"),
         ));
-        runtime.enqueue_event(pi_event(
-            &id,
-            generation,
-            PiEvent::Diagnostic("late event".into()),
-        ));
+        runtime.enqueue_event(pi_event(&id, generation, diagnostic_event("late event")));
     }
     // The channel is AppView's capacity-one frame scheduling contract:
     // both producer notifications cost only one outstanding frame token.
@@ -135,7 +131,7 @@ fn enqueue_during_empty_poll_rearms_after_an_early_frame(cx: &mut TestAppContext
         .event_wake_epoch
         .load(Ordering::SeqCst);
     let runtime = Arc::clone(&probe.controller.borrow().runtime);
-    let event = pi_event(&id, generation, PiEvent::Diagnostic("raced event".into()));
+    let event = pi_event(&id, generation, diagnostic_event("raced event"));
     let callback = {
         let mut runtime = runtime.lock().unwrap();
         runtime.enqueue_event(event);
@@ -242,7 +238,7 @@ fn drain_defers_the_remainder_of_its_budget_and_reports_the_follow_up(cx: &mut T
             pi_event(
                 &id,
                 runtime_generation,
-                PiEvent::Diagnostic(format!("row {index}")),
+                diagnostic_event(format!("row {index}")),
             ),
         );
     }
@@ -305,7 +301,7 @@ fn large_poll_retains_order_and_bounds_intake_and_projection(cx: &mut TestAppCon
             pi_event(
                 &id,
                 runtime_generation,
-                PiEvent::Diagnostic(format!("batch {index}")),
+                diagnostic_event(format!("batch {index}")),
             )
         })
         .collect();
@@ -391,7 +387,7 @@ fn lifecycle_ack_is_serviced_while_poll_batch_is_deferred(cx: &mut TestAppContex
         .unwrap()
         .queue_poll(
             (0..EVENT_QUOTA + 1)
-                .map(|i| pi_event(&id, generation, PiEvent::Diagnostic(format!("event {i}"))))
+                .map(|i| pi_event(&id, generation, diagnostic_event(format!("event {i}"))))
                 .collect(),
         );
     run_jobs(&probe);

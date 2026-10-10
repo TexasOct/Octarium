@@ -1,6 +1,6 @@
 use super::{
-    AppContext, Arc, ClosePhase, Duration, Instant, Ordering, PiEvent, RuntimeState, RuntimeStatus,
-    SessionId, Value, json,
+    AppContext, Arc, ClosePhase, DiagnosticOrigin, Duration, Instant, Ordering, PiEvent,
+    RuntimeState, RuntimeStatus, SessionId, Value, json,
 };
 use super::{
     CommandFeedback, DrainResult, EVENT_BUDGET, EVENT_QUOTA, LIFECYCLE_QUOTA, MAX_START_RETRIES,
@@ -248,11 +248,10 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
                     resource.set_runtime_state(RuntimeState::Crashed {
                         reason: message.clone(),
                     });
-                    resource
-                        .conversation_mut()
-                        .apply(PiEvent::Diagnostic(format!(
-                            "Could not start Pi session: {message}"
-                        )));
+                    resource.conversation_mut().apply(PiEvent::Diagnostic {
+                        message: format!("Could not start Pi session: {message}"),
+                        origin: DiagnosticOrigin::Unspecified,
+                    });
                     cx.notify();
                 }
             });
@@ -552,8 +551,10 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
         // A start worker can be delayed behind another session's stop. Expire
         // any deadline that elapsed even if the shell only drains.
         self.tick_startups(now(), cx);
+        let (typed_processed, typed_deferred, typed_changed) =
+            self.receive_typed(started, budget, &now);
         let mut moved = 0;
-        while moved < EVENT_QUOTA && !self.poll_batch.is_empty() {
+        while moved < EVENT_QUOTA - typed_processed && !self.poll_batch.is_empty() {
             if moved > 0 && now().saturating_duration_since(started) >= budget {
                 break;
             }
@@ -562,7 +563,7 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
             moved += 1;
         }
         let mut processed = 0;
-        while processed < EVENT_QUOTA && !self.events.is_empty() {
+        while processed < EVENT_QUOTA - typed_processed && !self.events.is_empty() {
             // Always project at least one event so a zero budget still makes
             // forward progress; stop as soon as the budget is spent.
             if processed > 0 && now().saturating_duration_since(started) >= budget {
@@ -577,7 +578,7 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
             // backpressure to the runtime instead of growing this queue.
             self.request_poll();
         }
-        let deferred = self.queued_events();
+        let deferred = self.queued_events() + typed_deferred;
         #[cfg(test)]
         {
             self.performance
@@ -595,15 +596,62 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
             }
         }
         DrainResult {
-            processed,
+            processed: processed + typed_processed,
             deferred,
             poll_scheduled: self.poll_in_flight,
             needs_frame: deferred > 0
+                || typed_changed
                 || worker_ready
                 || !self.deferred_stops.is_empty()
                 || !self.deferred_starts.is_empty()
                 || (received_poll.is_some() && moved > 0),
         }
+    }
+
+    /// Observation never reduces Backend facts into legacy retained resources.
+    /// Reserve one completion poll before bounded event intake so a flood cannot
+    /// starve the admitted catalog. Quiet/Busy/Pending alone schedule no frame.
+    fn receive_typed(
+        &mut self,
+        started: Instant,
+        budget: Duration,
+        now: &impl Fn() -> Instant,
+    ) -> (usize, usize, bool) {
+        use super::typed_client::ClientObservation;
+        let Some(client) = &mut self.typed_client else {
+            return (0, 0, false);
+        };
+        let mut changed = client.poll_catalog_completion();
+        let mut processed = 0;
+        // Leave half the shared quota for legacy events. The final poll is a
+        // bounded lookahead retained only when it discovers actual work.
+        for index in 0..EVENT_QUOTA / 2 {
+            let retain = index == EVENT_QUOTA / 2 - 1
+                || (index > 0 && now().saturating_duration_since(started) >= budget);
+            let observation = match client.poll_observation() {
+                Ok(ClientObservation::Empty) | Err(_) => break,
+                Ok(observation) => observation,
+            };
+            processed += 1;
+            if retain {
+                client.retain_observation(observation);
+                return (processed, 1, changed);
+            }
+            changed |= match observation {
+                ClientObservation::Snapshot(snapshot) => {
+                    // Validate/adopt the atomic pair inside the observer only.
+                    let _cursor = snapshot.cursor;
+                    true
+                }
+                ClientObservation::Event(event) => {
+                    let _cursor = event.cursor;
+                    true
+                }
+                ClientObservation::Closed => true,
+                ClientObservation::Ignored | ClientObservation::Empty => false,
+            };
+        }
+        (processed, 0, changed)
     }
 
     /// Lifecycle completions get their own quota before event intake so a

@@ -1,7 +1,7 @@
 use crate::domain::session::message::{
     ContentBlock, MessageDelta, MessageRole, MessageVisibility, NormalizedMessage,
 };
-use crate::domain::{RuntimeState, SessionId, SessionSummary, TimelineItem};
+use crate::domain::{DiagnosticOrigin, RuntimeState, SessionId, SessionSummary, TimelineItem};
 use crate::pi::protocol::{DecodedRecord, PiEvent};
 use crate::pi::runtime::{RuntimeEvent, RuntimeEventKind};
 use crate::sessions::resource::{BlockIdentity, EventRejection, RoutedEvent, SessionResource};
@@ -131,7 +131,10 @@ fn api_transcript_snapshot_preserves_sparse_production_completion_and_epoch() {
     assert_eq!(handoff.timeline_index, 0);
     assert_eq!(handoff.blocks.keys().copied().collect::<Vec<_>>(), vec![3]);
     assert_eq!(handoff.blocks[&3], BlockIdentity::Text);
-    r.apply_pi_event(PiEvent::Diagnostic("later diagnostic".into()));
+    r.apply_pi_event(PiEvent::Diagnostic {
+        message: "later diagnostic".into(),
+        origin: DiagnosticOrigin::Unspecified,
+    });
     assert!(r.transcript_revision().sources > completed.sources);
     assert_eq!(completed.completed[0].blocks.len(), 1);
 }
@@ -159,7 +162,10 @@ fn revisions_classify_source_stream_and_noncontent_events() {
     });
     assert_eq!(r.transcript_revision().sources, sources + 1);
     assert_eq!(r.transcript_revision().stream, stream + 2);
-    r.apply_pi_event(PiEvent::Diagnostic("error".into()));
+    r.apply_pi_event(PiEvent::Diagnostic {
+        message: "error".into(),
+        origin: DiagnosticOrigin::Unspecified,
+    });
     assert_eq!(r.transcript_revision().sources, sources + 2);
     assert_eq!(r.transcript_revision().stream, stream + 2);
     r.conversation_mut();
@@ -203,7 +209,10 @@ fn batched_visible_completions_survive_settlement_next_start_and_append() {
     r.apply_pi_event(PiEvent::MessageStart {
         message: message(MessageRole::Assistant, vec![]),
     });
-    r.apply_pi_event(PiEvent::Diagnostic("later".into()));
+    r.apply_pi_event(PiEvent::Diagnostic {
+        message: "later".into(),
+        origin: DiagnosticOrigin::Unspecified,
+    });
     assert_eq!(r.transcript_revision().completed.len(), 3);
 }
 
@@ -362,7 +371,10 @@ fn detached_marker_empty_and_mixed_completion_ranges_never_store_handoffs() {
         Some(&blocks),
         &[
             TimelineItem::Message(final_message),
-            TimelineItem::Diagnostic("unexpected".into()),
+            TimelineItem::Diagnostic {
+                message: "unexpected".into(),
+                origin: DiagnosticOrigin::Unspecified,
+            },
         ],
         0,
         Some(1),

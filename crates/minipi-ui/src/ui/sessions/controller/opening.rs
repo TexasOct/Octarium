@@ -1,7 +1,7 @@
 //! Independent opening workers never acquire the runtime supervisor mutex.
 use super::{
-    AppContext, ClosePhase, HistoryApplyMode, HistoryEffect, SessionController, SessionId,
-    SessionRuntime,
+    AppContext, ClosePhase, DiagnosticOrigin, HistoryApplyMode, HistoryEffect, SessionController,
+    SessionId, SessionRuntime,
 };
 use crate::pi::history::saved::{SavedHistory, read_saved_history};
 use crate::pi::offline::OfflineSettings;
@@ -209,7 +209,10 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
                                     r.settings.operation = operation;
                                 }
                                 r.conversation_mut()
-                                    .apply(crate::pi::protocol::PiEvent::Diagnostic(error));
+                                    .apply(crate::pi::protocol::PiEvent::Diagnostic {
+                                        message: error,
+                                        origin: DiagnosticOrigin::Unspecified,
+                                    });
                             }
                         }
                         cx.notify();
@@ -286,7 +289,15 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
                             }
                             Err(error) => {
                                 r.settings.catalog_error = Some(error.clone());
-                                r.settings.fail(SettingsFailureKind::Read, error);
+                                r.settings.fail(SettingsFailureKind::Read, error.clone());
+                                // The dormant SDK catalog is model discovery: tag
+                                // the row so the Stream can offer its retry.
+                                r.conversation_mut().apply(
+                                    crate::pi::protocol::PiEvent::Diagnostic {
+                                        message: error,
+                                        origin: DiagnosticOrigin::ModelDiscovery,
+                                    },
+                                );
                             }
                         }
                         cx.notify();

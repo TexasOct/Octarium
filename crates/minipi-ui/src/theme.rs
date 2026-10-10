@@ -38,6 +38,34 @@ pub mod sizing {
     pub const SWATCH_SAMPLE: Pixels = px(28.0);
     pub const TEXTAREA_HEIGHT: Pixels = px(92.0);
     pub const SESSION_CONTENT_MAX_WIDTH: Pixels = px(880.0);
+    /// Outer gutter the stream and the composer each apply to their pane region
+    /// on both sides, before the column that [`session_content_width`] resolves
+    /// is centred inside them. It is the one expression both regions share, so
+    /// the transcript's containing block and the input frame keep equal edges.
+    pub const CONTENT_GUTTER: Pixels = super::spacing::LG;
+    /// The stream's inset from the shared content box on both sides, and the
+    /// text inset the composer's frame resolves through `layout`. A stream body
+    /// and the draft start at the same place instead of the stream running
+    /// flush to the box the composer draws.
+    pub const STREAM_CONTENT_INSET: Pixels = super::spacing::LG;
+
+    /// Centered, full-width content frame capped at `SESSION_CONTENT_MAX_WIDTH`.
+    /// Each stream/composer region owns its outer `CONTENT_GUTTER`; this builder
+    /// adds no padding. Text and padded surfaces resolve their own inner space.
+    pub fn session_content_box() -> gpui_kit::Div {
+        use gpui_kit::Styled as _;
+        gpui_kit::div()
+            .w_full()
+            .max_w(SESSION_CONTENT_MAX_WIDTH)
+            .mx_auto()
+            .min_w_0()
+    }
+
+    pub fn session_content_width(available: Pixels) -> Pixels {
+        (available - CONTENT_GUTTER * 2.0)
+            .max(px(0.0))
+            .min(SESSION_CONTENT_MAX_WIDTH)
+    }
     /// Vertical space a pane title row occupies: one compact control row plus the
     /// `spacing::SM` step above it. Every pane header renders this tall, and the
     /// file panel's heading uses it too, so the lists under them start at the same

@@ -3,6 +3,7 @@ use super::{
     RpcResponse, RuntimeAttachError, RuntimeEventKind, RuntimeState, event, json, message_end,
     pi_event, resource,
 };
+use crate::domain::DiagnosticOrigin;
 
 #[test]
 fn settled_runtime_release_retains_the_logical_scroll_anchor() {
@@ -26,7 +27,14 @@ fn events_never_mutate_another_session_resource() {
     first.attach_runtime(1).unwrap();
     second.attach_runtime(1).unwrap();
 
-    let intruder = pi_event("session-a", 1, PiEvent::Diagnostic("for a".into()));
+    let intruder = pi_event(
+        "session-a",
+        1,
+        PiEvent::Diagnostic {
+            message: "for a".into(),
+            origin: DiagnosticOrigin::Unspecified,
+        },
+    );
     assert_eq!(
         second.route_runtime_event(intruder),
         RoutedEvent::Rejected(EventRejection::ForeignSession)
@@ -34,7 +42,14 @@ fn events_never_mutate_another_session_resource() {
     assert!(second.conversation().timeline.is_empty());
     assert_eq!(second.runtime_state(), &RuntimeState::Starting);
 
-    let genuine = pi_event("session-a", 1, PiEvent::Diagnostic("for a".into()));
+    let genuine = pi_event(
+        "session-a",
+        1,
+        PiEvent::Diagnostic {
+            message: "for a".into(),
+            origin: DiagnosticOrigin::Unspecified,
+        },
+    );
     assert_eq!(first.route_runtime_event(genuine), RoutedEvent::Applied);
     assert_eq!(first.conversation().timeline.len(), 1);
     assert!(second.conversation().timeline.is_empty());
@@ -185,9 +200,10 @@ fn transport_diagnostics_and_unknown_records_land_in_the_owning_conversation() {
     assert_eq!(timeline.len(), 3);
     assert_eq!(
         timeline[1],
-        crate::domain::TimelineItem::Diagnostic(
-            "Ignored malformed Pi RPC record: unexpected end of input. Record: {".into()
-        )
+        crate::domain::TimelineItem::Diagnostic {
+            message: "Ignored malformed Pi RPC record: unexpected end of input. Record: {".into(),
+            origin: DiagnosticOrigin::Unspecified,
+        }
     );
     assert!(matches!(
         timeline.last(),

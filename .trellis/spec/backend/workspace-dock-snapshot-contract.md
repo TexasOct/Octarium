@@ -114,3 +114,137 @@ struct WorkspaceSnapshot { dock: DockSnapshot }
 snapshot.dock = workspace_dock.dump(cx);
 candidate.update_snapshot(snapshot)?;
 ```
+
+## Backend observer snapshot prerequisite
+
+The subsequent independent composed PASS adds origin-only context_window:
+Option<u64> to ModelOption and SelectedModel. The existing model_option and
+selection_from_snapshot constructors share model_context_window, using exactly
+metadata.get("contextWindow").and_then(Value::as_u64). Some(0), positive u64 and
+u64::MAX remain known; absent/null/negative/fractional/float/string/bool/oversized
+metadata stays unknown. Catalog and selected origins remain independent;
+recorded selection invents no SelectedModel. Session/Settings queries,
+SessionChanged and atomic bootstrap/overflow use the same settings_snapshot/
+session_snapshot projection. ConversationSnapshot.context_tokens retains usage;
+observation introduces no work, correlation consumption, deadline renewal or
+percentage arithmetic. Persisted dock schema and UI conversion remain unchanged.
+Fresh independent Backend417/API19, strict Clippy and five-path formatting cover
+this composition with the bounded host fixture controls. Follow
+[the composed executable record](../../tasks/10-04-extract-backend-capabilities/research/context-window-projection-contract.md#independent-composed-capacity-and-fixture-acceptance)
+for exact inputs, cases and preservation; production typed UI remains open.
+
+### 1. Scope and trigger
+
+Apply this section to semantic API session/settings snapshots before typed UI
+migration. Independent check-recovered-ownership.json accepts this bounded
+projection and the structural ownership assertion repair with354 distinct
+headless passes. Persisted dock wire data and GPUI conversion above retain
+their own owners. See [the evidence record](../../tasks/10-04-extract-backend-capabilities/research/verified-ownership-and-snapshot-prerequisite.md).
+
+### 2. Signatures
+
+Current private constructors in minipi-backend/src/backend.rs are:
+
+```rust
+fn session_snapshot(resource: &SessionResource, key: &SessionKey,
+    service: &ServiceId, opening: Option<OpeningSnapshot>,
+    extension_request_version: Option<ExtensionRequestVersion>,
+    editor_text: Option<EditorTextObservation>) -> SessionSnapshot
+fn settings_snapshot(resource: &SessionResource, key: &SessionKey,
+    service: &ServiceId) -> SettingsSnapshot
+// OpeningState in backend/opening.rs:
+pub(super) fn snapshot(&self, id: &SessionId) -> Option<OpeningSnapshot>
+```
+
+API-owned DTOs live in minipi-api/src/snapshots.rs. SessionSnapshot carries
+key/summary/opening/generation/revision/transcript/conversation/settings/runtime.
+OpeningSnapshot contains incarnation:u64, history_loading:bool,
+history_error:Option<BackendError>, source_revision:u64. SettingsProgress carries
+Loading/Setting/Synchronizing and state_done/levels_done/history_done booleans.
+SettingsSnapshot adds operation/local_explicit/catalog_loading/catalog_loaded/
+catalog_error to its existing selection/context/lease/levels/pending/failure.
+Selection.selected_model is Option<SelectedModel> with identity:ModelChoice,
+name:String and reasoning:bool. Model/thinking identity remains compatible.
+
+### 3. Contracts and owners
+
+SessionResource::summary supplies the exact retained summary. OpeningState
+supplies actual retained incarnation/read/error/revision facts. SessionSettings
+supplies operation completion flags and catalog/local-explicit state; its
+deadline stays private. Local/confirmed selected metadata copies AvailableModel
+independently of catalog membership. Recorded selection has selected_model=None.
+No arbitrary model metadata or unsubmitted client draft enters these DTOs.
+
+Query::Session and publish_session share session_snapshot; Query::Settings uses
+settings_snapshot. EventHub::publish updates retained hub state and SessionChanged
+together. Catalog admission publishes loading before queued work; changed opening
+transitions publish even without transcript revision change. Bootstrap/resync keeps
+the existing atomic snapshot/subscription barrier and service epoch/cursor.
+The independently accepted [extension contract](./extension-reply-contract.md)
+adds only extension_request_version:Option<ExtensionRequestVersion>. Backend
+passes the same eligible token through query and publication; request details and
+absolute deadline remain domain-owned. Observation allocates no versions or
+renews no deadline. The token cannot substitute for actual service admission:
+an already-expired reply under a queue/lifecycle/lock/runtime refusal retains its
+projection and emits no false Running update. Valid service-checked matched
+expiry publishes its diagnostic and version invalidation. Production typed UI
+and host rebinding remain open.
+Observation clones authority without starting reads/runtime/setters/prompts,
+consuming receipts, extending deadlines or inventing ready/close authority.
+
+The subsequent composed editor/retirement PASS adds
+editor_text:Option<EditorTextObservation> through this same constructor for
+Query::Session, SessionChanged and atomic bootstrap/overflow. EditorTextObservation
+carries the genuine RuntimeLease, a nonzero EditorTextVersion and exact text;
+snapshot DTOs remain observations without a new Serde wire/persistence schema.
+None differs from accepted Some(empty). The private Backend sequence spans the
+ServiceId lifetime and stays independent of opening/dialog/transcript/cursor
+identities. Only actual service routing/resource Applied with a guard held through
+mutation can mint; queries/resync mint nothing and perform no lifecycle cleanup.
+Active admission contention/poison preserves valid old text; real retirement
+invalidates once through the existing RuntimeService retiring owner. Successful
+preparation invalidates; failed capture preserves; cancellation cannot resurrect.
+Final-u64/exhaustion remains affected-only, checked and nonwrapping. No client
+draft, edit stamp or consumption owner enters this projection. Follow
+[the composed executable record](../../tasks/10-04-extract-backend-capabilities/research/editor-text-observation-contract.md#independent-composed-editor-observation-and-retirement-acceptance)
+for the full matrix, independent511, nine-path hashes and preservation. Persisted
+dock schema and GPUI conversion retain their own owners; typed UI remains open.
+
+### 4. Validation and error matrix
+
+| Condition | Required projection |
+| --- | --- |
+| No retained opening | opening=None; no invented incarnation/read readiness |
+| Held history/catalog read | Actual independent loading facts; no early completion |
+| Read failure/retry | Retained typed error/diagnostic and real subsequent transition |
+| Partial settings synchronization | Actual stage and each completion flag |
+| Selected model absent from catalog | Retain its own identity/name/reasoning |
+| Recorded identity only | selected_model=None |
+| Stale preparation/reopen | Current retained incarnation/state; no obsolete adoption |
+| Overflow/bootstrap | Fresh retained equality under epoch/cursor; no command replay |
+
+### 5. Good, base and bad cases
+
+Good: a selected model absent from the current catalog retains its original name
+and reasoning. Base: a pathless dormant session exposes retained summary without
+starting Pi. Bad: infer opening readiness from ClosePhase, select metadata from
+catalog membership, or renew an operation deadline during a query.
+
+### 6. Required tests
+
+Preserve original99 Backend/856 assertions,71 sessions/457 assertions and16 API/
+85 assertions across19 files. Six actual Backend controls cover independent held
+read orders, title retention, errors/Retry, settings stages/partial progress,
+selected metadata, explicit choices, prepare/cancel/stale/reopen and overflow/
+rebootstrap. One additive API control verifies DTO shape. Retain actual job/start/
+command counts, unchanged saved bytes and query/event/bootstrap equality.
+Fresh full Backend337 includes105 integration/71 sessions/16 split; API17 adds
+17 distinct passes, yielding354. Do not recount subsets or inherited receipts.
+Strict API/backend Clippy and scoped formatting passed on stable495 byte/mode
+inputs. Production UI, host rebinding/extensions and B2-L3/B3/B4/B5 remain open.
+
+### 7. Wrong versus correct
+
+Wrong: fill selected metadata from a catalog match or mutate work while observing.
+Correct: copy the actual selected snapshot and retained owners through shared
+constructors, preserving the barrier and leaving execution authority untouched.

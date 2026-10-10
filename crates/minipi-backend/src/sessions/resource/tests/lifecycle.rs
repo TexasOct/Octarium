@@ -138,7 +138,14 @@ fn stop_and_close_waits_for_its_bounded_deadline_then_requires_a_forced_stop() {
 
     // Late events during the stop no longer reshape the model.
     assert_eq!(
-        resource.route_runtime_event(pi_event("session-1", 1, PiEvent::Diagnostic("late".into()))),
+        resource.route_runtime_event(pi_event(
+            "session-1",
+            1,
+            PiEvent::Diagnostic {
+                message: "late".into(),
+                origin: crate::domain::DiagnosticOrigin::Unspecified,
+            },
+        )),
         RoutedEvent::Rejected(EventRejection::Closing)
     );
     assert!(resource.conversation().timeline.is_empty());

@@ -1,0 +1,1064 @@
+//! Saved opening workers and retained request completions owned by the backend.
+use std::collections::HashMap;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+
+use super::{CommandCompletion, LocalBackendWorker, QueryCompletion, RetainedOutcome};
+use crate::domain::{HistoryApplyMode, HistoryEffect, SessionId, SessionSummary};
+use crate::pi::history::saved::SavedHistory;
+use crate::pi::offline::OfflineSettings;
+use crate::sessions::service::RuntimeAdapter;
+use crate::sessions::{SettingsFailureKind, SettingsStage};
+use minipi_api::identity::{SessionKey, WorkspaceKey};
+use minipi_api::requests::RequestPhase;
+use minipi_api::{BackendError, Command, CommandResult, ErrorCode, Query, QueryResult};
+
+pub(super) struct OpeningState {
+    next: u64,
+    tx: Sender<OpeningResult>,
+    rx: Receiver<OpeningResult>,
+    producers: Arc<Mutex<OpeningProducers>>,
+    pending: HashMap<u64, Pending>,
+    discovery: u64,
+    pub(super) sessions: HashMap<SessionId, RetainedOpening>,
+    pub(super) open_epochs: HashMap<SessionId, u64>,
+    history_queries: Vec<(SessionKey, u64, Option<String>, QueryCompletion)>,
+}
+
+pub(super) struct RetainedOpening {
+    incarnation: u64,
+    catalog: u64,
+    catalog_context: u64,
+    pub(super) source_revision: u64,
+    history_loading: bool,
+    transitioned: bool,
+    pub(super) history_error: Option<BackendError>,
+}
+
+enum Pending {
+    Open(SessionKey, u64, CommandCompletion),
+    Discover(WorkspaceKey, QueryCompletion),
+    Catalog(SessionKey, Option<CommandCompletion>),
+}
+
+enum Outcome {
+    Discovery(u64, Result<Vec<SessionSummary>, String>),
+    History(SessionKey, u64, u64, Result<SavedHistory, String>),
+    Catalog(SessionKey, u64, u64, Result<OfflineSettings, String>),
+}
+
+#[derive(Default)]
+struct OpeningProducers {
+    next: u64,
+    running: std::collections::HashSet<u64>,
+    unclaimed: std::collections::HashSet<u64>,
+    broken: bool,
+}
+struct OpeningResult {
+    id: u64,
+    outcome: Outcome,
+}
+struct OpeningProducer {
+    id: u64,
+    state: Arc<Mutex<OpeningProducers>>,
+    submitted: bool,
+}
+fn opening_producer_lock_error<T>(error: std::sync::TryLockError<T>) -> BackendError {
+    match error {
+        std::sync::TryLockError::WouldBlock => {
+            BackendError::new(ErrorCode::Busy, "opening producer accounting is busy")
+        }
+        std::sync::TryLockError::Poisoned(_) => BackendError::new(
+            ErrorCode::WorkerFailed,
+            "opening producer accounting is poisoned",
+        ),
+    }
+}
+impl Drop for OpeningProducer {
+    fn drop(&mut self) {
+        if let Ok(mut state) = self.state.lock()
+            && (!state.running.remove(&self.id) || !self.submitted || std::thread::panicking())
+        {
+            state.broken = true;
+        }
+    }
+}
+
+impl OpeningState {
+    #[cfg(test)]
+    pub(super) fn test_producer_sequence(&mut self, next: u64) {
+        let mut state = self
+            .producers
+            .try_lock()
+            .expect("isolated opening accounting");
+        assert!(!state.broken && state.running.is_empty() && state.unclaimed.is_empty());
+        assert!(next >= state.next);
+        state.next = next;
+    }
+    #[cfg(test)]
+    pub(super) fn test_unowned_result(&self, workspace: WorkspaceKey) -> Result<(), BackendError> {
+        let _ = workspace;
+        self.tx
+            .send(OpeningResult {
+                id: 0,
+                outcome: Outcome::Discovery(0, Ok(Vec::new())),
+            })
+            .map_err(|_| BackendError::new(ErrorCode::Closed, "opening result receiver closed"))
+    }
+    pub(super) fn retirement_ready(&self) -> Result<bool, BackendError> {
+        let state = self
+            .producers
+            .try_lock()
+            .map_err(opening_producer_lock_error)?;
+        if !state.running.is_empty() {
+            return Ok(false);
+        }
+        if state.broken {
+            return Err(BackendError::new(
+                ErrorCode::WorkerFailed,
+                "opening producer accounting failed",
+            ));
+        }
+        Ok(state.unclaimed.is_empty()
+            && self.pending.is_empty()
+            && self.history_queries.is_empty()
+            && self
+                .sessions
+                .values()
+                .all(|opening| !opening.history_loading))
+    }
+    pub(super) fn retirement_producers_running(&self) -> Result<bool, BackendError> {
+        Ok(!self
+            .producers
+            .try_lock()
+            .map_err(opening_producer_lock_error)?
+            .running
+            .is_empty())
+    }
+    fn producer(&self) -> Result<OpeningProducer, BackendError> {
+        let mut state = self.producers.try_lock().map_err(|error| match error {
+            std::sync::TryLockError::WouldBlock => {
+                BackendError::new(ErrorCode::Busy, "opening producer accounting is busy")
+            }
+            std::sync::TryLockError::Poisoned(_) => BackendError::new(
+                ErrorCode::WorkerFailed,
+                "opening producer accounting is poisoned",
+            ),
+        })?;
+        let Some(id) = state.next.checked_add(1) else {
+            state.broken = true;
+            return Err(BackendError::new(
+                ErrorCode::Closed,
+                "opening producer sequence exhausted",
+            ));
+        };
+        state.next = id;
+        state.running.insert(id);
+        state.unclaimed.insert(id);
+        Ok(OpeningProducer {
+            id,
+            state: Arc::clone(&self.producers),
+            submitted: false,
+        })
+    }
+    fn claim_producer(&self, id: u64) -> bool {
+        self.producers
+            .lock()
+            .is_ok_and(|mut state| state.unclaimed.remove(&id))
+    }
+    pub(super) fn snapshot(
+        &self,
+        id: &SessionId,
+    ) -> Option<minipi_api::snapshots::OpeningSnapshot> {
+        self.sessions
+            .get(id)
+            .map(|opening| minipi_api::snapshots::OpeningSnapshot {
+                incarnation: opening.incarnation,
+                history_loading: opening.history_loading,
+                history_error: opening.history_error.clone(),
+                source_revision: opening.source_revision,
+            })
+    }
+
+    pub(super) fn new() -> Self {
+        let (tx, rx) = mpsc::channel();
+        Self {
+            producers: Arc::new(Mutex::new(OpeningProducers::default())),
+            next: 0,
+            tx,
+            rx,
+            pending: HashMap::new(),
+            discovery: 0,
+            sessions: HashMap::new(),
+            open_epochs: HashMap::new(),
+            history_queries: Vec::new(),
+        }
+    }
+    fn token(&mut self) -> u64 {
+        self.next = self.next.checked_add(1).expect("opening token exhausted");
+        self.next
+    }
+}
+
+pub(super) fn session_error(
+    key: &SessionKey,
+    code: ErrorCode,
+    detail: impl Into<String>,
+) -> BackendError {
+    let mut error = BackendError::new(code, detail);
+    error.resource = Some(Box::new(minipi_api::identity::ResourceKey::Session(
+        key.clone(),
+    )));
+    error
+}
+
+impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+    pub(super) fn prompt_opening_guard(&self, id: &SessionId) -> Option<(u64, u64)> {
+        let opening = self.state.opening.sessions.get(id)?;
+        Some((
+            self.state.opening.open_epochs.get(id).copied()?,
+            opening.catalog,
+        ))
+    }
+
+    pub(super) fn prompt_reads_ready(&self, key: &SessionKey) -> Result<bool, BackendError> {
+        let opening = self
+            .state
+            .opening
+            .sessions
+            .get(&key.session)
+            .ok_or_else(|| session_error(key, ErrorCode::NotOpen, "opening is not retained"))?;
+        let settings = &self.state.sessions[&key.session].settings;
+        if let Some(error) = &opening.history_error {
+            return Err(error.clone());
+        }
+        if let Some(detail) = &settings.catalog_error {
+            return Err(session_error(key, ErrorCode::ReadFailed, detail.clone()));
+        }
+        if opening.history_loading || settings.catalog_loading {
+            return Ok(false);
+        }
+        if let Some(failure) = &settings.failure
+            && failure.kind == SettingsFailureKind::Read
+        {
+            return Err(session_error(
+                key,
+                ErrorCode::ReadFailed,
+                failure.detail.clone(),
+            ));
+        }
+        if !settings.catalog_loaded {
+            return Err(session_error(
+                key,
+                ErrorCode::ReadFailed,
+                "Settings catalog is unavailable; Retry before submitting",
+            ));
+        }
+        Ok(true)
+    }
+
+    pub(super) fn opening_workspace_prepared(&self, workspace: &WorkspaceKey) -> bool {
+        self.state
+            .workspace_releases
+            .values()
+            .any(|preparation| preparation.workspace == *workspace)
+    }
+
+    pub(super) fn ensure_opening_workspace(
+        &self,
+        workspace: &WorkspaceKey,
+    ) -> Result<(), BackendError> {
+        if self.opening_workspace_prepared(workspace) {
+            let mut error = BackendError::new(ErrorCode::Busy, "Workspace release is prepared");
+            error.resource = Some(Box::new(minipi_api::identity::ResourceKey::Workspace(
+                workspace.clone(),
+            )));
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    /// Admission of preparation permanently retires pre-transition workers,
+    /// even when cancellation is admitted before the next pump.
+    pub(super) fn invalidate_workspace_opening(&mut self, workspace: &WorkspaceKey) {
+        let detail = "Opening interrupted by workspace preparation; retry after cancellation";
+        self.state.opening.discovery = self.state.opening.token();
+        self.state.opening.open_epochs.clear();
+        let ids: Vec<_> = self.state.opening.sessions.keys().cloned().collect();
+        for id in ids {
+            let incarnation = self.state.opening.token();
+            let opening = self.state.opening.sessions.get_mut(&id).expect("opening");
+            opening.incarnation = incarnation;
+            opening.transitioned = true;
+            self.state
+                .opening
+                .open_epochs
+                .insert(id.clone(), incarnation);
+            let key = SessionKey {
+                workspace: workspace.clone(),
+                session: id.clone(),
+            };
+            let history_pending = opening.history_loading;
+            opening.history_loading = false;
+            if history_pending {
+                opening.history_error = Some(session_error(&key, ErrorCode::ReadFailed, detail));
+            }
+            let resource = self.state.sessions.get_mut(&id).expect("retained opening");
+            if self.state.runtime.generation(&id).is_none()
+                && (history_pending
+                    || (resource.settings.catalog_loading
+                        && resource.settings.context == opening.catalog_context))
+            {
+                resource.settings.catalog_error = Some(detail.to_owned());
+                resource.settings.fail(SettingsFailureKind::Read, detail);
+            }
+            let _ = self.publish_session(&id);
+        }
+        for (_, pending) in std::mem::take(&mut self.state.opening.pending) {
+            match pending {
+                Pending::Open(key, _, completion) => self.complete_opening_command(
+                    completion,
+                    Err(session_error(&key, ErrorCode::Rejected, detail)),
+                ),
+                Pending::Catalog(key, Some(completion)) => self.complete_opening_command(
+                    completion,
+                    Err(session_error(&key, ErrorCode::Rejected, detail)),
+                ),
+                Pending::Catalog(_, None) => {}
+                Pending::Discover(key, completion) => {
+                    let mut error = BackendError::new(ErrorCode::Rejected, detail);
+                    error.resource =
+                        Some(Box::new(minipi_api::identity::ResourceKey::Workspace(key)));
+                    self.complete_opening_query(completion, Err(error));
+                }
+            }
+        }
+        for (key, _, _, completion) in std::mem::take(&mut self.state.opening.history_queries) {
+            self.complete_opening_query(
+                completion,
+                Err(session_error(&key, ErrorCode::Rejected, detail)),
+            );
+        }
+    }
+    #[cfg(test)]
+    pub(super) fn has_opening_work(&self) -> bool {
+        !self.state.opening.pending.is_empty()
+            || self
+                .state
+                .opening
+                .sessions
+                .values()
+                .any(|opening| opening.history_loading)
+    }
+    fn complete_opening_command(
+        &mut self,
+        completion: CommandCompletion,
+        result: Result<CommandResult, BackendError>,
+    ) {
+        let _ = completion.complete(result.clone());
+        self.state.retain(
+            completion.id().clone(),
+            RetainedOutcome::Command(result.map(Box::new)),
+        );
+    }
+    fn complete_opening_query(
+        &mut self,
+        completion: QueryCompletion,
+        result: Result<QueryResult, BackendError>,
+    ) {
+        let _ = completion.complete(result.clone());
+        self.state.retain(
+            completion.id().clone(),
+            RetainedOutcome::Query(result.map(Box::new)),
+        );
+    }
+    fn discover_opening(
+        &mut self,
+        workspace: &WorkspaceKey,
+        pending: Pending,
+    ) -> Result<(), BackendError> {
+        self.validate_workspace(workspace)?;
+        self.ensure_opening_workspace(workspace)?;
+        let root = self.workspace_root(workspace)?;
+        let session_root = self.state.runtime.session_root().to_path_buf();
+        let token = self.state.opening.token();
+        self.state.opening.discovery = token;
+        self.state.opening.pending.insert(token, pending);
+        let tx = self.state.opening.tx.clone();
+        let mut producer = self.state.opening.producer()?;
+        self.state
+            .runtime
+            .opening_workers()
+            .spawn(Box::new(move || {
+                let result = crate::pi::history::index::discover_sessions(&root, &session_root)
+                    .map_err(|e| e.to_string());
+                producer.submitted = tx
+                    .send(OpeningResult {
+                        id: producer.id,
+                        outcome: Outcome::Discovery(token, result),
+                    })
+                    .is_ok();
+                drop(producer);
+            }));
+        Ok(())
+    }
+    pub(super) fn defer_opening_command(
+        &mut self,
+        command: &Command,
+        completion: CommandCompletion,
+    ) -> bool {
+        match command {
+            Command::OpenSession { session }
+                if !self.state.sessions.contains_key(&session.session) =>
+            {
+                if let Err(error) = self.validate_session(session).and_then(|()| {
+                    let incarnation = match self.state.opening.open_epochs.get(&session.session) {
+                        Some(incarnation) => *incarnation,
+                        None => {
+                            let incarnation = self.state.opening.token();
+                            self.state
+                                .opening
+                                .open_epochs
+                                .insert(session.session.clone(), incarnation);
+                            incarnation
+                        }
+                    };
+                    self.discover_opening(
+                        &session.workspace,
+                        Pending::Open(session.clone(), incarnation, completion.clone()),
+                    )
+                }) {
+                    self.complete_opening_command(completion, Err(error));
+                } else {
+                    self.state.retain(
+                        completion.id().clone(),
+                        RetainedOutcome::Pending(RequestPhase::Executing),
+                    );
+                }
+                true
+            }
+            Command::Settings { session, intent }
+                if matches!(
+                    intent,
+                    minipi_api::commands::SettingsIntent::Refresh
+                        | minipi_api::commands::SettingsIntent::Retry
+                ) && self.state.runtime.generation(&session.session).is_none() =>
+            {
+                match self.settings(session.clone(), intent.clone()) {
+                    Ok(_) => {
+                        let token = self.state.opening.sessions[&session.session].catalog;
+                        self.state.opening.pending.insert(
+                            token,
+                            Pending::Catalog(session.clone(), Some(completion.clone())),
+                        );
+                        self.state.retain(
+                            completion.id().clone(),
+                            RetainedOutcome::Pending(RequestPhase::Executing),
+                        );
+                    }
+                    Err(error) => self.complete_opening_command(completion, Err(error)),
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+    pub(super) fn defer_opening_query(
+        &mut self,
+        query: &Query,
+        completion: QueryCompletion,
+    ) -> bool {
+        match query {
+            Query::DiscoverSessions { workspace } => {
+                if let Err(error) = self.discover_opening(
+                    workspace,
+                    Pending::Discover(workspace.clone(), completion.clone()),
+                ) {
+                    self.complete_opening_query(completion, Err(error));
+                } else {
+                    self.state.retain(
+                        completion.id().clone(),
+                        RetainedOutcome::Pending(RequestPhase::Executing),
+                    );
+                }
+                true
+            }
+            Query::History { session, since }
+                if self
+                    .state
+                    .opening
+                    .sessions
+                    .get(&session.session)
+                    .is_some_and(|opening| opening.history_loading) =>
+            {
+                if let Err(error) = self.validate_session(session) {
+                    self.complete_opening_query(completion, Err(error));
+                } else {
+                    self.state.retain(
+                        completion.id().clone(),
+                        RetainedOutcome::Pending(RequestPhase::Executing),
+                    );
+                    let incarnation = self.state.opening.sessions[&session.session].incarnation;
+                    self.state.opening.history_queries.push((
+                        session.clone(),
+                        incarnation,
+                        since.clone(),
+                        completion,
+                    ));
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+    pub(super) fn register_opening(&mut self, key: &SessionKey) {
+        let incarnation = match self.state.opening.open_epochs.get(&key.session) {
+            Some(incarnation) => *incarnation,
+            None => {
+                let incarnation = self.state.opening.token();
+                self.state
+                    .opening
+                    .open_epochs
+                    .insert(key.session.clone(), incarnation);
+                incarnation
+            }
+        };
+        let resource = self
+            .state
+            .sessions
+            .get(&key.session)
+            .expect("retained resource");
+        let path = resource.summary().session_file.clone();
+        let revision = resource.transcript_revision().sources;
+        self.state.opening.sessions.insert(
+            key.session.clone(),
+            RetainedOpening {
+                incarnation,
+                catalog: 0,
+                catalog_context: 0,
+                source_revision: revision,
+                history_loading: path.is_some(),
+                transitioned: false,
+                history_error: None,
+            },
+        );
+        if let Some(path) = path {
+            let job_key = key.clone();
+            let tx = self.state.opening.tx.clone();
+            let Ok(mut producer) = self.state.opening.producer() else {
+                return;
+            };
+            self.state
+                .runtime
+                .opening_workers()
+                .spawn(Box::new(move || {
+                    let result =
+                        crate::pi::history::saved::read_saved_history(&path, &job_key.session)
+                            .map_err(|e| e.to_string());
+                    producer.submitted = tx
+                        .send(OpeningResult {
+                            id: producer.id,
+                            outcome: Outcome::History(job_key, incarnation, revision, result),
+                        })
+                        .is_ok();
+                    drop(producer);
+                }));
+        }
+        let _ = self.start_opening_catalog(key);
+    }
+    pub(super) fn start_opening_catalog(
+        &mut self,
+        key: &SessionKey,
+    ) -> Result<CommandResult, BackendError> {
+        self.ensure_opening_workspace(&key.workspace)?;
+        let root = self.workspace_root(&key.workspace)?;
+        self.retry_opening_history(key);
+        let token = self.state.opening.token();
+        let opening = self
+            .state
+            .opening
+            .sessions
+            .get_mut(&key.session)
+            .ok_or_else(|| session_error(key, ErrorCode::NotOpen, "session is not open"))?;
+        let incarnation = opening.incarnation;
+        opening.catalog = token;
+        opening.transitioned = false;
+        opening.source_revision = self.state.sessions[&key.session]
+            .transcript_revision()
+            .sources;
+        let resource = self.state.sessions.get_mut(&key.session).expect("resource");
+        opening.catalog_context = resource
+            .settings
+            .begin(SettingsStage::Loading, std::time::Instant::now());
+        resource.settings.catalog_loading = true;
+        resource.settings.catalog_error = None;
+        self.state
+            .opening
+            .pending
+            .insert(token, Pending::Catalog(key.clone(), None));
+        let reader = self.state.offline_reader.clone();
+        let tx = self.state.opening.tx.clone();
+        self.publish_session(&key.session)?;
+        let key = key.clone();
+        let mut producer = self.state.opening.producer()?;
+        self.state
+            .runtime
+            .opening_workers()
+            .spawn(Box::new(move || {
+                let result = reader(&root);
+                producer.submitted = tx
+                    .send(OpeningResult {
+                        id: producer.id,
+                        outcome: Outcome::Catalog(key, incarnation, token, result),
+                    })
+                    .is_ok();
+                drop(producer);
+            }));
+        Ok(CommandResult::Applied { revision: 0 })
+    }
+    fn retry_opening_history(&mut self, key: &SessionKey) {
+        let Some(opening) = self.state.opening.sessions.get_mut(&key.session) else {
+            return;
+        };
+        if opening.history_loading || opening.history_error.is_none() {
+            return;
+        }
+        let resource = &self.state.sessions[&key.session];
+        let Some(path) = resource.summary().session_file.clone() else {
+            return;
+        };
+        let incarnation = opening.incarnation;
+        let revision = resource.transcript_revision().sources;
+        opening.source_revision = revision;
+        opening.history_loading = true;
+        opening.history_error = None;
+        let tx = self.state.opening.tx.clone();
+        let key = key.clone();
+        let Ok(mut producer) = self.state.opening.producer() else {
+            return;
+        };
+        self.state
+            .runtime
+            .opening_workers()
+            .spawn(Box::new(move || {
+                let result = crate::pi::history::saved::read_saved_history(&path, &key.session)
+                    .map_err(|e| e.to_string());
+                producer.submitted = tx
+                    .send(OpeningResult {
+                        id: producer.id,
+                        outcome: Outcome::History(key, incarnation, revision, result),
+                    })
+                    .is_ok();
+                drop(producer);
+            }));
+    }
+    fn check_opening_selection(&mut self, key: &SessionKey) {
+        let opening = &self.state.opening.sessions[&key.session];
+        let resource = self.state.sessions.get_mut(&key.session).expect("resource");
+        if opening.history_loading
+            || opening.history_error.is_some()
+            || resource.settings.catalog_loading
+            || resource.settings.catalog_error.is_some()
+            || !resource.settings.catalog_loaded
+        {
+            return;
+        }
+        if resource
+            .settings
+            .recorded
+            .as_ref()
+            .is_some_and(|selection| selection.model.is_some())
+            && resource
+                .settings
+                .local
+                .as_ref()
+                .and_then(|selection| selection.model.as_ref())
+                .is_none()
+        {
+            resource.settings.fail(
+                SettingsFailureKind::Read,
+                "Saved model is unavailable; select an available model",
+            );
+        } else if resource
+            .settings
+            .local
+            .as_ref()
+            .and_then(|selection| selection.model.as_ref())
+            .is_some_and(|selected| {
+                !resource
+                    .settings
+                    .models
+                    .iter()
+                    .any(|model| model.identity() == selected.identity())
+            })
+        {
+            resource.settings.fail(
+                SettingsFailureKind::Read,
+                "Selected model is unavailable; select an available model",
+            );
+        }
+    }
+    fn opening_eligible(&self, key: &SessionKey, incarnation: u64) -> bool {
+        self.state.workspace == key.workspace
+            && !self.opening_workspace_prepared(&key.workspace)
+            && self
+                .state
+                .opening
+                .sessions
+                .get(&key.session)
+                .is_some_and(|opening| opening.incarnation == incarnation)
+            && !self.state.runtime.is_starting(&key.session)
+            && self.state.runtime.generation(&key.session).is_none()
+            && self
+                .state
+                .sessions
+                .get(&key.session)
+                .is_some_and(|resource| {
+                    matches!(
+                        resource.close_phase(),
+                        crate::sessions::resource::ClosePhase::Open
+                    ) && !resource.workspace_switch_prepared()
+                })
+    }
+    pub(super) fn invalidate_opening_transitions(&mut self, changed: &mut Vec<SessionId>) {
+        let ids: Vec<_> = self.state.opening.sessions.keys().cloned().collect();
+        for id in ids {
+            let transitioning = self.state.runtime.is_starting(&id)
+                || self.opening_workspace_prepared(&self.state.workspace)
+                || self.state.runtime.generation(&id).is_some()
+                || self.state.sessions.get(&id).is_some_and(|resource| {
+                    !matches!(
+                        resource.close_phase(),
+                        crate::sessions::resource::ClosePhase::Open
+                    ) || resource.workspace_switch_prepared()
+                });
+            if !transitioning || self.state.opening.sessions[&id].transitioned {
+                continue;
+            }
+            let incarnation = self.state.opening.token();
+            let opening = self.state.opening.sessions.get_mut(&id).expect("opening");
+            opening.incarnation = incarnation;
+            self.state
+                .opening
+                .open_epochs
+                .insert(id.clone(), incarnation);
+            opening.transitioned = true;
+            changed.push(id.clone());
+            if opening.history_loading {
+                opening.history_loading = false;
+                opening.history_error = Some(session_error(
+                    &SessionKey {
+                        workspace: self.state.workspace.clone(),
+                        session: id,
+                    },
+                    ErrorCode::ReadFailed,
+                    "History load interrupted by session transition; Retry after returning to the session",
+                ));
+            }
+        }
+    }
+    pub(super) fn receive_opening(&mut self, changed: &mut Vec<SessionId>) {
+        for _ in 0..crate::sessions::service::EVENT_QUOTA {
+            let Ok(outcome) = self.state.opening.rx.try_recv() else {
+                break;
+            };
+            if !self.state.opening.claim_producer(outcome.id) {
+                continue;
+            }
+            match outcome.outcome {
+                Outcome::Discovery(token, result) => {
+                    let Some(pending) = self.state.opening.pending.remove(&token) else {
+                        continue;
+                    };
+                    match pending {
+                        Pending::Open(key, incarnation, completion) => {
+                            let result = result
+                                .map_err(|detail| {
+                                    session_error(&key, ErrorCode::ReadFailed, detail)
+                                })
+                                .and_then(|summaries| {
+                                    self.validate_session(&key)?;
+                                    if self.state.opening.open_epochs.get(&key.session)
+                                        != Some(&incarnation)
+                                    {
+                                        return Err(session_error(
+                                            &key,
+                                            ErrorCode::Rejected,
+                                            "Session opening was replaced",
+                                        ));
+                                    }
+                                    if token == self.state.opening.discovery {
+                                        self.state.catalog.merge_discovered(summaries);
+                                    } else if !self.state.sessions.contains_key(&key.session) {
+                                        self.state.catalog.merge_discovered(
+                                            summaries
+                                                .into_iter()
+                                                .filter(|summary| summary.id == key.session),
+                                        );
+                                    }
+                                    self.open_session(key)
+                                });
+                            self.complete_opening_command(completion, result);
+                        }
+                        Pending::Discover(workspace, completion) => {
+                            let result = result
+                                .map_err(|detail| BackendError::new(ErrorCode::ReadFailed, detail))
+                                .and_then(|summaries| {
+                                    self.validate_workspace(&workspace)?;
+                                    if token != self.state.opening.discovery {
+                                        return Err(BackendError::new(
+                                            ErrorCode::Rejected,
+                                            "Session discovery was superseded",
+                                        ));
+                                    }
+                                    self.state.catalog.merge_discovered(summaries);
+                                    self.discover_sessions(workspace)
+                                });
+                            self.complete_opening_query(completion, result);
+                        }
+                        Pending::Catalog(_, _) => {
+                            unreachable!("discovery token belongs to discovery")
+                        }
+                    }
+                }
+                Outcome::History(key, incarnation, revision, result) => {
+                    if !self
+                        .state
+                        .opening
+                        .sessions
+                        .get(&key.session)
+                        .is_some_and(|opening| opening.incarnation == incarnation)
+                    {
+                        continue;
+                    }
+                    self.state
+                        .opening
+                        .sessions
+                        .get_mut(&key.session)
+                        .expect("opening")
+                        .history_loading = false;
+                    changed.push(key.session.clone());
+                    if !self.opening_eligible(&key, incarnation)
+                        || self.state.sessions[&key.session]
+                            .transcript_revision()
+                            .sources
+                            != revision
+                    {
+                        let detail = "History load interrupted by session transition; Retry after returning to the session";
+                        self.state
+                            .opening
+                            .sessions
+                            .get_mut(&key.session)
+                            .expect("opening")
+                            .history_error =
+                            Some(session_error(&key, ErrorCode::ReadFailed, detail));
+                        if self.state.runtime.generation(&key.session).is_none() {
+                            let resource =
+                                self.state.sessions.get_mut(&key.session).expect("resource");
+                            let loading = resource.settings.catalog_loading;
+                            let operation = resource.settings.operation.clone();
+                            resource.settings.fail(SettingsFailureKind::Read, detail);
+                            resource.settings.catalog_loading = loading;
+                            if loading {
+                                resource.settings.operation = operation;
+                            }
+                            changed.push(key.session);
+                        }
+                        continue;
+                    }
+                    let resource = self.state.sessions.get_mut(&key.session).expect("resource");
+                    match result {
+                        Ok(saved) => {
+                            for entry in &saved.batch.entries {
+                                if let crate::domain::session::history::SessionEntryKind::Message(
+                                    message,
+                                ) = &entry.kind
+                                {
+                                    resource.cache_first_message(message);
+                                }
+                            }
+                            for effect in resource
+                                .conversation_mut()
+                                .apply_history_batch(saved.batch, HistoryApplyMode::Full)
+                            {
+                                match effect {
+                                    HistoryEffect::SessionName(name) => resource.set_name(name),
+                                }
+                            }
+                            let selection = saved.selection;
+                            let conversation = resource.conversation_mut();
+                            conversation.current_provider =
+                                selection.model.as_ref().map(|m| m.provider.clone());
+                            conversation.current_model =
+                                selection.model.as_ref().map(|m| m.id.clone());
+                            conversation.current_thinking_level = selection
+                                .thinking
+                                .as_ref()
+                                .map(|level| level.as_str().to_owned());
+                            resource.settings.recorded = Some(selection);
+                            if !resource.settings.local_explicit
+                                && !resource.settings.catalog_loading
+                                && resource.settings.catalog_loaded
+                                && resource.settings.catalog_error.is_none()
+                                && let Some(default) = &resource.settings.local_default
+                            {
+                                resource.settings.local = Some(OfflineSettings::selection(
+                                    &resource.settings.models,
+                                    &resource.settings.local_capabilities,
+                                    default,
+                                    resource.settings.recorded.as_ref(),
+                                    &key.session.0,
+                                ));
+                                resource.settings.sync_local_levels();
+                            }
+                            if !resource.settings.catalog_loading {
+                                resource.settings.operation = None;
+                            }
+                            self.state
+                                .opening
+                                .sessions
+                                .get_mut(&key.session)
+                                .expect("opening")
+                                .source_revision = resource.transcript_revision().sources;
+                        }
+                        Err(detail) => {
+                            let loading = resource.settings.catalog_loading;
+                            let operation = resource.settings.operation.clone();
+                            resource
+                                .settings
+                                .fail(SettingsFailureKind::Read, detail.clone());
+                            resource.settings.catalog_loading = loading;
+                            if loading {
+                                resource.settings.operation = operation;
+                            }
+                            self.state
+                                .opening
+                                .sessions
+                                .get_mut(&key.session)
+                                .expect("opening")
+                                .history_error =
+                                Some(session_error(&key, ErrorCode::ReadFailed, detail));
+                        }
+                    }
+                    self.check_opening_selection(&key);
+                    changed.push(key.session);
+                }
+                Outcome::Catalog(key, incarnation, token, result) => {
+                    let Some(Pending::Catalog(pending_key, completion)) =
+                        self.state.opening.pending.remove(&token)
+                    else {
+                        continue;
+                    };
+                    let eligible = pending_key == key
+                        && self.opening_eligible(&key, incarnation)
+                        && self
+                            .state
+                            .opening
+                            .sessions
+                            .get(&key.session)
+                            .is_some_and(|opening| {
+                                opening.catalog == token
+                                    && self.state.sessions[&key.session].settings.catalog_loading
+                                    && self.state.sessions[&key.session]
+                                        .transcript_revision()
+                                        .sources
+                                        == opening.source_revision
+                                    && self.state.sessions[&key.session].settings.context
+                                        == opening.catalog_context
+                            });
+                    if !eligible {
+                        if self
+                            .state
+                            .opening
+                            .sessions
+                            .get(&key.session)
+                            .is_some_and(|opening| {
+                                opening.incarnation == incarnation
+                                    && opening.catalog == token
+                                    && self.state.sessions[&key.session].settings.context
+                                        == opening.catalog_context
+                            })
+                            && self.state.runtime.generation(&key.session).is_none()
+                        {
+                            self.state.sessions.get_mut(&key.session).expect("resource").settings.fail(SettingsFailureKind::Read, "Settings load interrupted by session transition; Retry after returning to the session");
+                            changed.push(key.session.clone());
+                        }
+                        if let Some(completion) = completion {
+                            self.complete_opening_command(completion, Err(session_error(&key, ErrorCode::Rejected, "Settings load interrupted by session transition; Retry after returning to the session")));
+                        }
+                        continue;
+                    }
+                    let history_pending = self.state.opening.sessions[&key.session].history_loading;
+                    let history_failed = self.state.opening.sessions[&key.session]
+                        .history_error
+                        .is_some();
+                    let resource = self.state.sessions.get_mut(&key.session).expect("resource");
+                    resource.settings.catalog_loading = false;
+                    let result = match result {
+                        Ok(data) => {
+                            if !resource.settings.local_explicit
+                                && !history_pending
+                                && !history_failed
+                            {
+                                resource.settings.local = Some(OfflineSettings::selection(
+                                    &data.models,
+                                    &data.capabilities,
+                                    &data.default,
+                                    resource.settings.recorded.as_ref(),
+                                    &key.session.0,
+                                ));
+                            }
+                            resource.settings.models = data.models;
+                            resource.settings.local_capabilities = data.capabilities;
+                            resource.settings.local_default = Some(data.default);
+                            resource.settings.catalog_loaded = true;
+                            resource.settings.catalog_error = None;
+                            resource.settings.sync_local_levels();
+                            resource.settings.operation = None;
+                            Ok(CommandResult::Applied { revision: 0 })
+                        }
+                        Err(detail) => {
+                            resource.settings.catalog_error = Some(detail.clone());
+                            resource
+                                .settings
+                                .fail(SettingsFailureKind::Read, detail.clone());
+                            Err(session_error(&key, ErrorCode::ReadFailed, detail))
+                        }
+                    };
+                    if let Some(completion) = completion {
+                        self.complete_opening_command(completion, result);
+                    }
+                    self.check_opening_selection(&key);
+                    changed.push(key.session);
+                }
+            }
+        }
+        let queries = std::mem::take(&mut self.state.opening.history_queries);
+        for (key, incarnation, since, completion) in queries {
+            if !self
+                .state
+                .opening
+                .sessions
+                .get(&key.session)
+                .is_some_and(|opening| opening.incarnation == incarnation)
+            {
+                self.complete_opening_query(
+                    completion,
+                    Err(session_error(
+                        &key,
+                        ErrorCode::Rejected,
+                        "Session opening was replaced",
+                    )),
+                );
+            } else if self.state.opening.sessions[&key.session].history_loading {
+                self.state
+                    .opening
+                    .history_queries
+                    .push((key, incarnation, since, completion));
+            } else {
+                let result = self.session_history(key, since);
+                self.complete_opening_query(completion, result);
+            }
+        }
+    }
+}

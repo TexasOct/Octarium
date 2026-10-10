@@ -1,6 +1,6 @@
 use super::{
-    AppContext, ClosePhase, ConversationPhase, Instant, RuntimeReady, SessionController, SessionId,
-    SessionRuntime, json,
+    AppContext, ClosePhase, ConversationPhase, DiagnosticOrigin, Instant, RuntimeReady,
+    SessionController, SessionId, SessionRuntime, json,
 };
 use crate::pi::protocol::{
     RpcResponse, decode_levels, decode_model, decode_models, decode_selection,
@@ -386,6 +386,14 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
                     r.settings.catalog_error = Some(format!("{error:?}"));
                     cx.notify();
                 });
+                // The catalog never reached Pi. This is still model discovery
+                // failing, so the diagnostic row may offer its retry.
+                self.diagnostic_with_origin(
+                    id,
+                    format!("{error:?}"),
+                    DiagnosticOrigin::ModelDiscovery,
+                    cx,
+                );
             }
             self.fail_settings(id, format!("{error:?}"), false, cx);
         }
@@ -450,9 +458,10 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
             if kind == "get_available_models" {
                 resource.update(cx, |r, cx| {
                     r.settings.catalog_loading = false;
-                    r.settings.catalog_error = Some(error);
+                    r.settings.catalog_error = Some(error.clone());
                     cx.notify();
                 });
+                self.diagnostic_with_origin(id, error, DiagnosticOrigin::ModelDiscovery, cx);
             } else {
                 self.fail_settings(id, error, false, cx);
             }
@@ -488,11 +497,14 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
                     r.settings.catalog_loading = false;
                     cx.notify();
                 }),
-                Err(error) => resource.update(cx, |r, cx| {
-                    r.settings.catalog_loading = false;
-                    r.settings.catalog_error = Some(error);
-                    cx.notify();
-                }),
+                Err(error) => {
+                    resource.update(cx, |r, cx| {
+                        r.settings.catalog_loading = false;
+                        r.settings.catalog_error = Some(error.clone());
+                        cx.notify();
+                    });
+                    self.diagnostic_with_origin(id, error, DiagnosticOrigin::ModelDiscovery, cx);
+                }
             },
             "get_state" => {
                 let state = match decode_selection(data) {
@@ -683,6 +695,12 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
                     r.settings.catalog_error = Some("Pi model catalog request timed out".into());
                     cx.notify();
                 });
+                self.diagnostic_with_origin(
+                    &id,
+                    "Pi model catalog request timed out".into(),
+                    DiagnosticOrigin::ModelDiscovery,
+                    cx,
+                );
             }
             self.sessions
                 .get_mut(&id)

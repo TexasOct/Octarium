@@ -193,6 +193,161 @@ the entry, and return an explicit skip path when it does not.
 
 ## Testing Requirements
 
+### Preserve active observations while refusing unavailable admission
+
+The editor predecessor remains507/REWORK despite green checks. Its source-traced
+retirement finding is followed by four genuine frozen-production assertion reds:
+exit101,0/4, sequence2 versus1. Preserve red production bytes and assertions; compile
+failures and temporary format-diagnosis1 remain separate. Fresh independent full
+Backend431/API20/Pi protocol37/domain_projection23 establishes511 distinct passes
+once after repair, with strict Clippy and nine-path read-only format/preservation.
+Writer511 and focused4 overlap and do not add independent cases. Follow
+[the composed executable record](../../tasks/10-04-extract-backend-capabilities/research/editor-text-observation-contract.md#independent-composed-editor-observation-and-retirement-acceptance).
+
+Use actual shared admission, genuine queued batches and panic/unwind poison
+without clearing it. Require the acquired guard to stay alive through version and
+latest mutation, checking retiring and retired. Active contention/poison retains
+exact old lease/version/text, spends no sequence and emits no editor replacement
+or invalidation. A later eligible event mints once. Real retirement under held or
+poisoned admission invalidates once from RuntimeService's existing owner, while
+accepted intake and original completions/cleanup continue. Label retained hub
+inspection honestly when post-fence public bootstrap admission is closed.
+
+Preserve144 original Backend bodies/prefix, exact API editor_text:None migration,
+approved sole host body/all15 assertions in order, unchanged red tokens and the
+sole read-only service accessor. Retain full codec/empty/identity/attachment,
+lifecycle/preparation/exhaustion/nonmutating query/event/bootstrap/overflow and
+no-draft controls.154 byte/mode inputs are bounded, not an exact compile graph.
+Exact raw/text/NUL/cached index remains nonempty with89 paths/473 entries;
+noStagedFiles=false. Original HTTP2/exit1/rejected/missing LAST/no checker or docs,
+disk validation, recovered runtime acceptance and fresh four-field PASS remain
+distinct. PASS-only docs validate ten-key reports and preserveStagedIndex rejection
+with Node, without Cargo/source/test/mode/index writes. Broader UI/native/task
+acceptance and historical UI521/18/workspace fmt1 stay open.
+
+### Sequence real host workers before testing publication validation
+
+The composed capacity/fixture checker records PASS/findings[] and acceptance:none:
+fresh full Backend417/API19,436 distinct tests once, strict API/Backend lib+tests
+Clippy and five-path read-only rustfmt pass. Use actual queued WorkerSpawner jobs
+and acknowledged Stepper pumps to complete poll/start work before release capture,
+then receive original exact-stop results and drain registered physical/unclaimed
+obligations before retirement. Empty queues alone prove no completion. Candidates
+use isolated fake offline/runtime owners. Preserve shared helper bodies, original
+assertions/session names/recovery branches, actual filesystem invalidation and
+750ms stop/300ms validation deadlines. Exactly three existing bodies migrated;
+69 of72 bodies stay identical and all441 assertion expressions remain in order.
+
+Require an entered held real poll to demonstrate Validate/Commit Busy with zero
+effects and immutable original failure/proof after actual join. Require real
+TimedOut with one stop versus queued deadline expiry with zero stops; late
+execution cannot dispatch or revive success. Keep result-send versus physical
+thread completion, sticky timeout/late join/recovery refusal and all poison/
+accounting/generation/lease controls. No arbitrary Busy retry or longer deadline.
+These checks establish a fixture sequencing precondition, with no production
+producer defect or historical lock-holder attribution. Keep behavioral-red0/1,
+two scaffold compile101 failures, original final413/1 and412/2, initial414/0 before
+the final assertion, HTTP2/failed/missing report and recovered checked delivery
+as separate evidence. API19/0/strict/fmt0 and raw no-index1 also remain separate.
+
+Follow [the executable evidence record](../../tasks/10-04-extract-backend-capabilities/research/context-window-projection-contract.md#independent-composed-capacity-and-fixture-acceptance)
+for original assertion inventories, current hashes and durable writer/check/docs
+receipts. Bounded165 inputs are not an exact compile graph. Preserve raw/text/NUL
+index/cached bytes;89 staged paths/473 entries means noStagedFiles=false. Validate
+exactly ten writer/docs report keys and reject preserveStagedIndex. Documentation
+follows actual stored PASS; typed UI/native/SDK/provider/remote/task stays open.
+
+### Verify observer discovery against frozen composed inputs
+
+The typed observer/discovery checker has fresh PASS/findings[] with559 distinct
+tests and twelve exit0 gates on its immutable505-file/mode reviewer inputs.
+Require actual host/catalog JSONL and GPUI TestPlatform controls, original request
+retention across overflow/Busy, fair bounded drain, coalesced/late wakes and parked
+Empty/Pending/Busy states. Held real producer accounting must leave unsubmitted
+exact stops pending with zero allocation/effects, one dispatch after unlock and
+original deadline checks before registration and immediately after status.
+Poison, exhaustion, replacement, expiry and submitted work retain their actual
+terminal/no-replay semantics. Keep original bodies/assertions, the sole authorized
+fixture field and exact banner line-break exception separately inventoried.
+
+Use [the durable contract/evidence](../../tasks/10-04-extract-backend-capabilities/research/typed-observer-discovery-contract.md)
+for current log/source hashes and acceptance limits. Fresh complete checker logs
+establish distinct counts; the older writer packet's559 is attribution where its
+raw logs/manifests are missing. Preserve Connection/HTTP2/rejected/missing reports,
+403/1 failure,1/0 diagnostic, reds and whole-tree drift as separate failures.
+Frozen checks accept their snapshot; later live outside-lease presentation remains
+unverified. Docs validate own keys and unsupported-key rejection with Node, retain
+durable receipts and report noStagedFiles=false for the unchanged nonempty index.
+
+### Check host ownership and deadlines through physical completion
+
+The host predecessor passed 407 independent tests and strict/preservation checks
+but received REWORK for detached candidates after refused Prepare, unfinished
+validation ignoring its deadline and recovery helpers retrying arbitrary errors.
+Fresh independent PASS follows actual ownership/deadline/helper repairs with
+420 distinct tests; retain both verdicts and their separate inputs/receipts.
+See [the callable host contract](./workspace-switch-contract.md#headless-workspace-host-binding-after-independent-repair-pass).
+
+Use actual QueueFull and held admission-mutex controls with owned candidate work.
+Assert truthful refusal, zero outgoing release admission, one bounded cleanup
+owner, immutable deadline/error, actual join and replacement refusal until healthy
+cleanup. Test timeout/panic and shutdown separately. Hold real initial/recovery
+validation after genuine release/join; test expiry while unfinished, repeated
+polls, result send before thread completion and late join without publication or
+recovery. Submission is distinct from physical completion and result receipt.
+
+Fixture waits must immediately surface unexpected terminal states/errors. Prove
+exact current failure, original release/progress/outgoing join and healthy pending
+owned cleanup before waiting under the unchanged deadline; invoke recovery once.
+Use the same helper/guard for an ineligible negative control. The separate bounded
+Commit-Busy policy requires positive same-source proof and actual Cancel; it
+grants no general retry. Keep all original and prior additive assertions intact.
+
+Record fresh full-suite counts once, source/mode/dependency and raw/text/cached
+index comparisons, and supported report-key negative controls. Preserve scaffold
+compile failures separately from behavioral reds and keep raw no-index exit1
+with empty diagnostics distinct from the passing diagnostic validator. Read-only
+formatting and repository input inventories establish their stated scope; they
+do not imply an exact compile graph or production UI/native acceptance.
+
+### Combine expired inputs with actual authority refusals
+
+Green independent gates can accompany a control-flow defect. The predecessor
+extension review returned REWORK despite367 green tests: its matched-expiry
+shortcut bypassed real service guards. Require a combined expired current dialog
+and actual queue/stop/release/runtime/lock owner, through command/query/subscription
+paths. Assert the typed refusal, complete unchanged pending projection, deadline,
+version/source revision/runtime, empty publication and zero sends. A fabricated
+ClosePhase does not establish service-issued ownership. Only service admission's
+post-validation DeadlineExceeded may authorize matched expiry/publication.
+Retain the valid-expiry diagnostic/Running positive control and unrelated receipts.
+
+The separate repair executed a genuine frozen-source queue/expiry red (exit101,
+0/1), then passed fresh full Backend353/API18/Pi1 and independent review:372
+distinct tests, with Backend subsets counted once. Preserve original369 bodies/
+2366 assertions and original357/2240 with the sole approved fixture exception.
+Do not relabel the predecessor REWORK, compile/focused failures, raw no-index
+whitespace exit1 or broad input inventories as exact compile-graph evidence.
+See [the executable contract](./extension-reply-contract.md) for cases and limits.
+
+### Inspect persisted ownership structurally
+
+Canonical ProjectId paths and registry metadata may contain appearance,
+themePreset, activeWorkspace, snapshot or navigator. Serialized-text substring
+checks falsely reject those legitimate values. The test-private
+backend_client_field_check in persistence/tests/split.rs inspects object field
+keys and arrays recursively; only identity keys immediately under root
+projects/workspaces maps are exempt. Record contents remain inspected. Keep
+the forbidden field families and actual Serde encoding/owner/value assertions.
+Require real plan_generation positive identities/metadata and injected root,
+project/workspace and nested client-key rejection through the same validator.
+The accepted repair migrates exactly one original leakage block, preserves72
+of73 original assertion locations and all other original bodies, and adds two
+controls with114 negative cases. Details and separate historical failures are in
+[the verified record](../../tasks/10-04-extract-backend-capabilities/research/verified-ownership-and-snapshot-prerequisite.md).
+Fresh independent Backend337/API17 accepts this bounded prerequisite; it does
+not establish typed UI, native or whole-task acceptance.
+
 ### Rust acceptance without desktop windows
 
 Use Rust unit tests and `#[gpui_kit::test]` production integration tests as the

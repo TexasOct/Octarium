@@ -89,11 +89,22 @@ fn composer_omits_last_known_for_recorded_and_detached_settings_in_both_locales(
     ] {
         panel.update_in(cx, |p, window, cx| p.set_locale(locale, window, cx));
         paint(&panel, cx);
-        let last_known = panel.read_with(cx, |p, _| p.text(MessageId::SessionSettingsLastKnown));
+        let high = panel.read_with(cx, |p, _| p.text(MessageId::SessionThinkingHigh));
         cx.update(|window, _| {
-            let status = window.find("session-settings-status");
-            assert!(!status.label().unwrap_or_default().contains(&last_known));
+            // The composer has no Last Known footer: none of the deprecated
+            // footer selectors exist, regardless of locale.
+            assert!(window.try_find("session-settings-status").is_none());
             assert!(window.try_find("session-settings-message").is_none());
+            assert!(window.try_find("session-settings-retry").is_none());
+            // The actual displayed choice surfaces remain and still show the
+            // recorded thinking level this fixture provides.
+            assert!(window.try_find("session-model-context").is_some());
+            let thinking_control = window.find("session-thinking-level");
+            let thinking = thinking_control.label().unwrap_or_default();
+            assert!(
+                thinking.contains(&high),
+                "displayed thinking choice in {locale:?}: {thinking}"
+            );
         });
     }
 }

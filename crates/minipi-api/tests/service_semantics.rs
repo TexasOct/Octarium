@@ -12,6 +12,85 @@ use std::{
     time::Duration,
 };
 
+#[test]
+fn extension_versions_are_required_nonzero_values_and_observation_retains_the_token() {
+    use minipi_api::commands::ExtensionAnswer;
+    use minipi_api::identity::{ExtensionRequestVersion, RuntimeLease};
+    use serde::Deserialize;
+    use serde::de::value::{
+        Error, I64Deserializer, StrDeserializer, U64Deserializer, UnitDeserializer,
+    };
+    let version = ExtensionRequestVersion::new(std::num::NonZeroU64::new(7).unwrap());
+    assert_eq!(version.get(), 7);
+    assert_eq!(
+        ExtensionRequestVersion::deserialize(U64Deserializer::<Error>::new(7)).unwrap(),
+        version
+    );
+    assert!(ExtensionRequestVersion::deserialize(U64Deserializer::<Error>::new(0)).is_err());
+    assert!(ExtensionRequestVersion::deserialize(UnitDeserializer::<Error>::new()).is_err());
+    assert!(ExtensionRequestVersion::deserialize(I64Deserializer::<Error>::new(-1)).is_err());
+    assert!(ExtensionRequestVersion::deserialize(StrDeserializer::<Error>::new("7")).is_err());
+    let key = SessionKey {
+        workspace: WorkspaceKey {
+            backend: service(91).backend.clone(),
+            workspace: minipi_domain::workspace::WorkspaceId::parse("extension").unwrap(),
+        },
+        session: minipi_domain::SessionId::new("dialog"),
+    };
+    let lease = RuntimeLease {
+        service: service(91),
+        session: key.clone(),
+        generation: 3,
+    };
+    let command = Command::RespondToExtension {
+        lease: lease.clone(),
+        request: "request".into(),
+        version,
+        answer: ExtensionAnswer::Cancel,
+    };
+    assert!(
+        matches!(command, Command::RespondToExtension { version: current, lease: current_lease, .. } if current == version && current_lease == lease)
+    );
+    let summary = minipi_domain::SessionSummary {
+        id: key.session.clone(),
+        session_file: None,
+        workspace_root: "/isolated".into(),
+        name: None,
+        name_display: None,
+        first_message: None,
+        last_activity: 0,
+        runtime_state: minipi_domain::RuntimeState::WaitingForInput,
+        unread_activity: false,
+    };
+    let snapshot = minipi_api::snapshots::SessionSnapshot {
+        key,
+        summary,
+        opening: None,
+        generation: Some(3),
+        extension_request_version: Some(version),
+        editor_text: None,
+        revision: 0,
+        transcript: Default::default(),
+        conversation: minipi_domain::ConversationSnapshot::from(
+            &minipi_domain::ConversationState::default(),
+        ),
+        settings: Default::default(),
+        runtime: minipi_domain::RuntimeState::WaitingForInput,
+    };
+    let hub = EventHub::new(service(91), snapshot);
+    let first = hub.snapshot_subscribe(capacity(1), None).unwrap();
+    for _ in 0..2 {
+        hub.publish(|snapshot| snapshot.clone()).unwrap();
+    }
+    assert!(matches!(
+        first.subscription.try_poll().unwrap(),
+        SubscriptionPoll::ResyncRequired { .. }
+    ));
+    let fresh = hub.snapshot_subscribe(capacity(1), None).unwrap();
+    assert_eq!(fresh.snapshot.extension_request_version, Some(version));
+    assert_eq!(fresh.snapshot.generation, Some(3));
+}
+
 fn service(epoch: u128) -> ServiceId {
     ServiceId {
         backend: BackendId::parse("local-test").unwrap(),
@@ -20,6 +99,128 @@ fn service(epoch: u128) -> ServiceId {
 }
 fn capacity(n: usize) -> NonZeroUsize {
     NonZeroUsize::new(n).unwrap()
+}
+
+#[test]
+fn shared_service_sequence_separates_interleaved_command_query_admissions_and_refusals() {
+    use minipi_api::requests::RequestSequence;
+    let identity = service(55);
+    let sequence = RequestSequence::new(identity.clone());
+    let (commands, command_rx) =
+        RequestQueue::<_, CommandResult>::bounded_with_sequence(sequence.clone(), capacity(1));
+    let (queries, query_rx) =
+        RequestQueue::<_, QueryResult>::bounded_with_sequence(sequence, capacity(1));
+    let first = commands.submit(Command::FlushPersistence).unwrap();
+    assert_eq!(
+        commands
+            .submit(Command::FlushPersistence)
+            .err()
+            .unwrap()
+            .code,
+        ErrorCode::QueueFull
+    );
+    let query = queries.submit(Query::Registry).unwrap();
+    assert_eq!(first.id().service, identity);
+    assert_eq!(query.id().service, identity);
+    assert_eq!(first.id().sequence, 1);
+    assert_eq!(query.id().sequence, 2);
+    assert_ne!(first.id(), query.id());
+    let admitted = command_rx.try_recv().unwrap();
+    assert_eq!(admitted.completion.id(), first.id());
+    assert!(admitted.completion.begin_execution().unwrap());
+    admitted
+        .completion
+        .complete(Ok(CommandResult::Applied { revision: 8 }))
+        .unwrap();
+    let second = commands.submit(Command::FlushPersistence).unwrap();
+    assert_eq!(second.id().sequence, 3);
+    let admitted_query = query_rx.try_recv().unwrap();
+    assert_eq!(admitted_query.completion.id(), query.id());
+    assert_eq!(
+        admitted_query.completion.cancel().unwrap(),
+        Cancellation::CancelledBeforeExecution
+    );
+    assert!(!admitted_query.completion.begin_execution().unwrap());
+    drop(command_rx);
+    assert_eq!(
+        commands
+            .submit(Command::FlushPersistence)
+            .err()
+            .unwrap()
+            .code,
+        ErrorCode::Closed
+    );
+    let second_query = queries.submit(Query::Registry).unwrap();
+    assert_eq!(second_query.id().sequence, 4);
+    assert!(matches!(
+        first.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(CommandResult::Applied { revision: 8 }))
+    ));
+}
+
+#[test]
+fn queue_receipts_keep_original_api_identity_and_partial_text_through_observer_drop() {
+    use minipi_api::identity::{RuntimeLease, SessionKey, WorkspaceKey};
+    let (queue, receiver) = RequestQueue::<_, CommandResult>::bounded(service(31), capacity(2));
+    let (first, retained) = queue.admit(()).unwrap();
+    let original = first.id().clone();
+    let second = queue.submit(()).unwrap();
+    drop(first);
+    let lease = RuntimeLease {
+        service: service(31),
+        session: SessionKey {
+            workspace: WorkspaceKey {
+                backend: service(31).backend,
+                workspace: minipi_domain::workspace::WorkspaceId::parse("ws-queue").unwrap(),
+            },
+            session: minipi_domain::SessionId::new("session-queue"),
+        },
+        generation: 7,
+    };
+    let text = QueuedText {
+        steering: vec!["".into(), " \t\n".into(), "後で 🦀".into()],
+        follow_up: vec!["é".into()],
+    };
+    for _ in 0..2 {
+        let request = receiver.try_recv().unwrap();
+        assert!(request.completion.begin_execution().unwrap());
+        request.completion.downstream_accepted().unwrap();
+        let result = QueueControlReceipt {
+            kind: QueueControlKind::StopWork,
+            lease: lease.clone(),
+            request: request.completion.id().clone(),
+            operation: original.clone(),
+            clear: Ok(text.clone()),
+            abort: Some(Err(BackendError::new(
+                ErrorCode::Rejected,
+                "abort rejected",
+            ))),
+        };
+        assert!(
+            request
+                .completion
+                .complete(Ok(CommandResult::QueueControlled(result)))
+                .unwrap()
+        );
+    }
+    for handle in [retained.handle(), second] {
+        for _ in 0..2 {
+            let RequestPoll::Ready(Ok(CommandResult::QueueControlled(receipt))) =
+                handle.try_poll().unwrap()
+            else {
+                panic!("typed terminal queue evidence");
+            };
+            assert_eq!(receipt.request, *handle.id());
+            assert_eq!(receipt.operation, original);
+            assert_eq!(receipt.lease, lease);
+            assert_eq!(receipt.clear.unwrap(), text);
+            assert_eq!(
+                receipt.abort.unwrap().unwrap_err().code,
+                ErrorCode::Rejected
+            );
+        }
+    }
+    assert!(receiver.try_recv().is_err());
 }
 
 #[test]
@@ -371,4 +572,220 @@ fn exact_release_validation_rejects_old_lifetimes_generations_and_owners() {
         stale.validate_current(&current).unwrap_err().code,
         ErrorCode::WrongBackend
     );
+}
+
+#[test]
+fn settings_projection_metadata_and_progress_survive_overflow_rebootstrap() {
+    use minipi_api::commands::{ModelChoice, ThinkingChoice};
+    use minipi_api::snapshots::{
+        SelectedModel, Selection, SettingsProgress, SettingsSnapshot, SettingsStage,
+    };
+    let identity = ModelChoice {
+        provider: "missing-provider".into(),
+        id: "selected".into(),
+    };
+    let selected = SelectedModel {
+        identity: identity.clone(),
+        name: " Exact display 🦀 ".into(),
+        reasoning: false,
+        context_window: None,
+    };
+    let settings = SettingsSnapshot {
+        local: Some(Selection {
+            model: Some(identity),
+            selected_model: Some(selected.clone()),
+            thinking: Some(ThinkingChoice("off".into())),
+        }),
+        local_explicit: true,
+        ..Default::default()
+    };
+    let hub = EventHub::<SettingsSnapshot, SettingsSnapshot>::new(service(90), settings);
+    let slow = hub.snapshot_subscribe(capacity(1), None).unwrap();
+    for stage in [
+        SettingsStage::Loading,
+        SettingsStage::Setting,
+        SettingsStage::Synchronizing,
+    ] {
+        hub.publish(|snapshot| {
+            snapshot.operation = Some(SettingsProgress {
+                stage,
+                state_done: true,
+                levels_done: false,
+                history_done: stage == SettingsStage::Loading,
+            });
+            snapshot.pending = true;
+            snapshot.clone()
+        })
+        .unwrap();
+    }
+    assert!(matches!(
+        slow.subscription.try_poll().unwrap(),
+        SubscriptionPoll::ResyncRequired { .. }
+    ));
+    let fresh = hub.snapshot_subscribe(capacity(1), None).unwrap();
+    assert_eq!(fresh.cursor.service, service(90));
+    assert_eq!(fresh.cursor.revision, 3);
+    assert_eq!(
+        fresh.snapshot.local.unwrap().selected_model.unwrap(),
+        selected
+    );
+    assert!(fresh.snapshot.local_explicit);
+    assert!(fresh.snapshot.models.is_empty());
+    let progress = fresh.snapshot.operation.unwrap();
+    assert_eq!(progress.stage, SettingsStage::Synchronizing);
+    assert!(progress.state_done && !progress.levels_done && !progress.history_done);
+    assert!(matches!(
+        fresh.subscription.try_poll().unwrap(),
+        SubscriptionPoll::Empty
+    ));
+}
+
+#[test]
+fn context_window_capacity_and_usage_remain_independent_through_atomic_rebootstrap() {
+    use minipi_api::commands::ModelChoice;
+    use minipi_api::snapshots::{ModelOption, SelectedModel, Selection, SettingsSnapshot};
+    for capacity_value in [None, Some(0), Some(u64::MAX)] {
+        let identity = ModelChoice {
+            provider: "p".into(),
+            id: "shared".into(),
+        };
+        let selected = SelectedModel {
+            identity: identity.clone(),
+            name: " Exact selected 🦀 ".into(),
+            reasoning: false,
+            context_window: capacity_value,
+        };
+        let settings = SettingsSnapshot {
+            local: Some(Selection {
+                model: Some(identity.clone()),
+                selected_model: Some(selected.clone()),
+                thinking: None,
+            }),
+            models: vec![ModelOption {
+                identity,
+                name: "Catalog".into(),
+                reasoning: true,
+                context_window: Some(256),
+                levels: vec![],
+            }],
+            local_explicit: true,
+            ..Default::default()
+        };
+        let mut conversation =
+            minipi_domain::ConversationSnapshot::from(&minipi_domain::ConversationState::default());
+        conversation.context_tokens = Some(0);
+        let hub = EventHub::new(service(92), (settings, conversation));
+        let slow = hub.snapshot_subscribe(capacity(1), None).unwrap();
+        for used in [None, Some(0), Some(123)] {
+            hub.publish(|snapshot| {
+                snapshot.1.context_tokens = used;
+                snapshot.clone()
+            })
+            .unwrap();
+        }
+        assert!(matches!(
+            slow.subscription.try_poll().unwrap(),
+            SubscriptionPoll::ResyncRequired { .. }
+        ));
+        let fresh = hub.snapshot_subscribe(capacity(1), None).unwrap();
+        assert_eq!(fresh.cursor.service, service(92));
+        assert_eq!(fresh.cursor.revision, 3);
+        assert_eq!(
+            fresh
+                .snapshot
+                .0
+                .local
+                .as_ref()
+                .unwrap()
+                .selected_model
+                .as_ref()
+                .unwrap(),
+            &selected
+        );
+        assert_eq!(fresh.snapshot.0.models[0].context_window, Some(256));
+        assert_eq!(fresh.snapshot.1.context_tokens, Some(123));
+        hub.publish(|snapshot| {
+            snapshot.1.context_tokens = Some(0);
+            snapshot.clone()
+        })
+        .unwrap();
+        let SubscriptionPoll::Event(event) = fresh.subscription.try_poll().unwrap() else {
+            panic!("atomic successor event")
+        };
+        assert_eq!(event.cursor.revision, 4);
+        assert_eq!(
+            event
+                .value
+                .0
+                .local
+                .unwrap()
+                .selected_model
+                .unwrap()
+                .context_window,
+            capacity_value
+        );
+        assert_eq!(event.value.1.context_tokens, Some(0));
+        assert_eq!(
+            hub.snapshot_subscribe(capacity(1), None)
+                .unwrap()
+                .snapshot
+                .1
+                .context_tokens,
+            Some(0)
+        );
+    }
+}
+
+#[test]
+fn editor_text_versions_are_nonzero_and_latest_empty_intent_survives_resync() {
+    use minipi_api::identity::{EditorTextVersion, RuntimeLease};
+    use minipi_api::snapshots::EditorTextObservation;
+    use serde::Deserialize;
+    use serde::de::value::{Error, I64Deserializer, U64Deserializer};
+    let version = EditorTextVersion::new(std::num::NonZeroU64::new(u64::MAX).unwrap());
+    assert_eq!(version.get(), u64::MAX);
+    assert_eq!(
+        EditorTextVersion::deserialize(U64Deserializer::<Error>::new(u64::MAX)).unwrap(),
+        version
+    );
+    assert!(EditorTextVersion::deserialize(U64Deserializer::<Error>::new(0)).is_err());
+    assert!(EditorTextVersion::deserialize(I64Deserializer::<Error>::new(-1)).is_err());
+    let lease = RuntimeLease {
+        service: service(93),
+        session: SessionKey {
+            workspace: WorkspaceKey {
+                backend: service(93).backend,
+                workspace: minipi_domain::workspace::WorkspaceId::parse("editor").unwrap(),
+            },
+            session: minipi_domain::SessionId::new("editor"),
+        },
+        generation: 1,
+    };
+    let hub = EventHub::new(service(93), None::<EditorTextObservation>);
+    let initial = hub.snapshot_subscribe(capacity(1), None).unwrap();
+    assert!(initial.snapshot.is_none());
+    for text in [" exact 🦀\n", ""] {
+        hub.publish(|state| {
+            *state = Some(EditorTextObservation {
+                lease: lease.clone(),
+                version,
+                text: text.into(),
+            });
+            state.clone()
+        })
+        .unwrap();
+    }
+    assert!(matches!(
+        initial.subscription.try_poll().unwrap(),
+        SubscriptionPoll::ResyncRequired { .. }
+    ));
+    let fresh = hub.snapshot_subscribe(capacity(1), None).unwrap();
+    let observation = fresh.snapshot.unwrap();
+    assert_eq!(observation.lease, lease);
+    assert_eq!(observation.version, version);
+    assert_eq!(observation.text, "");
+    assert!(matches!(
+        fresh.subscription.try_poll().unwrap(),
+        SubscriptionPoll::Empty
+    ));
 }

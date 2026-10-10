@@ -1,19 +1,54 @@
-use super::{Rc, RefCell, TestAppContext, activate, focus_composer, paint, setup, visible_draft};
+use super::{
+    Rc, RefCell, SessionPanel, SessionResource, TestAppContext, TimelineItem, VisualTestContext,
+    activate, focus_composer, paint, setup, visible_draft,
+};
+use crate::domain::DiagnosticOrigin;
 use crate::sessions::{SettingsFailureKind, SettingsIntent, SettingsStage};
 use crate::theme::{self, AppearancePreference, ThemePreset};
+use gpui_kit::Entity;
 use gpui_kit::test::TestWindowExt as _;
 use std::time::Instant;
 
-#[gpui_kit::test]
-fn retry_footer_aligns_with_composer_insets_and_keeps_a_compact_action(cx: &mut TestAppContext) {
-    let (resource, panel, cx) = setup(cx, 0);
-    activate(&panel, true, cx);
+/// Installs one typed Stream diagnostic to exercise its actual retry control.
+fn install_diagnostic(
+    resource: &Entity<SessionResource>,
+    message: &str,
+    origin: DiagnosticOrigin,
+    cx: &mut VisualTestContext,
+) {
     resource.update(cx, |resource, cx| {
-        resource
-            .settings
-            .fail(SettingsFailureKind::Read, "connection unavailable");
+        resource.conversation_mut().timeline = vec![TimelineItem::Diagnostic {
+            message: message.into(),
+            origin,
+        }];
         cx.notify();
     });
+    cx.run_until_parked();
+}
+
+/// Disclosure key of the first projected row, matching the id the diagnostic
+/// retry control is built from.
+fn row_key(panel: &Entity<SessionPanel>, cx: &mut VisualTestContext) -> String {
+    panel.read_with(cx, |panel, _| {
+        let projection = panel.presentation.borrow();
+        let (index, _) = projection
+            .source_location(0, 0)
+            .expect("visible source location");
+        projection.rows[index].key.disclosure()
+    })
+}
+
+/// The compact retry control remains inside the diagnostic's reading area.
+#[gpui_kit::test]
+fn diagnostic_retry_aligns_with_reading_column_and_keeps_a_compact_action(cx: &mut TestAppContext) {
+    let (resource, panel, cx) = setup(cx, 0);
+    install_diagnostic(
+        &resource,
+        "model discovery failed",
+        DiagnosticOrigin::ModelDiscovery,
+        cx,
+    );
+    activate(&panel, true, cx);
     for appearance in [AppearancePreference::Light, AppearancePreference::Dark] {
         for width in [400., 1200.] {
             cx.update(|window, cx| {
@@ -22,30 +57,27 @@ fn retry_footer_aligns_with_composer_insets_and_keeps_a_compact_action(cx: &mut 
             });
             cx.simulate_resize(gpui_kit::size(gpui_kit::px(width * 2.), gpui_kit::px(800.)));
             paint(&panel, cx);
+            let key = row_key(&panel, cx);
             cx.update(|window, _| {
-                let frame = window.find("session-composer-column").bounds();
-                let status = window.find("session-settings-status");
-                let icon = window.find("session-settings-error-icon").bounds();
-                let message = window.find("session-settings-message").bounds();
-                let retry = window.find("session-settings-retry");
-                assert_eq!(status.role(), Some(gpui_kit::Role::Alert));
+                let row = window.within(key.clone());
+                let retry = row.find(format!("{key}-diagnostic-retry"));
                 assert_eq!(retry.role(), Some(gpui_kit::Role::Button));
                 assert_eq!(retry.label(), Some("Retry"));
                 assert_ne!(retry.disabled(), Some(true));
-                assert!(retry.bounds().size.width <= gpui_kit::px(120.));
-                assert!(retry.bounds().size.height <= gpui_kit::px(32.));
-                assert!(icon.origin.x >= frame.origin.x + theme::spacing::MD);
-                assert!(message.origin.x > icon.origin.x);
-                assert!(message.right() <= retry.bounds().origin.x);
-                assert!(retry.bounds().right() <= frame.right() - theme::spacing::MD);
-                assert!(retry.bounds().bottom() <= frame.bottom());
+                let bounds = retry.bounds();
+                assert!(bounds.size.width <= gpui_kit::px(120.));
+                assert!(bounds.size.height <= gpui_kit::px(32.));
+                let content = row.find("session-diagnostic-content").bounds();
+                assert!(bounds.left() >= content.left() - gpui_kit::px(1.));
+                assert!(bounds.right() <= content.right() + gpui_kit::px(1.));
+                assert!(bounds.top() >= content.top() - gpui_kit::px(1.));
+                assert!(bounds.bottom() <= content.bottom() + gpui_kit::px(1.));
+                let text = row.find("session-detail-expanded-content").bounds();
                 assert!(
-                    (message.origin.y + message.size.height / 2.
-                        - retry.bounds().origin.y
-                        - retry.bounds().size.height / 2.)
-                        .abs()
-                        <= gpui_kit::px(1.),
-                    "status and retry share a centered row at {width}px in {appearance:?}"
+                    bounds.top() >= text.bottom() - gpui_kit::px(1.),
+                    "retry {:?} overlaps diagnostic text {:?} at {width}px in {appearance:?}",
+                    bounds,
+                    text
                 );
             });
         }
@@ -70,25 +102,30 @@ fn retry_uses_the_originating_settings_intent_without_submitting_or_losing_draft
             true
         }));
     });
+    install_diagnostic(
+        &resource,
+        "model discovery failed",
+        DiagnosticOrigin::ModelDiscovery,
+        cx,
+    );
     activate(&panel, true, cx);
     focus_composer(&panel, cx);
     cx.update(|window, cx| window.input("keep this draft", cx));
-    resource.update(cx, |resource, cx| {
-        resource.settings.fail(SettingsFailureKind::Read, "offline");
-        cx.notify();
-    });
     paint(&panel, cx);
-    cx.update(|window, cx| window.click("session-settings-retry", cx));
+    let key = row_key(&panel, cx);
+    cx.update(|window, cx| window.click(format!("{key}-diagnostic-retry"), cx));
     cx.run_until_parked();
+    // Model discovery refreshes the originating session without submitting.
     assert_eq!(intents.borrow().len(), 1);
     assert_eq!(intents.borrow()[0].0.0, "session-probe");
-    assert_eq!(intents.borrow()[0].1, SettingsIntent::Retry);
+    assert_eq!(intents.borrow()[0].1, SettingsIntent::Refresh);
     assert_eq!(submissions.get(), 0);
     assert_eq!(visible_draft(&panel, cx), "keep this draft");
 }
 
+/// Pending retry preserves the operation and its existing failure identity.
 #[gpui_kit::test]
-fn pending_retry_is_disabled_and_loading_status_stays_neutral(cx: &mut TestAppContext) {
+fn pending_diagnostic_retry_is_disabled_without_new_errors(cx: &mut TestAppContext) {
     let (resource, panel, cx) = setup(cx, 0);
     let intents = Rc::new(RefCell::new(Vec::new()));
     let received = intents.clone();
@@ -97,6 +134,12 @@ fn pending_retry_is_disabled_and_loading_status_stays_neutral(cx: &mut TestAppCo
             received.borrow_mut().push(intent);
         }));
     });
+    install_diagnostic(
+        &resource,
+        "model discovery failed",
+        DiagnosticOrigin::ModelDiscovery,
+        cx,
+    );
     resource.update(cx, |resource, cx| {
         resource
             .settings
@@ -109,15 +152,32 @@ fn pending_retry_is_disabled_and_loading_status_stays_neutral(cx: &mut TestAppCo
     });
     activate(&panel, true, cx);
     paint(&panel, cx);
-    cx.update(|window, cx| {
-        assert_eq!(
-            window.find("session-settings-status").role(),
-            Some(gpui_kit::Role::Status)
-        );
-        assert!(window.try_find("session-settings-error-icon").is_none());
-        // The locked Button omits its native disabled flag; clicking proves suppression.
-        window.click("session-settings-retry", cx);
-    });
+    let key = row_key(&panel, cx);
+    // The locked Button omits its native disabled flag; activation proves
+    // suppression without dispatching a duplicate read.
+    cx.update(|window, cx| window.click(format!("{key}-diagnostic-retry"), cx));
     cx.run_until_parked();
     assert!(intents.borrow().is_empty());
+    let (stage, diagnostics, failure) = resource.read_with(cx, |resource, _| {
+        (
+            resource.settings.operation.as_ref().map(|op| op.stage),
+            resource
+                .conversation()
+                .timeline
+                .iter()
+                .filter(|item| matches!(item, TimelineItem::Diagnostic { .. }))
+                .count(),
+            resource.settings.failure.as_ref().map(|failure| {
+                (
+                    matches!(failure.kind, SettingsFailureKind::Read),
+                    failure.detail.clone(),
+                )
+            }),
+        )
+    });
+    // The pending operation is untouched and the failure identity is not
+    // duplicated into a fresh error or a second diagnostic row.
+    assert_eq!(stage, Some(SettingsStage::Loading));
+    assert_eq!(diagnostics, 1);
+    assert_eq!(failure, Some((true, "earlier failure".into())));
 }

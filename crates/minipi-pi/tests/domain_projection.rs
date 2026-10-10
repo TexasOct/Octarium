@@ -1,6 +1,7 @@
 use minipi_domain::session::activity::{ActivityKind, ActivityState};
 use minipi_domain::session::conversation::{
-    ConversationPhase, HistoryApplyMode, HistoryEffect, TimelineItem, TimelineSource,
+    ConversationPhase, DiagnosticOrigin, HistoryApplyMode, HistoryEffect, TimelineItem,
+    TimelineSource,
 };
 use minipi_domain::session::message::{ContentBlock, MessageRole, NormalizedMessage};
 use minipi_domain::session::message::{ExtensionNotificationLevel, ExtensionRequest};
@@ -51,10 +52,16 @@ fn extension_notifications_project_to_typed_rows_not_diagnostics() {
             .iter()
             .all(|item| matches!(item, TimelineItem::Notification { .. }))
     );
-    state.apply(PiEvent::Diagnostic("real failure".into()));
+    state.apply(PiEvent::Diagnostic {
+        message: "real failure".into(),
+        origin: DiagnosticOrigin::Unspecified,
+    });
     assert_eq!(
         state.timeline.last(),
-        Some(&TimelineItem::Diagnostic("real failure".into()))
+        Some(&TimelineItem::Diagnostic {
+            message: "real failure".into(),
+            origin: DiagnosticOrigin::Unspecified,
+        })
     );
 }
 
@@ -438,7 +445,7 @@ fn history_projection_applies_visibility_metadata_order_and_unknown_fallback() {
             TimelineItem::Unknown(item) => item.label.clone(),
             TimelineItem::Message(_)
             | TimelineItem::Notification { .. }
-            | TimelineItem::Diagnostic(_) => "live".into(),
+            | TimelineItem::Diagnostic { .. } => "live".into(),
         })
         .collect::<Vec<_>>();
     assert_eq!(
@@ -702,7 +709,7 @@ fn incremental_reconciliation_preserves_history_item_order() {
             }
             TimelineItem::Marker(marker) => marker.title.clone(),
             TimelineItem::Notification { message, .. } => message.clone(),
-            TimelineItem::Diagnostic(message) => message.clone(),
+            TimelineItem::Diagnostic { message, .. } => message.clone(),
             TimelineItem::Unknown(item) => item.label.clone(),
         })
         .collect::<Vec<_>>();
@@ -1065,4 +1072,27 @@ fn individual_and_grouped_subagent_notifications_update_by_agent_id() {
         TimelineItem::Message(message)
             if message.plain_text().contains("<subagent")
     )));
+}
+
+#[test]
+fn history_usage_restores_context_tokens() {
+    let mut state = ConversationState::default();
+    let batch = decode_history_batch(json!({
+        "leafId": "assistant-1",
+        "entries": [
+            {"type":"message","id":"user-1","message":{"role":"user","content":"hello"}},
+            {
+                "type":"message",
+                "id":"assistant-1",
+                "parentId":"user-1",
+                "message":{
+                    "role":"assistant",
+                    "content":[{"type":"text","text":"hi"}],
+                    "usage":{"input":100,"cacheRead":200,"cacheWrite":0,"totalTokens":500}
+                }
+            }
+        ]
+    }));
+    state.apply_history_batch(batch, HistoryApplyMode::Full);
+    assert_eq!(state.context_tokens, Some(300));
 }

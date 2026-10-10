@@ -9,6 +9,9 @@ pub(crate) use crate::sessions::{
 use crate::domain::SessionSummary;
 use std::ops::{Deref, DerefMut};
 
+mod read;
+pub(in crate::ui::sessions) use read::TranscriptRead;
+
 #[derive(Debug)]
 pub(crate) struct SessionResource {
     state: crate::sessions::SessionResource,
@@ -17,6 +20,10 @@ pub(crate) struct SessionResource {
 }
 
 impl SessionResource {
+    pub(in crate::ui::sessions) fn transcript_read(&self) -> TranscriptRead<'_> {
+        TranscriptRead::from_legacy(&self.state)
+    }
+
     pub(crate) fn new(summary: SessionSummary) -> Self {
         Self {
             state: crate::sessions::SessionResource::new(summary),

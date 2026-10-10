@@ -533,8 +533,9 @@ fn language_menu_switches_locale_and_retains_mounted_state(cx: &mut TestAppConte
     );
 }
 
-/// The menu selection reaches an isolated store and a fresh AppView restores
-/// the persisted language without touching the menu.
+/// The menu selection reaches the activated client document, a fresh AppView
+/// restores the persisted language, and the legacy rollback document is
+/// untouched.
 #[gpui_kit::test]
 fn locale_selection_writes_durable_override(cx: &mut TestAppContext) {
     let _locale_guard = ToolkitLocaleGuard::capture();
@@ -543,7 +544,8 @@ fn locale_selection_writes_durable_override(cx: &mut TestAppContext) {
     let workspace = directory.path().join("workspace");
     std::fs::create_dir_all(&workspace).unwrap();
     let service = WorkspaceService::new(&workspace).unwrap();
-    let store = UiMetadataStore::new(directory.path().join("ui-state.json"));
+    let metadata_path = directory.path().join("ui-state.json");
+    let store = UiMetadataStore::new(&metadata_path);
     let mut metadata = UiStateV3 {
         locale_override: Some("en-US".into()),
         ..UiStateV3::default()
@@ -551,12 +553,34 @@ fn locale_selection_writes_durable_override(cx: &mut TestAppContext) {
     register_test_service(&mut metadata, &service);
     store.save(&metadata).unwrap();
 
+    // Activate the split pair so the locale write has a client document to
+    // target, then compose the preference store exactly as startup does.
+    let draft_store = crate::persistence::DraftStore::for_metadata_path(&metadata_path);
+    let paths = crate::persistence::paths_for_metadata_store(&store);
+    let generation = "gen-locale-test".to_owned();
+    let outcome = crate::persistence::migrate(crate::persistence::MigrationRequest {
+        metadata_store: &store,
+        draft_store: &draft_store,
+        paths: paths.clone(),
+        generation: generation.clone(),
+        backend_id: minipi_api::BackendId::parse("local-locale-test").unwrap(),
+    })
+    .unwrap();
+    assert!(matches!(
+        outcome,
+        crate::persistence::MigrationOutcome::Activated(_)
+    ));
+    let preference_store = crate::persistence::ClientPreferenceStore::new(paths, generation);
+
     let (view, cx) = cx.add_window_view(AppView::new);
     view.update_in(cx, |view, window, cx| {
         view.saved.startup_metadata_request = None;
         view.saved.metadata_ready = true;
         view.saved.metadata = metadata.clone();
         view.saved.persistence = Some(super::PersistenceCoordinator::new(store.clone()));
+        view.saved.client_preferences = Some(crate::persistence::ClientPreferenceCoordinator::new(
+            preference_store.clone(),
+        ));
         view.workspace.workspace_root = Some(service.root().to_path_buf());
         view.workspace.workspace_dock = Some(WorkspaceDock::new(window, cx));
         view.locale.preference = LocalePreference::Explicit(SupportedLocale::EnUs);
@@ -572,18 +596,23 @@ fn locale_selection_writes_durable_override(cx: &mut TestAppContext) {
 
     view.read_with(cx, |view, _| {
         view.saved
-            .persistence
+            .client_preferences
             .as_ref()
             .unwrap()
             .flush(Duration::from_secs(2))
             .unwrap();
     });
 
-    let persisted = store.load().unwrap();
+    // The selection reaches the activated client document...
+    let persisted = preference_store.load().unwrap();
     assert_eq!(persisted.locale_override.as_deref(), Some("zh-CN"));
-    assert_eq!(persisted.theme_preset, metadata.theme_preset);
-    assert_eq!(persisted.active_workspace, metadata.active_workspace);
-    assert_eq!(persisted.projects.len(), metadata.projects.len());
+    // ...while the legacy rollback document keeps its original locale, theme,
+    // workspace selection and projects.
+    let legacy = store.load().unwrap();
+    assert_eq!(legacy.locale_override.as_deref(), Some("en-US"));
+    assert_eq!(legacy.theme_preset, metadata.theme_preset);
+    assert_eq!(legacy.active_workspace, metadata.active_workspace);
+    assert_eq!(legacy.projects.len(), metadata.projects.len());
 }
 
 /// A fresh ordinary AppView resolves persisted Chinese on startup.

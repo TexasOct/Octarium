@@ -26,6 +26,647 @@ use minipi_domain::workspace::WorkspaceId;
 
 type JobQueue = Arc<Mutex<VecDeque<WorkerJob>>>;
 
+fn typed_extension_reply() -> crate::pi::protocol::ExtensionUiResponse {
+    crate::pi::protocol::ExtensionUiResponse::new(
+        "dialog",
+        crate::pi::protocol::ExtensionUiResponsePayload::Confirm { confirmed: true },
+    )
+}
+
+#[test]
+fn extension_expired_deadline_cannot_override_retained_start_reservation() {
+    let mut h = Harness::new();
+    let id = SessionId::new("expired-start-reservation");
+    h.open(&id.0);
+    let generation = h.run_start(&id);
+    let lease = h.service.lease(&id).unwrap();
+    h.service
+        .send_command(&id, serde_json::json!({"type":"get_state"}))
+        .unwrap();
+    let before = h.service.sessions[&id].host.pending.len();
+    // Controlled attached-start reservation, as in the existing lifecycle control.
+    h.service.sessions.get_mut(&id).unwrap().host.start_token = Some(55);
+    let deadline = std::time::Instant::now() - Duration::from_secs(1);
+    assert_eq!(
+        h.service
+            .deliver_extension_response(&lease, typed_extension_reply(), Some(deadline))
+            .unwrap_err()
+            .code,
+        minipi_api::ErrorCode::Starting
+    );
+    assert_eq!(h.service.generation(&id), Some(generation));
+    assert_eq!(h.service.sessions[&id].host.start_token, Some(55));
+    assert_eq!(h.service.sessions[&id].host.pending.len(), before);
+    assert!(
+        h.service
+            .test_runtime()
+            .lock()
+            .unwrap()
+            .extension_responses
+            .is_empty()
+    );
+}
+
+#[test]
+fn extension_transport_is_dedicated_and_retains_all_unrelated_issued_receipts() {
+    let mut h = Harness::new();
+    let id = SessionId::new("extension-transport");
+    h.open(&id.0);
+    h.run_start(&id);
+    let lease = h.service.lease(&id).unwrap();
+    h.service
+        .test_runtime()
+        .lock()
+        .unwrap()
+        .distinct_command_ids = true;
+    for kind in ["get_state", "get_entries", "set_model"] {
+        h.service
+            .send_command(&id, serde_json::json!({"type":kind}))
+            .unwrap();
+    }
+    let before: Vec<_> = h.service.sessions[&id]
+        .host
+        .pending
+        .iter()
+        .map(|(id, p)| (id.clone(), p.kind.clone(), p.context, p.cursor, p.deadline))
+        .collect();
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    h.service
+        .deliver_extension_response(&lease, typed_extension_reply(), Some(deadline))
+        .unwrap();
+    let host = &h.service.sessions[&id].host;
+    assert_eq!(host.pending.len(), before.len());
+    for (request, kind, context, cursor, deadline) in before {
+        let receipt = &host.pending[&request];
+        assert_eq!(
+            (
+                &receipt.kind,
+                receipt.context,
+                receipt.cursor,
+                receipt.deadline
+            ),
+            (&kind, context, cursor, deadline)
+        );
+    }
+    assert_eq!(
+        h.service
+            .test_runtime()
+            .lock()
+            .unwrap()
+            .extension_responses
+            .len(),
+        1
+    );
+    assert!(
+        host.pending
+            .values()
+            .all(|p| p.kind != "extension_ui_response")
+    );
+}
+
+#[test]
+fn extension_transport_checks_status_and_deadline_inside_actual_admission_lock() {
+    use minipi_api::ErrorCode;
+    let mut h = Harness::new();
+    let id = SessionId::new("extension-admission");
+    h.open(&id.0);
+    let generation = h.run_start(&id);
+    let lease = h.service.lease(&id).unwrap();
+    let runtime = h.service.test_runtime();
+    let guard = runtime.lock().unwrap();
+    assert_eq!(
+        h.service
+            .deliver_extension_response(&lease, typed_extension_reply(), None)
+            .unwrap_err()
+            .code,
+        ErrorCode::Busy
+    );
+    drop(guard);
+    runtime
+        .lock()
+        .unwrap()
+        .running
+        .insert(id.clone(), generation + 1);
+    assert_eq!(
+        h.service
+            .deliver_extension_response(&lease, typed_extension_reply(), None)
+            .unwrap_err()
+            .code,
+        ErrorCode::StaleGeneration
+    );
+    runtime.lock().unwrap().running.remove(&id);
+    assert_eq!(
+        h.service
+            .deliver_extension_response(&lease, typed_extension_reply(), None)
+            .unwrap_err()
+            .code,
+        ErrorCode::NotRunning
+    );
+    runtime
+        .lock()
+        .unwrap()
+        .running
+        .insert(id.clone(), generation);
+    runtime
+        .lock()
+        .unwrap()
+        .reserved
+        .insert(id.clone(), generation);
+    assert_eq!(
+        h.service
+            .deliver_extension_response(&lease, typed_extension_reply(), None)
+            .unwrap_err()
+            .code,
+        ErrorCode::Stopping
+    );
+    runtime.lock().unwrap().reserved.clear();
+    // Retained generation is valid, but status work crosses the absolute deadline.
+    runtime.lock().unwrap().extension_status_delay = Duration::from_millis(10);
+    let deadline = std::time::Instant::now() + Duration::from_millis(2);
+    assert_eq!(
+        h.service
+            .deliver_extension_response(&lease, typed_extension_reply(), Some(deadline))
+            .unwrap_err()
+            .code,
+        ErrorCode::DeadlineExceeded
+    );
+    runtime.lock().unwrap().extension_status_delay = Duration::ZERO;
+    for (error, expected) in [
+        (
+            RuntimeCommandError::Backpressure {
+                session_id: id.clone(),
+                capacity: 1,
+            },
+            ErrorCode::Backpressure,
+        ),
+        (
+            RuntimeCommandError::Disconnected {
+                session_id: id.clone(),
+            },
+            ErrorCode::NotRunning,
+        ),
+        (
+            RuntimeCommandError::Stopping {
+                session_id: id.clone(),
+            },
+            ErrorCode::Stopping,
+        ),
+        (
+            RuntimeCommandError::NotRunning {
+                session_id: id.clone(),
+            },
+            ErrorCode::NotRunning,
+        ),
+        (RuntimeCommandError::InvalidCommand, ErrorCode::InvalidInput),
+    ] {
+        runtime.lock().unwrap().send_error = Some(error);
+        assert_eq!(
+            h.service
+                .deliver_extension_response(&lease, typed_extension_reply(), None)
+                .unwrap_err()
+                .code,
+            expected
+        );
+    }
+    assert!(runtime.lock().unwrap().extension_responses.is_empty());
+    assert!(h.service.sessions[&id].host.pending.is_empty());
+    let poisoned = runtime.clone();
+    let _ = std::thread::spawn(move || {
+        let _guard = poisoned.lock().unwrap();
+        panic!("extension poison fixture");
+    })
+    .join();
+    assert_eq!(
+        h.service
+            .deliver_extension_response(&lease, typed_extension_reply(), None)
+            .unwrap_err()
+            .code,
+        ErrorCode::WorkerFailed
+    );
+    assert!(h.service.sessions[&id].host.pending.is_empty());
+}
+
+#[test]
+fn extension_transport_refuses_authoritative_idle_release_start_queue_and_close_intent() {
+    use minipi_api::ErrorCode;
+    let mut h = Harness::new();
+    let id = SessionId::new("extension-lifecycle");
+    h.open(&id.0);
+    let generation = h.run_start(&id);
+    let lease = h.service.lease(&id).unwrap();
+    let idle = h
+        .service
+        .tick_idle(std::time::Instant::now(), Duration::ZERO);
+    assert_eq!(idle.len(), 1);
+    assert_eq!(idle[0].generation, generation);
+    assert_eq!(
+        h.service
+            .deliver_extension_response(&lease, typed_extension_reply(), None)
+            .unwrap_err()
+            .code,
+        ErrorCode::Stopping
+    );
+    let mut h = Harness::new();
+    h.open(&id.0);
+    let generation = h.run_start(&id);
+    let lease = h.service.lease(&id).unwrap();
+    h.service.sessions.get_mut(&id).unwrap().host.start_token = Some(55);
+    assert_eq!(
+        h.service
+            .deliver_extension_response(&lease, typed_extension_reply(), None)
+            .unwrap_err()
+            .code,
+        ErrorCode::Starting
+    );
+    h.service.sessions.get_mut(&id).unwrap().host.start_token = None;
+    h.service
+        .send_queue_phase(
+            &lease,
+            false,
+            std::time::Instant::now() + Duration::from_secs(30),
+        )
+        .unwrap();
+    assert_eq!(
+        h.service
+            .deliver_extension_response(&lease, typed_extension_reply(), None)
+            .unwrap_err()
+            .code,
+        ErrorCode::Busy
+    );
+    h.service.close_session(&id, Some(generation));
+    assert_eq!(
+        h.service
+            .deliver_extension_response(&lease, typed_extension_reply(), None)
+            .unwrap_err()
+            .code,
+        ErrorCode::Stopping
+    );
+    assert!(
+        h.service
+            .test_runtime()
+            .lock()
+            .unwrap()
+            .extension_responses
+            .is_empty()
+    );
+}
+
+#[test]
+fn queue_control_transport_owns_exact_receipts_deadline_and_idle_protection() {
+    let mut h = Harness::new();
+    let id = SessionId::new("queue-transport");
+    h.open(&id.0);
+    let generation = h.run_start(&id);
+    let lease = h.service.lease(&id).unwrap();
+    assert_eq!(lease.generation, generation);
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    h.service.send_queue_phase(&lease, false, deadline).unwrap();
+    let host = &h.service.sessions[&id].host;
+    let issued = host
+        .pending
+        .iter()
+        .find(|(_, p)| p.kind == "clear_queue")
+        .unwrap()
+        .0
+        .clone();
+    assert_eq!(host.pending[&issued].deadline, deadline);
+    assert_eq!(host.queue_control_deadline, Some(deadline));
+    assert!(
+        h.service
+            .tick_idle(
+                std::time::Instant::now() + Duration::from_secs(60),
+                Duration::ZERO
+            )
+            .is_empty()
+    );
+    assert_eq!(
+        h.service
+            .ensure_runtime(&id, RecordedSelection::default())
+            .unwrap_err(),
+        ExecutionFeedback::Busy
+    );
+    assert_eq!(
+        h.service
+            .send_command(&id, serde_json::json!({"type":"prompt","message":"new"}))
+            .unwrap_err(),
+        ExecutionFeedback::Busy
+    );
+    assert_eq!(
+        h.service
+            .send_queue_phase(&lease, true, deadline)
+            .unwrap_err()
+            .code,
+        minipi_api::ErrorCode::Rejected
+    );
+    assert!(
+        !h.service
+            .queue_response_matches(&id, &issued, Some("abort"))
+    );
+    assert!(
+        h.service
+            .queue_response_matches(&id, &issued, Some("clear_queue"))
+    );
+    let receipt = h.service.correlate(&id, &issued).unwrap();
+    assert_eq!(receipt.kind, "clear_queue");
+    assert_eq!(receipt.deadline, deadline);
+    assert!(h.service.correlate(&id, &issued).is_none());
+    h.service.send_queue_phase(&lease, true, deadline).unwrap();
+    let host = &h.service.sessions[&id].host;
+    let abort = host
+        .pending
+        .iter()
+        .find(|(_, p)| p.kind == "abort")
+        .unwrap()
+        .0
+        .clone();
+    assert_eq!(host.pending[&abort].deadline, deadline);
+    assert_eq!(
+        h.service
+            .send_queue_phase(&lease, true, deadline)
+            .unwrap_err()
+            .code,
+        minipi_api::ErrorCode::Rejected
+    );
+    assert_eq!(h.service.correlate(&id, &abort).unwrap().kind, "abort");
+    h.service.finish_queue_control(&lease, deadline);
+    assert!(!h.service.queue_control_pending(&id));
+    assert_eq!(h.service.generation(&id), Some(generation));
+    assert!(
+        h.service
+            .test_runtime()
+            .lock()
+            .unwrap()
+            .stop_calls
+            .is_empty()
+    );
+}
+
+#[test]
+fn queue_control_transport_rechecks_actual_generation_and_refusal_inserts_no_receipt() {
+    use super::RuntimeAdapter;
+    let mut h = Harness::new();
+    let id = SessionId::new("queue-replacement");
+    h.open(&id.0);
+    let generation = h.run_start(&id);
+    let lease = h.service.lease(&id).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let runtime = h.service.test_runtime();
+    runtime.lock().unwrap().send_error = Some(RuntimeCommandError::Backpressure {
+        session_id: id.clone(),
+        capacity: 1,
+    });
+    assert_eq!(
+        h.service
+            .send_queue_phase(&lease, false, deadline)
+            .unwrap_err()
+            .code,
+        minipi_api::ErrorCode::Backpressure
+    );
+    assert!(!h.service.queue_control_pending(&id));
+    assert!(h.service.sessions[&id].host.pending.is_empty());
+    runtime.lock().unwrap().send_error = None;
+    let stopped = runtime.lock().unwrap().stop(&id, Duration::ZERO);
+    assert!(
+        matches!(stopped, RuntimeStopOutcome::Stopped { generation: actual, .. } if actual == generation)
+    );
+    let replacement = runtime
+        .lock()
+        .unwrap()
+        .start_selected(
+            id.clone(),
+            h._root.path(),
+            h._root.path(),
+            None,
+            &RecordedSelection::default(),
+        )
+        .unwrap();
+    assert_ne!(replacement, generation);
+    assert_eq!(
+        h.service
+            .send_queue_phase(&lease, false, deadline)
+            .unwrap_err()
+            .code,
+        minipi_api::ErrorCode::StaleGeneration
+    );
+    assert!(!h.service.queue_control_pending(&id));
+    assert!(h.service.sessions[&id].host.pending.is_empty());
+    assert_eq!(runtime.lock().unwrap().running.get(&id), Some(&replacement));
+}
+
+#[test]
+fn exact_stop_owns_one_operation_and_deadline_across_duplicate_scheduling() {
+    let mut h = Harness::new();
+    let id = SessionId::new("single-stop");
+    h.open(&id.0);
+    let generation = h.run_start(&id);
+    h.service.stop_generation(id.clone(), generation);
+    let original_deadline = h.service.stops[&(id.clone(), generation)].deadline;
+    h.service.stop_generation(id.clone(), generation);
+    assert_eq!(
+        h.service.stops[&(id.clone(), generation)].deadline,
+        original_deadline
+    );
+    assert!(h.service.release_result(&id, generation).is_none());
+    h.run_jobs();
+    h.service.drain(Duration::from_millis(20));
+    assert_eq!(h.service.release_result(&id, generation), Some(Ok(())));
+    assert_eq!(h.service.generation(&id), None);
+    h.service.stop_generation(id.clone(), generation);
+    h.run_jobs();
+    assert_eq!(h.service.test_runtime().lock().unwrap().stop_calls.len(), 1);
+    assert_eq!(h.service.release_result(&id, generation), Some(Ok(())));
+}
+
+#[test]
+fn exact_stop_timeout_is_terminal_without_retry_or_late_success() {
+    let mut h = Harness::new();
+    let id = SessionId::new("timeout-stop");
+    h.open(&id.0);
+    let generation = h.run_start(&id);
+    h.service.test_runtime().lock().unwrap().stop_outcome = Some(RuntimeStopOutcome::TimedOut {
+        session_id: id.clone(),
+        generation,
+    });
+    h.service.stop_generation(id.clone(), generation);
+    h.run_jobs();
+    h.service.drain(Duration::from_millis(20));
+    assert!(
+        matches!(h.service.release_result(&id, generation), Some(Err(error)) if error.code == minipi_api::ErrorCode::DeadlineExceeded)
+    );
+    let count = h.service.test_runtime().lock().unwrap().stop_calls.len();
+    h.service.stop_generation(id.clone(), generation);
+    h.run_jobs();
+    assert_eq!(
+        h.service.test_runtime().lock().unwrap().stop_calls.len(),
+        count
+    );
+    assert!(!h.service.apply_stop_outcome(RuntimeStopOutcome::Stopped {
+        session_id: id.clone(),
+        generation,
+        code: None
+    }));
+    assert!(
+        matches!(h.service.release_result(&id, generation), Some(Err(error)) if error.code == minipi_api::ErrorCode::DeadlineExceeded)
+    );
+    assert_eq!(h.service.generation(&id), Some(generation));
+}
+
+#[test]
+fn held_prompt_versions_block_start_attachment_and_flush_until_authorized() {
+    let mut h = Harness::new();
+    let id = SessionId::new("version-eligibility");
+    h.open(&id.0);
+    h.service.hold_prompt(
+        &id,
+        "held".into(),
+        false,
+        crate::sessions::resource::ComposerMode::Steer,
+    );
+    let first = h.service.deferred_prompt(&id).unwrap().version;
+    h.service.authorize_prompt(&id, first + 1);
+    assert_eq!(
+        h.service.ensure_runtime(&id, RecordedSelection::default()),
+        Err(ExecutionFeedback::Starting)
+    );
+    for _ in 0..=super::MAX_START_RETRIES {
+        h.service.tick_startups(std::time::Instant::now());
+    }
+    assert!(h.jobs.lock().unwrap().is_empty());
+    assert_eq!(h.service.test_start_retry(&id), None);
+    assert!(h.service.delivered_prompt(&id).is_none());
+    h.service.authorize_prompt(&id, first);
+    let selection = RecordedSelection {
+        thinking: Some(crate::pi::protocol::ThinkingLevel::High),
+        ..Default::default()
+    };
+    assert_eq!(
+        h.service.ensure_runtime(&id, selection.clone()),
+        Ok(ExecutionReady::Starting)
+    );
+    h.service.hold_prompt(
+        &id,
+        "changed".into(),
+        false,
+        crate::sessions::resource::ComposerMode::Steer,
+    );
+    let changed = h.service.deferred_prompt(&id).unwrap().version;
+    assert!(changed > first);
+    h.run_jobs();
+    h.service.drain(Duration::from_millis(20));
+    let generation = h.service.generation(&id).unwrap();
+    assert!(generation > 0);
+    assert!(h.service.delivered_prompt(&id).is_none());
+    assert_eq!(h.service.deferred_prompt(&id).unwrap().version, changed);
+    h.service.authorize_prompt(&id, first);
+    h.service.flush_deferred_prompt(&id);
+    assert!(h.service.delivered_prompt(&id).is_none());
+    h.service.authorize_prompt(&id, changed);
+    h.service.pause_prompt_delivery(true);
+    h.service.flush_deferred_prompt(&id);
+    assert!(h.service.delivered_prompt(&id).is_none());
+    h.service.pause_prompt_delivery(false);
+    h.service.flush_deferred_prompt(&id);
+    let (version, lease) = h.service.delivered_prompt(&id).unwrap();
+    assert_eq!(version, changed);
+    assert_eq!(lease.generation, generation);
+    assert!(h.service.deferred_prompt(&id).is_none());
+    let runtime = h.service.test_runtime();
+    let runtime = runtime.lock().unwrap();
+    assert_eq!(runtime.start_calls, 1);
+    assert_eq!(runtime.startup_selections[0].1.thinking, selection.thinking);
+}
+
+#[test]
+fn selected_start_retry_keeps_exact_parameters_across_contention_and_duplicate_requests() {
+    let mut harness = Harness::new();
+    let id = SessionId::new("selected-retry");
+    harness.open(&id.0);
+    let selection = RecordedSelection {
+        model: Some(crate::pi::protocol::ModelIdentity {
+            provider: "provider with spaces".into(),
+            id: "model/one".into(),
+        }),
+        thinking: Some(crate::pi::protocol::ThinkingLevel::High),
+        ..Default::default()
+    };
+    let runtime = harness.service.test_runtime();
+    let guard = runtime.lock().unwrap();
+    assert_eq!(
+        harness.service.ensure_runtime(&id, selection.clone()),
+        Err(ExecutionFeedback::Busy)
+    );
+    assert_eq!(
+        harness
+            .service
+            .ensure_runtime(&id, RecordedSelection::default()),
+        Err(ExecutionFeedback::Busy)
+    );
+    for _ in 0..3 {
+        harness.service.tick_startups(std::time::Instant::now());
+    }
+    assert!(harness.jobs.lock().unwrap().is_empty());
+    drop(guard);
+    harness.service.tick_startups(std::time::Instant::now());
+    assert!(harness.service.is_starting(&id));
+    assert_eq!(
+        harness
+            .service
+            .ensure_runtime(&id, RecordedSelection::default()),
+        Ok(ExecutionReady::Starting)
+    );
+    harness.run_jobs();
+    harness.service.drain(Duration::from_millis(20));
+    let runtime = runtime.lock().unwrap();
+    assert_eq!(runtime.start_calls, 1);
+    assert_eq!(runtime.startup_selections[0].0, id);
+    assert_eq!(runtime.startup_selections[0].1.model, selection.model);
+    assert_eq!(runtime.startup_selections[0].1.thinking, selection.thinking);
+    assert!(
+        harness
+            .service
+            .generation(&id)
+            .is_some_and(|generation| generation > 0)
+    );
+}
+
+#[test]
+fn deferred_attached_delivery_retries_busy_and_records_the_real_version_and_lease() {
+    let mut harness = Harness::new();
+    let id = SessionId::new("delivery-retry");
+    harness.open(&id.0);
+    let generation = harness.run_start(&id);
+    let runtime = harness.service.test_runtime();
+    let guard = runtime.lock().unwrap();
+    harness.service.defer_prompt(
+        &id,
+        "exact\n".into(),
+        false,
+        crate::sessions::resource::ComposerMode::Steer,
+    );
+    let version = harness.service.deferred_prompt(&id).unwrap().version;
+    assert!(version > 0);
+    harness.service.flush_deferred_prompt(&id);
+    assert!(harness.service.delivered_prompt(&id).is_none());
+    assert_eq!(
+        harness.service.deferred_prompt(&id).unwrap().version,
+        version
+    );
+    drop(guard);
+    harness.service.tick_startups(std::time::Instant::now());
+    let (delivered, lease) = harness.service.delivered_prompt(&id).unwrap();
+    assert_eq!(delivered, version);
+    assert_eq!(lease.generation, generation);
+    assert!(lease.generation > 0);
+    assert_eq!(lease.session.session, id);
+    assert!(harness.service.deferred_prompt(&id).is_none());
+    harness.service.note_exited(&id, generation);
+    assert_eq!(
+        harness.service.delivered_prompt(&id).unwrap().1,
+        lease,
+        "accepted receipt remains tied to its original generation after exit"
+    );
+}
+
 /// Deterministic stand-in for `RuntimeSupervisor`.
 ///
 /// It records start/stop calls and hands back canned poll batches so the worker
@@ -43,6 +684,10 @@ struct FakeRuntime {
     poll_batches: VecDeque<VecDeque<RuntimeEvent>>,
     event_ready_wake: Option<EventReadyWake>,
     send_error: Option<RuntimeCommandError>,
+    extension_responses: Vec<(SessionId, crate::pi::protocol::ExtensionUiResponse)>,
+    extension_status_delay: Duration,
+    distinct_command_ids: bool,
+    ordinary_commands: Vec<serde_json::Value>,
 }
 
 impl FakeRuntime {
@@ -63,6 +708,9 @@ impl super::RuntimeAdapter for FakeRuntime {
     }
 
     fn status(&self, session_id: &SessionId) -> RuntimeStatus {
+        if !self.extension_status_delay.is_zero() {
+            std::thread::sleep(self.extension_status_delay);
+        }
         if let Some(generation) = self.reserved.get(session_id) {
             return RuntimeStatus::Stopping {
                 generation: *generation,
@@ -106,12 +754,20 @@ impl super::RuntimeAdapter for FakeRuntime {
     fn send_command(
         &mut self,
         _session_id: &SessionId,
-        _command: serde_json::Value,
+        command: serde_json::Value,
     ) -> Result<String, RuntimeCommandError> {
         if let Some(error) = self.send_error.clone() {
             return Err(error);
         }
-        Ok("fake-request".to_owned())
+        self.ordinary_commands.push(command);
+        if self.distinct_command_ids {
+            Ok(format!(
+                "extension-control-{}",
+                self.ordinary_commands.len()
+            ))
+        } else {
+            Ok("fake-request".to_owned())
+        }
     }
 
     fn stop(&mut self, session_id: &SessionId, _timeout: Duration) -> RuntimeStopOutcome {
@@ -132,6 +788,19 @@ impl super::RuntimeAdapter for FakeRuntime {
             generation,
             code: Some(0),
         }
+    }
+
+    fn extension_response_typed(
+        &mut self,
+        session_id: &SessionId,
+        response: crate::pi::protocol::ExtensionUiResponse,
+    ) -> Result<(), RuntimeCommandError> {
+        if let Some(error) = self.send_error.clone() {
+            return Err(error);
+        }
+        self.extension_responses
+            .push((session_id.clone(), response));
+        Ok(())
     }
 
     fn poll(&mut self) -> Vec<RuntimeEvent> {
@@ -759,5 +1428,424 @@ impl<A: super::RuntimeAdapter + 'static> RuntimeService<A> {
 
     fn retiring_for_test(&self, id: &SessionId) -> Option<RetiringStart> {
         self.retiring_starts.get(id).copied()
+    }
+}
+
+mod unsubmitted_exact_stop {
+    use super::{Arc, Duration, Harness, SessionId};
+    use minipi_api::ErrorCode;
+    use std::time::Instant;
+
+    fn attached() -> (Harness, SessionId, u64) {
+        let mut h = Harness::new();
+        let id = SessionId::new("held-stop-accounting");
+        h.open(&id.0);
+        let generation = h.run_start(&id);
+        h.run_jobs();
+        h.service.receive_poll_batch();
+        h.service.receive_lifecycle(Duration::from_millis(20));
+        let state = h.service.producers.lock().unwrap();
+        assert!(state.running.is_empty() && state.unclaimed.is_empty());
+        drop(state);
+        (h, id, generation)
+    }
+
+    #[test]
+    fn actual_release_observers_wait_for_stop_registration() {
+        use crate::backend::{LocalBackend, LocalBackendConfig};
+        use crate::files::{WorkspaceService, api::FileServiceAdapter};
+        use crate::persistence::{DraftStore, UiMetadataStore};
+        use crate::workspaces::api::WorkspaceRegistryAdapter;
+        use minipi_api::{Backend as _, Command, CommandResult, RequestPoll};
+        let (mut h, id, generation) = attached();
+        let workspace = super::workspace_key();
+        let root = h._root.path().to_path_buf();
+        let metadata = UiMetadataStore::new(root.join("metadata.json"));
+        let drafts = DraftStore::for_metadata_path(metadata.path());
+        let registry = WorkspaceRegistryAdapter::migrate_and_open(
+            &metadata,
+            &drafts,
+            "release-ledger",
+            workspace.backend.clone(),
+        )
+        .unwrap();
+        let CommandResult::ProjectRegistered(project) = registry
+            .register_project(root.clone(), "Isolated".into(), None)
+            .unwrap()
+        else {
+            panic!("project registration");
+        };
+        registry
+            .register_workspace(crate::domain::workspace::WorkspaceDefinition {
+                id: workspace.workspace.clone(),
+                project_id: project.id,
+                name: "Isolated".into(),
+                session_ids: vec![id.clone()],
+            })
+            .unwrap();
+        h.service.sessions.get_mut(&id).unwrap().workspace_root = root.clone();
+        let ledger = Arc::clone(&h.service.producers);
+        let runtime = Arc::clone(&h.service.runtime);
+        let jobs = Arc::clone(&h.jobs);
+        let run_jobs = || {
+            while let Some(job) = { jobs.lock().unwrap().pop_front() } {
+                job();
+            }
+        };
+        let files = FileServiceAdapter::new(
+            WorkspaceService::for_workspace(&root, workspace.workspace.clone()).unwrap(),
+            workspace.clone(),
+        );
+        let (backend, mut worker) = LocalBackend::new(
+            LocalBackendConfig {
+                backend_id: workspace.backend.clone(),
+                workspace: workspace.clone(),
+                capabilities: crate::app::desktop_capabilities(),
+                offline_reader: Arc::new(|_| {
+                    Ok(crate::pi::offline::OfflineSettings {
+                        models: vec![],
+                        capabilities: vec![],
+                        default: crate::pi::offline::OfflineDefault {
+                            model: None,
+                            thinking: None,
+                        },
+                    })
+                }),
+            },
+            h.service,
+            files,
+            registry,
+        );
+        let step = |worker: &mut crate::backend::LocalBackendWorker<super::FakeRuntime>| {
+            worker.run_once();
+            worker.pump();
+        };
+        let session = minipi_api::SessionKey {
+            workspace: workspace.clone(),
+            session: id.clone(),
+        };
+        let open = backend.command(Command::OpenSession { session }).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            step(&mut worker);
+            run_jobs();
+            if let RequestPoll::Ready(result) = open.try_poll().unwrap() {
+                result.unwrap();
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let prepare = backend
+            .command(Command::PrepareWorkspaceRelease { workspace })
+            .unwrap();
+        step(&mut worker);
+        let RequestPoll::Ready(Ok(CommandResult::Prepared(preparation))) =
+            prepare.try_poll().unwrap()
+        else {
+            panic!("actual preparation");
+        };
+        assert_eq!(preparation.leases.len(), 1);
+        assert_eq!(preparation.leases[0].generation, generation);
+        let approve = backend
+            .command(Command::ApproveWorkspaceRelease {
+                token: preparation.token.clone(),
+                leases: preparation.leases,
+            })
+            .unwrap();
+        step(&mut worker);
+        assert!(matches!(
+            approve.try_poll().unwrap(),
+            RequestPoll::Ready(Ok(_))
+        ));
+        run_jobs();
+        step(&mut worker);
+        assert!(jobs.lock().unwrap().is_empty());
+        let guard = ledger.lock().unwrap();
+        let sequence = guard.next;
+        assert!(guard.running.is_empty() && guard.unclaimed.is_empty());
+        let original = backend
+            .command(Command::CommitWorkspaceRelease {
+                token: preparation.token.clone(),
+            })
+            .unwrap();
+        let request_id = original.id().clone();
+        step(&mut worker);
+        assert!(matches!(original.try_poll().unwrap(), RequestPoll::Pending));
+        let duplicate = backend
+            .command(Command::CommitWorkspaceRelease {
+                token: preparation.token,
+            })
+            .unwrap();
+        step(&mut worker);
+        assert!(matches!(original.try_poll().unwrap(), RequestPoll::Pending));
+        assert!(matches!(
+            duplicate.try_poll().unwrap(),
+            RequestPoll::Pending
+        ));
+        assert_eq!(guard.next, sequence);
+        assert!(jobs.lock().unwrap().is_empty());
+        assert!(runtime.lock().unwrap().stop_calls.is_empty());
+        drop(guard);
+        step(&mut worker);
+        run_jobs();
+        step(&mut worker);
+        assert!(matches!(
+            original.try_poll().unwrap(),
+            RequestPoll::Ready(Ok(CommandResult::Applied { .. }))
+        ));
+        assert!(matches!(
+            duplicate.try_poll().unwrap(),
+            RequestPoll::Ready(Ok(CommandResult::Applied { .. }))
+        ));
+        assert_eq!(original.id(), &request_id);
+        assert_eq!(runtime.lock().unwrap().stop_calls, vec![(id, generation)]);
+    }
+
+    #[test]
+    fn ledger_contention_retains_original_pending_stop_and_dispatches_once_after_unlock() {
+        let (mut h, id, generation) = attached();
+        let ledger = Arc::clone(&h.service.producers);
+        let guard = ledger.lock().unwrap();
+        let producer_sequence = guard.next;
+        let deadline = Instant::now() + Duration::from_secs(30);
+        h.service
+            .stop_generation_until(id.clone(), generation, deadline);
+        assert!(h.service.release_result(&id, generation).is_none());
+        assert_eq!(
+            h.service.stops[&(id.clone(), generation)].deadline,
+            deadline
+        );
+        assert!(h.jobs.lock().unwrap().is_empty());
+        assert_eq!(guard.next, producer_sequence);
+        assert!(guard.running.is_empty() && guard.unclaimed.is_empty());
+        assert!(h.service.runtime.lock().unwrap().stop_calls.is_empty());
+        for _ in 0..4 {
+            h.service.stop_generation_until(
+                id.clone(),
+                generation,
+                deadline + Duration::from_secs(30),
+            );
+            h.service.receive_lifecycle(Duration::from_millis(20));
+            assert!(h.service.release_result(&id, generation).is_none());
+            assert!(h.jobs.lock().unwrap().is_empty());
+        }
+        drop(guard);
+        assert!(!h.service.retirement_ready().unwrap());
+        for _ in 0..4 {
+            h.service.receive_lifecycle(Duration::from_millis(20));
+        }
+        assert_eq!(h.jobs.lock().unwrap().len(), 1);
+        assert!(h.service.release_result(&id, generation).is_none());
+        assert_eq!(
+            h.service.stops[&(id.clone(), generation)].deadline,
+            deadline
+        );
+        let state = ledger.lock().unwrap();
+        assert_eq!(state.next, producer_sequence + 1);
+        assert_eq!(state.running.len(), 1);
+        assert_eq!(state.unclaimed.len(), 1);
+        drop(state);
+        assert_eq!(h.run_jobs(), 1);
+        // Physical producer completion alone is distinct from semantic intake.
+        let state = ledger.lock().unwrap();
+        assert!(state.running.is_empty());
+        assert_eq!(state.unclaimed.len(), 1);
+        drop(state);
+        assert!(h.service.release_result(&id, generation).is_none());
+        h.service.receive_lifecycle(Duration::from_millis(20));
+        assert!(matches!(
+            h.service.release_result(&id, generation),
+            Some(Ok(()))
+        ));
+        for _ in 0..4 {
+            h.service.stop_generation_until(
+                id.clone(),
+                generation,
+                deadline + Duration::from_secs(60),
+            );
+            h.service.receive_lifecycle(Duration::from_millis(20));
+        }
+        assert!(h.jobs.lock().unwrap().is_empty());
+        assert_eq!(
+            h.service.runtime.lock().unwrap().stop_calls,
+            vec![(id.clone(), generation)]
+        );
+        assert_eq!(h.service.generation(&id), None);
+        assert!(h.service.retirement_ready().unwrap());
+    }
+
+    #[test]
+    fn original_deadline_expires_while_unsubmitted_and_late_unlock_cannot_dispatch() {
+        let (mut h, id, generation) = attached();
+        let ledger = Arc::clone(&h.service.producers);
+        let guard = ledger.lock().unwrap();
+        let sequence = guard.next;
+        let deadline = Instant::now() + Duration::from_secs(30);
+        h.service
+            .stop_generation_until(id.clone(), generation, deadline);
+        assert!(h.service.release_result(&id, generation).is_none());
+        h.service
+            .stop_generation_until(id.clone(), generation, deadline + Duration::from_secs(30));
+        h.service.tick_releases(deadline);
+        assert_eq!(
+            h.service
+                .release_result(&id, generation)
+                .unwrap()
+                .unwrap_err()
+                .code,
+            ErrorCode::DeadlineExceeded
+        );
+        drop(guard);
+        for _ in 0..4 {
+            h.service.receive_lifecycle(Duration::from_millis(20));
+        }
+        assert!(h.jobs.lock().unwrap().is_empty());
+        assert_eq!(ledger.lock().unwrap().next, sequence);
+        assert!(h.service.runtime.lock().unwrap().stop_calls.is_empty());
+        assert_eq!(h.service.generation(&id), Some(generation));
+        assert_eq!(
+            h.service.stops[&(id.clone(), generation)].deadline,
+            deadline
+        );
+        assert_eq!(
+            h.service
+                .release_result(&id, generation)
+                .unwrap()
+                .unwrap_err()
+                .code,
+            ErrorCode::DeadlineExceeded
+        );
+    }
+
+    #[test]
+    fn worker_rechecks_original_deadline_after_status_before_stop_effect() {
+        let (mut h, id, generation) = attached();
+        h.service.runtime.lock().unwrap().extension_status_delay = Duration::from_millis(100);
+        h.service.stop_generation_until(
+            id.clone(),
+            generation,
+            Instant::now() + Duration::from_millis(50),
+        );
+        assert_eq!(h.run_jobs(), 1);
+        assert!(h.service.runtime.lock().unwrap().stop_calls.is_empty());
+        h.service.receive_lifecycle(Duration::from_millis(20));
+        assert_eq!(
+            h.service
+                .release_result(&id, generation)
+                .unwrap()
+                .unwrap_err()
+                .code,
+            ErrorCode::DeadlineExceeded
+        );
+        assert_eq!(h.service.generation(&id), Some(generation));
+    }
+
+    #[test]
+    fn poisoned_and_exhausted_producer_accounting_stay_terminal_without_dispatch() {
+        for poisoned in [false, true] {
+            let (mut h, id, generation) = attached();
+            if poisoned {
+                let ledger = Arc::clone(&h.service.producers);
+                assert!(
+                    std::thread::spawn(move || {
+                        let _guard = ledger.lock().unwrap();
+                        panic!("isolated producer poison");
+                    })
+                    .join()
+                    .is_err()
+                );
+            } else {
+                h.service.test_producer_sequence(u64::MAX);
+            }
+            h.service.stop_generation_until(
+                id.clone(),
+                generation,
+                Instant::now() + Duration::from_secs(30),
+            );
+            let error = h
+                .service
+                .release_result(&id, generation)
+                .unwrap()
+                .unwrap_err();
+            assert_eq!(
+                error.code,
+                if poisoned {
+                    ErrorCode::WorkerFailed
+                } else {
+                    ErrorCode::Closed
+                }
+            );
+            for _ in 0..4 {
+                h.service.receive_lifecycle(Duration::from_millis(20));
+            }
+            assert_eq!(
+                h.service
+                    .release_result(&id, generation)
+                    .unwrap()
+                    .unwrap_err(),
+                error
+            );
+            assert!(h.jobs.lock().unwrap().is_empty());
+            assert!(h.service.runtime.lock().unwrap().stop_calls.is_empty());
+        }
+    }
+
+    #[test]
+    fn deferred_registration_preserves_replacement_generation_and_foreign_completion_guards() {
+        for replacement in [false, true] {
+            let (mut h, id, generation) = attached();
+            let ledger = Arc::clone(&h.service.producers);
+            let guard = ledger.lock().unwrap();
+            h.service.stop_generation_until(
+                id.clone(),
+                generation,
+                Instant::now() + Duration::from_secs(30),
+            );
+            if replacement {
+                h.service
+                    .runtime
+                    .lock()
+                    .unwrap()
+                    .running
+                    .insert(id.clone(), generation + 1);
+                h.service.sessions.get_mut(&id).unwrap().generation = Some(generation + 1);
+            } else {
+                h.service.runtime.lock().unwrap().stop_outcome =
+                    Some(crate::pi::runtime::RuntimeStopOutcome::Stopped {
+                        session_id: SessionId::new("foreign-completion"),
+                        generation,
+                        code: Some(0),
+                    });
+            }
+            drop(guard);
+            h.service.receive_lifecycle(Duration::from_millis(20));
+            assert_eq!(h.run_jobs(), 1);
+            h.service.receive_lifecycle(Duration::from_millis(20));
+            assert_eq!(
+                h.service
+                    .release_result(&id, generation)
+                    .unwrap()
+                    .unwrap_err()
+                    .code,
+                if replacement {
+                    ErrorCode::StaleGeneration
+                } else {
+                    ErrorCode::UnknownOutcome
+                }
+            );
+            assert_eq!(
+                h.service.generation(&id),
+                Some(if replacement {
+                    generation + 1
+                } else {
+                    generation
+                })
+            );
+            assert_eq!(
+                h.service.runtime.lock().unwrap().stop_calls.len(),
+                usize::from(!replacement)
+            );
+        }
     }
 }

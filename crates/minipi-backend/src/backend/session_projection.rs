@@ -1,0 +1,317 @@
+//! Correlated attached settings reads. Transport admission never confirms selection.
+use std::time::Instant;
+
+use minipi_api::identity::SessionKey;
+use minipi_api::{BackendError, CommandResult, ErrorCode};
+use serde_json::{Value, json};
+
+use crate::domain::{HistoryApplyMode, HistoryEffect, RuntimeState, SessionId};
+use crate::pi::protocol::{
+    RpcResponse, decode_levels, decode_model, decode_models, decode_selection,
+};
+use crate::sessions::service::{ExecutionFeedback, RuntimeAdapter};
+use crate::sessions::{SettingsFailureKind, SettingsStage};
+
+use super::LocalBackendWorker;
+
+impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+    pub(super) fn refresh_attached_settings(
+        &mut self,
+        key: &SessionKey,
+    ) -> Result<CommandResult, BackendError> {
+        let context = self
+            .state
+            .sessions
+            .get_mut(&key.session)
+            .expect("retained session")
+            .settings
+            .begin(SettingsStage::Synchronizing, Instant::now());
+        self.state
+            .runtime
+            .set_settings_context(&key.session, context);
+        let result = self.send_settings_read(&key.session, json!({"type":"get_state"}));
+        self.publish_session(&key.session)?;
+        result?;
+        Ok(CommandResult::Applied { revision: 0 })
+    }
+
+    fn fail_settings_projection(&mut self, id: &SessionId, detail: impl Into<String>) {
+        if let Some(resource) = self.state.sessions.get_mut(id) {
+            let kind = match resource.settings.operation.as_ref().map(|op| op.stage) {
+                Some(SettingsStage::Setting) => SettingsFailureKind::Rejected,
+                Some(SettingsStage::Synchronizing) => SettingsFailureKind::Sync,
+                _ => SettingsFailureKind::Read,
+            };
+            resource.settings.fail(kind, detail);
+        }
+    }
+
+    fn send_settings_read(&mut self, id: &SessionId, command: Value) -> Result<(), BackendError> {
+        self.state
+            .runtime
+            .send_command(id, command)
+            .map(|_| ())
+            .map_err(|feedback| {
+                let detail = format!("Could not read Pi settings: {feedback:?}");
+                if feedback == ExecutionFeedback::Busy {
+                    if let Some(resource) = self.state.sessions.get_mut(id) {
+                        resource.settings.fail(SettingsFailureKind::Busy, &detail);
+                    }
+                    BackendError::new(ErrorCode::Busy, detail)
+                } else {
+                    self.fail_settings_projection(id, &detail);
+                    BackendError::new(ErrorCode::SynchronizationFailed, detail)
+                }
+            })
+    }
+
+    fn refresh_settings_history(&mut self, id: &SessionId) {
+        if self.state.runtime.history_pending(id) {
+            self.state.history_refresh.insert(id.clone());
+            return;
+        }
+        let since = self
+            .state
+            .sessions
+            .get(id)
+            .and_then(|r| r.conversation().last_entry_id.clone());
+        let mut command = json!({"type":"get_entries"});
+        if let Some(since) = since {
+            command["since"] = since.into();
+        }
+        let _ = self.send_settings_read(id, command);
+    }
+
+    pub(super) fn tick_settings(&mut self, now: Instant, changed: &mut Vec<SessionId>) {
+        for (id, resource) in &mut self.state.sessions {
+            if let Some(stage) = resource
+                .settings
+                .operation
+                .as_ref()
+                .filter(|op| now >= op.deadline)
+                .map(|op| op.stage)
+            {
+                let kind = match stage {
+                    SettingsStage::Setting => SettingsFailureKind::UnknownOutcome,
+                    SettingsStage::Synchronizing => SettingsFailureKind::Sync,
+                    SettingsStage::Loading => SettingsFailureKind::Read,
+                };
+                resource.settings.fail(kind, "Pi settings timed out");
+                // Invalidate selection replies, retaining accepted history receipts.
+                resource.settings.context = resource.settings.context.wrapping_add(1).max(1);
+                if !changed.contains(id) {
+                    changed.push(id.clone());
+                }
+            }
+        }
+    }
+
+    pub(super) fn project_session_response(
+        &mut self,
+        id: &SessionId,
+        generation: u64,
+        response: RpcResponse,
+    ) -> bool {
+        if self
+            .state
+            .sessions
+            .get(id)
+            .is_some_and(|r| matches!(r.runtime_state(), RuntimeState::Crashed { .. }))
+        {
+            return false;
+        }
+        let Some(request) = response.id.as_deref() else {
+            return false;
+        };
+        if !self
+            .state
+            .runtime
+            .queue_response_matches(id, request, response.command.as_deref())
+        {
+            return false;
+        }
+        let Some(receipt) = self.state.runtime.correlate(id, request) else {
+            return false;
+        };
+        if matches!(receipt.kind.as_str(), "clear_queue" | "abort") {
+            self.project_queue_response(id, generation, receipt, response);
+            return false;
+        }
+        let kind = receipt.kind.as_str();
+        let data = response.data.clone().unwrap_or(Value::Null);
+        // Identity checks precede selection-context checks, including stale reads.
+        if kind == "get_state"
+            && response.success
+            && data
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .is_some_and(|actual| actual != id.0)
+        {
+            self.state.runtime.quarantine(id, generation);
+            if let Some(resource) = self.state.sessions.get_mut(id) {
+                resource.settings.invalidate_runtime();
+                resource.set_runtime_state(RuntimeState::Crashed {
+                    reason: "Pi returned a different session identity".into(),
+                });
+            }
+            self.state.runtime.stop_generation(id.clone(), generation);
+            return true;
+        }
+        let current = self
+            .state
+            .sessions
+            .get(id)
+            .is_some_and(|r| r.settings.context == receipt.context);
+        if kind == "get_entries" {
+            if !response.success {
+                if receipt.cursor && self.state.history_recovery.insert(id.clone()) {
+                    let _ = self.send_settings_read(id, json!({"type":"get_entries"}));
+                    return true;
+                }
+                self.state.history_recovery.remove(id);
+                self.fail_settings_projection(
+                    id,
+                    response
+                        .error
+                        .unwrap_or_else(|| "Could not refresh Pi history".into()),
+                );
+            } else if response.data.is_some() {
+                let batch = crate::pi::history::entry::decode_history_batch(data);
+                let recovering = self.state.history_recovery.remove(id);
+                let refresh_pending = self.state.history_refresh.contains(id);
+                if let Some(resource) = self.state.sessions.get_mut(id) {
+                    for entry in &batch.entries {
+                        if let crate::domain::session::history::SessionEntryKind::Message(message) =
+                            &entry.kind
+                        {
+                            resource.cache_first_message(message);
+                        }
+                    }
+                    let mode = if recovering || resource.conversation().last_entry_id.is_none() {
+                        HistoryApplyMode::Full
+                    } else {
+                        HistoryApplyMode::Incremental
+                    };
+                    for effect in resource.conversation_mut().apply_history_batch(batch, mode) {
+                        match effect {
+                            HistoryEffect::SessionName(name) => resource.set_name(name),
+                        }
+                    }
+                    if current
+                        && !refresh_pending
+                        && let Some(op) = resource.settings.operation.as_mut()
+                    {
+                        op.history_done = true;
+                    }
+                    resource.settings.finish_if_ready();
+                }
+            } else {
+                self.fail_settings_projection(id, "Pi omitted history data");
+            }
+            if self.state.history_refresh.remove(id) {
+                self.refresh_settings_history(id);
+            }
+            return true;
+        }
+        if !current {
+            return false;
+        }
+        if !matches!(
+            kind,
+            "set_model"
+                | "set_thinking_level"
+                | "get_state"
+                | "get_available_models"
+                | "get_available_thinking_levels"
+        ) {
+            return false;
+        }
+        if !response.success {
+            self.fail_settings_projection(
+                id,
+                response
+                    .error
+                    .unwrap_or_else(|| "Pi rejected the request".into()),
+            );
+            return true;
+        }
+        match kind {
+            "set_model" | "set_thinking_level" => {
+                let settings = &mut self.state.sessions.get_mut(id).expect("retained").settings;
+                if let Some(op) = settings.operation.as_mut() {
+                    op.stage = SettingsStage::Synchronizing;
+                    op.deadline = Instant::now() + std::time::Duration::from_secs(30);
+                }
+                if kind == "set_model"
+                    && let Err(error) = decode_model(data)
+                {
+                    self.fail_settings_projection(id, error);
+                    return true;
+                }
+                let _ = self.send_settings_read(id, json!({"type":"get_state"}));
+            }
+            "get_state" => {
+                let selection = match decode_selection(data) {
+                    Ok(selection)
+                        if selection.model.is_some() && selection.thinking_level.is_some() =>
+                    {
+                        selection
+                    }
+                    Ok(_) => {
+                        self.fail_settings_projection(
+                            id,
+                            "Pi did not return the effective selection",
+                        );
+                        return true;
+                    }
+                    Err(error) => {
+                        self.fail_settings_projection(id, error);
+                        return true;
+                    }
+                };
+                let settings = &mut self.state.sessions.get_mut(id).expect("retained").settings;
+                settings.confirmed = Some(selection);
+                settings.runtime_confirmed = true;
+                settings.local_explicit = false;
+                settings.levels.clear();
+                settings.levels_model = None;
+                if let Some(op) = settings.operation.as_mut() {
+                    op.state_done = true;
+                }
+                if self
+                    .send_settings_read(id, json!({"type":"get_available_thinking_levels"}))
+                    .is_ok()
+                {
+                    self.refresh_settings_history(id);
+                }
+            }
+            "get_available_thinking_levels" => match decode_levels(data) {
+                Ok(levels) => {
+                    let settings = &mut self.state.sessions.get_mut(id).expect("retained").settings;
+                    settings.levels = levels;
+                    settings.levels_model = settings
+                        .confirmed
+                        .as_ref()
+                        .and_then(|s| s.model.as_ref())
+                        .map(|m| m.identity());
+                    if let Some(op) = settings.operation.as_mut() {
+                        op.levels_done = true;
+                    }
+                    settings.finish_if_ready();
+                }
+                Err(error) => self.fail_settings_projection(id, error),
+            },
+            "get_available_models" => match decode_models(data) {
+                Ok(models) => {
+                    let settings = &mut self.state.sessions.get_mut(id).expect("retained").settings;
+                    settings.models = models;
+                    settings.catalog_loaded = true;
+                    settings.catalog_loading = false;
+                }
+                Err(error) => self.fail_settings_projection(id, error),
+            },
+            _ => unreachable!(),
+        }
+        true
+    }
+}

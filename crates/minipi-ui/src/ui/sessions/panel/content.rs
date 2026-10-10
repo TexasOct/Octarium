@@ -1,9 +1,21 @@
 //! Complete detail payloads, formatted once during presentation projection.
 use crate::domain::MarkerKind;
 use crate::domain::session::message::{ContentBlock, MessageRole};
+use base64::Engine as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{IntoElement, ParentElement as _, SharedString, Styled as _, div};
 use serde_json::Value;
+use std::sync::Arc;
+
+#[cfg(test)]
+static IMAGE_DECODES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Number of payload decode attempts since process start. Tests compare deltas
+/// to prove a source revision is prepared once, so the counter never resets.
+#[cfg(test)]
+pub(super) fn image_decodes() -> usize {
+    IMAGE_DECODES.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 #[cfg(test)]
 mod tests;
@@ -16,6 +28,58 @@ pub(super) enum ContentKind {
     Thinking,
     Code,
     Terminal,
+    Image,
+}
+
+/// One prepared in-memory image, keyed on GPUI's own asset identity.
+///
+/// `Image::id` is a hash of the payload bytes and is exactly what GPUI uses to
+/// cache the decoded frames, so equality here is the same identity the renderer
+/// resolves; comparing whole byte vectors again on every cached-row comparison
+/// would walk the payload instead.
+#[derive(Clone)]
+pub(super) struct PreparedImage(Arc<gpui_kit::Image>);
+
+impl std::fmt::Debug for PreparedImage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Never dump the payload bytes into row/debug output.
+        f.debug_struct("PreparedImage")
+            .field("format", &self.0.format())
+            .field("id", &self.0.id())
+            .field("bytes", &self.0.bytes().len())
+            .finish()
+    }
+}
+
+impl PartialEq for PreparedImage {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.format() == other.0.format() && self.0.id() == other.0.id()
+    }
+}
+
+impl PreparedImage {
+    pub(super) fn image(&self) -> &Arc<gpui_kit::Image> {
+        &self.0
+    }
+}
+
+/// Decode one wire image payload into the in-memory form GPUI renders.
+///
+/// Called only while a payload is prepared for a source revision; the result is
+/// retained by the cached [`Content`], so ordinary wheel redraws and repeated
+/// projection passes over unchanged sources never decode again. Any unusable
+/// combination (unknown mime type, malformed base64) returns `None`, which
+/// keeps the existing text placeholder.
+fn decode_image(mime_type: Option<&str>, data: &str) -> Option<PreparedImage> {
+    #[cfg(test)]
+    IMAGE_DECODES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let format = gpui_kit::ImageFormat::from_mime_type(mime_type?)?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .ok()?;
+    Some(PreparedImage(Arc::new(gpui_kit::Image::from_bytes(
+        format, bytes,
+    ))))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -25,6 +89,10 @@ pub(super) struct Content {
     /// Markdown-structure eligibility, computed once per payload so stable
     /// content never rescans the whole string on ordinary wheel redraws.
     pub(super) markdown: bool,
+    /// Prepared bytes for an image payload, also computed once per payload. A
+    /// `None` here keeps the text placeholder for absent, malformed or
+    /// unreadable data.
+    pub(super) image: Option<PreparedImage>,
 }
 
 impl Content {
@@ -35,6 +103,7 @@ impl Content {
             kind,
             text,
             markdown,
+            image: None,
         }
     }
     pub(super) fn text(text: impl Into<String>) -> Self {
@@ -42,6 +111,21 @@ impl Content {
     }
     pub(super) fn terminal(text: impl Into<String>) -> Self {
         Self::new(ContentKind::Terminal, SharedString::from(text.into()))
+    }
+    fn image(mime_type: Option<&str>, data: Option<&str>) -> Self {
+        let placeholder = format!("[image: {}]", mime_type.unwrap_or("unknown"));
+        match data.and_then(|data| decode_image(mime_type, data)) {
+            Some(prepared) => Self {
+                kind: ContentKind::Image,
+                text: SharedString::from(placeholder),
+                markdown: false,
+                image: Some(prepared),
+            },
+            None => Self::text(placeholder),
+        }
+    }
+    pub(super) fn image_payload(&self) -> Option<&Arc<gpui_kit::Image>> {
+        self.image.as_ref().map(PreparedImage::image)
     }
     pub(super) fn json(value: &Value) -> Self {
         Self::new(
@@ -134,10 +218,9 @@ impl Content {
                     ..
                 } => Self::arguments(arguments, argument_buffer),
                 ContentBlock::Unknown(value) => Self::json(value),
-                ContentBlock::Image { mime_type } => Self::text(format!(
-                    "[image: {}]",
-                    mime_type.as_deref().unwrap_or("unknown")
-                )),
+                ContentBlock::Image { mime_type, data } => {
+                    Self::image(mime_type.as_deref(), data.as_deref())
+                }
             })
             .collect()
     }
@@ -396,6 +479,21 @@ fn block_metadata(value: &Value, block: &ContentBlock) -> Option<Value> {
             && value.get("arguments") == Some(arguments) =>
         {
             &["type", "name", "arguments"]
+        }
+        ContentBlock::Image { mime_type, data }
+            if value.get("type").and_then(Value::as_str) == Some("image")
+                && match (value.get("mimeType"), mime_type) {
+                    (Some(Value::String(raw)), Some(mime)) => raw == mime,
+                    (None, None) => true,
+                    _ => false,
+                }
+                && match (value.get("data"), data) {
+                    (Some(Value::String(raw)), Some(payload)) => raw == payload,
+                    (None, None) => true,
+                    _ => false,
+                } =>
+        {
+            &["type", "mimeType", "data"]
         }
         _ => return None,
     };

@@ -76,6 +76,36 @@ pub struct RuntimeLease {
     pub session: SessionKey,
     pub generation: u64,
 }
+/// One Backend-owned blocking dialog incarnation within a service lifetime.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ExtensionRequestVersion(std::num::NonZeroU64);
+
+impl ExtensionRequestVersion {
+    pub fn new(sequence: std::num::NonZeroU64) -> Self {
+        Self(sequence)
+    }
+
+    pub fn get(self) -> u64 {
+        self.0.get()
+    }
+}
+
+/// One accepted editor-text intent within a Backend service lifetime.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct EditorTextVersion(std::num::NonZeroU64);
+
+impl EditorTextVersion {
+    pub fn new(sequence: std::num::NonZeroU64) -> Self {
+        Self(sequence)
+    }
+
+    pub fn get(self) -> u64 {
+        self.0.get()
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct PreparationToken {
     pub service: ServiceId,

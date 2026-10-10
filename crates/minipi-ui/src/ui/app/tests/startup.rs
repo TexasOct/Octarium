@@ -225,7 +225,7 @@ fn startup_mounts_persisted_workspace_b_instead_of_startup_directory(cx: &mut Te
             view.workspace.session_root.as_deref(),
             Some(session_override.as_path())
         );
-        assert!(view.shell.banner.is_none());
+        assert!(view.shell.latest_banner().is_none());
         view.file_ui
             .files_surface
             .clone()
@@ -326,10 +326,254 @@ fn startup_unavailable_workspace_preserves_selection_without_fallback(cx: &mut T
         );
         assert!(view.workspace.session_root.is_none());
         assert!(view.file_ui.files_surface.is_none());
-        let banner = view.shell.banner.as_deref().unwrap_or_default();
+        let banner = view.shell.latest_banner().unwrap_or_default();
         assert!(
             banner.contains("unavailable"),
             "unexpected banner: {banner}"
         );
     });
+}
+
+pub(super) mod typed_discovery {
+    use super::{
+        TestAppContext, UiStateV3, WorkspaceService, WorkspaceSnapshot,
+        register_test_service_snapshot, resolve_startup_metadata, startup_fixture,
+    };
+    use crate::domain::{SessionId, workspace::WorkspacePanelPayload};
+    use crate::persistence::{DraftStore, UiMetadataStore};
+    use crate::ui::app::AppView;
+    use crate::ui::sessions::controller::{OpeningJobs, SessionController};
+    use crate::workspaces::dock::{PanelSnapshot, PanelSnapshotInfo, encode_panel_snapshot};
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{Entity, VisualTestContext};
+    use std::{path::Path, sync::Arc, time::Duration};
+
+    pub(in crate::ui::app::tests) fn fixture<'a>(
+        cx: &'a mut TestAppContext,
+        directory: &Path,
+        restore: bool,
+    ) -> (Entity<AppView>, UiMetadataStore, &'a mut VisualTestContext) {
+        let root = directory.join("selected-project");
+        let sessions = directory.join("exact-sessions");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(&sessions).unwrap();
+        let service = WorkspaceService::new(&root).unwrap();
+        let mut metadata = UiStateV3::default();
+        let mut snapshot = WorkspaceSnapshot::empty(&service).unwrap();
+        if restore {
+            snapshot.dock.center.children = vec![PanelSnapshot {
+                panel_name: "TabPanel".into(),
+                children: vec![encode_panel_snapshot(&WorkspacePanelPayload::Session(
+                    SessionId("typed-owned".into()),
+                ))],
+                info: PanelSnapshotInfo::Tabs { active_index: 0 },
+            }];
+            snapshot.dock.center.info = PanelSnapshotInfo::Stack {
+                sizes: vec![600.],
+                axis: 0,
+            };
+        }
+        register_test_service_snapshot(
+            &mut metadata,
+            &service,
+            WorkspaceSnapshot::empty(&service).unwrap(),
+        );
+        let workspace = metadata.active_workspace.clone().unwrap();
+        metadata
+            .assign_session(&workspace, SessionId("typed-owned".into()))
+            .unwrap();
+        metadata.update_snapshot(snapshot).unwrap();
+        for (name, id, cwd) in [
+            (
+                "different-name",
+                "typed-owned",
+                service.root().to_path_buf(),
+            ),
+            ("unowned", "typed-unowned", service.root().to_path_buf()),
+            ("foreign", "typed-foreign", directory.join("foreign-root")),
+        ] {
+            let bytes = format!(
+                "{{\"type\":\"session\",\"version\":3,\"id\":{id},\"cwd\":{cwd}}}\n",
+                id = serde_json::to_string(id).unwrap(),
+                cwd = serde_json::to_string(&cwd).unwrap(),
+            );
+            std::fs::write(sessions.join(format!("{name}.jsonl")), bytes).unwrap();
+        }
+        let (view, store, cx) = startup_fixture(cx, directory.join("metadata.json"));
+        cx.update(|window, cx| {
+            let view = view.clone();
+            window.replace_root(cx, move |window, cx| {
+                gpui_kit::component::Root::new(view, window, cx)
+            });
+        });
+        store.save(&metadata).unwrap();
+        let drafts = DraftStore::for_metadata_path(store.path());
+        let mut host = minipi_backend::app::LocalBackendHost::open_with_session_root_override(
+            &store,
+            &drafts,
+            None,
+            Some(sessions.clone()),
+        )
+        .unwrap();
+        host.shutdown(Duration::from_secs(2)).unwrap();
+        let result = resolve_startup_metadata(1, &store, Some(sessions));
+        assert!(result.backend_id.is_some());
+        let executable = directory.join("never-execute-pi");
+        view.update_in(cx, |view, window, cx| {
+            view.saved.draft_store = drafts;
+            view.background.catalog_generation = 0;
+            while view.background.background_rx.try_recv().is_ok() {}
+            view.opening_controller_factory = Some(Box::new(move |root| {
+                SessionController::with_opening_io(
+                    crate::pi::runtime::RuntimeSupervisor::new(executable),
+                    root,
+                    Arc::new(|_| Err("isolated opening reader".into())),
+                    OpeningJobs::default(),
+                )
+            }));
+            view.apply_startup_metadata(result, window, cx);
+        });
+        (view, store, cx)
+    }
+
+    #[gpui_kit::test]
+    fn actual_startup_binding_discovers_and_restores_without_backend_openings(
+        cx: &mut TestAppContext,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let (view, store, cx) = fixture(cx, directory.path(), true);
+        let legacy = std::fs::read(store.path()).unwrap();
+        let file = directory.path().join("exact-sessions/different-name.jsonl");
+        let bytes = std::fs::read(&file).unwrap();
+        view.read_with(cx, |view, _| {
+            let host = view.saved.backend_host.as_ref().unwrap();
+            let controller = view.session_ui.sessions.as_ref().unwrap().borrow();
+            assert_eq!(
+                controller.typed_client_scope(),
+                Some((host.workspace().unwrap(), &host.service_id().unwrap()))
+            );
+            assert_eq!(
+                host.binding().service(),
+                Some(&host.handle().unwrap().identity())
+            );
+            assert_eq!(view.background.catalog_generation, 1);
+            assert!(view.background.background_rx.try_recv().is_err());
+        });
+        super::super::drain_until(&view, cx, |view, _| {
+            view.session_ui
+                .catalog
+                .sessions
+                .contains_key(&SessionId("typed-owned".into()))
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+        });
+        view.update_in(cx, |view, _, cx| {
+            let mut controller = view.session_ui.sessions.as_ref().unwrap().borrow_mut();
+            let id = SessionId("typed-owned".into());
+            assert!(controller.focus(&id, cx));
+            controller.resource(&id).unwrap().update(cx, |resource, _| {
+                resource.drafts_mut().prompt = "retained typed discovery draft".into();
+            });
+        });
+        let retained = view.read_with(cx, |view, cx| {
+            assert_eq!(view.session_ui.catalog.sessions.len(), 1);
+            assert_eq!(view.session_ui.unowned_sessions.len(), 1);
+            assert_eq!(view.session_ui.unowned_sessions[0].id.0, "typed-unowned");
+            assert!(view.workspace.restore_pending_sessions.is_empty());
+            let controller = view.session_ui.sessions.as_ref().unwrap().borrow();
+            let id = SessionId("typed-owned".into());
+            assert_eq!(controller.open_count(), 1);
+            assert_eq!(controller.focused(), Some(&id));
+            let resource = controller.resource(&id).unwrap();
+            assert!(resource.read(cx).runtime_generation().is_none());
+            (
+                controller.panel(&id).unwrap().entity_id(),
+                resource.entity_id(),
+            )
+        });
+        let root = view.read_with(cx, |view, _| view.workspace.workspace_root.clone().unwrap());
+        std::fs::write(
+            directory.path().join("exact-sessions/late.jsonl"),
+            format!(
+                "{{\"type\":\"session\",\"version\":3,\"id\":\"typed-late\",\"cwd\":{}}}\n",
+                serde_json::to_string(&root).unwrap(),
+            ),
+        )
+        .unwrap();
+        view.update_in(cx, |view, _, _| view.start_catalog_load());
+        super::super::drain_until(&view, cx, |view, _| {
+            view.session_ui.unowned_sessions.len() == 2
+        });
+        view.read_with(cx, |view, _| {
+            let controller = view.session_ui.sessions.as_ref().unwrap().borrow();
+            let id = SessionId("typed-owned".into());
+            assert_eq!(
+                (
+                    controller.panel(&id).unwrap().entity_id(),
+                    controller.resource(&id).unwrap().entity_id()
+                ),
+                retained
+            );
+            assert_eq!(controller.focused(), Some(&id));
+            assert!(view.background.background_rx.try_recv().is_err());
+            assert_eq!(
+                controller
+                    .resource(&id)
+                    .unwrap()
+                    .read_with(cx, |resource, _| resource.drafts().prompt.clone()),
+                "retained typed discovery draft"
+            );
+            assert!(
+                view.saved
+                    .backend_host
+                    .as_ref()
+                    .unwrap()
+                    .handle()
+                    .unwrap()
+                    .snapshot_subscribe(vec![], None)
+                    .unwrap()
+                    .snapshot
+                    .sessions
+                    .is_empty()
+            );
+        });
+        assert_eq!(std::fs::read(&file).unwrap(), bytes);
+        assert_eq!(std::fs::read(store.path()).unwrap(), legacy);
+    }
+
+    #[gpui_kit::test]
+    fn activated_none_keeps_captured_policy_without_scoped_client_or_cwd(cx: &mut TestAppContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let (view, store, cx) = startup_fixture(cx, directory.path().join("metadata.json"));
+        store.save(&UiStateV3::default()).unwrap();
+        let sessions = directory.path().join("unselected-policy");
+        let drafts = DraftStore::for_metadata_path(store.path());
+        let mut host = minipi_backend::app::LocalBackendHost::open_with_session_root_override(
+            &store,
+            &drafts,
+            None,
+            Some(sessions.clone()),
+        )
+        .unwrap();
+        host.shutdown(Duration::from_secs(2)).unwrap();
+        let result = resolve_startup_metadata(1, &store, Some(sessions.clone()));
+        assert_eq!(result.session_root_override, Some(sessions));
+        let generation = view.read_with(cx, |view, _| view.background.catalog_generation);
+        view.update_in(cx, |view, window, cx| {
+            view.saved.draft_store = drafts;
+            view.apply_startup_metadata(result, window, cx);
+            view.start_catalog_load();
+        });
+        view.read_with(cx, |view, _| {
+            assert!(view.saved.backend_host.as_ref().unwrap().handle().is_none());
+            assert!(view.session_ui.sessions.is_none());
+            assert!(view.workspace.workspace_root.is_none());
+            assert!(view.workspace.session_root.is_none());
+            assert_eq!(view.background.catalog_generation, generation);
+            assert!(view.background.background_rx.try_recv().is_err());
+        });
+    }
 }

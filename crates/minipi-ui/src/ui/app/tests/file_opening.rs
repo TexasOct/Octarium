@@ -355,8 +355,7 @@ fn stream_file_opening_rejected_path_keeps_exact_copy_and_localized_failure(
     draw(cx);
     assert!(view.read_with(cx, |view, _| {
         view.shell
-            .banner
-            .as_ref()
+            .latest_banner()
             .is_some_and(|banner| banner.contains(target))
     }));
     assert!(surface.read_with(cx, |surface, _| surface.active_file().is_none()));

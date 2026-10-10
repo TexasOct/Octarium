@@ -167,9 +167,6 @@ impl AppView {
             .overflow_hidden()
             .bg(tokens.outer_canvas)
             .child(header)
-            .when_some(self.render_error_banner(cx), |center, banner| {
-                center.child(banner)
-            })
             .when_some(self.render_background_notice(cx), |center, notice| {
                 center.child(notice)
             })
@@ -311,11 +308,18 @@ impl Render for AppView {
         );
         let weak = cx.weak_entity();
         let divider_held = self.shell.divider_held.clone();
+        // Three panels host two handles, and the handle renderer runs once per
+        // handle. A plain overwrite let the resting right handle clear the flag
+        // the dragged left handle had just set, so the restore below snapped the
+        // drawer back and the drag looked locked. Snapshot the previous frame's
+        // aggregate, reset it, and OR every handle into it during layout.
+        let divider_was_held = divider_held.get();
+        divider_held.set(false);
         let layout =
             h_resizable("main-layout")
                 .with_state(&self.shell.main_layout)
                 .with_handle_appearance(std::rc::Rc::new(move |handle, _, _| {
-                    divider_held.set(handle.is_active());
+                    divider_held.set(divider_held.get() || handle.is_active());
                     Some(
                         div()
                             .h_full()
@@ -428,7 +432,7 @@ impl Render for AppView {
         // their persisted widths whenever they drifted; the conversation pane is the
         // flexible one, so it absorbs the difference. A held divider handle is a
         // drag in progress, which owns the widths until `on_resize` persists them.
-        if !self.shell.divider_held.get() {
+        if !divider_was_held {
             self.shell.main_layout.update(cx, |state, cx| {
                 // Snapshot the two drawer widths this render needs, then drop the
                 // immutable borrow so `resize_panel` can take `&mut state`. This
@@ -462,9 +466,12 @@ impl Render for AppView {
         div()
             .size_full()
             .v_flex()
+            .relative()
             .bg(tokens.outer_canvas)
             .text_color(tokens.on_surface)
             .child(div().flex_1().min_h_0().child(layout))
+            // Floating shell notices paint last so no pane's clip can hide them.
+            .when_some(self.render_toasts(cx), |root, toasts| root.child(toasts))
     }
 }
 
@@ -487,9 +494,29 @@ pub(in crate::ui) struct ShellState {
     /// The handle's own state is the only public signal that a drag is in
     /// progress, and the drawer restore must not fight one.
     pub(in crate::ui) divider_held: std::rc::Rc<std::cell::Cell<bool>>,
-    pub(in crate::ui) banner: Option<String>,
+    /// Shell-level toasts, oldest first.
+    ///
+    /// Errors accumulate here and render as a floating stack in the window's
+    /// bottom-right corner, so several failures stay visible at once instead of
+    /// the last write overwriting the rest.
+    pub(in crate::ui) notices: Vec<ShellNotice>,
+    pub(in crate::ui) notice_seq: u64,
     pub(in crate::ui) window_drag_armed: bool,
     pub(in crate::ui) project_name_input: gpui_kit::Entity<gpui_kit::component::input::InputState>,
     pub(in crate::ui) project_description_input:
         gpui_kit::Entity<gpui_kit::component::input::InputState>,
+}
+
+/// Severity of one shell toast, which picks its accent icon and color.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::ui) enum NoticeKind {
+    Error,
+}
+
+/// One dismissible shell toast.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::ui) struct ShellNotice {
+    pub(in crate::ui) id: u64,
+    pub(in crate::ui) kind: NoticeKind,
+    pub(in crate::ui) message: String,
 }

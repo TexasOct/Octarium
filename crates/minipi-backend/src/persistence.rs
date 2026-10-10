@@ -2,6 +2,7 @@ mod activation;
 mod backend_state;
 mod client_drafts;
 mod client_state;
+mod client_store;
 mod coordinator;
 mod drafts;
 mod migration;
@@ -23,15 +24,17 @@ pub use client_state::{
     CLIENT_STATE_VERSION, ClientBackendState, ClientStateError, ClientStateV4,
     valid_workspace_reference,
 };
+pub use client_store::{ClientPreferenceError, ClientPreferenceStore, ClientPreferences};
 pub use coordinator::{
-    DEFAULT_PERSISTENCE_DEBOUNCE, DEFAULT_PERSISTENCE_SHUTDOWN_TIMEOUT, PersistenceCoordinator,
-    PersistenceEvent, PersistenceFinalizeOutcome,
+    ClientPreferenceCoordinator, ClientPreferenceFinalizeOutcome, DEFAULT_PERSISTENCE_DEBOUNCE,
+    DEFAULT_PERSISTENCE_SHUTDOWN_TIMEOUT, PersistenceCoordinator, PersistenceEvent,
+    PersistenceFinalizeOutcome,
 };
 pub use drafts::{DraftSourceState, DraftStore, FileDraft};
 pub use migration::{
     MigrationError, MigrationOutcome, MigrationRequest, PublishedGeneration,
     client_view_from_published, load_activation, migrate, paths_for_metadata_store,
-    plan_generation, read_generation, write_backend_state_atomic,
+    plan_generation, read_generation, write_backend_state_atomic, write_client_state_atomic,
 };
 pub use schema::{METADATA_VERSION, UiStateV3};
 pub use store::{

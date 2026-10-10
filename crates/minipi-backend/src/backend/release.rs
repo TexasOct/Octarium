@@ -1,0 +1,602 @@
+//! Original release completions, captured authority and committed progress.
+use std::collections::HashMap;
+use std::time::Instant;
+
+use super::{CommandCompletion, LocalBackendWorker, RetainedOutcome};
+use crate::domain::{SessionId, SessionSummary};
+use crate::sessions::resource::ClosePhase;
+use crate::sessions::service::{ReleaseCapture, RuntimeAdapter};
+use minipi_api::identity::{PreparationToken, RequestId, RuntimeLease, SessionKey};
+use minipi_api::requests::RequestPhase;
+use minipi_api::{BackendError, Command, CommandResult, ErrorCode};
+
+#[derive(Clone)]
+pub(super) struct SessionCapture {
+    pub(super) key: SessionKey,
+    epoch: Option<u64>,
+    source_revision: u64,
+    summary: SessionSummary,
+    runtime: ReleaseCapture,
+    phase: ClosePhase,
+    context: u64,
+}
+
+struct PendingRelease {
+    lease: RuntimeLease,
+    close: Option<SessionCapture>,
+    observers: Vec<CommandCompletion>,
+    result: Option<Result<CommandResult, BackendError>>,
+}
+
+#[derive(Default)]
+pub(super) struct ReleaseState {
+    sessions: HashMap<(SessionId, u64), PendingRelease>,
+    closes: HashMap<u64, (PreparationToken, RuntimeLease)>,
+}
+
+impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+    pub(super) fn capture_release_session(
+        &self,
+        key: &SessionKey,
+    ) -> Result<SessionCapture, BackendError> {
+        self.validate_session(key)?;
+        let resource = self
+            .state
+            .sessions
+            .get(&key.session)
+            .ok_or_else(|| release_error(key, ErrorCode::NotOpen, "session is not retained"))?;
+        let runtime = self
+            .state
+            .runtime
+            .release_capture(&key.session)
+            .map_err(|mut error| {
+                error.resource = Some(Box::new(minipi_api::identity::ResourceKey::Session(
+                    key.clone(),
+                )));
+                error
+            })?;
+        Ok(SessionCapture {
+            key: key.clone(),
+            epoch: self.state.opening.open_epochs.get(&key.session).copied(),
+            source_revision: resource.transcript_revision().sources,
+            summary: resource.summary().clone(),
+            runtime,
+            phase: resource.close_phase(),
+            context: resource.settings.context,
+        })
+    }
+
+    pub(super) fn validate_release_capture(
+        &self,
+        capture: &SessionCapture,
+    ) -> Result<(), BackendError> {
+        let current = self.capture_release_session(&capture.key)?;
+        if current.epoch != capture.epoch
+            || current.summary != capture.summary
+            || current.phase != capture.phase
+        {
+            return Err(release_error(
+                &capture.key,
+                ErrorCode::StaleRevision,
+                "retained session identity or opening changed",
+            ));
+        }
+        if current.source_revision != capture.source_revision || current.context != capture.context
+        {
+            return Err(release_error(
+                &capture.key,
+                ErrorCode::StaleRevision,
+                "session source or revision changed",
+            ));
+        }
+        if current.runtime != capture.runtime {
+            return Err(release_error(
+                &capture.key,
+                ErrorCode::StaleGeneration,
+                "runtime or startup ownership changed",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn validate_release_token(
+        &self,
+        token: &PreparationToken,
+    ) -> Result<(), BackendError> {
+        token
+            .service
+            .validate_service(&self.inner.identity.service)?;
+        if token.sequence == 0 || token.revision != token.sequence {
+            return Err(BackendError::new(
+                ErrorCode::StaleRevision,
+                "preparation revision changed",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn validate_workspace_capture(&self, sequence: u64) -> Result<(), BackendError> {
+        let preparation = self
+            .state
+            .workspace_releases
+            .get(&sequence)
+            .ok_or_else(|| {
+                BackendError::new(ErrorCode::NotFound, "workspace preparation is not retained")
+            })?;
+        if preparation.committed {
+            return Err(BackendError::new(
+                ErrorCode::Rejected,
+                "workspace release is committed",
+            ));
+        }
+        if preparation.captures.len() != self.state.sessions.len() {
+            return Err(BackendError::new(
+                ErrorCode::StaleRevision,
+                "workspace session membership changed",
+            ));
+        }
+        for capture in &preparation.captures {
+            self.validate_release_capture(capture)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn pending_release_outcome(&self, request: &RequestId) -> Option<RetainedOutcome> {
+        let session = self.state.releases.sessions.values().any(|release| {
+            release.result.is_none()
+                && release
+                    .observers
+                    .iter()
+                    .any(|observer| observer.id() == request)
+        });
+        let workspace = self.state.workspace_releases.values().any(|preparation| {
+            preparation.terminal.is_none()
+                && preparation
+                    .observers
+                    .iter()
+                    .any(|observer| observer.id() == request)
+        });
+        (session || workspace).then_some(RetainedOutcome::Pending(RequestPhase::DownstreamAccepted))
+    }
+
+    fn finish_release_observer(
+        &mut self,
+        completion: CommandCompletion,
+        result: Result<CommandResult, BackendError>,
+    ) {
+        let id = completion.id().clone();
+        let _ = completion.complete(result.clone());
+        self.state
+            .retain(id, RetainedOutcome::Command(result.map(Box::new)));
+    }
+
+    pub(super) fn admit_release_command(
+        &mut self,
+        command: &Command,
+        completion: CommandCompletion,
+    ) -> bool {
+        let result = match command {
+            Command::ReleaseSession { lease } => {
+                self.begin_session_release(lease.clone(), None, completion.clone())
+            }
+            Command::CommitSessionClose { token } => {
+                self.begin_close_release(token.clone(), completion.clone())
+            }
+            Command::CommitWorkspaceRelease { token } => {
+                self.begin_workspace_release(token.clone(), completion.clone())
+            }
+            _ => return false,
+        };
+        if let Err(error) = result {
+            self.finish_release_observer(completion, Err(error));
+        }
+        true
+    }
+
+    fn begin_session_release(
+        &mut self,
+        lease: RuntimeLease,
+        close: Option<SessionCapture>,
+        completion: CommandCompletion,
+    ) -> Result<(), BackendError> {
+        self.inner
+            .identity
+            .service
+            .validate_service(&lease.service)?;
+        self.validate_session(&lease.session)?;
+        let key = (lease.session.session.clone(), lease.generation);
+        if let Some(release) = self.state.releases.sessions.get_mut(&key) {
+            if release.lease != lease {
+                return Err(release_error(
+                    &lease.session,
+                    ErrorCode::StaleGeneration,
+                    "release identity changed",
+                ));
+            }
+            if let Some(result) = release.result.clone() {
+                self.state.runtime.validate_lease(&lease)?;
+                self.finish_release_observer(completion, result);
+                return Ok(());
+            }
+            if release.observers.len() >= super::OUTCOME_CAPACITY {
+                return Err(release_error(
+                    &lease.session,
+                    ErrorCode::Busy,
+                    "release observer capacity reached",
+                ));
+            }
+            if close.is_some() {
+                release.close = close;
+            }
+            let _ = completion.downstream_accepted();
+            release.observers.push(completion);
+            return Ok(());
+        }
+        self.state.runtime.validate_lease(&lease)?;
+        self.state.runtime.release_capacity(1)?;
+        self.trim_release_records()?;
+        self.reject_prompt(
+            &lease.session.session,
+            ErrorCode::Rejected,
+            "session release is committed",
+        );
+        self.state
+            .runtime
+            .stop_generation(lease.session.session.clone(), lease.generation);
+        let _ = completion.downstream_accepted();
+        self.state.releases.sessions.insert(
+            key,
+            PendingRelease {
+                lease,
+                close,
+                observers: vec![completion],
+                result: None,
+            },
+        );
+        Ok(())
+    }
+
+    fn trim_release_records(&mut self) -> Result<(), BackendError> {
+        while self.state.releases.sessions.len() >= super::OUTCOME_CAPACITY {
+            let key = self
+                .state
+                .releases
+                .sessions
+                .iter()
+                .find(|(_, release)| release.result.is_some())
+                .map(|(key, _)| key.clone());
+            let Some(key) = key else {
+                return Err(BackendError::new(
+                    ErrorCode::Busy,
+                    "release completion ownership capacity reached",
+                ));
+            };
+            self.state.releases.sessions.remove(&key);
+        }
+        Ok(())
+    }
+
+    fn begin_close_release(
+        &mut self,
+        token: PreparationToken,
+        completion: CommandCompletion,
+    ) -> Result<(), BackendError> {
+        self.validate_release_token(&token)?;
+        if let Some((original, lease)) = self.state.releases.closes.get(&token.sequence).cloned() {
+            if original != token {
+                return Err(BackendError::new(
+                    ErrorCode::StaleRevision,
+                    "committed close token changed",
+                ));
+            }
+            return self.begin_session_release(lease, None, completion);
+        }
+        let preparation = self
+            .state
+            .session_closes
+            .get(&token.sequence)
+            .ok_or_else(|| {
+                BackendError::new(
+                    ErrorCode::NotFound,
+                    "no session-close preparation for this token",
+                )
+            })?;
+        if preparation.token != token {
+            return Err(BackendError::new(
+                ErrorCode::StaleRevision,
+                "close token changed",
+            ));
+        }
+        let capture = preparation.capture.clone();
+        let generation = preparation.generation;
+        self.validate_release_capture(&capture)?;
+        if let Some(generation) = generation {
+            let lease = RuntimeLease {
+                service: self.inner.identity.service.clone(),
+                session: capture.key.clone(),
+                generation,
+            };
+            self.begin_session_release(lease.clone(), Some(capture), completion)?;
+            self.state
+                .releases
+                .closes
+                .insert(token.sequence, (token.clone(), lease));
+            self.state.session_closes.remove(&token.sequence);
+        } else {
+            self.state.runtime.close_session(&capture.key.session, None);
+            self.remove_session(&capture.key.session)?;
+            self.state.session_closes.remove(&token.sequence);
+            self.finish_release_observer(completion, Ok(CommandResult::Applied { revision: 0 }));
+        }
+        Ok(())
+    }
+
+    fn begin_workspace_release(
+        &mut self,
+        token: PreparationToken,
+        completion: CommandCompletion,
+    ) -> Result<(), BackendError> {
+        self.validate_release_token(&token)?;
+        let preparation = self
+            .state
+            .workspace_releases
+            .get_mut(&token.sequence)
+            .ok_or_else(|| {
+                BackendError::new(ErrorCode::NotFound, "no workspace release for this token")
+            })?;
+        if preparation.token != token {
+            return Err(BackendError::new(
+                ErrorCode::StaleRevision,
+                "workspace token changed",
+            ));
+        }
+        if preparation.committed {
+            if let Some(result) = preparation.terminal.clone() {
+                self.finish_release_observer(completion, result);
+            } else {
+                if preparation.observers.len() >= super::OUTCOME_CAPACITY {
+                    return Err(BackendError::new(
+                        ErrorCode::Busy,
+                        "workspace release observer capacity reached",
+                    ));
+                }
+                let _ = completion.downstream_accepted();
+                preparation.observers.push(completion);
+            }
+            return Ok(());
+        }
+        if !preparation.approved {
+            return Err(BackendError::new(
+                ErrorCode::Rejected,
+                "workspace release requires retained approval",
+            ));
+        }
+        self.validate_workspace_capture(token.sequence)?;
+        let preparation = &self.state.workspace_releases[&token.sequence];
+        let captures = preparation.captures.clone();
+        let leases = preparation.leases.clone();
+        self.state.runtime.release_capacity(leases.len())?;
+        // Full preflight is complete. All following effects are committed.
+        let preparation = self
+            .state
+            .workspace_releases
+            .get_mut(&token.sequence)
+            .expect("preflight retained token");
+        preparation.committed = true;
+        let _ = completion.downstream_accepted();
+        preparation.observers.push(completion);
+        let deadline = Instant::now() + crate::sessions::service::STOP_TIMEOUT;
+        for lease in leases {
+            self.state.runtime.stop_generation_until(
+                lease.session.session,
+                lease.generation,
+                deadline,
+            );
+        }
+        for capture in captures {
+            if self
+                .state
+                .runtime
+                .generation(&capture.key.session)
+                .is_none()
+            {
+                self.state.runtime.close_session(&capture.key.session, None);
+                if let Err(error) = self.remove_session(&capture.key.session) {
+                    self.state
+                        .workspace_releases
+                        .get_mut(&token.sequence)
+                        .expect("committed token")
+                        .progress
+                        .failures
+                        .push(error);
+                }
+            }
+        }
+        self.advance_releases(Instant::now());
+        Ok(())
+    }
+
+    pub(super) fn advance_releases(&mut self, now: Instant) {
+        self.state.runtime.tick_releases(now);
+        let keys: Vec<_> = self.state.releases.sessions.keys().cloned().collect();
+        for key in keys {
+            let release = &self.state.releases.sessions[&key];
+            if release.result.is_some() {
+                continue;
+            }
+            let Some(terminal) = self.state.runtime.release_result(&key.0, key.1) else {
+                continue;
+            };
+            let lease = release.lease.clone();
+            let close = release.close.clone();
+            let mut result = terminal
+                .map(|()| CommandResult::Released {
+                    lease: lease.clone(),
+                })
+                .map_err(|mut error| {
+                    error.resource = Some(Box::new(minipi_api::identity::ResourceKey::Session(
+                        lease.session.clone(),
+                    )));
+                    error
+                });
+            if result.is_ok()
+                && let Some(capture) = close
+            {
+                // Never remove a replacement opened while an old stop ran.
+                if self.state.opening.open_epochs.get(&key.0).copied() != capture.epoch {
+                    result = Err(release_error(
+                        &capture.key,
+                        ErrorCode::StaleRevision,
+                        "closing incarnation was replaced",
+                    ));
+                } else {
+                    self.state.runtime.close_session(&key.0, None);
+                    if let Err(error) = self.remove_session(&key.0) {
+                        result = Err(error);
+                    }
+                }
+            }
+            let release = self
+                .state
+                .releases
+                .sessions
+                .get_mut(&key)
+                .expect("retained release");
+            release.result = Some(result.clone());
+            let observers = std::mem::take(&mut release.observers);
+            self.state.releases.closes.retain(|_, (_, lease)| {
+                lease.session.session != key.0 || lease.generation != key.1
+            });
+            self.publish_release_terminal(&lease, &result);
+            for observer in observers {
+                self.finish_release_observer(observer, result.clone());
+            }
+        }
+        let tokens: Vec<_> = self.state.workspace_releases.keys().copied().collect();
+        for token in tokens {
+            let preparation = &self.state.workspace_releases[&token];
+            if !preparation.committed || preparation.terminal.is_some() {
+                continue;
+            }
+            let pending = preparation.progress.pending.clone();
+            for lease in pending {
+                let Some(result) = self
+                    .state
+                    .runtime
+                    .release_result(&lease.session.session, lease.generation)
+                else {
+                    continue;
+                };
+                let result = result.and_then(|()| {
+                    let capture = self.state.workspace_releases[&token]
+                        .captures
+                        .iter()
+                        .find(|capture| capture.key == lease.session)
+                        .expect("captured lease");
+                    if self
+                        .state
+                        .opening
+                        .open_epochs
+                        .get(&lease.session.session)
+                        .copied()
+                        != capture.epoch
+                    {
+                        return Err(release_error(
+                            &lease.session,
+                            ErrorCode::StaleRevision,
+                            "workspace captured incarnation was replaced",
+                        ));
+                    }
+                    if self
+                        .state
+                        .runtime
+                        .generation(&lease.session.session)
+                        .is_some()
+                    {
+                        return Err(release_error(
+                            &lease.session,
+                            ErrorCode::StaleGeneration,
+                            "replacement generation remains owned",
+                        ));
+                    }
+                    self.state
+                        .runtime
+                        .close_session(&lease.session.session, None);
+                    self.remove_session(&lease.session.session)
+                });
+                self.publish_release_terminal(
+                    &lease,
+                    &result.clone().map(|()| CommandResult::Released {
+                        lease: lease.clone(),
+                    }),
+                );
+                let preparation = self
+                    .state
+                    .workspace_releases
+                    .get_mut(&token)
+                    .expect("committed token");
+                preparation
+                    .progress
+                    .pending
+                    .retain(|pending| pending != &lease);
+                match result {
+                    Ok(()) => preparation.progress.released.push(lease),
+                    Err(mut error) => {
+                        error.resource = Some(Box::new(
+                            minipi_api::identity::ResourceKey::Session(lease.session),
+                        ));
+                        preparation.progress.failures.push(error);
+                    }
+                }
+            }
+            let preparation = self
+                .state
+                .workspace_releases
+                .get_mut(&token)
+                .expect("committed token");
+            if preparation.progress.pending.is_empty() {
+                let result = if preparation.progress.failures.is_empty() {
+                    Ok(CommandResult::Applied { revision: 0 })
+                } else {
+                    let mut error = BackendError::new(
+                        ErrorCode::PartialTeardown,
+                        "workspace release has retained resource failures",
+                    );
+                    error.resource = Some(Box::new(minipi_api::identity::ResourceKey::Workspace(
+                        preparation.workspace.clone(),
+                    )));
+                    Err(error)
+                };
+                preparation.terminal = Some(result.clone());
+                let workspace = preparation.workspace.clone();
+                let observers = std::mem::take(&mut preparation.observers);
+                if result.is_ok() {
+                    let _ = self.inner.hub.publish(|_| {
+                        minipi_api::events::BackendEvent::WorkspaceReleased(workspace)
+                    });
+                }
+                for observer in observers {
+                    self.finish_release_observer(observer, result.clone());
+                }
+            }
+        }
+    }
+
+    fn publish_release_terminal(
+        &self,
+        lease: &RuntimeLease,
+        result: &Result<CommandResult, BackendError>,
+    ) {
+        let _ = self.inner.hub.publish(|_| match result {
+            Ok(_) => minipi_api::events::BackendEvent::SessionReleased(lease.clone()),
+            Err(error) => minipi_api::events::BackendEvent::Diagnostic {
+                resource: minipi_api::identity::ResourceKey::Session(lease.session.clone()),
+                error: error.clone(),
+            },
+        });
+    }
+}
+
+fn release_error(key: &SessionKey, code: ErrorCode, detail: &str) -> BackendError {
+    super::opening::session_error(key, code, detail)
+}

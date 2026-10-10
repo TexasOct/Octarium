@@ -178,6 +178,236 @@ Wrong: set the toolbar from a late `model_change` history marker after startup s
 
 Wrong: treat a managed `bin/pi` launcher as an npm package entrypoint and only walk its parents for `package.json`. Correct: follow its real path, read `install/current-version`, and validate the nested SDK package in that selected release. An ordinary npm package-owned executable still uses the parent walk.
 
+## Verified local backend attached-settings projection
+
+The subsequent composed capacity increment has independent PASS with436 distinct
+Backend/API tests. ModelOption and SelectedModel each carry context_window:
+Option<u64>, copied from their own AvailableModel by the shared constructors.
+The sole private conversion reads contextWindow with Value::as_u64: zero,
+positive integers and u64::MAX survive; missing/null/negative/fractional/float/
+string/bool/oversized values remain None. Selected capacity is independent of
+catalog membership and same-identity catalog capacity; recorded selected_model
+stays None. Actual correlated get_state, explicit local refresh, retained used
+context_tokens123 and Session/Settings query/event/bootstrap/overflow agreement
+are checked without changing work/send/start/completion/deadlines. No fallback,
+percentage arithmetic, new runtime/UI authority or persistence/wire change occurs.
+See [the executable capacity and fixture record](../../tasks/10-04-extract-backend-capabilities/research/context-window-projection-contract.md#independent-composed-capacity-and-fixture-acceptance)
+for the seven-section contract, current hashes and separate failure chronology.
+This scope accepts no production typed UI/editor/composer/close or whole task.
+
+### 1. Scope and trigger
+
+Apply this section to attached settings in `LocalBackendWorker`, its private
+`backend/session_projection.rs`, and typed settings queries/events. This increment
+has independent headless acceptance. Dormant local selection is separately accepted below;
+saved opening/history is now independently accepted under
+[its backend contract](./saved-opening-history-contract.md). First-prompt receipts
+are subsequently accepted under [their delivery contract](./first-prompt-delivery-contract.md);
+exact release and production UI ownership remain open.
+The controller contract above still describes the required broader behavior.
+
+### 2. Signatures
+
+Existing internal signatures, read from the delivered source:
+
+```rust
+LocalBackendWorker::pump(&mut self) -> usize
+LocalBackendWorker::project_session_response(
+    &mut self, id: &SessionId, generation: u64, response: RpcResponse,
+) -> bool
+LocalBackendWorker::refresh_attached_settings(
+    &mut self, key: &SessionKey,
+) -> Result<CommandResult, BackendError>
+RuntimeService::correlate(
+    &mut self, id: &SessionId, request_id: &str,
+) -> Option<PendingCommand>
+RuntimeService::set_settings_context(&mut self, id: &SessionId, context: u64)
+RuntimeService::history_pending(&self, id: &SessionId) -> bool
+```
+
+The two last helpers are `pub(crate)` and were approved as a narrow service
+lease expansion. Projection is `pub(super)` in a private module. `RpcResponse`
+remains internal; no raw response bridge was added to `minipi-api`.
+
+### 3. Receipts and publication
+
+The runtime host owns `pending: HashMap<String, PendingCommand>`. Only transport
+acceptance inserts an issued ID with `kind`, `cursor`, `context` and `deadline`.
+Correlation removes it once. The context helper updates the existing host before
+issuance; `history_pending` inspects outstanding `get_entries` without consuming
+anything. Backend coalescing/recovery sets coordinate reads, not duplicate receipts.
+
+Pump uses `RuntimeService::drain`, synchronizes retained generations, and routes
+service/resource events before projection. It synchronizes again and ticks settings
+deadlines before publishing changed snapshots. `SessionChanged` and settings queries
+use the same projection. Settings-only publication advances the event cursor
+independently of transcript revision; a full history reducer call may change that
+revision. `confirmed_lease` carries actual service, session and attached generation
+only while runtime confirmation is valid. Transport admission alone confirms nothing.
+
+### 4. Failure and lease matrix
+
+| Condition | Delivered behavior |
+| --- | --- |
+| Unknown/duplicate issued ID | No projected settings mutation or extra confirming read |
+| Foreign session/generation event | Routing rejects before consuming the owning receipt |
+| Correlated foreign `get_state.sessionId`, even at stale context | Quarantine and stop the actual generation; clear runtime confirmation |
+| Stale selection context with matching identity | Consume the receipt once; ignore selection and issue no levels read |
+| Successful setter acknowledgement | Start `get_state`; thinking acknowledgement may omit data |
+| Effective state decoded with model and thinking | Confirm actual lease, then request model-bound levels and serialized history |
+| State, levels or history still pending | Keep synchronization pending until all three complete |
+| Setting rejection / confirming read failure | `Rejected` / `SynchronizationFailed` in query and event |
+| Loading / Setting / Synchronizing deadline or exit | `ReadFailed` / `UnknownOutcome` / `SynchronizationFailed`; no accepted setter replay |
+| Read transport contention | `Busy`; other read delivery refusal reports synchronization failure |
+| History receipt survives settings timeout | Retain correlation; Retry coalesces behind it; stale selection cannot confirm |
+| Cursor rejected | One full read; preserve raw entries, actual append cursor and independent leaf |
+| Exit or generation replacement | Invalidate confirmation and generation-bound capabilities; no replay |
+
+These outcomes use existing `SettingsFailureKind` mapping and session-scoped
+`BackendError`. They do not establish terminal completion for unrelated commands.
+
+### 5. Good, base and bad cases
+
+Good: a thinking setter acknowledges without data, state confirms Pi's clamp,
+and levels plus history finish synchronization under the same live lease.
+Base: Pi confirms the unchanged effective value with no event or new entry.
+Bad: use setter admission as confirmation, consume a receipt before generation
+routing, or publish a generation captured before final synchronization.
+
+### 6. Executed checks and assertion points
+
+The independent receipt `/tmp/mpi-check/settings-independent-75296/` records
+backend integration 34 passed, 0 failed, 0 ignored (223 filtered), and sessions
+64 passed, 0 failed, 0 ignored (193 filtered). Strict backend lib/tests Clippy,
+scoped rustfmt and scoped diff whitespace all exited 0. Its 291 input hashes
+match before/after and all 29 original backend test bodies match the composed
+baseline. The implementation receipt separately captured 142 stable inputs;
+these inventories have different scopes. No Cargo command was rerun to document them.
+
+Preserve the five added backend controls for acknowledgement ordering/clamp/no-op,
+query/event rejection, retained late history and serialized Retry, stale state,
+and identity quarantine/exit. Their queued runtime uses actual issued IDs and
+production `decode_record`, poll, drain and routing. Keep original test identities
+and assertions, including the three-part synchronization/exit resource control.
+Complete fingerprints, logs, failure provenance and next gates are recorded in
+the active task's `research/recovered-attached-settings-contract.md`.
+
+### 7. Wrong versus correct
+
+Wrong: an isolated target proves stable source, or a queued runtime proves actual
+Pi/provider/native execution. Correct: compare compiled inputs before/after,
+retain full logs and terminal exits, and label headless evidence by its scope.
+The original interrupted control remains exit 101 with 29 passed, 4 failed,
+0 ignored; original UI 521/18 and workspace fmt exit 1 remain unresolved.
+
+## Verified backend dormant local selection
+
+### 1. Scope and trigger
+
+Only dormant-local-selection is accepted by the independent recheck. Apply this
+contract to `crates/minipi-backend/src/backend/session.rs` and `backend/tests.rs`.
+Saved opening/history has a subsequent independent PASS under
+[its backend contract](./saved-opening-history-contract.md). First-prompt/deferred
+receipts are subsequently accepted under [their delivery contract](./first-prompt-delivery-contract.md).
+Exact release and full B2-L/L3/B3/B4/B5 remain open. Preserve the
+accepted attached-settings and activated-preference contracts.
+
+### 2. Signatures
+
+Existing worker methods, with receiver and argument types preserved:
+
+```rust
+pub(super) fn settings(&mut self, session: SessionKey, intent: SettingsIntent)
+    -> Result<CommandResult, BackendError>
+fn apply_local_choice(&mut self, session: &SessionKey, intent: SettingsIntent)
+    -> Result<CommandResult, BackendError>
+fn refresh_settings_catalog(&mut self, session: &SessionKey)
+    -> Result<CommandResult, BackendError>
+pub(super) fn session_settings(&mut self, session: SessionKey)
+    -> Result<QueryResult, BackendError>
+pub(super) fn publish_session(&mut self, id: &SessionId)
+    -> Result<(), BackendError>
+```
+
+### 3. Selection and recovery contract
+
+Without an attached generation or start reservation, Model/Thinking changes
+validate local SDK facts and return `Applied { revision: 0 }`. Exact provider/ID
+identity selects both the model and its capability record. Model changes require
+a known `default_thinking` present in that record's levels. Thinking changes
+require a known level in both the current levels and capabilities, with
+`levels_model` matching the local model. Success sets `local_explicit = true`,
+leaves `runtime_confirmed = false`, clears the ordinary failure and publishes.
+It issues no runtime start or setter and supplies no confirmed lease.
+
+Dormant Refresh/Retry reads the offline catalog. Unless the choice is explicit,
+`OfflineSettings::selection` resolves models/capabilities/default/recorded facts
+for this session. Explicit choices survive refreshed defaults; `sync_local_levels`
+rebinds levels to that model.
+The original synchronous catalog receipt does not establish late asynchronous
+opening adoption. Current refresh_settings_catalog delegates to
+start_opening_catalog; asynchronous completion/adoption is governed by the
+separately accepted [opening/history contract](./saved-opening-history-contract.md).
+
+If an accepted setter leaves `Sync` or `UnknownOutcome` after exit, every local
+Model/Thinking refusal preserves the complete original settings snapshot,
+including failure detail/context and confirmation. This guard runs before
+dormant lifecycle/choice checks can overwrite the failure. It publishes the
+unchanged projection and returns session-scoped Busy. Only explicit Refresh/Retry
+can recover; a second choice must not clear the failure or bypass recovery.
+
+### 4. Validation and error matrix
+
+| Condition | Delivered result |
+| --- | --- |
+| Wrong backend/workspace; absent retained session | Scope validation error; `NotOpen` respectively |
+| Existing settings operation | `Busy`; retain the in-flight operation |
+| Start reservation without generation | `Starting`; no local mutation |
+| Dormant accepted-outcome Sync/UnknownOutcome | `Busy`; preserve failure/context/confirmation across repeated refusals |
+| Closing/workspace preparation, active work, catalog loading or deferred prompt | `Busy`; no start/setter |
+| Unknown model/provider, missing SDK default/capabilities, unknown or unsupported thinking, mismatched levels_model | `Rejected`, visible through settings query/event |
+| Successful local choice | `Applied { revision: 0 }`; local explicit choice, no runtime confirmation/lease |
+| Successful dormant Refresh/Retry | SDK facts/default adoption; preserve explicit choice; no accepted setter replay |
+| Offline catalog failure | `ReadFailed`; retained Read failure/catalog diagnostic |
+| Attached generation | Existing acknowledgement-before-read contract remains in force |
+
+### 5. Good, base and bad cases
+
+Good: two dormant tabs independently select A/low and B/off while Refresh/Retry
+changes the workspace default for an untouched third tab. Base: a valid model
+choice adopts its SDK default without starting Pi. Bad: replacing UnknownOutcome
+with generic Busy on the first refusal, then accepting the second choice.
+
+### 6. Executed tests and evidence
+
+Preserve `dormant_local_choices_are_independent_validated_and_refresh_preserves_explicit_selection`,
+`dormant_settings_refuse_overlapping_operations_and_workspace_transition_without_starting`
+and `dormant_choices_preserve_accepted_setter_failure_until_explicit_recovery`.
+The recovery regression uses actual issued setter/read IDs and production exit
+routing for unacknowledged setter exit and post-ack confirming-read failure then
+exit. Three refused choices retain complete query/event snapshots; actual start
+and setter counts stay unchanged through explicit Retry/Refresh and later choices.
+Timeout-to-dormant composition is source-traced, with unchanged attached timeout
+controls; no separate dormant timeout fixture was added or run.
+
+Independent `/tmp/mpi-check/dormant-recheck-kzff57qi/` receipts record backend
+37/0/0 (223 filtered), sessions 64/0/0 (196 filtered), strict Clippy, scoped rustfmt
+and diff-check exit 0. All 298 compiled inputs match before/after and the live
+documentation-start checkout. Detailed hashes, original REWORK and assertion
+inventory are in the task's `research/verified-dormant-selection-and-next-opening.md`.
+No Cargo checks were rerun for this documentation update.
+
+### 7. Wrong versus correct
+
+```text
+wrong: uncertain failure -> choice refusal replaces failure -> next choice succeeds
+correct: uncertain failure -> repeated Busy with unchanged failure -> explicit Refresh/Retry
+```
+
+The independent PASS closes only this increment. Original full UI 521/18 and
+workspace fmt exit 1 remain unresolved; native and installed-SDK acceptance
+remain unverified.
+
 ## Session-free SDK read-only storage contract
 
 ### 1. Scope and trigger

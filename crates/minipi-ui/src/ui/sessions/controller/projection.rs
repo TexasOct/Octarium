@@ -1,8 +1,8 @@
 use super::response_text_list;
 use super::{
-    ActivityState, AppContext, DecodedRecord, HistoryApplyMode, HistoryEffect, Instant, Path,
-    PiEvent, RoutedEvent, RpcResponse, RuntimeEvent, RuntimeEventKind, RuntimeState, SessionId,
-    Value, decode_history_batch, json,
+    ActivityState, AppContext, DecodedRecord, DiagnosticOrigin, HistoryApplyMode, HistoryEffect,
+    Instant, Path, PiEvent, RoutedEvent, RpcResponse, RuntimeEvent, RuntimeEventKind, RuntimeState,
+    SessionId, Value, decode_history_batch, json,
 };
 use super::{SessionController, SessionRuntime};
 
@@ -330,11 +330,23 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
     }
 
     pub(super) fn diagnostic<C: AppContext>(&self, id: &SessionId, message: String, cx: &mut C) {
+        self.diagnostic_with_origin(id, message, DiagnosticOrigin::Unspecified, cx);
+    }
+
+    /// Pushes a stream diagnostic whose origin decides whether its row may offer
+    /// a retry. The origin is never derived from the message text.
+    pub(super) fn diagnostic_with_origin<C: AppContext>(
+        &self,
+        id: &SessionId,
+        message: String,
+        origin: DiagnosticOrigin,
+        cx: &mut C,
+    ) {
         if let Some(resource) = self.resource(id) {
             resource.update(cx, |resource, cx| {
                 resource
                     .conversation_mut()
-                    .apply(PiEvent::Diagnostic(message));
+                    .apply(PiEvent::Diagnostic { message, origin });
                 cx.notify();
             });
         }

@@ -17,6 +17,7 @@
 //! stays in `src/pi`. The shell installs a [`SubmitSink`] when it mounts the
 //! panel so rendering never reaches into the runtime supervisor.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
@@ -29,7 +30,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Subscription, Window, div, px,
+    Subscription, Window, canvas, div, px,
 };
 
 use serde_json::{Value, json};
@@ -106,6 +107,30 @@ struct FallbackTitle {
     marked: SharedString,
 }
 
+/// Retained pane geometry for one session panel.
+///
+/// GPUI allocates this panel inside a dock pane, so the pane can change size
+/// while the window viewport stays fixed. A prepaint probe records the panel's
+/// actual bounds; the render pass consumes that measurement and only reuses the
+/// retained transcript composition while it still matches the size the last
+/// composition was built against. A disagreeing measurement requests one
+/// coalesced follow-up frame, so a pane resize reaches the composition even
+/// though nothing else dirties the panel.
+///
+/// The state is shared by reference-counted cells instead of being re-entered
+/// through the entity, so the prepaint probe and its follow-up callback never
+/// call back into the panel while a frame is being drawn.
+struct PaneGeometry {
+    /// Pane size measured during the most recent prepaint; `None` until the
+    /// probe has run at least once.
+    measured: Cell<Option<gpui_kit::Size<gpui_kit::Pixels>>>,
+    /// Size the retained composition was last built against. Before the first
+    /// pane measurement this holds the window viewport as a stand-in.
+    composed: Cell<Option<gpui_kit::Size<gpui_kit::Pixels>>>,
+    /// A changed measurement already requested its one follow-up refresh.
+    refresh_scheduled: Cell<bool>,
+}
+
 pub(in crate::ui) struct SessionPanel {
     /// Shared with virtual row closures; each panel retains its own locale state.
     locale: locale::SessionLocale,
@@ -125,7 +150,7 @@ pub(in crate::ui) struct SessionPanel {
     migrated_legacy: bool,
     navigation_source: Option<(presentation::SourceKey, u64)>,
     frame_pending: bool,
-    rendered_size: Option<gpui_kit::Size<gpui_kit::Pixels>>,
+    pane_geometry: Rc<PaneGeometry>,
     render_inputs_dirty: bool,
     synchronized_stream: Option<(u64, u64)>,
     synchronized_phase: Option<(ConversationPhase, bool)>,
@@ -141,6 +166,10 @@ pub(in crate::ui) struct SessionPanel {
     thinking_trigger_focus: FocusHandle,
     settings_sink: Option<SettingsSink>,
     file_open_sink: Option<FileOpenSink>,
+    /// Full-size image opened from an expanded payload thumbnail. The panel
+    /// owns it, so a locale switch reformats the overlay and closing the session
+    /// drops it with the panel.
+    image_viewer: Option<image_viewer::ViewerImage>,
     /// Per-panel single-line answer for an `Input` extension request.
     ///
     /// Retained by the panel so two open tabs never share one dialog buffer and
@@ -186,7 +215,9 @@ mod activity;
 mod composer;
 mod content;
 mod extensions;
+mod image_viewer;
 mod information;
+mod layout;
 mod locale;
 mod markdown;
 pub(in crate::ui) use markdown::{FileOpenHost, FileOpenSink, FileTarget};
@@ -235,7 +266,7 @@ impl SessionPanel {
             "session panel must use the resource that owns its session identity"
         );
         let mut projection = presentation::Presentation::default();
-        projection.update(resource.read(cx), |_, _| true);
+        projection.update_read(resource.read(cx).transcript_read(), |_, _| true);
         let scroller =
             cx.new(|cx| scroller::TranscriptScrollerState::new(projection.rows.len(), cx));
         let presentation = Rc::new(std::cell::RefCell::new(projection));
@@ -300,7 +331,11 @@ impl SessionPanel {
             migrated_legacy: false,
             navigation_source: None,
             frame_pending: false,
-            rendered_size: None,
+            pane_geometry: Rc::new(PaneGeometry {
+                measured: Cell::new(None),
+                composed: Cell::new(None),
+                refresh_scheduled: Cell::new(false),
+            }),
             render_inputs_dirty: true,
             synchronized_stream: None,
             synchronized_phase: None,
@@ -316,6 +351,7 @@ impl SessionPanel {
             thinking_trigger_focus: cx.focus_handle(),
             settings_sink: None,
             file_open_sink: None,
+            image_viewer: None,
             extension_input,
             extension_editor,
             bound_extension_request: initial_extension_request,
@@ -487,6 +523,40 @@ impl SessionPanel {
         }
         cx.notify();
     }
+
+    /// Records the panel's actual bounds during prepaint and coalesces one
+    /// follow-up frame when they no longer match the retained composition.
+    ///
+    /// The probe is an absolutely positioned canvas, so it adds no layout of its
+    /// own. It shares [`PaneGeometry`] with the render pass rather than reaching
+    /// back into the panel, and the follow-up asks for a redraw with
+    /// `App::notify` instead of re-entering the entity while a frame is drawn.
+    /// The refresh is requested only while the measurement disagrees with the
+    /// last composition, so stable frames never schedule another one.
+    fn pane_geometry_probe(&self, cx: &Context<Self>) -> impl IntoElement {
+        let geometry = self.pane_geometry.clone();
+        let entity_id = cx.entity_id();
+        canvas(
+            move |bounds, window, _cx| {
+                let size = bounds.size;
+                geometry.measured.set(Some(size));
+                if geometry.composed.get() != Some(size)
+                    && !geometry.refresh_scheduled.replace(true)
+                {
+                    let geometry = geometry.clone();
+                    window.on_next_frame(move |_, cx| {
+                        geometry.refresh_scheduled.set(false);
+                        if geometry.composed.get() != geometry.measured.get() {
+                            cx.notify(entity_id);
+                        }
+                    });
+                }
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .size_full()
+    }
 }
 
 /// Draft slot a composer writes into.
@@ -550,6 +620,15 @@ impl BasePanel for SessionPanel {
 }
 
 impl SessionPanel {
+    /// Opens one prepared payload image in the panel's full-size overlay.
+    pub(super) fn open_image_viewer(
+        &mut self,
+        image: std::sync::Arc<gpui_kit::Image>,
+        text: SharedString,
+    ) {
+        self.image_viewer = Some(image_viewer::ViewerImage { image, text });
+    }
+
     fn session_title(&self, summary: &crate::domain::SessionSummary, unread: bool) -> SharedString {
         if let Some(first) = summary.name_display.as_ref().or_else(|| {
             summary
@@ -624,12 +703,21 @@ impl Render for SessionPanel {
         let tokens = MaterialTokens::current(cx);
         // Descendant list/motion invalidation reaches this shell in GPUI. Only
         // explicit panel/resource changes or geometry changes refresh the
-        // retained transcript renderer and its composition inputs.
+        // retained transcript renderer and its composition inputs. The window
+        // viewport stays fixed when the dock resizes this pane, so the retained
+        // composition keys off the panel's own measured bounds; the viewport
+        // only stands in until the first prepaint measurement arrives.
+        let geometry_input = self
+            .pane_geometry
+            .measured
+            .get()
+            .unwrap_or_else(|| window.viewport_size());
+        let geometry_changed = self.pane_geometry.composed.get() != Some(geometry_input);
         let wheel_only = !self.render_inputs_dirty
-            && self.rendered_size == Some(window.viewport_size())
+            && !geometry_changed
             && !self.presentation.borrow().pending
             && self.restore_request.is_none();
-        self.rendered_size = Some(window.viewport_size());
+        self.pane_geometry.composed.set(Some(geometry_input));
         self.render_inputs_dirty = false;
         if !wheel_only {
             self.sync_rows(cx);
@@ -705,10 +793,14 @@ impl Render for SessionPanel {
             window,
             cx,
         );
-        div()
+        let mut panel = div()
             .size_full()
             .min_w_0()
             .v_flex()
+            // The panel is the positioning context for the image-viewer overlay,
+            // which mounts above the transcript and composer.
+            .relative()
+            .child(self.pane_geometry_probe(cx))
             // This panel paints the dock card's bottom strip, so it owns the
             // card's bottom corners. GPUI clips with a rectangle only, so a
             // rounded ancestor background cannot round a child that paints over
@@ -745,7 +837,15 @@ impl Render for SessionPanel {
                 self.render_extension_widgets(&tokens, cx),
                 |panel, widgets| panel.child(widgets),
             )
-            .child(self.render_composer(&tokens, window, cx))
+            .child(self.render_composer(&tokens, window, cx));
+        if let Some(viewer) = self.image_viewer.clone() {
+            let close: image_viewer::ViewerClose = Rc::new(cx.listener(|panel, _, _, cx| {
+                panel.image_viewer = None;
+                cx.notify();
+            }));
+            panel = panel.child(image_viewer::render(&viewer, &tokens, &self.locale, close));
+        }
+        panel
     }
 }
 

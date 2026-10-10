@@ -24,11 +24,10 @@ use std::path::PathBuf;
 use std::time::{Instant, UNIX_EPOCH};
 
 use minipi_api::commands::{
-    CommandResult, DeliveryReceipt, ExtensionAnswer, PromptMode, ReleasePreparation,
-    SettingsIntent, ThinkingChoice,
+    CommandResult, ExtensionAnswer, PromptMode, ReleasePreparation, SettingsIntent, ThinkingChoice,
 };
 use minipi_api::events::BackendEvent;
-use minipi_api::identity::{PreparationToken, RequestId, RuntimeLease, SessionKey, WorkspaceKey};
+use minipi_api::identity::{PreparationToken, RuntimeLease, SessionKey, WorkspaceKey};
 use minipi_api::queries::QueryResult;
 use minipi_api::snapshots::{ReleaseProgress, SessionRecord};
 use minipi_api::{BackendError, ErrorCode};
@@ -41,25 +40,9 @@ use crate::sessions::{SettingsFailureKind, SettingsStage};
 
 use super::{LocalBackendWorker, SessionClosePreparation, WorkspaceReleasePreparation};
 
-/// Prompt text sent for one delivery. `PromptMode::Prompt` is the plain
-/// first-turn prompt; Steer/FollowUp set Pi's streaming behavior.
-fn prompt_command(text: &str, mode: PromptMode) -> serde_json::Value {
-    let mut command = serde_json::json!({"type": "prompt", "message": text.trim()});
-    match mode {
-        PromptMode::Prompt => {}
-        PromptMode::Steer => {
-            command["streamingBehavior"] = serde_json::Value::String("steer".to_owned());
-        }
-        PromptMode::FollowUp => {
-            command["streamingBehavior"] = serde_json::Value::String("followUp".to_owned());
-        }
-    }
-    command
-}
-
 /// Maps an execution refusal onto the API error vocabulary. Refusals are typed
 /// and carry no fabricated receipt.
-fn feedback_error(session: &SessionKey, feedback: ExecutionFeedback) -> BackendError {
+pub(super) fn feedback_error(session: &SessionKey, feedback: ExecutionFeedback) -> BackendError {
     let code = match feedback {
         ExecutionFeedback::NotOpen => ErrorCode::NotOpen,
         ExecutionFeedback::Starting => ErrorCode::Starting,
@@ -77,7 +60,7 @@ fn feedback_error(session: &SessionKey, feedback: ExecutionFeedback) -> BackendE
 }
 
 /// The composer delivery mode for one prompt mode.
-fn composer_for(mode: PromptMode) -> (bool, ComposerMode) {
+pub(super) fn composer_for(mode: PromptMode) -> (bool, ComposerMode) {
     match mode {
         PromptMode::Prompt => (false, ComposerMode::Steer),
         PromptMode::Steer => (true, ComposerMode::Steer),
@@ -100,7 +83,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
 
     /// Rejects a session reference that is not scoped to this backend's
     /// workspace before any service call or resource mutation.
-    fn validate_session(&self, key: &SessionKey) -> Result<(), BackendError> {
+    pub(super) fn validate_session(&self, key: &SessionKey) -> Result<(), BackendError> {
         self.inner
             .identity
             .service
@@ -121,7 +104,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
 
     /// Resolves the workspace root captured for a workspace from the durable
     /// registry. It never falls back to the process working directory.
-    fn workspace_root(&self, key: &WorkspaceKey) -> Result<PathBuf, BackendError> {
+    pub(super) fn workspace_root(&self, key: &WorkspaceKey) -> Result<PathBuf, BackendError> {
         let (definition, project) = self
             .state
             .registry
@@ -134,6 +117,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     /// Builds the dormant summary for a session identity. Opening reads history
     /// and catalogs without starting Pi.
     fn dormant_summary(&self, key: &SessionKey) -> Result<SessionSummary, BackendError> {
+        if let Some(summary) = self.state.catalog.sessions.get(&key.session) {
+            return Ok(summary.clone());
+        }
         Ok(SessionSummary {
             id: key.session.clone(),
             session_file: None,
@@ -155,6 +141,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         if already {
             return Ok(false);
         }
+        self.ensure_opening_workspace(&key.workspace)?;
         let summary = self.dormant_summary(key)?;
         self.state
             .runtime
@@ -162,13 +149,17 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         self.state
             .sessions
             .insert(key.session.clone(), SessionResource::new(summary.clone()));
+        self.state.extensions.pending.remove(&key.session);
+        self.state.editor_text.invalidate(&key.session);
         self.state.catalog.merge_discovered([summary]);
+        self.register_opening(key);
         self.publish_session(&key.session)?;
         Ok(true)
     }
 
     /// Publishes a fresh projected snapshot of one retained session.
     pub(super) fn publish_session(&mut self, id: &SessionId) -> Result<(), BackendError> {
+        self.reconcile_session_editor_text(id);
         let key = SessionKey {
             workspace: self.state.workspace.clone(),
             session: id.clone(),
@@ -176,7 +167,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let Some(resource) = self.state.sessions.get(id) else {
             return Ok(());
         };
-        let snapshot = super::session_snapshot(resource, &key);
+        let snapshot = super::session_snapshot(
+            resource,
+            &key,
+            &self.inner.identity.service,
+            self.state.opening.snapshot(id),
+            self.extension_version(id),
+            self.state.editor_text.snapshot(id),
+        );
         self.inner.hub.publish(|state| {
             match state
                 .sessions
@@ -223,112 +221,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         Ok(CommandResult::SessionOpened(key))
     }
 
-    pub(super) fn prompt(
-        &mut self,
-        request: RequestId,
-        session: SessionKey,
-        text: String,
-        mode: PromptMode,
-    ) -> Result<CommandResult, BackendError> {
-        self.validate_session(&session)?;
-        if text.trim().is_empty() {
-            return Err(BackendError::new(
-                ErrorCode::InvalidInput,
-                "prompt text is empty",
-            ));
-        }
-        if !self.is_open(&session.session) {
-            return Err(BackendError::new(ErrorCode::NotOpen, "session is not open"));
-        }
-        let (queue, composer) = composer_for(mode);
-        // Capture the effective selection at the moment the first prompt is
-        // sent, so the session is never started from an earlier state.
-        let selection = self.startup_selection(&session.session);
-        let readiness = self
-            .state
-            .runtime
-            .ensure_runtime(&session.session, selection)
-            .map_err(|feedback| feedback_error(&session, feedback))?;
-        match readiness {
-            ExecutionReady::Attached => {
-                match self
-                    .state
-                    .runtime
-                    .send_command(&session.session, prompt_command(&text, mode))
-                {
-                    Ok(_request_id) => {
-                        let lease = self.lease_for(&session);
-                        let version = self
-                            .state
-                            .runtime
-                            .deferred_prompt(&session.session)
-                            .map(|receipt| receipt.version);
-                        Ok(CommandResult::Delivered(DeliveryReceipt {
-                            lease,
-                            request,
-                            prompt_version: version,
-                        }))
-                    }
-                    Err(ExecutionFeedback::Busy) => {
-                        // A contended runtime defers the intent without replay;
-                        // the deferred prompt carries its own version so the
-                        // client can retry exactly once.
-                        self.state.runtime.defer_prompt(
-                            &session.session,
-                            text.clone(),
-                            queue,
-                            composer,
-                        );
-                        Ok(CommandResult::Delivered(
-                            self.deferred_receipt(request, &session),
-                        ))
-                    }
-                    Err(feedback) => Err(feedback_error(&session, feedback)),
-                }
-            }
-            ExecutionReady::Starting => {
-                // A start is in flight: hold the first prompt as a deferred
-                // intent so it is delivered exactly once on attachment.
-                self.state
-                    .runtime
-                    .defer_prompt(&session.session, text.clone(), queue, composer);
-                Ok(CommandResult::Delivered(
-                    self.deferred_receipt(request, &session),
-                ))
-            }
-        }
-    }
-
-    /// A receipt for a deferred prompt. The backend correlation is the admitted
-    /// request id; the prompt version identifies the deferred intent so the
-    /// client can retry it exactly once.
-    fn deferred_receipt(&self, request: RequestId, session: &SessionKey) -> DeliveryReceipt {
-        let version = self
-            .state
-            .runtime
-            .deferred_prompt(&session.session)
-            .map(|receipt| receipt.version);
-        DeliveryReceipt {
-            lease: self.lease_for(session),
-            request,
-            prompt_version: version,
-        }
-    }
-
-    /// The exact generation receipt for a session, or a zero-generation lease
-    /// placeholder for a dormant identity.
-    fn lease_for(&self, session: &SessionKey) -> RuntimeLease {
-        self.state
-            .runtime
-            .lease(&session.session)
-            .unwrap_or_else(|| RuntimeLease {
-                service: self.service_id(),
-                session: session.clone(),
-                generation: 0,
-            })
-    }
-
-    fn startup_selection(&self, id: &SessionId) -> RecordedSelection {
+    pub(super) fn startup_selection(&self, id: &SessionId) -> RecordedSelection {
         self.state
             .sessions
             .get(id)
@@ -386,15 +279,76 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .get_mut(&session.session)
                 .ok_or_else(|| BackendError::new(ErrorCode::NotOpen, "session is not open"))?;
             // Validate lifecycle: a settled settings operation is single-flight.
-            if resource.settings.operation.is_some() {
+            if resource.settings.operation.is_some()
+                && !(resource.settings.catalog_loading
+                    && matches!(intent, SettingsIntent::Refresh | SettingsIntent::Retry))
+            {
                 return Err(BackendError::new(
                     ErrorCode::Busy,
                     "a settings operation is already in flight",
                 ));
             }
         }
+        if self.state.runtime.generation(&session.session).is_none() {
+            if self.state.runtime.is_starting(&session.session) {
+                return Err(BackendError::new(
+                    ErrorCode::Starting,
+                    "runtime start is in flight",
+                ));
+            }
+            let resource = self
+                .state
+                .sessions
+                .get_mut(&session.session)
+                .expect("validated open");
+            if matches!(
+                intent,
+                SettingsIntent::Model(_) | SettingsIntent::Thinking(_)
+            ) && resource.settings.failure.as_ref().is_some_and(|failure| {
+                matches!(
+                    failure.kind,
+                    SettingsFailureKind::Sync | SettingsFailureKind::UnknownOutcome
+                )
+            }) {
+                // Refusing a new choice must retain the accepted setter's
+                // failure and confirmation until explicit recovery.
+                self.publish_session(&session.session)?;
+                let mut error = BackendError::new(
+                    ErrorCode::Busy,
+                    "Refresh or retry settings before changing the local selection",
+                );
+                error.resource = Some(Box::new(minipi_api::identity::ResourceKey::Session(
+                    session.clone(),
+                )));
+                return Err(error);
+            }
+            if !matches!(
+                resource.close_phase(),
+                crate::sessions::resource::ClosePhase::Open
+            ) || resource.workspace_switch_prepared()
+            {
+                resource.settings.fail(
+                    SettingsFailureKind::Busy,
+                    "Session is closing or switching workspace",
+                );
+                self.publish_session(&session.session)?;
+                return Err(BackendError::new(
+                    ErrorCode::Busy,
+                    "Session is closing or switching workspace",
+                ));
+            }
+            if matches!(
+                intent,
+                SettingsIntent::Model(_) | SettingsIntent::Thinking(_)
+            ) {
+                return self.apply_local_choice(&session, intent);
+            }
+        }
         match intent {
             SettingsIntent::Refresh | SettingsIntent::Retry => {
+                if self.state.runtime.generation(&session.session).is_some() {
+                    return self.refresh_attached_settings(&session);
+                }
                 // Read the workspace's offline model/thinking catalog without
                 // starting Pi, then publish the refreshed snapshot. A read
                 // failure is recorded on the settings and reported as a typed
@@ -427,6 +381,114 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
     }
 
+    fn apply_local_choice(
+        &mut self,
+        session: &SessionKey,
+        intent: SettingsIntent,
+    ) -> Result<CommandResult, BackendError> {
+        let prompt_waits_for_reads = self.prompt_waits_for_reads(&session.session);
+        let resource = self
+            .state
+            .sessions
+            .get_mut(&session.session)
+            .expect("validated open");
+        if !matches!(
+            resource.close_phase(),
+            crate::sessions::resource::ClosePhase::Open
+        ) || resource.workspace_switch_prepared()
+            || resource.has_active_work()
+            || resource.settings.catalog_loading
+            || self
+                .state
+                .runtime
+                .deferred_prompt(&session.session)
+                .is_some()
+                && !prompt_waits_for_reads
+        {
+            resource
+                .settings
+                .fail(SettingsFailureKind::Busy, "Wait until the session settles");
+            self.publish_session(&session.session)?;
+            return Err(BackendError::new(
+                ErrorCode::Busy,
+                "Wait until the session settles",
+            ));
+        }
+        let settings = &mut resource.settings;
+        let result = match intent {
+            SettingsIntent::Model(choice) => {
+                let identity = crate::pi::protocol::ModelIdentity {
+                    provider: choice.provider,
+                    id: choice.id,
+                };
+                let model = settings
+                    .models
+                    .iter()
+                    .find(|m| m.identity() == identity)
+                    .cloned();
+                let capability = settings
+                    .local_capabilities
+                    .iter()
+                    .find(|c| c.model == identity);
+                match (model, capability) {
+                    (Some(model), Some(capability))
+                        if capability.default_thinking.is_known()
+                            && capability.levels.contains(&capability.default_thinking) =>
+                    {
+                        settings.local = Some(crate::pi::protocol::SelectionSnapshot {
+                            session_id: session.session.0.clone(),
+                            model: Some(model),
+                            thinking_level: Some(capability.default_thinking.clone()),
+                            is_streaming: None,
+                            is_compacting: None,
+                            session_name: None,
+                            session_file: None,
+                        });
+                        settings.sync_local_levels();
+                        Ok(())
+                    }
+                    _ => Err("Model capabilities are unavailable"),
+                }
+            }
+            SettingsIntent::Thinking(ThinkingChoice(level)) => {
+                let level = crate::pi::protocol::ThinkingLevel::from(level);
+                let model = settings.local.as_ref().and_then(|s| s.model.as_ref());
+                if level.is_known()
+                    && settings.levels.contains(&level)
+                    && model.is_some_and(|m| Some(m.identity()) == settings.levels_model)
+                    && settings.local_capabilities.iter().any(|c| {
+                        Some(&c.model) == settings.levels_model.as_ref()
+                            && c.levels.contains(&level)
+                    })
+                {
+                    settings
+                        .local
+                        .as_mut()
+                        .expect("validated selection")
+                        .thinking_level = Some(level);
+                    Ok(())
+                } else {
+                    Err("Thinking level is unavailable for this model")
+                }
+            }
+            _ => unreachable!(),
+        };
+        if let Err(message) = result {
+            settings.fail(SettingsFailureKind::Rejected, message);
+            self.publish_session(&session.session)?;
+            let mut error = BackendError::new(ErrorCode::Rejected, message);
+            error.resource = Some(Box::new(minipi_api::identity::ResourceKey::Session(
+                session.clone(),
+            )));
+            return Err(error);
+        }
+        settings.local_explicit = true;
+        settings.runtime_confirmed = false;
+        settings.failure = None;
+        self.publish_session(&session.session)?;
+        Ok(CommandResult::Applied { revision: 0 })
+    }
+
     /// Reads the workspace's offline model/thinking catalog without starting Pi
     /// and adopts it into the session settings. A read failure is recorded as a
     /// typed settings failure; a success replaces the catalog and re-derives
@@ -435,48 +497,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         &mut self,
         session: &SessionKey,
     ) -> Result<CommandResult, BackendError> {
-        let workspace_root = self.workspace_root(&session.workspace)?;
-        let read = (self.state.offline_reader)(&workspace_root);
-        let resource = self
-            .state
-            .sessions
-            .get_mut(&session.session)
-            .ok_or_else(|| BackendError::new(ErrorCode::NotOpen, "session is not open"))?;
-        resource
-            .settings
-            .begin(SettingsStage::Loading, Instant::now());
-        match read {
-            Ok(settings) => {
-                resource.settings.models = settings.models;
-                resource.settings.local_capabilities = settings.capabilities;
-                resource.settings.local_default = Some(settings.default);
-                resource.settings.catalog_loading = false;
-                resource.settings.catalog_loaded = true;
-                resource.settings.catalog_error = None;
-                // The offline read supplies the model catalog and its levels in
-                // one pass, so the state and level facts are both complete; the
-                // loading stage (which already marks history done) can finish.
-                if let Some(operation) = resource.settings.operation.as_mut() {
-                    operation.state_done = true;
-                    operation.levels_done = true;
-                }
-                resource.settings.finish_if_ready();
-                self.publish_session(&session.session)?;
-                Ok(CommandResult::Applied { revision: 0 })
-            }
-            Err(message) => {
-                resource.settings.catalog_error = Some(message.clone());
-                resource
-                    .settings
-                    .fail(SettingsFailureKind::Read, message.clone());
-                self.publish_session(&session.session)?;
-                let mut error = BackendError::new(ErrorCode::ReadFailed, message);
-                error.resource = Some(Box::new(minipi_api::identity::ResourceKey::Session(
-                    session.clone(),
-                )));
-                Err(error)
-            }
-        }
+        self.start_opening_catalog(session)
     }
 
     /// Delivers one settings setter after ensuring a live generation. A start in
@@ -500,23 +521,34 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 "runtime start is in flight",
             ));
         }
+        self.sync_session_runtimes();
         if let Some(resource) = self.state.sessions.get_mut(&session.session) {
-            resource
+            let context = resource
                 .settings
                 .begin(SettingsStage::Setting, Instant::now());
+            self.state
+                .runtime
+                .set_settings_context(&session.session, context);
         }
-        self.state
+        let result = self
+            .state
             .runtime
             .send_command(&session.session, command)
             .map_err(|feedback| {
                 if let Some(resource) = self.state.sessions.get_mut(&session.session) {
-                    resource
-                        .settings
-                        .fail(SettingsFailureKind::Rejected, refusal);
+                    resource.settings.fail(
+                        if feedback == ExecutionFeedback::Busy {
+                            SettingsFailureKind::Busy
+                        } else {
+                            SettingsFailureKind::Rejected
+                        },
+                        refusal,
+                    );
                 }
                 feedback_error(session, feedback)
-            })?;
+            });
         self.publish_session(&session.session)?;
+        result?;
         Ok(CommandResult::Applied { revision: 0 })
     }
 
@@ -525,33 +557,18 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         lease: RuntimeLease,
     ) -> Result<CommandResult, BackendError> {
         self.validate_lease(&lease)?;
-        self.state
-            .runtime
-            .send_command(
-                &lease.session.session,
-                serde_json::json!({"type": "clear_queue"}),
-            )
-            .map_err(|feedback| feedback_error(&lease.session, feedback))?;
-        Ok(CommandResult::Applied { revision: 0 })
+        Err(BackendError::new(
+            ErrorCode::InvalidInput,
+            "queue control requires its original admitted completion",
+        ))
     }
 
     pub(super) fn stop_work(&mut self, lease: RuntimeLease) -> Result<CommandResult, BackendError> {
         self.validate_lease(&lease)?;
-        // Clear the queue first so queued prompts are returned; abort then stops
-        // the live turn. The clear acknowledgement precedes the abort, and this
-        // does not release the process.
-        self.state
-            .runtime
-            .send_command(
-                &lease.session.session,
-                serde_json::json!({"type": "clear_queue"}),
-            )
-            .map_err(|feedback| feedback_error(&lease.session, feedback))?;
-        self.state
-            .runtime
-            .send_command(&lease.session.session, serde_json::json!({"type": "abort"}))
-            .map_err(|feedback| feedback_error(&lease.session, feedback))?;
-        Ok(CommandResult::Applied { revision: 0 })
+        Err(BackendError::new(
+            ErrorCode::InvalidInput,
+            "queue control requires its original admitted completion",
+        ))
     }
 
     pub(super) fn release_session(
@@ -559,14 +576,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         lease: RuntimeLease,
     ) -> Result<CommandResult, BackendError> {
         self.validate_lease(&lease)?;
-        // Exact-generation stop/drain: schedule the stop for the leased
-        // generation only. The release acknowledgement is the matching stop
-        // outcome observed through the runtime service; this reports the
-        // scheduled lease.
-        self.state
-            .runtime
-            .stop_generation(lease.session.session.clone(), lease.generation);
-        Ok(CommandResult::Released { lease })
+        Err(BackendError::new(
+            ErrorCode::InvalidInput,
+            "release requires its original admitted completion",
+        ))
     }
 
     pub(super) fn prepare_session_close(
@@ -577,14 +590,23 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         if !self.is_open(&session.session) {
             return Err(BackendError::new(ErrorCode::NotOpen, "session is not open"));
         }
-        // Preparation captures the exact generation without releasing anything.
+        self.ensure_preparation_capacity()?;
+        // Preparation captures authority after retiring unsent prompt work.
+        self.reject_prompt(
+            &session.session,
+            ErrorCode::Rejected,
+            "session close is prepared",
+        );
         let generation = self.state.runtime.generation(&session.session);
+        let capture = self.capture_release_session(&session)?;
         let token = self.allocate_preparation();
         self.state.session_closes.insert(
             token.sequence,
             SessionClosePreparation {
                 session: session.clone(),
                 generation,
+                capture,
+                token: token.clone(),
             },
         );
         let lease = generation.map(|generation| RuntimeLease {
@@ -592,6 +614,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             session: session.clone(),
             generation,
         });
+        if self.state.editor_text.invalidate(&session.session) {
+            self.publish_session(&session.session)?;
+        }
         Ok(CommandResult::SessionClosePrepared {
             token,
             session,
@@ -616,6 +641,24 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         &mut self,
         token: PreparationToken,
     ) -> Result<CommandResult, BackendError> {
+        self.validate_release_token(&token)?;
+        let preparation = self
+            .state
+            .session_closes
+            .get(&token.sequence)
+            .ok_or_else(|| {
+                BackendError::new(
+                    ErrorCode::NotFound,
+                    "no session-close preparation for this token",
+                )
+            })?;
+        self.validate_release_capture(&preparation.capture)?;
+        if preparation.generation.is_some() {
+            return Err(BackendError::new(
+                ErrorCode::InvalidInput,
+                "attached close requires its original admitted completion",
+            ));
+        }
         let preparation = self.take_session_close(&token)?;
         let id = preparation.session.session.clone();
         // Revalidate the captured generation before acting. A generation that
@@ -628,30 +671,16 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 "session generation changed before commit",
             ));
         }
-        match preparation.generation {
-            Some(generation) => {
-                self.state.runtime.close_session(&id, Some(generation));
-                Ok(CommandResult::Released {
-                    lease: RuntimeLease {
-                        service: self.service_id(),
-                        session: preparation.session.clone(),
-                        generation,
-                    },
-                })
-            }
-            None => {
-                self.state.runtime.close_session(&id, None);
-                self.remove_session(&id)?;
-                Ok(CommandResult::Applied { revision: 0 })
-            }
-        }
+        self.state.runtime.close_session(&id, None);
+        self.remove_session(&id)?;
+        Ok(CommandResult::Applied { revision: 0 })
     }
 
     fn take_session_close(
         &mut self,
         token: &PreparationToken,
     ) -> Result<SessionClosePreparation, BackendError> {
-        token.service.validate_service(&self.service_id())?;
+        self.validate_release_token(token)?;
         let preparation = self
             .state
             .session_closes
@@ -665,6 +694,27 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         Ok(preparation)
     }
 
+    fn ensure_preparation_capacity(&mut self) -> Result<(), BackendError> {
+        while self.state.session_closes.len() + self.state.workspace_releases.len()
+            >= super::OUTCOME_CAPACITY
+        {
+            let terminal = self
+                .state
+                .workspace_releases
+                .iter()
+                .find(|(_, preparation)| preparation.terminal.as_ref().is_some_and(Result::is_ok))
+                .map(|(sequence, _)| *sequence);
+            let Some(sequence) = terminal else {
+                return Err(BackendError::new(
+                    ErrorCode::Busy,
+                    "preparation ownership capacity reached",
+                ));
+            };
+            self.state.workspace_releases.remove(&sequence);
+        }
+        Ok(())
+    }
+
     fn allocate_preparation(&mut self) -> PreparationToken {
         self.state.next_preparation = self.state.next_preparation.wrapping_add(1).max(1);
         PreparationToken {
@@ -674,7 +724,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
     }
 
-    fn remove_session(&mut self, id: &SessionId) -> Result<(), BackendError> {
+    pub(super) fn remove_session(&mut self, id: &SessionId) -> Result<(), BackendError> {
+        self.reject_prompt(id, ErrorCode::NotOpen, "session closed");
+        self.state.opening.sessions.remove(id);
+        self.state.opening.open_epochs.remove(id);
+        self.state.extensions.pending.remove(id);
+        self.state.editor_text.invalidate(id);
         self.state.sessions.remove(id);
         self.state.catalog.sessions.remove(id);
         self.state
@@ -699,26 +754,15 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         &mut self,
         lease: RuntimeLease,
         request: String,
+        version: minipi_api::identity::ExtensionRequestVersion,
         answer: ExtensionAnswer,
     ) -> Result<CommandResult, BackendError> {
-        self.validate_lease(&lease)?;
-        let mut response = serde_json::json!({"type": "extension_ui_response", "id": request});
-        match answer {
-            ExtensionAnswer::Cancel => {
-                response["cancelled"] = serde_json::Value::Bool(true);
-            }
-            ExtensionAnswer::Confirm(confirmed) => {
-                response["confirmed"] = serde_json::Value::Bool(confirmed);
-            }
-            ExtensionAnswer::Text(text) => {
-                response["value"] = serde_json::Value::String(text);
-            }
-        }
-        self.state
-            .runtime
-            .send_command(&lease.session.session, response)
-            .map_err(|feedback| feedback_error(&lease.session, feedback))?;
-        Ok(CommandResult::Applied { revision: 0 })
+        let key = lease.session.clone();
+        self.answer_extension(lease, request, version, answer)
+            .map_err(|mut error| {
+                error.resource = Some(Box::new(minipi_api::identity::ResourceKey::Session(key)));
+                error
+            })
     }
 
     pub(super) fn archive_session(
@@ -779,6 +823,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         workspace: WorkspaceKey,
     ) -> Result<CommandResult, BackendError> {
         self.validate_workspace(&workspace)?;
+        self.ensure_preparation_capacity()?;
         // Capture exactly the generations the retained sessions own now. Commit
         // revalidates them, so a session that starts or exits in between cannot
         // satisfy the captured leases.
@@ -794,8 +839,53 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             WorkspaceReleasePreparation {
                 workspace: workspace.clone(),
                 leases: leases.clone(),
+                captures: Vec::new(),
+                token: token.clone(),
+                approved: false,
+                committed: false,
+                terminal: None,
+                observers: Vec::new(),
+                progress: ReleaseProgress {
+                    pending: leases.clone(),
+                    released: Vec::new(),
+                    failures: Vec::new(),
+                },
             },
         );
+        self.invalidate_workspace_opening(&workspace);
+        let ids: Vec<_> = self.state.prompts.keys().cloned().collect();
+        for id in ids {
+            self.reject_prompt(&id, ErrorCode::Rejected, "Workspace release is prepared");
+        }
+        let captures = self
+            .state
+            .sessions
+            .keys()
+            .map(|id| {
+                self.capture_release_session(&SessionKey {
+                    workspace: workspace.clone(),
+                    session: id.clone(),
+                })
+            })
+            .collect::<Result<Vec<_>, _>>();
+        let captures = match captures {
+            Ok(captures) => captures,
+            Err(error) => {
+                self.state.workspace_releases.remove(&token.sequence);
+                return Err(error);
+            }
+        };
+        self.state
+            .workspace_releases
+            .get_mut(&token.sequence)
+            .expect("prepared token")
+            .captures = captures;
+        let ids: Vec<_> = self.state.sessions.keys().cloned().collect();
+        for id in ids {
+            if self.state.editor_text.invalidate(&id) {
+                self.publish_session(&id)?;
+            }
+        }
         Ok(CommandResult::Prepared(ReleasePreparation {
             token,
             leases,
@@ -806,7 +896,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         &mut self,
         token: PreparationToken,
     ) -> Result<QueryResult, BackendError> {
-        token.service.validate_service(&self.service_id())?;
+        self.validate_release_token(&token)?;
+        self.validate_workspace_capture(token.sequence)?;
         let preparation = self
             .state
             .workspace_releases
@@ -814,19 +905,6 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .ok_or_else(|| {
                 BackendError::new(ErrorCode::NotFound, "no workspace release for this token")
             })?;
-        // Every captured generation must still be the current one.
-        for lease in &preparation.leases {
-            let current = self.state.runtime.lease(&lease.session.session);
-            match current {
-                Some(current) => lease.validate_current(&current)?,
-                None => {
-                    return Err(BackendError::new(
-                        ErrorCode::StaleGeneration,
-                        "captured session no longer owns a generation",
-                    ));
-                }
-            }
-        }
         Ok(QueryResult::ReleaseValidated(ReleasePreparation {
             token,
             leases: preparation.leases.clone(),
@@ -838,7 +916,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         token: PreparationToken,
         leases: Vec<RuntimeLease>,
     ) -> Result<CommandResult, BackendError> {
-        token.service.validate_service(&self.service_id())?;
+        self.validate_release_token(&token)?;
+        self.validate_workspace_capture(token.sequence)?;
         let preparation = self
             .state
             .workspace_releases
@@ -852,6 +931,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 "approved leases do not match the prepared release",
             ));
         }
+        self.state
+            .workspace_releases
+            .get_mut(&token.sequence)
+            .expect("validated token")
+            .approved = true;
         Ok(CommandResult::Applied { revision: 0 })
     }
 
@@ -859,7 +943,19 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         &mut self,
         token: PreparationToken,
     ) -> Result<CommandResult, BackendError> {
-        token.service.validate_service(&self.service_id())?;
+        self.validate_release_token(&token)?;
+        if let Some(preparation) = self.state.workspace_releases.get(&token.sequence)
+            && preparation.committed
+        {
+            return Err(BackendError::new(
+                if preparation.terminal.is_some() {
+                    ErrorCode::NotFound
+                } else {
+                    ErrorCode::Rejected
+                },
+                "workspace release is committed and non-cancellable",
+            ));
+        }
         if self
             .state
             .workspace_releases
@@ -878,50 +974,18 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         &mut self,
         token: PreparationToken,
     ) -> Result<CommandResult, BackendError> {
-        token.service.validate_service(&self.service_id())?;
-        let preparation = self
-            .state
-            .workspace_releases
-            .remove(&token.sequence)
-            .ok_or_else(|| {
-                BackendError::new(ErrorCode::NotFound, "no workspace release for this token")
-            })?;
-        // Commit is not cancellable. Revalidate each captured generation, then
-        // schedule the exact stop. A stop failure after commit is partial
-        // teardown, never rollback.
-        let mut failures = Vec::new();
-        for lease in &preparation.leases {
-            match self.state.runtime.lease(&lease.session.session) {
-                Some(current) => {
-                    if let Err(error) = lease.validate_current(&current) {
-                        failures.push(error);
-                        continue;
-                    }
-                }
-                None => continue,
-            }
-            self.state
-                .runtime
-                .stop_generation(lease.session.session.clone(), lease.generation);
-        }
-        if !failures.is_empty() {
-            let mut error = BackendError::new(
-                ErrorCode::PartialTeardown,
-                "workspace release committed with unreleased sessions",
-            );
-            error.resource = Some(Box::new(minipi_api::identity::ResourceKey::Workspace(
-                preparation.workspace.clone(),
-            )));
-            return Err(error);
-        }
-        Ok(CommandResult::Applied { revision: 0 })
+        self.validate_release_token(&token)?;
+        Err(BackendError::new(
+            ErrorCode::InvalidInput,
+            "workspace commit requires its original admitted completion",
+        ))
     }
 
     pub(super) fn workspace_release_progress(
         &mut self,
         token: PreparationToken,
     ) -> Result<QueryResult, BackendError> {
-        token.service.validate_service(&self.service_id())?;
+        self.validate_release_token(&token)?;
         let preparation = self
             .state
             .workspace_releases
@@ -929,19 +993,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .ok_or_else(|| {
                 BackendError::new(ErrorCode::NotFound, "no workspace release for this token")
             })?;
-        let mut pending = Vec::new();
-        let mut released = Vec::new();
-        for lease in &preparation.leases {
-            match self.state.runtime.lease(&lease.session.session) {
-                Some(current) if &current == lease => pending.push(lease.clone()),
-                _ => released.push(lease.clone()),
-            }
+        let mut progress = preparation.progress.clone();
+        if !preparation.committed
+            && let Err(error) = self.validate_workspace_capture(token.sequence)
+        {
+            progress.failures.push(error);
         }
-        Ok(QueryResult::ReleaseProgress(ReleaseProgress {
-            pending,
-            released,
-            failures: Vec::new(),
-        }))
+        Ok(QueryResult::ReleaseProgress(progress))
     }
 
     // ---- Queries ----------------------------------------------------------
@@ -971,7 +1029,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(super) fn session_history(
         &mut self,
         session: SessionKey,
-        _since: Option<String>,
+        since: Option<String>,
     ) -> Result<QueryResult, BackendError> {
         self.validate_session(&session)?;
         let resource = self
@@ -979,18 +1037,39 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .sessions
             .get(&session.session)
             .ok_or_else(|| BackendError::new(ErrorCode::NotOpen, "session is not open"))?;
-        // The retained projection owns the applied history; a saved session
-        // file is read back into a batch without starting Pi. An identity whose
-        // file is absent reports an empty batch rather than fabricating entries.
-        let batch = match resource.summary().session_file.clone() {
-            Some(path) => crate::pi::history::saved::read_saved_history(&path, &session.session)
-                .map(|saved| saved.batch)
-                .map_err(|error| BackendError::new(ErrorCode::ReadFailed, error.to_string()))?,
-            None => minipi_domain::session::history::HistoryBatch {
-                entries: Vec::new(),
-                leaf_id: resource.conversation().leaf_id.clone(),
-            },
+        if let Some(error) = self
+            .state
+            .opening
+            .sessions
+            .get(&session.session)
+            .filter(|opening| {
+                resource.transcript_revision().sources == opening.source_revision
+                    && self.state.runtime.generation(&session.session).is_none()
+            })
+            .and_then(|opening| opening.history_error.as_ref())
+        {
+            return Err(error.clone());
+        }
+        let conversation = resource.conversation();
+        let start = match since {
+            None => 0,
+            Some(cursor) => conversation
+                .history_entries
+                .iter()
+                .position(|entry| entry.id.as_deref() == Some(&cursor))
+                .map(|index| index + 1)
+                .ok_or_else(|| {
+                    super::opening::session_error(
+                        &session,
+                        ErrorCode::Rejected,
+                        "History cursor is unavailable; request full history",
+                    )
+                })?,
         };
+        let batch = crate::pi::history::entry::decode_history_batch(serde_json::json!({
+            "entries": conversation.history_entries[start..].iter().map(|entry| entry.raw.clone()).collect::<Vec<_>>(),
+            "leafId": conversation.leaf_id,
+        }));
         Ok(QueryResult::History(batch))
     }
 
@@ -1006,12 +1085,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .ok_or_else(|| BackendError::new(ErrorCode::NotOpen, "session is not open"))?;
         Ok(QueryResult::Settings(Box::new(super::settings_snapshot(
             resource,
+            &session,
+            &self.inner.identity.service,
         ))))
     }
 
     // ---- Lease helpers ----------------------------------------------------
 
-    fn validate_lease(&self, lease: &RuntimeLease) -> Result<(), BackendError> {
+    pub(super) fn validate_lease(&self, lease: &RuntimeLease) -> Result<(), BackendError> {
         self.inner
             .identity
             .service

@@ -236,3 +236,115 @@ fn a_failed_worker_shutdown_is_reported_not_hidden() {
     let error = HostError::Backend("worker stopped".to_owned());
     assert!(error.to_string().contains("worker stopped"));
 }
+
+#[test]
+fn shutdown_timeout_cannot_become_success_on_a_second_call() {
+    let dir = tempdir().unwrap();
+    let metadata = UiMetadataStore::new(dir.path().join("ui-metadata.json"));
+    metadata.save(&UiStateV3::default()).unwrap();
+    let drafts = DraftStore::for_metadata_path(metadata.path());
+    let mut host = LocalBackendHost::open(&metadata, &drafts, None).unwrap();
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    host.worker = Some(std::thread::spawn(move || {
+        let _ = held.recv();
+    }));
+    assert!(host.shutdown(Duration::ZERO).is_err());
+    let second = host.shutdown(Duration::ZERO);
+    drop(release);
+    assert!(
+        second.is_err(),
+        "timeout is retained, even on repeated shutdown"
+    );
+}
+
+#[test]
+fn shutdown_worker_panic_is_retained_as_failure() {
+    let dir = tempdir().unwrap();
+    let metadata = UiMetadataStore::new(dir.path().join("ui-metadata.json"));
+    metadata.save(&UiStateV3::default()).unwrap();
+    let drafts = DraftStore::for_metadata_path(metadata.path());
+    let mut host = LocalBackendHost::open(&metadata, &drafts, None).unwrap();
+    host.worker = Some(std::thread::spawn(|| panic!("owned worker panic control")));
+    assert!(host.shutdown(Duration::from_secs(2)).is_err());
+    assert!(host.shutdown(Duration::from_secs(2)).is_err());
+}
+
+mod configured_discovery {
+    use super::{Duration, LocalBackendHost, activate, metadata_with_workspace, project_root};
+    use crate::persistence::{DraftStore, UiMetadataStore, paths_for_metadata_store};
+    use minipi_api::{Backend as _, Query, QueryResult, RequestPoll, WorkspaceKey};
+
+    #[test]
+    fn public_configured_open_and_published_open_use_exact_isolated_roots() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = project_root(dir.path());
+        let store = UiMetadataStore::new(dir.path().join("metadata.json"));
+        let state = metadata_with_workspace(&root);
+        store.save(&state).unwrap();
+        let drafts = DraftStore::for_metadata_path(store.path());
+        let adopted = activate(&paths_for_metadata_store(&store), &store, &drafts).unwrap();
+        let key = WorkspaceKey {
+            backend: adopted.backend_id,
+            workspace: state.active_workspace.unwrap(),
+        };
+        for (index, published) in [false, true].into_iter().enumerate() {
+            let sessions = dir.path().join(format!("override-{index}"));
+            std::fs::create_dir(&sessions).unwrap();
+            let id = format!("header-{index}");
+            let bytes = format!(
+                "{{\"type\":\"session\",\"version\":3,\"id\":{id},\"cwd\":{cwd}}}\n",
+                id = serde_json::to_string(&id).unwrap(),
+                cwd = serde_json::to_string(&root).unwrap()
+            );
+            let path = sessions.join("different-filename.jsonl");
+            std::fs::write(&path, &bytes).unwrap();
+            let mut host = if published {
+                LocalBackendHost::open_published_with_session_root_override(
+                    &store,
+                    Some(key.clone()),
+                    Some(sessions.clone()),
+                )
+            } else {
+                LocalBackendHost::open_with_session_root_override(
+                    &store,
+                    &drafts,
+                    Some(key.clone()),
+                    Some(sessions.clone()),
+                )
+            }
+            .unwrap();
+            assert_eq!(host.session_root_override.as_ref(), Some(&sessions));
+            let request = host
+                .handle()
+                .unwrap()
+                .query(Query::DiscoverSessions {
+                    workspace: key.clone(),
+                })
+                .unwrap();
+            let original = request.id().clone();
+            let RequestPoll::Ready(Ok(QueryResult::Sessions(records))) =
+                request.wait_timeout(Duration::from_secs(2)).unwrap()
+            else {
+                panic!("original discovery did not complete");
+            };
+            assert_eq!(records.len(), 1);
+            assert_eq!(records[0].key.workspace, key);
+            assert_eq!(records[0].key.session.0, id);
+            assert_eq!(records[0].summary.id, records[0].key.session);
+            assert_eq!(records[0].summary.session_file.as_ref(), Some(&path));
+            assert_eq!(request.id(), &original);
+            assert_eq!(std::fs::read(&path).unwrap(), bytes.as_bytes());
+            assert!(
+                host.backend
+                    .as_ref()
+                    .unwrap()
+                    .snapshot_subscribe(vec![], None)
+                    .unwrap()
+                    .snapshot
+                    .sessions
+                    .is_empty()
+            );
+            host.shutdown(Duration::from_secs(2)).unwrap();
+        }
+    }
+}

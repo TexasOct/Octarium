@@ -12,6 +12,8 @@ use std::{cell::RefCell, rc::Rc};
 
 const TEXT_BACKGROUND: u32 = 0x20f0b0;
 
+mod table_graphemes;
+
 struct Harness {
     state: Entity<TextViewState>,
     source: String,
@@ -630,6 +632,152 @@ fn production_theme_width_masks_and_table_scroll_remain_contained(cx: &mut TestA
 }
 
 #[gpui_kit::test]
+fn production_table_last_column_is_reachable_by_horizontal_wheel(cx: &mut TestAppContext) {
+    // Only the last column has inline code, giving its real painted chip a
+    // distinct surface role without changing the production table renderer.
+    let headings = (0..80)
+        .map(|index| {
+            if index == 79 {
+                "`LAST_COLUMN`".to_owned()
+            } else {
+                format!("field{index}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("|");
+    let source = format!(
+        "|{headings}|\n|{}|\n|{}|\n",
+        vec!["---"; 80].join("|"),
+        vec!["data"; 80].join("|")
+    );
+    let (harness, cx) = setup(cx, &source, 400.);
+    production(&harness, cx);
+    for appearance in [
+        crate::theme::AppearancePreference::Light,
+        crate::theme::AppearancePreference::Dark,
+    ] {
+        cx.update(|window, cx| {
+            crate::theme::apply_theme(crate::theme::ThemePreset::Teal, appearance, window, cx)
+        });
+        for width in [360.5, 400., 470.25, 880.] {
+            cx.simulate_resize(gpui_kit::size(px(width), px(900.)));
+            harness.update(cx, |harness, cx| {
+                harness.width = width;
+                // A new document identity starts the table at its left edge.
+                harness.production_id = format!("last-column-{appearance:?}-{width}");
+                cx.notify();
+            });
+            draw(cx);
+            let chip = cx.update(|_, cx| {
+                gpui_kit::Background::from(
+                    crate::theme::MaterialTokens::current(cx).surface_container_low,
+                )
+            });
+            let visible = |window: &Window| {
+                window.painted_quads().into_iter().any(|quad| {
+                    quad.background == chip
+                        && quad.bounds.size.width > gpui_kit::ScaledPixels::from(0.)
+                        && quad.bounds.size.height > gpui_kit::ScaledPixels::from(0.)
+                        && quad.bounds.left() >= quad.content_mask.bounds.left()
+                        && quad.bounds.right() <= quad.content_mask.bounds.right()
+                        && quad.bounds.top() >= quad.content_mask.bounds.top()
+                        && quad.bounds.bottom() <= quad.content_mask.bounds.bottom()
+                })
+            };
+            assert!(
+                !cx.update(|window, _| visible(window)),
+                "{appearance:?}/{width}: the last-column chip starts outside the mask"
+            );
+            let position = cx.update(|window, _| window.find("document-a").bounds().center());
+            cx.simulate_mouse_move(position, None, gpui_kit::Modifiers::default());
+            cx.simulate_event(gpui_kit::ScrollWheelEvent {
+                position,
+                delta: gpui_kit::ScrollDelta::Pixels(point(px(-100_000.), px(0.))),
+                touch_phase: gpui_kit::TouchPhase::Moved,
+                ..Default::default()
+            });
+            draw(cx);
+            cx.update(|window, _| {
+                if !visible(window) {
+                    let chips = window
+                        .painted_quads()
+                        .into_iter()
+                        .filter(|quad| quad.background == chip)
+                        .map(|quad| (quad.bounds, quad.content_mask.bounds))
+                        .collect::<Vec<_>>();
+                    eprintln!(
+                        "TABLE_LAST_COLUMN appearance={appearance:?} width={width} document={:?} chips={chips:?}",
+                        window.find("document-a").bounds()
+                    );
+                }
+            });
+            assert!(
+                cx.update(|window, _| visible(window)),
+                "{appearance:?}/{width}: scrolling to the right must expose the complete last-column chip"
+            );
+            assert_eq!(copy_production_at(point(px(12.), px(10.)), cx), source);
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn production_mixed_table_keeps_its_short_code_column_reachable(cx: &mut TestAppContext) {
+    let source = format!(
+        "|description|`LAST_COLUMN`|\n|---|---|\n|{}|data|\n",
+        "wide prose must wrap inside its column ".repeat(80)
+    );
+    let (harness, cx) = setup(cx, &source, 400.);
+    production(&harness, cx);
+    for appearance in [
+        crate::theme::AppearancePreference::Light,
+        crate::theme::AppearancePreference::Dark,
+    ] {
+        cx.update(|window, cx| {
+            crate::theme::apply_theme(crate::theme::ThemePreset::Teal, appearance, window, cx)
+        });
+        for width in [360.5, 400., 470.25, 880.] {
+            cx.simulate_resize(gpui_kit::size(px(width), px(900.)));
+            harness.update(cx, |harness, cx| {
+                harness.width = width;
+                harness.production_id = format!("mixed-column-{appearance:?}-{width}");
+                cx.notify();
+            });
+            draw(cx);
+            let position = cx.update(|window, _| window.find("document-a").bounds().center());
+            cx.simulate_mouse_move(position, None, gpui_kit::Modifiers::default());
+            cx.simulate_event(gpui_kit::ScrollWheelEvent {
+                position,
+                delta: gpui_kit::ScrollDelta::Pixels(point(px(-100_000.), px(0.))),
+                touch_phase: gpui_kit::TouchPhase::Moved,
+                ..Default::default()
+            });
+            draw(cx);
+            cx.update(|window, cx| {
+                let background = gpui_kit::Background::from(
+                    crate::theme::MaterialTokens::current(cx).surface_container_low,
+                );
+                let chips = window
+                    .painted_quads()
+                    .into_iter()
+                    .filter(|quad| quad.background == background)
+                    .collect::<Vec<_>>();
+                assert!(!chips.is_empty(), "the short code column must paint");
+                assert!(
+                    chips.iter().all(|quad| {
+                        quad.bounds.left() >= quad.content_mask.bounds.left()
+                            && quad.bounds.right() <= quad.content_mask.bounds.right()
+                            && quad.bounds.top() >= quad.content_mask.bounds.top()
+                            && quad.bounds.bottom() <= quad.content_mask.bounds.bottom()
+                    }),
+                    "{appearance:?}/{width}: the wide prose column must leave the code column readable: {chips:?}"
+                );
+            });
+            assert_eq!(copy_production_at(point(px(12.), px(10.)), cx), source);
+        }
+    }
+}
+
+#[gpui_kit::test]
 fn production_malformed_unicode_prefixes_copy_and_settle_without_panic(cx: &mut TestAppContext) {
     let (h, cx) = setup(cx, "before", 400.);
     production(&h, cx);
@@ -786,4 +934,40 @@ fn nested_extension_registry_and_fragments_are_reused_across_list_items(cx: &mut
         super::extension_builds_for(owner) - extensions,
         extension_delta
     );
+}
+
+/// A table cell wraps its text inside its column instead of letting the cell grow
+/// to its single-line content width. gpui-base floors a wrapping column at
+/// `clamp(cell_max_content / 2, 160, 480)`, so a cell whose text is far wider than
+/// that has to break across lines. The table still scrolls when the floored
+/// columns together exceed the frame, which the existing scroll test pins.
+/// A table cell wraps its text inside its column instead of letting the cell grow
+/// to its single-line content width. gpui-base floors a wrapping column at
+/// `clamp(cell_max_content / 2, 160, 480)`, so a cell whose text is far wider than
+/// that has to break across lines. The table still scrolls when the floored
+/// columns together exceed the frame, which the scroll test pins.
+#[gpui_kit::test]
+fn table_cells_wrap_inside_their_column(cx: &mut TestAppContext) {
+    let (h, cx) = setup(cx, "initial", 400.);
+    production(&h, cx);
+    let prose = "a sentence with spaces that should wrap inside a column ".repeat(4);
+    let table = format!("| 目录 | 角色 | 说明 |\n|---|---|---|\n| mr/ | {prose} | short |\n");
+    replace(&h, &table, cx);
+    cx.update(|window, _| {
+        // 480 is the renderer's per-column wrap cap; 16 is the cell padding.
+        let cap = gpui_kit::ScaledPixels::from((480. + 16.) * window.scale_factor());
+        let cells = window
+            .painted_quads()
+            .into_iter()
+            .filter(|q| q.background == gpui_kit::Background::from(gpui_kit::rgb(TEXT_BACKGROUND)))
+            .collect::<Vec<_>>();
+        assert!(!cells.is_empty(), "the fixture must paint table cells");
+        for cell in &cells {
+            assert!(
+                cell.bounds.size.width <= cap,
+                "a table cell kept its single-line width instead of wrapping: {:?} > {cap:?}",
+                cell.bounds.size.width
+            );
+        }
+    });
 }

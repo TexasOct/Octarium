@@ -34,8 +34,8 @@ use gpui_kit::{AppContext, Entity, Window};
 use serde_json::{Value, json};
 
 use crate::domain::{
-    ActivityState, ConversationPhase, HistoryApplyMode, HistoryEffect, RuntimeState, SessionId,
-    SessionSummary,
+    ActivityState, ConversationPhase, DiagnosticOrigin, HistoryApplyMode, HistoryEffect,
+    RuntimeState, SessionId, SessionSummary,
 };
 use crate::pi::history::entry::decode_history_batch;
 use crate::pi::protocol::{DecodedRecord, PiEvent, RpcResponse};
@@ -243,6 +243,7 @@ struct WorkspaceCommitRecord {
 /// `R` is the runtime backend: [`RuntimeSupervisor`] in production, a
 /// deterministic fake in tests.
 pub(in crate::ui) struct SessionController<R = RuntimeSupervisor> {
+    typed_client: Option<typed_client::TypedSessionClient>,
     sessions: HashMap<SessionId, OwnedSession>,
     /// Unsent creation titles survive dormant tab removal in this workspace.
     focused: Option<SessionId>,
@@ -336,7 +337,9 @@ mod lifecycle;
 mod opening;
 mod projection;
 mod runtime;
+mod typed_client;
 use backend::{SessionRuntime, WorkerSpawner};
+pub(in crate::ui) use typed_client::TypedCatalogOutcome;
 
 impl<R: SessionRuntime + 'static> SessionController<R> {
     fn with_runtime(runtime: R, workers: WorkerSpawner, session_root: PathBuf) -> Self {
@@ -346,6 +349,7 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
         let (load_tx, load_rx) = mpsc::channel();
         let (workspace_stop_failure_tx, workspace_stop_failure_rx) = mpsc::channel();
         Self {
+            typed_client: None,
             sessions: HashMap::new(),
             focused: None,
             runtime: Arc::new(Mutex::new(runtime)),
@@ -377,6 +381,53 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
             #[cfg(test)]
             performance: ControllerPerformance::default(),
         }
+    }
+
+    pub(in crate::ui) fn bind_typed_client(
+        &mut self,
+        backend: minipi_api::BackendHandle,
+        workspace: minipi_api::WorkspaceKey,
+        wake: Option<minipi_api::Wake>,
+    ) -> Result<(), minipi_api::BackendError> {
+        let mut client = typed_client::TypedSessionClient::new(backend, workspace, wake)?;
+        match client.bootstrap() {
+            Ok(_) => {}
+            Err(error) if error.code == minipi_api::ErrorCode::Busy => {}
+            Err(error) => return Err(error),
+        }
+        self.typed_client = Some(client);
+        Ok(())
+    }
+
+    pub(in crate::ui) fn typed_client_scope(
+        &self,
+    ) -> Option<(&minipi_api::WorkspaceKey, &minipi_api::ServiceId)> {
+        self.typed_client
+            .as_ref()
+            .map(|client| (client.workspace(), client.service()))
+    }
+
+    pub(in crate::ui) fn detach_typed_client(&mut self) {
+        self.typed_client = None;
+    }
+
+    pub(in crate::ui) fn discover_typed_catalog(
+        &mut self,
+        generation: u64,
+    ) -> Result<(), minipi_api::BackendError> {
+        self.typed_client
+            .as_mut()
+            .ok_or_else(|| {
+                minipi_api::BackendError::new(
+                    minipi_api::ErrorCode::NotFound,
+                    "no typed catalog binding",
+                )
+            })?
+            .start_catalog(generation)
+    }
+
+    pub(in crate::ui) fn poll_typed_catalog(&mut self) -> Option<TypedCatalogOutcome> {
+        self.typed_client.as_mut()?.take_catalog()
     }
 
     /// Installs the same thread-safe wake for completed workers and newly

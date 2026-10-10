@@ -28,16 +28,24 @@ use crate::ui::workspace::snapshot::encode_panel_state;
 
 mod composer;
 mod extensions;
+mod images;
 mod lifecycle;
 mod locale;
+mod markdown_chunk_layout;
 mod markdown_rendering;
 mod markdown_retention;
 mod opening;
+// Shared reading-column geometry tests.
+mod reading_layout;
 mod retained_commands;
 mod retained_text;
 mod retry;
+mod row_layout;
+mod scroll_layout;
 mod settings;
+mod text_layout;
 mod transcript;
+mod vertical_layout;
 mod viewport_text;
 
 struct Harness {
@@ -392,3 +400,5 @@ fn focus_extension_input(panel: &Entity<SessionPanel>, cx: &mut VisualTestContex
     });
     cx.update(|window, cx| focus.focus(window, cx));
 }
+
+mod typed_read;

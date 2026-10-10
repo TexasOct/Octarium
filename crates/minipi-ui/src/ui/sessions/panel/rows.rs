@@ -1,7 +1,8 @@
 //! Prose and placeholder adapters; information layout lives in information.rs.
 use super::locale::SessionLocale;
 use super::{
-    ConversationPhase, IconName, MarkerKind, MaterialTokens, MessageRole, RuntimeState, div, theme,
+    ConversationPhase, IconName, MarkerKind, MaterialTokens, MessageRole, RuntimeState, div,
+    layout, theme,
 };
 #[cfg(test)]
 use crate::domain::session::message::NormalizedMessage;
@@ -9,9 +10,17 @@ use crate::i18n::message::MessageId;
 use gpui_kit::component::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Hsla, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    Hsla, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
 };
+
+/// Horizontal padding the user bubble draws inside its tonal surface on each
+/// side. The bubble is a surface: its own frame reaches one padding past the
+/// shared text right edge so the text at the bubble's inner edge lands on the
+/// same boundary unboxed prose uses, rather than stopping one padding short of
+/// it. With the 16 px text inset this puts the bubble's outer right edge four
+/// pixels inside the reading column.
+pub(super) const BUBBLE_PADDING: Pixels = theme::spacing::MD;
 
 /// Compatibility observation for the first block of a source. Disclosure uses
 /// DisplayKey, so numeric navigation positions never own expansion state.
@@ -118,6 +127,11 @@ pub(super) fn prose_row(
             body = body.child(
                 div()
                     .id(("session-message-block", block_index))
+                    // A definite width, so the Markdown document measures and
+                    // wraps against the box it paints in instead of a wider
+                    // ancestor. Without it a long line could render past the
+                    // block and be cut at the column edge.
+                    .w_full()
                     .min_w_0()
                     .child(prose),
             );
@@ -128,10 +142,23 @@ pub(super) fn prose_row(
         content = content
             .w_auto()
             .max_w(gpui_kit::relative(0.8))
+            // The bubble's own right frame reaches one padding past the shared
+            // text right edge, so its inner text right edge lands on `T.right`
+            // and matches unboxed prose. The row still insets both sides
+            // symmetrically; only the bubble's surface overhangs by its own
+            // padding on the right.
+            .mr(-BUBBLE_PADDING)
             .rounded(theme::shape::APPEARANCE_PANEL)
             .bg(tokens.surface_container_high)
-            .px(theme::spacing::MD)
+            .px(BUBBLE_PADDING)
             .py(theme::spacing::SM);
+    } else {
+        // A Markdown body needs a definite render width, not a fit-content one.
+        // With `w_auto` the document measured its own natural width, so a wide
+        // block (a table, a long unbreakable token) could measure past the row and
+        // paint outside the boundary. Filling the bounded row gives the renderer
+        // the exact area it may use, and everything inside wraps to it.
+        content = content.w_full();
     }
     let role_label = super::locale::role(role)
         .map(|id| locale.text(id))
@@ -143,7 +170,12 @@ pub(super) fn prose_row(
             .min_w_0()
             .items_start()
             .when(user, |row| row.items_end())
-            .px(theme::spacing::XS)
+            // Symmetric side insets from the shared content-frame text inset.
+            // The reading column and the composer's frame share one pair of
+            // edges, so insetting both sides by the stream text inset keeps the
+            // stream's left and right boundaries identical, off the box edge,
+            // and inside the input container.
+            .px(layout::TEXT_INSET)
             .py(theme::spacing::XS)
             .child(
                 div()
@@ -178,7 +210,7 @@ pub(super) fn thinking_placeholder_row(
             .h_flex()
             .items_center()
             .gap(theme::spacing::SM)
-            .px(theme::spacing::XS)
+            .px(layout::TEXT_INSET)
             .py(theme::spacing::XS)
             .text_color(tokens.on_surface_variant)
             .child(

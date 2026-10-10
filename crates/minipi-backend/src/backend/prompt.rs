@@ -1,0 +1,332 @@
+//! Original API observers for the runtime host's single unsent prompt slot.
+use std::time::{Duration, Instant};
+
+use minipi_api::commands::{DeliveryReceipt, PromptMode};
+use minipi_api::identity::SessionKey;
+use minipi_api::requests::{RequestPhase, RetainedOutcome};
+use minipi_api::{BackendError, CommandResult, ErrorCode};
+
+use super::opening::session_error;
+use super::session::{composer_for, feedback_error};
+use super::{CommandCompletion, LocalBackendWorker};
+use crate::domain::SessionId;
+use crate::sessions::resource::ClosePhase;
+use crate::sessions::service::{ExecutionFeedback, PromptFailure, RuntimeAdapter};
+
+pub(super) struct PendingPrompt {
+    key: SessionKey,
+    version: u64,
+    opening: Option<(u64, u64)>,
+    reads_required: bool,
+    source: Option<u64>,
+    generation: Option<u64>,
+    deadline: Option<Instant>,
+    observers: Vec<CommandCompletion>,
+}
+
+impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+    pub(super) fn pending_prompt_outcome(
+        &self,
+        request: &minipi_api::identity::RequestId,
+    ) -> Option<RetainedOutcome> {
+        self.state
+            .prompts
+            .values()
+            .any(|slot| {
+                slot.observers
+                    .iter()
+                    .any(|observer| observer.id() == request)
+            })
+            .then_some(RetainedOutcome::Pending(RequestPhase::Executing))
+    }
+
+    pub(super) fn prompt_waits_for_reads(&self, id: &SessionId) -> bool {
+        self.state
+            .prompts
+            .get(id)
+            .is_some_and(|slot| slot.source.is_none())
+    }
+
+    pub(super) fn admit_prompt(
+        &mut self,
+        key: SessionKey,
+        text: String,
+        mode: PromptMode,
+        completion: CommandCompletion,
+    ) {
+        self.collect_prompt_delivery();
+        let validation = self.validate_session(&key).and_then(|()| {
+            if text.trim().is_empty() {
+                Err(session_error(
+                    &key,
+                    ErrorCode::InvalidInput,
+                    "prompt text is empty",
+                ))
+            } else if !self.state.sessions.contains_key(&key.session)
+                || !self.state.runtime.is_open(&key.session)
+            {
+                Err(session_error(
+                    &key,
+                    ErrorCode::NotOpen,
+                    "session is not open",
+                ))
+            } else if self.prompt_prepared(&key) {
+                Err(session_error(
+                    &key,
+                    ErrorCode::Rejected,
+                    "session release is prepared",
+                ))
+            } else {
+                Ok(())
+            }
+        });
+        if let Err(error) = validation {
+            self.finish_prompt_observer(completion, Err(error));
+            return;
+        }
+        let (queue, composer) = composer_for(mode);
+        self.state
+            .runtime
+            .hold_prompt(&key.session, text, queue, composer);
+        let version = self
+            .state
+            .runtime
+            .deferred_prompt(&key.session)
+            .expect("retained prompt slot")
+            .version;
+        if self
+            .state
+            .prompts
+            .get(&key.session)
+            .is_some_and(|slot| slot.version != version)
+        {
+            // Supersede observers, preserving the replacement host intent and
+            // any already-captured startup selection/reservation.
+            let old = self.state.prompts.remove(&key.session).expect("old intent");
+            for observer in old.observers {
+                self.finish_prompt_observer(
+                    observer,
+                    Err(session_error(
+                        &key,
+                        ErrorCode::Cancelled,
+                        "unsent prompt superseded",
+                    )),
+                );
+            }
+            self.state.prompts.insert(
+                key.session.clone(),
+                PendingPrompt {
+                    key: key.clone(),
+                    version,
+                    observers: vec![],
+                    ..old
+                },
+            );
+        }
+        let opening = self.prompt_opening_guard(&key.session);
+        let reads_required = self.state.runtime.generation(&key.session).is_none()
+            || !matches!(self.prompt_reads_ready(&key), Ok(true));
+        self.state
+            .prompts
+            .entry(key.session.clone())
+            .or_insert_with(|| PendingPrompt {
+                key: key.clone(),
+                version,
+                opening,
+                reads_required,
+                source: None,
+                generation: None,
+                deadline: None,
+                observers: vec![],
+            })
+            .observers
+            .push(completion.clone());
+        self.state.retain(
+            completion.id().clone(),
+            RetainedOutcome::Pending(RequestPhase::Executing),
+        );
+        self.advance_prompts(Instant::now());
+    }
+
+    fn prompt_prepared(&self, key: &SessionKey) -> bool {
+        self.opening_workspace_prepared(&key.workspace)
+            || self
+                .state
+                .session_closes
+                .values()
+                .any(|p| p.session == *key)
+            || self.state.sessions.get(&key.session).is_some_and(|r| {
+                !matches!(r.close_phase(), ClosePhase::Open) || r.workspace_switch_prepared()
+            })
+    }
+
+    pub(super) fn check_prompt_ownership(&mut self) {
+        self.collect_prompt_delivery();
+        let ids: Vec<_> = self.state.prompts.keys().cloned().collect();
+        for id in ids {
+            let slot = &self.state.prompts[&id];
+            let error =
+                if !self.state.sessions.contains_key(&id) || !self.state.runtime.is_open(&id) {
+                    Some((ErrorCode::NotOpen, "session ownership ended"))
+                } else if self.prompt_prepared(&slot.key) {
+                    Some((ErrorCode::Rejected, "session release is prepared"))
+                } else if slot.source.is_none() && slot.opening != self.prompt_opening_guard(&id) {
+                    Some((ErrorCode::Rejected, "opening inputs were superseded"))
+                } else if slot.source.is_some_and(|revision| {
+                    revision != self.state.sessions[&id].transcript_revision().sources
+                }) {
+                    Some((
+                        ErrorCode::StaleRevision,
+                        "prompt history source advanced before acceptance",
+                    ))
+                } else if slot.source.is_some()
+                    && slot.opening.map(|g| g.1) != self.prompt_opening_guard(&id).map(|g| g.1)
+                {
+                    Some((ErrorCode::Rejected, "prompt catalog was superseded"))
+                } else if slot.generation.is_some()
+                    && slot.generation != self.state.runtime.generation(&id)
+                {
+                    Some((
+                        ErrorCode::StaleGeneration,
+                        "prompt runtime generation changed",
+                    ))
+                } else {
+                    None
+                };
+            if let Some((code, detail)) = error {
+                self.reject_prompt(&id, code, detail);
+            }
+        }
+    }
+
+    pub(super) fn advance_prompts(&mut self, now: Instant) {
+        self.check_prompt_ownership();
+        let ids: Vec<_> = self.state.prompts.keys().cloned().collect();
+        for id in ids {
+            if self.state.prompts[&id]
+                .deadline
+                .is_some_and(|deadline| now >= deadline)
+            {
+                self.reject_prompt(
+                    &id,
+                    ErrorCode::DeadlineExceeded,
+                    "unsent prompt delivery timed out",
+                );
+                continue;
+            }
+            if self.state.prompts[&id].source.is_some() {
+                self.state
+                    .runtime
+                    .authorize_prompt(&id, self.state.prompts[&id].version);
+                self.state.runtime.flush_deferred_prompt(&id);
+                continue;
+            }
+            let key = self.state.prompts[&id].key.clone();
+            if self.state.prompts[&id].reads_required {
+                match self.prompt_reads_ready(&key) {
+                    Ok(false) => continue,
+                    Err(error) => {
+                        self.reject_prompt_error(&id, error);
+                        continue;
+                    }
+                    Ok(true) => {}
+                }
+            }
+            let source = self.state.sessions[&id].transcript_revision().sources;
+            let generation = self.state.runtime.generation(&id);
+            let slot = self.state.prompts.get_mut(&id).expect("pending prompt");
+            slot.source = Some(source);
+            slot.generation = generation;
+            slot.deadline = Some(now + Duration::from_secs(30));
+            self.state.runtime.authorize_prompt(&id, slot.version);
+            let selection = self.startup_selection(&id);
+            match self.state.runtime.ensure_runtime(&id, selection) {
+                Ok(_) => self.state.runtime.flush_deferred_prompt(&id),
+                Err(ExecutionFeedback::Busy | ExecutionFeedback::Starting) => {}
+                Err(error) => self.reject_prompt_error(&id, feedback_error(&key, error)),
+            }
+        }
+        self.collect_prompt_delivery();
+    }
+
+    pub(super) fn collect_prompt_delivery(&mut self) {
+        let ids: Vec<_> = self.state.prompts.keys().cloned().collect();
+        for id in ids {
+            let slot = &self.state.prompts[&id];
+            if let Some((version, lease)) = self.state.runtime.delivered_prompt(&id)
+                && version == slot.version
+            {
+                let slot = self.state.prompts.remove(&id).expect("accepted prompt");
+                for observer in slot.observers {
+                    let request = observer.id().clone();
+                    if observer.downstream_accepted().is_ok() {
+                        self.finish_prompt_observer(
+                            observer,
+                            Ok(CommandResult::Delivered(DeliveryReceipt {
+                                lease: lease.clone(),
+                                request,
+                                prompt_version: Some(version),
+                            })),
+                        );
+                    }
+                }
+            } else if self.state.runtime.deferred_prompt(&id).is_none() {
+                let key = slot.key.clone();
+                let error = self
+                    .state
+                    .runtime
+                    .prompt_failure(&id)
+                    .filter(|(version, _)| *version == slot.version)
+                    .map(|(_, failure)| match failure {
+                        PromptFailure::Feedback(feedback) => feedback_error(&key, feedback),
+                        PromptFailure::StaleGeneration => session_error(
+                            &key,
+                            ErrorCode::StaleGeneration,
+                            "prompt runtime generation changed before acceptance",
+                        ),
+                        PromptFailure::DeadlineExceeded => session_error(
+                            &key,
+                            ErrorCode::DeadlineExceeded,
+                            "Pi session startup timed out",
+                        ),
+                    })
+                    .unwrap_or_else(|| {
+                        session_error(&key, ErrorCode::NotOpen, "unsent prompt ownership ended")
+                    });
+                self.reject_prompt_error(&id, error);
+            }
+        }
+    }
+
+    pub(super) fn reject_prompt(&mut self, id: &SessionId, code: ErrorCode, detail: &str) {
+        if let Some(slot) = self.state.prompts.get(id) {
+            self.reject_prompt_error(id, session_error(&slot.key, code, detail));
+        }
+    }
+
+    fn reject_prompt_error(&mut self, id: &SessionId, error: BackendError) {
+        if let Some(slot) = self.state.prompts.remove(id) {
+            self.state.runtime.retire_prompt(id);
+            for observer in slot.observers {
+                self.finish_prompt_observer(observer, Err(error.clone()));
+            }
+        }
+    }
+
+    fn finish_prompt_observer(
+        &mut self,
+        completion: CommandCompletion,
+        result: Result<CommandResult, BackendError>,
+    ) {
+        if matches!(completion.complete(result.clone()), Ok(true)) {
+            // Terminal retention starts at completion, even if its earlier
+            // pending record has already left the bounded inventory.
+            self.state.order.retain(|id| id != completion.id());
+            self.state.outcomes.remove(completion.id());
+            self.state.retain(
+                completion.id().clone(),
+                RetainedOutcome::Command(result.map(Box::new)),
+            );
+        }
+    }
+}

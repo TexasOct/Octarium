@@ -113,6 +113,15 @@ impl AppView {
         Self::with_services(window, cx, AppServices::from_environment())
     }
 
+    #[cfg(test)]
+    pub(in crate::ui) fn test_with_services(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        services: AppServices,
+    ) -> Self {
+        Self::with_services(window, cx, services)
+    }
+
     fn with_services(window: &mut Window, cx: &mut Context<Self>, services: AppServices) -> Self {
         let AppServices {
             session_root_override,
@@ -256,6 +265,8 @@ impl AppView {
                 metadata,
                 metadata_ready: false,
                 startup_metadata_request: Some(startup_request_id),
+                client_preferences: None,
+                client_preference_store: None,
                 backend_host: None,
             },
             background: crate::ui::shell::background::BackgroundState {
@@ -279,7 +290,8 @@ impl AppView {
                 shell_panels: crate::ui::shell::layout::ShellPanelPreferences::default(),
                 main_layout: cx.new(|_| gpui_kit::base::ResizableState::default()),
                 divider_held: std::rc::Rc::new(std::cell::Cell::new(false)),
-                banner: None,
+                notices: Vec::new(),
+                notice_seq: 0,
                 window_drag_armed: false,
                 project_name_input,
                 project_description_input,

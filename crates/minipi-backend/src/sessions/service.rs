@@ -20,7 +20,7 @@
 //! remains the single low-level process owner underneath this service.
 
 use std::collections::{HashMap, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError, TryLockError};
@@ -33,6 +33,7 @@ use crate::pi::runtime::{
     RuntimeStopOutcome, RuntimeSupervisor,
 };
 use minipi_api::identity::{RuntimeLease, ServiceId, SessionKey, WorkspaceKey};
+use minipi_api::{BackendError, ErrorCode};
 
 use super::resource::ComposerMode;
 use super::runtime::host::{DeferredIntent, PendingCommand, PromptReceipt, SessionRuntimeHost};
@@ -100,6 +101,13 @@ pub enum ExecutionReady {
     Starting,
 }
 
+#[derive(Clone, Debug)]
+pub(crate) enum PromptFailure {
+    Feedback(ExecutionFeedback),
+    StaleGeneration,
+    DeadlineExceeded,
+}
+
 /// One completed off-thread runtime start request.
 #[derive(Debug)]
 pub struct StartOutcome {
@@ -158,6 +166,10 @@ pub enum RoutedExecutionEvent {
 /// Retained execution state for one open session identity.
 struct OwnedSession {
     host: SessionRuntimeHost<ExecutionFeedback>,
+    prompt_ready: Option<u64>,
+    startup_selection: Option<RecordedSelection>,
+    delivered_prompt_lease: Option<RuntimeLease>,
+    prompt_failure: Option<(u64, PromptFailure)>,
     /// Workspace identity this session is scoped to.
     workspace: WorkspaceKey,
     /// Runtime generation this service currently owns.
@@ -172,28 +184,92 @@ struct OwnedSession {
     close_open: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ReleaseCapture {
+    open: bool,
+    generation: Option<u64>,
+    start: Option<u64>,
+    retiring: Option<RetiringStart>,
+    status: RuntimeStatus,
+}
+
+struct StopOperation {
+    deadline: Instant,
+    result: Option<Result<(), BackendError>>,
+    absent: Option<BackendError>,
+    unsubmitted: bool,
+}
+
+struct StopDelivery {
+    id: SessionId,
+    generation: u64,
+    result: Result<RuntimeStopOutcome, BackendError>,
+}
+
+#[derive(Default)]
+struct ProducerState {
+    next: u64,
+    running: std::collections::HashSet<u64>,
+    unclaimed: std::collections::HashSet<u64>,
+    broken: bool,
+}
+struct ProducerResult<T> {
+    id: u64,
+    value: T,
+}
+struct ProducerGuard {
+    id: u64,
+    state: Arc<Mutex<ProducerState>>,
+    submitted: bool,
+}
+impl Drop for ProducerGuard {
+    fn drop(&mut self) {
+        if let Ok(mut state) = self.state.lock()
+            && (!state.running.remove(&self.id) || !self.submitted || std::thread::panicking())
+        {
+            state.broken = true;
+        }
+    }
+}
+fn producer_lock_error<T>(error: TryLockError<T>) -> BackendError {
+    match error {
+        TryLockError::WouldBlock => {
+            BackendError::new(ErrorCode::Busy, "producer accounting is busy")
+        }
+        TryLockError::Poisoned(_) => {
+            BackendError::new(ErrorCode::WorkerFailed, "producer accounting is poisoned")
+        }
+    }
+}
+
 /// Headless owner of start, poll and stop scheduling for open sessions.
 ///
 /// `A` is the runtime backend: [`RuntimeSupervisor`] in production, a
 /// deterministic fake in tests.
 pub struct RuntimeService<A = RuntimeSupervisor> {
     service: ServiceId,
+    prompt_delivery_paused: bool,
     sessions: HashMap<SessionId, OwnedSession>,
     runtime: Arc<Mutex<A>>,
     session_root: PathBuf,
     events: VecDeque<RuntimeEvent>,
     /// One worker batch, retained without copying the whole batch in one frame.
     poll_batch: VecDeque<RuntimeEvent>,
-    poll_tx: Sender<(u64, Vec<RuntimeEvent>)>,
-    poll_rx: Receiver<(u64, Vec<RuntimeEvent>)>,
+    poll_tx: Sender<ProducerResult<(u64, Vec<RuntimeEvent>)>>,
+    poll_rx: Receiver<ProducerResult<(u64, Vec<RuntimeEvent>)>>,
     poll_in_flight: bool,
     /// Producer enqueue notifications are counted independently of frame tokens.
     event_wake_epoch: Arc<AtomicU64>,
-    stop_tx: Sender<RuntimeStopOutcome>,
-    stop_rx: Receiver<RuntimeStopOutcome>,
-    deferred_stops: VecDeque<RuntimeStopOutcome>,
-    start_tx: Sender<StartOutcome>,
-    start_rx: Receiver<StartOutcome>,
+    drained_event_epoch: u64,
+    event_wake_exhausted: Arc<std::sync::atomic::AtomicBool>,
+    stop_tx: Sender<ProducerResult<StopDelivery>>,
+    stop_rx: Receiver<ProducerResult<StopDelivery>>,
+    deferred_stops: VecDeque<StopDelivery>,
+    unsubmitted_stops: VecDeque<(SessionId, u64)>,
+    stops: HashMap<(SessionId, u64), StopOperation>,
+    stop_order: VecDeque<(SessionId, u64)>,
+    start_tx: Sender<ProducerResult<StartOutcome>>,
+    start_rx: Receiver<ProducerResult<StartOutcome>>,
     deferred_starts: VecDeque<StartOutcome>,
     /// Monotonically increasing start-request token, matched by identity.
     next_start_token: u64,
@@ -201,6 +277,10 @@ pub struct RuntimeService<A = RuntimeSupervisor> {
     workers: WorkerSpawner,
     worker_wake: Option<Arc<dyn Fn() + Send + Sync>>,
     event_ready_wake: Arc<Mutex<Option<EventReadyWake>>>,
+    producers: Arc<Mutex<ProducerState>>,
+    retiring: bool,
+    setup_tx: Sender<ProducerResult<()>>,
+    setup_rx: Receiver<ProducerResult<()>>,
 }
 
 impl RuntimeService<RuntimeSupervisor> {
@@ -212,6 +292,106 @@ impl RuntimeService<RuntimeSupervisor> {
 }
 
 impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
+    pub(crate) fn begin_retirement(&mut self) {
+        self.retiring = true;
+    }
+
+    pub(crate) fn retirement_started(&self) -> bool {
+        self.retiring
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_producer_sequence(&mut self, next: u64) {
+        let mut state = self
+            .producers
+            .try_lock()
+            .expect("isolated producer accounting");
+        assert!(!state.broken && state.running.is_empty() && state.unclaimed.is_empty());
+        assert!(next >= state.next);
+        state.next = next;
+    }
+    #[cfg(test)]
+    pub(crate) fn test_unowned_poll(&self) -> Result<(), BackendError> {
+        self.poll_tx
+            .send(ProducerResult {
+                id: 0,
+                value: (0, Vec::new()),
+            })
+            .map_err(|_| BackendError::new(ErrorCode::Closed, "poll result receiver closed"))
+    }
+
+    pub(crate) fn retirement_ready(&self) -> Result<bool, BackendError> {
+        let producers = self.producers.try_lock().map_err(producer_lock_error)?;
+        if !producers.running.is_empty() {
+            return Ok(false);
+        }
+        if self.runtime.is_poisoned() || self.event_wake_exhausted.load(Ordering::SeqCst) {
+            return Err(BackendError::new(
+                ErrorCode::WorkerFailed,
+                "runtime wake or supervisor accounting failed",
+            ));
+        }
+        if producers.broken {
+            return Err(BackendError::new(
+                ErrorCode::WorkerFailed,
+                "runtime producer accounting failed",
+            ));
+        }
+        if !producers.unclaimed.is_empty()
+            || self.poll_in_flight
+            || self.event_wake_epoch.load(Ordering::SeqCst) != self.drained_event_epoch
+            || !self.poll_batch.is_empty()
+            || !self.events.is_empty()
+            || !self.deferred_starts.is_empty()
+            || !self.deferred_stops.is_empty()
+            || !self.retiring_starts.is_empty()
+            || self.stops.values().any(|stop| stop.result.is_none())
+        {
+            return Ok(false);
+        }
+        Ok(self.sessions.values().all(|owned| {
+            owned.host.start_token.is_none()
+                && owned.host.start_retry.is_none()
+                && owned.host.pending_prompt.is_none()
+                && owned.host.pending_settings.is_none()
+                && owned.host.pending.is_empty()
+                && owned.host.queue_control_deadline.is_none()
+        }))
+    }
+
+    fn producer(&self) -> Result<ProducerGuard, BackendError> {
+        let mut state = self.producers.try_lock().map_err(producer_lock_error)?;
+        let Some(id) = state.next.checked_add(1) else {
+            state.broken = true;
+            return Err(BackendError::new(
+                ErrorCode::Closed,
+                "runtime producer identity exhausted",
+            ));
+        };
+        state.next = id;
+        state.running.insert(id);
+        state.unclaimed.insert(id);
+        Ok(ProducerGuard {
+            id,
+            state: Arc::clone(&self.producers),
+            submitted: false,
+        })
+    }
+    pub(crate) fn retirement_producers_running(&self) -> Result<bool, BackendError> {
+        Ok(!self
+            .producers
+            .try_lock()
+            .map_err(producer_lock_error)?
+            .running
+            .is_empty())
+    }
+
+    fn claim_producer(&self, id: u64) -> bool {
+        let Ok(mut state) = self.producers.lock() else {
+            return false;
+        };
+        state.unclaimed.remove(&id)
+    }
     /// Deterministic construction for the headless harness.
     pub fn with_runtime(
         service: ServiceId,
@@ -222,8 +402,10 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         let (poll_tx, poll_rx) = mpsc::channel();
         let (stop_tx, stop_rx) = mpsc::channel();
         let (start_tx, start_rx) = mpsc::channel();
+        let (setup_tx, setup_rx) = mpsc::channel();
         Self {
             service,
+            prompt_delivery_paused: false,
             sessions: HashMap::new(),
             runtime: Arc::new(Mutex::new(runtime)),
             session_root,
@@ -233,9 +415,14 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             poll_rx,
             poll_in_flight: false,
             event_wake_epoch: Arc::new(AtomicU64::new(0)),
+            drained_event_epoch: 0,
+            event_wake_exhausted: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             stop_tx,
             stop_rx,
             deferred_stops: VecDeque::new(),
+            unsubmitted_stops: VecDeque::new(),
+            stops: HashMap::new(),
+            stop_order: VecDeque::new(),
             start_tx,
             start_rx,
             deferred_starts: VecDeque::new(),
@@ -244,6 +431,10 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             workers,
             worker_wake: None,
             event_ready_wake: Arc::new(Mutex::new(None)),
+            producers: Arc::new(Mutex::new(ProducerState::default())),
+            retiring: false,
+            setup_tx,
+            setup_rx,
         }
     }
 
@@ -258,13 +449,28 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .unwrap_or_else(PoisonError::into_inner) = Some(wake);
         let weak_wake = Arc::downgrade(&self.event_ready_wake);
         let weak_epoch = Arc::downgrade(&self.event_wake_epoch);
+        let weak_exhausted = Arc::downgrade(&self.event_wake_exhausted);
         let event_wake: EventReadyWake = Arc::new(move || {
-            let (Some(slot), Some(epoch)) = (weak_wake.upgrade(), weak_epoch.upgrade()) else {
+            let (Some(slot), Some(epoch), Some(exhausted)) = (
+                weak_wake.upgrade(),
+                weak_epoch.upgrade(),
+                weak_exhausted.upgrade(),
+            ) else {
                 return;
             };
             // Record an enqueue even if its capacity-one frame token is already
             // pending, so a later empty poll can schedule a replacement.
-            epoch.fetch_add(1, Ordering::SeqCst);
+            let mut current = epoch.load(Ordering::SeqCst);
+            loop {
+                let Some(next) = current.checked_add(1) else {
+                    exhausted.store(true, Ordering::SeqCst);
+                    break;
+                };
+                match epoch.compare_exchange(current, next, Ordering::SeqCst, Ordering::SeqCst) {
+                    Ok(_) => break,
+                    Err(actual) => current = actual,
+                }
+            }
             let wake = slot.lock().unwrap_or_else(PoisonError::into_inner).clone();
             if let Some(wake) = wake {
                 wake();
@@ -278,15 +484,26 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         // a worker instead of stalling the caller.
         let runtime = Arc::clone(&self.runtime);
         let weak_wake = Arc::downgrade(&self.event_ready_wake);
+        let Ok(mut producer) = self.producer() else {
+            return;
+        };
+        let setup_tx = self.setup_tx.clone();
         self.workers.spawn(Box::new(move || {
-            let Ok(mut runtime) = runtime.lock() else {
-                return;
-            };
-            if weak_wake.upgrade().is_none() {
-                runtime.set_event_ready_wake(None);
-                return;
+            if let Ok(mut runtime) = runtime.lock() {
+                if weak_wake.upgrade().is_none() {
+                    runtime.set_event_ready_wake(None);
+                } else {
+                    runtime.set_event_ready_wake(Some(event_wake));
+                }
             }
-            runtime.set_event_ready_wake(Some(event_wake));
+            producer.submitted = setup_tx
+                .send(ProducerResult {
+                    id: producer.id,
+                    value: (),
+                })
+                .is_ok();
+            drop(runtime);
+            drop(producer);
         }));
     }
 
@@ -294,8 +511,19 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// an identity keeps its prior execution state.
     pub fn open(&mut self, workspace: WorkspaceKey, summary: SessionSummary) {
         let id = summary.id.clone();
+        if self
+            .sessions
+            .get(&id)
+            .is_some_and(|owned| !owned.close_open)
+        {
+            self.sessions.remove(&id);
+        }
         self.sessions.entry(id).or_insert_with(|| OwnedSession {
             host: SessionRuntimeHost::default(),
+            prompt_ready: None,
+            startup_selection: None,
+            delivered_prompt_lease: None,
+            prompt_failure: None,
             workspace,
             generation: None,
             workspace_root: summary.workspace_root.clone(),
@@ -308,6 +536,14 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// Service identity this runtime is scoped to.
     pub fn service_id(&self) -> &ServiceId {
         &self.service
+    }
+
+    pub(crate) fn session_root(&self) -> &Path {
+        &self.session_root
+    }
+
+    pub(crate) fn opening_workers(&self) -> WorkerSpawner {
+        self.workers.clone()
     }
 
     /// Exact generation receipt for this session, scoped by backend/service and
@@ -354,11 +590,136 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .is_some_and(|owned| owned.host.start_token.is_some())
     }
 
+    pub(crate) fn release_capture(&self, id: &SessionId) -> Result<ReleaseCapture, BackendError> {
+        let owned = self.sessions.get(id).ok_or_else(|| {
+            BackendError::new(ErrorCode::NotOpen, "runtime authority is not retained")
+        })?;
+        let status = match self.runtime.try_lock() {
+            Ok(runtime) => runtime.status(id),
+            Err(TryLockError::WouldBlock) => {
+                return Err(BackendError::new(
+                    ErrorCode::Busy,
+                    "runtime ownership is contended",
+                ));
+            }
+            Err(TryLockError::Poisoned(_)) => {
+                return Err(BackendError::new(
+                    ErrorCode::WorkerFailed,
+                    "runtime supervisor lock is poisoned",
+                ));
+            }
+        };
+        match (owned.generation, status) {
+            (
+                Some(expected),
+                RuntimeStatus::Running { generation } | RuntimeStatus::Stopping { generation },
+            ) if expected == generation => {}
+            (Some(_), _) => {
+                return Err(BackendError::new(
+                    ErrorCode::StaleGeneration,
+                    "retained generation no longer matches actual runtime ownership",
+                ));
+            }
+            (None, RuntimeStatus::NotRunning) => {}
+            (None, _) => {
+                return Err(BackendError::new(
+                    ErrorCode::Starting,
+                    "unattached startup runtime still owns this identity",
+                ));
+            }
+        }
+        Ok(ReleaseCapture {
+            open: owned.close_open,
+            generation: owned.generation,
+            start: owned.host.start_token,
+            retiring: self.retiring_starts.get(id).copied(),
+            status,
+        })
+    }
+
+    pub(crate) fn release_result(
+        &self,
+        id: &SessionId,
+        generation: u64,
+    ) -> Option<Result<(), BackendError>> {
+        self.stops.get(&(id.clone(), generation))?.result.clone()
+    }
+
+    fn release_in_flight(&self, id: &SessionId) -> bool {
+        self.generation(id)
+            .is_some_and(|generation| self.stops.contains_key(&(id.clone(), generation)))
+    }
+
+    pub(crate) fn tick_releases(&mut self, now: Instant) {
+        for ((id, _), operation) in &mut self.stops {
+            if operation.result.is_none()
+                && let Some(error) = operation.absent.take()
+            {
+                operation.result = Some(Err(error));
+            } else if operation.result.is_none() && now >= operation.deadline {
+                operation.result = Some(Err(BackendError::new(
+                    ErrorCode::DeadlineExceeded,
+                    format!("exact stop deadline exceeded for {}", id.0),
+                )));
+            }
+        }
+    }
+
+    pub(crate) fn release_capacity(&self, additional: usize) -> Result<(), BackendError> {
+        if self
+            .stops
+            .iter()
+            .filter(|((id, generation), operation)| {
+                operation.result.is_none() || self.generation(id) == Some(*generation)
+            })
+            .count()
+            + additional
+            > 1024
+        {
+            return Err(BackendError::new(
+                ErrorCode::Busy,
+                "exact stop ownership capacity reached",
+            ));
+        }
+        Ok(())
+    }
+
     /// Accepted-command receipt for a correlated request id, if still pending.
+    pub(crate) fn queue_response_matches(
+        &self,
+        id: &SessionId,
+        request: &str,
+        command: Option<&str>,
+    ) -> bool {
+        self.sessions
+            .get(id)
+            .and_then(|owned| owned.host.pending.get(request))
+            .is_none_or(|receipt| {
+                !matches!(receipt.kind.as_str(), "clear_queue" | "abort")
+                    || command.is_none_or(|command| command == receipt.kind)
+            })
+    }
+
     pub fn correlate(&mut self, id: &SessionId, request_id: &str) -> Option<PendingCommand> {
         self.sessions
             .get_mut(id)
             .and_then(|owned| owned.host.correlate(request_id))
+    }
+
+    pub(crate) fn set_settings_context(&mut self, id: &SessionId, context: u64) {
+        if let Some(owned) = self.sessions.get_mut(id) {
+            owned.host.settings_context = context;
+        }
+    }
+
+    pub(crate) fn history_pending(&self, id: &SessionId) -> bool {
+        self.sessions.get(id).is_some_and(|owned| {
+            owned
+                .host
+                .pending
+                .values()
+                .any(|receipt| receipt.kind == "get_entries")
+        })
     }
 
     /// Records a transport-accepted command against this identity.
@@ -386,11 +747,25 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         id: &SessionId,
         command: serde_json::Value,
     ) -> Result<String, ExecutionFeedback> {
+        if self.release_in_flight(id) {
+            return Err(ExecutionFeedback::Stopping);
+        }
         let kind = command
             .get("type")
             .and_then(serde_json::Value::as_str)
             .unwrap_or("unknown")
             .to_owned();
+        if self.queue_control_pending(id)
+            && !matches!(
+                kind.as_str(),
+                "get_state"
+                    | "get_entries"
+                    | "get_available_models"
+                    | "get_available_thinking_levels"
+            )
+        {
+            return Err(ExecutionFeedback::Busy);
+        }
         let cursor = kind == "get_entries" && command.get("since").is_some();
         if !self.sessions.contains_key(id) {
             return Err(ExecutionFeedback::NotOpen);
@@ -415,6 +790,251 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         }
     }
 
+    pub(crate) fn queue_control_pending(&self, id: &SessionId) -> bool {
+        self.sessions
+            .get(id)
+            .is_some_and(|owned| owned.host.queue_control_deadline.is_some())
+    }
+
+    /// Eligibility uses service-owned close, release and idle-release intent.
+    pub(crate) fn extension_lifecycle_open(&self, id: &SessionId) -> bool {
+        self.sessions.get(id).is_some_and(|owned| {
+            owned.close_open
+                && owned.host.quarantined.is_none()
+                && owned.host.idle_release_generation.is_none()
+                && !self.release_in_flight(id)
+        })
+    }
+
+    /// Status and the original absolute deadline are checked at transport admission.
+    /// Extension replies never enter the ordinary host pending map.
+    pub(crate) fn deliver_extension_response(
+        &mut self,
+        lease: &RuntimeLease,
+        response: crate::pi::protocol::ExtensionUiResponse,
+        deadline: Option<Instant>,
+    ) -> Result<(), BackendError> {
+        self.validate_lease(lease)?;
+        let id = &lease.session.session;
+        if !self.extension_lifecycle_open(id) {
+            return Err(BackendError::new(
+                ErrorCode::Stopping,
+                "runtime lifecycle changed",
+            ));
+        }
+        let owned = &self.sessions[id];
+        if owned.host.start_token.is_some() {
+            return Err(BackendError::new(
+                ErrorCode::Starting,
+                "runtime startup is pending",
+            ));
+        }
+        if self.queue_control_pending(id) || owned.host.pending_prompt.is_some() {
+            return Err(BackendError::new(
+                ErrorCode::Busy,
+                "queue or prompt owns the session",
+            ));
+        }
+        let mut runtime = match self.runtime.try_lock() {
+            Ok(runtime) => runtime,
+            Err(TryLockError::WouldBlock) => {
+                return Err(BackendError::new(
+                    ErrorCode::Busy,
+                    "runtime supervisor is contended",
+                ));
+            }
+            Err(TryLockError::Poisoned(_)) => {
+                return Err(BackendError::new(
+                    ErrorCode::WorkerFailed,
+                    "runtime supervisor lock is poisoned",
+                ));
+            }
+        };
+        match runtime.status(id) {
+            RuntimeStatus::Running { generation } if generation == lease.generation => {}
+            RuntimeStatus::Running { .. } => {
+                return Err(BackendError::new(
+                    ErrorCode::StaleGeneration,
+                    "actual runtime generation changed",
+                ));
+            }
+            RuntimeStatus::Stopping { generation } if generation == lease.generation => {
+                return Err(BackendError::new(
+                    ErrorCode::Stopping,
+                    "actual runtime is stopping",
+                ));
+            }
+            RuntimeStatus::Stopping { .. } => {
+                return Err(BackendError::new(
+                    ErrorCode::StaleGeneration,
+                    "actual stopping generation changed",
+                ));
+            }
+            RuntimeStatus::NotRunning => {
+                return Err(BackendError::new(
+                    ErrorCode::NotRunning,
+                    "actual runtime disappeared",
+                ));
+            }
+        }
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            return Err(BackendError::new(
+                ErrorCode::DeadlineExceeded,
+                "extension request expired",
+            ));
+        }
+        runtime
+            .extension_response_typed(id, response)
+            .map_err(|error| {
+                let code = match error {
+                    RuntimeCommandError::NotRunning { .. }
+                    | RuntimeCommandError::Disconnected { .. } => ErrorCode::NotRunning,
+                    RuntimeCommandError::Stopping { .. } => ErrorCode::Stopping,
+                    RuntimeCommandError::Backpressure { .. } => ErrorCode::Backpressure,
+                    RuntimeCommandError::InvalidCommand => ErrorCode::InvalidInput,
+                };
+                BackendError::new(code, format!("{error:?}"))
+            })
+    }
+
+    pub(crate) fn validate_queue_lifecycle(
+        &self,
+        lease: &RuntimeLease,
+    ) -> Result<(), BackendError> {
+        self.validate_lease(lease)?;
+        let id = &lease.session.session;
+        let owned = &self.sessions[id];
+        if !owned.close_open || owned.host.quarantined.is_some() || self.release_in_flight(id) {
+            return Err(BackendError::new(
+                ErrorCode::Stopping,
+                "runtime lifecycle changed",
+            ));
+        }
+        self.release_capture(id)?;
+        Ok(())
+    }
+
+    /// Actual transport admission and generation check share the supervisor lock.
+    /// The host owns all issued IDs; Backend receives no transport receipt.
+    pub(crate) fn send_queue_phase(
+        &mut self,
+        lease: &RuntimeLease,
+        abort: bool,
+        deadline: Instant,
+    ) -> Result<(), BackendError> {
+        self.validate_lease(lease)?;
+        let id = &lease.session.session;
+        if Instant::now() >= deadline {
+            return Err(BackendError::new(
+                ErrorCode::DeadlineExceeded,
+                "queue operation deadline exceeded",
+            ));
+        }
+        let owned = self.sessions.get(id).expect("validated lease");
+        if !owned.close_open || owned.host.quarantined.is_some() || self.release_in_flight(id) {
+            return Err(BackendError::new(
+                ErrorCode::Stopping,
+                "runtime lifecycle changed",
+            ));
+        }
+        if owned.host.start_token.is_some() || owned.host.pending_prompt.is_some() {
+            return Err(BackendError::new(
+                ErrorCode::Busy,
+                "prompt or startup owns the session",
+            ));
+        }
+        if abort {
+            if owned.host.queue_control_deadline != Some(deadline)
+                || owned
+                    .host
+                    .pending
+                    .values()
+                    .any(|p| matches!(p.kind.as_str(), "clear_queue" | "abort"))
+            {
+                return Err(BackendError::new(
+                    ErrorCode::Rejected,
+                    "clear acknowledgement does not authorize abort",
+                ));
+            }
+        } else if owned.host.queue_control_deadline.is_some()
+            || owned.host.pending.values().any(|p| {
+                matches!(
+                    p.kind.as_str(),
+                    "clear_queue" | "abort" | "set_model" | "set_thinking_level"
+                )
+            })
+        {
+            return Err(BackendError::new(
+                ErrorCode::Busy,
+                "queue or settings operation is pending",
+            ));
+        }
+        let kind = if abort { "abort" } else { "clear_queue" };
+        let request = {
+            let mut runtime = match self.runtime.try_lock() {
+                Ok(runtime) => runtime,
+                Err(TryLockError::WouldBlock) => {
+                    return Err(BackendError::new(
+                        ErrorCode::Busy,
+                        "runtime supervisor is contended",
+                    ));
+                }
+                Err(TryLockError::Poisoned(_)) => {
+                    return Err(BackendError::new(
+                        ErrorCode::WorkerFailed,
+                        "runtime supervisor lock is poisoned",
+                    ));
+                }
+            };
+            match runtime.status(id) {
+                RuntimeStatus::Running { generation } if generation == lease.generation => {}
+                RuntimeStatus::Running { .. } | RuntimeStatus::Stopping { .. } => {
+                    return Err(BackendError::new(
+                        ErrorCode::StaleGeneration,
+                        "actual runtime generation changed or is stopping",
+                    ));
+                }
+                RuntimeStatus::NotRunning => {
+                    return Err(BackendError::new(
+                        ErrorCode::NotRunning,
+                        "runtime disappeared",
+                    ));
+                }
+            }
+            runtime
+                .send_command(id, serde_json::json!({"type":kind}))
+                .map_err(|error| {
+                    let code = match error {
+                        RuntimeCommandError::NotRunning { .. }
+                        | RuntimeCommandError::Disconnected { .. } => ErrorCode::NotRunning,
+                        RuntimeCommandError::Stopping { .. } => ErrorCode::Stopping,
+                        RuntimeCommandError::Backpressure { .. } => ErrorCode::Backpressure,
+                        RuntimeCommandError::InvalidCommand => ErrorCode::InvalidInput,
+                    };
+                    BackendError::new(code, format!("{error:?}"))
+                })?
+        };
+        let host = &mut self.sessions.get_mut(id).expect("admitted session").host;
+        host.accepted(request.clone(), kind.into(), false);
+        host.pending
+            .get_mut(&request)
+            .expect("actual transport receipt")
+            .deadline = deadline;
+        host.queue_control_deadline = Some(deadline);
+        Ok(())
+    }
+
+    pub(crate) fn finish_queue_control(&mut self, lease: &RuntimeLease, deadline: Instant) {
+        if let Some(owned) = self.sessions.get_mut(&lease.session.session)
+            && owned.host.queue_control_deadline == Some(deadline)
+        {
+            owned.host.pending.retain(|_, p| {
+                p.deadline != deadline || !matches!(p.kind.as_str(), "clear_queue" | "abort")
+            });
+            owned.host.queue_control_deadline = None;
+        }
+    }
+
     /// Deferred prompt intent, if the session holds one.
     pub fn deferred_prompt(&self, id: &SessionId) -> Option<PromptReceipt> {
         let pending = self.sessions.get(id)?.host.pending_prompt.as_ref()?;
@@ -435,7 +1055,47 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             owned
                 .host
                 .defer(DeferredIntent::Prompt { text, queue, mode });
+            owned.prompt_ready = owned.host.pending_prompt.as_ref().map(|p| p.version);
         }
+    }
+
+    /// Retain the intent behind Backend's opening/source validation.
+    pub(crate) fn hold_prompt(
+        &mut self,
+        id: &SessionId,
+        text: String,
+        queue: bool,
+        mode: ComposerMode,
+    ) {
+        let was_pending = self.deferred_prompt(id).is_some();
+        self.defer_prompt(id, text, queue, mode);
+        if let Some(owned) = self.sessions.get_mut(id) {
+            owned.prompt_ready = None;
+            if !was_pending && owned.host.start_token.is_none() && owned.generation.is_none() {
+                // A different command's contended attempt owns no worker yet.
+                // Discard its pre-read selection before first-prompt eligibility.
+                owned.startup_selection = None;
+                owned.host.start_retry = None;
+            }
+        }
+    }
+
+    /// Authorize only the currently retained version after matching reads settle.
+    pub(crate) fn authorize_prompt(&mut self, id: &SessionId, version: u64) {
+        if let Some(owned) = self.sessions.get_mut(id)
+            && owned
+                .host
+                .pending_prompt
+                .as_ref()
+                .is_some_and(|p| p.version == version)
+        {
+            owned.prompt_ready = Some(version);
+        }
+    }
+
+    /// Runtime attachment may progress while Backend projects its ready inputs.
+    pub(crate) fn pause_prompt_delivery(&mut self, paused: bool) {
+        self.prompt_delivery_paused = paused;
     }
 
     /// Records whether the conversation reducer reports active work. Idle
@@ -476,6 +1136,12 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         id: &SessionId,
         selection: RecordedSelection,
     ) -> Result<ExecutionReady, ExecutionFeedback> {
+        if self.release_in_flight(id) {
+            return Err(ExecutionFeedback::Stopping);
+        }
+        if self.queue_control_pending(id) {
+            return Err(ExecutionFeedback::Busy);
+        }
         let Some(owned) = self.sessions.get(id) else {
             return Err(ExecutionFeedback::NotOpen);
         };
@@ -485,6 +1151,15 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         if !owned.close_open {
             return Err(ExecutionFeedback::Stopping);
         }
+        if owned
+            .host
+            .pending_prompt
+            .as_ref()
+            .is_some_and(|p| owned.prompt_ready != Some(p.version))
+        {
+            // Other commands cannot capture pre-read selection or authorize this slot.
+            return Err(ExecutionFeedback::Starting);
+        }
         if owned.generation.is_some() {
             return Ok(ExecutionReady::Attached);
         }
@@ -492,6 +1167,13 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             // A duplicate request during startup must not spawn a second process.
             return Ok(ExecutionReady::Starting);
         }
+        let selection = self
+            .sessions
+            .get_mut(id)
+            .expect("open session")
+            .startup_selection
+            .get_or_insert(selection)
+            .clone();
 
         // Read only the runtime status on the caller's thread, through try_lock.
         // An already-running process is attached instead of restarted; all
@@ -538,6 +1220,17 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         // A fresh start clears the previous retry count; only a contended
         // supervisor re-arms it.
         owned.host.start_retry = None;
+        let mut producer = match self.producer() {
+            Ok(producer) => producer,
+            Err(error) => {
+                // No job was issued. Undo only this unscheduled reservation;
+                // producer failure and all real obligations remain retained.
+                if let Some(owned) = self.sessions.get_mut(id) {
+                    owned.host.finish_start(token);
+                }
+                return Err(ExecutionFeedback::StartFailed(error.to_string()));
+            }
+        };
         self.workers.spawn(Box::new(move || {
             let result = std::fs::create_dir_all(&session_root)
                 .map_err(|error| error.to_string())
@@ -559,19 +1252,25 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                             .map_err(|error| error.to_string()),
                     }
                 });
-            if tx
-                .send(StartOutcome {
-                    session_id: start_session_id,
-                    token,
-                    result,
+            producer.submitted = tx
+                .send(ProducerResult {
+                    id: producer.id,
+                    value: StartOutcome {
+                        session_id: start_session_id,
+                        token,
+                        result,
+                    },
                 })
-                .is_ok()
+                .is_ok();
+            if producer.submitted
                 && let Some(wake) = wake
             {
                 // Even an empty completion needs one wake: its token may have
                 // been consumed before the result arrived.
                 wake();
             }
+            drop(runtime);
+            drop(producer);
         }));
         Ok(ExecutionReady::Starting)
     }
@@ -593,6 +1292,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             owned.host.finish_start(token);
         }
         owned.host.start_retry = None;
+        owned.startup_selection = None;
         owned.host.idle_since = None;
         owned.host.idle_release_generation = None;
         owned.generation = Some(generation);
@@ -610,6 +1310,28 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// for a later retry, and a hard refusal records feedback and clears it so a
     /// failed command is never automatically replayed.
     pub fn flush_deferred_prompt(&mut self, id: &SessionId) {
+        if self.release_in_flight(id) {
+            return;
+        }
+        let Some(owned) = self.sessions.get(id) else {
+            return;
+        };
+        if !owned.close_open
+            || self.prompt_delivery_paused
+            || owned.host.queue_control_deadline.is_some()
+            || owned
+                .host
+                .pending_prompt
+                .as_ref()
+                .is_some_and(|p| owned.prompt_ready != Some(p.version))
+            || self.history_pending(id)
+            || owned.host.start_token.is_some()
+            || owned.host.quarantined.is_some()
+            || self.retiring_starts.contains_key(id)
+            || owned.generation.is_none()
+        {
+            return;
+        }
         let Some((text, queue, mode)) = self.deferred_prompt_intent(id) else {
             return;
         };
@@ -625,12 +1347,46 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         }
         let version = self
             .deferred_prompt(id)
-            .map(|receipt| receipt.version)
-            .unwrap_or(0);
-        match self.send_command(id, command) {
+            .expect("matching unsent prompt")
+            .version;
+        let generation = self.sessions[id].generation.expect("attached prompt");
+        let result = match self.runtime.try_lock() {
+            Ok(mut runtime) => match runtime.status(id) {
+                RuntimeStatus::Running {
+                    generation: current,
+                } if current == generation => runtime
+                    .send_command(id, command)
+                    .map_err(|error| PromptFailure::Feedback(error.into())),
+                RuntimeStatus::Running { .. } => Err(PromptFailure::StaleGeneration),
+                RuntimeStatus::Stopping { .. } => {
+                    Err(PromptFailure::Feedback(ExecutionFeedback::Stopping))
+                }
+                RuntimeStatus::NotRunning => {
+                    Err(PromptFailure::Feedback(ExecutionFeedback::Disconnected))
+                }
+            },
+            Err(TryLockError::WouldBlock) => Err(PromptFailure::Feedback(ExecutionFeedback::Busy)),
+            Err(TryLockError::Poisoned(_)) => {
+                Err(PromptFailure::Feedback(ExecutionFeedback::Disconnected))
+            }
+        };
+        match result {
             Ok(request_id) => {
+                let lease = self.lease(id).expect("accepted attached prompt");
                 if let Some(owned) = self.sessions.get_mut(id) {
+                    debug_assert!(
+                        owned
+                            .host
+                            .pending_prompt
+                            .as_ref()
+                            .is_some_and(|pending| pending.version == version)
+                    );
+                    owned.delivered_prompt_lease = Some(lease);
+                    owned
+                        .host
+                        .accepted(request_id.clone(), "prompt".into(), false);
                     owned.host.pending_prompt = None;
+                    owned.prompt_ready = None;
                     owned.host.last_prompt_delivery = Some(PromptReceipt {
                         version,
                         text,
@@ -640,13 +1396,31 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                     });
                 }
             }
-            Err(ExecutionFeedback::Busy | ExecutionFeedback::Starting) => {
-                // Keep the intent; the caller retries on a later drain.
+            Err(PromptFailure::Feedback(ExecutionFeedback::Busy | ExecutionFeedback::Starting)) => {
+                let owned = self.sessions.get_mut(id).expect("open prompt");
+                let pending = owned.host.pending_prompt.as_mut().expect("unsent prompt");
+                if pending.attempts >= MAX_START_RETRIES {
+                    owned.host.pending_prompt = None;
+                    owned.host.last_feedback = Some(ExecutionFeedback::StartFailed(
+                        "Pi prompt delivery remained busy".into(),
+                    ));
+                    owned.prompt_failure = Some((
+                        version,
+                        PromptFailure::Feedback(ExecutionFeedback::StartFailed(
+                            "Pi prompt delivery remained busy".into(),
+                        )),
+                    ));
+                } else {
+                    pending.attempts += 1;
+                }
             }
             Err(error) => {
                 if let Some(owned) = self.sessions.get_mut(id) {
                     owned.host.pending_prompt = None;
-                    owned.host.last_feedback = Some(error);
+                    if let PromptFailure::Feedback(feedback) = &error {
+                        owned.host.last_feedback = Some(feedback.clone());
+                    }
+                    owned.prompt_failure = Some((version, error));
                 }
             }
         }
@@ -668,6 +1442,20 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         if owned.generation != Some(generation) {
             return false;
         }
+        // A routed exact exit is terminal evidence. Disappearance from status
+        // alone cannot settle a committed stop.
+        if let Some(operation) = self.stops.get_mut(&(id.clone(), generation))
+            && operation.result.is_none()
+        {
+            operation.result = Some(if Instant::now() < operation.deadline {
+                Ok(())
+            } else {
+                Err(BackendError::new(
+                    ErrorCode::DeadlineExceeded,
+                    "exit observed after release deadline",
+                ))
+            });
+        }
         owned.generation = None;
         owned.has_active_work = false;
         owned.host.pending.clear();
@@ -683,9 +1471,21 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// so it never runs on a UI frame. Returns true when a job was scheduled,
     /// false while a poll is in flight or an event batch is still retained.
     pub fn request_poll(&mut self) -> bool {
-        if self.poll_in_flight || !self.poll_batch.is_empty() || !self.events.is_empty() {
+        let cleanup = self.event_wake_epoch.load(Ordering::SeqCst) != self.drained_event_epoch
+            || self
+                .sessions
+                .values()
+                .any(|session| !session.host.pending.is_empty());
+        if (self.retiring && !cleanup)
+            || self.poll_in_flight
+            || !self.poll_batch.is_empty()
+            || !self.events.is_empty()
+        {
             return false;
         }
+        let Ok(mut producer) = self.producer() else {
+            return false;
+        };
         self.poll_in_flight = true;
         let runtime = Arc::clone(&self.runtime);
         let tx = self.poll_tx.clone();
@@ -696,13 +1496,21 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 Ok(mut runtime) => runtime.poll(),
                 Err(_) => Vec::new(),
             };
-            if tx.send((polled_epoch, events)).is_ok()
+            producer.submitted = tx
+                .send(ProducerResult {
+                    id: producer.id,
+                    value: (polled_epoch, events),
+                })
+                .is_ok();
+            if producer.submitted
                 && let Some(wake) = wake
             {
                 // Even an empty completion needs one frame: its producer token
                 // may have been consumed before the result arrived.
                 wake();
             }
+            drop(runtime);
+            drop(producer);
         }));
         true
     }
@@ -719,9 +1527,14 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         if !self.poll_batch.is_empty() || !self.events.is_empty() {
             return None;
         }
-        let Ok((polled_epoch, batch)) = self.poll_rx.try_recv() else {
+        let Ok(result) = self.poll_rx.try_recv() else {
             return None;
         };
+        if !self.claim_producer(result.id) {
+            return None;
+        }
+        let (polled_epoch, batch) = result.value;
+        self.drained_event_epoch = polled_epoch;
         self.poll_in_flight = false;
         let enqueue_since_poll = self.event_wake_epoch.load(Ordering::SeqCst) != polled_epoch;
         self.poll_batch = batch.into();
@@ -732,18 +1545,25 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// poll batch cannot delay a matching stop/start acknowledgement.
     pub fn receive_lifecycle(&mut self, budget: Duration) -> bool {
         let started = Instant::now();
-        let mut ready = false;
+        let mut ready = self.advance_unsubmitted_stops(started, budget);
+        while let Ok(result) = self.setup_rx.try_recv() {
+            self.claim_producer(result.id);
+        }
         while self.deferred_stops.len() <= LIFECYCLE_QUOTA {
             let Ok(outcome) = self.stop_rx.try_recv() else {
                 break;
             };
-            self.deferred_stops.push_back(outcome);
+            if self.claim_producer(outcome.id) {
+                self.deferred_stops.push_back(outcome.value);
+            }
         }
         while self.deferred_starts.len() <= LIFECYCLE_QUOTA {
             let Ok(outcome) = self.start_rx.try_recv() else {
                 break;
             };
-            self.deferred_starts.push_back(outcome);
+            if self.claim_producer(outcome.id) {
+                self.deferred_starts.push_back(outcome.value);
+            }
         }
         for count in 0..LIFECYCLE_QUOTA {
             if count > 0 && started.elapsed() >= budget {
@@ -753,7 +1573,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 break;
             };
             ready = true;
-            self.apply_stop_outcome(outcome);
+            self.receive_stop_delivery(outcome);
         }
         for count in 0..LIFECYCLE_QUOTA {
             if count > 0 && started.elapsed() >= budget {
@@ -834,43 +1654,220 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
 
     /// Schedules a bounded, off-thread stop of exactly one generation.
     ///
-    /// A live process for a different generation makes this a no-op: a late
-    /// close worker must never stop or report on a replacement runtime. When no
-    /// process is registered the matching generation is reported stopped, so a
-    /// resource still owning the generation can be released.
-    pub fn stop_generation(&self, id: SessionId, generation: u64) {
+    /// Retains one operation and deadline per exact generation. Duplicate
+    /// observers share that operation, including its terminal failure.
+    pub fn stop_generation(&mut self, id: SessionId, generation: u64) {
+        self.stop_generation_until(id, generation, Instant::now() + STOP_TIMEOUT);
+    }
+
+    pub(crate) fn stop_generation_until(
+        &mut self,
+        id: SessionId,
+        generation: u64,
+        deadline: Instant,
+    ) {
+        let key = (id.clone(), generation);
+        if self.stops.contains_key(&key) {
+            return;
+        }
+        // Evict only terminal records. Pending operations keep their ownership.
+        while self.stops.len() >= 1024 {
+            let Some(index) = self.stop_order.iter().position(|key| {
+                self.stops
+                    .get(key)
+                    .is_some_and(|operation| operation.result.is_some())
+                    && self.generation(&key.0) != Some(key.1)
+            }) else {
+                return;
+            };
+            let retired = self.stop_order.remove(index).expect("terminal stop key");
+            self.stops.remove(&retired);
+        }
+        self.stops.insert(
+            key.clone(),
+            StopOperation {
+                deadline,
+                result: None,
+                absent: None,
+                unsubmitted: true,
+            },
+        );
+        self.stop_order.push_back(key);
+        if !self.submit_exact_stop(id.clone(), generation) {
+            self.unsubmitted_stops.push_back((id, generation));
+        }
+    }
+
+    /// Retry only producer registration for an operation with no dispatched job.
+    /// This queue never contains a new command or renews the captured deadline.
+    fn advance_unsubmitted_stops(&mut self, started: Instant, budget: Duration) -> bool {
+        let mut changed = false;
+        for count in 0..LIFECYCLE_QUOTA {
+            if count > 0 && started.elapsed() >= budget {
+                break;
+            }
+            let Some((id, generation)) = self.unsubmitted_stops.pop_front() else {
+                break;
+            };
+            if self.submit_exact_stop(id.clone(), generation) {
+                changed = true;
+            } else {
+                self.unsubmitted_stops.push_back((id, generation));
+            }
+        }
+        changed
+    }
+
+    /// True means submitted or terminal; false is this ledger's WouldBlock only.
+    fn submit_exact_stop(&mut self, id: SessionId, generation: u64) -> bool {
+        let Some(operation) = self.stops.get_mut(&(id.clone(), generation)) else {
+            return true;
+        };
+        if operation.result.is_some() || !operation.unsubmitted {
+            operation.unsubmitted = false;
+            return true;
+        }
+        let deadline = operation.deadline;
+        if Instant::now() >= deadline {
+            operation.result = Some(Err(BackendError::new(
+                ErrorCode::DeadlineExceeded,
+                "exact stop expired before producer registration",
+            )));
+            operation.unsubmitted = false;
+            return true;
+        }
         let runtime = Arc::clone(&self.runtime);
         let tx = self.stop_tx.clone();
         let wake = self.worker_wake.clone();
+        let mut producer = match self.producer() {
+            Ok(producer) => producer,
+            // producer() maps only this accounting mutex's WouldBlock to Busy.
+            // No physical job has been registered or dispatched yet.
+            Err(error) if error.code == ErrorCode::Busy => return false,
+            Err(error) => {
+                let operation = self.stops.get_mut(&(id, generation)).expect("owned stop");
+                operation.result = Some(Err(error));
+                operation.unsubmitted = false;
+                return true;
+            }
+        };
+        self.stops
+            .get_mut(&(id.clone(), generation))
+            .expect("owned stop")
+            .unsubmitted = false;
         self.workers.spawn(Box::new(move || {
-            let outcome = match runtime.lock() {
+            let result = match runtime.lock() {
+                Ok(_) if Instant::now() >= deadline => Err(BackendError::new(
+                    ErrorCode::DeadlineExceeded,
+                    "stop worker missed absolute deadline",
+                )),
                 Ok(mut runtime) => match runtime.status(&id) {
                     RuntimeStatus::Running { generation: live }
                     | RuntimeStatus::Stopping { generation: live }
                         if live != generation =>
                     {
-                        return;
+                        Err(BackendError::new(
+                            ErrorCode::StaleGeneration,
+                            "stop worker found a replacement generation",
+                        ))
                     }
-                    RuntimeStatus::NotRunning => RuntimeStopOutcome::Stopped {
-                        session_id: id.clone(),
-                        generation,
-                        code: None,
-                    },
+                    RuntimeStatus::NotRunning => Err(BackendError::new(
+                        ErrorCode::NotRunning,
+                        "runtime disappeared without exact terminal evidence",
+                    )),
+                    RuntimeStatus::Running { .. } | RuntimeStatus::Stopping { .. }
+                        if Instant::now() >= deadline =>
+                    {
+                        Err(BackendError::new(
+                            ErrorCode::DeadlineExceeded,
+                            "stop worker exceeded absolute deadline before dispatch",
+                        ))
+                    }
                     RuntimeStatus::Running { .. } | RuntimeStatus::Stopping { .. } => {
-                        runtime.stop(&id, STOP_TIMEOUT)
+                        let outcome =
+                            runtime.stop(&id, deadline.saturating_duration_since(Instant::now()));
+                        let exact = match &outcome {
+                            RuntimeStopOutcome::Stopped {
+                                session_id,
+                                generation: actual,
+                                ..
+                            }
+                            | RuntimeStopOutcome::Forced {
+                                session_id,
+                                generation: actual,
+                                ..
+                            }
+                            | RuntimeStopOutcome::TimedOut {
+                                session_id,
+                                generation: actual,
+                            } => session_id == &id && *actual == generation,
+                            RuntimeStopOutcome::NotRunning { .. } => false,
+                        };
+                        let terminal = match &outcome {
+                            RuntimeStopOutcome::Stopped { .. } | RuntimeStopOutcome::Forced { .. } => {
+                                runtime.status(&id) == RuntimeStatus::NotRunning
+                            }
+                            RuntimeStopOutcome::TimedOut { .. } => true,
+                            RuntimeStopOutcome::NotRunning { .. } => false,
+                        };
+                        if exact && terminal {
+                            Ok(outcome)
+                        } else {
+                            Err(BackendError::new(
+                                ErrorCode::UnknownOutcome,
+                                "stop outcome is foreign, absent or lacks terminal I/O drain evidence",
+                            ))
+                        }
                     }
                 },
-                Err(_) => return,
+                Err(_) => Err(BackendError::new(
+                    ErrorCode::WorkerFailed,
+                    "runtime supervisor lock is poisoned",
+                )),
             };
-            if outcome.session_id() != &id {
-                return;
-            }
-            if tx.send(outcome).is_ok()
-                && let Some(wake) = &wake
+            producer.submitted = tx
+                .send(ProducerResult { id: producer.id, value: StopDelivery {
+                    id,
+                    generation,
+                    result,
+                } })
+                .is_ok();
+            if producer.submitted && let Some(wake) = &wake
             {
                 wake();
             }
+            drop(runtime);
+            drop(producer);
         }));
+        true
+    }
+
+    fn receive_stop_delivery(&mut self, delivery: StopDelivery) {
+        let key = (delivery.id.clone(), delivery.generation);
+        let Some(operation) = self.stops.get_mut(&key) else {
+            return;
+        };
+        if operation.result.is_some() {
+            return;
+        }
+        if Instant::now() >= operation.deadline {
+            operation.result = Some(Err(BackendError::new(
+                ErrorCode::DeadlineExceeded,
+                "stop acknowledgement arrived after absolute deadline",
+            )));
+            return;
+        }
+        match delivery.result {
+            Ok(outcome) => {
+                self.apply_stop_outcome(outcome);
+            }
+            Err(error) if error.code == ErrorCode::NotRunning => {
+                operation.absent = Some(error);
+            }
+            Err(error) => {
+                operation.result = Some(Err(error));
+            }
+        }
     }
 
     /// Applies a stop acknowledgement only to the matching owned generation.
@@ -880,10 +1877,32 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         match outcome {
             RuntimeStopOutcome::Stopped { generation, .. }
             | RuntimeStopOutcome::Forced { generation, .. } => {
+                let current = self.generation(&id);
+                let retiring =
+                    self.retiring_starts.get(&id) == Some(&RetiringStart::Stopping(generation));
+                if let Some(operation) = self.stops.get_mut(&(id.clone(), generation)) {
+                    if operation.result.is_some() {
+                        return false;
+                    }
+                    if current != Some(generation) && !retiring {
+                        operation.result = Some(Err(BackendError::new(
+                            ErrorCode::StaleGeneration,
+                            "stop acknowledgement no longer owns the captured generation",
+                        )));
+                        return false;
+                    }
+                    operation.result = Some(Ok(()));
+                }
                 if self.retiring_starts.get(&id) == Some(&RetiringStart::Stopping(generation)) {
                     // The exact closed generation is reaped: drop the tombstone.
                     self.retiring_starts.remove(&id);
-                    self.sessions.remove(&id);
+                    if self
+                        .sessions
+                        .get(&id)
+                        .is_some_and(|owned| !owned.close_open)
+                    {
+                        self.sessions.remove(&id);
+                    }
                     return true;
                 }
                 let Some(owned) = self.sessions.get_mut(&id) else {
@@ -903,18 +1922,13 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 true
             }
             RuntimeStopOutcome::TimedOut { generation, .. } => {
-                if self.retiring_starts.get(&id) == Some(&RetiringStart::Stopping(generation)) {
-                    self.stop_generation(id, generation);
-                    return false;
-                }
-                let still_owned = self
-                    .sessions
-                    .get(&id)
-                    .is_some_and(|owned| owned.generation == Some(generation));
-                if still_owned {
-                    // A timeout retains the supervisor's stopping reservation
-                    // and our release marker; retry the same generation.
-                    self.stop_generation(id, generation);
+                if let Some(operation) = self.stops.get_mut(&(id, generation))
+                    && operation.result.is_none()
+                {
+                    operation.result = Some(Err(BackendError::new(
+                        ErrorCode::DeadlineExceeded,
+                        "runtime stop timed out",
+                    )));
                 }
                 false
             }
@@ -982,11 +1996,18 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
 
     fn fail_start(&mut self, id: &SessionId, message: String) {
         if let Some(owned) = self.sessions.get_mut(id) {
+            if let Some(pending) = &owned.host.pending_prompt {
+                owned.prompt_failure = Some((
+                    pending.version,
+                    PromptFailure::Feedback(ExecutionFeedback::StartFailed(message.clone())),
+                ));
+            }
             owned.host.last_feedback = Some(ExecutionFeedback::StartFailed(message));
             owned.host.pending_prompt = None;
             owned.host.pending_settings = None;
             owned.host.pending_settings_deadline = None;
             owned.host.start_retry = None;
+            owned.startup_selection = None;
             owned.generation = None;
         }
     }
@@ -1023,6 +2044,9 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 continue;
             }
             // These intents were never accepted. Do not automatically replay.
+            if let Some(pending) = &owned.host.pending_prompt {
+                owned.prompt_failure = Some((pending.version, PromptFailure::DeadlineExceeded));
+            }
             owned.host.pending_prompt = None;
             owned.host.pending_settings = None;
             owned.host.pending_settings_deadline = None;
@@ -1051,9 +2075,11 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                         .start_retry = None;
                     self.fail_start(&id, "Pi session startup remained busy".into());
                 } else {
-                    // Retries only re-arm the same unsent start; there is no new
-                    // selection, so reuse the recorded default.
-                    match self.ensure_runtime(&id, RecordedSelection::default()) {
+                    let selection = self.sessions[&id]
+                        .startup_selection
+                        .clone()
+                        .expect("retry retains selected startup");
+                    match self.ensure_runtime(&id, selection) {
                         Ok(_) => {
                             self.sessions
                                 .get_mut(&id)
@@ -1068,15 +2094,49 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                                 .host
                                 .start_retry = Some(attempts + 1);
                         }
-                        Err(_) => {
-                            self.sessions
-                                .get_mut(&id)
-                                .expect("session open")
-                                .host
-                                .start_retry = None;
+                        Err(error) => {
+                            self.fail_start(&id, format!("{error:?}"));
                         }
                     }
                 }
+            }
+            self.flush_deferred_prompt(&id);
+        }
+    }
+
+    pub(crate) fn delivered_prompt(&self, id: &SessionId) -> Option<(u64, RuntimeLease)> {
+        let receipt = self.sessions.get(id)?.host.last_prompt_delivery.as_ref()?;
+        Some((
+            receipt.version,
+            self.sessions.get(id)?.delivered_prompt_lease.clone()?,
+        ))
+    }
+
+    pub(crate) fn prompt_failure(&self, id: &SessionId) -> Option<(u64, PromptFailure)> {
+        self.sessions.get(id)?.prompt_failure.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_runtime(&self) -> Arc<Mutex<A>> {
+        Arc::clone(&self.runtime)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_start_retry(&self, id: &SessionId) -> Option<u8> {
+        self.sessions.get(id)?.host.start_retry
+    }
+
+    /// Retire unsent work synchronously; cancellation cannot re-arm its worker.
+    pub(crate) fn retire_prompt(&mut self, id: &SessionId) {
+        if let Some(owned) = self.sessions.get_mut(id) {
+            owned.host.pending_prompt = None;
+            owned.prompt_ready = None;
+            owned.host.start_retry = None;
+            owned.startup_selection = None;
+            if let Some(token) = owned.host.start_token.take() {
+                owned.host.start_deadline = None;
+                self.retiring_starts
+                    .insert(id.clone(), RetiringStart::Pending(token));
             }
         }
     }
@@ -1086,10 +2146,14 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// detached. A contended shared runtime mutex defers work to a later tick
     /// without losing the original idle timestamp.
     pub fn tick_idle(&mut self, now: Instant, grace: Duration) -> Vec<IdleRelease> {
+        if self.retiring {
+            return Vec::new();
+        }
         let mut candidates = Vec::new();
         for (id, owned) in &mut self.sessions {
             let idle = !owned.has_active_work
                 && owned.close_open
+                && owned.host.queue_control_deadline.is_none()
                 && owned.generation.is_some()
                 && owned.host.pending_settings.is_none()
                 && !owned.host.pending.values().any(|p| {

@@ -10,7 +10,8 @@ use std::sync::Arc;
 
 use crate::files::WorkspaceService;
 use crate::persistence::{
-    DraftStore, SelectedWorkspaceRestore, UiMetadataStore, UiStateV3, WorkspaceMetadataLoad,
+    ClientPreferenceCoordinator, ClientPreferenceStore, DraftStore, PersistenceEvent,
+    SelectedWorkspaceRestore, UiMetadataStore, UiStateV3, WorkspaceMetadataLoad,
     WorkspaceRestoreLoad, client_view_from_published,
 };
 use crate::pi::history::index::default_session_root;
@@ -37,6 +38,8 @@ pub(in crate::ui) struct StartupMetadataResult {
     pub(in crate::ui) restored_tabs: Vec<RestoredTabDescriptor>,
     pub(in crate::ui) workspace_root: Option<PathBuf>,
     pub(in crate::ui) session_root: Option<PathBuf>,
+    /// Captured process policy; None keeps per-target defaults on later hosts.
+    pub(in crate::ui) session_root_override: Option<PathBuf>,
     pub(in crate::ui) workspace_error: Option<String>,
     pub(in crate::ui) load: WorkspaceMetadataLoad,
     /// The exact metadata store this resolution read, so the backend host is
@@ -47,6 +50,14 @@ pub(in crate::ui) struct StartupMetadataResult {
     /// The stable local backend identity of the activated pair, if activation
     /// succeeded. `apply_startup_metadata` composes the backend host from it.
     pub(in crate::ui) backend_id: Option<minipi_api::BackendId>,
+    /// The activated generation name, when a split pair was adopted. The client
+    /// preference writer rewrites this generation's `client-state-v4.json` and
+    /// never creates a new generation.
+    pub(in crate::ui) split_generation: Option<String>,
+    /// The split store paths beside the legacy document, so the client
+    /// preference writer targets the same generation directory the resolver
+    /// read.
+    pub(in crate::ui) split_paths: Option<minipi_backend::persistence::SplitStorePaths>,
     /// A migration/activation failure, surfaced as the startup banner. The
     /// legacy v3 read path is used as a fallback so startup still proceeds.
     pub(in crate::ui) backend_error: Option<String>,
@@ -93,9 +104,15 @@ pub(in crate::ui) fn resolve_startup_metadata(
     // Hydrate from the validated split pair when activation succeeded; otherwise
     // fall back to the legacy document so startup is never blocked by a
     // migration failure.
+    let mut split_generation = None;
+    let mut split_paths = None;
     let (load, selected, backend_id, backend_error) = match activated {
         Ok(Some(adopted)) => {
             let view = client_view_from_published(&adopted.published);
+            split_generation = Some(adopted.generation.clone());
+            split_paths = Some(minipi_backend::persistence::paths_for_metadata_store(
+                metadata_store,
+            ));
             let WorkspaceRestoreLoad { load, selected } =
                 metadata_store.load_workspace_from(view, false, None, |workset, project| {
                     WorkspaceService::for_workspace(project.id.as_path(), workset.id.clone())
@@ -172,10 +189,13 @@ pub(in crate::ui) fn resolve_startup_metadata(
         restored_tabs,
         workspace_root,
         session_root,
+        session_root_override,
         workspace_error,
         load,
         metadata_store: metadata_store.clone(),
         backend_id,
+        split_generation,
+        split_paths,
         backend_error,
     }
 }
@@ -226,18 +246,11 @@ impl AppView {
 
         let pending_theme_overrides = self.appearance.pending_theme_overrides;
         let has_pending_theme_overrides = pending_theme_overrides.has_any();
+        let pending_locale_override = self.locale.pending_override;
         self.saved.metadata = result.load.metadata;
         pending_theme_overrides.merge_into(&mut self.saved.metadata);
         let has_pending_locale_override =
             self.locale.apply_loaded_metadata(&mut self.saved.metadata);
-        theme::apply_theme(
-            self.saved.metadata.theme_preset,
-            self.saved.metadata.appearance,
-            window,
-            cx,
-        );
-        window.refresh();
-
         self.workspace.workspace_root = result.workspace_root;
         self.workspace.session_root = result.session_root;
         // Bring the local backend online before mounting any surface. It owns
@@ -258,10 +271,11 @@ impl AppView {
         // result composes against its own split paths.
         self.saved.backend_host = {
             let store = result.metadata_store.clone();
-            match minipi_backend::app::LocalBackendHost::open(
+            match minipi_backend::app::LocalBackendHost::open_with_session_root_override(
                 &store,
                 &self.saved.draft_store,
                 backend_key,
+                result.session_root_override,
             ) {
                 Ok(host) => Some(host),
                 Err(error) => {
@@ -272,11 +286,73 @@ impl AppView {
                 }
             }
         };
+        // Build the client-preference writer for the adopted generation. It
+        // targets the same `client-state-v4.json` the resolver read and never
+        // creates a generation, so appearance/locale writes land in the
+        // activated client document instead of the legacy `ui-metadata.json`.
+        let resolved_store = result
+            .split_generation
+            .clone()
+            .zip(result.split_paths.clone())
+            .map(|(generation, paths)| ClientPreferenceStore::new(paths, generation));
+        let recovered = resolved_store.is_none();
+        let store = resolved_store.or_else(|| {
+            self.saved
+                .backend_host
+                .as_ref()
+                .map(|host| ClientPreferenceStore::new(host.paths().clone(), host.generation()))
+        });
+        self.saved.client_preferences = None;
+        self.saved.client_preference_store = None;
+        if let Some(store) = store {
+            match store.load() {
+                Ok(preferences) => {
+                    if recovered {
+                        self.saved.metadata.appearance = preferences.appearance;
+                        self.saved.metadata.theme_preset = preferences.theme_preset;
+                        self.saved.metadata.locale_override = preferences.locale_override;
+                        pending_theme_overrides.merge_into(&mut self.saved.metadata);
+                        self.locale.pending_override = pending_locale_override;
+                        self.locale.apply_loaded_metadata(&mut self.saved.metadata);
+                    }
+                    self.saved.client_preferences =
+                        Some(ClientPreferenceCoordinator::new(store.clone()));
+                    self.saved.client_preference_store = Some(store);
+                }
+                Err(error) => {
+                    backend_error = Some(error.to_string());
+                }
+            }
+        }
+        theme::apply_theme(
+            self.saved.metadata.theme_preset,
+            self.saved.metadata.appearance,
+            window,
+            cx,
+        );
+        window.refresh();
         // A selected, restored workspace is the only place this controller may
         // be constructed. It takes sole ownership of the shared supervisor.
         // No unselected workspace can start Pi against the process cwd.
         self.session_ui.bound_panels.clear();
         self.workspace.workspace_dock = None;
+        let typed_source = result.workspace_service.as_ref().and_then(|service| {
+            let (handle, key) = self.catalog_source()?;
+            (service.workspace_id().ok().as_ref() == Some(&key.workspace)
+                && self.workspace.workspace_root.as_deref() == Some(service.root()))
+            .then_some((handle, key))
+        });
+        if self
+            .saved
+            .backend_host
+            .as_ref()
+            .and_then(|host| host.handle())
+            .is_some()
+            && typed_source.is_none()
+        {
+            backend_error =
+                Some("Backend catalog registration disagrees with the selected workspace".into());
+        }
         self.session_ui.sessions = self
             .workspace
             .session_root
@@ -301,15 +377,29 @@ impl AppView {
                 );
                 let wake = Arc::clone(&self.background.session_wake);
                 controller.set_worker_wake(Arc::new(move || wake.send()));
+                if let Some((handle, key)) = typed_source {
+                    let wake = Arc::clone(&self.background.session_wake);
+                    if let Err(error) = controller.bind_typed_client(
+                        handle,
+                        key,
+                        Some(Arc::new(move || wake.send())),
+                    ) {
+                        backend_error =
+                            Some(format!("Could not register Backend catalog: {error}"));
+                    }
+                }
                 Rc::new(RefCell::new(controller))
             });
         self.saved.metadata_ready = true;
-        self.shell.banner = result
+        if let Some(message) = result
             .load
             .diagnostic
             .map(|diagnostic| diagnostic.to_string())
             .or(result.workspace_error)
-            .or(backend_error);
+            .or(backend_error)
+        {
+            self.shell.push_banner(message);
+        }
 
         if let Some(service) = result.workspace_service {
             let restored_tabs = result.restored_tabs;
@@ -342,7 +432,8 @@ impl AppView {
                 .and_then(|id| self.saved.metadata.snapshots.get(id))
                 && let Err(error) = dock.load(snapshot.dock.clone(), window, cx)
             {
-                self.shell.banner = Some(format!("Could not restore workspace layout: {error}"));
+                self.shell
+                    .push_banner(format!("Could not restore workspace layout: {error}"));
             }
             self.workspace.workspace_dock = Some(dock);
             self.restore_workspace_drafts(window, cx);
@@ -351,14 +442,26 @@ impl AppView {
 
         self.apply_locale_to_retained(window, cx);
 
-        if (result.load.metadata_changed
-            || has_pending_theme_overrides
-            || has_pending_locale_override)
+        // Pending overrides chosen before startup finished (and any recovered
+        // legacy document) are written through the client-preference path. The
+        // layout/draft snapshot still uses the legacy writer, so the two owners
+        // never contend for the same document.
+        if has_pending_theme_overrides || has_pending_locale_override {
+            match self.schedule_client_preferences() {
+                Ok(()) => {
+                    self.appearance.pending_theme_overrides = PendingThemeOverrides::default();
+                }
+                Err(error) => {
+                    self.locale.pending_override = pending_locale_override;
+                    self.show_settings_save_error(error);
+                }
+            }
+        }
+        if result.load.metadata_changed
             && let Err(error) = self.schedule_snapshot()
         {
-            self.locale.save_error = Some(error);
+            self.show_settings_save_error(error);
         }
-        self.appearance.pending_theme_overrides = PendingThemeOverrides::default();
         self.start_catalog_load();
         if self.file_ui.file_close_requested {
             self.defer_file_close_progress(window, cx);
@@ -387,7 +490,7 @@ impl AppView {
         if !self.is_closing() && !self.workspace_switch_committing() {
             return false;
         }
-        self.shell.banner = Some(if self.is_closing() {
+        self.shell.push_banner(if self.is_closing() {
             "Saved settings cannot change while the window is closing".into()
         } else {
             "Saved settings cannot change while resources are closing".into()
@@ -408,6 +511,41 @@ impl AppView {
             return Ok(());
         }
         Err("GUI metadata persistence coordinator is unavailable".to_owned())
+    }
+
+    /// Schedules the current appearance/theme/locale for the activated
+    /// client-state document.
+    ///
+    /// This is the live write path for `client-state-v4.json`: it never writes
+    /// the legacy `ui-metadata.json`, `backend-state-v1.json` or the activation
+    /// manifest. A missing activated writer is a save failure. Pre-load choices
+    /// are retained by the settings handlers until startup can schedule them.
+    pub(in crate::ui) fn schedule_client_preferences(&mut self) -> Result<(), String> {
+        let Some(preferences) = self.saved.client_preferences.as_mut() else {
+            return Err("activated client preference writer is unavailable".to_owned());
+        };
+        preferences.schedule(crate::persistence::ClientPreferences::new(
+            self.saved.metadata.appearance,
+            self.saved.metadata.theme_preset,
+            self.saved.metadata.locale_override.clone(),
+        ))?;
+        Ok(())
+    }
+
+    pub(in crate::ui) fn poll_client_preference_events(&mut self) -> bool {
+        let mut changed = false;
+        while let Some(event) = self
+            .saved
+            .client_preferences
+            .as_ref()
+            .and_then(ClientPreferenceCoordinator::try_recv)
+        {
+            if let PersistenceEvent::Failed { error, .. } = event {
+                self.show_settings_save_error(error);
+                changed = true;
+            }
+        }
+        changed
     }
 
     pub(in crate::ui) fn schedule_candidate_metadata(
@@ -536,6 +674,13 @@ pub(in crate::ui) struct SavedUiState {
     pub(in crate::ui) draft_store: crate::persistence::DraftStore,
     pub(in crate::ui) metadata_ready: bool,
     pub(in crate::ui) startup_metadata_request: Option<u64>,
+    /// Coalescing writer for the activated client-state preferences. Appearance,
+    /// theme preset and locale override are written to `client-state-v4.json`,
+    /// not to the legacy `ui-metadata.json`.
+    pub(in crate::ui) client_preferences: Option<ClientPreferenceCoordinator>,
+    /// The activated generation whose client document the preference writer
+    /// targets. `None` until a split pair has been adopted.
+    pub(in crate::ui) client_preference_store: Option<ClientPreferenceStore>,
     /// The desktop-owned local backend host for this window's lifetime. Its
     /// worker thread is stopped when the host is dropped during teardown.
     pub(in crate::ui) backend_host: Option<minipi_backend::app::LocalBackendHost>,

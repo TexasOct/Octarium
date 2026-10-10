@@ -14,6 +14,7 @@ minipi-i18n.workspace = true
 minipi-backend.workspace = true
 gpui-kit.workspace = true
 markdown.workspace = true
+base64.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true

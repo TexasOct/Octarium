@@ -146,18 +146,8 @@ fn plan_generation_splits_appearance_layout_and_registry_by_owner() {
     assert_eq!(entry.snapshots[&workspace].navigator_width, 321.5);
     // No order, selection, layout or session authority leaks into backend state.
     let encoded = serde_json::to_string(&published.backend_state).unwrap();
-    for forbidden in [
-        "appearance",
-        "themePreset",
-        "activeWorkspace",
-        "snapshot",
-        "navigator",
-    ] {
-        assert!(
-            !encoded.contains(forbidden),
-            "backend state leaked client field {forbidden}"
-        );
-    }
+    let document = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(backend_client_field_check(&document), Ok(()));
 }
 
 #[test]
@@ -540,4 +530,188 @@ fn the_client_view_inverts_the_split_owner_assignment() {
     assert_eq!(view.workspace_order, source.workspace_order);
     assert_eq!(view.snapshots, source.snapshots);
     assert_eq!(view.active_workspace, source.active_workspace);
+}
+
+const CLIENT_FIELD_FAMILIES: &[&str] = &[
+    "appearance",
+    "themePreset",
+    "activeWorkspace",
+    "snapshot",
+    "navigator",
+    "localeOverride",
+    "layout",
+    "dock",
+    "draft",
+    "order",
+    "Order",
+    "expandedPaths",
+    "filesPanel",
+];
+
+/// Inspect schema fields, excluding only the root registry maps' identity keys.
+fn backend_client_field_check(document: &serde_json::Value) -> Result<(), String> {
+    fn field_check(field: &str) -> Result<(), String> {
+        if CLIENT_FIELD_FAMILIES
+            .iter()
+            .any(|family| field.contains(family))
+        {
+            return Err(field.to_owned());
+        }
+        Ok(())
+    }
+    fn record_check(value: &serde_json::Value) -> Result<(), String> {
+        match value {
+            serde_json::Value::Object(fields) => {
+                for (field, value) in fields {
+                    field_check(field)?;
+                    record_check(value)?;
+                }
+            }
+            serde_json::Value::Array(values) => {
+                for value in values {
+                    record_check(value)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    let fields = document
+        .as_object()
+        .ok_or("backend document is not an object")?;
+    for (field, value) in fields {
+        field_check(field)?;
+        if matches!(field.as_str(), "projects" | "workspaces") {
+            let records = value.as_object().ok_or("registry is not an identity map")?;
+            for record in records.values() {
+                record_check(record)?;
+            }
+        } else {
+            record_check(value)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn ownership_fields_allow_forbidden_words_in_actual_registry_identities_and_values() {
+    let dir = tempdir().unwrap();
+    let words = "appearance-themePreset-activeWorkspace-snapshot-navigator";
+    let root = dir.path().join(words);
+    fs::create_dir(&root).unwrap();
+    let (mut source, original_workspace, project) = rich_v3(&root);
+    let workspace = WorkspaceId::parse(words).unwrap();
+    let metadata = source.projects.get_mut(&project).unwrap();
+    metadata.display_name = words.into();
+    metadata.description = Some(words.into());
+    let mut definition = source.workspaces.remove(&original_workspace).unwrap();
+    definition.id = workspace.clone();
+    definition.name = words.into();
+    source.workspaces.insert(workspace.clone(), definition);
+    let mut snapshot = source.snapshots.remove(&original_workspace).unwrap();
+    snapshot.workspace_id = workspace.clone();
+    source.snapshots.insert(workspace.clone(), snapshot);
+    source.workspace_order = vec![workspace.clone()];
+    source.active_workspace = Some(workspace.clone());
+    source.validate().unwrap();
+
+    let published = plan_generation(&source, "gen-ownership", backend_id()).unwrap();
+    let encoded = serde_json::to_string(&published.backend_state).unwrap();
+    for word in [
+        "appearance",
+        "themePreset",
+        "activeWorkspace",
+        "snapshot",
+        "navigator",
+    ] {
+        assert!(
+            encoded.contains(word),
+            "fixture must exercise legitimate {word} values"
+        );
+    }
+    let document: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(backend_client_field_check(&document), Ok(()));
+    assert_eq!(published.backend_state.projects, source.projects);
+    assert_eq!(published.backend_state.workspaces, source.workspaces);
+    assert_eq!(
+        published.backend_state.projects[&project].id.as_path(),
+        root.canonicalize().unwrap()
+    );
+    let client = &published.client_state;
+    assert_eq!(client.appearance, source.appearance);
+    assert_eq!(client.theme_preset, source.theme_preset);
+    assert_eq!(client.locale_override, source.locale_override);
+    assert_eq!(
+        client.active_workspace.as_ref().unwrap().workspace,
+        workspace
+    );
+    assert_eq!(
+        client.active_workspace.as_ref().unwrap().backend,
+        backend_id()
+    );
+    assert_eq!(client.backends[0].project_order, source.project_order);
+    assert_eq!(client.backends[0].workspace_order, source.workspace_order);
+    assert_eq!(client.backends[0].snapshots, source.snapshots);
+    assert!(serde_json::to_value(client).unwrap()["backends"][0]["snapshots"].is_object());
+}
+
+#[test]
+fn ownership_fields_reject_client_keys_at_root_and_inside_registry_records() {
+    let dir = tempdir().unwrap();
+    let (source, workspace, project) = rich_v3(dir.path());
+    let published = plan_generation(&source, "gen-ownership", backend_id()).unwrap();
+    let document = serde_json::to_value(&published.backend_state).unwrap();
+    let project_key = serde_json::to_value(&project)
+        .unwrap()
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let fields = [
+        "appearance",
+        "themePreset",
+        "activeWorkspace",
+        "snapshot",
+        "snapshots",
+        "navigator",
+        "navigatorWidth",
+        "navigatorMode",
+        "navigatorVisible",
+        "localeOverride",
+        "layout",
+        "dock",
+        "draft",
+        "drafts",
+        "projectOrder",
+        "workspaceOrder",
+        "order",
+        "expandedPaths",
+        "filesPanelVisible",
+    ];
+    for field in fields {
+        for owner in ["root", "project", "workspace"] {
+            for nested in [false, true] {
+                let mut broken = document.clone();
+                let record = match owner {
+                    "root" => &mut broken,
+                    "project" => &mut broken["projects"][&project_key],
+                    "workspace" => &mut broken["workspaces"][workspace.as_str()],
+                    _ => unreachable!(),
+                };
+                if nested {
+                    // Nested registry-like names must not gain identity-map exemptions.
+                    record["metadata"] = serde_json::json!({"projects": [{field: false}]});
+                } else {
+                    record[field] = serde_json::Value::Null;
+                }
+                assert_eq!(
+                    backend_client_field_check(&broken),
+                    Err(field.into()),
+                    "{owner} nested={nested}"
+                );
+            }
+        }
+    }
+    assert_eq!(backend_client_field_check(&document), Ok(()));
+    assert_eq!(published.backend_state.projects, source.projects);
+    assert_eq!(published.backend_state.workspaces, source.workspaces);
 }

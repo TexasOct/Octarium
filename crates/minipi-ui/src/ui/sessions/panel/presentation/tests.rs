@@ -4,8 +4,8 @@ use crate::domain::session::message::{
     NormalizedMessage,
 };
 use crate::domain::{
-    MarkerKind, RuntimeState, SessionId, SessionSummary, TimelineItem, TimelineMarker,
-    TimelineSource, UnknownTimelineItem,
+    DiagnosticOrigin, MarkerKind, RuntimeState, SessionId, SessionSummary, TimelineItem,
+    TimelineMarker, TimelineSource, UnknownTimelineItem,
 };
 use crate::pi::protocol::PiEvent;
 use crate::sessions::SessionResource;
@@ -140,6 +140,7 @@ fn every_nonoperation_kind_is_a_boundary_even_inside_a_message() {
         ContentBlock::Thinking(" \n\t".into()),
         ContentBlock::Image {
             mime_type: Some("image/png".into()),
+            data: None,
         },
         ContentBlock::Unknown(json!({"x":1})),
     ];
@@ -170,7 +171,10 @@ fn every_nonoperation_kind_is_a_boundary_even_inside_a_message() {
             message: "notice".into(),
             level: ExtensionNotificationLevel::Info,
         },
-        TimelineItem::Diagnostic("error".into()),
+        TimelineItem::Diagnostic {
+            message: "error".into(),
+            origin: DiagnosticOrigin::Unspecified,
+        },
         TimelineItem::Unknown(UnknownTimelineItem {
             label: "raw".into(),
             raw: json!({}),
@@ -230,9 +234,13 @@ fn duplicates_anywhere_in_visible_projection_invalidate_immediately() {
     let mut p = Presentation::default();
     p.update(&r, |_, _| true);
     let input_key = p.rows[0].key;
-    r.conversation_mut()
-        .timeline
-        .extend([TimelineItem::Diagnostic("boundary".into()), call("a")]);
+    r.conversation_mut().timeline.extend([
+        TimelineItem::Diagnostic {
+            message: "boundary".into(),
+            origin: DiagnosticOrigin::Unspecified,
+        },
+        call("a"),
+    ]);
     p.update(&r, |_, _| false);
     assert_eq!(pairs(&p), 0);
     assert_eq!(p.rows.len(), 4);
@@ -323,7 +331,10 @@ fn unique_history_correspondence_survives_insertion_and_live_history_origin() {
     p.update(&r, |_, _| true);
     let old: Vec<_> = p.rows.iter().map(|r| r.key).collect();
     r.conversation_mut().timeline = vec![
-        TimelineItem::Diagnostic("new".into()),
+        TimelineItem::Diagnostic {
+            message: "new".into(),
+            origin: DiagnosticOrigin::Unspecified,
+        },
         match call("b") {
             TimelineItem::Message(m) => TimelineItem::HistoryMessage(m),
             _ => unreachable!(),
@@ -1055,4 +1066,90 @@ fn projection_cost_tracks_the_session_shape() {
     let mut again = Presentation::default();
     again.update(&resource(items.clone()), |_, _| true);
     assert!(!again.update(&resource(items), |_, _| true));
+}
+
+/// Real 1x1 PNG payloads: the same bytes Pi sends as base64 in the wire `data`
+/// field, decoded by the preparation step.
+const PNG_1X1_BLACK: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+const PNG_1X1_RED: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+fn prepared_image(p: &Presentation) -> std::sync::Arc<gpui_kit::Image> {
+    p.rows
+        .iter()
+        .find_map(|row| match &row.body {
+            DisplayBody::Information(info) => info
+                .sections
+                .iter()
+                .flat_map(|section| section.contents.iter())
+                .find_map(|content| content.image_payload().cloned()),
+            _ => None,
+        })
+        .expect("a prepared image payload")
+}
+
+fn image_message(data: &str) -> TimelineItem {
+    TimelineItem::Message(NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![ContentBlock::Image {
+            mime_type: Some("image/png".into()),
+            data: Some(data.into()),
+        }],
+        json!({"role":"assistant"}),
+    ))
+}
+
+/// The base64 decode and GPUI payload construction happen while the row is
+/// prepared, and the cached projection reuses that result: ordinary wheel
+/// redraws re-run `Presentation::update` with an unchanged source revision and
+/// must not decode again. A real source change prepares once more.
+#[test]
+fn image_payload_is_decoded_once_per_source_revision() {
+    let before = super::super::content::image_decodes();
+    let mut r = resource(vec![image_message(PNG_1X1_BLACK)]);
+    let mut p = Presentation::default();
+    assert!(p.update(&r, |_, _| true));
+    assert_eq!(super::super::content::image_decodes(), before + 1);
+    let first = prepared_image(&p);
+
+    for _ in 0..3 {
+        assert!(!p.update(&r, |_, _| true));
+        assert_eq!(super::super::content::image_decodes(), before + 1);
+        assert!(std::sync::Arc::ptr_eq(&first, &prepared_image(&p)));
+    }
+
+    // A different source revision (new payload bytes) is prepared once more and
+    // yields a distinct prepared image rather than the stale one.
+    r.conversation_mut().timeline = vec![image_message(PNG_1X1_RED)];
+    assert!(p.update(&r, |_, _| true));
+    assert_eq!(super::super::content::image_decodes(), before + 2);
+    let second = prepared_image(&p);
+    assert!(!std::sync::Arc::ptr_eq(&first, &second));
+}
+
+/// A tool result whose content array proves image correspondence keeps the
+/// typed image payload; without the correspondence arm the unproven envelope
+/// would replace the section with raw JSON.
+#[test]
+fn tool_result_image_correspondence_keeps_the_typed_payload() {
+    let mut message = NormalizedMessage::new(
+        MessageRole::ToolResult,
+        vec![ContentBlock::Image {
+            mime_type: Some("image/png".into()),
+            data: Some(PNG_1X1_BLACK.into()),
+        }],
+        json!({
+            "role": "toolResult",
+            "toolCallId": "shot",
+            "content": [{"type": "image", "mimeType": "image/png", "data": PNG_1X1_BLACK}],
+        }),
+    );
+    message.tool_call_id = Some("shot".into());
+    message.tool_name = Some("screenshot".into());
+    let r = resource(vec![TimelineItem::Message(message)]);
+    let mut p = Presentation::default();
+    p.update(&r, |_, _| true);
+
+    let prepared = prepared_image(&p);
+    assert_eq!(prepared.format(), gpui_kit::ImageFormat::Png);
+    assert_eq!(&prepared.bytes()[..8], b"\x89PNG\r\n\x1a\n");
 }

@@ -132,7 +132,7 @@ impl AppView {
                     .min_w_0()
                     .gap(theme::spacing::XS)
                     .mx(theme::spacing::XS)
-                    .px(theme::spacing::SM)
+                    .px(theme::spacing::MD)
                     .py(theme::spacing::SM)
                     .rounded(theme::shape::ROW)
                     .bg(tokens.surface_container_low)
@@ -426,8 +426,8 @@ impl AppView {
                 Ok(Err(error)) => {
                     let message = error.to_string();
                     let _ = weak.update(cx, |view, cx| {
-                        view.shell.banner =
-                            Some(format!("Could not choose project folder: {message}"));
+                        view.shell
+                            .push_banner(format!("Could not choose project folder: {message}"));
                         cx.notify();
                     });
                     return;
@@ -447,23 +447,24 @@ impl AppView {
                         match candidate.register_project(project) {
                             Ok(workspace_id) => match view.schedule_candidate_metadata(candidate) {
                                 Ok(()) => {
-                                    view.shell.banner =
-                                        duplicate.then(|| "Project already registered".into());
+                                    if duplicate {
+                                        view.shell
+                                            .push_banner("Project already registered".to_owned());
+                                    }
                                     view.request_workspace_switch(workspace_id, window, cx);
                                 }
-                                Err(error) => {
-                                    view.shell.banner =
-                                        Some(format!("Could not save project: {error}"))
-                                }
+                                Err(error) => view
+                                    .shell
+                                    .push_banner(format!("Could not save project: {error}")),
                             },
-                            Err(error) => {
-                                view.shell.banner = Some(format!("Could not add project: {error}"))
-                            }
+                            Err(error) => view
+                                .shell
+                                .push_banner(format!("Could not add project: {error}")),
                         }
                     }
-                    Err(error) => {
-                        view.shell.banner = Some(format!("Could not add project folder: {error}"))
-                    }
+                    Err(error) => view
+                        .shell
+                        .push_banner(format!("Could not add project folder: {error}")),
                 }
                 cx.notify();
             });
@@ -481,10 +482,13 @@ impl AppView {
         match candidate.create_workspace(project_id, name) {
             Ok(_) => {
                 if let Err(error) = self.schedule_candidate_metadata(candidate) {
-                    self.shell.banner = Some(format!("Could not create workspace: {error}"));
+                    self.shell
+                        .push_banner(format!("Could not create workspace: {error}"));
                 }
             }
-            Err(error) => self.shell.banner = Some(format!("Could not create workspace: {error}")),
+            Err(error) => self
+                .shell
+                .push_banner(format!("Could not create workspace: {error}")),
         }
         cx.notify();
     }
@@ -557,7 +561,7 @@ impl AppView {
             error: None,
             _enter: enter,
         });
-        self.shell.banner = None;
+        self.shell.clear_banner();
         cx.notify();
     }
 
@@ -637,7 +641,7 @@ impl AppView {
         match result {
             Ok(()) => {
                 self.workspace.rename = None;
-                self.shell.banner = None;
+                self.shell.clear_banner();
             }
             Err(error) => {
                 if let Some(edit) = self.workspace.rename.as_mut() {
@@ -656,7 +660,8 @@ impl AppView {
                 || self.session_ui.sessions.is_some()
                 || self.workspace.workspace_switch_state.is_some())
         {
-            self.shell.banner = Some("Switch to another workspace before removing this one".into());
+            self.shell
+                .push_banner("Switch to another workspace before removing this one".into());
             cx.notify();
             return;
         }
@@ -666,8 +671,10 @@ impl AppView {
             .map_err(|error| error.to_string())
             .and_then(|_| self.schedule_candidate_metadata(candidate))
         {
-            Ok(()) => self.shell.banner = None,
-            Err(error) => self.shell.banner = Some(format!("Could not remove workspace: {error}")),
+            Ok(()) => self.shell.clear_banner(),
+            Err(error) => self
+                .shell
+                .push_banner(format!("Could not remove workspace: {error}")),
         }
         cx.notify();
     }
@@ -726,8 +733,8 @@ impl AppView {
             || self.workspace.pending_project_removal.is_some()
             || self.is_closing()
         {
-            self.shell.banner =
-                Some("Finish or cancel the current workspace operation first".into());
+            self.shell
+                .push_banner("Finish or cancel the current workspace operation first".into());
             cx.notify();
             return false;
         }
@@ -777,11 +784,12 @@ impl AppView {
             .and_then(|_| self.schedule_candidate_metadata(candidate))
         {
             Ok(()) => {
-                self.shell.banner = None;
+                self.shell.clear_banner();
                 true
             }
             Err(error) => {
-                self.shell.banner = Some(format!("Could not remove project: {error}"));
+                self.shell
+                    .push_banner(format!("Could not remove project: {error}"));
                 false
             }
         };

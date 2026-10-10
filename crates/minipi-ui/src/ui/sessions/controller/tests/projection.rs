@@ -1,8 +1,8 @@
 use super::{
     ActivityState, CommandFeedback, Duration, Instant, PathBuf, PiEvent, RuntimeCommandError,
-    RuntimeState, SessionId, TestAppContext, TimelineItem, Value, attach, diagnostics, drain_all,
-    generation, history, json, open, pi_event, probe, push_event, resource_entity, response_event,
-    run_jobs,
+    RuntimeState, SessionId, TestAppContext, TimelineItem, Value, attach, diagnostic_event,
+    diagnostics, drain_all, generation, history, json, open, pi_event, probe, push_event,
+    resource_entity, response_event, run_jobs,
 };
 
 fn settle_startup_history(
@@ -575,10 +575,7 @@ fn busy_or_disconnected_full_retry_preserves_cursor(cx: &mut TestAppContext) {
             let guard = runtime.lock().unwrap();
             // Leave a queued event so the drain does not schedule another
             // worker poll against the held runtime mutex.
-            push_event(
-                &probe,
-                pi_event(&id, generation, PiEvent::Diagnostic("tail".into())),
-            );
+            push_event(&probe, pi_event(&id, generation, diagnostic_event("tail")));
             probe
                 .controller
                 .borrow_mut()
@@ -990,7 +987,9 @@ fn identity_mismatch_ignores_already_queued_history_response(cx: &mut TestAppCon
             .iter()
             .all(|item| !matches!(item, TimelineItem::HistoryMessage(_)))
     );
-    assert!(timeline.iter().any(|item| matches!(item, TimelineItem::Diagnostic(message) if message.contains("different session identity"))));
+    assert!(timeline.iter().any(
+        |item| matches!(item, TimelineItem::Diagnostic { message, .. } if message.contains("different session identity"))
+    ));
 }
 
 #[gpui_kit::test]

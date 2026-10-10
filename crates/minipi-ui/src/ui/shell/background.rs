@@ -119,6 +119,7 @@ pub(in crate::ui) fn session_frame_channel() -> (Arc<SessionFrameWake>, SessionF
 }
 
 pub(in crate::ui) enum BackgroundEvent {
+    TypedSessions(crate::ui::sessions::controller::TypedCatalogOutcome),
     Sessions(
         Option<crate::domain::workspace::WorkspaceId>,
         u64,
@@ -128,7 +129,55 @@ pub(in crate::ui) enum BackgroundEvent {
 
 /// Session stage of the native window close.
 impl AppView {
+    /// The genuine current host agreement, also checked at result publication.
+    pub(in crate::ui) fn catalog_source(
+        &self,
+    ) -> Option<(minipi_api::BackendHandle, minipi_api::WorkspaceKey)> {
+        let host = self.saved.backend_host.as_ref()?;
+        let workspace = self.saved.metadata.active_workspace.as_ref()?;
+        let workset = self.saved.metadata.workspaces.get(workspace)?;
+        let project = self.saved.metadata.projects.get(&workset.project_id)?;
+        if self.workspace.workspace_root.as_deref() != Some(project.id.as_path()) {
+            return None;
+        }
+        let binding = host.binding();
+        let key = host.workspace()?;
+        let service = host.service_id()?;
+        let handle = host.handle()?;
+        (key.workspace == *workspace
+            && key.backend == *host.backend_id()
+            && binding.workspace() == Some(key)
+            && binding.service() == Some(&service)
+            && handle.identity() == service)
+            .then(|| (handle, key.clone()))
+    }
+
+    fn catalog_scope_matches(
+        &self,
+        workspace: &minipi_api::WorkspaceKey,
+        service: &minipi_api::ServiceId,
+    ) -> bool {
+        self.catalog_source()
+            .is_some_and(|(handle, key)| &key == workspace && handle.identity() == *service)
+    }
+
+    fn detach_stale_catalog(&mut self) {
+        if let Some(controller) = self.session_ui.sessions.as_ref() {
+            let stale = controller
+                .borrow()
+                .typed_client_scope()
+                .is_some_and(|(key, service)| !self.catalog_scope_matches(key, service));
+            if stale {
+                controller.borrow_mut().detach_typed_client();
+            }
+        }
+    }
+
     pub(in crate::ui) fn start_catalog_load(&mut self) {
+        self.detach_stale_catalog();
+        if self.saved.metadata.active_workspace.is_none() {
+            return;
+        }
         // Session discovery is workspace-scoped. With no selected workspace
         // there is nothing to discover against, and the process current
         // directory is never promoted into an active workspace.
@@ -138,8 +187,31 @@ impl AppView {
         ) else {
             return;
         };
-        self.background.catalog_generation = self.background.catalog_generation.wrapping_add(1);
-        let catalog_generation = self.background.catalog_generation;
+        let Some(catalog_generation) = self.background.catalog_generation.checked_add(1) else {
+            self.shell
+                .push_banner("Could not load Pi sessions: catalog generation exhausted".into());
+            return;
+        };
+        if let Some(controller) = self.session_ui.sessions.as_ref() {
+            if controller.borrow().typed_client_scope().is_some() {
+                match controller
+                    .borrow_mut()
+                    .discover_typed_catalog(catalog_generation)
+                {
+                    Ok(()) => self.background.catalog_generation = catalog_generation,
+                    Err(error) => self
+                        .shell
+                        .push_banner(format!("Could not load Pi sessions: {error}")),
+                }
+                return;
+            }
+            // A compatible host whose registration failed cannot start a second
+            // discovery path. The startup consumer reports the binding error.
+            if self.catalog_source().is_some() {
+                return;
+            }
+        }
+        self.background.catalog_generation = catalog_generation;
         let tx = self.background.background_tx.clone();
         let workspace_id = self.saved.metadata.active_workspace.clone();
         thread::spawn(move || {
@@ -189,6 +261,7 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.detach_stale_catalog();
         let Some(controller) = self.session_ui.sessions.clone() else {
             return false;
         };
@@ -203,7 +276,11 @@ impl AppView {
         // The mounted panel observes its resource directly. Only a changed
         // catalog row needs a shell redraw; token updates never notify the
         // files pane or rebuild unrelated session content.
-        let mut changed = false;
+        let outcome = controller.borrow_mut().poll_typed_catalog();
+        let mut changed = outcome.is_some();
+        if let Some(outcome) = outcome {
+            self.apply_background_event(BackgroundEvent::TypedSessions(outcome), window, cx);
+        }
         for id in controller.borrow().open_ids() {
             let Some(summary) = self.summary_for(&id, cx) else {
                 continue;
@@ -255,7 +332,7 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let mut changed = false;
+        let mut changed = self.poll_client_preference_events();
         while let Some(event) = self
             .saved
             .persistence
@@ -263,7 +340,8 @@ impl AppView {
             .and_then(PersistenceCoordinator::try_recv)
         {
             if let PersistenceEvent::Failed { error, .. } = event {
-                self.shell.banner = Some(format!("Could not save GUI metadata: {error}"));
+                self.shell
+                    .push_banner(format!("Could not save GUI metadata: {error}"));
                 changed = true;
             }
         }
@@ -296,6 +374,43 @@ impl AppView {
         cx: &mut Context<Self>,
     ) {
         match event {
+            BackgroundEvent::TypedSessions(outcome) => {
+                if outcome.generation != self.background.catalog_generation
+                    || !self.catalog_scope_matches(&outcome.workspace, &outcome.service)
+                    || outcome.service.validate_request(&outcome.request).is_err()
+                    || outcome.request.sequence == 0
+                    || !self.session_ui.sessions.as_ref().is_some_and(|controller| {
+                        controller.borrow().typed_client_scope()
+                            == Some((&outcome.workspace, &outcome.service))
+                    })
+                {
+                    return;
+                }
+                let result = outcome
+                    .result
+                    .and_then(|records| {
+                        if records.iter().any(|record| {
+                            record.key.workspace != outcome.workspace
+                                || record.key.session != record.summary.id
+                        }) {
+                            return Err(minipi_api::BackendError::new(
+                                minipi_api::ErrorCode::InvalidInput,
+                                "catalog record disagrees with current scope",
+                            ));
+                        }
+                        Ok(records.into_iter().map(|record| record.summary).collect())
+                    })
+                    .map_err(|error| error.to_string());
+                self.apply_background_event(
+                    BackgroundEvent::Sessions(
+                        Some(outcome.workspace.workspace),
+                        outcome.generation,
+                        result,
+                    ),
+                    window,
+                    cx,
+                );
+            }
             BackgroundEvent::Sessions(workspace_id, generation, Ok(sessions)) => {
                 if generation != self.background.catalog_generation
                     || self.saved.metadata.active_workspace != workspace_id
@@ -346,7 +461,8 @@ impl AppView {
                 {
                     return;
                 }
-                self.shell.banner = Some(format!("Could not load Pi sessions: {error}"));
+                self.shell
+                    .push_banner(format!("Could not load Pi sessions: {error}"));
             }
         }
     }

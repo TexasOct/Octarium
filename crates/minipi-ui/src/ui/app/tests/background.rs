@@ -358,3 +358,288 @@ fn shell_tick_expires_extension_dialog_even_without_runtime_events(cx: &mut Test
         resource.conversation().pending_extension_request.is_none()
     }));
 }
+
+mod typed_catalog {
+    use super::super::startup::typed_discovery::fixture;
+    use super::{EmptyHarness, TestAppContext, next_frame, run_ready_tasks};
+    use crate::ui::sessions::controller::TypedCatalogOutcome;
+    use crate::ui::shell::background::BackgroundEvent;
+    use minipi_api::{BackendError, ErrorCode, Query, QueryResult, RequestPoll};
+    use std::time::Duration;
+
+    #[gpui_kit::test]
+    fn guarded_consumer_rejects_foreign_service_workset_generation_and_record_keys(
+        cx: &mut TestAppContext,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let (view, _, cx) = fixture(cx, directory.path(), false);
+        let (workspace, service, request, records) = view.read_with(cx, |view, _| {
+            let (handle, workspace) = view.catalog_source().unwrap();
+            let service = handle.identity();
+            let request = handle
+                .query(Query::DiscoverSessions {
+                    workspace: workspace.clone(),
+                })
+                .unwrap();
+            let RequestPoll::Ready(Ok(QueryResult::Sessions(records))) =
+                request.wait_timeout(Duration::from_secs(2)).unwrap()
+            else {
+                panic!("actual discovery must finish");
+            };
+            (workspace, service, request.id().clone(), records)
+        });
+        for invalid in 0..8 {
+            let mut outcome = TypedCatalogOutcome {
+                workspace: workspace.clone(),
+                service: service.clone(),
+                generation: 1,
+                request: request.clone(),
+                result: Ok(records.clone()),
+            };
+            match invalid {
+                0 => outcome.service.epoch += 1,
+                1 => {
+                    outcome.workspace.workspace =
+                        crate::domain::workspace::WorkspaceId::parse("foreign-workset").unwrap()
+                }
+                2 => outcome.generation += 1,
+                3 => outcome.request.service.epoch += 1,
+                4 => outcome.result.as_mut().unwrap()[0].key.session.0 = "wrong-header".into(),
+                5 => {
+                    outcome.result.as_mut().unwrap()[0].key.workspace.workspace =
+                        crate::domain::workspace::WorkspaceId::parse("foreign-record").unwrap()
+                }
+                6 => {
+                    outcome.workspace.backend =
+                        minipi_api::BackendId::parse("foreign-backend").unwrap()
+                }
+                _ => outcome.request.sequence = 0,
+            }
+            view.update_in(cx, |view, window, cx| {
+                view.shell.clear_banner();
+                view.apply_background_event(BackgroundEvent::TypedSessions(outcome), window, cx);
+            });
+            view.read_with(cx, |view, _| {
+                assert!(view.session_ui.catalog.sessions.is_empty());
+                assert_eq!(
+                    view.session_ui
+                        .sessions
+                        .as_ref()
+                        .unwrap()
+                        .borrow()
+                        .open_count(),
+                    0
+                );
+                if !(4..6).contains(&invalid) {
+                    assert!(view.shell.latest_banner().is_none());
+                } else {
+                    assert!(
+                        view.shell
+                            .latest_banner()
+                            .unwrap()
+                            .contains("catalog record")
+                    );
+                }
+            });
+        }
+        view.update_in(cx, |view, window, cx| {
+            view.shell.clear_banner();
+            view.apply_background_event(
+                BackgroundEvent::TypedSessions(TypedCatalogOutcome {
+                    workspace,
+                    service,
+                    generation: 1,
+                    request,
+                    result: Err(BackendError::new(
+                        ErrorCode::Busy,
+                        "current typed discovery error",
+                    )),
+                }),
+                window,
+                cx,
+            );
+        });
+        view.read_with(cx, |view, _| {
+            assert!(
+                view.shell
+                    .latest_banner()
+                    .unwrap()
+                    .contains("current typed discovery error")
+            );
+            assert!(view.background.background_rx.try_recv().is_err());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn conflicting_discovery_keeps_original_generation_and_exhaustion_refuses_work(
+        cx: &mut TestAppContext,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let (view, _, cx) = fixture(cx, directory.path(), false);
+        view.update_in(cx, |view, _, _| view.start_catalog_load());
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.background.catalog_generation, 1);
+            assert!(
+                view.shell
+                    .latest_banner()
+                    .unwrap()
+                    .contains("already retained")
+            );
+            assert!(view.background.background_rx.try_recv().is_err());
+        });
+        super::super::drain_until(&view, cx, |view, _| {
+            !view.session_ui.catalog.sessions.is_empty()
+        });
+        view.update_in(cx, |view, _, _| {
+            view.background.catalog_generation = u64::MAX;
+            view.start_catalog_load();
+        });
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.background.catalog_generation, u64::MAX);
+            assert!(
+                view.shell
+                    .latest_banner()
+                    .unwrap()
+                    .contains("generation exhausted")
+            );
+            assert!(view.background.background_rx.try_recv().is_err());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn actual_admitted_directory_failure_uses_typed_error_consumer_without_fallback(
+        cx: &mut TestAppContext,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let (view, _, cx) = fixture(cx, directory.path(), false);
+        super::super::drain_until(&view, cx, |view, _| {
+            !view.session_ui.catalog.sessions.is_empty()
+        });
+        let sessions = directory.path().join("exact-sessions");
+        std::fs::remove_dir_all(&sessions).unwrap();
+        std::fs::write(&sessions, "not a directory").unwrap();
+        view.update_in(cx, |view, _, _| {
+            view.shell.clear_banner();
+            view.start_catalog_load();
+        });
+        super::super::drain_until(&view, cx, |view, _| {
+            view.shell
+                .latest_banner()
+                .is_some_and(|message| message.contains("failed to read Pi session directory"))
+        });
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.background.catalog_generation, 2);
+            assert!(view.background.background_rx.try_recv().is_err());
+            assert!(
+                view.session_ui
+                    .sessions
+                    .as_ref()
+                    .unwrap()
+                    .borrow()
+                    .typed_client_scope()
+                    .is_some()
+            );
+            assert_eq!(view.session_ui.catalog.sessions.len(), 1);
+            assert_eq!(
+                view.session_ui
+                    .sessions
+                    .as_ref()
+                    .unwrap()
+                    .borrow()
+                    .open_count(),
+                0
+            );
+        });
+        assert_eq!(std::fs::read(sessions).unwrap(), b"not a directory");
+    }
+
+    #[gpui_kit::test]
+    fn source_mismatch_detaches_before_intake_and_suppresses_old_errors(cx: &mut TestAppContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let (view, _, cx) = fixture(cx, directory.path(), false);
+        let (workspace, service, request) = view.read_with(cx, |view, _| {
+            let (handle, workspace) = view.catalog_source().unwrap();
+            let request = handle
+                .query(Query::DiscoverSessions {
+                    workspace: workspace.clone(),
+                })
+                .unwrap();
+            (workspace, handle.identity(), request.id().clone())
+        });
+        view.update_in(cx, |view, window, cx| {
+            view.saved.metadata.active_workspace = None;
+            view.shell.clear_banner();
+            view.drain_session_updates(window, cx);
+            view.start_catalog_load();
+            assert!(
+                view.session_ui
+                    .sessions
+                    .as_ref()
+                    .unwrap()
+                    .borrow()
+                    .typed_client_scope()
+                    .is_none()
+            );
+            view.apply_background_event(
+                BackgroundEvent::TypedSessions(TypedCatalogOutcome {
+                    workspace,
+                    service,
+                    generation: 1,
+                    request,
+                    result: Err(BackendError::new(ErrorCode::Closed, "old source error")),
+                }),
+                window,
+                cx,
+            );
+        });
+        view.read_with(cx, |view, _| {
+            assert!(view.shell.latest_banner().is_none());
+            assert!(view.session_ui.catalog.sessions.is_empty());
+            assert_eq!(
+                view.session_ui
+                    .sessions
+                    .as_ref()
+                    .unwrap()
+                    .borrow()
+                    .open_count(),
+                0
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn typed_observation_coalesces_frames_and_empty_intake_stays_parked(cx: &mut TestAppContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let (view, _, cx) = fixture(cx, directory.path(), false);
+        super::super::drain_until(&view, cx, |view, _| {
+            !view.session_ui.catalog.sessions.is_empty()
+        });
+        run_ready_tasks(cx);
+        while next_frame(cx) != 0 {
+            run_ready_tasks(cx);
+        }
+        let wake = view.read_with(cx, |view, _| view.background.session_wake.clone());
+        for _ in 0..128 {
+            wake.send();
+        }
+        run_ready_tasks(cx);
+        assert_eq!(next_frame(cx), 1);
+        for _ in 0..4 {
+            view.update_in(cx, |view, window, cx| {
+                view.drain_session_updates(window, cx);
+            });
+            run_ready_tasks(cx);
+            assert_eq!(next_frame(cx), 0);
+        }
+        cx.update(|window, cx| {
+            window.replace_root(cx, |_, _| EmptyHarness);
+        });
+        let weak = view.downgrade();
+        drop(view);
+        run_ready_tasks(cx);
+        assert!(weak.upgrade().is_none());
+        wake.send();
+        run_ready_tasks(cx);
+        assert_eq!(next_frame(cx), 0);
+    }
+}

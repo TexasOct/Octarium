@@ -373,3 +373,119 @@ fn browsing_while_running_preserves_prompt_steer_and_follow_up_slots(cx: &mut Te
         "follow up"
     );
 }
+
+#[gpui_kit::test]
+fn context_ring_needs_tokens_and_a_model_context_window(cx: &mut TestAppContext) {
+    let (resource, panel, cx) = setup(cx, 0);
+    resource.update(cx, |r, cx| {
+        r.settings.models = vec![
+            decode_model(json!({
+                "provider": "alpha",
+                "id": "wide",
+                "name": "Wide",
+                "reasoning": true,
+                "contextWindow": 100000
+            }))
+            .unwrap(),
+        ];
+        let conversation = r.conversation_mut();
+        conversation.current_provider = Some("alpha".into());
+        conversation.current_model = Some("wide".into());
+        conversation.context_tokens = Some(50000);
+        cx.notify();
+    });
+    activate(&panel, true, cx);
+    paint(&panel, cx);
+    cx.update(|window, _| {
+        assert!(window.find("session-context-usage").visible());
+    });
+
+    // No reported prompt tokens hides the ring rather than showing 0%.
+    resource.update(cx, |r, cx| {
+        r.conversation_mut().context_tokens = None;
+        cx.notify();
+    });
+    paint(&panel, cx);
+    cx.update(|window, _| {
+        assert!(window.try_find("session-context-usage").is_none());
+    });
+
+    // Tokens without a model window also hide it.
+    resource.update(cx, |r, cx| {
+        r.settings.models.clear();
+        let conversation = r.conversation_mut();
+        conversation.current_provider = None;
+        conversation.current_model = None;
+        conversation.context_tokens = Some(50000);
+        cx.notify();
+    });
+    paint(&panel, cx);
+    cx.update(|window, _| {
+        assert!(window.try_find("session-context-usage").is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn context_ring_restores_from_saved_history_usage(cx: &mut TestAppContext) {
+    let (resource, panel, cx) = setup(cx, 0);
+    resource.update(cx, |r, cx| {
+        r.settings.models = vec![
+            decode_model(json!({
+                "provider": "deepseek",
+                "id": "deepseek-v4",
+                "name": "DeepSeek V4",
+                "reasoning": true,
+                "contextWindow": 100000
+            }))
+            .unwrap(),
+        ];
+        let batch = crate::pi::history::entry::decode_history_batch(json!({
+            "leafId": "assistant-1",
+            "entries": [
+                {"type": "model_change", "id": "m1", "provider": "deepseek", "modelId": "deepseek-v4"},
+                {"type": "thinking_level_change", "id": "t1", "thinkingLevel": "high"},
+                {"type": "message", "id": "user-1", "message": {"role": "user", "content": "hello"}},
+                {
+                    "type": "message",
+                    "id": "assistant-1",
+                    "parentId": "user-1",
+                    "message": {
+                        "role": "assistant",
+                        "content": [{"type": "text", "text": "hi"}],
+                        "usage": {"input": 40000, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 40050}
+                    }
+                }
+            ]
+        }));
+        r.conversation_mut().apply_history_batch(
+            batch,
+            crate::domain::session::conversation::HistoryApplyMode::Full,
+        );
+        cx.notify();
+    });
+    activate(&panel, true, cx);
+    paint(&panel, cx);
+    cx.update(|window, _| {
+        assert!(
+            window.find("session-context-usage").visible(),
+            "opening a saved session must restore the context ring"
+        );
+        assert!(
+            window
+                .find("session-thinking-level")
+                .label()
+                .is_some_and(|label| label.contains("High")),
+            "the saved thinking level is restored"
+        );
+        assert!(
+            window
+                .find("session-model-context")
+                .label()
+                .is_some_and(|model| model.contains("deepseek-v4")),
+            "the saved model is restored"
+        );
+    });
+    resource.read_with(cx, |r, _| {
+        assert_eq!(r.conversation().context_tokens, Some(40000));
+    });
+}

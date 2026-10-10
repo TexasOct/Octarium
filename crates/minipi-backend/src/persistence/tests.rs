@@ -1,3 +1,4 @@
+mod client_store;
 mod coordinator;
 mod schema;
 mod split;

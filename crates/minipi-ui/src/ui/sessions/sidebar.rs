@@ -26,7 +26,7 @@ impl AppView {
             .h_flex()
             .min_h(TITLE_BAR_HEIGHT)
             .gap(theme::spacing::SM)
-            .px(theme::spacing::MD)
+            .px(theme::spacing::SM)
             // Top-only inset: the list below carries the matching gap so the
             // controls sit equally far from the window edge and from the list.
             .pt(theme::spacing::SM)
@@ -49,6 +49,10 @@ impl AppView {
         div()
             .size_full()
             .v_flex()
+            // The rail insets its header and list by `spacing::SM`; rows add
+            // their own `spacing::XS` margin, so row cards sit `spacing::MD`
+            // from the window edge, matching the workspace prototype.
+            .px(theme::spacing::SM)
             .bg(tokens.outer_canvas)
             .text_color(tokens.on_surface)
             .child(navigation_header)

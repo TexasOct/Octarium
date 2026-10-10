@@ -1,6 +1,6 @@
 use super::{ClosePhase, EventRejection, RoutedEvent, SessionResource};
 use super::{DecodedRecord, PiEvent, RuntimeEvent, RuntimeEventKind, RuntimeState, SessionId};
-use crate::domain::{ActivityState, ConversationPhase};
+use crate::domain::{ActivityState, ConversationPhase, DiagnosticOrigin};
 
 impl SessionResource {
     /// Routes one normalized runtime event to its owner resource.
@@ -30,13 +30,17 @@ impl SessionResource {
             }
             RuntimeEventKind::MalformedRecord { line, error } => {
                 // Preserved verbatim from the pre-extraction shell behavior.
-                self.apply_pi_event(PiEvent::Diagnostic(format!(
-                    "Ignored malformed Pi RPC record: {error}. Record: {line}"
-                )));
+                self.apply_pi_event(PiEvent::Diagnostic {
+                    message: format!("Ignored malformed Pi RPC record: {error}. Record: {line}"),
+                    origin: DiagnosticOrigin::Unspecified,
+                });
                 RoutedEvent::Applied
             }
             RuntimeEventKind::Stderr(line) => {
-                self.apply_pi_event(PiEvent::Diagnostic(line));
+                self.apply_pi_event(PiEvent::Diagnostic {
+                    message: line,
+                    origin: DiagnosticOrigin::Unspecified,
+                });
                 RoutedEvent::Applied
             }
             RuntimeEventKind::Exited { code } => {
@@ -135,7 +139,7 @@ impl SessionResource {
             | PiEvent::ExtensionEditorText { .. }
             | PiEvent::ExtensionError { .. }
             | PiEvent::BashUpdate { .. }
-            | PiEvent::Diagnostic(_)
+            | PiEvent::Diagnostic { .. }
             | PiEvent::Unknown(_) => {}
         }
         // Only completion needs the old block correspondence. Other events do

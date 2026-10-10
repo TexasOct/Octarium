@@ -23,12 +23,37 @@ pub struct ModelOption {
     pub identity: ModelChoice,
     pub name: String,
     pub reasoning: bool,
+    /// Originating model capacity; zero is known, None is unknown.
+    pub context_window: Option<u64>,
     pub levels: Vec<ThinkingChoice>,
 }
 #[derive(Clone, Debug, Default)]
 pub struct Selection {
     pub model: Option<ModelChoice>,
+    /// Metadata from this selection, independently of the current catalog.
+    pub selected_model: Option<SelectedModel>,
     pub thinking: Option<ThinkingChoice>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SelectedModel {
+    pub identity: ModelChoice,
+    pub name: String,
+    pub reasoning: bool,
+    /// Selected model capacity, independently of the current catalog.
+    pub context_window: Option<u64>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsStage {
+    Loading,
+    Setting,
+    Synchronizing,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SettingsProgress {
+    pub stage: SettingsStage,
+    pub state_done: bool,
+    pub levels_done: bool,
+    pub history_done: bool,
 }
 #[derive(Clone, Debug, Default)]
 pub struct SettingsSnapshot {
@@ -40,13 +65,37 @@ pub struct SettingsSnapshot {
     pub models: Vec<ModelOption>,
     pub levels_model: Option<ModelChoice>,
     pub levels: Vec<ThinkingChoice>,
+    pub operation: Option<SettingsProgress>,
+    pub local_explicit: bool,
+    pub catalog_loading: bool,
+    pub catalog_loaded: bool,
+    pub catalog_error: Option<String>,
     pub pending: bool,
     pub failure: Option<crate::BackendError>,
 }
 #[derive(Clone, Debug)]
+pub struct OpeningSnapshot {
+    pub incarnation: u64,
+    pub history_loading: bool,
+    pub history_error: Option<crate::BackendError>,
+    pub source_revision: u64,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EditorTextObservation {
+    pub lease: RuntimeLease,
+    pub version: EditorTextVersion,
+    pub text: String,
+}
+#[derive(Clone, Debug)]
 pub struct SessionSnapshot {
     pub key: SessionKey,
+    pub summary: SessionSummary,
+    pub opening: Option<OpeningSnapshot>,
     pub generation: Option<u64>,
+    /// Eligibility token for the conversation's current blocking dialog.
+    pub extension_request_version: Option<ExtensionRequestVersion>,
+    /// Latest accepted editor intent; Some(empty) is an observed clear.
+    pub editor_text: Option<EditorTextObservation>,
     pub revision: u64,
     pub transcript: minipi_domain::session::provenance::TranscriptSnapshot,
     /// Backend projection excludes unsubmitted client drafts.

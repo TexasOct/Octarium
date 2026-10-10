@@ -2,6 +2,30 @@ use super::activity::ActivityState;
 use super::message::{ExtensionNotificationLevel, NormalizedMessage};
 use serde_json::Value;
 
+/// Where a stream diagnostic came from.
+///
+/// Retryability is a property of this origin, never of the message text or of a
+/// translated label: a row can only offer an action its origin actually
+/// supports. A new retryable failure adds a variant here and tags its emission
+/// site; existing text keeps rendering unchanged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiagnosticOrigin {
+    /// Model catalog discovery failed: the offline SDK read or a runtime
+    /// `get_available_models` request. The panel can re-run it with
+    /// `SettingsIntent::Refresh`.
+    ModelDiscovery,
+    /// Malformed Pi records, stderr lines, command delivery failures, session
+    /// transitions, extension errors, and other diagnostics with no retry path.
+    Unspecified,
+}
+
+impl DiagnosticOrigin {
+    /// Whether the panel has a command path that re-runs the failed work.
+    pub const fn is_retryable(self) -> bool {
+        matches!(self, Self::ModelDiscovery)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum TimelineItem {
     Message(NormalizedMessage),
@@ -11,7 +35,10 @@ pub enum TimelineItem {
         message: String,
         level: ExtensionNotificationLevel,
     },
-    Diagnostic(String),
+    Diagnostic {
+        message: String,
+        origin: DiagnosticOrigin,
+    },
     Unknown(UnknownTimelineItem),
 }
 
@@ -21,7 +48,7 @@ impl TimelineItem {
             Self::HistoryMessage(_) => true,
             Self::Marker(marker) => marker.source == TimelineSource::History,
             Self::Unknown(item) => item.source == TimelineSource::History,
-            Self::Message(_) | Self::Notification { .. } | Self::Diagnostic(_) => false,
+            Self::Message(_) | Self::Notification { .. } | Self::Diagnostic { .. } => false,
         }
     }
 

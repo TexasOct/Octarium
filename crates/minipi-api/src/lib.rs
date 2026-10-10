@@ -12,7 +12,7 @@ pub mod snapshots;
 
 pub use backend::{Backend, BackendHandle};
 pub use capabilities::{Capabilities, LocalLifetimePolicy};
-pub use commands::{Command, CommandResult};
+pub use commands::{Command, CommandResult, QueueControlKind, QueueControlReceipt, QueuedText};
 pub use error::{BackendError, ErrorCode};
 pub use events::{Subscription, SubscriptionPoll, Wake};
 pub use identity::{BackendId, FileKey, RequestId, ServiceId, SessionKey, WorkspaceKey};

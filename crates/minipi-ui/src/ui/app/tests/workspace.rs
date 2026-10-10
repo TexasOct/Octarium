@@ -62,6 +62,11 @@ fn empty_center_actions_follow_the_live_dock(cx: &mut TestAppContext) {
         )));
         register_test_service(&mut view.saved.metadata, &service);
         view.workspace.workspace_root = Some(service.root().to_path_buf());
+        // `AppView::new` parks the real startup load before the test overrides
+        // metadata, so a developer's persisted shell preferences can already be
+        // mounted. Reset them so the empty-center toggle starts from the default
+        // instead of inheriting the machine's `workspace_visible`.
+        view.shell.shell_panels = crate::ui::shell::layout::ShellPanelPreferences::default();
         view.workspace.workspace_dock = Some(WorkspaceDock::new(window, cx));
         cx.notify();
     });
@@ -728,7 +733,7 @@ fn confirmed_active_project_removal_commits_after_resource_release(cx: &mut Test
         assert!(
             Instant::now() < deadline,
             "removal stalled: {:?}",
-            view.read_with(cx, |view, _| view.shell.banner.clone())
+            view.read_with(cx, |view, _| view.shell.latest_banner().map(str::to_owned))
         );
         run_ready_tasks(cx);
         thread::yield_now();
@@ -844,7 +849,7 @@ fn switching_from_dirty_files_persists_drafts_without_a_file_prompt(cx: &mut Tes
         assert!(
             Instant::now() < deadline,
             "workspace validation did not complete: {:?}",
-            view.read_with(cx, |view, _| view.shell.banner.clone())
+            view.read_with(cx, |view, _| view.shell.latest_banner().map(str::to_owned))
         );
         run_ready_tasks(cx);
         thread::yield_now();
@@ -948,8 +953,7 @@ fn draft_write_failure_keeps_outgoing_editors_mounted(cx: &mut TestAppContext) {
     });
     drain_until(&view, cx, |view, _| {
         view.shell
-            .banner
-            .as_ref()
+            .latest_banner()
             .is_some_and(|text| text.contains("Could not persist workspace drafts"))
     });
     view.read_with(cx, |view, cx| {

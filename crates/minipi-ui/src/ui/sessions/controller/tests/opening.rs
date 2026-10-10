@@ -2,6 +2,7 @@ use super::{
     SessionId, TestAppContext, generation, open, probe, resource_entity, response_event, run_jobs,
     run_next_job, summary,
 };
+use crate::domain::{DiagnosticOrigin, TimelineItem};
 use crate::pi::offline::OfflineSettings;
 use crate::pi::protocol::{ThinkingLevel, decode_model};
 use crate::sessions::SettingsIntent;
@@ -868,4 +869,50 @@ fn delayed_new_catalog_keeps_the_first_prompt_and_uses_new_session_defaults(
         1
     );
     assert_eq!(runtime.last_command()["message"], "first");
+}
+
+#[gpui_kit::test]
+fn offline_catalog_failure_emits_a_retryable_stream_diagnostic(cx: &mut TestAppContext) {
+    let (p, cx) = probe(cx);
+    p.controller.borrow_mut().offline_reader =
+        Some(Arc::new(|_| Err("isolated catalog read failed".into())));
+    let id = SessionId::new("catalog-failure");
+    let path = p._session_root.path().join("catalog-failure.jsonl");
+    std::fs::write(
+        &path,
+        format!(
+            "{}\n",
+            json!({"type":"session","version":3,"id":"catalog-failure","cwd":"/workspace"})
+        ),
+    )
+    .unwrap();
+    let mut saved = summary("catalog-failure");
+    saved.session_file = Some(path);
+    p.root.update_in(cx, |_, window, cx| {
+        p.controller.borrow_mut().open_retained(saved, window, cx);
+    });
+    run_jobs(&p);
+    p.controller.borrow_mut().receive_workers(cx);
+    let resource = resource_entity(&p, &id);
+    let diagnostics = resource.read_with(cx, |r, _| {
+        r.conversation()
+            .timeline
+            .iter()
+            .filter_map(|item| match item {
+                TimelineItem::Diagnostic { message, origin } => Some((message.clone(), *origin)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(
+        diagnostics,
+        vec![(
+            "isolated catalog read failed".to_string(),
+            DiagnosticOrigin::ModelDiscovery
+        )]
+    );
+    assert!(
+        resource.read_with(cx, |r, _| r.settings.catalog_error.is_some()
+            && r.settings.failure.is_some())
+    );
 }

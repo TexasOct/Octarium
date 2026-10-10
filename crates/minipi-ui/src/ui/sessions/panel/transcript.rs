@@ -1,10 +1,10 @@
 use super::information::{self, FrameStamp};
+use super::layout;
 #[cfg(test)]
 use super::presentation::SectionKind;
-use super::presentation::{DisplayBody, DisplayRow, SourceKey};
+use super::presentation::{DisplayBody, DisplayRow, InformationKind, SourceKey};
 use super::{MaterialTokens, RuntimeState, SessionNotice, SessionPanel, SessionResource};
 use crate::i18n::message::{MessageId, UiText, UiValue};
-use crate::theme;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::StyledExt as _;
 use gpui_kit::{
@@ -19,6 +19,13 @@ pub(super) struct RestoreRequest {
     width: gpui_kit::Pixels,
     expanded: bool,
     geometry_retries: u8,
+}
+
+#[cfg(test)]
+impl RestoreRequest {
+    pub(super) fn source_layout(&self) -> (super::presentation::DisplayKey, gpui_kit::Pixels) {
+        (self.key, self.width)
+    }
 }
 
 pub(super) struct ConversationRender<'a> {
@@ -80,6 +87,21 @@ pub(super) fn render_conversation(
     let locale = panel.locale.clone();
     let geometry = panel.geometry.clone();
     let weak_panel = cx.weak_entity();
+    // One sink per composition; each visible image payload clones the `Rc`
+    // instead of rebuilding the weak-panel closure on every row render.
+    let open_image: Option<information::ImageOpenSink> = {
+        let weak = weak_panel.clone();
+        Some(std::rc::Rc::new(
+            move |image: &std::sync::Arc<gpui_kit::Image>,
+                  text: &gpui_kit::SharedString,
+                  cx: &mut gpui_kit::App| {
+                let _ = weak.update(cx, |panel, cx| {
+                    panel.open_image_viewer(image.clone(), text.clone());
+                    cx.notify();
+                });
+            },
+        ))
+    };
     let selection_focus = panel.focus_handle.clone();
     let scroller = panel.scroller.downgrade();
     let stamp = FrameStamp {
@@ -87,6 +109,10 @@ pub(super) fn render_conversation(
         navigation: panel.scroller.read(cx).navigation(),
         mount: panel.mount_revision,
     };
+    // A diagnostic retry only dispatches while no settings operation owns the
+    // session; the controller re-checks this, so the button state is feedback
+    // rather than the only guard.
+    let diagnostic_retry_enabled = resource.read(cx).settings.operation.is_none();
     #[cfg(test)]
     let rendered_rows = panel.rendered_rows.clone();
     #[cfg(test)]
@@ -131,7 +157,22 @@ pub(super) fn render_conversation(
                     let expanded = rows.read(cx).is_expanded(&disclosure);
                     let tokens = MaterialTokens::current(cx);
                     let body = match &row.body {
-                        DisplayBody::Information(_) => {
+                        DisplayBody::Information(info) => {
+                            let retry = match &info.kind {
+                                InformationKind::Diagnostic(origin) if origin.is_retryable() => {
+                                    let weak = weak_panel.clone();
+                                    Some(information::DiagnosticRetry {
+                                        enabled: diagnostic_retry_enabled,
+                                        action: std::rc::Rc::new(move |_window, cx| {
+                                            let _ = weak.update(cx, |panel, cx| {
+                                                panel.retry_model_discovery(cx);
+                                                cx.notify();
+                                            });
+                                        }),
+                                    })
+                                }
+                                _ => None,
+                            };
                             let resource = rows.clone();
                             let key = row.key;
                             let weak = weak_panel.clone();
@@ -142,11 +183,13 @@ pub(super) fn render_conversation(
                                     tokens: &tokens,
                                     mono: cx.theme().mono_font_family.clone(),
                                     selection_focus: &selection_focus,
+                                    open_image: open_image.clone(),
                                 },
                                 &locale,
                                 geometry.clone(),
                                 stamp,
                                 file_host.clone(),
+                                retry,
                                 move |_, _, cx| {
                                     resource.update(cx, |resource, cx| {
                                         let next = !resource.is_expanded(&key.disclosure());
@@ -212,12 +255,14 @@ pub(super) fn render_conversation(
                             geometry.clone(),
                         ));
                     }
-                    let row_element = div()
+                    // One content box, one builder: the reading column and the
+                    // composer's frame both resolve through
+                    // `session_content_box`, so the Markdown containing block is
+                    // the input frame's box rather than a second, independently
+                    // centred one.
+                    let row_element = layout::column()
                         .id(format!("session-reading-column-{index}"))
                         .test_support()
-                        .w_full()
-                        .max_w(theme::sizing::SESSION_CONTENT_MAX_WIDTH)
-                        .mx_auto()
                         .child(
                             observed.child(
                                 div()
@@ -359,8 +404,7 @@ impl SessionPanel {
         let measurements = self.geometry.borrow().clone();
         let valid_geometry =
             self.active && viewport.size.width > px(0.) && viewport.size.height > px(0.);
-        let column_width = (viewport.size.width - theme::spacing::LG * 2.)
-            .min(theme::sizing::SESSION_CONTENT_MAX_WIDTH);
+        let column_width = self.scroller.read(cx).reading_column().width();
         if intended.is_none()
             && valid_geometry
             && let Some(row) = anchor.as_ref()
@@ -406,37 +450,36 @@ impl SessionPanel {
         } else {
             Default::default()
         };
-        let changed =
-            self.presentation
-                .borrow_mut()
-                .update(self.resource.read(cx), |call, result| {
-                    if following {
+        let changed = self.presentation.borrow_mut().update_read(
+            self.resource.read(cx).transcript_read(),
+            |call, result| {
+                if following {
+                    return true;
+                }
+                if !after_layout || !valid_geometry {
+                    return false;
+                }
+                // Missing probes include uncached/offscreen rows. Conservatively
+                // wait for a mounted frame instead of guessing their heights.
+                [call, result].iter().all(|row| {
+                    // ListState's current logical top proves preceding rows
+                    // have left the viewport, even when their probes predate
+                    // the navigation epoch. Measured list bounds prove the
+                    // same for rows below the viewport after layout.
+                    if offscreen_rows.contains(&row.key) {
                         return true;
                     }
-                    if !after_layout || !valid_geometry {
-                        return false;
-                    }
-                    // Missing probes include uncached/offscreen rows. Conservatively
-                    // wait for a mounted frame instead of guessing their heights.
-                    [call, result].iter().all(|row| {
-                        // ListState's current logical top proves preceding rows
-                        // have left the viewport, even when their probes predate
-                        // the navigation epoch. Measured list bounds prove the
-                        // same for rows below the viewport after layout.
-                        if offscreen_rows.contains(&row.key) {
-                            return true;
-                        }
-                        measurements.get(&row.key).is_some_and(|g| {
-                            g.stamp == stamp
-                                && (g.bounds.size.width - column_width).abs() < px(1.)
-                                && g.expanded
-                                    == self.resource.read(cx).is_expanded(&row.key.disclosure())
-                                && (g.bounds.origin.y + g.bounds.size.height <= viewport.origin.y
-                                    || g.bounds.origin.y
-                                        >= viewport.origin.y + viewport.size.height)
-                        })
+                    measurements.get(&row.key).is_some_and(|g| {
+                        g.stamp == stamp
+                            && (g.bounds.size.width - column_width).abs() < px(1.)
+                            && g.expanded
+                                == self.resource.read(cx).is_expanded(&row.key.disclosure())
+                            && (g.bounds.origin.y + g.bounds.size.height <= viewport.origin.y
+                                || g.bounds.origin.y >= viewport.origin.y + viewport.size.height)
                     })
-                });
+                })
+            },
+        );
         self.synchronized_stream = Some(revisions);
         self.synchronized_phase = Some(phase);
         if !changed && self.migrated_legacy {
@@ -621,6 +664,17 @@ impl SessionPanel {
                 return;
             }
             let mount = panel.mount_revision;
+            // A fixed-window pane resize changes the actual viewport width
+            // without changing the window size. Keep the queued restore and
+            // re-anchor it against the new measured layout instead of dropping
+            // the surviving source row.
+            if let Some(request) = panel.restore_request.as_mut() {
+                let viewport = panel.scroller.read(cx).viewport_bounds();
+                if viewport.size.width > px(0.) && request.width != viewport.size.width {
+                    request.width = viewport.size.width;
+                    panel.geometry.borrow_mut().clear();
+                }
+            }
             if let Some(request) = panel.restore_request.as_ref() {
                 let scroller = panel.scroller.read(cx);
                 let viewport = scroller.viewport_bounds();
@@ -639,8 +693,7 @@ impl SessionPanel {
                         .read(cx)
                         .is_expanded(&request.key.disclosure())
                         == request.expanded;
-                let column_width = (viewport.size.width - theme::spacing::LG * 2.)
-                    .min(theme::sizing::SESSION_CONTENT_MAX_WIDTH);
+                let column_width = scroller.reading_column().width();
                 let mounted = viewport.size.width > px(0.)
                     && viewport.size.height > px(0.)
                     && panel.geometry.borrow().get(&request.key).is_some_and(|g| {

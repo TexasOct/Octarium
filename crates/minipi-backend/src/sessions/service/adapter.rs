@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use crate::domain::SessionId;
 use crate::pi::history::saved::RecordedSelection;
+use crate::pi::protocol::ExtensionUiResponse;
 use crate::pi::runtime::{
     EventReadyWake, RuntimeCommandError, RuntimeEvent, RuntimeStatus, RuntimeStopOutcome,
     RuntimeSupervisor,
@@ -44,6 +45,13 @@ pub trait RuntimeAdapter: Send {
         session_id: &SessionId,
         command: serde_json::Value,
     ) -> Result<String, RuntimeCommandError>;
+
+    /// Dedicated delivery without an ordinary request receipt.
+    fn extension_response_typed(
+        &mut self,
+        session_id: &SessionId,
+        response: ExtensionUiResponse,
+    ) -> Result<(), RuntimeCommandError>;
 
     /// Blocking, bounded shutdown. Callers must run this on a worker.
     fn stop(&mut self, session_id: &SessionId, timeout: Duration) -> RuntimeStopOutcome;
@@ -89,6 +97,19 @@ impl RuntimeAdapter for RuntimeSupervisor {
 
     fn stop(&mut self, session_id: &SessionId, timeout: Duration) -> RuntimeStopOutcome {
         RuntimeSupervisor::stop(self, session_id, timeout)
+    }
+
+    fn extension_response_typed(
+        &mut self,
+        session_id: &SessionId,
+        response: ExtensionUiResponse,
+    ) -> Result<(), RuntimeCommandError> {
+        RuntimeSupervisor::extension_response_typed(self, session_id, response).map_err(|error| {
+            error
+                .downcast_ref::<RuntimeCommandError>()
+                .cloned()
+                .unwrap_or(RuntimeCommandError::InvalidCommand)
+        })
     }
 
     fn poll(&mut self) -> Vec<RuntimeEvent> {

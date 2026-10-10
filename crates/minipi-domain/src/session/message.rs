@@ -127,6 +127,11 @@ pub enum ContentBlock {
     },
     Image {
         mime_type: Option<String>,
+        /// The base64 payload exactly as Pi sent it. Presentation decodes it
+        /// once per source revision while preparing the row; the domain keeps
+        /// the wire value so a malformed payload stays distinguishable from an
+        /// absent one.
+        data: Option<String>,
     },
     Unknown(Value),
 }

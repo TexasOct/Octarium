@@ -16,6 +16,8 @@ use std::{
     rc::Rc,
 };
 
+use super::layout;
+
 type RowRenderer = Rc<RefCell<Box<dyn FnMut(usize, &mut Window, &mut App) -> AnyElement>>>;
 
 #[derive(Clone)]
@@ -54,8 +56,17 @@ pub(in crate::ui) struct TranscriptScrollerState {
     callback_pending: bool,
     renderer: Option<RowRenderer>,
     jump_label: SharedString,
+    /// Last viewport size the retained list was laid out against. A change
+    /// means the actual pane/viewport geometry moved, so a paused reader is
+    /// clamped to its surviving source row on the next frame.
+    last_viewport: Option<Size<Pixels>>,
+    /// Surviving paused anchor (source row and pixel offset) plus the
+    /// navigation epoch it belongs to, kept while the viewport is stable.
+    last_anchor: Option<(ListOffset, u64)>,
     #[cfg(test)]
     pub(super) scroll_notifications: usize,
+    #[cfg(test)]
+    pub(super) viewport_changes: usize,
 }
 impl TranscriptScrollerState {
     pub(super) fn new(count: usize, cx: &mut Context<Self>) -> Self {
@@ -78,8 +89,12 @@ impl TranscriptScrollerState {
             callback_pending: false,
             renderer: None,
             jump_label: SharedString::default(),
+            last_viewport: None,
+            last_anchor: None,
             #[cfg(test)]
             scroll_notifications: 0,
+            #[cfg(test)]
+            viewport_changes: 0,
         }
     }
     pub(super) fn navigation(&self) -> u64 {
@@ -121,6 +136,91 @@ impl TranscriptScrollerState {
     }
     pub(super) fn viewport_bounds(&self) -> Bounds<Pixels> {
         self.list.viewport_bounds()
+    }
+    /// Actual pane/viewport size the retained list was last laid out against.
+    ///
+    /// Consumers resolve the shared reading column from this value outside
+    /// `ListState`'s row-render mutable borrow, so a row callback never reads
+    /// list geometry while the list is mid-layout.
+    pub(super) fn viewport_size(&self) -> Size<Pixels> {
+        self.list.viewport_bounds().size
+    }
+    /// The shared reading column resolved against the actual pane viewport.
+    pub(super) fn reading_column(&self) -> layout::ReadingColumn {
+        layout::ReadingColumn::for_pane(self.viewport_size().width)
+    }
+    /// Detects an actual pane/viewport geometry change and clamps a paused
+    /// reader to its surviving source row.
+    ///
+    /// The list is re-laid out when its element bounds change, so this runs
+    /// from the scroller's own render without reading list geometry inside a
+    /// row callback. It reads the previous frame's viewport: by the time the
+    /// size change is observed, the list has already re-laid out at the new
+    /// geometry, so the clamp sees freshly committed item bounds. A collapsed
+    /// (zero) viewport is not a change to act on, and the very first layout
+    /// only records the initial size.
+    fn note_viewport_change(&mut self) {
+        let size = self.viewport_size();
+        if size.width <= px(0.) || size.height <= px(0.) {
+            return;
+        }
+        match self.last_viewport {
+            None => {
+                self.last_viewport = Some(size);
+                self.remember_anchor();
+            }
+            Some(previous) if previous == size => self.remember_anchor(),
+            Some(_) => {
+                self.last_viewport = Some(size);
+                #[cfg(test)]
+                {
+                    self.viewport_changes += 1;
+                }
+                self.settle_paused_viewport();
+            }
+        }
+    }
+    /// Remembers the paused reader's source row and pixel offset so a geometry
+    /// change can restore it. Tail mode has no anchor to keep.
+    fn remember_anchor(&mut self) {
+        self.last_anchor = if self.list.is_following_tail() {
+            None
+        } else {
+            Some((self.list.logical_scroll_top(), self.navigation()))
+        };
+    }
+    /// Clamps a paused reader to its surviving source row after a geometry
+    /// change.
+    ///
+    /// The list keeps the item index across relayout, so the anchor row
+    /// survives; only the pixel offset is clamped to the row's re-measured
+    /// height. Tail mode keeps following the end, a vanished row is left to the
+    /// source-anchor path instead of being papered over with an offset, and a
+    /// user scroll or Jump that advanced the navigation epoch cancels the
+    /// queued restore. Returns whether the anchor actually moved.
+    fn settle_paused_viewport(&mut self) -> bool {
+        let Some((anchor, navigation)) = self.last_anchor else {
+            return false;
+        };
+        if self.navigation() != navigation || self.list.is_following_tail() {
+            return false;
+        }
+        if anchor.item_ix >= self.item_count() {
+            return false;
+        }
+        let Some(bounds) = self.list.bounds_for_item(anchor.item_ix) else {
+            return false;
+        };
+        let clamped = anchor.offset_in_item.min(bounds.size.height);
+        let current = self.list.logical_scroll_top();
+        if current.item_ix == anchor.item_ix && current.offset_in_item == clamped {
+            return false;
+        }
+        self.list.scroll_to(ListOffset {
+            item_ix: anchor.item_ix,
+            offset_in_item: clamped,
+        });
+        true
     }
     pub(super) fn bounds_for_item(&self, index: usize) -> Option<Bounds<Pixels>> {
         self.list.bounds_for_item(index)
@@ -201,6 +301,7 @@ impl gpui_kit::Render for TranscriptScrollerState {
         if self.scrollbar.observer_pending.replace(false) {
             self.schedule_scroll_notification(cx);
         }
+        self.note_viewport_change();
         let renderer = self
             .renderer
             .clone()
@@ -275,7 +376,9 @@ fn render_view(
                 div()
                     .w_full()
                     .min_w_0()
-                    .px(crate::theme::spacing::LG)
+                    // The region's one outer gutter owner; the reading column is
+                    // centred and capped inside it.
+                    .px(layout::GUTTER)
                     .when(index + 1 < count, |row| row.pb(crate::theme::spacing::XS))
                     .child(renderer(index, window, cx))
                     .into_any_element()
