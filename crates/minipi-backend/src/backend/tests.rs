@@ -10590,3 +10590,504 @@ fn editor_retirement_poison_after_real_fence_invalidates_once_without_allocation
     assert_eq!(h.trace.lock().unwrap().start_calls, 1);
     assert_eq!(h.command_count("prompt"), 1);
 }
+
+fn opening_producer_outcome(
+    h: &mut Harness,
+    request: &minipi_api::RequestId,
+) -> minipi_api::requests::RetainedOutcome {
+    let lookup = h
+        .backend
+        .query(Query::RequestOutcome {
+            request: request.clone(),
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    let RequestPoll::Ready(Ok(QueryResult::RequestOutcome(outcome))) = lookup.try_poll().unwrap()
+    else {
+        panic!("original outcome lookup must complete");
+    };
+    outcome
+}
+
+fn opening_producer_retire(h: &mut Harness) {
+    h.backend.begin_retirement().unwrap();
+    h.worker.inner.begin_retirement();
+    h.run_jobs();
+    h.worker.inner.pump();
+    assert!(h.worker.inner.finish_retirement().unwrap());
+    assert!(h.worker.inner.finish_retirement().unwrap());
+}
+
+#[test]
+fn opening_producer_discover_busy_completes_original_and_retires_directly() {
+    let mut h = harness();
+    let request = h
+        .backend
+        .query(Query::DiscoverSessions {
+            workspace: h.workspace.clone(),
+        })
+        .unwrap();
+    h.worker
+        .inner
+        .test_with_opening_producers_held(|worker| worker.run_once());
+    assert!(
+        matches!(request.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Busy)
+    );
+    assert!(h.jobs.lock().unwrap().is_empty());
+    assert!(h.worker.state.opening.retirement_ready().unwrap());
+    for _ in 0..2 {
+        assert!(
+            matches!(opening_producer_outcome(&mut h, request.id()), minipi_api::requests::RetainedOutcome::Query(Err(error)) if error.code == ErrorCode::Busy)
+        );
+        h.worker.inner.pump();
+    }
+    opening_producer_retire(&mut h);
+    assert!(
+        matches!(opening_producer_outcome(&mut h, request.id()), minipi_api::requests::RetainedOutcome::Query(Err(error)) if error.code == ErrorCode::Busy)
+    );
+}
+
+#[test]
+fn opening_producer_open_busy_completes_original_and_retires_directly() {
+    let mut h = harness();
+    let key = h.session_key("refused-open");
+    h.saved_fixture(&key.session.0);
+    let request = h
+        .backend
+        .command(Command::OpenSession {
+            session: key.clone(),
+        })
+        .unwrap();
+    h.worker
+        .inner
+        .test_with_opening_producers_held(|worker| worker.run_once());
+    assert!(
+        matches!(request.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Busy)
+    );
+    assert!(h.jobs.lock().unwrap().is_empty());
+    assert!(!h.worker.state.sessions.contains_key(&key.session));
+    assert!(h.worker.state.opening.retirement_ready().unwrap());
+    for _ in 0..2 {
+        assert!(
+            matches!(opening_producer_outcome(&mut h, request.id()), minipi_api::requests::RetainedOutcome::Command(Err(error)) if error.code == ErrorCode::Busy)
+        );
+        h.worker.inner.pump();
+    }
+    opening_producer_retire(&mut h);
+    assert_eq!(h.trace.lock().unwrap().start_calls, 0);
+}
+
+#[test]
+fn opening_producer_saved_refusal_retains_identity_and_truthful_history_error() {
+    let mut h = harness();
+    let key = h.session_key("saved-refusal");
+    let (path, bytes) = h.saved_fixture(&key.session.0);
+    let request = h
+        .backend
+        .command(Command::OpenSession {
+            session: key.clone(),
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    assert!(matches!(request.try_poll().unwrap(), RequestPoll::Pending));
+    h.run_held_job(0);
+    h.worker.inner.test_hold_next_saved_opening_registration();
+    h.worker.inner.pump();
+    assert!(
+        matches!(request.try_poll().unwrap(), RequestPoll::Ready(Ok(minipi_api::CommandResult::SessionOpened(opened))) if opened == key)
+    );
+    assert_eq!(
+        h.worker.state.sessions[&key.session]
+            .summary()
+            .session_file
+            .as_ref(),
+        Some(&path)
+    );
+    let snapshot = h.worker.state.opening.snapshot(&key.session).unwrap();
+    assert!(!snapshot.history_loading);
+    let error = snapshot.history_error.unwrap();
+    assert_eq!(error.code, ErrorCode::Busy);
+    assert_eq!(
+        error.resource,
+        Some(Box::new(minipi_api::identity::ResourceKey::Session(
+            key.clone()
+        )))
+    );
+    let settings = h.settings_snapshot(&key);
+    assert!(!settings.catalog_loading);
+    assert!(
+        settings
+            .catalog_error
+            .as_ref()
+            .is_some_and(|detail| detail.contains("busy"))
+    );
+    assert!(settings.operation.is_none());
+    let history = h
+        .backend
+        .query(Query::History {
+            session: key.clone(),
+            since: None,
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    assert!(
+        matches!(history.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Busy)
+    );
+    for _ in 0..2 {
+        h.worker.inner.pump();
+        assert!(
+            matches!(opening_producer_outcome(&mut h, history.id()), minipi_api::requests::RetainedOutcome::Query(Err(error)) if error.code == ErrorCode::Busy)
+        );
+    }
+    assert!(h.worker.state.opening.retirement_ready().unwrap());
+    opening_producer_retire(&mut h);
+    assert_eq!(fs::read(path).unwrap(), bytes);
+    assert_eq!(h.trace.lock().unwrap().start_calls, 0);
+    assert!(h.trace.lock().unwrap().commands.is_empty());
+}
+
+#[test]
+fn opening_producer_failed_history_refresh_retry_refusals_keep_registered_catalog() {
+    for intent in [
+        minipi_api::commands::SettingsIntent::Refresh,
+        minipi_api::commands::SettingsIntent::Retry,
+    ] {
+        for catalog_first in [false, true] {
+            let mut h = harness();
+            let key = h.session_key("failed-history-refusal");
+            let (path, bytes) = h.saved_fixture(&key.session.0);
+            h.held_saved_open(&key);
+            let history_job = h.jobs.lock().unwrap().remove(1).unwrap();
+            fs::write(
+                &path,
+                format!(
+                    "{}invalid-json\n",
+                    String::from_utf8(bytes.clone()).unwrap()
+                ),
+            )
+            .unwrap();
+            history_job();
+            h.worker.inner.pump();
+            assert_eq!(
+                h.worker
+                    .inner
+                    .session_history(key.clone(), None)
+                    .unwrap_err()
+                    .code,
+                ErrorCode::ReadFailed
+            );
+            fs::write(&path, &bytes).unwrap();
+            let resource = &h.worker.state.sessions[&key.session];
+            let context = resource.settings.context;
+            let operation = format!("{:?}", resource.settings.operation);
+            let guard = h.worker.inner.prompt_opening_guard(&key.session);
+            let before = h.worker.state.opening.snapshot(&key.session).unwrap();
+            let jobs = h.jobs.lock().unwrap().len();
+            let refused = h
+                .backend
+                .command(Command::Settings {
+                    session: key.clone(),
+                    intent: intent.clone(),
+                })
+                .unwrap();
+            h.worker
+                .inner
+                .test_with_opening_producers_held(|worker| worker.run_once());
+            assert!(
+                matches!(refused.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Busy)
+            );
+            let after = h.worker.state.opening.snapshot(&key.session).unwrap();
+            assert!(!after.history_loading);
+            assert_eq!(after.history_error.unwrap().code, ErrorCode::Busy);
+            assert_eq!(after.incarnation, before.incarnation);
+            assert_eq!(after.source_revision, before.source_revision);
+            assert_eq!(h.worker.inner.prompt_opening_guard(&key.session), guard);
+            let resource = &h.worker.state.sessions[&key.session];
+            assert!(resource.settings.catalog_loading);
+            assert_eq!(resource.settings.context, context);
+            assert_eq!(format!("{:?}", resource.settings.operation), operation);
+            assert_eq!(h.jobs.lock().unwrap().len(), jobs);
+            let history = h
+                .backend
+                .query(Query::History {
+                    session: key.clone(),
+                    since: None,
+                })
+                .unwrap();
+            h.worker.inner.run_once();
+            assert!(
+                matches!(history.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Busy)
+            );
+            assert!(
+                matches!(opening_producer_outcome(&mut h, refused.id()), minipi_api::requests::RetainedOutcome::Command(Err(error)) if error.code == ErrorCode::Busy)
+            );
+            let retry = h
+                .backend
+                .command(Command::Settings {
+                    session: key.clone(),
+                    intent: minipi_api::commands::SettingsIntent::Retry,
+                })
+                .unwrap();
+            h.worker.inner.run_once();
+            assert!(matches!(retry.try_poll().unwrap(), RequestPoll::Pending));
+            let catalog = h.jobs.lock().unwrap().pop_back().unwrap();
+            let history_job = h.jobs.lock().unwrap().pop_back().unwrap();
+            if catalog_first {
+                catalog();
+                h.worker.inner.pump();
+                history_job();
+            } else {
+                history_job();
+                h.worker.inner.pump();
+                catalog();
+            }
+            h.worker.inner.pump();
+            assert!(matches!(
+                retry.try_poll().unwrap(),
+                RequestPoll::Ready(Ok(_))
+            ));
+            assert!(h.worker.inner.session_history(key.clone(), None).is_ok());
+            assert!(
+                matches!(opening_producer_outcome(&mut h, refused.id()), minipi_api::requests::RetainedOutcome::Command(Err(error)) if error.code == ErrorCode::Busy)
+            );
+            assert_eq!(fs::read(path).unwrap(), bytes);
+            opening_producer_retire(&mut h);
+        }
+    }
+}
+
+#[test]
+fn opening_producer_refused_catalog_replacement_preserves_original_observers_and_other_session() {
+    for reverse in [false, true] {
+        let mut h = harness();
+        let a = h.session_key("registered-a");
+        let b = h.session_key("registered-b");
+        let (path_a, bytes_a) = h.saved_fixture(&a.session.0);
+        let (path_b, bytes_b) = h.saved_fixture(&b.session.0);
+        h.held_saved_open(&a);
+        let open_b = h
+            .backend
+            .command(Command::OpenSession { session: b.clone() })
+            .unwrap();
+        h.worker.inner.run_once();
+        let discovery_b = h.jobs.lock().unwrap().pop_back().unwrap();
+        discovery_b();
+        h.worker.inner.pump();
+        assert!(matches!(
+            open_b.try_poll().unwrap(),
+            RequestPoll::Ready(Ok(_))
+        ));
+        let history_a = h
+            .backend
+            .query(Query::History {
+                session: a.clone(),
+                since: None,
+            })
+            .unwrap();
+        let history_b = h
+            .backend
+            .query(Query::History {
+                session: b.clone(),
+                since: None,
+            })
+            .unwrap();
+        let refresh = h
+            .backend
+            .command(Command::Settings {
+                session: a.clone(),
+                intent: minipi_api::commands::SettingsIntent::Refresh,
+            })
+            .unwrap();
+        h.worker.inner.run_once();
+        assert!(matches!(refresh.try_poll().unwrap(), RequestPoll::Pending));
+        assert!(matches!(
+            history_a.try_poll().unwrap(),
+            RequestPoll::Pending
+        ));
+        assert!(matches!(
+            history_b.try_poll().unwrap(),
+            RequestPoll::Pending
+        ));
+        let guard_a = h.worker.inner.prompt_opening_guard(&a.session);
+        let guard_b = h.worker.inner.prompt_opening_guard(&b.session);
+        let settings = &h.worker.state.sessions[&a.session].settings;
+        let context = settings.context;
+        let operation = format!("{:?}", settings.operation);
+        let before_a = h.worker.state.opening.snapshot(&a.session).unwrap();
+        let before_b = h.worker.state.opening.snapshot(&b.session).unwrap();
+        let count = h.jobs.lock().unwrap().len();
+        let refused = h
+            .backend
+            .command(Command::Settings {
+                session: a.clone(),
+                intent: minipi_api::commands::SettingsIntent::Retry,
+            })
+            .unwrap();
+        h.worker
+            .inner
+            .test_with_opening_producers_held(|worker| worker.run_once());
+        assert!(
+            matches!(refused.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Busy)
+        );
+        assert_eq!(h.worker.inner.prompt_opening_guard(&a.session), guard_a);
+        assert_eq!(h.worker.inner.prompt_opening_guard(&b.session), guard_b);
+        assert_eq!(
+            format!("{:?}", h.worker.state.opening.snapshot(&a.session).unwrap()),
+            format!("{before_a:?}")
+        );
+        assert_eq!(
+            format!("{:?}", h.worker.state.opening.snapshot(&b.session).unwrap()),
+            format!("{before_b:?}")
+        );
+        assert_eq!(
+            h.worker.state.sessions[&a.session].settings.context,
+            context
+        );
+        assert_eq!(
+            format!(
+                "{:?}",
+                h.worker.state.sessions[&a.session].settings.operation
+            ),
+            operation
+        );
+        assert_eq!(h.jobs.lock().unwrap().len(), count);
+        assert!(!h.worker.state.opening.retirement_ready().unwrap());
+        let mut jobs = std::mem::take(&mut *h.jobs.lock().unwrap());
+        while let Some(job) = if reverse {
+            jobs.pop_back()
+        } else {
+            jobs.pop_front()
+        } {
+            job();
+            assert!(!h.worker.state.opening.retirement_ready().unwrap());
+        }
+        h.worker.inner.pump();
+        assert!(matches!(
+            refresh.try_poll().unwrap(),
+            RequestPoll::Ready(Ok(_))
+        ));
+        assert!(matches!(
+            history_a.try_poll().unwrap(),
+            RequestPoll::Ready(Ok(QueryResult::History(_)))
+        ));
+        assert!(matches!(
+            history_b.try_poll().unwrap(),
+            RequestPoll::Ready(Ok(QueryResult::History(_)))
+        ));
+        for _ in 0..2 {
+            assert!(matches!(
+                opening_producer_outcome(&mut h, refresh.id()),
+                minipi_api::requests::RetainedOutcome::Command(Ok(_))
+            ));
+            assert!(
+                matches!(opening_producer_outcome(&mut h, refused.id()), minipi_api::requests::RetainedOutcome::Command(Err(error)) if error.code == ErrorCode::Busy)
+            );
+        }
+        assert_eq!(fs::read(path_a).unwrap(), bytes_a);
+        assert_eq!(fs::read(path_b).unwrap(), bytes_b);
+        assert_eq!(h.trace.lock().unwrap().start_calls, 0);
+        opening_producer_retire(&mut h);
+    }
+}
+
+#[test]
+fn opening_producer_refused_discovery_does_not_supersede_registered_discovery() {
+    let mut h = harness();
+    let key = h.session_key("discover-preserved");
+    h.saved_fixture(&key.session.0);
+    let first = h
+        .backend
+        .query(Query::DiscoverSessions {
+            workspace: h.workspace.clone(),
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    let refused = h
+        .backend
+        .query(Query::DiscoverSessions {
+            workspace: h.workspace.clone(),
+        })
+        .unwrap();
+    h.worker
+        .inner
+        .test_with_opening_producers_held(|worker| worker.run_once());
+    assert!(
+        matches!(refused.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Busy)
+    );
+    assert_eq!(h.jobs.lock().unwrap().len(), 1);
+    h.run_jobs();
+    h.worker.inner.pump();
+    assert!(
+        matches!(first.try_poll().unwrap(), RequestPoll::Ready(Ok(QueryResult::Sessions(summaries))) if summaries.iter().any(|summary| summary.key == key))
+    );
+    assert!(matches!(
+        opening_producer_outcome(&mut h, first.id()),
+        minipi_api::requests::RetainedOutcome::Query(Ok(_))
+    ));
+    assert!(
+        matches!(opening_producer_outcome(&mut h, refused.id()), minipi_api::requests::RetainedOutcome::Query(Err(error)) if error.code == ErrorCode::Busy)
+    );
+    opening_producer_retire(&mut h);
+}
+
+#[test]
+fn opening_producer_poison_and_exhaustion_keep_distinct_terminal_errors() {
+    for poisoned in [true, false] {
+        let mut h = harness();
+        if poisoned {
+            let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                h.worker
+                    .inner
+                    .test_with_opening_producers_held(|_| panic!("poison genuine opening ledger"));
+            }));
+            assert!(panic.is_err());
+        } else {
+            h.worker.state.opening.test_producer_sequence(u64::MAX);
+        }
+        let expected = if poisoned {
+            ErrorCode::WorkerFailed
+        } else {
+            ErrorCode::Closed
+        };
+        let discover = h
+            .backend
+            .query(Query::DiscoverSessions {
+                workspace: h.workspace.clone(),
+            })
+            .unwrap();
+        let open = h
+            .backend
+            .command(Command::OpenSession {
+                session: h.session_key("broken-ledger"),
+            })
+            .unwrap();
+        h.worker.inner.run_once();
+        assert!(
+            matches!(discover.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == expected)
+        );
+        assert!(
+            matches!(open.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == expected)
+        );
+        assert!(h.jobs.lock().unwrap().is_empty());
+        assert_eq!(
+            h.worker.state.opening.retirement_ready().unwrap_err().code,
+            ErrorCode::WorkerFailed
+        );
+        assert!(
+            matches!(opening_producer_outcome(&mut h, discover.id()), minipi_api::requests::RetainedOutcome::Query(Err(error)) if error.code == expected)
+        );
+        assert!(
+            matches!(opening_producer_outcome(&mut h, open.id()), minipi_api::requests::RetainedOutcome::Command(Err(error)) if error.code == expected)
+        );
+        h.backend.begin_retirement().unwrap();
+        h.worker.inner.begin_retirement();
+        assert_eq!(
+            h.worker.inner.finish_retirement().unwrap_err().code,
+            ErrorCode::WorkerFailed
+        );
+        assert_eq!(
+            h.worker.inner.finish_retirement().unwrap_err().code,
+            ErrorCode::WorkerFailed
+        );
+    }
+}

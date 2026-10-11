@@ -23,6 +23,8 @@ pub(super) struct OpeningState {
     pub(super) sessions: HashMap<SessionId, RetainedOpening>,
     pub(super) open_epochs: HashMap<SessionId, u64>,
     history_queries: Vec<(SessionKey, u64, Option<String>, QueryCompletion)>,
+    #[cfg(test)]
+    hold_next_saved_registration: bool,
 }
 
 pub(super) struct RetainedOpening {
@@ -192,6 +194,8 @@ impl OpeningState {
             sessions: HashMap::new(),
             open_epochs: HashMap::new(),
             history_queries: Vec::new(),
+            #[cfg(test)]
+            hold_next_saved_registration: false,
         }
     }
     fn token(&mut self) -> u64 {
@@ -213,6 +217,21 @@ pub(super) fn session_error(
 }
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+    #[cfg(test)]
+    pub(super) fn test_with_opening_producers_held<R>(
+        &mut self,
+        callback: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let producers = Arc::clone(&self.state.opening.producers);
+        let _guard = producers.lock().expect("isolated opening accounting");
+        callback(self)
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_hold_next_saved_opening_registration(&mut self) {
+        self.state.opening.hold_next_saved_registration = true;
+    }
+
     pub(super) fn prompt_opening_guard(&self, id: &SessionId) -> Option<(u64, u64)> {
         let opening = self.state.opening.sessions.get(id)?;
         Some((
@@ -381,11 +400,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         self.ensure_opening_workspace(workspace)?;
         let root = self.workspace_root(workspace)?;
         let session_root = self.state.runtime.session_root().to_path_buf();
+        let tx = self.state.opening.tx.clone();
+        let mut producer = self.state.opening.producer()?;
         let token = self.state.opening.token();
         self.state.opening.discovery = token;
         self.state.opening.pending.insert(token, pending);
-        let tx = self.state.opening.tx.clone();
-        let mut producer = self.state.opening.producer()?;
         self.state
             .runtime
             .opening_workers()
@@ -537,7 +556,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 catalog: 0,
                 catalog_context: 0,
                 source_revision: revision,
-                history_loading: path.is_some(),
+                history_loading: false,
                 transitioned: false,
                 history_error: None,
             },
@@ -545,26 +564,47 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         if let Some(path) = path {
             let job_key = key.clone();
             let tx = self.state.opening.tx.clone();
-            let Ok(mut producer) = self.state.opening.producer() else {
-                return;
-            };
-            self.state
-                .runtime
-                .opening_workers()
-                .spawn(Box::new(move || {
-                    let result =
-                        crate::pi::history::saved::read_saved_history(&path, &job_key.session)
+            match self.state.opening.producer() {
+                Ok(mut producer) => {
+                    self.state
+                        .opening
+                        .sessions
+                        .get_mut(&key.session)
+                        .expect("opening")
+                        .history_loading = true;
+                    self.state
+                        .runtime
+                        .opening_workers()
+                        .spawn(Box::new(move || {
+                            let result = crate::pi::history::saved::read_saved_history(
+                                &path,
+                                &job_key.session,
+                            )
                             .map_err(|e| e.to_string());
-                    producer.submitted = tx
-                        .send(OpeningResult {
-                            id: producer.id,
-                            outcome: Outcome::History(job_key, incarnation, revision, result),
-                        })
-                        .is_ok();
-                    drop(producer);
-                }));
+                            producer.submitted = tx
+                                .send(OpeningResult {
+                                    id: producer.id,
+                                    outcome: Outcome::History(
+                                        job_key,
+                                        incarnation,
+                                        revision,
+                                        result,
+                                    ),
+                                })
+                                .is_ok();
+                            drop(producer);
+                        }));
+                }
+                Err(error) => self.opening_history_refused(key, error),
+            }
         }
-        let _ = self.start_opening_catalog(key);
+        if let Err(error) = self.start_opening_catalog(key) {
+            let resource = self.state.sessions.get_mut(&key.session).expect("resource");
+            resource.settings.catalog_error = Some(error.detail.clone());
+            resource
+                .settings
+                .fail(SettingsFailureKind::Read, error.detail);
+        }
     }
     pub(super) fn start_opening_catalog(
         &mut self,
@@ -572,20 +612,30 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     ) -> Result<CommandResult, BackendError> {
         self.ensure_opening_workspace(&key.workspace)?;
         let root = self.workspace_root(&key.workspace)?;
+        let incarnation = self
+            .state
+            .opening
+            .sessions
+            .get(&key.session)
+            .ok_or_else(|| session_error(key, ErrorCode::NotOpen, "session is not open"))?
+            .incarnation;
+        let revision = self.state.sessions[&key.session]
+            .transcript_revision()
+            .sources;
+        let reader = self.state.offline_reader.clone();
+        let tx = self.state.opening.tx.clone();
         self.retry_opening_history(key);
+        let mut producer = self.state.opening.producer()?;
         let token = self.state.opening.token();
         let opening = self
             .state
             .opening
             .sessions
             .get_mut(&key.session)
-            .ok_or_else(|| session_error(key, ErrorCode::NotOpen, "session is not open"))?;
-        let incarnation = opening.incarnation;
+            .expect("validated opening");
         opening.catalog = token;
         opening.transitioned = false;
-        opening.source_revision = self.state.sessions[&key.session]
-            .transcript_revision()
-            .sources;
+        opening.source_revision = revision;
         let resource = self.state.sessions.get_mut(&key.session).expect("resource");
         opening.catalog_context = resource
             .settings
@@ -596,11 +646,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .opening
             .pending
             .insert(token, Pending::Catalog(key.clone(), None));
-        let reader = self.state.offline_reader.clone();
-        let tx = self.state.opening.tx.clone();
-        self.publish_session(&key.session)?;
-        let key = key.clone();
-        let mut producer = self.state.opening.producer()?;
+        let job_key = key.clone();
         self.state
             .runtime
             .opening_workers()
@@ -609,15 +655,36 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 producer.submitted = tx
                     .send(OpeningResult {
                         id: producer.id,
-                        outcome: Outcome::Catalog(key, incarnation, token, result),
+                        outcome: Outcome::Catalog(job_key, incarnation, token, result),
                     })
                     .is_ok();
                 drop(producer);
             }));
+        self.publish_session(&key.session)?;
         Ok(CommandResult::Applied { revision: 0 })
     }
+    fn opening_history_refused(&mut self, key: &SessionKey, error: BackendError) {
+        let opening = self
+            .state
+            .opening
+            .sessions
+            .get_mut(&key.session)
+            .expect("opening");
+        opening.history_loading = false;
+        opening.history_error = Some(session_error(key, error.code, error.detail.clone()));
+        let resource = self.state.sessions.get_mut(&key.session).expect("resource");
+        let loading = resource.settings.catalog_loading;
+        let operation = resource.settings.operation.clone();
+        resource
+            .settings
+            .fail(SettingsFailureKind::Read, error.detail);
+        resource.settings.catalog_loading = loading;
+        if loading {
+            resource.settings.operation = operation;
+        }
+    }
     fn retry_opening_history(&mut self, key: &SessionKey) {
-        let Some(opening) = self.state.opening.sessions.get_mut(&key.session) else {
+        let Some(opening) = self.state.opening.sessions.get(&key.session) else {
             return;
         };
         if opening.history_loading || opening.history_error.is_none() {
@@ -629,14 +696,24 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         };
         let incarnation = opening.incarnation;
         let revision = resource.transcript_revision().sources;
+        let tx = self.state.opening.tx.clone();
+        let mut producer = match self.state.opening.producer() {
+            Ok(producer) => producer,
+            Err(error) => {
+                self.opening_history_refused(key, error);
+                return;
+            }
+        };
+        let opening = self
+            .state
+            .opening
+            .sessions
+            .get_mut(&key.session)
+            .expect("opening");
         opening.source_revision = revision;
         opening.history_loading = true;
         opening.history_error = None;
-        let tx = self.state.opening.tx.clone();
         let key = key.clone();
-        let Ok(mut producer) = self.state.opening.producer() else {
-            return;
-        };
         self.state
             .runtime
             .opening_workers()
@@ -795,6 +872,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                                 .into_iter()
                                                 .filter(|summary| summary.id == key.session),
                                         );
+                                    }
+                                    #[cfg(test)]
+                                    if std::mem::take(
+                                        &mut self.state.opening.hold_next_saved_registration,
+                                    ) {
+                                        return self.test_with_opening_producers_held(|worker| {
+                                            worker.open_session(key)
+                                        });
                                     }
                                     self.open_session(key)
                                 });

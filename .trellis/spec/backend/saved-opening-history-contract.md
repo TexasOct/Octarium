@@ -161,3 +161,97 @@ correct: insert service preparation -> retire tokens synchronously -> cancel lea
 Preserve original REWORK reports and failed exit receipts. A scoped PASS closes
 this opening/history repair only; exact terminal release and whole-task acceptance
 require their separate gates.
+
+## Producer admission and refusal
+
+### 1. Scope and trigger
+
+Apply this ordering to all four private opening owners when producer accounting
+refuses admission. The independently consumed two-file candidate is accepted only
+at tree `85eadcd9e15c2ecf13f3c561e354d668d514b1f3`. See the
+[bounded acceptance record](../../tasks/10-04-extract-backend-capabilities/research/verified-opening-producer-refusal.md).
+
+### 2. Actual signatures
+
+```rust
+fn discover_opening(&mut self, workspace: &WorkspaceKey, pending: Pending)
+    -> Result<(), BackendError>
+pub(super) fn register_opening(&mut self, key: &SessionKey)
+fn retry_opening_history(&mut self, key: &SessionKey)
+pub(super) fn start_opening_catalog(&mut self, key: &SessionKey)
+    -> Result<CommandResult, BackendError>
+fn opening_history_refused(&mut self, key: &SessionKey, error: BackendError)
+```
+
+Public wire commands, queries and result signatures are unchanged.
+
+### 3. Owner contracts
+
+`discover_opening` validates workspace/preparation/root and registers its producer
+before allocating its discovery token, inserting pending work or superseding an
+earlier discovery. Refusal completes the original command/query handle and keeps
+its terminal outcome queryable repeatedly without replay.
+
+`register_opening` retains saved identity, incarnation and source revision with
+history loading false. Successful hydration admission enables loading; refusal
+records a session-scoped typed history error and a settings Read diagnostic.
+It still attempts independent catalog admission. SessionOpened means retention.
+
+`retry_opening_history` registers before changing source revision, loading or
+clearing error. `opening_history_refused` clears unregistered hydration loading
+and preserves an issued independent catalog's loading flag, operation and original
+absolute deadline across `settings.fail`; it does not renew that deadline.
+
+`start_opening_catalog` gathers validated inputs and attempts independent history
+retry before catalog registration. Registration precedes replacing catalog token,
+settings context, loading/error and pending ownership. Dispatch precedes fallible
+`publish_session`. Refused replacement preserves earlier registered work and its
+observers. Exact incarnation/source/catalog/context and preparation guards still
+decide adoption; another session retains its own authority.
+
+### 4. Validation and error matrix
+
+| Condition | Result and retained ownership |
+| --- | --- |
+| Producer ledger held (`WouldBlock`) | Busy; no newly registered job or pending obligation |
+| Ledger poisoned | WorkerFailed; preserve truthful terminal error |
+| Checked producer sequence exhausted | Closed at admission; broken accounting reports WorkerFailed at retirement |
+| Saved hydration refused | Retain saved path/identity; History returns scoped refusal, loading false |
+| Catalog replacement refused | Preserve old token/context/operation/deadline and registered observers |
+| Publication fails after catalog admission | Real catalog job already dispatched |
+| Registered work still running or unclaimed | Retirement remains unready until actual completion/claim |
+
+### 5. Good, base and bad cases
+
+Good: a Busy replacement leaves the first real discovery/catalog job adoptable
+and its original completion settles. Base: saved retention succeeds while refused
+hydration remains a truthful History error. Bad: setting loading or replacing a
+catalog context before producer admission invents work and loses old ownership.
+
+### 6. Real tests and assertion points
+
+The seven `backend::tests::opening_producer_` controls cover discover/open Busy,
+saved identity and scoped hydration error, failed-history Refresh/Retry with both
+worker orders, refused catalog replacement with another session, preserved first
+discovery, and distinct poison/exhaustion errors. Assert repeated original
+RequestOutcome values, unchanged context/operation/deadline and job count, exact
+saved bytes, zero runtime starts/commands and truthful retirement readiness.
+All seven overlap the independent Backend438 total; API20 makes458 distinct cases.
+
+The individually `cfg(test)` held-ledger callback exercises actual admission.
+The one-shot saved-registration hook wraps actual `open_session` only after a
+real discovery outcome has been claimed and validated. It does not fabricate
+loading/source/error state. Release the guard before pump/claim, job execution or
+retirement; the post-claimed hook holds it only around saved registration.
+
+### 7. Wrong versus correct ordering
+
+```text
+wrong: replace token/context/loading -> register -> refuse -> lose earlier owner
+correct: validate -> register -> replace ownership -> dispatch -> publish
+wrong: hydration refusal -> clear independent catalog operation
+correct: hydration refusal -> retain scoped error and original catalog deadline
+```
+
+This acceptance covers dispatch/adoption/accounting. Detached physical joins,
+periodic expiry, typed owning UI and whole-task acceptance remain open.
