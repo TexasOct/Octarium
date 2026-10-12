@@ -133,6 +133,12 @@ The shell's error surface is a floating toast stack, not an inline bar. `ShellSt
 
 Do not add fake consumers to justify a shared module or create generic wrappers without repeated, meaningful project behavior.
 
+The user-approved foundation stage may register the six source-backed interfaces
+in [UI Component Foundations](./ui-component-foundations-contract.md) before
+consumer migration. Their focused tests and narrow documented `dead_code`
+allowances do not establish production adoption. Keep the separate migration
+confirmation and remove allowances when real callers adopt them.
+
 ## Workspace dock appearance
 
 `workspace/dock/skin.rs::dock_area(window, cx)` installs app-owned

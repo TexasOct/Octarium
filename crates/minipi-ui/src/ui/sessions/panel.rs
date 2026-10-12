@@ -214,7 +214,10 @@ pub(in crate::ui) struct SessionPanel {
 mod activity;
 mod composer;
 mod content;
+mod draft_binding;
+mod extension_binding;
 mod extensions;
+mod image_tile;
 mod image_viewer;
 mod information;
 mod layout;
@@ -225,6 +228,7 @@ mod presentation;
 mod retained_text;
 mod rows;
 mod scroller;
+mod setting_trigger;
 mod settings;
 mod tool_summary;
 mod transcript;

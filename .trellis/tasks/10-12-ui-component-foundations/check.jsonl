@@ -1,0 +1,5 @@
+{"file":".trellis/spec/backend/directory-structure.md","reason":"Verify package and module boundaries without dependency changes"}
+{"file":".trellis/spec/backend/ui-module-guidelines.md","reason":"Verify correct shared versus Session-private ownership and preserved production behavior"}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Verify meaningful virtual/state tests and source-bound Cargo receipts"}
+{"file":".trellis/spec/backend/ui-component-foundations-contract.md","reason":"Verify the six foundation interfaces, fixture semantics and separate production adoption gate"}
+{"file":".trellis/tasks/10-12-ui-component-foundations/research/locked-gpui-source.md","reason":"Review against pinned source rather than newer package APIs"}

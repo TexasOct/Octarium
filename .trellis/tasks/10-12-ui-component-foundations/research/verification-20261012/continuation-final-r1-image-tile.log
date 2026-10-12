@@ -1,0 +1,14 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.32s
+warning: the following packages contain code that will be rejected by a future version of Rust: block v0.1.6
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running unittests src/lib.rs (/tmp/minipi-ui-component-foundations-20261012/target/debug/deps/minipi_ui-92deaef958595ccc)
+
+running 5 tests
+test ui::sessions::panel::image_tile::tests::actual_tile_click_delivers_the_original_arc_and_supplied_description ... ok
+test ui::sessions::panel::image_tile::tests::corrupt_cached_image_paints_readable_fallback_in_each_mode ... ok
+test ui::sessions::panel::image_tile::tests::presentations_choose_the_source_object_fit ... ok
+test ui::sessions::panel::image_tile::tests::thumbnail_and_gallery_keep_independent_bounds_and_labels ... ok
+test ui::sessions::panel::image_tile::tests::tile_without_callback_stays_inert ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 777 filtered out; finished in 0.06s
+

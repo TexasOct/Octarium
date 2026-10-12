@@ -1,0 +1,527 @@
+{
+  "generatedAt": "2026-10-12T15:52:18.506Z",
+  "task": ".trellis/tasks/10-12-ui-component-foundations",
+  "scope": "Six registered foundations; production migration and native visual acceptance pending",
+  "distinctPassingTests": 35,
+  "gates": [
+    {
+      "label": "continuation-final-r1-format",
+      "command": [
+        "rustfmt",
+        "+stable",
+        "--edition",
+        "2024",
+        "--config",
+        "skip_children=true",
+        "--check",
+        "crates/minipi-ui/src/ui/components.rs",
+        "crates/minipi-ui/src/ui/components/controls.rs",
+        "crates/minipi-ui/src/ui/components/controls/tests.rs",
+        "crates/minipi-ui/src/ui/components/pane_tabs.rs",
+        "crates/minipi-ui/src/ui/components/pane_tabs/tests.rs",
+        "crates/minipi-ui/src/ui/sessions/panel.rs",
+        "crates/minipi-ui/src/ui/sessions/panel/image_tile.rs",
+        "crates/minipi-ui/src/ui/sessions/panel/image_tile/tests.rs",
+        "crates/minipi-ui/src/ui/sessions/panel/setting_trigger.rs",
+        "crates/minipi-ui/src/ui/sessions/panel/setting_trigger/tests.rs",
+        "crates/minipi-ui/src/ui/sessions/panel/extension_binding.rs",
+        "crates/minipi-ui/src/ui/sessions/panel/extension_binding/tests.rs",
+        "crates/minipi-ui/src/ui/sessions/panel/draft_binding.rs",
+        "crates/minipi-ui/src/ui/sessions/panel/draft_binding/tests.rs"
+      ],
+      "cwd": "/Users/texas/Workspace/minipi-ui",
+      "exitCode": 0,
+      "startedAt": "2026-10-12T15:19:36.554Z",
+      "finishedAt": "2026-10-12T15:19:36.666Z",
+      "changedInputs": [],
+      "testCounts": [],
+      "testNames": [],
+      "receipt": "continuation-final-r1-format.receipt.json",
+      "receiptSha256": "886bc43cf3fb4c152c10e918383a2e11c7bd66efbdb7c4ff6749d07d030385ee",
+      "log": "continuation-final-r1-format.log",
+      "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "originalReceipt": "/tmp/minipi-ui-component-foundations-20261012/validation/continuation-final-r1-format.receipt.json",
+      "originalLog": "/tmp/minipi-ui-component-foundations-20261012/validation/continuation-final-r1-format.log"
+    },
+    {
+      "label": "continuation-final-r1-check",
+      "command": [
+        "cargo",
+        "+stable",
+        "check",
+        "-p",
+        "minipi-ui",
+        "--all-targets",
+        "--locked",
+        "--offline",
+        "-j1"
+      ],
+      "cwd": "/Users/texas/Workspace/minipi-ui",
+      "exitCode": 0,
+      "startedAt": "2026-10-12T15:19:36.724Z",
+      "finishedAt": "2026-10-12T15:19:41.972Z",
+      "changedInputs": [],
+      "testCounts": [],
+      "testNames": [],
+      "receipt": "continuation-final-r1-check.receipt.json",
+      "receiptSha256": "e7b9385d4c6945a8ed38656af73b61c91f7d402b245f92c98508c219a8d8d17f",
+      "log": "continuation-final-r1-check.log",
+      "logSha256": "e2de9704d50bb3bfdebb286de132708a9e659d3c6ee335dd9839625dbe946138",
+      "originalReceipt": "/tmp/minipi-ui-component-foundations-20261012/validation/continuation-final-r1-check.receipt.json",
+      "originalLog": "/tmp/minipi-ui-component-foundations-20261012/validation/continuation-final-r1-check.log"
+    },
+    {
+      "label": "continuation-final-r1-components",
+      "command": [
+        "cargo",
+        "+stable",
+        "test",
+        "-p",
+        "minipi-ui",
+        "--lib",
+        "ui::components",
+        "--locked",
+        "--offline",
+        "-j1",
+        "--",
+        "--test-threads=1"
+      ],
+      "cwd": "/Users/texas/Workspace/minipi-ui",
+      "exitCode": 0,
+      "startedAt": "2026-10-12T15:19:42.025Z",
+      "finishedAt": "2026-10-12T15:19:50.636Z",
+      "changedInputs": [],
+      "testCounts": [
+        {
+          "passed": 5,
+          "failed": 0,
+          "ignored": 0,
+          "measured": 0,
+          "filteredOut": 777
+        }
+      ],
+      "testNames": [
+        "ui::components::controls::tests::disabled_icon_action_rejects_pointer_and_keyboard_activation",
+        "ui::components::controls::tests::icon_action_announces_localized_name_and_activates_by_pointer_enter_and_space",
+        "ui::components::controls::tests::icon_action_keeps_button_size_variant_and_selection_overrides",
+        "ui::components::pane_tabs::tests::collection_and_visible_positions_retain_stock_accessibility",
+        "ui::components::pane_tabs::tests::named_tabs_keep_independent_geometry_and_activate_the_supplied_callback"
+      ],
+      "receipt": "continuation-final-r1-components.receipt.json",
+      "receiptSha256": "a9becd2bbb032c2a5aa8bd042b3a428cb880335264271538f3f3ecb60d418ffd",
+      "log": "continuation-final-r1-components.log",
+      "logSha256": "9b7426a8f5585f833bd1f6b5672dc00446be1747df910a82bac9648adac2e4b1",
+      "originalReceipt": "/tmp/minipi-ui-component-foundations-20261012/validation/continuation-final-r1-components.receipt.json",
+      "originalLog": "/tmp/minipi-ui-component-foundations-20261012/validation/continuation-final-r1-components.log"
+    },
+    {
+      "label": "continuation-final-r1-image-tile",
+      "command": [
+        "cargo",
+        "+stable",
+        "test",
+        "-p",
+        "minipi-ui",
+        "--lib",
+        "ui::sessions::panel::image_tile",
+        "--locked",
+        "--offline",
+        "-j1",
+        "--",
+        "--test-threads=1"
+      ],
+      "cwd": "/Users/texas/Workspace/minipi-ui",
+      "exitCode": 0,
+      "startedAt": "2026-10-12T15:19:50.700Z",
+      "finishedAt": "2026-10-12T15:19:51.153Z",
+      "changedInputs": [],
+      "testCounts": [
+        {
+          "passed": 5,
+          "failed": 0,
+          "ignored": 0,
+          "measured": 0,
+          "filteredOut": 777
+        }
+      ],
+      "testNames": [
+        "ui::sessions::panel::image_tile::tests::actual_tile_click_delivers_the_original_arc_and_supplied_description",
+        "ui::sessions::panel::image_tile::tests::corrupt_cached_image_paints_readable_fallback_in_each_mode",
+        "ui::sessions::panel::image_tile::tests::presentations_choose_the_source_object_fit",
+        "ui::sessions::panel::image_tile::tests::thumbnail_and_gallery_keep_independent_bounds_and_labels",
+        "ui::sessions::panel::image_tile::tests::tile_without_callback_stays_inert"
+      ],
+      "receipt": "continuation-final-r1-image-tile.receipt.json",
+      "receiptSha256": "f156831e802b3321cc9a1c374fe2a335ae86a01cfeeeb77708ea63bec2959ec5",
+      "log": "continuation-final-r1-image-tile.log",
+      "logSha256": "6de32032cdc0daf33bd428e6f75059f96b99fad53a846e3dda39712a367c00ac",
+      "originalReceipt": "/tmp/minipi-ui-component-foundations-20261012/validation/continuation-final-r1-image-tile.receipt.json",
+      "originalLog": "/tmp/minipi-ui-component-foundations-20261012/validation/continuation-final-r1-image-tile.log"
+    },
+    {
+      "label": "continuation-final-r1-setting-trigger",
+      "command": [
+        "cargo",
+        "+stable",
+        "test",
+        "-p",
+        "minipi-ui",
+        "--lib",
+        "ui::sessions::panel::setting_trigger",
+        "--locked",
+        "--offline",
+        "-j1",
+        "--",
+        "--test-threads=1"
+      ],
+      "cwd": "/Users/texas/Workspace/minipi-ui",
+      "exitCode": 0,
+      "startedAt": "2026-10-12T15:19:51.208Z",
+      "finishedAt": "2026-10-12T15:19:51.625Z",
+      "changedInputs": [],
+      "testCounts": [
+        {
+          "passed": 2,
+          "failed": 0,
+          "ignored": 0,
+          "measured": 0,
+          "filteredOut": 780
+        }
+      ],
+      "testNames": [
+        "ui::sessions::panel::setting_trigger::tests::retained_focus_confirm_is_consumed_once_and_reports_expanded",
+        "ui::sessions::panel::setting_trigger::tests::stock_pointer_trigger_and_caller_cancel_restore_retained_focus"
+      ],
+      "receipt": "continuation-final-r1-setting-trigger.receipt.json",
+      "receiptSha256": "17026bb6759c436dd62543e6611894ea4a2fb95089dcc3916463d681d4b01a3b",
+      "log": "continuation-final-r1-setting-trigger.log",
+      "logSha256": "773811a60a60dc1fc5264ad629cd450c4aa54e526911957ee9fffeba8a971aa3",
+      "originalReceipt": "/tmp/minipi-ui-component-foundations-20261012/validation/continuation-final-r1-setting-trigger.receipt.json",
+      "originalLog": "/tmp/minipi-ui-component-foundations-20261012/validation/continuation-final-r1-setting-trigger.log"
+    },
+    {
+      "label": "continuation-final-r1-extension-binding",
+      "command": [
+        "cargo",
+        "+stable",
+        "test",
+        "-p",
+        "minipi-ui",
+        "--lib",
+        "ui::sessions::panel::extension_binding",
+        "--locked",
+        "--offline",
+        "-j1",
+        "--",
+        "--test-threads=1"
+      ],
+      "cwd": "/Users/texas/Workspace/minipi-ui",
+      "exitCode": 0,
+      "startedAt": "2026-10-12T15:19:51.685Z",
+      "finishedAt": "2026-10-12T15:19:52.097Z",
+      "changedInputs": [],
+      "testCounts": [
+        {
+          "passed": 6,
+          "failed": 0,
+          "ignored": 0,
+          "measured": 0,
+          "filteredOut": 776
+        }
+      ],
+      "testNames": [
+        "ui::sessions::panel::extension_binding::tests::accepted_answer_is_not_archived_when_next_request_arrives_directly",
+        "ui::sessions::panel::extension_binding::tests::eligibility_requires_bound_and_current_pending_identity",
+        "ui::sessions::panel::extension_binding::tests::observed_expiry_clears_widgets_and_drops_the_completed_request",
+        "ui::sessions::panel::extension_binding::tests::refusal_preserves_drafts_and_acceptance_removes_only_matched_drafts",
+        "ui::sessions::panel::extension_binding::tests::same_identity_preserves_live_widgets_and_bindings_are_independent",
+        "ui::sessions::panel::extension_binding::tests::switches_restore_independent_input_and_editor_source_bytes"
+      ],
+      "receipt": "continuation-final-r1-extension-binding.receipt.json",
+      "receiptSha256": "5392919842f553becebd88b4f156ca56f6a5a958520b3d721f64b6eaf1c05b76",
+      "log": "continuation-final-r1-extension-binding.log",
+      "logSha256": "8b206e6273e8f2ed798efc8e4e5221f2a94d08ed5ad9849ee10539eb2cca14a9",
+      "originalReceipt": "/tmp/minipi-ui-component-foundations-20261012/validation/continuation-final-r1-extension-binding.receipt.json",
+      "originalLog": "/tmp/minipi-ui-component-foundations-20261012/validation/continuation-final-r1-extension-binding.log"
+    },
+    {
+      "label": "continuation-final-r1-draft-binding",
+      "command": [
+        "cargo",
+        "+stable",
+        "test",
+        "-p",
+        "minipi-ui",
+        "--lib",
+        "ui::sessions::panel::draft_binding",
+        "--locked",
+        "--offline",
+        "-j1",
+        "--",
+        "--test-threads=1"
+      ],
+      "cwd": "/Users/texas/Workspace/minipi-ui",
+      "exitCode": 0,
+      "startedAt": "2026-10-12T15:19:52.157Z",
+      "finishedAt": "2026-10-12T15:19:52.576Z",
+      "changedInputs": [],
+      "testCounts": [
+        {
+          "passed": 5,
+          "failed": 0,
+          "ignored": 0,
+          "measured": 0,
+          "filteredOut": 777
+        }
+      ],
+      "testNames": [
+        "ui::sessions::panel::draft_binding::tests::exact_whitespace_is_saved_and_acceptance_requires_slot_and_text",
+        "ui::sessions::panel::draft_binding::tests::independent_slots_round_trip_without_copying_images",
+        "ui::sessions::panel::draft_binding::tests::refusal_preserves_submitted_slot_for_one_resource_notification",
+        "ui::sessions::panel::draft_binding::tests::running_to_settled_rebinds_before_next_keystroke",
+        "ui::sessions::panel::draft_binding::tests::same_slot_new_input_wins_over_late_resource_update"
+      ],
+      "receipt": "continuation-final-r1-draft-binding.receipt.json",
+      "receiptSha256": "60e97af5b441781165bd42d89b6ff985d6368832eaeadb830c6c815fb23fe981",
+      "log": "continuation-final-r1-draft-binding.log",
+      "logSha256": "a89fc520d158df6d3b4425d49efa904e9802bdea98ae13f90656ffb2aa273fff",
+      "originalReceipt": "/tmp/minipi-ui-component-foundations-20261012/validation/continuation-final-r1-draft-binding.receipt.json",
+      "originalLog": "/tmp/minipi-ui-component-foundations-20261012/validation/continuation-final-r1-draft-binding.log"
+    },
+    {
+      "label": "continuation-final-r1-architecture",
+      "command": [
+        "cargo",
+        "+stable",
+        "test",
+        "-p",
+        "minipi-ui",
+        "--test",
+        "ui_architecture",
+        "--locked",
+        "--offline",
+        "-j1",
+        "--",
+        "--test-threads=1"
+      ],
+      "cwd": "/Users/texas/Workspace/minipi-ui",
+      "exitCode": 0,
+      "startedAt": "2026-10-12T15:19:52.642Z",
+      "finishedAt": "2026-10-12T15:20:14.680Z",
+      "changedInputs": [],
+      "testCounts": [
+        {
+          "passed": 12,
+          "failed": 0,
+          "ignored": 0,
+          "measured": 0,
+          "filteredOut": 0
+        }
+      ],
+      "testNames": [
+        "old_flat_ui_owners_are_gone",
+        "production_include_guard_allows_only_the_scoped_performance_fixture",
+        "public_open_app_guard_requires_a_public_entry",
+        "reviewed_feature_hierarchy_exists",
+        "root_is_a_real_thin_facade",
+        "scanner_ignores_comments_and_nested_comments",
+        "scanner_preserves_ordinary_identifiers_containing_r",
+        "scanner_strips_raw_strings_and_keeps_newlines",
+        "service_dependency_guard_checks_paths_and_imports_without_matching_prose",
+        "shared_components_have_feature_consumers_without_reverse_dependencies",
+        "ui_uses_modules_without_implementation_includes",
+        "workspace_and_persistence_contracts_have_no_ui_dependencies"
+      ],
+      "receipt": "continuation-final-r1-architecture.receipt.json",
+      "receiptSha256": "c34f2c745bb8a7f6a66adaf76eff3ccfdaa35e21cf1ed2ca2cff3a2024cbbe82",
+      "log": "continuation-final-r1-architecture.log",
+      "logSha256": "c1fde499f8da8554a346a4926b9d1fc90f3758aa06d611af73edaff998fec298",
+      "originalReceipt": "/tmp/minipi-ui-component-foundations-20261012/validation/continuation-final-r1-architecture.receipt.json",
+      "originalLog": "/tmp/minipi-ui-component-foundations-20261012/validation/continuation-final-r1-architecture.log"
+    },
+    {
+      "label": "continuation-final-r1-clippy",
+      "command": [
+        "cargo",
+        "+stable",
+        "clippy",
+        "-p",
+        "minipi-ui",
+        "--lib",
+        "--tests",
+        "--locked",
+        "--offline",
+        "-j1",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "cwd": "/Users/texas/Workspace/minipi-ui",
+      "exitCode": 0,
+      "startedAt": "2026-10-12T15:20:14.738Z",
+      "finishedAt": "2026-10-12T15:20:31.181Z",
+      "changedInputs": [],
+      "testCounts": [],
+      "testNames": [],
+      "receipt": "continuation-final-r1-clippy.receipt.json",
+      "receiptSha256": "8f28b8fe81a71d5b517ccae7d3d583f238c352e3f08e7802bfba5f6776a72b6c",
+      "log": "continuation-final-r1-clippy.log",
+      "logSha256": "33d535e58fa96c54f54bed27c53e14c953527e72b3592804f2e59117ab15fce1",
+      "originalReceipt": "/tmp/minipi-ui-component-foundations-20261012/validation/continuation-final-r1-clippy.receipt.json",
+      "originalLog": "/tmp/minipi-ui-component-foundations-20261012/validation/continuation-final-r1-clippy.log"
+    }
+  ],
+  "sourceHashes": {
+    "crates/minipi-ui/src/ui/components.rs": "16c09ff546fe4e1ae12108553ef6e10f9e7fde3b68f60d255ca89e0a49962323",
+    "crates/minipi-ui/src/ui/components/controls.rs": "8ecc06cf1680507dd40492655fae70088114c8b70f3e1dd1c606e03060c20d6f",
+    "crates/minipi-ui/src/ui/components/controls/tests.rs": "dbca46e00644c0b7aa28eedb0945ebca3bb43edcec9eb6d97a505d384dd2c524",
+    "crates/minipi-ui/src/ui/components/pane_tabs.rs": "90a2b321b7b666c009265827a6fa1bbfa411410fc9e388a12afc4a18eae02b5e",
+    "crates/minipi-ui/src/ui/components/pane_tabs/tests.rs": "af10cdb3299cb7dfef65ea32a3c465616511c0cb4d4d959553bfea218b6a0194",
+    "crates/minipi-ui/src/ui/sessions/panel.rs": "a11db22c9052a3886f5f1a593e9c7d336b16eaaa801c4f9984e10e0e887e14ff",
+    "crates/minipi-ui/src/ui/sessions/panel/image_tile.rs": "b83749aff6c1a660f03d1864684d06ab20420841f1c6c2b98f888e586810dba4",
+    "crates/minipi-ui/src/ui/sessions/panel/image_tile/tests.rs": "ee07efc9a102f1aa6a862b8c2c92e1e9ef3b173e5c1e6563817aa4dcd5e599ee",
+    "crates/minipi-ui/src/ui/sessions/panel/setting_trigger.rs": "f5e5de1687479239ed8b53cf851bbafb691f57e508f8566723b3db4cd9f9bb97",
+    "crates/minipi-ui/src/ui/sessions/panel/setting_trigger/tests.rs": "75e85ef3945e9683cad861d15cba78a2470bffc5980af6a9675529f86c3c7f40",
+    "crates/minipi-ui/src/ui/sessions/panel/extension_binding.rs": "34ca5b01e9cf2c66f512d40c07c13691c223da09f427c3c89ddccead99e30c61",
+    "crates/minipi-ui/src/ui/sessions/panel/extension_binding/tests.rs": "c1108453ce06b59fd89214d7a2c000ebd210be551945570ecefc753338d61567",
+    "crates/minipi-ui/src/ui/sessions/panel/draft_binding.rs": "64a01ac70383c8bb13f39d1b14ec8996e74379d4775bc15aea542e8c76f1c494",
+    "crates/minipi-ui/src/ui/sessions/panel/draft_binding/tests.rs": "25b30f993288c1e6637bc686a7052b5d154d38fa27c51316824a619a62f650a8"
+  },
+  "preservation": {
+    "stagedEntriesUnchanged": false,
+    "cachedPatchUnchanged": false,
+    "indexNonempty": true,
+    "rawIndexUnchanged": false,
+    "stagedEntriesSha256": "21ea77815df615e4e353f55573b48c2ac56a9a0451d44aa49b4e5c32f5c69eeb",
+    "cachedPatchSha256": "2933a26371bfb56d3c126b6d4c4829bea8c53c70bb0186099a74d495a87cce3f",
+    "head": "776ae127c80d134ac6c8a0503468be22a57d8925",
+    "concurrentStagingDisposition": "User explicitly authorized task commit after source PASS without blocking on other concurrent modifications; original stage equality is not claimed.",
+    "productionConsumers": {
+      "crates/minipi-ui/src/ui/sessions/panel/composer.rs": {
+        "unchanged": true,
+        "sha256": "692d59b603268ac6b53d490827d9693af3dc732365525036e724f7dcc097b387"
+      },
+      "crates/minipi-ui/src/ui/sessions/panel/extensions.rs": {
+        "unchanged": true,
+        "sha256": "0cbc263ac8c41081064ad5f6273584ebe37c288e065b989e0f8b34400d7bb3e5"
+      },
+      "crates/minipi-ui/src/ui/sessions/panel/settings.rs": {
+        "unchanged": true,
+        "sha256": "3a496a4ef654b567999ab692780ffcfcae2761ce18fd476abf19ef535fab6519"
+      },
+      "crates/minipi-ui/src/ui/sessions/panel/information/sections.rs": {
+        "unchanged": true,
+        "sha256": "e92c576156bc9b8e73ac0bbc253162736126e7995c44b688c29f7c17be0e9400"
+      },
+      "crates/minipi-ui/src/ui/sessions/panel/attachments.rs": {
+        "unchanged": true,
+        "sha256": "cb795b3cea4cf6b0dde1700fc1e7b8173a612fddf2a40220148288c40073d7ee"
+      },
+      "crates/minipi-ui/src/ui/sessions/panel/image_viewer.rs": {
+        "unchanged": true,
+        "sha256": "dbe7a7808372e87bc83ff67e07c2b812628fdfb2511cb2b31b3ddb01766dcbd1"
+      },
+      "crates/minipi-ui/src/ui/sessions/panel/transcript.rs": {
+        "unchanged": true,
+        "sha256": "7a5b5fa43f60b687aeb9cfe528113f7aab78ab8bba1a11bf868e0e0fbe23709b"
+      },
+      "crates/minipi-ui/src/ui/files/surface.rs": {
+        "unchanged": true,
+        "sha256": "34da697de044f0bf09987ffa1157b276114a7ddb8cc3bbd5d2df42dfd8b63d8e"
+      },
+      "crates/minipi-ui/src/ui/workspace/subagents.rs": {
+        "unchanged": true,
+        "sha256": "3ee932cde98d7869b005ff83d2fcbce6eee45563e5a4a173396ce779a73076fd"
+      },
+      "crates/minipi-ui/src/ui/shell/layout.rs": {
+        "unchanged": true,
+        "sha256": "4679ecc913e1f2f6b20737ae571e68238255305902b0b0af5d9eb84e63876d0d"
+      },
+      "crates/minipi-ui/src/ui/workspace/navigator.rs": {
+        "unchanged": true,
+        "sha256": "a2dffa981d776f0f346ba7cfe06bdd6c0f48d0c96aa450997c3744cd1c4b7a3d"
+      }
+    }
+  },
+  "externalChanges": [
+    {
+      "path": "crates/minipi-ui/src/ui/sessions/panel/rows.rs",
+      "baselineSha256": "266bb3f0faf874f2d61646d082b0ed92b5ed3dfe2be189af053582e574f62c09",
+      "currentSha256": "4624eca84fba36d1acac70ef12dc95afa916ce426d3b4b61b47c46eefde7506c",
+      "disposition": "Concurrent working-indicator usize fix; preserved, outside foundation scope"
+    },
+    {
+      "path": "crates/minipi-ui/src/ui/sessions/panel/tests/transcript.rs",
+      "baselineSha256": "114d110c100acf9427444bdded22d8a1f4807b1683c1ec1ea0e8465cc046d978",
+      "currentSha256": "4b4c0a816942629e149f163391d1e89aba16e11f22cdc9422f608d23d1243f68",
+      "disposition": "Concurrent working-indicator usize fix; preserved, outside foundation scope"
+    }
+  ],
+  "review": {
+    "report": "/Users/texas/.pi/agent/sessions/--Users-texas-Workspace-minipi-ui--/subagent-artifacts/outputs/300d1a6a-92c3-4778-ac0a-0f277ed815c1/review/foundations-final.md",
+    "archivedReport": "independent-review.md",
+    "sha256": "74da467ca2b4b618bd7f6267beb94f1579b86a5d06760362f99d3796dea3510a",
+    "originalReview": "/tmp/minipi-ui-component-foundations-20261012/retention/failed-review-98f41cac/foundations.md",
+    "originalSha256": "c23af963aae8e4934abdb88e6695fc5e359505ed0cfed436f5c53c9e0f2c11bf",
+    "originalRejectedStatus": "original-review-rejected.status.json",
+    "originalRejectedStatusSha256": "cfd480fe636f8a13df867c9322e63f8d3ea1a8a539d31f135a3903685ac9b0a8",
+    "concurrentOriginalRevision": "concurrent-original-review-follow-up.md",
+    "concurrentRevisionSha256": "8051a0ec698a0aa5aa836c13f1e1ae470e5b823ab0800f4a5b1c211a6a791eed",
+    "finalRun": "300d1a6a-92c3-4778-ac0a-0f277ed815c1",
+    "sourceVerdict": "PASS",
+    "finalDeliveryStatus": "failed: concurrent staged index change",
+    "finalStatus": "independent-review-rejected.status.json",
+    "finalStatusSha256": "a7555bfd41cf6aafd9105e345aa3bd89e25d3575c87847b621816053bc858fa2",
+    "disposition": "User authorized commit after source PASS; preserve concurrent staging and do not repeat completed review.",
+    "originalDelivery": "98f41cac-5274-4288-9be7-7360a4986774: failed no-staged-files acceptance; preserved, not recast as success"
+  },
+  "historicalFailures": [
+    {
+      "label": "baseline-ui-check",
+      "exitCode": 101,
+      "originalReceipt": "/tmp/minipi-ui-component-foundations-20261012/validation/baseline-ui-check.receipt.json",
+      "originalLog": "/tmp/minipi-ui-component-foundations-20261012/validation/baseline-ui-check.log",
+      "archivedReceipt": "historical-failures/baseline-ui-check.receipt.json",
+      "receiptSha256": "a119ef16597390c62cf55de78be90268adc3aef3f251b76d05900fac119f9490",
+      "archivedLog": "historical-failures/baseline-ui-check.log",
+      "logSha256": "32fbcfe8bc31a72c70dd42400233ce69cf13d8ea127c210cf7bd041f06f45aa2"
+    },
+    {
+      "label": "combined-ui-check",
+      "exitCode": 101,
+      "originalReceipt": "/tmp/minipi-ui-component-foundations-20261012/validation/combined-ui-check.receipt.json",
+      "originalLog": "/tmp/minipi-ui-component-foundations-20261012/validation/combined-ui-check.log",
+      "archivedReceipt": "historical-failures/combined-ui-check.receipt.json",
+      "receiptSha256": "ec99ffd7a9d44e44e1989793809f2e22ec560a9a778ee0b52dc76e99095bc17b",
+      "archivedLog": "historical-failures/combined-ui-check.log",
+      "logSha256": "99123b36a60c85243f82f1f53f32f1311a6bf161862371d138333af17d760063"
+    },
+    {
+      "label": "combined-ui-check-r2",
+      "exitCode": 101,
+      "originalReceipt": "/tmp/minipi-ui-component-foundations-20261012/validation/combined-ui-check-r2.receipt.json",
+      "originalLog": "/tmp/minipi-ui-component-foundations-20261012/validation/combined-ui-check-r2.log",
+      "archivedReceipt": "historical-failures/combined-ui-check-r2.receipt.json",
+      "receiptSha256": "cb87860d3263ed30342e6720f8af552cf7c0d6898ce9ea0e3b1a3a2a2f9a1377",
+      "archivedLog": "historical-failures/combined-ui-check-r2.log",
+      "logSha256": "68e873270f6857130f42ca9faa9d46ffeedcc8f90188e3afccaa22a4f215219f"
+    },
+    {
+      "label": "foundation-components",
+      "exitCode": 101,
+      "originalReceipt": "/tmp/minipi-ui-component-foundations-20261012/validation/foundation-components.receipt.json",
+      "originalLog": "/tmp/minipi-ui-component-foundations-20261012/validation/foundation-components.log",
+      "archivedReceipt": "historical-failures/foundation-components.receipt.json",
+      "receiptSha256": "6310673237edc57bab96c5c38418a049be274a1bcde3fb173d3464bd00ecebfd",
+      "archivedLog": "historical-failures/foundation-components.log",
+      "logSha256": "44fdae91218b7a430ced8757b5b15db28e0829b53fb7466a52ec35aa7c7bdef8"
+    }
+  ],
+  "constraints": {
+    "noGitMutationBeforeLatestUserApproval": true,
+    "taskCommitNowAuthorized": true,
+    "dependencyChanges": false,
+    "productionMigration": false,
+    "desktopLaunch": false
+  }
+}

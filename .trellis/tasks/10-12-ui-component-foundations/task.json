@@ -1,0 +1,30 @@
+{
+  "id": "ui-component-foundations",
+  "name": "ui-component-foundations",
+  "title": "UI component foundations and module registration",
+  "description": "Implement six UI foundations in isolated parallel lanes, register their modules, verify them, and defer production call-site migration until confirmation.",
+  "status": "in_progress",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "TexasOct",
+  "assignee": "TexasOct",
+  "createdAt": "2026-10-12",
+  "completedAt": null,
+  "branch": "refactor/backend-capabilities",
+  "base_branch": "refactor/backend-capabilities",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "Foundation implementation/registration passed nine gates and 35 distinct tests plus independent source review. User authorized the task commit after PASS without blocking on concurrent staging. Native continuation-review delivery rejection remains recorded separately. Production migration and native visual acceptance remain pending; keep task unarchived. See research/verification-summary.md and research/acceptance.md.",
+  "meta": {
+    "foundation_stage": "source_pass",
+    "verification": "research/verification-summary.md",
+    "production_migration": "awaiting_user_confirmation"
+  }
+}

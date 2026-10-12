@@ -1,0 +1,14 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.33s
+warning: the following packages contain code that will be rejected by a future version of Rust: block v0.1.6
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running unittests src/lib.rs (/tmp/minipi-ui-component-foundations-20261012/target/debug/deps/minipi_ui-92deaef958595ccc)
+
+running 5 tests
+test ui::sessions::panel::draft_binding::tests::exact_whitespace_is_saved_and_acceptance_requires_slot_and_text ... ok
+test ui::sessions::panel::draft_binding::tests::independent_slots_round_trip_without_copying_images ... ok
+test ui::sessions::panel::draft_binding::tests::refusal_preserves_submitted_slot_for_one_resource_notification ... ok
+test ui::sessions::panel::draft_binding::tests::running_to_settled_rebinds_before_next_keystroke ... ok
+test ui::sessions::panel::draft_binding::tests::same_slot_new_input_wins_over_late_resource_update ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 777 filtered out; finished in 0.00s
+

@@ -1,0 +1,38 @@
+    Checking minipi-ui v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-ui)
+error[E0599]: no variant, associated function, or constant named `Files` found for enum `gpui_kit::gpui_component::IconName` in the current scope
+  --> crates/minipi-ui/src/ui/components/pane_tabs/tests.rs:24:57
+   |
+24 |         for (ix, name, icon) in [(0, "Files", IconName::Files), (1, "Agents", IconName::Bot)] {
+   |                                                         ^^^^^ variant, associated function, or constant not found in `gpui_kit::gpui_component::IconName`
+   |
+help: there is a variant with a similar name
+   |
+24 -         for (ix, name, icon) in [(0, "Files", IconName::Files), (1, "Agents", IconName::Bot)] {
+24 +         for (ix, name, icon) in [(0, "Files", IconName::File), (1, "Agents", IconName::Bot)] {
+   |
+
+error[E0599]: no method named `v_flex` found for struct `gpui_kit::Div` in the current scope
+   --> crates/minipi-ui/src/ui/components/pane_tabs/tests.rs:40:14
+    |
+ 39 | /         div()
+ 40 | |             .v_flex()
+    | |_____________-^^^^^^
+    |
+   ::: /Users/texas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/gpui-base-0.7.0/src/styled.rs:113:8
+    |
+113 |       fn v_flex(self) -> Self {
+    |          ------ the method is available for `gpui_kit::Div` here
+    |
+    = help: items from traits can only be used if the trait is in scope
+help: trait `StyledExt` which provides `v_flex` is implemented but not in scope; perhaps you want to import it
+    |
+  1 + use gpui_kit::gpui_base::StyledExt;
+    |
+help: there is a method `h_flex` with a similar name
+    |
+ 40 -             .v_flex()
+ 40 +             .h_flex()
+    |
+
+For more information about this error, try `rustc --explain E0599`.
+error: could not compile `minipi-ui` (lib test) due to 2 previous errors

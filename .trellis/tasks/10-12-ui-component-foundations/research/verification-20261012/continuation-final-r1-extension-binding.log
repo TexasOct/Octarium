@@ -1,0 +1,15 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.33s
+warning: the following packages contain code that will be rejected by a future version of Rust: block v0.1.6
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running unittests src/lib.rs (/tmp/minipi-ui-component-foundations-20261012/target/debug/deps/minipi_ui-92deaef958595ccc)
+
+running 6 tests
+test ui::sessions::panel::extension_binding::tests::accepted_answer_is_not_archived_when_next_request_arrives_directly ... ok
+test ui::sessions::panel::extension_binding::tests::eligibility_requires_bound_and_current_pending_identity ... ok
+test ui::sessions::panel::extension_binding::tests::observed_expiry_clears_widgets_and_drops_the_completed_request ... ok
+test ui::sessions::panel::extension_binding::tests::refusal_preserves_drafts_and_acceptance_removes_only_matched_drafts ... ok
+test ui::sessions::panel::extension_binding::tests::same_identity_preserves_live_widgets_and_bindings_are_independent ... ok
+test ui::sessions::panel::extension_binding::tests::switches_restore_independent_input_and_editor_source_bytes ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 776 filtered out; finished in 0.00s
+

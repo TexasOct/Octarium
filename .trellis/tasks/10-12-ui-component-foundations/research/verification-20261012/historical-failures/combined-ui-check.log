@@ -1,0 +1,28 @@
+    Checking minipi-ui v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-ui)
+error[E0432]: unresolved import `minipi_domain::session::ConversationDrafts`
+ --> crates/minipi-ui/src/ui/sessions/panel/draft_binding.rs:3:5
+  |
+3 | use minipi_domain::session::ConversationDrafts;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^------------------
+  |                             |
+  |                             no `ConversationDrafts` in `session`
+
+error[E0432]: unresolved import `minipi_domain::session::ExtensionRequest`
+ --> crates/minipi-ui/src/ui/sessions/panel/extension_binding.rs:6:5
+  |
+6 | use minipi_domain::session::ExtensionRequest;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^----------------
+  |                             |
+  |                             no `ExtensionRequest` in `session`
+
+warning: unused import: `InteractiveElementExt as _`
+ --> crates/minipi-ui/src/ui/components/pane_tabs.rs:4:22
+  |
+4 | use gpui_kit::base::{InteractiveElementExt as _, Tab, Tabs};
+  |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+For more information about this error, try `rustc --explain E0432`.
+warning: `minipi-ui` (lib) generated 1 warning
+error: could not compile `minipi-ui` (lib) due to 2 previous errors; 1 warning emitted

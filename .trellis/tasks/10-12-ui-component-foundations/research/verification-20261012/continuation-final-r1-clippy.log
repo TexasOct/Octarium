@@ -1,0 +1,9 @@
+    Checking minipi-domain v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-domain)
+    Checking minipi-pi v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-pi)
+    Checking minipi-api v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-api)
+    Checking minipi-backend v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-backend)
+    Checking minipi-i18n v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-i18n)
+    Checking minipi-ui v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-ui)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 16.30s
+warning: the following packages contain code that will be rejected by a future version of Rust: block v0.1.6
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
