@@ -34,6 +34,45 @@ fn typed_extension_reply() -> crate::pi::protocol::ExtensionUiResponse {
 }
 
 #[test]
+fn exhausted_start_identity_refuses_new_work_without_reusing_an_old_token() {
+    let mut h = Harness::new();
+    let first = SessionId::new("last-start-token");
+    let second = SessionId::new("exhausted-start-token");
+    h.open(&first.0);
+    h.open(&second.0);
+    h.service.next_start_token = u64::MAX - 1;
+    assert_eq!(
+        h.service
+            .ensure_runtime(&first, RecordedSelection::default()),
+        Ok(ExecutionReady::Starting)
+    );
+    assert_eq!(h.service.sessions[&first].host.start_token, Some(u64::MAX));
+    for _ in 0..2 {
+        assert_eq!(
+            h.service
+                .ensure_runtime(&second, RecordedSelection::default()),
+            Err(ExecutionFeedback::StartFailed(
+                "runtime startup identity exhausted".into()
+            ))
+        );
+        assert!(!h.service.is_starting(&second));
+        assert_eq!(h.service.generation(&second), None);
+        assert_eq!(h.service.next_start_token, u64::MAX);
+        assert_eq!(h.jobs.lock().unwrap().len(), 1);
+    }
+    h.run_jobs();
+    h.service.drain(Duration::from_millis(20));
+    assert_eq!(h.service.generation(&first), Some(1));
+    assert_eq!(h.service.generation(&second), None);
+    assert_eq!(h.service.test_runtime().lock().unwrap().start_calls, 1);
+    assert_eq!(
+        h.service
+            .ensure_runtime(&first, RecordedSelection::default()),
+        Ok(ExecutionReady::Attached)
+    );
+}
+
+#[test]
 fn extension_expired_deadline_cannot_override_retained_start_reservation() {
     let mut h = Harness::new();
     let id = SessionId::new("expired-start-reservation");
@@ -1849,3 +1888,6 @@ mod unsubmitted_exact_stop {
         }
     }
 }
+
+#[path = "tests/readiness_tests.rs"]
+mod readiness_tests;

@@ -4,4 +4,3 @@ pub(in crate::ui) mod controller;
 pub(in crate::ui) mod panel;
 pub(in crate::ui) mod resource;
 pub(in crate::ui) mod sidebar;
-mod status;

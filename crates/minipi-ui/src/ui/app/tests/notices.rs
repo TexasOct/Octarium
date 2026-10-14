@@ -2,12 +2,11 @@ use super::TestAppContext;
 
 #[gpui_kit::test]
 fn shell_errors_stack_as_floating_toasts_and_dismiss_one_at_a_time(cx: &mut TestAppContext) {
-    use crate::ui::app::AppView;
     use crate::ui::test_support::app::init_themed_app;
     use gpui_kit::test::TestWindowExt as _;
 
     init_themed_app(cx);
-    let (view, cx) = cx.add_window_view(AppView::new);
+    let (view, cx) = cx.add_window_view(crate::ui::test_support::app::new_isolated_app);
     view.update_in(cx, |view, window, cx| {
         view.saved.startup_metadata_request = None;
         view.saved.metadata_ready = true;

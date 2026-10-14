@@ -5,7 +5,9 @@ use std::time::Instant;
 use super::{CommandCompletion, LocalBackendWorker, RetainedOutcome};
 use crate::domain::{SessionId, SessionSummary};
 use crate::sessions::resource::ClosePhase;
-use crate::sessions::service::{ReleaseCapture, RuntimeAdapter};
+use crate::sessions::service::{
+    CaptureAttemptError, ReleaseCapture, ReleaseOwnership, RuntimeAdapter,
+};
 use minipi_api::identity::{PreparationToken, RequestId, RuntimeLease, SessionKey};
 use minipi_api::requests::RequestPhase;
 use minipi_api::{BackendError, Command, CommandResult, ErrorCode};
@@ -19,6 +21,28 @@ pub(super) struct SessionCapture {
     runtime: ReleaseCapture,
     phase: ClosePhase,
     context: u64,
+}
+
+impl SessionCapture {
+    pub(super) fn opening_epoch(&self) -> Option<u64> {
+        self.epoch
+    }
+}
+
+/// Logical authority only; no fabricated physical runtime status.
+#[derive(Clone, PartialEq)]
+pub(super) struct SessionWitness {
+    pub(super) key: SessionKey,
+    epoch: Option<u64>,
+    source_revision: u64,
+    summary: SessionSummary,
+    ownership: ReleaseOwnership,
+    phase: ClosePhase,
+    context: u64,
+    settings: Option<(crate::sessions::resource::settings::SettingsStage, Instant)>,
+    preparations: Vec<u64>,
+    prompt: Option<u64>,
+    retained_work: bool,
 }
 
 struct PendingRelease {
@@ -35,6 +59,92 @@ pub(super) struct ReleaseState {
 }
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+    pub(super) fn preparation_witness(
+        &self,
+        key: &SessionKey,
+    ) -> Result<SessionWitness, BackendError> {
+        self.validate_session(key)?;
+        let resource = self
+            .state
+            .sessions
+            .get(&key.session)
+            .ok_or_else(|| release_error(key, ErrorCode::NotOpen, "session is not retained"))?;
+        let mut preparations: Vec<_> = self
+            .state
+            .session_closes
+            .iter()
+            .filter(|(_, p)| p.session == *key)
+            .map(|(id, _)| *id)
+            .collect();
+        preparations.extend(
+            self.state
+                .workspace_releases
+                .iter()
+                .filter(|(_, p)| p.workspace == key.workspace && p.terminal.is_none())
+                .map(|(id, _)| *id),
+        );
+        preparations.sort_unstable();
+        Ok(SessionWitness {
+            key: key.clone(),
+            epoch: self.state.opening.open_epochs.get(&key.session).copied(),
+            source_revision: resource.transcript_revision().sources,
+            summary: resource.summary().clone(),
+            ownership: self.state.runtime.release_ownership(&key.session)?,
+            phase: resource.close_phase(),
+            context: resource.settings.context,
+            settings: resource
+                .settings
+                .operation
+                .as_ref()
+                .map(|op| (op.stage, op.deadline)),
+            preparations,
+            prompt: self.preparation_prompt_version(&key.session),
+            retained_work: resource.has_retained_work(),
+        })
+    }
+
+    pub(super) fn try_capture_release_session(
+        &self,
+        key: &SessionKey,
+    ) -> Result<SessionCapture, CaptureAttemptError> {
+        self.validate_session(key)?;
+        let resource = self
+            .state
+            .sessions
+            .get(&key.session)
+            .ok_or_else(|| release_error(key, ErrorCode::NotOpen, "session is not retained"))?;
+        if self.state.runtime.is_starting(&key.session) {
+            return Err(release_error(
+                key,
+                ErrorCode::Starting,
+                "session start owns preparation admission",
+            )
+            .into());
+        }
+        let runtime = self
+            .state
+            .runtime
+            .try_release_capture(&key.session)
+            .map_err(|error| match error {
+                CaptureAttemptError::MutexWouldBlock => CaptureAttemptError::MutexWouldBlock,
+                CaptureAttemptError::Refused(mut error) => {
+                    error.resource = Some(Box::new(minipi_api::identity::ResourceKey::Session(
+                        key.clone(),
+                    )));
+                    CaptureAttemptError::Refused(error)
+                }
+            })?;
+        Ok(SessionCapture {
+            key: key.clone(),
+            epoch: self.state.opening.open_epochs.get(&key.session).copied(),
+            source_revision: resource.transcript_revision().sources,
+            summary: resource.summary().clone(),
+            runtime,
+            phase: resource.close_phase(),
+            context: resource.settings.context,
+        })
+    }
+
     pub(super) fn capture_release_session(
         &self,
         key: &SessionKey,
@@ -64,6 +174,37 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             phase: resource.close_phase(),
             context: resource.settings.context,
         })
+    }
+
+    /// Records preparation's own opening/prompt mutations without another
+    /// runtime acquisition. Only used in the same successful prepare command;
+    /// approval and commitment still recapture and validate the complete proof.
+    pub(super) fn refresh_preparation_capture(
+        &self,
+        mut capture: SessionCapture,
+    ) -> Result<SessionCapture, BackendError> {
+        let key = &capture.key;
+        self.validate_session(key)?;
+        let resource = self
+            .state
+            .sessions
+            .get(&key.session)
+            .ok_or_else(|| release_error(key, ErrorCode::NotOpen, "session is not retained"))?;
+        self.state
+            .runtime
+            .refresh_prepared_release_capture(&key.session, &mut capture.runtime)
+            .map_err(|mut error| {
+                error.resource = Some(Box::new(minipi_api::identity::ResourceKey::Session(
+                    key.clone(),
+                )));
+                error
+            })?;
+        capture.epoch = self.state.opening.open_epochs.get(&key.session).copied();
+        capture.source_revision = resource.transcript_revision().sources;
+        capture.summary = resource.summary().clone();
+        capture.phase = resource.close_phase();
+        capture.context = resource.settings.context;
+        Ok(capture)
     }
 
     pub(super) fn validate_release_capture(
@@ -116,6 +257,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     }
 
     pub(super) fn validate_workspace_capture(&self, sequence: u64) -> Result<(), BackendError> {
+        self.validate_workspace_runtime_capture(sequence)?;
+        let authority = &self.state.workspace_releases[&sequence].registry;
+        self.state
+            .registry
+            .with_release_authority(authority, || Ok(()))
+    }
+
+    fn validate_workspace_runtime_capture(&self, sequence: u64) -> Result<(), BackendError> {
         let preparation = self
             .state
             .workspace_releases
@@ -371,28 +520,38 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 "workspace release requires retained approval",
             ));
         }
-        self.validate_workspace_capture(token.sequence)?;
-        let preparation = &self.state.workspace_releases[&token.sequence];
-        let captures = preparation.captures.clone();
-        let leases = preparation.leases.clone();
-        self.state.runtime.release_capacity(leases.len())?;
-        // Full preflight is complete. All following effects are committed.
-        let preparation = self
-            .state
-            .workspace_releases
-            .get_mut(&token.sequence)
-            .expect("preflight retained token");
-        preparation.committed = true;
-        let _ = completion.downstream_accepted();
-        preparation.observers.push(completion);
-        let deadline = Instant::now() + crate::sessions::service::STOP_TIMEOUT;
-        for lease in leases {
-            self.state.runtime.stop_generation_until(
-                lease.session.session,
-                lease.generation,
-                deadline,
-            );
-        }
+        let registry = self.state.registry.clone();
+        let authority = self.state.workspace_releases[&token.sequence]
+            .registry
+            .clone();
+        let captures = self.state.workspace_releases[&token.sequence]
+            .captures
+            .clone();
+        registry.with_release_authority(&authority, || {
+            self.validate_workspace_runtime_capture(token.sequence)?;
+            let leases = self.state.workspace_releases[&token.sequence]
+                .leases
+                .clone();
+            self.state.runtime.release_capacity(leases.len())?;
+            // Short serialized admission only, never a retirement wait.
+            let preparation = self
+                .state
+                .workspace_releases
+                .get_mut(&token.sequence)
+                .expect("preflight retained token");
+            preparation.committed = true;
+            let _ = completion.downstream_accepted();
+            preparation.observers.push(completion);
+            let deadline = Instant::now() + crate::sessions::service::STOP_TIMEOUT;
+            for lease in leases {
+                self.state.runtime.stop_generation_until(
+                    lease.session.session,
+                    lease.generation,
+                    deadline,
+                );
+            }
+            Ok(())
+        })?;
         for capture in captures {
             if self
                 .state

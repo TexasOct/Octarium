@@ -12,11 +12,16 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
     /// an event for an unopened identity is dropped.
     pub(super) fn route_event<C: AppContext>(&mut self, event: RuntimeEvent, cx: &mut C) {
         let id = event.session_id.clone();
+        let invalidates_inspection = matches!(&event.kind, RuntimeEventKind::Exited { .. })
+            || matches!(&event.kind, RuntimeEventKind::Record(DecodedRecord::Event(pi_event))
+                if matches!(pi_event.as_ref(), PiEvent::ExtensionError { .. }
+                    | PiEvent::Subagents(minipi_domain::session::subagents::SubagentEvent::Snapshot(None))
+                    | PiEvent::Subagents(minipi_domain::session::subagents::SubagentEvent::Observation(minipi_domain::session::subagents::observation::ObservationEvent::Snapshot(None)))));
         let thinking_changed = matches!(&event.kind, RuntimeEventKind::Record(DecodedRecord::Event(e)) if matches!(e.as_ref(), PiEvent::ThinkingLevelChanged { .. }));
         let settled = matches!(
             &event.kind,
             RuntimeEventKind::Record(DecodedRecord::Event(pi_event))
-                if matches!(pi_event.as_ref(), PiEvent::AgentSettled)
+                if pi_event.establishes_runtime_quiescence()
         );
         if self.sessions.get(&id).is_some_and(|owned| {
             owned.host.quarantined == Some(event.generation)
@@ -32,6 +37,16 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
             .get(&id)
             .is_some_and(|owned| owned.host.quarantined == Some(event.generation))
             && matches!(event.kind, RuntimeEventKind::Exited { .. });
+        let consumed_request = match &event.kind {
+            RuntimeEventKind::Record(DecodedRecord::Event(e)) => match e.as_ref() {
+                PiEvent::MessageStart { message } => self
+                    .sessions
+                    .get(&id)
+                    .and_then(|owned| owned.host.matching_prompt_request(message)),
+                _ => None,
+            },
+            _ => None,
+        };
         let routed = resource.update(cx, |resource, cx| {
             let routed = resource.route_runtime_event(event);
             if quarantined_exit && matches!(routed, RoutedEvent::RuntimeExited { .. }) {
@@ -53,32 +68,66 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
             }
             routed
         });
+        let invalidates_inspection = invalidates_inspection
+            && matches!(
+                routed,
+                RoutedEvent::Applied | RoutedEvent::RuntimeExited { .. }
+            );
         match routed {
             RoutedEvent::RpcResponse(response) => self.project_response(&id, *response, cx),
             RoutedEvent::RuntimeExited { .. } => {
                 if let Some(owned) = self.sessions.get_mut(&id) {
+                    let retiring = owned.host.idle_release_generation;
+                    let payloads = std::mem::take(&mut owned.host.accepted_prompts);
+                    owned.resource.update(cx, |resource, cx| {
+                        for payload in payloads {
+                            resource.drafts_mut().restore_payload(
+                                payload.slot,
+                                payload.text,
+                                payload.images,
+                            );
+                        }
+                        cx.notify();
+                    });
                     owned.host.clear_after_exit();
+                    // A projected exit does not acknowledge the stop worker.
+                    // Keep automatic retirement reserved until its exact result.
+                    owned.host.idle_release_generation = retiring;
                 }
             }
             RoutedEvent::Applied => {
+                if let Some(request) = consumed_request
+                    && let Some(owned) = self.sessions.get_mut(&id)
+                {
+                    owned.host.consume_prompt_request(&request);
+                }
                 if thinking_changed {
                     self.refresh_after_thinking_event(&id, cx);
                 }
                 if let Some(owned) = self.sessions.get_mut(&id) {
-                    let active = owned
-                        .resource
-                        .read_with(cx, |resource, _| resource.has_active_work());
+                    let (active, parent_settled) = owned.resource.read_with(cx, |resource, _| {
+                        (
+                            resource.has_retained_work(),
+                            resource.has_observed_parent_settlement(),
+                        )
+                    });
                     if active {
                         owned.host.idle_since = None;
                         // Once a stop worker owns this generation, retain its
                         // reservation until the matching exit acknowledgement.
                         // A late active event cannot reopen command delivery.
-                    } else if settled && owned.host.idle_release_generation.is_none() {
+                    } else if settled
+                        && parent_settled
+                        && owned.host.idle_release_generation.is_none()
+                    {
                         owned.host.idle_since = Some(Instant::now());
                     }
                 }
             }
             RoutedEvent::Rejected(_) => {}
+        }
+        if invalidates_inspection {
+            self.invalidate_inspection(&id);
         }
     }
 
@@ -119,8 +168,38 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
             return;
         };
 
+        if self.project_inspection_discovery(id, &response, cx) {
+            return;
+        }
+
         if self.project_settings(id, &correlated, &response, cx) {
             return;
+        }
+
+        if command == "prompt" {
+            let queued = response
+                .data
+                .as_ref()
+                .and_then(|d| d.get("disposition"))
+                .and_then(Value::as_str)
+                == Some("queued");
+            let refused = self.sessions.get_mut(id).and_then(|o| {
+                o.host.prompt_response(
+                    response.id.as_deref().unwrap_or(""),
+                    response.success,
+                    queued,
+                )
+            });
+            if let Some(payload) = refused {
+                resource.update(cx, |resource, cx| {
+                    resource.drafts_mut().restore_payload(
+                        payload.slot,
+                        payload.text,
+                        payload.images,
+                    );
+                    cx.notify();
+                });
+            }
         }
 
         if !response.success {
@@ -199,9 +278,43 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
                 }
                 let data = response.data.unwrap_or(Value::Null);
                 if !data.is_null() {
+                    let steering: Vec<String> = data
+                        .get("steering")
+                        .and_then(Value::as_array)
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(Value::as_str)
+                                .map(str::to_owned)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let follow_up: Vec<String> = data
+                        .get("followUp")
+                        .and_then(Value::as_array)
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(Value::as_str)
+                                .map(str::to_owned)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let (steering_images, follow_up_images) = self
+                        .sessions
+                        .get_mut(id)
+                        .map(|o| o.host.cleared_images(&steering, &follow_up))
+                        .unwrap_or_default();
                     resource.update(cx, |resource, cx| {
-                        resource.drafts_mut().steer = response_text_list(&data, "steering");
-                        resource.drafts_mut().follow_up = response_text_list(&data, "followUp");
+                        let drafts = resource.drafts_mut();
+                        drafts.restore_payload(
+                            minipi_domain::session::DraftMode::Steer,
+                            response_text_list(&data, "steering"),
+                            steering_images,
+                        );
+                        drafts.restore_payload(
+                            minipi_domain::session::DraftMode::FollowUp,
+                            response_text_list(&data, "followUp"),
+                            follow_up_images,
+                        );
                         cx.notify();
                     });
                 }

@@ -1,0 +1,10 @@
+{"file":".trellis/spec/backend/directory-structure.md","reason":"Preserve neutral API/backend ownership and UI-only GPUI integration across the Cargo workspace."}
+{"file":".trellis/spec/backend/pi-rpc-gui-contract.md","reason":"Retain contained file-service boundaries, editor identity and existing file admission policy."}
+{"file":".trellis/spec/backend/ui-module-guidelines.md","reason":"Place shared rendering and resource integration at the correct UI module boundary."}
+{"file":".trellis/spec/backend/markdown-rendering-contract.md","reason":"Preserve conversational source/selection policy while Files gains an explicit preview policy."}
+{"file":".trellis/spec/backend/workspace-dock-snapshot-contract.md","reason":"Keep new page modes and Git views compatible with neutral dock persistence."}
+{"file":".trellis/spec/backend/client-preference-persistence-contract.md","reason":"Use existing preference persistence for runtime resource and appearance choices."}
+{"file":".trellis/tasks/10-12-file-preview-git/research/initial-evidence.md","reason":"Source-backed current file/Git/rendering ownership and research limits."}
+{"file":".trellis/tasks/10-12-file-preview-git/research/existing-language-implementation.md","reason":"Existing Syntect grammar/theme loader recommendation and pinned GPUI adapter seam."}
+{"file":".trellis/tasks/10-12-file-preview-git/research/native-mermaid-candidate.md","reason":"Selected native Mermaid scope, typed diagnostics and selected-version presentation limits."}
+{"file":".trellis/tasks/10-12-file-preview-git/research/git-machine-readable-adapter.md","reason":"Git process adapter format semantics and truly nonmutating background observation."}

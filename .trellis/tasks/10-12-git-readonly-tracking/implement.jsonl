@@ -1,0 +1,6 @@
+{"file":".trellis/spec/backend/directory-structure.md","reason":"Neutral API/backend facade and UI panel ownership."}
+{"file":".trellis/spec/backend/ui-module-guidelines.md","reason":"Sibling sidebar/graph/diff modules; finish relevant full guidelines beyond injected slice."}
+{"file":".trellis/spec/backend/workspace-dock-snapshot-contract.md","reason":"New neutral Git tab keys/payloads with compatible saved slots."}
+{"file":".trellis/spec/backend/workspace-switch-contract.md","reason":"Worktree Open as Workspace and stale owner/lifecycle safeguards."}
+{"file":".trellis/spec/backend/client-preference-persistence-contract.md","reason":"Registry/workspace ordering and newest preference snapshot preservation."}
+{"file":".trellis/tasks/10-12-file-preview-git/research/git-machine-readable-adapter.md","reason":"Stable path/status/worktree/diff format and background read semantics."}

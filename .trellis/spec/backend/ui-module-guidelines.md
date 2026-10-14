@@ -59,7 +59,6 @@ crates/minipi-ui/src/
     ├── sessions/
     │   ├── catalog.rs            # session discovery and catalog presentation data
     │   ├── sidebar.rs            # session rows, reorder, status and age presentation
-    │   ├── status.rs             # session-only chips and row badges
     │   ├── commands.rs           # shell-to-controller actions and panel sinks
     │   ├── controller.rs         # SessionId command/lifecycle facade
     │   ├── controller/
@@ -81,7 +80,7 @@ crates/minipi-ui/src/
     │       ├── scroller.rs       # feature-private adapter over the existing ListState
     │       ├── rows.rs           # message, marker, diagnostic and streaming rows
     │       ├── composer.rs       # draft, input and submission UI
-    │       ├── activity.rs       # status, model, thinking and activity UI
+    │       ├── activity.rs       # session status indicator in Dock titles
     │       └── extensions.rs     # extension dialogs and replies
     ├── settings.rs               # appearance settings module root
     ├── settings/
@@ -125,7 +124,7 @@ Before extracting a component, search for existing implementations and callers. 
 Current examples:
 
 - `components::controls::compact_outline(id: &'static str) -> Button` is used by shell notices, workspace navigation, and session composer controls. It applies the project's compact outlined action style; each caller owns its label and callback.
-- `sessions::status::{chip, icon_status_badge}` stay private to sessions. Several session views consuming a helper do not make it a cross-feature component.
+- `sessions::panel::SessionPanel::tab_status` stays with its feature. It renders the Dock status indicator from retained runtime/phase state and uses the pinned opacity animation's reduced-motion behavior.
 - `shell/notices.rs::notice_bar` stays private to that module; only the derived background-input notice renders it now.
 
 The shell's error surface is a floating toast stack, not an inline bar. `ShellState::notices` keeps one entry per failure, oldest first; `push_banner` records an error and collapses a duplicate message already on the stack. `AppView::render_toasts` renders the stack as the last child of the app root, absolutely anchored `bottom(spacing::LG)`/`right(spacing::LG)` at `px(380.)` wide (capped at `relative(0.92)`) with a `shape::PANEL` radius over `surface_container_high`, so no pane's `overflow_hidden` can clip it. Each toast carries an `error` accent icon and a compact ghost Close button that calls `ShellState::dismiss_notice`. An outstanding project-removal decision renders as the bottom card of the same stack with Retry/Cancel. `render_background_notice` and `render_session_close_decision` stay inline because they are state projections or blocking decisions, not accumulated errors. Do not reintroduce a single `banner: Option<String>`; that field is gone and the shell owns the stack.
@@ -148,6 +147,13 @@ drop indicators, side-dock resizing and unknown-panel construction to `DockSkin`
 Keep layout mutations and snapshot ownership in the existing dock engine and
 workspace coordinator. Registry source and global border tokens stay unchanged.
 
+Workspace containers share the Dock controls' 8 px radius: `shape::PANEL`
+aliases `shape::CONTROL`, and `shape::MAJOR_SURFACE` aliases `shape::PANEL`.
+Use these tokens for the outer conversation pane, Dock cards, Session/File/
+Terminal/Subagents panel bodies, detached sidebar menus and sidebar content.
+The 32 px sidebar menu must keep this 8 px radius instead of a 16 px capsule.
+`shape::APPEARANCE_PANEL` remains the separate 16 px message/dialog role.
+
 Inset each tab group's frame with `spacing::XS` inside its resizable slot.
 Resize-handle appearance only paints; it does not reserve a gutter. Do not add
 flex gaps between resizable slots or rewrite persisted split sizes for visual
@@ -155,13 +161,20 @@ spacing. The tab bar and content form a `shape::PANEL` surface with rounded top
 and bottom corners. Tabs retain `shape::CONTROL`; the selected tab uses
 `primary_container` and `on_primary_container` without decorative side borders.
 
-Keep the pane's inner cards identical and level. The conversation dock uses
+Keep the pane's lower cards level. The conversation dock uses
 `.p(spacing::XS)` on its container, which combines with the tab group's own
 `spacing::XS` frame inset to place the dock card 8 px inside the pane on every
-side. The file panel reaches the same 8 px with `p(spacing::SM)` on
-`files-tree-panel` and `p(spacing::SM)` on the empty placeholder, so an unmounted
-workspace keeps the mounted panel's frame and selecting a workspace does not
-move any edge.
+side below the shell title row. `files-tree-panel` uses `p(spacing::SM)` and
+`gap(spacing::SM)` around two sibling cards: the menu and the tree. Its menu
+height is `sizing::PANE_HEADER_HEIGHT - spacing::SM`, so the 8 px top inset
+plus the 32 px menu occupies the same 40 px as the shell title row. The tree
+then starts at 48 px and ends 8 px above the pane bottom, matching the entire
+dock card, including its tab bar. Use `flex_1().min_h_0()` for the lower card;
+`size_full()` there would consume the height needed by the menu and gap.
+Both sidebar cards have matching horizontal edges and `shape::PANEL` corners.
+The Subagents sidebar uses the same separation and geometry, retaining its
+placement controls inside the lower content card. The Windows native-control
+row remains a separate shell-owned row above the sidebar.
 
 Every center placeholder uses one shared boundary too. `center_placeholder_card`
 renders a `shape::PANEL` card, and each branch wraps it in `.p(spacing::SM)`, so
@@ -197,10 +210,26 @@ the radius over adding `overflow_hidden` to a panel root, which would clip
 dialogs and popovers for no gain. `ElementSnapshot` exposes no style fields, so
 verify these corners by source inspection and native review.
 
-The file panel's card is a `v_flex` holding a 32 px `files-panel-heading` bar
-(`FilesText::PanelHeading`) above the tree, with `files-panel-actions` reserved
-beside the heading for adjacent capabilities such as git. The tree keeps the
-`spacing::SM` inset on the card's other three sides.
+The detached `files-panel-heading` menu uses `surface_container_low`, full
+`shape::PANEL` corners and a 32 px row with `spacing::SM` horizontal padding
+and no vertical padding. Its `files-panel-actions` tab list
+starts with the selected `files-panel-files` entry (`FilesText::PanelHeading`),
+using the Dock's 32 px control height, `shape::CONTROL`, label typography and
+`primary_container`/`on_primary_container` colors. Adjacent capabilities share
+this menu. `files-tree-navigator` is a separate `surface_container_low` card
+with the same width and radius. Verify their separation and dock top/bottom
+alignment through `navigator_fills_surface_without_a_lower_editor_placeholder`,
+`file_panel_heading_matches_the_pane_title_row`,
+`opening_and_closing_the_files_pane_reallocates_the_card` and
+`shared_files_sidebar_switches_sources_without_recreating_either_view`.
+Localized navigation and composer labels carry leading Lucide icons in their
+renderers: FolderKanban for Projects, Files for the file tabs, Bot for model and
+Subagents controls, Brain for thinking level, and ListTodo for queue-mode labels.
+Use the existing Kit icon catalog, 14 px tab glyphs and 16 px heading glyphs,
+with spacing tokens and inherited semantic foregrounds. Keep the translated
+strings and accessible names separate from the decorative icons. The image
+viewer's Close control is icon-only; SessionImageClose supplies its tooltip and
+accessible label in the current locale.
 Use base `Tabs`/`Tab` for collection/tab semantics, scroll the displayed visible
 tab into view, and map filtered visible positions to original panel indexes in
 selection and drop callbacks. A group with no visible panels draws no tab bar.
@@ -216,41 +245,97 @@ drag reorder, menu zoom and restore, plus the existing app close/switch tests.
 
 ## Settings secondary windows
 
-The rail's appearance and language controls are both hosted by
-`gpui_kit::base::Popover`, so the two settings surfaces behave alike: each opens
-below its trigger, closes on an outside click, and leaves the trigger in place
-while open. `render_appearance_control` builds the appearance one from
-`AppearanceCopy`, which resolves every localized string before the popover content
-runs, because that closure has no `AppView` access. Its click handlers go through a
-retained `WeakEntity<AppView>`.
+One gear opens the stock Root-hosted settings dialog from the rail or, when
+collapsed, the conversation header. Cmd+, / Ctrl+, opens the same surface.
+`settings/dialog.rs` retains the selected page and syntax preview; its registered
+builder resolves current appearance, locale and resource state on every render.
+Appearance, Code highlighting and Language use existing setters and the activated
+preference writer. Reset affects only the selected page. Scheduling is not durable
+save success; existing save errors remain visible through the shell notice owner.
 
-Keep the appearance panel out of the rail's own layout. Rendering it inline made
-the rail header and list heights depend on whether the panel was open. Do not style
-the `Popover` element itself with padding or margins: `Styled` on a `Popover` styles
-its trigger container, which sits in the header row, so `.p(spacing::SM)` there grows
-the trigger from 32 to 48 and pushes the whole header down. Put the popup's padding
-on its content root instead.
+Keep category navigation and footer fixed while the content column scrolls. The
+dialog uses the 920 × 800 cap and viewport constraints from stock Dialog; the
+appearance sample is 200 px tall. The highlighting sample retains an EditorState
+and EditorSyntax against the accepted registry. Theme/resource refresh recolors
+through the existing adapter without replacing editor text. The sample paints the
+selected/fallback syntax palette's background too. Close retires only its preview.
 
-A selection inside the appearance popup leaves it open, so several modes or presets
-can be compared before dismissing it. Assert the shared host through the popup's
-ancestor path (`palette_control_opens_the_same_secondary_window_as_the_locale_selector`)
-rather than through rail geometry.
+Category Buttons use a custom variant: selected background is `primary_container`
+and selected icon/text foreground is `on_primary_container`. Preserve Tab and
+selected semantics; a stock selected ghost variant does not establish this color
+pair. The footer contains Reset, an empty flexible spacer and Done, without the
+immediate-application reminder.
+
+`settings/selector.rs::selector(id, label, icon, &App) -> Button` is the common
+presentation for syntax and Language triggers. It has no AppView/value/menu state.
+Use `surface_container_low` with `on_surface`, an `outline_variant` border and
+theme hover feedback; preserve full names, native Button focus and caller-owned
+popup lifetimes. A custom variant keeps the open control's text and surface in the
+same theme family instead of adopting a filled stock button color.
+
+Selectors retain the stock popup keyboard/dismiss behavior. Their 40 px controls
+use an application chevron at 14 px, 12 px trailing inset, a 40 px trailing text
+reserve and the Material 8 px control radius. One explicit full-width, minimum-zero
+inner row is the Button's only child: it owns the actual 14 px label/glyph gap,
+the nonshrinking glyph slot and a label-only overflow/ellipsis boundary. Account
+for the Button's explicit 1 px border in its inner inset. Button Styled.gap
+affects the outer base, not the stock inner row; do not rely on it for this geometry.
+Preserve full tooltip and accessible names. Theme rows reserve a 20 px marker
+column. Both syntax and Language menus compare current copy/selection and rebuild
+the same retained PopupMenu when they change, including loaded preference adoption
+while Language is open. Locale's guarded row owns its measured check slot without
+duplicating the stock automatic marker. Rebuild preserves menu focus, selection
+guard and supplied-Window callbacks using WeakEntity::update.
+
+Tests must activate painted gear/page/selector/reset/Done controls under normal
+Root initialization and cover locale/theme refresh, retained preview, Escape,
+keyboard reopening and the collapsed rail. Resource tests traverse actual import
+and reload, using real wheel input to reveal controls below the preview. Existing
+locale selection-retention tests additionally isolate the production Language
+page selector beside their text fixture; those are menu evidence, not modal pixel
+evidence. See the active task's native evidence for actual passes, original reds,
+baseline controls and remaining acceptance limits. Virtual windows do not establish
+compositor screenshots or OS accessibility.
 
 ## Session stream presentation
 
 Keep assistant prose and outer operational/information/diagnostic bodies unboxed on the shared transcript surface. A content-sized, right-aligned user bubble uses `MaterialTokens.surface_container_high`, `theme::shape::APPEARANCE_PANEL`, and the existing spacing tokens. Cap it at 80% of the available row width and allow long text to wrap. Expanded JSON, incomplete JSON, source-code and terminal sections may use `surface_container_low` with `shape::ROW`; this fill encloses only its section payload. Ordinary text/thinking details and all information headers stay unfilled. Keep assistant and operation content left-aligned, without avatars, tails, shadows or outer borders.
 
-`information.rs` owns leading slots, text columns, disclosure and payload placement for every non-prose transcript kind. Tool/Terminal and actual Thinking bodies collapse through `InformationKind::supports_disclosure(&self) -> bool`, used by both projection and renderer dispatch. Keep `is_tool` as tool classification. Interactive headers reserve one 16 px leading affordance, then `spacing::SM` before text. That single slot holds the semantic icon at rest and swaps to the disclosure arrow while the pointer is on that 16 px slot, pointing at the state a click would move to. Both glyphs stay mounted and the swap is a per-row `group_hover` style change, so the disclosure stays programmatically available: the header keeps `aria_expanded` and the affordance keeps the localized `SessionExpandRecord`/`SessionCollapseRecord` label. A record that carries an activity state ends its header with that localized state label, colored by `information::state_color`; the leading icon shares the color, and the label itself uses `information::label_color` (the error role on a failure, the muted variant for Thinking, otherwise `on_surface`) so the state reads from the icon and its label rather than from the record's name. Their single-line header stays unchanged during disclosure and has no trailing arrow. Thinking uses one localized heading, no thought excerpt or structured-data fallback, and one complete original unfilled text section when expanded. Other kinds show their displayed content beside the same semantic icon, without a disclosure button or empty slot. With only one leading slot, every information kind's text column starts at the same left offset (`spacing::XS` inset, 16 px affordance, `spacing::SM`); no kind reserves a second slot, and a row that cannot disclose never renders an arrow. Verify the resting icon, the arrow under the pointer in both collapse states, the icon returning when the pointer leaves, that a pointer on the header text does not reveal the arrow, and that one hovered row never reveals another row's arrow. Plain directly visible text has no repeated preview. Shared `information/sections.rs` preserves selection, section surfaces and stamped probes.
+`information.rs` owns leading slots, text columns, disclosure and payload placement for every non-prose transcript kind. Tool/Terminal and actual Thinking bodies collapse through `InformationKind::supports_disclosure(&self) -> bool`, used by both projection and renderer dispatch. Keep `is_tool` as tool classification. Interactive headers use `DISCLOSURE_HEADER_HEIGHT` (36 px), one `SEMANTIC_ICON_SLOT` (20 px with a 16 px glyph), and `spacing::SM` before text. At rest the slot shows the semantic icon. Hovering the current item, including its expanded body, replaces that icon with ChevronRight when collapsed or ChevronDown when expanded. Use a group name derived from the DisplayKey and overlay the arrow in the same slot, so neighbouring rows and text geometry stay unchanged. The header retains `aria_expanded`, the arrow slot retains its localized expand/collapse label, and the existing button retains keyboard activation. Tool names use `TOOL_TEXT` (12 px/20 px) with medium weight and `on_surface_variant`; commands, paths and summaries use the same size in monospace. Display the complete path with layout truncation and a full-path tooltip. Tool icons distinguish files, edits and terminals; Thinking uses Brain and a regular muted label without an excerpt. Failure preserves the tool's semantic icon and readable name, colouring the icon rather than replacing it with an error glyph. Other information kinds retain their direct 16 px semantic slot, localized event status text and complete visible content, without disclosure or an empty arrow slot. Shared `information/sections.rs` preserves selection, section surfaces and stamped probes.
 
-Expanded bodies sit at a compact `information::BODY_INSET` (12 px: the row's `spacing::XS` inset plus one full `spacing::SM` step below the header's own origin). The disclosure path indents away from the header's text column; direct information has no disclosure column, so its payload block stays aligned with the column that holds its label. Adjacent sections are `spacing::SM` apart, and a filled payload carries its own `spacing::MD`/`spacing::SM` padding rather than insetting its text separately. The retired 48 px inset and the negative payload margins that compensated for it are gone: do not reintroduce either, because they derived the body's left edge from the header's slot arithmetic instead of from a stable row inset.
+Expanded bodies use `information::BODY_INSET` on both sides (24 px from the reading frame: the shared 16 px text inset plus the preview's 8 px body margin). Their right edge aligns with the header's status slot. They use `spacing::XS` above, `spacing::MD` below and `spacing::SM` between sections. Direct information keeps its payload aligned with its existing text column. Filled payloads use `spacing::MD` horizontal and `spacing::SM` vertical padding and `TOOL_TEXT` (12 px/20 px). Plain tool output uses `TOOL_PLAIN_LINE_HEIGHT` (20 px); literal Thinking remains 12 px with 20 px lines. Input/Output text uses `on_surface_variant`, while failed Output keeps the error role. Rich tool output goes through `markdown::render_tool_shared`; carry its TypeToken through MarkdownView, nested text roots and code blocks so MappedTextView does not restore the primary prose size. Assistant prose retains BODY_MEDIUM. The expanded margins sit inside the shared text boundary. Do not derive body placement from the disclosure/icon slot arithmetic or compensate with negative payload margins. Verify `semantic_icons_swap_to_disclosure_arrows_only_on_the_hovered_row` and `rich_tool_output_stays_secondary_to_prose_and_copies_its_source` alongside the existing disclosure, selection and Copy tests.
 
-Every expanded payload carries its own copy control on its first text line. Reserve `information::PAYLOAD_COPY_SLOT` (28 px) on the payload's right and place the `information::PAYLOAD_COPY_CONTROL` square (24 px) at `right(PAYLOAD_COPY_SLOT - PAYLOAD_COPY_CONTROL)`. The remaining 4 px stays inside that slot; applying the row's text inset again would move the button into the payload text. Keep the filled/plain vertical placement from `copy_top`. The button writes that payload's own `Content::text`, including label-less Detail payloads, so it cannot copy a sibling's source. Use `gpui_kit::base::Button` with explicit width and height; the higher-level Kit button's 32 px height adds an unwanted row to a one-line payload. Retain selection and `SessionPanel::copy_details` alongside the button.
+Labelled Input/Output payloads put the section label, format and Copy control in a 24 px heading above the content, separated by `spacing::XS`. The format stays beside Copy at the right; each control writes its own complete `Content::text`, including tabs and final newlines. Copy no longer consumes tool payload text width. Label-less Detail and Thinking retain the overlaid first-line copy control: reserve `PAYLOAD_COPY_SLOT` (28 px), use `PAYLOAD_COPY_CONTROL` (24 px) and offset it by the remaining 4 px. Use the base Button with explicit square dimensions and a 14 px copy glyph. Preserve selection and `SessionPanel::copy_details`. `expanded_tool_controls_sit_above_payload_and_thinking_reserves_copy_slot` verifies geometry across narrow/wide light/dark panes; `expanded_payload_copy_controls_write_their_own_source` and the production copy fixture activate the actual controls and check exact source bytes.
 
-`ContentBlock::Image` keeps Pi's base64 `data` next to the mime type, so an absent payload and a malformed one stay distinguishable. `content.rs` decodes it with the pinned `base64` version while preparing the payload and caches the `Arc<Image>` under the same source-revision identity as every other prepared payload, so wheel redraws never re-decode. `information/sections.rs` renders a bounded thumbnail (`information::IMAGE_THUMBNAIL_WIDTH`/`HEIGHT`, `ObjectFit::Contain`) inside the existing filled surface, and clicking it opens the in-panel viewer from `image_viewer.rs`. That viewer closes from its own control or a background click and is released with the panel; missing, malformed or unsupported image data falls back to the text placeholder. The payload keeps its copy control, which still writes the placeholder text because there is no image clipboard path. No headless native capture exists in this repository, so pixel output cannot be verified here: prove wire and domain retention, decode identity, the rendered element's bounds, the viewer's open and close state and the fallbacks, then state the pixel gap explicitly.
+Tool/terminal headers reserve `STATUS_SLOT` (24 px) at the right with a 14 px state glyph, localized tooltip and accessible label, without visible state text. Success uses an unfilled green Check; failure uses a subtly tinted red CircleX; Running uses the existing reduced-motion-aware Spinner with the primary tint; Queued and WaitingForInput use Clock; Cancelled uses CircleMinus; Interrupted uses TriangleAlert. Failed Output text uses the error role. `tool_headers_keep_icon_only_status_inside_the_right_slot` checks all seven labels and slot containment in both locales, appearances and narrow/wide panes. Element snapshots establish geometry and labels, not native compositor pixels.
+
+`TranscriptRead` borrows `activities: &BTreeMap<String, ActivityItem>` from the same conversation as timeline and phase in both snapshot and legacy constructors. `Presentation::refresh_tool_states` observes exact tool IDs from the existing activity owner for unique current tool rows. Completed result messages supply Succeeded/Failed independently of transient activity retention; pairing propagates the output state. Streaming results remain Running until completion. The panel's synchronization guard includes `Presentation::tool_states_changed`, since ToolStart/ToolEnd may leave the text revision unchanged. State-only events update headers without reformatting history, rematching operations or changing keys. Apply the observed state before comparing a refreshed streaming row; otherwise a temporary unset state can falsely report a change during initial disclosure migration and splice duplicate scroller items. Stable observations skip history-header updates. Standalone BashExecution supplies its raw command as Input before its original Output; `terminal_state` observes nonzero exit codes from raw/details metadata as Failed and explicit cancellation or typed aborted stop reasons as Cancelled. Preserve complete original messages. Keep this observation separate from command authorization and persistence. Verify `tool_activity_updates_headers_without_reformatting_history`, `real_tool_events_repaint_status_without_body_changes_or_disclosure_loss`, `restored_tool_results_supply_success_failure_and_terminal_input` and `standalone_terminal_status_uses_exit_code_and_cancellation_without_changing_source` alongside existing sparse-stream, pairing, legacy disclosure, selection and scroll tests.
+
+`ContentBlock::Image` keeps Pi's base64 `data` next to the mime type, so an absent payload and a malformed one stay distinguishable. `content.rs` decodes it with the pinned `base64` version while preparing the payload and caches the `Arc<Image>` under the same source-revision identity as every other prepared payload, so wheel redraws never re-decode. `information/sections.rs` renders a bounded tile (`information::IMAGE_THUMBNAIL_WIDTH`/`HEIGHT`, 120 x 84, `ObjectFit::Cover`, `shape::ROW` corners and a one-pixel `outline_variant` border) with the picture's mime type beside it in `LABEL_SMALL`/`on_surface_variant`, all inside the existing filled surface, and clicking the tile opens the in-panel viewer from `image_viewer.rs`. Pinned GPUI has no object position, so the crop is centred rather than top-aligned; `ObjectFit::Contain` in a 240 x 180 box is what the accepted preview replaced. That viewer closes from its own control or a background click and is released with the panel; missing, malformed or unsupported image data falls back to the text placeholder. The payload keeps its copy control, which still writes the placeholder text because there is no image clipboard path. No headless native capture exists in this repository, so pixel output cannot be verified here: prove wire and domain retention, decode identity, the rendered element's bounds, the viewer's open and close state and the fallbacks, then state the pixel gap explicitly.
+
+The overlay from `image_viewer.rs` follows the accepted preview: `min(1000 px, 92% of the panel)` wide with no fixed height, capped at 90% of the panel, `shape::APPEARANCE_PANEL` corners, one-pixel `outline_variant` border on `surface_container_high`, and a 75% black backdrop. Because the card takes the picture's shape, the picture area carries the decoded aspect ratio (`ViewerImage::aspect`) so the card is as tall as the picture at the card's width. A width-only image element otherwise resolves to the picture's own pixel height, which collapses a small payload into a one-pixel box; do not go back to a fixed-height card, because that is what letterboxed every picture inside an empty 80% frame. A payload whose header cannot be read keeps `VIEWER_UNKNOWN_PICTURE_HEIGHT` (240 px) so its text fallback stays readable, and the 90% cap has to hold a picture taller than the card is wide. `image_viewer::metadata` runs the `image::ImageReader` header probe once from `SessionPanel::open_image_viewer`, never per frame, and prints `{width} × {height} · {size} · {mime}` in `LABEL_SMALL`/`on_surface_variant` under a `TITLE_SMALL` title, the prototype's own field order and separator. Pi's image block carries no filename, so the overlay prints no name either: a name would exist only before sending, and a line that disappears once a saved session is reopened is worse than no line.
+
+User messages composed entirely of text and image blocks share one right-aligned M3 bubble. The cached `ProseBlock` retains each actual block index and its prepared image; consecutive image blocks form rows of two bounded tiles. Image-only source keys use the actual Image block identity. Reuse the existing image viewer and keep missing/invalid image data as a readable fallback. Assistant images continue through the information-section renderer. Prepare image bytes under the existing source revision; gallery paint must not decode them again.
+
+A bubble that holds images takes `rows::GALLERY_BUBBLE_WIDTH` (440 px) before the existing 80% cap, and its prompt text sits `theme::spacing::MD` (12 px) above the image group; a bubble without images keeps the tighter block gap. A tile is `rows::GALLERY_TILE_HEIGHT` (152 px) tall, or `rows::GALLERY_SINGLE_TILE_HEIGHT` (208 px) when the message's only image is that one tile, so a lone image is not read from a letterboxed cell. Tiles use `surface_container_low`, `shape::ROW` corners and a one-pixel `outline_variant` border that turns `primary` under the pointer. Pi's image block carries only a mime type and base64 data, so a received image has no filename or dimensions and the message gallery draws no caption. Restoring the accepted preview's filename caption needs the wire format or a local name index to supply one, and the name has to survive reopening a saved session, or the caption appears only in the live pane.
+
+`panel/attachments.rs` owns native file selection, clipboard/drop import jobs and cached pending previews. Encoded payloads live in the domain's `ConversationDrafts` independently for Prompt, Steer and Follow-up. Capture the slot before opening a picker or starting background work. Commit imports in selection order, invalidate removed jobs and let removal flush later completed jobs. Keep filenames, loading/error feedback and individual removal above the textarea. Incomplete imports in the current slot disable submission. Mixed clipboard text reaches the existing editor once.
+
+Explicit queue-mode switches use `DraftBinding::rebind` and retain independent slots. Resource-driven queue-to-idle settlement uses `DraftBinding::reconcile`: carry the visible Steer/Follow-up input into Prompt, merge an existing Prompt through the shared restoration boundary, and consume only the exact transferred source text/images. Capture returned queue work before saving a dirty editor; otherwise that save can overwrite restoration delivered before the idle notification. Keep visible input first and rebase a verified returned suffix without repeating the old synchronized caption. Starting uses Prompt, as resolved by `SessionResource::uses_queue_drafts()`.
+
+For that automatic transition only, `SessionPanel::transfer_pending_images` retargets current-session source-slot jobs with `retained.is_none()` to Prompt. Keep IDs, order, removal, errors and cancellation; resolve completion against the job's current slot. Explicit switches, retained preview jobs and sibling slots retain their original owner. The [Session Composer Transitions contract](./session-composer-transitions-contract.md) records signatures, error cases and evidence boundaries.
+
+Preserve PNG/JPEG/WebP/GIF bytes and derive MIME from their actual format. Convert clipboard TIFF/BMP to PNG on the background executor. Files and converted payloads are limited to 20 MiB; original clipboard TIFF/BMP may use 64 MiB so a 4K raster capture can convert. Retain the 64 MiB decoder allocation bound, 16,384 dimension bound, 16,777,216 pixel bound and twelve-image limit per slot. Reject oversized clipboard entries before copying their bytes.
+
+Submission, delayed intent identity and guarded clearing include both exact draft text and images. A later newline or whitespace edit remains a distinct draft. Restoration preserves new edits and merges returned image multiplicities; equal captions must not be repeated. Pi's `clear_queue` returns text arrays, so the runtime host retains accepted queue images until a correlated clear, applied matching user message or exit. Match Steer before Follow-up for equal queued payloads. Use a matched request ID across projection instead of cloning a full image-bearing message. The Pi writer enables a bounded 384 MiB JSONL record limit for a generation that sends a nonempty image prompt. Resumed generations start with that allowance because image history may arrive first; fresh generations without images retain 16 MiB. This covers about 320 MiB of base64 data from twelve 20 MiB sources.
+
+Legacy `clear_queue` and typed `QueueControlled` restoration both use `ConversationDrafts::restore_payload`, including empty text-only replies. An empty queue is not authority to clear unsent input. Preserve local edits, exact visible whitespace and image multiplicity; accepted delivery clears only the matching submitted payload and refusal restores it without replacing newer work.
+
+Run the importer, production picker/paste/drop, image-only/refusal, ordered/removal, gallery/viewer and controller/backend tests. The gallery checks use 400/1200 px in both appearances; `attachments::tests::user_gallery_tiles_take_the_accepted_height_and_step` pins the tile heights, the 440 px bubble and the 12 px text-to-gallery step at a pane wide enough that the bubble's own width binds rather than the 80% cap, and `tests/images.rs::viewer_takes_the_picture_shape_and_stays_inside_the_overlay` pins the metadata line, a square picture's square picture area with a card that hugs it, and the 90% cap on an `8 × 32` fixture taller than the card is wide. Virtual clipboard and pipe fixtures do not operate the system clipboard, installed Pi provider or desktop compositor.
 
 `panel/layout.rs` resolves the shared frame and text areas against the actual pane content width. With pane width `P`, outer gutter `G = 16 px` and cap `880 px`, the reading frame is `C = min(max(P - 2G, 0), 880)`. The scroller and composer each own their region's outer gutter once. `layout::column()` delegates to `theme::sizing::session_content_box()`; `ReadingColumn::for_pane(P).width()` delegates to `session_content_width(P)`. Keep the viewport full width and center the capped frame without adding another reading-column gutter. Cover fractional widths, the 880..912 px transition, and collapsed panes with rendered geometry.
 
-The shared body text inset is `layout::TEXT_INSET = sizing::STREAM_CONTENT_INSET = 16 px`. Assistant prose, Thinking placeholders, information bodies and nested payloads resolve their available width inside that boundary. Compare the user bubble's **text** edge with this boundary: its 12 px internal padding leaves the bubble's outer right edge 4 px inside the frame, while its text right edge matches the frame's 16 px text inset. Preserve intrinsic short bubbles, the 80% long-bubble cap, and full source copying. `tests/row_layout.rs` checks inner text geometry in both appearances; the existing outer-bubble assertions remain separate checks.
+The shared body text inset is `layout::TEXT_INSET = sizing::STREAM_CONTENT_INSET = 16 px`. Assistant prose, working placeholders, information bodies and nested payloads resolve their available width inside that boundary. Compare the user bubble's **text** edge with this boundary: its 12 px internal padding leaves the bubble's outer right edge 4 px inside the frame, while its text right edge matches the frame's 16 px text inset. Preserve intrinsic short bubbles, the 80% long-bubble cap, and full source copying. `tests/row_layout.rs` checks inner text geometry in both appearances; the existing outer-bubble assertions remain separate checks.
 
 The reading column does not clip prose. Give Markdown roots and their wrappers `w_full().min_w_0()` so layout receives the real inner width; retain normal whitespace and body typography on `MappedTextView` for both Base's ordinary `Inline`/`StyledText` path and mixed-content `InlineFlow`. `information/sections.rs` keeps the left hierarchy indent separate from the shared right text boundary: disclosure adds `information::BODY_INSET` on the left, while direct information starts inside a body that already carries the row inset. Account for padding, indentation and control slots once. Source, AST styles and selection must survive width changes without inserting source newlines or dropping fragments.
 
@@ -272,7 +357,7 @@ Retain pane bounds from prepaint and coalesce the next-frame refresh; a dock div
 
 Use `TestAppContext` and its returned `VisualTestContext` for virtual production-window checks. Measure text inputs, rendered runs, source reachability and actual controls in addition to wrapper bounds. Equal frames, background masks and exact Copy each establish different parts of the contract. A passing fixture, including saved-history replay, does not prove that an unreplicated native screenshot defect is fixed; record that evidence limit explicitly.
 
-If a marker's unmatched normalized detail remains as a plain body section, omit its repeated heading preview while retaining all distinct raw data. Any information record that carries an activity state, markers included, keeps its localized queued/running/etc. text in the header and in the accessible label; color alone does not convey state, and the state stays out of the bounded summary preview.
+If a marker's unmatched normalized detail remains as a plain body section, omit its repeated heading preview while retaining all distinct raw data. Direct information and markers keep localized activity text in their headers and accessible labels. Tool/terminal rows use the icon-only status slot with localized tooltip and accessible name. State stays out of the bounded summary preview.
 
 A labelled Input/Output section names its payload's format (`information/sections.rs::payload_format`) beside the section label, in the same muted label role: `session-payload-json`, `session-payload-code`, `session-payload-terminal`, and `session-payload-incomplete-json` while tool arguments are still streaming. Plain text and literal Thinking payloads carry no format label. `shared_format` supplies one label only when every filled payload in the section agrees, so a mixed section stays unlabelled instead of naming one payload's format for the whole section.
 
@@ -298,7 +383,7 @@ The locked stock MessageScroller hides precise list/viewport access. `scroller.r
 
 Production row/section probes carry frame, revision, width and disclosure stamps. Read probes and list geometry after the frame, outside child list borrows. While paused, defer valid group creation touching visible sources; stale/missing geometry delays creation across the pane. Apply revalidated pending groups after they leave view, explicit Jump latest or actual tail re-engagement. Split invalid pairs immediately. A measured Output target moves to its standalone header at zero; stale geometry uses the surviving primary source/header or next/previous source fallback. This is a source/header fallback, not a promise of exact subsection pixels. Cancel/rebase queued restores after user navigation, source revision, width or disclosure changes, and verify restoration after mounted layout.
 
-The transcript and composer share `theme::sizing::SESSION_CONTENT_MAX_WIDTH` (880 px) and `theme::spacing::LG` side insets. Keep the scroll viewport full width and cap content, not row count. The composer outer wrapper supplies spacing only, and `composer_input_frame` draws one border and no fill: `outline_variant.alpha(0.65)` at rest, with only the colour changing on focus. Keep its radius at `shape::ROW` and the actual draft origin at `layout::TEXT_INSET` (16 px), resolved through the public editor padding. Retain both focus/blur subscriptions so the outer frame repaints when focus moves without a draft edit. Keep the inner textarea borderless. With notices or short windows, the transcript uses `flex_1().min_h_0()` and the composer stays visible. The localized non-interactive Thinking placeholder uses GPUI Kit Spinner while no visible response content exists, honoring reduced motion. Empty/whitespace-only streaming thoughts keep that placeholder; nonempty thought content replaces it with its collapsed interactive Thinking body. Hidden streams expose neither body nor placeholder; settled phase removes the placeholder. Composer Send/Stop follows `ConversationPhase`: settled empty drafts disable Send, sendable drafts enable it, and Streaming/Retrying/Compacting show Stop. Send and Stop are localized icon-only controls: Send uses the primary outline variant and Stop the danger outline variant, so both carry a colored fill and border. The composer no longer offers End; sessions close through the workspace tab close control. Queue actions keep their localized icon-only controls and callbacks. Render only the queue-mode labels; the plain Prompt mode label is omitted. Show the context-window ring in the same toolbar row after the thinking control: `session-context-usage` wraps a 16 px `ProgressCircle` colored `primary` below 75%, `warning` from 75%, and `error` from 90%. The percent is `ConversationState::context_tokens` over the selected model's `contextWindow` metadata, resolved from the confirmed model or the live provider/model; the ring is hidden until both are known. History projection fills `context_tokens` from the last assistant message's `usage` (`input + cacheRead + cacheWrite`, or `totalTokens`), so reopening a saved session restores the ring, the model label, and the thinking label without a new turn. Hovering the ring opens a M3 rich tooltip (component `Tooltip` at 12 px corner and padding) with the one-decimal percent as a `title_small` medium-weight title and a `body_medium` `{ $used } of { $window } tokens` supporting line from `session-context-detail`, so the exact percentage and window size are reachable without widening the toolbar.
+The transcript and composer share `theme::sizing::SESSION_CONTENT_MAX_WIDTH` (880 px) and `theme::spacing::LG` side insets. Keep the scroll viewport full width and cap content, not row count. The composer outer wrapper supplies spacing only, and `composer_input_frame` draws one border and no fill: `outline_variant.alpha(0.65)` at rest, with only the colour changing on focus. Keep its radius at `shape::ROW` and the actual draft origin at `layout::TEXT_INSET` (16 px), resolved through the public editor padding. Retain both focus/blur subscriptions so the outer frame repaints when focus moves without a draft edit. Keep the inner textarea borderless. With notices or short windows, the transcript uses `flex_1().min_h_0()` and the composer stays visible. The localized noninteractive working placeholder uses `MessageId::SessionWorking` (`Working` / `处理中`) and three trailing dots that bounce in sequence through `Animation::repeat_synced()`. Its fixed dot slot keeps the label and row geometry stable; reduced motion leaves all three dots on their baseline without scheduling frames. Keep `SessionThinking` for actual reasoning content. Empty/whitespace-only streaming thoughts keep the working placeholder; nonempty thought content replaces it with its collapsed interactive Thinking body. Hidden streams expose neither body nor placeholder; settled phase removes the placeholder. Composer Send/Stop follows `ConversationPhase`: settled empty drafts disable Send, sendable drafts enable it, and Streaming/Retrying/Compacting show Stop. Send and Stop are localized icon-only controls: Send uses the primary outline variant and Stop the danger outline variant, so both carry a colored fill and border. The composer no longer offers End; sessions close through the workspace tab close control. Queue actions keep their localized icon-only controls and callbacks. Render only the queue-mode labels; the plain Prompt mode label is omitted. Show the context-window ring in the same toolbar row after the thinking control: `session-context-usage` wraps a 16 px `ProgressCircle` colored `primary` below 75%, `warning` from 75%, and `error` from 90%. The percent is `ConversationState::context_tokens` over the selected model's `contextWindow` metadata, resolved from the confirmed model or the live provider/model; the ring is hidden until both are known. History projection fills `context_tokens` from the last assistant message's `usage` (`input + cacheRead + cacheWrite`, or `totalTokens`), so reopening a saved session restores the ring, the model label, and the thinking label without a new turn. Hovering the ring opens a M3 rich tooltip (component `Tooltip` at 12 px corner and padding) with the one-decimal percent as a `title_small` medium-weight title and a `body_medium` `{ $used } of { $window } tokens` supporting line from `session-context-detail`, so the exact percentage and window size are reachable without widening the toolbar.
 
 The model chooser shares the composer's input typography. Apply `.text_sm()` directly to model names with `typography::BODY_SMALL.line_height`; the locked Kit's `ListItem` applies `.text_base()` internally, so setting text size only on the popup does not size its names. Enabled names use `on_surface`; disabled names use `on_surface_variant`. Provider headers and model IDs use `typography::LABEL_SMALL` and `on_surface_variant`. Keep names and IDs in a full-width, minimum-zero vertical column with truncation, `spacing::MD` horizontal row/header insets, and `spacing::SM` row padding. Bound that column from the same popup-width helper, reserving the list gutters, row insets, and check slot; the Kit's inner full-width wrapper can otherwise push a long name's check marker into the row's right inset. Confirmed rows use `shape::ROW`, `primary_container`, and the existing check icon. Retain the searchable list entity, viewport bounds, and stock popover border and radius; use `spacing::XS` for popup padding and inner list gutters. Inspect the native popup beside the composer in both themes, including a long model name and its selection marker, and run the existing settings interaction tests.
 
@@ -427,3 +512,213 @@ cargo test --workspace --all-targets --locked --offline -j1 -- --test-threads=1
 ```
 
 Platform chrome changes also require the OS-specific checks in `gpui-window-chrome.md`. Record unavailable platform checks rather than treating another platform's build as proof.
+
+## Accepted borrowed transcript reader
+
+### 1. Scope and trigger
+
+Use this contract when supplying immutable transcript input to the cached panel
+projector. Independent committed PASS accepts current read compatibility with440
+distinct tests. Both production callers still consume retained legacy resources.
+Genuine public Backend snapshots in tests establish compatible observation;
+typed owning resource/controller/opening/settings adoption remains open. Follow
+[the accepted evidence](../../tasks/10-04-extract-backend-capabilities/research/transcript-read-contract.md#independent-committed-reader-acceptance).
+Existing projection and unrelated concurrent layout/Markdown prose above keep
+their own scopes; this section updates only the borrowed-input boundary.
+
+### 2. Signatures
+
+The `resource/read.rs` type, fields and constructors use
+`pub(in crate::ui::sessions)` visibility:
+
+```rust
+#[derive(Clone, Copy)]
+struct TranscriptRead<'a> {
+    timeline: &'a [TimelineItem],
+    streaming: Option<&'a StreamingMessage>,
+    streaming_hidden: bool,
+    phase: &'a ConversationPhase,
+    sources: u64,
+    stream: u64,
+    active: Option<&'a StreamEpoch>,
+    retained: Option<&'a StreamEpoch>,
+    completed: &'a [CompletionHandoff],
+}
+// impl<'a> TranscriptRead<'a>; same restricted visibility:
+fn from_snapshot(snapshot: &'a minipi_api::snapshots::SessionSnapshot) -> Self;
+fn from_legacy(resource: &'a crate::sessions::SessionResource) -> Self;
+// UI SessionResource facade; same restricted visibility:
+fn transcript_read(&self) -> TranscriptRead<'_>;
+// Presentation; pub(super):
+fn update_read(&mut self, conversation: TranscriptRead<'_>,
+    may_form: impl Fn(&DisplayRow, &DisplayRow) -> bool) -> bool;
+// Retained legacy test wrapper; #[cfg(test)], pub(super):
+fn update(&mut self, resource: &SessionResource,
+    may_form: impl Fn(&DisplayRow, &DisplayRow) -> bool) -> bool;
+// AppView; #[cfg(test)], pub(in crate::ui):
+fn test_with_services(window: &mut Window, cx: &mut Context<Self>,
+    services: AppServices) -> Self;
+```
+
+`from_snapshot` currently has `#[allow(dead_code)]` for later owning adoption.
+The test wrapper delegates to `update_read(TranscriptRead::from_legacy(resource), may_form)`.
+The AppView constructor delegates directly to `with_services(window, cx, services)`.
+Production `panel.rs::SessionPanel::new` builds a projection with
+`resource.read(cx).transcript_read()` and `|_, _| true`; `panel/transcript.rs`
+refreshes its retained projection with the same facade and viewport predicate.
+
+### 3. Contracts and ownership
+
+Timeline/streaming/hidden/phase come from actual domain conversation owners;
+sources/stream/active/retained/completed come from existing TranscriptRevision
+provenance. The snapshot adapter borrows `snapshot.conversation` and
+`snapshot.transcript`; the legacy adapter borrows `resource.conversation()` and
+`resource.transcript_revision()`. Domain `StreamEpoch`, `CompletionHandoff` and
+`BlockIdentity` remain shared semantic types. The reader lifetime cannot outlive
+those owners. Copying this input copies references and scalar facts; it adds no
+deep conversation clone, mutable reducer, DTO, persistence or environment field.
+
+`update_read` keeps cached per-item projection and existing counters, sparse
+block indexes, completion correspondence, pair/display/source keys and source
+locations. Token-only refresh does not revisit/format committed history. Closed
+retained epochs cannot authorize completion handoff. Hidden/empty/phase rules and
+original Copy/source bytes remain governed by existing projection/render owners.
+The viewport predicate may defer valid grouping; invalid pairs must split.
+
+UI retains entities, disclosure, focus, selection/navigation, scroll anchors,
+Markdown caches and unsubmitted drafts under existing ownership. This pure view
+supplies neither draft authority nor runtime identity authority. Backend/controller
+owners validate lifecycle, service/workspace/generation, admission, commands and
+errors. Reading a phase, epoch or snapshot cannot authorize a mutation.
+
+### 4. Validation and error matrix
+
+| Condition | Required result and owner |
+| --- | --- |
+| Snapshot or legacy adapter | Borrow actual fields; no allocation of authority or fallible lifecycle admission |
+| Stable read | Same rows; committed visits/formatted atoms unchanged |
+| Sparse token-only update | Preserve actual source block indexes and cached matching; no committed reformat |
+| Verified completion | Preserve only keys supported by actual provenance correspondence |
+| Hidden stream | No body or waiting placeholder; source remains retained |
+| Empty/whitespace stream | Existing noninteractive waiting policy depends on phase and visible content |
+| Settled phase | No streaming waiting placeholder |
+| Duplicate/boundary/ambiguous pair | Independent source bodies; invalid pairs split immediately |
+| Paused viewport with stale geometry | Defer valid new grouping; keep source data current |
+| Closed/foreign/stale service or command refusal | Existing Backend/controller typed validation/errors; reader returns no command result |
+| Actual tab pointer mouse-down | Stock Root clears selection; retained entities/source/disclosure/anchor survive |
+
+### 5. Good, base and bad cases
+
+Good: feed a genuine SessionSnapshot to the same projector and compare rows and
+completion keys with the retained legacy adapter after actual routed events.
+Base: load saved history without starting runtime; repeat its read with identical
+rows and unchanged cache counters and saved bytes. Bad: rebuild a mutable reducer
+from snapshot clones, infer command eligibility from display phase, transfer keys
+by source range alone or manufacture selection/list offsets to prove interaction.
+
+### 6. Tests required and assertion points
+
+All five existing `panel/tests/typed_read.rs` controls passed within panel309:
+
+| Control | Required assertion points |
+| --- | --- |
+| `public_saved_snapshot_borrows_exact_history_and_reuses_cached_projection` | Pointer identity for borrowed timeline/phase/completed and present stream/epochs; exact summary path and Unicode/tab/newline source; second update false with equal rows/counters; zero starts/commands; unchanged saved bytes |
+| `public_runtime_snapshots_match_legacy_sparse_tokens_and_completion_keys` | Genuine public Prompt Delivered/start1 and actual routed events; matching timeline/stream/rows; source block7; no committed token visits or rematching; verified completion key; hidden stream without placeholder; two-section pair; retained exit without active epoch; unchanged saved bytes |
+| `root_read_route_keeps_entities_keys_and_exact_virtual_copy` | Retained composer/scroller IDs and rows through locale/inactive/active changes; real click/cmd-a/cmd-c equals original source; legacy pointer identity |
+| `root_read_route_preserves_disclosure_and_wheel_pause_across_theme` | Actual disclosure click, real wheel pause, same scroller/navigation after theme change, disclosure retained and no tail resumption |
+| `root_read_route_painted_tabs_preserve_retained_state` | Stock Root/production WorkspaceDock, real tab clicks and bounded active/mounted reconciliation; same panels/resources/composer/scroller/rows/keys/timeline; focus containment, retained disclosure and wheel-created logical offset/navigation; empty selection after away/return; exact virtual Copy before switching and after genuine reselection |
+
+The tab fixture forwards isolated AppServices before AppView startup work and
+checks unselected startup ownership. It does not assert pre-tab selection survives.
+Public completion proves semantic results; physical join/retirement of internally
+detached fixture workers remains UNVERIFIED. Virtual TestPlatform establishes no
+native window/system clipboard/installed-SDK/provider execution. Retain79 original
+identical test files, panel/tests.rs's original prefix, exact reversed Presentation
+reconstruction and complete original four-control prefix separately from seven
+current concurrent test-file deltas and retired/renamed diagnostic assertions.
+
+### 7. Wrong versus correct
+
+```rust
+// Wrong: a cloned observation becomes a second mutable reducer/command owner.
+let mut conversation = snapshot.conversation.clone();
+// Wrong: read.phase or read.active is treated as command authorization.
+
+// Correct: borrow an observation for projection only.
+projection.update_read(TranscriptRead::from_snapshot(&snapshot), |_, _| true);
+// Current production compatibility route:
+projection.update_read(resource.read(cx).transcript_read(), |_, _| true);
+```
+
+Keep command/lifecycle admission with existing Backend/controller owners. Preserve
+the stock tab selection-clearing behavior and verify Copy through real reselection.
+Full typed owning UI integration, concurrent presentation contracts and task ACs
+remain open.
+
+## Accepted asynchronous dependency forwarding
+
+The [composition contract](./runtime-dependency-composition-contract.md#3-contracts)
+covers actual `AppServices -> with_services -> SavedUiState ->
+apply_startup_metadata` forwarding. Capture dependencies before asynchronous
+startup; adopt with `result.metadata_store`, raw root policy, and
+`saved.runtime_dependencies.clone()` after the stale-request and active/pending
+switch guards. Stock Root controls traverse the genuinely composed public
+Backend catalog, including None with neither boundary invoked. Preserve client
+draft Arc, persistence/preferences and original stores. Legacy controller
+supervisor ownership, idle/coherent typed owning/controller/composer/close/switch,
+native and whole-task acceptance remain open.
+
+## Retained Subagents rows and Material 3 preview
+
+The native row renderer in `ui/subagents.rs` follows
+`.trellis/previews/workspace-m3-subagents.css` and the Dock overrides in
+that file's `.sa-pane` rules. Keep style ownership separate from observation,
+inspection admission, session liveness and placement. The same retained surface
+continues to move between Dock, right drawer and floating hosts.
+
+- The rounded outer row owns a 4% `on_surface` hover fill and a 7% `primary`
+  selected fill. Hovering a selected row preserves the selected fill.
+- Its interior detail button uses the pinned Kit's `ButtonCustomVariant`, with
+  transparent normal/hover/active colors. `.ghost()` is transparent only at rest;
+  it adds another background on hover/press. Styling the outer row alone cannot
+  remove that extra surface. Preserve the real Button callback, accessibility
+  label, tooltip, keyboard tab stop and focus indication.
+- Disclosure buttons have their own 6% foreground hover/press fill. Inspector
+  tabs have their own 8% primary selection fill, including their custom active
+  color; a default selected ghost style would replace that choice.
+- The Dock/pane CSS has a 52 px minimum. Browser measurement gives 54 px rows:
+  a 50 px detail selector plus 2 px top/bottom row padding. Use 8 px corners,
+  a 20 px disclosure column and 4 px end padding. The label is normal-weight
+  12/20; metadata is 10/16, with 2 px between those lines. Content gap is 8 px
+  above the 1100 px viewport breakpoint and 4 px at/below it.
+- Leave 4 px only between root groups; child rows are contiguous. A needs-attention
+  hint uses localized warning text alongside the current tool; preserve both.
+  Compact pane rules hide the long-running text hint while keeping its source state.
+  Static metadata/hints expose real Label accessibility values, not test-only labels.
+- Hierarchy advances 19 px per level: 10 px margin, a 1 px guide and 8 px padding.
+  Paint guides in a separate gutter, outside rounded row backgrounds. Continue
+  the guide through contiguous child rows. Do not put the guide on the rounded row
+  border or extend it through the gap between different roots.
+- Running uses a 10 px indicator with a one-second linear rotation and a stable
+  key derived from the opaque row identity. The pinned GPUI animation machinery
+  handles reduced motion. Keep a static status icon/text in that mode and verify
+  no continuing animation frames are requested. Stock `Spinner` defaults to
+  0.8 seconds/ease-in-out, which differs from this preview.
+
+Status meaning remains readable through localized text, symbols and semantic
+colors; it does not depend on movement or color alone. Animation cannot trigger
+inspection, change selection or authorize keeping a backend runtime alive.
+
+Verification must inspect the actual painted scene, not only stored selection
+or style-builder values. `Window::painted_quads()` uses scaled coordinates;
+compare against test-support logical bounds using `window.scale_factor()`.
+Exercise hover, mouse-down and selected-with-hover in light/dark narrow/wide
+windows to catch a nested button fill. Advance the virtual clock while a running
+row is mounted and verify unchanged row geometry, then reduce motion and check
+the frame queue. Existing tests must still traverse exact inspector correlation,
+host selection, refresh, retraction, transcript and virtual Copy paths.
+
+Virtual quads and frame scheduling establish GPUI behavior. Desktop compositor
+pixels and actual system input require separate native evidence. Do not turn a
+passing row fixture into a claim that the full all-run observer, protocol
+consumer, historical restoration or native desktop acceptance is complete.

@@ -7,11 +7,11 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogButtonProps;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{IconName, StyledExt as _, WindowExt as _};
+use gpui_kit::component::{Icon, IconName, StyledExt as _, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, Context, Div, InteractiveElement as _, ParentElement as _, Styled as _,
-    Window, div,
+    TestSupportExt as _, Window, div, px,
 };
 
 use crate::domain::workspace::{ProjectId, ProjectMetadata, WorkspaceId};
@@ -20,6 +20,7 @@ use crate::persistence::MetadataValidationError;
 use crate::theme::{self, MaterialTokens};
 
 use crate::ui::app::AppView;
+use crate::ui::components::controls::icon_action;
 use crate::ui::workspace::switch::{RenameTarget, RowRename};
 
 /// A navigator frame's ordered rows, snapshotted from the registry before the
@@ -104,17 +105,25 @@ impl AppView {
                     .justify_between()
                     .px(theme::spacing::MD)
                     .py(theme::spacing::SM)
-                    .child(projects_label)
                     .child(
-                        Button::new("add-project")
-                            .ghost()
-                            .compact()
-                            .icon(IconName::Plus)
-                            .tooltip(add_project_label.clone())
-                            .accessibility_label(add_project_label)
-                            .on_click(cx.listener(|view, _, window, cx| {
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap(theme::spacing::SM)
+                            .child(
+                                Icon::new(gpui_kit::assets::IconName::FolderKanban)
+                                    .size(px(16.))
+                                    .flex_shrink_0()
+                                    .text_color(tokens.on_surface_variant),
+                            )
+                            .child(projects_label),
+                    )
+                    .child(
+                        icon_action("add-project", IconName::Plus, add_project_label).on_click(
+                            cx.listener(|view, _, window, cx| {
                                 view.choose_project_directory(window, cx);
-                            })),
+                            }),
+                        ),
                     ),
             );
         for project in &projects {
@@ -169,50 +178,50 @@ impl AppView {
                             })
                             .when(project_edit.is_none(), |actions| {
                                 actions.child(
-                                    Button::new(format!("new-workspace-{}", project.id.as_str()))
-                                        .ghost()
-                                        .compact()
-                                        .icon(IconName::Plus)
-                                        .tooltip(new_workspace_label.clone())
-                                        .accessibility_label(new_workspace_label.clone())
-                                        .on_click(cx.listener({
-                                            let id = project.id.clone();
-                                            move |view, _, _, cx| view.create_workspace(&id, cx)
-                                        })),
+                                    icon_action(
+                                        format!("new-workspace-{}", project.id.as_str()),
+                                        IconName::Plus,
+                                        new_workspace_label.clone(),
+                                    )
+                                    .on_click(cx.listener({
+                                        let id = project.id.clone();
+                                        move |view, _, window, cx| {
+                                            view.create_workspace(&id, window, cx)
+                                        }
+                                    })),
                                 )
                             })
                             .when(project_edit.is_none(), |actions| {
                                 actions.child(
-                                    Button::new(format!("project-menu-{}", project.id.as_str()))
-                                        .ghost()
-                                        .compact()
-                                        .icon(IconName::Ellipsis)
-                                        .tooltip(project_options_label.clone())
-                                        .accessibility_label(project_options_label.clone())
-                                        .dropdown_menu({
-                                            let weak = cx.weak_entity();
-                                            move |menu, _, _| {
-                                                let id = project_menu_id.clone();
-                                                let remove_id = project_menu_id.clone();
-                                                let remove_label = project_remove_label.clone();
-                                                let rename_label = project_rename_label.clone();
-                                                let rename_weak = weak.clone();
-                                                let remove_weak = weak.clone();
-                                                menu.item(
-                                                    PopupMenuItem::new(rename_label.clone())
-                                                        .on_click(move |_, window, cx| {
-                                                            let _ = rename_weak.update(
-                                                                cx,
-                                                                |view, cx| {
-                                                                    view.begin_project_rename(
-                                                                        &id, window, cx,
-                                                                    )
-                                                                },
-                                                            );
-                                                        }),
-                                                )
-                                                .item(PopupMenuItem::separator())
-                                                .item(PopupMenuItem::new(remove_label).on_click(
+                                    icon_action(
+                                        format!("project-menu-{}", project.id.as_str()),
+                                        IconName::Ellipsis,
+                                        project_options_label.clone(),
+                                    )
+                                    .dropdown_menu({
+                                        let weak = cx.weak_entity();
+                                        move |menu, _, _| {
+                                            let id = project_menu_id.clone();
+                                            let remove_id = project_menu_id.clone();
+                                            let remove_label = project_remove_label.clone();
+                                            let rename_label = project_rename_label.clone();
+                                            let rename_weak = weak.clone();
+                                            let remove_weak = weak.clone();
+                                            menu.item(
+                                                PopupMenuItem::new(rename_label.clone()).on_click(
+                                                    move |_, window, cx| {
+                                                        let _ =
+                                                            rename_weak.update(cx, |view, cx| {
+                                                                view.begin_project_rename(
+                                                                    &id, window, cx,
+                                                                )
+                                                            });
+                                                    },
+                                                ),
+                                            )
+                                            .item(PopupMenuItem::separator())
+                                            .item(
+                                                PopupMenuItem::new(remove_label).on_click(
                                                     move |_, window, cx| {
                                                         let _ =
                                                             remove_weak.update(cx, |view, cx| {
@@ -221,9 +230,10 @@ impl AppView {
                                                                 )
                                                             });
                                                     },
-                                                ))
-                                            }
-                                        }),
+                                                ),
+                                            )
+                                        }
+                                    }),
                                 )
                             }),
                     ),
@@ -252,6 +262,7 @@ impl AppView {
                 list = list.child(
                     div()
                         .id(workspace.id.as_str().to_owned())
+                        .test_support()
                         .h_flex()
                         .items_center()
                         .gap(theme::spacing::SM)
@@ -320,50 +331,43 @@ impl AppView {
                         })
                         .when(workspace_edit.is_none(), |row| {
                             row.child(
-                                Button::new(format!("workspace-menu-{}", workspace.id.as_str()))
-                                    .ghost()
-                                    .compact()
-                                    .icon(IconName::Ellipsis)
-                                    .tooltip(workspace_options_label.clone())
-                                    .accessibility_label(workspace_options_label.clone())
-                                    .dropdown_menu({
-                                        let menu_workspace_id = workspace.id.clone();
-                                        let weak = cx.weak_entity();
-                                        move |menu, _, _| {
-                                            let rename_id = menu_workspace_id.clone();
-                                            let remove_id = menu_workspace_id.clone();
-                                            let remove_label = workspace_remove_label.clone();
-                                            let rename_label = workspace_rename_label.clone();
-                                            let rename_weak = weak.clone();
-                                            let remove_weak = weak.clone();
-                                            menu.item(
-                                                PopupMenuItem::new(rename_label.clone()).on_click(
-                                                    move |_, window, cx| {
-                                                        let id = rename_id.clone();
-                                                        let _ =
-                                                            rename_weak.update(cx, |view, cx| {
-                                                                view.begin_workspace_rename(
-                                                                    &id, window, cx,
-                                                                )
-                                                            });
-                                                    },
-                                                ),
-                                            )
-                                            .item(PopupMenuItem::separator())
-                                            .item(
-                                                PopupMenuItem::new(remove_label).on_click(
-                                                    move |_, _, cx| {
-                                                        let _ =
-                                                            remove_weak.update(cx, |view, cx| {
-                                                                view.remove_workspace(
-                                                                    &remove_id, cx,
-                                                                )
-                                                            });
-                                                    },
-                                                ),
-                                            )
-                                        }
-                                    }),
+                                icon_action(
+                                    format!("workspace-menu-{}", workspace.id.as_str()),
+                                    IconName::Ellipsis,
+                                    workspace_options_label.clone(),
+                                )
+                                .dropdown_menu({
+                                    let menu_workspace_id = workspace.id.clone();
+                                    let weak = cx.weak_entity();
+                                    move |menu, _, _| {
+                                        let rename_id = menu_workspace_id.clone();
+                                        let remove_id = menu_workspace_id.clone();
+                                        let remove_label = workspace_remove_label.clone();
+                                        let rename_label = workspace_rename_label.clone();
+                                        let rename_weak = weak.clone();
+                                        let remove_weak = weak.clone();
+                                        menu.item(
+                                            PopupMenuItem::new(rename_label.clone()).on_click(
+                                                move |_, window, cx| {
+                                                    let id = rename_id.clone();
+                                                    let _ = rename_weak.update(cx, |view, cx| {
+                                                        view.begin_workspace_rename(&id, window, cx)
+                                                    });
+                                                },
+                                            ),
+                                        )
+                                        .item(PopupMenuItem::separator())
+                                        .item(
+                                            PopupMenuItem::new(remove_label).on_click(
+                                                move |_, _, cx| {
+                                                    let _ = remove_weak.update(cx, |view, cx| {
+                                                        view.remove_workspace(&remove_id, cx)
+                                                    });
+                                                },
+                                            ),
+                                        )
+                                    }
+                                }),
                             )
                         }),
                 );
@@ -442,25 +446,7 @@ impl AppView {
             let _ = weak.update_in(cx, |view, window, cx| {
                 match validation {
                     Ok(project) => {
-                        let duplicate = view.saved.metadata.projects.contains_key(&project.id);
-                        let mut candidate = view.saved.metadata.clone();
-                        match candidate.register_project(project) {
-                            Ok(workspace_id) => match view.schedule_candidate_metadata(candidate) {
-                                Ok(()) => {
-                                    if duplicate {
-                                        view.shell
-                                            .push_banner("Project already registered".to_owned());
-                                    }
-                                    view.request_workspace_switch(workspace_id, window, cx);
-                                }
-                                Err(error) => view
-                                    .shell
-                                    .push_banner(format!("Could not save project: {error}")),
-                            },
-                            Err(error) => view
-                                .shell
-                                .push_banner(format!("Could not add project: {error}")),
-                        }
+                        view.add_validated_project(project, window, cx);
                     }
                     Err(error) => view
                         .shell
@@ -470,27 +456,6 @@ impl AppView {
             });
         })
         .detach();
-    }
-
-    pub(in crate::ui) fn create_workspace(
-        &mut self,
-        project_id: &ProjectId,
-        cx: &mut Context<Self>,
-    ) {
-        let mut candidate = self.saved.metadata.clone();
-        let name = format!("Workspace {}", candidate.workspace_order.len() + 1);
-        match candidate.create_workspace(project_id, name) {
-            Ok(_) => {
-                if let Err(error) = self.schedule_candidate_metadata(candidate) {
-                    self.shell
-                        .push_banner(format!("Could not create workspace: {error}"));
-                }
-            }
-            Err(error) => self
-                .shell
-                .push_banner(format!("Could not create workspace: {error}")),
-        }
-        cx.notify();
     }
 
     fn rename_input(
@@ -653,6 +618,16 @@ impl AppView {
     }
 
     pub(in crate::ui) fn remove_workspace(&mut self, id: &WorkspaceId, cx: &mut Context<Self>) {
+        if self.saved.backend_owner.is_some() {
+            self.begin_workspace_removal(super::teardown::RemovalTarget::Workspace(id.clone()), cx);
+            return;
+        }
+        if !cfg!(test) {
+            self.shell
+                .push_banner("Backend workspace owner is unavailable".into());
+            cx.notify();
+            return;
+        }
         if self.saved.metadata.active_workspace.as_ref() == Some(id)
             && (self.workspace.workspace_root.is_some()
                 || self.workspace.workspace_dock.is_some()
@@ -728,6 +703,16 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.saved.backend_owner.is_some() {
+            return self
+                .begin_workspace_removal(super::teardown::RemovalTarget::Project(id.clone()), cx);
+        }
+        if !cfg!(test) {
+            self.shell
+                .push_banner("Backend workspace owner is unavailable".into());
+            cx.notify();
+            return false;
+        }
         if self.workspace.workspace_switch_state.is_some()
             || self.workspace.pending_workspace_switch.is_some()
             || self.workspace.pending_project_removal.is_some()

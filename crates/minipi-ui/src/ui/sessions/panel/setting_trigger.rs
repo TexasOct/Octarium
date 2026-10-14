@@ -13,7 +13,6 @@ use gpui_kit::{
 /// once at this focus node before invoking the caller's eligibility/open policy.
 /// The returned div permits caller-owned Cancel capture and focus restoration.
 /// Button styling, menu/list content, and overlay dismissal remain on `control`.
-#[allow(dead_code)] // Registered foundation; production migration awaits user confirmation.
 pub(super) fn setting_trigger(
     id: impl Into<ElementId>,
     name: impl Into<SharedString>,

@@ -31,7 +31,11 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
         now: Instant,
         cx: &mut C,
     ) -> Option<CloseRequest> {
+        if self.backend_authority.is_some() {
+            return self.request_backend_close(id, now, None, cx);
+        }
         let resource = self.resource(id)?.clone();
+        self.invalidate_inspection(id);
         let request = resource.update(cx, |resource, cx| {
             let request = resource.request_close(now);
             cx.notify();
@@ -43,6 +47,20 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
             CloseRequest::AwaitDecision | CloseRequest::AlreadyClosing => {}
         }
         Some(request)
+    }
+
+    pub(in crate::ui) fn request_close_until<C: AppContext>(
+        &mut self,
+        id: &SessionId,
+        now: Instant,
+        lifecycle_deadline: Option<Instant>,
+        cx: &mut C,
+    ) -> Option<CloseRequest> {
+        if self.backend_authority.is_some() {
+            self.request_backend_close(id, now, lifecycle_deadline, cx)
+        } else {
+            self.request_close(id, now, cx)
+        }
     }
 
     /// Prepare one explicit session ID for a workspace switch. This path never
@@ -72,7 +90,10 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
             }
             result
         }) {
-            Ok(prepared) => WorkspacePrepareOutcome::Prepared(prepared),
+            Ok(prepared) => {
+                self.invalidate_inspection(id);
+                WorkspacePrepareOutcome::Prepared(prepared)
+            }
             Err(_) => WorkspacePrepareOutcome::Stale,
         }
     }
@@ -257,6 +278,11 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
         id: &SessionId,
         cx: &mut C,
     ) -> bool {
+        if self.backend_authority.is_some() {
+            return self
+                .backend_close_key(id)
+                .is_some_and(|key| self.cancel_close_intent(&key, cx));
+        }
         self.resource(id).is_some_and(|resource| {
             resource.update(cx, |resource, cx| {
                 let cancelled = resource.cancel_close();
@@ -275,6 +301,10 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
         now: Instant,
         cx: &mut C,
     ) -> Result<StopDirective, CommandFeedback> {
+        if self.backend_authority.is_some() {
+            let key = self.backend_close_key(id).ok_or(CommandFeedback::NotOpen)?;
+            return self.commit_close_intent(&key, now, cx);
+        }
         let resource = self.resource(id).cloned().ok_or(CommandFeedback::NotOpen)?;
         let directive = resource
             .update(cx, |resource, cx| {
@@ -303,6 +333,9 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
     /// no process is registered the matching generation is reported as already
     /// stopped, so a resource that still owns the generation can be released.
     pub(super) fn stop_async(&self, id: SessionId, generation: u64) {
+        if self.backend_authority.is_some() {
+            return;
+        }
         let runtime = Arc::clone(&self.runtime);
         let tx = self.stop_tx.clone();
         let wake = self.worker_wake.clone();
@@ -358,6 +391,7 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
     }
 
     pub(super) fn remove_closed(&mut self, id: &SessionId) {
+        self.invalidate_inspection(id);
         if let Some(owned) = self.sessions.remove(id)
             && let Some(token) = owned.host.start_token
         {
@@ -371,6 +405,63 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
             self.focused = None;
         }
     }
+    /// Locate the automatic retirement owner without admitting a replacement
+    /// attachment or an explicit lifecycle transition.
+    fn idle_stop_owner<C: AppContext>(&self, id: &SessionId, cx: &mut C) -> Option<u64> {
+        let owned = self.sessions.get(id)?;
+        let generation = owned.host.idle_release_generation?;
+        (owned.host.quarantined.is_none()
+            && !self.retiring_starts.contains_key(id)
+            && owned.resource.read_with(cx, |r, _| {
+                matches!(r.close_phase(), ClosePhase::Open)
+                    && !r.workspace_switch_prepared()
+                    && r.runtime_generation().is_none_or(|live| live == generation)
+            }))
+        .then_some(generation)
+    }
+
+    /// A generation-less stop result alone cannot retire an attachment. Check
+    /// authoritative absence and the retained idle owner before synthesizing
+    /// the exact acknowledgement; contention moves that check to a worker.
+    fn reconcile_idle_absence<C: AppContext>(
+        &mut self,
+        id: &SessionId,
+        generation: u64,
+        cx: &mut C,
+    ) -> bool {
+        if self.idle_stop_owner(id, cx) != Some(generation) {
+            return false;
+        }
+        let status = self.lock_ui().map(|runtime| runtime.status(id));
+        match status {
+            Ok(RuntimeStatus::NotRunning) => {
+                self.apply_stop_outcome(
+                    RuntimeStopOutcome::Stopped {
+                        session_id: id.clone(),
+                        generation,
+                        code: None,
+                    },
+                    cx,
+                );
+                true
+            }
+            Err(CommandFeedback::Busy) => {
+                self.stop_async(id.clone(), generation);
+                true
+            }
+            Err(error) => {
+                self.restore_unsent_prompt(id, cx);
+                self.diagnostic(
+                    id,
+                    format!("Could not verify idle retirement: {error:?}; draft kept"),
+                    cx,
+                );
+                false
+            }
+            Ok(RuntimeStatus::Running { .. } | RuntimeStatus::Stopping { .. }) => false,
+        }
+    }
+
     /// Apply the acknowledgement only to the matching retained generation.
     pub(super) fn apply_stop_outcome<C: AppContext>(
         &mut self,
@@ -459,11 +550,14 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
                     self.stop_async(id, generation);
                     return;
                 }
+                if self.reconcile_idle_absence(&id, generation, cx) {
+                    return;
+                }
                 let still_owned = self.resource(&id).is_some_and(|resource| {
                     resource.read_with(cx, |resource, _| resource.runtime_generation())
                         == Some(generation)
                 });
-                if still_owned {
+                if still_owned || self.idle_stop_owner(&id, cx) == Some(generation) {
                     // A timeout retains the supervisor's stopping reservation
                     // and our release marker. Commands remain rejected while
                     // the worker retries the same generation.
@@ -474,8 +568,9 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
                 if let Some(record) = self.workspace_commits.get_mut(&id) {
                     record.progress = WorkspaceReleaseProgress::Stale;
                 }
-                // Another owner reaped a natural exit. Never infer that a
-                // replacement generation stopped, so release nothing.
+                if let Some(generation) = self.idle_stop_owner(&id, cx) {
+                    self.reconcile_idle_absence(&id, generation, cx);
+                }
             }
         }
     }

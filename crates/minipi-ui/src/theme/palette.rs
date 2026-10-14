@@ -784,6 +784,7 @@ mod tests {
             for (fg, bg) in [
                 ("foreground", "background"),
                 ("primary.foreground", "primary.background"),
+                ("accent.foreground", "accent.background"),
                 ("secondary.foreground", "background"),
                 ("sidebar.foreground", "sidebar.background"),
                 ("success.foreground", "success.background"),

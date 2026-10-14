@@ -17,6 +17,7 @@ pub(in crate::ui) fn register_window_close_handler(
 }
 
 pub fn open_app(cx: &mut App) {
+    crate::ui::settings::dialog::init(cx);
     crate::ui::settings::register_locale_selection_guard(cx);
     FilesSurface::init_keybindings(cx);
     cx.spawn(async move |cx| {

@@ -9,6 +9,147 @@ use gpui_kit::Entity;
 use gpui_kit::test::TestWindowExt as _;
 use std::time::Instant;
 
+#[gpui_kit::test]
+fn provider_errors_are_directly_visible_and_copy_exactly_in_live_and_saved_streams(
+    cx: &mut TestAppContext,
+) {
+    use crate::domain::HistoryApplyMode;
+    use crate::pi::{
+        history::entry::decode_history_batch,
+        protocol::{PiEvent, normalize_message},
+    };
+    use serde_json::json;
+    let source = "\tUpstream HTTP/2 stream failed\n# literal error details\n";
+    for history in [false, true] {
+        let (_root, resource, panel, cx) = super::setup_with_root(cx, 0);
+        let raw = json!({"role":"assistant","content":[{"type":"thinking","thinking":""}],
+            "stopReason":"error","errorMessage":source});
+        resource.update(cx, |resource, cx| {
+            if history {
+                resource.conversation_mut().apply_history_batch(
+                    decode_history_batch(json!({"entries":[{"type":"message","id":"failure","message":raw}],"leafId":"failure"})),
+                    HistoryApplyMode::Full,
+                );
+            } else {
+                resource.apply_pi_event(PiEvent::MessageEnd { message: normalize_message(raw) });
+                resource.apply_pi_event(PiEvent::AgentSettled);
+            }
+            cx.notify();
+        });
+        activate(&panel, true, cx);
+        for appearance in [AppearancePreference::Light, AppearancePreference::Dark] {
+            for width in [400., 1200.] {
+                cx.update(|window, cx| {
+                    theme::register_themes(cx);
+                    theme::apply_theme(ThemePreset::Teal, appearance, window, cx);
+                });
+                cx.simulate_resize(gpui_kit::size(gpui_kit::px(width * 2.), gpui_kit::px(800.)));
+                paint(&panel, cx);
+                let key = panel.read_with(cx, |panel, _| {
+                    panel.presentation.borrow().rows[0].key.disclosure()
+                });
+                cx.update(|window, cx| {
+                    let row = window.within(key.clone());
+                    let body = row.find("session-message-error-content");
+                    assert!(body.bounds().size.height > gpui_kit::px(0.));
+                    assert_eq!(
+                        row.find("session-detail-expanded-content").label(),
+                        Some(source)
+                    );
+                    assert!(
+                        body.bounds().right()
+                            <= window.find(key.clone()).bounds().right() + gpui_kit::px(1.)
+                    );
+                    window.click(format!("{key}-payload-0-0-copy-control"), cx);
+                    assert_eq!(
+                        cx.read_from_clipboard().and_then(|item| item.text()),
+                        Some(source.into())
+                    );
+                });
+            }
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn provider_error_without_details_has_a_localized_visible_fallback(cx: &mut TestAppContext) {
+    use crate::domain::settings::locale::SupportedLocale;
+    use crate::pi::protocol::{PiEvent, normalize_message};
+    use serde_json::json;
+    let (_root, resource, panel, cx) = super::setup_with_root(cx, 0);
+    resource.update(cx, |resource, cx| {
+        resource.apply_pi_event(PiEvent::MessageEnd {
+            message: normalize_message(
+                json!({"role":"assistant","content":[],"stopReason":"error"}),
+            ),
+        });
+        resource.apply_pi_event(PiEvent::AgentSettled);
+        cx.notify();
+    });
+    activate(&panel, true, cx);
+    for (locale, expected) in [
+        (SupportedLocale::EnUs, "error"),
+        (SupportedLocale::ZhCn, "错误"),
+    ] {
+        panel.update_in(cx, |panel, window, cx| panel.set_locale(locale, window, cx));
+        paint(&panel, cx);
+        cx.update(|window, _| {
+            let body = window.within("session-message-error-content");
+            assert_eq!(
+                body.find("session-detail-action-label").label(),
+                Some(expected)
+            );
+            assert!(
+                window
+                    .find("session-message-error-content")
+                    .bounds()
+                    .size
+                    .height
+                    > gpui_kit::px(0.)
+            );
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn provider_error_keeps_model_picker_usable_after_settlement(cx: &mut TestAppContext) {
+    use crate::pi::protocol::{PiEvent, decode_model, normalize_message};
+    use serde_json::json;
+    let (_root, resource, panel, cx) = super::setup_with_root(cx, 0);
+    let model =
+        decode_model(json!({"provider":"p","id":"b","name":"Model B","reasoning":true})).unwrap();
+    resource.update(cx, |resource, cx| {
+        resource.settings.models = vec![model.clone()];
+        resource.apply_pi_event(PiEvent::MessageEnd {
+            message: normalize_message(json!({
+            "role":"assistant","content":[],"stopReason":"error","errorMessage":"stream failed"})),
+        });
+        resource.apply_pi_event(PiEvent::AgentSettled);
+        cx.notify();
+    });
+    let intents = Rc::new(RefCell::new(Vec::new()));
+    let received = intents.clone();
+    panel.update(cx, |panel, _| {
+        panel.set_settings_sink(Rc::new(move |_, intent, _| {
+            received.borrow_mut().push(intent)
+        }))
+    });
+    activate(&panel, true, cx);
+    paint(&panel, cx);
+    cx.update(|window, cx| window.click("session-model-context", cx));
+    cx.run_until_parked();
+    paint(&panel, cx);
+    cx.update(|window, cx| window.click("session-model-option-1-p-b", cx));
+    cx.run_until_parked();
+    assert_eq!(
+        *intents.borrow(),
+        vec![
+            SettingsIntent::Refresh,
+            SettingsIntent::Model(model.identity())
+        ]
+    );
+}
+
 /// Installs one typed Stream diagnostic to exercise its actual retry control.
 fn install_diagnostic(
     resource: &Entity<SessionResource>,

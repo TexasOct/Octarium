@@ -19,13 +19,13 @@ use super::editor::{CloseRequest, FileEditorController};
 use super::navigator::{ExpandedPathsChanged, FileOpenCommand, FilesNavigator};
 use super::panel::FilePanel;
 use crate::domain::workspace::{IdentityError, WorkspaceFileId};
-#[cfg(test)]
 use crate::files::CloseDecision;
 use crate::files::WorkspaceService;
 #[cfg(test)]
 use crate::files::{FileIoExecutor, FileIoRequest};
 use crate::persistence::{DraftStore, FileDraft};
 use crate::theme::{self, MaterialTokens};
+use crate::ui::components::pane_tabs::{pane_header, pane_tab, pane_tab_icon, pane_tabs};
 
 /// Forwarded when the navigator's persisted directory expansion set changes.
 #[derive(Clone, Debug)]
@@ -35,6 +35,13 @@ pub(crate) struct FilesExpansionChanged;
 pub(crate) struct FilesPanelOpened {
     pub(crate) file_id: WorkspaceFileId,
     pub(crate) explicit: bool,
+}
+
+type AdjacentPanelAction = Rc<dyn Fn(&mut Window, &mut App)>;
+struct AdjacentPanelTab {
+    key: String,
+    label: gpui_kit::SharedString,
+    activate: AdjacentPanelAction,
 }
 
 pub(crate) struct FilesSurface {
@@ -48,9 +55,30 @@ pub(crate) struct FilesSurface {
     _expansion_subscription: Subscription,
     _controller_observer: Subscription,
     closed: bool,
+    adjacent_tab: Option<AdjacentPanelTab>,
 }
 
 impl FilesSurface {
+    pub(in crate::ui) fn set_language_command(
+        &mut self,
+        command: super::editor::LanguageCommand,
+        cx: &mut Context<Self>,
+    ) {
+        self.controller
+            .update(cx, |controller, _| controller.set_language_command(command));
+    }
+    pub(in crate::ui) fn configure_syntax(
+        &mut self,
+        registry: crate::ui::syntax::ResourceRegistry,
+        appearance: crate::ui::syntax::SyntaxAppearance,
+        overrides: crate::domain::settings::syntax::FileLanguageOverrides,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.controller.update(cx, |controller, cx| {
+            controller.configure_syntax(registry, appearance, overrides, window, cx)
+        });
+    }
     /// Call once at application startup; only the active file panel handles
     /// the action when it is rendered.
     pub(crate) fn init_keybindings(cx: &mut App) {
@@ -192,6 +220,7 @@ impl FilesSurface {
             _expansion_subscription: subscription,
             _controller_observer: controller_observer,
             closed: false,
+            adjacent_tab: None,
         })
     }
 
@@ -208,6 +237,30 @@ impl FilesSurface {
         for panel in self.panels.values() {
             panel.update(cx, |panel, cx| panel.set_copy(copy.clone(), cx));
         }
+        cx.notify();
+    }
+
+    /// The shell supplies an adjacent capability without rebuilding the Files tree.
+    pub(in crate::ui) fn set_adjacent_tab(
+        &mut self,
+        key: Option<String>,
+        label: String,
+        activate: AdjacentPanelAction,
+        cx: &mut Context<Self>,
+    ) {
+        if self.adjacent_tab.as_ref().map(|tab| tab.key.as_str()) == key.as_deref()
+            && self
+                .adjacent_tab
+                .as_ref()
+                .is_none_or(|tab| tab.label.as_ref() == label)
+        {
+            return;
+        }
+        self.adjacent_tab = key.map(|key| AdjacentPanelTab {
+            key,
+            label: label.into(),
+            activate,
+        });
         cx.notify();
     }
 
@@ -305,6 +358,12 @@ impl FilesSurface {
         self.controller.read(cx).editor_revisions(cx)
     }
 
+    /// The original captured release clears both editors and panels and closes
+    /// this surface. Mere emptiness on a fresh replacement is not retirement.
+    pub(in crate::ui) fn captured_release_complete(&self, cx: &App) -> bool {
+        self.closed && self.panels.is_empty() && self.editor_revisions(cx).is_empty()
+    }
+
     pub(crate) fn snapshot_drafts(&self, cx: &App) -> Result<Vec<FileDraft>, String> {
         self.controller.read(cx).snapshot_drafts(cx)
     }
@@ -355,16 +414,30 @@ impl FilesSurface {
         self.controller.read(cx).pending_close_files(cx)
     }
 
-    #[cfg(test)]
     pub(crate) fn begin_close_batch(&mut self, cx: &mut Context<Self>) {
         self.controller
             .update(cx, |controller, cx| controller.begin_close_batch(cx));
         cx.notify();
     }
 
-    #[cfg(test)]
     pub(crate) fn next_batch_close(&self, cx: &App) -> Option<WorkspaceFileId> {
         self.controller.read(cx).next_batch_close(cx)
+    }
+
+    pub(crate) fn close_batch_cancelled(&self, cx: &App) -> bool {
+        self.controller.read(cx).close_batch_cancelled()
+    }
+
+    pub(crate) fn close_write_pending(&self, file: &WorkspaceFileId, cx: &App) -> bool {
+        self.controller
+            .read(cx)
+            .resource(file)
+            .is_some_and(|resource| {
+                matches!(
+                    resource.read(cx).state(),
+                    crate::files::FileResourceState::Saving { .. }
+                )
+            })
     }
 
     #[cfg(test)]
@@ -372,7 +445,6 @@ impl FilesSurface {
         self.controller.read(cx).batch_close_approved(id, cx)
     }
 
-    #[cfg(test)]
     pub(crate) fn cancel_close_batch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.controller
             .update(cx, |controller, cx| controller.cancel_close_batch(cx));
@@ -424,9 +496,7 @@ impl FilesSurface {
         result
     }
 
-    /// Stands in for the decision buttons while the Dock owns tab teardown; the
-    /// panel resolves production decisions through its own controller handle.
-    #[cfg(test)]
+    /// Resolve a captured workspace decision through this surface's own owner.
     pub(crate) fn resolve_close(
         &mut self,
         file_id: &WorkspaceFileId,
@@ -441,6 +511,10 @@ impl FilesSurface {
                 controller.resolve_close(file_id, decision, window, cx)
             })
         }
+    }
+
+    pub(crate) fn validate_close_batch(&self, cx: &App) -> Result<(), Vec<WorkspaceFileId>> {
+        self.controller.read(cx).validate_close_batch(cx)
     }
 
     /// Refuses teardown while any buffer or write needs a decision. The caller
@@ -582,6 +656,16 @@ impl FilesSurface {
     }
 
     #[cfg(test)]
+    pub(in crate::ui) fn resource_for_test(
+        &self,
+        file: &WorkspaceFileId,
+        cx: &App,
+    ) -> Option<Entity<super::editor::FileEditorResource>> {
+        // The test reads the actual canonical controller owner.
+        self.controller.read(cx).resource(file).cloned()
+    }
+
+    #[cfg(test)]
     pub(crate) fn edit_for_test(
         &mut self,
         file_id: &WorkspaceFileId,
@@ -621,6 +705,16 @@ impl Render for FilesSurface {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let navigator = self.navigator.clone();
         let tokens = MaterialTokens::current(cx);
+        let heading = (self.copy)(FilesText::PanelHeading);
+        let adjacent = self.adjacent_tab.as_ref().map(|tab| {
+            let activate = tab.activate.clone();
+            pane_tab("sidebar-subagents-tab", tab.label.clone(), cx)
+                .set_position(2, 2)
+                .on_click(move |_, window, cx| activate(window, cx))
+                .child(pane_tab_icon(gpui_kit::assets::IconName::Bot))
+                .child(tab.label.clone())
+        });
+        let tab_count = if adjacent.is_some() { 2 } else { 1 };
         let open_error = self
             .controller
             .read(cx)
@@ -637,48 +731,43 @@ impl Render for FilesSurface {
             .size_full()
             .min_w_0()
             .min_h_0()
+            .v_flex()
             .p(theme::spacing::SM)
+            .gap(theme::spacing::SM)
             .bg(tokens.outer_canvas)
+            .child(
+                pane_header("files-panel-heading")
+                    .test_support()
+                    // The top inset plus this menu matches the shell title row.
+                    // The gap below aligns the tree with the center dock card.
+                    .h(theme::sizing::PANE_HEADER_HEIGHT - theme::spacing::SM)
+                    .py_0()
+                    .rounded(theme::shape::PANEL)
+                    .bg(tokens.surface_container_low)
+                    .child(
+                        pane_tabs("files-panel-actions")
+                            .child(
+                                pane_tab("files-panel-files", heading.clone(), cx)
+                                    .selected(true)
+                                    .set_position(1, tab_count)
+                                    .child(pane_tab_icon(gpui_kit::assets::IconName::Files))
+                                    .child(heading),
+                            )
+                            .when_some(adjacent, |tabs, tab| tabs.child(tab)),
+                    ),
+            )
             .child(
                 div()
                     .id("files-tree-navigator")
                     .test_support()
-                    .size_full()
+                    .flex_1()
+                    .w_full()
                     .min_w_0()
                     .min_h_0()
-                    .rounded(theme::shape::MAJOR_SURFACE)
+                    .rounded(theme::shape::PANEL)
                     .overflow_hidden()
                     .bg(tokens.surface_container_low)
                     .v_flex()
-                    .child(
-                        div()
-                            .id("files-panel-heading")
-                            .test_support()
-                            .h_flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(theme::spacing::SM)
-                            .flex_shrink_0()
-                            // Matches a pane title row so the tree starts on the
-                            // same y as the rail's list beside it.
-                            .h(theme::sizing::PANE_HEADER_HEIGHT)
-                            .px(theme::spacing::SM)
-                            .text_size(theme::typography::LABEL_MEDIUM.size)
-                            .line_height(theme::typography::LABEL_MEDIUM.line_height)
-                            .text_color(tokens.on_surface)
-                            .child((self.copy)(FilesText::PanelHeading))
-                            // Reserved for adjacent capabilities, such as git
-                            // actions, beside the heading.
-                            .child(
-                                div()
-                                    .id("files-panel-actions")
-                                    .test_support()
-                                    .h_flex()
-                                    .flex_shrink_0()
-                                    .items_center()
-                                    .gap(theme::spacing::XS),
-                            ),
-                    )
                     .child(div().flex_1().min_w_0().min_h_0().child(navigator)),
             )
             .when_some(open_error, |surface, message| {
@@ -1358,10 +1447,18 @@ mod tests {
             assert!(window.try_find("file-editor-viewport").is_none());
             let panel = window.find("files-tree-panel").bounds();
             let tree = window.find("files-tree-navigator").bounds();
+            let menu = window.find("files-panel-heading").bounds();
             let inset = crate::theme::spacing::SM;
             assert_eq!(tree.left() - panel.left(), inset);
             assert_eq!(panel.right() - tree.right(), inset);
-            assert_eq!(tree.top() - panel.top(), inset);
+            assert_eq!(menu.left(), tree.left());
+            assert_eq!(menu.right(), tree.right());
+            assert_eq!(menu.top() - panel.top(), inset);
+            assert_eq!(tree.top() - menu.bottom(), inset);
+            assert_eq!(
+                tree.top() - panel.top(),
+                crate::theme::sizing::PANE_HEADER_HEIGHT + inset
+            );
             assert_eq!(panel.bottom() - tree.bottom(), inset);
             assert!(tree.size.width > gpui_kit::px(0.));
             assert!(tree.size.height > gpui_kit::px(0.));

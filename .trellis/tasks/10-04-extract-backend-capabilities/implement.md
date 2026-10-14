@@ -1,5 +1,77 @@
 # Backend extraction execution plan
 
+## Approved execution: workspace retention, dialogs and loading
+
+The user approved implementation and added workspace loading on 2026-10-12.
+Follow the updated PRD,
+[retention design](./research/workspace-agent-retention-design.md) and
+[component ownership plan](./research/workspace-retention-implementation.md).
+Existing task status and historical approvals stay recorded; no delivered
+retention behavior or accepted gate is claimed before validation.
+Older next-switch/rebind instructions below apply only to explicit teardown.
+
+1. Capture current dirty source, original tests/assertions, dependency inputs and
+   exact staged index. Preserve concurrent panel/Markdown work and all previous
+   scoped PASS/failure receipts. Freeze actual signatures and a bounded source
+   lease for each stage; use trellis-before-dev before Rust edits.
+2. Add the application backend owner and scoped host acquisition without ordinary
+   host replacement. Extract a single registry authority/writer and shared
+   saved-session execution reservations; reuse the adopted generation, raw root
+   policy and RuntimeDependencies, and retain worker/cleanup ownership. Validate
+   two live scopes, no-UI pumping, shared-root duplicate startup refusal,
+   capacity/refusal, registry changes and physical shutdown/join at the public
+   backend seam.
+3. Complete production typed session ownership: snapshot reduction, opening,
+   settings, prompt/queue and versioned extension/editor observations. Keep
+   original completions and client drafts. Remove production runtime driving from
+   controllers only when those consumers work. Activate ownership at startup;
+   never run legacy and backend agents for the same session concurrently.
+4. Retain client file/editor/session views per WorkspaceKey. Replace ordinary
+   selection with acquire/capture/bootstrap/publish, including None, latest-intent
+   fencing, dirty-editor retention, late scoped writes and activated client
+   persistence. Keep project removal on its explicit teardown route. Exercise
+   actual workspace navigation with Rust/GPUI TestPlatform, including direct
+   selection with active tasks and no confirmation. Absence of a visible banner
+   alone cannot establish absence of stop/release effects.
+   Add the workspace loading placeholder backed by scoped restoration/catalog
+   and initial session-history readiness. Keep the header/navigation available,
+   settle failures visibly, and ignore old-workspace completions. Ready retained
+   workspaces and continued agent streaming must not re-enter loading.
+5. Integrate explicit session close and all-workspace application shutdown.
+   Enumerate hidden agents/dirty editors, collect decisions and use original exact
+   release/stop/drain owners under one absolute finalization deadline. Keep failed
+   slots and report partial teardown; prove actual worker completion and joining.
+   Replace render_session_close_decision and its center-column insertion with
+   existing dialog routing. Reuse the project-removal alert and route any remaining
+   teardown Retry/Cancel decision through a dialog. Freeze the private decision
+   adapter and scoped identities before edits; follow section 3 of the retention
+   design for Cancel/Escape, on_close after OK, programmatic dismissal, duplicate
+   admission and stale callbacks. Verify actual Root pointer/key/focus behavior
+   and keep pending teardown separate from successful release.
+6. Run acceptance cases AC-B2-K1..K3 and AC-B3-K1..K8 on frozen final inputs.
+   Inventory any original selection test that expects stopping before migration;
+   retain the original exact-stop assertions as explicit teardown controls.
+   Review independently against all eleven cases before recording acceptance.
+
+Planned serial verification commands for these stages, not executed by this
+documentation revision:
+
+```bash
+cargo test -p minipi-backend --lib --locked --offline -j1 -- --test-threads=1
+cargo test -p minipi-api --test service_semantics --locked --offline -j1 -- --test-threads=1
+cargo test -p minipi-ui --lib --locked --offline -j1 -- --test-threads=1
+cargo test -p minipi-ui --test ui_architecture --locked --offline -j1 -- --test-threads=1
+cargo check -p minipi-api -p minipi-backend -p minipi-ui --all-targets --locked --offline -j1
+cargo clippy -p minipi-api -p minipi-pi -p minipi-backend -p minipi-ui --lib --tests --locked --offline -j1 -- -D warnings
+cargo tree -p minipi-backend -e normal,build --locked --offline
+```
+
+Use one Cargo owner with an isolated target and stable temporary roots. Validate
+formatting on leased paths and inspect whitespace without formatting concurrent
+files. Freeze logs/exits/source fingerprints and count cases once. Existing
+failures are historical evidence, not exemptions for new retention controls.
+Full-task/feature-crate/native/provider/remote acceptance remains separate.
+
 ## Recorded composed editor observation and retirement acceptance
 
 The actual fresh four-field checker parses PASS/findings[] with acceptance:none
@@ -987,3 +1059,198 @@ Evidence belongs under snapshot-completeness-start-8rvxQq/
 transcript-read-copy-and-tabs/writer. No full panel/controller/architecture replay,
 production behavior repair or acceptance documentation is assigned. Independent
 review and all broader gates remain open.
+
+## Recorded committed borrowed-reader acceptance
+
+The parent parsed the actual four-key independent PASS/findings[] and accepted
+only current borrowed-reader compatibility. Panel309/controller119/architecture12
+are440 distinct passes from five serial Cargo gates, each exit0; UI check and
+strict Clippy are the other two gates. Fresh ten-path read-only formatting and
+tracked/cached whitespace pass at their recorded scopes. Follow
+[the accepted record](./research/transcript-read-contract.md#independent-committed-reader-acceptance)
+and [the executable UI contract](../../spec/backend/ui-module-guidelines.md#accepted-borrowed-transcript-reader).
+Earlier writer plans and pending statements retain their historical inputs.
+
+This documentation stage leases exactly eight existing documents: design.md,
+implement.md, research/transcript-read-contract.md, implement.jsonl, check.jsonl
+and the matching backend UI-module, quality and index sections. Preserve complete
+entry prefixes and unrelated concurrent prose. Node/read-only Git validation uses
+the existing normalized45245-record/44728-file inventory, actual report/gate logs,
+local links/anchors/manifests, bytes/disk modes, whitespace and exact raw/text/NUL/
+cached index. Evidence is retained externally under
+`snapshot-completeness-start-8rvxQq/transcript-read-acceptance-docs`.
+
+Current HEAD is `9b1f70b88fdaddb653b6356a3318198740feecfc`, parent `472d33565dea78274d2b98a61bf62c74c76a27cd`,
+branch `refactor/backend-capabilities`, with empty staging/noStagedFiles=true.
+Old89 staged paths/noStagedFiles=false are historical. The complete LAST report
+uses exactly ten supported keys with executed Node/read-only Git commands and
+an injected unsupported preserveStagedIndex rejection. That name is a launch
+policy, never an output key; the independent four-key verdict remains separate.
+
+No Cargo/formatter replay, source/test/dependency/mode/index edits, staging,
+restoration, commit, push or archive belongs to this stage. All task status/ACs,
+full typed owning integration and native gates remain open. Further implementation
+requires its own concrete source lease; no automatic next stage follows.
+
+The final raw-index equality check failed and remains failed. A separate
+supervisor-approved conditional follow-up proves the raw57415380-to085a2362
+transition changes only one entry's ctime/mtime stat-cache fields and checksum:
+version2/count499, path bytes/mode/OID/stage/all flags/extended flags/padding/TREE
+extension remain identical and both checksums verify. HEAD/parent/branch/text/NUL/
+cached remain equal with empty staging/noStagedFiles=true; raw equality is false.
+Keep original entry and both raw files without restoration or actor attribution.
+Follow [the exact exception record](./research/transcript-read-contract.md#documentation-stage-raw-index-exception)
+and external index-proof/original-policy-final/amended-final receipts. Parent
+review remains required; this exception grants no source or next-stage authority.
+
+## Runtime dependency composition execution plan
+
+Use the frozen eleven-path source lease and three planning records. Capture
+immutable source, assertions, dependencies, context, modes and raw/text/NUL/cached
+index externally before Rust edits. Add the lazy RuntimeDependencies policy and
+complete private adapter delegate; forward that policy through initial Host,
+prepared candidate, recovery, AppServices and asynchronous AppView startup.
+Preserve the controlled compose_with fixtures and all original assertions.
+
+Add production-route controls in the three dedicated test modules. Run each
+named full suite once on final bytes: minipi-backend --lib, minipi-api
+--test service_semantics, minipi-ui --lib, minipi-ui --test ui_architecture.
+Use --locked --offline -j1 and --test-threads=1, the sole /tmp/mpi-check/target,
+and the frozen stable temporary root. Inspect target ownership before admission.
+Then run strict API/Pi/Backend/UI lib+tests Clippy, eleven-path read-only rustfmt
+edition2024 skip_children=true, scoped whitespace and original/index preservation.
+Retain raw failures and actual exits; do not execute blanket all-target tests.
+
+Before the UI library gate, verify the unchanged fake_pi_for_commands helper
+and both tempfile callers against the immutable capture. Its execution is
+authorized only by the parent runtime-dependencies-composition-python-fixture-
+adjudication.md authority beside the frozen external scope. Record actual test
+outcomes in delivery evidence. This plan carries no acceptance claim.
+
+Writer execution receipts are retained externally under
+runtime-dependencies-composition/writer with distinct http2-* stems. The complete
+named final suites report Backend436, API20, UI646 and architecture12 passes;
+strict four-package lib/tests Clippy and the eleven-path read-only rustfmt check
+exit0. These are writer observations pending independent review.
+
+The unchanged full UI gate had two tool interruptions at60 and180 seconds,
+without terminal exit receipts. Keep their partial119/578 passing identities
+separate. The parent-authorized600-second attempt completed in225.28 seconds
+with646 passes and exit0. Tool-timeout authorities:
+/Users/texas/Workspace/.minipi-ui-recovery/continue-backend-e5sgnuun/runtime-dependencies-composition-ui-tool-timeout-adjudication.md
+and
+/Users/texas/Workspace/.minipi-ui-recovery/continue-backend-e5sgnuun/runtime-dependencies-composition-ui-600-second-tool-adjudication.md.
+They change invocation timeouts only. Original Rust deadlines and test bodies
+remain unchanged. Both adjudicated fake_pi_for_commands callers executed and
+passed in the complete Rust UI gate; their helper/caller bytes and tempfile roots
+were verified against the immutable capture before admission.
+
+Final gate input comparisons report drift[]; all6460 captured originals retain
+their hashes/modes. Reverse removal of the sole lazy field reconstructs the
+entire binding test file and original124-line helper. Existing AppServices test
+bodies and exact raw/text/NUL/cached index remain equal. Acceptance documentation
+still awaits the parent's independent review process.
+
+## Recorded independent composition acceptance
+
+The independent checker PASS and parent-consumed receipt now support the bounded
+[runtime dependency composition contract](../../spec/backend/runtime-dependency-composition-contract.md).
+The [research acceptance record](./research/runtime-dependencies-composition-contract.md#independent-bounded-composition-acceptance)
+preserves exact report identity, original gate accounting, seven additive
+controls, single-field reconstruction, and retained failure provenance.
+Documentation reuses Backend436/API20/UI646/architecture12 (1,114 distinct cases)
+and the original exit0 Clippy, eleven-path read-only rustfmt, and whitespace
+receipts. No tests or Python/native/SDK/provider execution run in this stage.
+The asynchronous production startup route is covered; typed owning activation,
+detached physical-worker joining, B2-L/L3/B3/B4/B5 and whole-task acceptance stay
+open. Parent consumption of this documentation writer's actual report remains
+required; this record does not advance task status.
+
+## Frozen settled-idle execution
+
+1. Read the frozen authority, prerequisite receipt, manifests/artifacts, applicable
+   complete contracts and actual owner/helper bodies. Retain the untouched external
+   capture at runtime-settled-idle/writer, including full modes, original assertions,
+   dirty patch and exact raw/text/NUL/cached index. Apply Humanizer to prose.
+2. Add dedicated public Backend/Host fixtures only. Freeze predecessor production
+   fingerprints and run a genuine five-second Host behavioral red; compilation
+   failures remain separate. Use isolated stores, injected policy, bounded channels
+   and unwind gate release with genuine Host-owned worker shutdown/join.
+3. Implement the four frozen private helper signatures in the six leased Rust
+   paths. Capture actual accepted/applied events in order, preserve pump processing
+   order/count, and run maintenance after run_once. Reconcile semantic owners under
+   actual active admission before exact generation/capacity/stop admission.
+4. Exercise quiet attachment, routing/boundary/reset/multiple sessions, semantic
+   guards and real operations, preparations/cancel, capacity, contention/poison,
+   retirement, late work, exact drain/failure/replacement/deadline and no replay.
+   Keep the private clock isolated from every request and lifecycle deadline.
+5. Freeze final bytes and inspect Cargo owner/descendants. Run direct serial full
+   Backend lib, API service_semantics and strict API/Pi/Backend lib+tests Clippy with
+   locked/offline/j1 and test-threads1. Use /tmp/mpi-check/target and the approved
+   settled-idle-tmp root; retain complete raw logs, argv/cwd/env/exits/counts.
+6. Check six-path read-only edition2024/skip_children rustfmt, tracked/added
+   whitespace, original-prefix/full-mode/input/index preservation and exact ten-key
+   writer schema with unsupported-key rejection. Deliver one canonical saved and
+   structured result. Independent review remains the next stage.
+
+## Settled-idle writer execution
+
+The frozen-production public Host red compiled and failed at the actual stop-entry
+channel after accepted quiet AgentSettled: exit101, 0 passed/1 failed, 6.96s.
+The source fingerprints and complete scaffold copies remain in the external
+runtime-settled-idle/writer/behavioral-red-inputs.json and red-scaffold directory.
+Compilation failures and fixture setup failures remain separate from this red.
+
+The final serial Backend library run passed 455 cases in 41.51s; API
+service_semantics passed 20 cases. These are 475 distinct writer cases, including
+17 new Backend controls and two new threaded Host controls. Focused runs are
+subsets and add no distinct cases. Strict API/Pi/Backend lib+tests Clippy with
+-D warnings and the six-path read-only edition2024/skip_children rustfmt passed.
+The external receipts retain actual argv, cwd, environment, source/full-mode
+fingerprints, raw streams, exit status and elapsed time.
+
+The Host controls preserve nonempty history through held exact stop/drain and
+exercise real Prepare/Cancel followed by public None rebind, captured raw root,
+draft Arc, injected policy and genuine Host-owned worker shutdown/join. Busy
+retries apply only to public requests rejected before admission; accepted handles
+remain the original handles. The Starting attachment expectation and supplemental
+service-owner quiet control follow the actual resource contract.
+
+Retained failures include the initial Host admission fixture, capacity/startup
+fixture bounds, catalog fixtures that mistook attached Refresh for offline catalog
+work, the unsupported new Idle attachment assertion, and two apply_patch operation
+failures during formatting. The first failed transfer formatted only the three
+new leased Rust files; existing destinations returned EEXIST. Same-tool ordinary
+updates completed formatting after the preservation check. No original test or
+helper was migrated. Independent review and parent consumption remain pending.
+
+## Settled-idle guard coverage repair execution
+
+The new freeze and parent REWORK receipt govern SI-1 and SI-2. Before edits, the
+writer captured all 6,483 current inputs/full modes, both predecessor additive
+test modules, exact writable prefixes and raw/text/NUL/cached index. It also
+captured 6,948 predecessor evidence files without overwriting them. The parent
+approved only one extra source edit: an individually cfg(test), borrowed service
+receipt accessor consumed by the new held-history control.
+
+SI-1 issues public attached Settings Refresh and holds its real get_entries reply.
+Actual receipt kind/cursor/context/deadline remain equal through repeated due
+maintenance and bounded waiting beyond both original real 30-second deadlines.
+The original public handles, lease, resource address and nonempty history remain
+owned. The original late response correlates once and preserves its raw history
+effect. Quiet completion cannot rearm; a new actual AgentSettled restores the
+4999ms/5000ms grace boundary. No settings or transport time is injected.
+
+Separate SI-2 controls report NotRunning and Stopping through the adapter status
+method. Both reach due admission with retained authority/history and no idle
+reservation, original stop owner or dispatch. Restoring eligible status schedules
+at that same due instant without another settlement, replacement or lifecycle flag.
+The existing exact stop/drain owner decides the eventual detach.
+
+Fresh full Backend458/API20 establish 478 distinct writer cases; the three new
+focused cases overlap that total. The stable focused run passed 3/0 in 30.16s;
+full Backend passed 458/0 in 71.98s. Strict API/Pi/Backend lib+tests Clippy and
+six-path read-only rustfmt passed. The first formatting check remains a retained
+exit1; ordinary apply_patch updates affected only newly appended code. Complete
+receipts live under runtime-settled-idle-coverage-repair/writer outside checkout.
+Predecessor REWORK/475 and every original failure remain separate evidence.

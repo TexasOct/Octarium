@@ -101,6 +101,8 @@ pub enum NavigatorMode {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SessionWorkspaceState {
+    #[serde(default, skip_serializing_if = "SessionHistoryState::is_unknown")]
+    pub history: SessionHistoryState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -109,6 +111,22 @@ pub struct SessionWorkspaceState {
     pub model: Option<SessionModelState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking_level: Option<ThinkingLevel>,
+}
+
+/// Unknown retains legacy records whose history provenance was not captured.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionHistoryState {
+    #[default]
+    Unknown,
+    Pathless,
+    Saved(PathBuf),
+}
+
+impl SessionHistoryState {
+    pub fn is_unknown(&self) -> bool {
+        matches!(self, Self::Unknown)
+    }
 }
 
 /// Model fields needed to seed a saved session's dormant selection without
@@ -271,11 +289,113 @@ impl WorkspaceSnapshotAdapter {
         session_available: impl Fn(&SessionId) -> bool,
     ) -> Result<ValidatedWorkspaceSnapshot, WorkspaceRestoreError> {
         let tabs = validate_snapshot(snapshot, Some(resolver), session_available)?;
-        Ok(ValidatedWorkspaceSnapshot {
-            snapshot: snapshot.clone(),
-            tabs,
-        })
+        let available: HashSet<_> = tabs
+            .iter()
+            .filter_map(|tab| match tab {
+                RestoredTabDescriptor::Available(
+                    WorkspaceTabKey::Subagents { session_id }
+                    | WorkspaceTabKey::Agent { session_id, .. },
+                ) => Some(session_id.clone()),
+                _ => None,
+            })
+            .collect();
+        let mut snapshot = snapshot.clone();
+        prune_subagent_panels(&mut snapshot.dock, |id| available.contains(id));
+        let tabs: Vec<_> = tabs
+            .into_iter()
+            .filter(|tab| {
+                !matches!(
+                    tab,
+                    RestoredTabDescriptor::Unavailable(UnavailableResourceDescriptor {
+                        tab_key: Some(
+                            WorkspaceTabKey::Subagents { .. } | WorkspaceTabKey::Agent { .. }
+                        ),
+                        ..
+                    })
+                )
+            })
+            .collect();
+        let owners: HashSet<_> = tabs
+            .iter()
+            .filter_map(|tab| {
+                let key = match tab {
+                    RestoredTabDescriptor::Available(key) => Some(key),
+                    RestoredTabDescriptor::Unavailable(value) => value.tab_key.as_ref(),
+                };
+                match key {
+                    Some(
+                        WorkspaceTabKey::Session { session_id }
+                        | WorkspaceTabKey::Subagents { session_id }
+                        | WorkspaceTabKey::Agent { session_id, .. },
+                    ) => Some(session_id),
+                    _ => None,
+                }
+            })
+            .collect();
+        snapshot.sessions.retain(|id, _| owners.contains(id));
+        Ok(ValidatedWorkspaceSnapshot { snapshot, tabs })
     }
+}
+
+/// Remove auxiliary leaves whose owner is absent, including empty split groups.
+/// Existing non-subagent leaves and their relative geometry remain intact.
+pub fn prune_subagent_panels(dock: &mut DockSnapshot, available: impl Fn(&SessionId) -> bool) {
+    fn has_missing(node: &PanelSnapshot, available: &impl Fn(&SessionId) -> bool) -> bool {
+        if let PanelSnapshotInfo::Panel(value) = &node.info {
+            return matches!(decode_panel_payload(value), Ok(DecodedPanelPayload::Known(WorkspacePanelPayload::Subagents(id) | WorkspacePanelPayload::Agent { session_id: id, .. })) if !available(&id));
+        }
+        node.children
+            .iter()
+            .any(|child| has_missing(child, available))
+    }
+    if !has_missing(&dock.center, &available) {
+        return;
+    }
+    fn prune(node: &mut PanelSnapshot, available: &impl Fn(&SessionId) -> bool) -> bool {
+        match &mut node.info {
+            PanelSnapshotInfo::Panel(value) => !matches!(decode_panel_payload(value),
+                Ok(DecodedPanelPayload::Known(WorkspacePanelPayload::Subagents(id) | WorkspacePanelPayload::Agent { session_id: id, .. })) if !available(&id)),
+            PanelSnapshotInfo::Tabs { active_index } => {
+                let active = *active_index;
+                let mut kept = Vec::new();
+                node.children = std::mem::take(&mut node.children)
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(|(index, mut child)| {
+                        if prune(&mut child, available) {
+                            kept.push(index);
+                            Some(child)
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+                *active_index = kept
+                    .iter()
+                    .position(|index| *index == active)
+                    .or_else(|| kept.iter().rposition(|index| *index < active))
+                    .unwrap_or(0);
+                !node.children.is_empty()
+            }
+            PanelSnapshotInfo::Stack { sizes, .. } => {
+                let old_sizes = std::mem::take(sizes);
+                node.children = std::mem::take(&mut node.children)
+                    .into_iter()
+                    .zip(old_sizes)
+                    .filter_map(|(mut child, size)| {
+                        if prune(&mut child, available) {
+                            sizes.push(size);
+                            Some(child)
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+                !node.children.is_empty()
+            }
+        }
+    }
+    prune(&mut dock.center, &available);
 }
 
 fn validate_snapshot(
@@ -369,7 +489,12 @@ fn validate_session_states(
             RestoredTabDescriptor::Available(key) => Some(key),
             RestoredTabDescriptor::Unavailable(descriptor) => descriptor.tab_key.as_ref(),
         };
-        if let Some(WorkspaceTabKey::Session { session_id }) = key {
+        if let Some(
+            WorkspaceTabKey::Session { session_id }
+            | WorkspaceTabKey::Subagents { session_id }
+            | WorkspaceTabKey::Agent { session_id, .. },
+        ) = key
+        {
             open.insert(session_id);
         }
     }
@@ -392,7 +517,16 @@ fn validate_session_states(
             .thinking_level
             .as_ref()
             .is_none_or(|level| valid_session_field(level.as_str()));
-        if !(valid_name && valid_draft && valid_model && valid_thinking) {
+        let valid_history = match &state.history {
+            SessionHistoryState::Saved(path) => {
+                path.is_absolute()
+                    && path.to_str().is_some_and(|value| {
+                        value.len() <= 4096 && !value.chars().any(char::is_control)
+                    })
+            }
+            SessionHistoryState::Unknown | SessionHistoryState::Pathless => true,
+        };
+        if !(valid_name && valid_draft && valid_model && valid_thinking && valid_history) {
             return Err(WorkspaceRestoreError::InvalidSessionState(
                 session_id.clone(),
             ));
@@ -516,6 +650,8 @@ fn validate_node<F: Fn(&SessionId) -> bool>(
                     }
                     let reason = match &payload {
                         WorkspacePanelPayload::Session(session_id)
+                        | WorkspacePanelPayload::Subagents(session_id)
+                        | WorkspacePanelPayload::Agent { session_id, .. }
                             if !(context.session_available)(session_id) =>
                         {
                             Some(UnavailableResourceReason::MissingSession)
@@ -1018,6 +1154,7 @@ mod tests {
             ))],
         );
         let saved = SessionWorkspaceState {
+            history: SessionHistoryState::Unknown,
             name: Some("Saved name".into()),
             prompt_draft: "half a prompt".into(),
             model: Some(SessionModelState {
@@ -1083,5 +1220,149 @@ mod tests {
         let validated =
             WorkspaceSnapshotAdapter::validate_for_restore(&state, &resolver, |_| true).unwrap();
         assert!(validated.tabs().is_empty());
+    }
+
+    #[test]
+    fn session_history_provenance_reads_legacy_and_validates_saved_paths() {
+        let legacy: SessionWorkspaceState =
+            serde_json::from_value(json!({"promptDraft":"legacy"})).unwrap();
+        assert_eq!(legacy.history, super::SessionHistoryState::Unknown);
+        assert!(
+            serde_json::to_value(&legacy)
+                .unwrap()
+                .get("history")
+                .is_none()
+        );
+        let directory = tempdir().unwrap();
+        let resolver = resolver(&directory);
+        let id = SessionId::new("known");
+        for history in [
+            super::SessionHistoryState::Pathless,
+            super::SessionHistoryState::Saved(directory.path().join("missing.jsonl")),
+        ] {
+            let saved = SessionWorkspaceState {
+                history,
+                ..Default::default()
+            };
+            assert_eq!(
+                serde_json::from_value::<SessionWorkspaceState>(
+                    serde_json::to_value(&saved).unwrap()
+                )
+                .unwrap(),
+                saved
+            );
+            let mut state = snapshot(
+                &resolver,
+                vec![encode_panel_snapshot(&WorkspacePanelPayload::Session(
+                    id.clone(),
+                ))],
+            );
+            state.sessions.insert(id.clone(), saved);
+            assert!(WorkspaceSnapshotAdapter::validate_structure(&state).is_ok());
+        }
+        for path in [
+            super::PathBuf::from("relative.jsonl"),
+            super::PathBuf::from(""),
+            super::PathBuf::from("/bad\npath"),
+        ] {
+            let mut state = snapshot(
+                &resolver,
+                vec![encode_panel_snapshot(&WorkspacePanelPayload::Session(
+                    id.clone(),
+                ))],
+            );
+            state.sessions.insert(
+                id.clone(),
+                SessionWorkspaceState {
+                    history: super::SessionHistoryState::Saved(path),
+                    ..Default::default()
+                },
+            );
+            assert_eq!(
+                WorkspaceSnapshotAdapter::validate_structure(&state),
+                Err(WorkspaceRestoreError::InvalidSessionState(id.clone()))
+            );
+        }
+    }
+
+    #[test]
+    fn missing_subagent_owner_prunes_its_group_and_preserves_legacy_active_tab() {
+        let directory = tempdir().unwrap();
+        let resolver = resolver(&directory);
+        let missing = SessionId::new("missing-agent-owner");
+        let session =
+            encode_panel_snapshot(&WorkspacePanelPayload::Session(SessionId::new("keep")));
+        let terminal = encode_panel_snapshot(&WorkspacePanelPayload::Terminal(
+            crate::domain::workspace::WorkspaceTerminalId::parse("keep-terminal").unwrap(),
+        ));
+        let auxiliary = encode_panel_snapshot(&WorkspacePanelPayload::Subagents(missing.clone()));
+        let mut state = snapshot(&resolver, vec![session.clone(), terminal.clone()]);
+        state.dock.center.children[0].info = PanelSnapshotInfo::Tabs { active_index: 1 };
+        state.dock.center.children.push(tabs(vec![auxiliary], 0));
+        state.dock.center.info = PanelSnapshotInfo::Stack {
+            sizes: vec![640., 320.],
+            axis: 0,
+        };
+        state
+            .sessions
+            .insert(missing.clone(), SessionWorkspaceState::default());
+        let before = state.clone();
+        let validated =
+            WorkspaceSnapshotAdapter::validate_for_restore(&state, &resolver, |id| id != &missing)
+                .unwrap();
+        assert_eq!(state, before);
+        assert_eq!(validated.snapshot().dock.center.children.len(), 1);
+        assert_eq!(
+            validated.snapshot().dock.center.children[0].children,
+            vec![session, terminal]
+        );
+        assert_eq!(
+            validated.snapshot().dock.center.children[0].info,
+            PanelSnapshotInfo::Tabs { active_index: 1 }
+        );
+        assert_eq!(
+            validated.snapshot().dock.center.info,
+            PanelSnapshotInfo::Stack {
+                sizes: vec![640.],
+                axis: 0
+            }
+        );
+        assert!(!validated.snapshot().sessions.contains_key(&missing));
+        assert_eq!(validated.tabs().len(), 2);
+    }
+
+    #[test]
+    fn subagent_only_dock_retains_headless_owner_state_and_round_trips_identity() {
+        let directory = tempdir().unwrap();
+        let resolver = resolver(&directory);
+        let owner = SessionId::new("headless-owner");
+        let mut state = snapshot(
+            &resolver,
+            vec![encode_panel_snapshot(&WorkspacePanelPayload::Subagents(
+                owner.clone(),
+            ))],
+        );
+        state.sessions.insert(
+            owner.clone(),
+            SessionWorkspaceState {
+                prompt_draft: "retained draft".into(),
+                ..Default::default()
+            },
+        );
+        let wire = serde_json::to_value(&state).unwrap();
+        assert_eq!(
+            wire["dock"]["center"]["children"][0]["children"][0]["info"]["panel"],
+            json!({"kind":"subagents", "sessionId":"headless-owner"})
+        );
+        let decoded: WorkspaceSnapshot = serde_json::from_value(wire).unwrap();
+        let validated =
+            WorkspaceSnapshotAdapter::validate_for_restore(&decoded, &resolver, |_| true).unwrap();
+        assert_eq!(validated.snapshot(), &state);
+        assert_eq!(
+            validated.tabs(),
+            &[RestoredTabDescriptor::Available(
+                WorkspaceTabKey::subagents(owner)
+            )]
+        );
     }
 }

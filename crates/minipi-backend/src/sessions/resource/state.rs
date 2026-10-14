@@ -10,6 +10,7 @@ use super::{CloseRequest, CloseStateError, Instant, StopDirective};
 use super::{
     ConversationDrafts, ConversationState, PathBuf, RuntimeState, SessionId, SessionSummary,
 };
+use crate::domain::ConversationPhase;
 #[cfg(test)]
 use std::time::Duration;
 
@@ -107,8 +108,21 @@ impl SessionResource {
         self.runtime.attached
     }
 
+    /// Provider quiescence can complete only an observed parent settlement.
+    pub fn has_observed_parent_settlement(&self) -> bool {
+        self.runtime.attached && self.runtime.parent_settled
+    }
+
     pub fn runtime_state(&self) -> &RuntimeState {
         &self.summary.runtime_state
+    }
+
+    /// A retained failure permits idle controls only after runtime work ends.
+    /// Keep ordinary settled startup behavior for deferred settings unchanged.
+    pub fn has_finished_turn(&self) -> bool {
+        self.conversation.phase.is_finished()
+            && (self.conversation.phase != ConversationPhase::Failed
+                || !self.summary.runtime_state.blocks_archive())
     }
 
     /// Records an externally observed runtime state, such as a shell-level
@@ -152,7 +166,11 @@ impl SessionResource {
             generation,
             attached: true,
             latest: generation,
+            parent_settled: false,
         };
+        self.conversation.session_liveness = None;
+        self.conversation.subagent_status_uncertain = false;
+        self.conversation.subagents = None;
         self.settings.invalidate_runtime();
         self.transcript_revision.retire();
         self.summary.runtime_state = RuntimeState::Starting;
@@ -198,6 +216,25 @@ impl SessionResource {
 
     pub fn drafts_mut(&mut self) -> &mut ConversationDrafts {
         &mut self.conversation.drafts
+    }
+
+    pub fn draft_images(
+        &self,
+        mode: minipi_domain::session::DraftMode,
+    ) -> &[minipi_domain::session::PromptImage] {
+        self.drafts().draft_images(mode)
+    }
+
+    pub fn set_draft_images(
+        &mut self,
+        mode: minipi_domain::session::DraftMode,
+        images: Vec<minipi_domain::session::PromptImage>,
+    ) {
+        self.drafts_mut().set_draft_images(mode, images);
+    }
+
+    pub fn set_draft(&mut self, mode: minipi_domain::session::DraftMode, text: String) {
+        self.drafts_mut().set_draft(mode, text);
     }
 
     /// Marks this session as the mounted foreground tab, or as a retained
@@ -251,16 +288,17 @@ impl SessionResource {
         &mut self.scroll
     }
 
-    /// True while this session owns work that a close must not silently drop.
-    ///
-    /// Covers runtime states that block archive and conversation work: queued
-    /// prompts, a pending extension dialog, and queued/running/waiting
-    /// activities.
+    /// Parent conversation work, including pending settings and runtime startup.
     pub fn has_active_work(&self) -> bool {
         self.settings.operation.is_some()
             || self.settings.catalog_loading
             || self.summary.runtime_state.blocks_archive()
             || !self.conversation.is_idle()
+    }
+
+    /// Includes descendant execution and notices that still need this runtime.
+    pub fn has_retained_work(&self) -> bool {
+        self.has_active_work() || self.conversation.has_retained_extension_work()
     }
 }
 
@@ -287,7 +325,16 @@ impl SessionResource {
     pub fn request_close(&mut self, now: Instant) -> CloseRequest {
         match self.close {
             ClosePhase::Open => {
-                if self.has_active_work() {
+                // Explicit close keeps main's active-work semantics. A started
+                // runtime also asks before dropping provider-observed activity
+                // or a descendant snapshot that still blocks retirement; an
+                // unstarted session holds no agent work to protect. Uncertain
+                // or malformed descendant status never prompts: it only
+                // suspends automatic retirement, which healthy started
+                // runtimes no longer perform.
+                let retained = self.runtime.lease().is_some()
+                    && self.conversation.requires_close_confirmation();
+                if self.has_active_work() || retained {
                     self.close = ClosePhase::Decision {
                         generation: self.runtime.lease().map(|lease| lease.generation()),
                     };

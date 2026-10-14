@@ -1,0 +1,5 @@
+{"file":".trellis/spec/backend/directory-structure.md","reason":"UI resource ownership and neutral preference/backend boundaries."}
+{"file":".trellis/spec/backend/ui-module-guidelines.md","reason":"Editor/theme integration and shared module conventions; finish reading beyond injection truncation."}
+{"file":".trellis/spec/backend/pi-rpc-gui-contract.md","reason":"Preserve file identity, retained editor and file-service admission; read full relevant sections."}
+{"file":".trellis/spec/backend/client-preference-persistence-contract.md","reason":"Correct global light/dark selections and coalesced persistence."}
+{"file":".trellis/tasks/10-12-file-preview-git/research/existing-language-implementation.md","reason":"Syntect resource ecosystem, exact locked GPUI seams and compatibility limits."}

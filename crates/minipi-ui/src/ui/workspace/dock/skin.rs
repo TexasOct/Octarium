@@ -173,6 +173,8 @@ impl TabGroupRenderer for MaterialTabGroup {
                     .set_position(visible_ix + 1, visible.len())
                     .h_flex()
                     .flex_shrink_0()
+                    .min_w_0()
+                    .max_w(px(240.))
                     .items_center()
                     .h(px(32.))
                     .px(theme::spacing::SM)
@@ -352,6 +354,7 @@ fn toolbar(
     let options_label = i18n.tr(MessageId::WorkspacePanelOptions, &[]);
     let close_label = i18n.tr(MessageId::WorkspaceCloseTab, &[]);
     let new_session_label = i18n.tr(MessageId::SessionNew, &[]);
+    let new_terminal_label = i18n.tr(MessageId::TerminalNew, &[]);
     let menu_zoom_label = zoom_label.clone();
 
     div()
@@ -422,16 +425,36 @@ fn toolbar(
                 .icon(IconName::Ellipsis)
                 .tooltip(options_label.clone())
                 .accessibility_label(options_label)
-                .dropdown_menu(move |menu, window, cx| {
-                    menu.when_some(panel.clone(), |menu, panel| {
-                        panel.dropdown_menu(menu, window, cx)
-                    })
-                    .separator()
-                    .menu_with_disabled(menu_zoom_label.clone(), Box::new(ToggleZoom), !menu_zoom)
-                    .when(closable, |menu| {
-                        menu.separator()
-                            .menu(close_label.clone(), Box::new(ClosePanel))
-                    })
+                .dropdown_menu({
+                    let owner = owner.clone();
+                    move |menu, window, cx| {
+                        menu.item(
+                            gpui_kit::component::menu::PopupMenuItem::new(
+                                new_terminal_label.clone(),
+                            )
+                            .on_click({
+                                let owner = owner.clone();
+                                move |_, window, cx| {
+                                    let _ = owner
+                                        .update(cx, |view, cx| view.create_terminal(window, cx));
+                                }
+                            }),
+                        )
+                        .separator()
+                        .when_some(panel.clone(), |menu, panel| {
+                            panel.dropdown_menu(menu, window, cx)
+                        })
+                        .separator()
+                        .menu_with_disabled(
+                            menu_zoom_label.clone(),
+                            Box::new(ToggleZoom),
+                            !menu_zoom,
+                        )
+                        .when(closable, |menu| {
+                            menu.separator()
+                                .menu(close_label.clone(), Box::new(ClosePanel))
+                        })
+                    }
                 })
                 .anchor(Anchor::TopRight),
         )

@@ -108,10 +108,14 @@ impl BackendStateV1 {
         change: impl FnOnce(&mut Self) -> Result<T, BackendStateError>,
     ) -> Result<T, BackendStateError> {
         self.validate()?;
+        let revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(BackendStateError::RevisionExhausted)?;
         let mut candidate = self.clone();
         let result = change(&mut candidate)?;
         candidate.validate()?;
-        candidate.revision = self.revision.saturating_add(1);
+        candidate.revision = revision;
         *self = candidate;
         Ok(result)
     }
@@ -369,6 +373,7 @@ pub fn validate_registered_workspace<R: WorkspaceRestoreResolver>(
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BackendStateError {
+    RevisionExhausted,
     UnsupportedVersion(u32),
     InvalidGeneration,
     TooManyWorkspaces,

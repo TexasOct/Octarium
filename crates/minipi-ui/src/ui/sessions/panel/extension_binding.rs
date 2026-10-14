@@ -5,8 +5,6 @@ use std::collections::HashMap;
 
 use minipi_domain::session::message::ExtensionRequest;
 
-// Staged foundation: production binding migration requires user confirmation.
-#[allow(dead_code)]
 #[derive(Default)]
 pub(super) struct ExtensionBinding {
     bound_request: Option<String>,
@@ -16,14 +14,12 @@ pub(super) struct ExtensionBinding {
 }
 
 /// Values to install in the caller's retained InputState and TextareaState.
-#[allow(dead_code)] // Staged with ExtensionBinding until consumer migration.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct DialogValues {
     pub(super) input: String,
     pub(super) editor: String,
 }
 
-#[allow(dead_code)] // Staged with ExtensionBinding until consumer migration.
 impl ExtensionBinding {
     /// `None` means the identity is unchanged: leave values, selection and focus
     /// alone. On a switch, archive both current widget values independently.

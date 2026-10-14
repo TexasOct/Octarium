@@ -137,7 +137,22 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             self.project_queue_response(id, generation, receipt, response);
             return false;
         }
+        if receipt.kind == "get_commands" {
+            self.complete_inspection_discovery(id, generation, request, &response);
+            return false;
+        }
         let kind = receipt.kind.as_str();
+        if kind == "prompt" {
+            if let Some(payload) = self.state.runtime.prompt_image_response(id, &response)
+                && let Some(resource) = self.state.sessions.get_mut(id)
+            {
+                resource
+                    .drafts_mut()
+                    .restore_payload(payload.slot, payload.text, payload.images);
+                return true;
+            }
+            return false;
+        }
         let data = response.data.clone().unwrap_or(Value::Null);
         // Identity checks precede selection-context checks, including stale reads.
         if kind == "get_state"

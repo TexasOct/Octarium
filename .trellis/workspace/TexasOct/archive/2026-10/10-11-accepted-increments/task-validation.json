@@ -1,0 +1,63 @@
+[
+  {
+    "task": "10-04-extract-backend-capabilities",
+    "exit": 0,
+    "summary": [
+      "  \u001b[1;33mimplement.jsonl:18: Warning: .trellis/spec/backend/session-settings-contract.md is 35865 bytes, exceeds context_injection.max_file_bytes (32768); injection will truncate it\u001b[0m",
+      "  \u001b[1;33mcheck.jsonl:15: Warning: .trellis/spec/backend/ui-module-guidelines.md is 67701 bytes, exceeds context_injection.max_file_bytes (32768); injection will truncate it\u001b[0m",
+      "  \u001b[1;33mcheck.jsonl:16: Warning: .trellis/spec/backend/pi-rpc-gui-contract.md is 32992 bytes, exceeds context_injection.max_file_bytes (32768); injection will truncate it\u001b[0m",
+      "  \u001b[1;33mcheck.jsonl:17: Warning: .trellis/spec/backend/session-settings-contract.md is 35865 bytes, exceeds context_injection.max_file_bytes (32768); injection will truncate it\u001b[0m",
+      "\u001b[0;32m✓ All validations passed\u001b[0m"
+    ]
+  },
+  {
+    "task": "10-04-workspace-remote-refactor",
+    "exit": 0,
+    "summary": [
+      "  \u001b[1;33mimplement.jsonl:7: Warning: .trellis/spec/backend/session-settings-contract.md is 35865 bytes, exceeds context_injection.max_file_bytes (32768); injection will truncate it\u001b[0m",
+      "  \u001b[1;33mcheck.jsonl:5: Warning: .trellis/spec/backend/ui-module-guidelines.md is 67701 bytes, exceeds context_injection.max_file_bytes (32768); injection will truncate it\u001b[0m",
+      "  \u001b[1;33mcheck.jsonl:6: Warning: .trellis/spec/backend/pi-rpc-gui-contract.md is 32992 bytes, exceeds context_injection.max_file_bytes (32768); injection will truncate it\u001b[0m",
+      "  \u001b[1;33mcheck.jsonl:7: Warning: .trellis/spec/backend/session-settings-contract.md is 35865 bytes, exceeds context_injection.max_file_bytes (32768); injection will truncate it\u001b[0m",
+      "\u001b[0;32m✓ All validations passed\u001b[0m"
+    ]
+  },
+  {
+    "task": "10-04-define-remote-protocol",
+    "exit": 0,
+    "summary": [
+      "\u001b[0;34m=== Validating Context Files ===\u001b[0m",
+      "  \u001b[1;33mimplement.jsonl:5: Warning: .trellis/spec/backend/pi-rpc-gui-contract.md is 32992 bytes, exceeds context_injection.max_file_bytes (32768); injection will truncate it\u001b[0m",
+      "  \u001b[1;33mcheck.jsonl:5: Warning: .trellis/spec/backend/pi-rpc-gui-contract.md is 32992 bytes, exceeds context_injection.max_file_bytes (32768); injection will truncate it\u001b[0m",
+      "\u001b[0;32m✓ All validations passed\u001b[0m"
+    ]
+  },
+  {
+    "task": "10-04-implement-remote-tcp-host",
+    "exit": 0,
+    "summary": [
+      "  \u001b[1;33mimplement.jsonl:5: Warning: .trellis/spec/backend/pi-rpc-gui-contract.md is 32992 bytes, exceeds context_injection.max_file_bytes (32768); injection will truncate it\u001b[0m",
+      "  \u001b[1;33mimplement.jsonl:6: Warning: .trellis/spec/backend/session-settings-contract.md is 35865 bytes, exceeds context_injection.max_file_bytes (32768); injection will truncate it\u001b[0m",
+      "  \u001b[1;33mcheck.jsonl:5: Warning: .trellis/spec/backend/pi-rpc-gui-contract.md is 32992 bytes, exceeds context_injection.max_file_bytes (32768); injection will truncate it\u001b[0m",
+      "  \u001b[1;33mcheck.jsonl:6: Warning: .trellis/spec/backend/session-settings-contract.md is 35865 bytes, exceeds context_injection.max_file_bytes (32768); injection will truncate it\u001b[0m",
+      "\u001b[0;32m✓ All validations passed\u001b[0m"
+    ]
+  },
+  {
+    "task": "10-04-add-quic-recovery",
+    "exit": 0,
+    "summary": [
+      "\u001b[0;34m=== Validating Context Files ===\u001b[0m",
+      "  \u001b[1;33mimplement.jsonl:5: Warning: .trellis/spec/backend/pi-rpc-gui-contract.md is 32992 bytes, exceeds context_injection.max_file_bytes (32768); injection will truncate it\u001b[0m",
+      "  \u001b[1;33mcheck.jsonl:5: Warning: .trellis/spec/backend/pi-rpc-gui-contract.md is 32992 bytes, exceeds context_injection.max_file_bytes (32768); injection will truncate it\u001b[0m",
+      "\u001b[0;32m✓ All validations passed\u001b[0m"
+    ]
+  },
+  {
+    "task": "10-04-ssh-host-bootstrap",
+    "exit": 0,
+    "summary": [
+      "\u001b[0;34m=== Validating Context Files ===\u001b[0m",
+      "\u001b[0;32m✓ All validations passed\u001b[0m"
+    ]
+  }
+]

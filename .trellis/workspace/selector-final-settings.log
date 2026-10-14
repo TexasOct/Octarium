@@ -1,0 +1,26 @@
+warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `minipi-ui` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.29s
+warning: the following packages contain code that will be rejected by a future version of Rust: block v0.1.6
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 3`
+     Running unittests src/lib.rs (target/debug/deps/minipi_ui-45aede210c7c69f6)
+
+running 12 tests
+test ui::settings::dialog::rework_tests::rework_long_external_and_missing_labels_keep_real_chevron_reserve ... ok
+test ui::settings::dialog::rework_tests::rework_open_language_menu_rebuilds_through_real_startup_adoption ... ok
+test ui::settings::dialog::rework_tests::rework_real_file_keeps_nonzero_wheel_selection_and_undo_through_settings ... ok
+test ui::settings::dialog::tests::painted_dialog_retains_live_pages_selectors_and_scoped_reset ... ok
+test ui::settings::locale::tests::early_explicit_choice_overrides_stored_language_without_losing_other_settings ... ok
+test ui::settings::locale::tests::startup_merges_early_system_selection_over_stored_explicit ... ok
+test ui::settings::locale::tests::unsupported_stored_value_does_not_rewrite_metadata ... ok
+test ui::settings::syntax::tests::canonical_alias_language_choices_stay_separate_across_real_workspace_reopening ... ok
+test ui::settings::syntax::tests::preload_theme_controls_survive_invalid_hydration_and_restore_on_cold_start ... ok
+test ui::settings::syntax::tests::stock_root_files_import_reload_manual_and_appearance_keep_retained_buffers ... ok
+test ui::settings::syntax::tests::stock_root_first_languages_use_actual_scopes_colors_and_exact_file_bytes ... ok
+test ui::settings::syntax::tests::workspace_switch_rejects_exact_held_parser_reply_after_real_file_release ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 861 filtered out; finished in 40.07s
+

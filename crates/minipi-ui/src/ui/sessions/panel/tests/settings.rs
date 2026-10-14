@@ -58,10 +58,14 @@ fn pointer_search_keyboard_confirm_escape_preserve_draft(cx: &mut TestAppContext
     cx.run_until_parked();
     paint(&panel, cx);
     cx.update(|window, _| {
-        assert!(window.try_find("session-model-popup").is_some());
         assert!(
             window
                 .try_find("session-model-option-5-alpha-same")
+                .is_some()
+        );
+        assert!(
+            window
+                .try_find("session-model-option-4-beta-same")
                 .is_some()
         );
     });
@@ -72,6 +76,34 @@ fn pointer_search_keyboard_confirm_escape_preserve_draft(cx: &mut TestAppContext
         assert!(
             window
                 .try_find("session-model-option-5-alpha-same")
+                .is_none()
+        );
+        assert!(
+            window
+                .try_find("session-model-option-4-beta-same")
+                .is_some()
+        );
+    });
+    // A refreshed catalog must preserve the user's active search and exclude
+    // newly arrived nonmatching models without remounting the selector.
+    resource.update(cx, |resource, cx| {
+        resource
+            .settings
+            .models
+            .push(model("alpha", "new", "New model"));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    paint(&panel, cx);
+    cx.update(|window, _| {
+        assert!(
+            window
+                .try_find("session-model-option-5-alpha-same")
+                .is_none()
+        );
+        assert!(
+            window
+                .try_find("session-model-option-5-alpha-new")
                 .is_none()
         );
         assert!(
@@ -220,7 +252,7 @@ fn checked_thinking_menu_pointer_and_keyboard_keep_input_focus(cx: &mut TestAppC
     cx.update(|w, cx| w.click("session-thinking-level", cx));
     cx.run_until_parked();
     paint(&panel, cx);
-    cx.update(|w, cx| w.click(2usize, cx));
+    cx.update(|w, cx| w.within("popup-menu").click(2usize, cx));
     cx.run_until_parked();
     paint(&panel, cx);
     assert_eq!(
@@ -363,14 +395,18 @@ fn browsing_while_running_preserves_prompt_steer_and_follow_up_slots(cx: &mut Te
     });
     cx.run_until_parked();
     paint(&panel, cx);
-    assert_eq!(visible_draft(&panel, cx), "prompt");
+    assert_eq!(visible_draft(&panel, cx), "follow up\n\nprompt");
     assert_eq!(
         resource.read_with(cx, |r, _| r.drafts().steer.clone()),
         "steer"
     );
     assert_eq!(
         resource.read_with(cx, |r, _| r.drafts().follow_up.clone()),
-        "follow up"
+        ""
+    );
+    assert_eq!(
+        resource.read_with(cx, |r, _| r.drafts().prompt.clone()),
+        "follow up\n\nprompt"
     );
 }
 

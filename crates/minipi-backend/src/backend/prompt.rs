@@ -25,6 +25,10 @@ pub(super) struct PendingPrompt {
 }
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+    pub(super) fn preparation_prompt_version(&self, id: &SessionId) -> Option<u64> {
+        self.state.prompts.get(id).map(|slot| slot.version)
+    }
+
     pub(super) fn pending_prompt_outcome(
         &self,
         request: &minipi_api::identity::RequestId,
@@ -51,12 +55,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         &mut self,
         key: SessionKey,
         text: String,
+        images: Vec<minipi_domain::session::PromptImage>,
         mode: PromptMode,
         completion: CommandCompletion,
     ) {
         self.collect_prompt_delivery();
         let validation = self.validate_session(&key).and_then(|()| {
-            if text.trim().is_empty() {
+            if text.trim().is_empty() && images.is_empty() {
                 Err(session_error(
                     &key,
                     ErrorCode::InvalidInput,
@@ -87,7 +92,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let (queue, composer) = composer_for(mode);
         self.state
             .runtime
-            .hold_prompt(&key.session, text, queue, composer);
+            .hold_prompt_with_images(&key.session, text, images, queue, composer);
         let version = self
             .state
             .runtime

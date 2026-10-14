@@ -146,6 +146,7 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
                     owned.resource.update(cx, |r, cx| {
                         match result {
                             Ok(saved) => {
+                                r.conversation_mut().subagent_observation.restore(*saved.observation);
                                 let selection = saved.selection;
                                 for entry in &saved.batch.entries {
                                     if let crate::domain::session::history::SessionEntryKind::Message(message) = &entry.kind {
@@ -249,6 +250,18 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
                                     ));
                                 }
                                 r.settings.local_default = Some(data.default);
+                                // A restored explicit choice keeps its identity and
+                                // thinking, while the reader supplies model metadata.
+                                if let Some(selected) =
+                                    r.settings.local.as_mut().and_then(|s| s.model.as_mut())
+                                    && selected.metadata.is_empty()
+                                    && let Some(model) = data
+                                        .models
+                                        .iter()
+                                        .find(|model| model.identity() == selected.identity())
+                                {
+                                    selected.metadata = model.metadata.clone();
+                                }
                                 r.settings.models = data.models;
                                 r.settings.local_capabilities = data.capabilities;
                                 r.settings.catalog_loaded = true;

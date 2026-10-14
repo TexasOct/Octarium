@@ -58,6 +58,10 @@ impl PartialEq for PreparedImage {
 }
 
 impl PreparedImage {
+    pub(super) fn from_bytes(format: gpui_kit::ImageFormat, bytes: Vec<u8>) -> Self {
+        Self(Arc::new(gpui_kit::Image::from_bytes(format, bytes)))
+    }
+
     pub(super) fn image(&self) -> &Arc<gpui_kit::Image> {
         &self.0
     }

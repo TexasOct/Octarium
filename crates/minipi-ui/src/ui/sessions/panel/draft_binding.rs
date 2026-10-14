@@ -1,19 +1,35 @@
 //! Exact text synchronization; payload admission and image ownership stay with callers.
 
 use minipi_domain::ConversationDrafts;
+use minipi_domain::session::{DraftMode, PromptImage};
 
 use super::DraftSlot;
 
-/// Retained editor binding, staged until the approved consumer migration.
-#[allow(dead_code)]
+/// Retained editor binding for the panel-owned textarea.
 pub(super) struct DraftBinding {
     slot: DraftSlot,
     synchronized: String,
     preserve_next_resource_change: bool,
 }
 
-// Registered before consumers; remove this allowance when the panel adopts the binding.
-#[allow(dead_code)]
+pub(super) struct ResourceChange {
+    pub(super) preserved: bool,
+    pub(super) replacement: Option<String>,
+}
+
+/// Reuse payload restoration while retaining blank captions authored in the editor.
+fn restore_visible_prompt(drafts: &mut ConversationDrafts, text: String, images: Vec<PromptImage>) {
+    let current = drafts.prompt.clone();
+    drafts.restore_payload(DraftMode::Prompt, text.clone(), images);
+    if current != text && (current.trim().is_empty() || text.trim().is_empty()) {
+        drafts.prompt = match (current.is_empty(), text.is_empty()) {
+            (true, _) => text,
+            (_, true) => current,
+            _ => format!("{current}\n\n{text}"),
+        };
+    }
+}
+
 impl DraftBinding {
     pub(super) fn new(slot: DraftSlot, text: String) -> Self {
         Self {
@@ -55,17 +71,69 @@ impl DraftBinding {
         (text != editor).then(|| text.to_owned())
     }
 
+    /// Runtime settlement carries the visible queue payload into ordinary Prompt.
+    /// Explicit queue-mode selection continues to use `rebind`'s independent slots.
+    pub(super) fn reconcile(
+        &mut self,
+        slot: DraftSlot,
+        editor: &str,
+        drafts: &mut ConversationDrafts,
+    ) -> Option<String> {
+        if self.slot != DraftSlot::Prompt && slot == DraftSlot::Prompt {
+            let source = self.slot.image_mode();
+            let text = drafts.draft(source).to_owned();
+            let images = drafts.draft_images(source).to_vec();
+            let prompt = drafts.prompt.clone();
+            let prompt_images = drafts.prompt_images.clone();
+            let edited = editor != self.synchronized;
+            drafts.prompt = if edited {
+                editor.to_owned()
+            } else {
+                text.clone()
+            };
+            drafts.prompt_images = images.clone();
+            if edited && text != self.synchronized {
+                // restore_payload appends returned work after the synchronized
+                // caption with two newlines. Rebase that suffix onto the visible
+                // edit instead of duplicating the old synchronized caption.
+                let returned = if self.synchronized.trim().is_empty() {
+                    text.as_str()
+                } else {
+                    text.strip_prefix(&self.synchronized)
+                        .and_then(|suffix| suffix.strip_prefix("\n\n"))
+                        .unwrap_or(&text)
+                };
+                restore_visible_prompt(drafts, returned.to_owned(), Vec::new());
+            }
+            restore_visible_prompt(drafts, prompt, prompt_images);
+            drafts.replace_if_matches(source, &text, &images, String::new(), Vec::new());
+            // Rebinding must not write the dirty editor over the consumed source.
+            self.synchronized = editor.to_owned();
+        }
+        self.rebind(slot, editor, drafts)
+    }
+
     /// Consume the refusal guard only for a resource notification, not explicit rebinding.
     pub(super) fn resource_changed(
         &mut self,
         slot: DraftSlot,
         editor: &str,
         drafts: &mut ConversationDrafts,
-    ) -> Option<String> {
-        if std::mem::take(&mut self.preserve_next_resource_change) {
-            return None;
+        synchronize: bool,
+    ) -> ResourceChange {
+        let settling = self.slot != DraftSlot::Prompt && slot == DraftSlot::Prompt;
+        if std::mem::take(&mut self.preserve_next_resource_change) && !settling {
+            return ResourceChange {
+                preserved: true,
+                replacement: None,
+            };
         }
-        self.rebind(slot, editor, drafts)
+        ResourceChange {
+            preserved: false,
+            replacement: synchronize
+                .then(|| self.reconcile(slot, editor, drafts))
+                .flatten(),
+        }
     }
 
     /// Call after the authoritative caller restores a refused payload to the drafts.

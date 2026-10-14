@@ -7,4 +7,7 @@ pub mod restore;
 pub mod service;
 pub mod switch;
 
-pub use api::{WorkspaceRegistryAdapter, WorkspaceRegistryKey};
+pub use api::{
+    CapturedRegistryRemoval, RegistryAccess, RegistryRemovalFailure, RegistryRemovalReceipt,
+    WorkspaceRegistryAdapter, WorkspaceRegistryKey,
+};

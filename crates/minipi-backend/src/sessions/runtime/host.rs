@@ -5,6 +5,16 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use crate::sessions::resource::ComposerMode;
+use minipi_domain::session::{DraftMode, PromptImage};
+
+#[derive(Clone, Debug)]
+pub struct AcceptedPrompt {
+    pub request_id: String,
+    pub text: String,
+    pub images: Vec<PromptImage>,
+    pub slot: DraftMode,
+    pub queued: bool,
+}
 
 /// Only accepted transport commands enter this table. A prompt response is an
 /// acceptance acknowledgement; the agent-settled event ends the turn.
@@ -19,6 +29,7 @@ pub struct PendingCommand {
 pub enum DeferredIntent {
     Prompt {
         text: String,
+        images: Vec<PromptImage>,
         queue: bool,
         mode: ComposerMode,
     },
@@ -34,6 +45,7 @@ pub struct PendingIntent {
 pub struct PromptReceipt {
     pub version: u64,
     pub text: String,
+    pub images: Vec<PromptImage>,
     pub queue: bool,
     pub mode: ComposerMode,
     pub request_id: Option<String>,
@@ -61,6 +73,8 @@ pub struct SessionRuntimeHost<F> {
     pub next_prompt_version: u64,
     pub last_prompt_delivery: Option<PromptReceipt>,
     pub pending_prompt: Option<PendingIntent>,
+    /// Retained until refusal, immediate acceptance, consumption, or correlated clear.
+    pub accepted_prompts: Vec<AcceptedPrompt>,
 }
 
 impl<F> Default for SessionRuntimeHost<F> {
@@ -84,11 +98,124 @@ impl<F> Default for SessionRuntimeHost<F> {
             next_prompt_version: 0,
             last_prompt_delivery: None,
             pending_prompt: None,
+            accepted_prompts: Vec::new(),
         }
     }
 }
 
 impl<F> SessionRuntimeHost<F> {
+    pub fn retain_prompt(
+        &mut self,
+        request_id: String,
+        text: String,
+        images: Vec<PromptImage>,
+        queue: bool,
+        mode: ComposerMode,
+    ) {
+        if images.is_empty() {
+            return;
+        }
+        self.accepted_prompts.push(AcceptedPrompt {
+            request_id,
+            text,
+            images,
+            slot: match (queue, mode) {
+                (false, _) => DraftMode::Prompt,
+                (true, ComposerMode::Steer) => DraftMode::Steer,
+                (true, ComposerMode::FollowUp) => DraftMode::FollowUp,
+            },
+            queued: false,
+        });
+    }
+
+    /// Queue events contain only text, so they cannot retire attachment ownership.
+    pub fn prompt_response(
+        &mut self,
+        request: &str,
+        success: bool,
+        queued: bool,
+    ) -> Option<AcceptedPrompt> {
+        let index = self
+            .accepted_prompts
+            .iter()
+            .position(|p| p.request_id == request)?;
+        if success && queued {
+            self.accepted_prompts[index].queued = true;
+            None
+        } else {
+            let payload = self.accepted_prompts.remove(index);
+            (!success).then_some(payload)
+        }
+    }
+
+    pub fn matching_prompt_request(
+        &self,
+        message: &minipi_domain::session::message::NormalizedMessage,
+    ) -> Option<String> {
+        let content = message
+            .raw
+            .get("content")
+            .and_then(serde_json::Value::as_array)?;
+        if message.raw.get("role").and_then(serde_json::Value::as_str) != Some("user") {
+            return None;
+        }
+        let text = content
+            .iter()
+            .filter_map(|b| b.get("text").and_then(serde_json::Value::as_str))
+            .collect::<Vec<_>>()
+            .join("");
+        let images: Vec<_> = content
+            .iter()
+            .filter(|b| b.get("type").and_then(serde_json::Value::as_str) == Some("image"))
+            .collect();
+        self.accepted_prompts
+            .iter()
+            .filter(|p| {
+                p.text.trim() == text
+                    && p.images.len() == images.len()
+                    && p.images.iter().zip(&images).all(|(a, b)| {
+                        b.get("data").and_then(serde_json::Value::as_str) == Some(&*a.data)
+                            && b.get("mimeType").and_then(serde_json::Value::as_str)
+                                == Some(a.mime_type.as_str())
+                    })
+                // Pi checks steering before follow-up when retiring an equal user payload.
+            })
+            .min_by_key(|p| match p.slot {
+                DraftMode::Prompt => 0,
+                DraftMode::Steer => 1,
+                DraftMode::FollowUp => 2,
+            })
+            .map(|p| p.request_id.clone())
+    }
+
+    pub fn consume_prompt_request(&mut self, request: &str) {
+        self.accepted_prompts.retain(|p| p.request_id != request);
+    }
+
+    pub fn cleared_images(
+        &mut self,
+        steering: &[String],
+        follow_up: &[String],
+    ) -> (Vec<PromptImage>, Vec<PromptImage>) {
+        let mut steer = Vec::new();
+        let mut follow = Vec::new();
+        for (slot, texts, images) in [
+            (DraftMode::Steer, steering, &mut steer),
+            (DraftMode::FollowUp, follow_up, &mut follow),
+        ] {
+            for text in texts {
+                if let Some(index) = self
+                    .accepted_prompts
+                    .iter()
+                    .position(|p| p.queued && p.slot == slot && p.text.trim() == text)
+                {
+                    images.extend(self.accepted_prompts.remove(index).images);
+                }
+            }
+        }
+        (steer, follow)
+    }
+
     /// Reserve a start once. Only its matching outcome may clear the slot.
     pub fn reserve_start(&mut self, token: u64, deadline: Instant) -> bool {
         if self.start_token.is_some() || self.quarantined.is_some() {
@@ -139,6 +266,7 @@ impl<F> SessionRuntimeHost<F> {
     }
 
     pub fn clear_after_exit(&mut self) {
+        self.accepted_prompts.clear();
         self.pending_settings = None;
         self.pending_settings_deadline = None;
         self.history_refresh = false;
@@ -156,11 +284,17 @@ impl<F> SessionRuntimeHost<F> {
             (
                 Some(DeferredIntent::Prompt {
                     text: old,
+                    images: old_images,
                     queue: old_queue,
                     mode: old_mode,
                 }),
-                DeferredIntent::Prompt { text, queue, mode },
-            ) => old == text && old_queue == queue && old_mode == mode,
+                DeferredIntent::Prompt {
+                    text,
+                    images,
+                    queue,
+                    mode,
+                },
+            ) => old == text && old_images == images && old_queue == queue && old_mode == mode,
             _ => false,
         };
         if !same {
@@ -178,6 +312,41 @@ impl<F> SessionRuntimeHost<F> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identical_queue_images_consume_steering_before_follow_up() {
+        let image = PromptImage {
+            mime_type: "image/png".into(),
+            data: "YWJj".into(),
+            display_name: None,
+        };
+        let mut host = SessionRuntimeHost::<()>::default();
+        host.retain_prompt(
+            "follow".into(),
+            "same".into(),
+            vec![image.clone()],
+            true,
+            ComposerMode::FollowUp,
+        );
+        host.retain_prompt(
+            "steer".into(),
+            "same".into(),
+            vec![image.clone()],
+            true,
+            ComposerMode::Steer,
+        );
+        host.prompt_response("follow", true, true);
+        host.prompt_response("steer", true, true);
+        let message = crate::pi::protocol::normalize_message(
+            serde_json::json!({"role":"user", "content":[{"type":"text","text":"same"}, image.wire_value()]}),
+        );
+        let request = host.matching_prompt_request(&message).unwrap();
+        assert_eq!(request, "steer");
+        host.consume_prompt_request(&request);
+        let returned = host.cleared_images(&[], &["same".into()]);
+        assert!(returned.0.is_empty());
+        assert_eq!(returned.1, vec![image]);
+    }
 
     #[test]
     fn accepted_requests_and_start_reservations_are_exact() {
@@ -200,6 +369,7 @@ mod tests {
         let mut host = SessionRuntimeHost::<()>::default();
         let prompt = |text: &str| DeferredIntent::Prompt {
             text: text.into(),
+            images: Vec::new(),
             queue: false,
             mode: ComposerMode::Steer,
         };

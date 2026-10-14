@@ -11,7 +11,6 @@ pub(in crate::ui) fn compact_outline(id: &'static str) -> Button {
 
 /// Compact ghost icon action with one localized tooltip and accessible name.
 /// Callers own stable identity, state, size overrides and activation callbacks.
-#[allow(dead_code)] // Foundation staged before the user-approved consumer migration.
 pub(in crate::ui) fn icon_action(
     id: impl Into<ElementId>,
     icon: impl Into<Icon>,

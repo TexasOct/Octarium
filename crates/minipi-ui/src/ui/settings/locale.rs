@@ -5,8 +5,6 @@ use crate::i18n::{I18n, message::MessageId};
 use crate::persistence::UiStateV3;
 use crate::settings::{locale::select_preference, os_locale::SystemLocales};
 use crate::ui::app::AppView;
-use gpui_kit::component::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::{Context, Window};
 use std::{cell::RefCell, rc::Rc};
 
@@ -27,6 +25,10 @@ pub(in crate::ui) struct LocaleUiState {
 }
 
 impl LocaleUiState {
+    pub(super) fn reset_selector(&mut self) {
+        self.menu.borrow_mut().reset();
+    }
+
     pub(in crate::ui) fn new() -> Self {
         let (preference, locale) = select_preference(LocalePreference::System, &SystemLocales);
         Self {
@@ -65,8 +67,18 @@ impl AppView {
     #[cfg(test)]
     pub(in crate::ui) fn locale_menu_probe(
         &self,
-    ) -> Option<gpui_kit::WeakEntity<gpui_kit::component::menu::PopupMenu>> {
+    ) -> Option<
+        gpui_kit::WeakEntity<
+            gpui_kit::component::select::SelectState<
+                crate::ui::components::selector::Choices<LocalePreference>,
+            >,
+        >,
+    > {
         self.locale.menu.borrow().menu_handle()
+    }
+    #[cfg(test)]
+    pub(in crate::ui) fn locale_selector_open(&self, cx: &gpui_kit::App) -> bool {
+        self.locale.menu.borrow().is_open(cx)
     }
 
     pub(in crate::ui) fn select_locale(
@@ -106,9 +118,9 @@ impl AppView {
     /// placement, focus restoration and dismiss behavior.
     pub(in crate::ui) fn render_locale_selector(
         &mut self,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl gpui_kit::IntoElement + use<> {
-        let tooltip = self.locale.text(MessageId::LocaleTooltip);
         let accessibility = self.locale.text(MessageId::LocaleAccessibility);
         let entries = [
             (
@@ -125,13 +137,14 @@ impl AppView {
             ),
         ];
         let selected = self.locale.preference;
-        let trigger = Button::new("locale-selector")
-            .ghost()
-            .compact()
-            .icon(IconName::Globe)
-            .tooltip(tooltip)
-            .accessibility_label(accessibility);
-        menu::render(self.locale.menu.clone(), trigger, entries, selected, cx)
+        menu::render(
+            self.locale.menu.clone(),
+            accessibility,
+            entries,
+            selected,
+            window,
+            cx,
+        )
     }
 }
 

@@ -1,0 +1,14 @@
+   Compiling minipi-ui v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-ui)
+error[E0423]: expected value, found struct `gpui_kit::base::actions::Confirm`
+  --> crates/minipi-ui/src/ui/settings/locale/menu.rs:61:49
+   |
+61 |                 window.dispatch_action(Box::new(gpui_kit::base::actions::Confirm), cx);
+   |                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: use struct literal syntax instead: `gpui_kit::base::actions::Confirm { secondary: val }`
+   |
+  ::: /Users/texas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/gpui-base-0.7.0/src/actions.rs:8:1
+   |
+ 8 | pub struct Confirm {
+   | ------------------ `gpui_kit::base::actions::Confirm` defined here
+
+For more information about this error, try `rustc --explain E0423`.
+error: could not compile `minipi-ui` (lib test) due to 1 previous error

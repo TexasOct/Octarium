@@ -1,4 +1,4 @@
-//! Scoped observation and one original catalog request. No session authority.
+//! Workspace-scoped observations and retained Backend command requests.
 use minipi_api::{
     BackendError, BackendHandle, BackendSnapshot, ErrorCode, Query, QueryResult, RequestHandle,
     RequestId, RequestPoll, ServiceId, Subscription, SubscriptionPoll, Wake, WorkspaceKey,
@@ -7,6 +7,11 @@ use minipi_api::{
     snapshots::SessionRecord,
 };
 use std::sync::Arc;
+
+mod commands;
+pub(super) use commands::CommandOutcome;
+#[cfg(test)]
+pub(super) use commands::CommandOwner;
 
 pub(super) enum ClientObservation {
     Empty,
@@ -27,6 +32,7 @@ pub(in crate::ui) struct TypedCatalogOutcome {
 struct Discovery {
     generation: u64,
     handle: RequestHandle<QueryResult>,
+    notified: bool,
 }
 
 pub(super) struct TypedSessionClient {
@@ -43,9 +49,27 @@ pub(super) struct TypedSessionClient {
     discovery: Option<Discovery>,
     outcome: Option<TypedCatalogOutcome>,
     buffered: Option<ClientObservation>,
+    commands: commands::CommandRequests,
 }
 
 impl TypedSessionClient {
+    pub(super) fn cancel_close_request(
+        &self,
+        request: &RequestId,
+    ) -> Result<minipi_api::Cancellation, BackendError> {
+        self.service.validate_request(request)?;
+        self.backend.cancel(request)
+    }
+
+    pub(super) fn close_request_outcome(
+        &self,
+        request: &RequestId,
+    ) -> Result<minipi_api::RequestHandle<QueryResult>, BackendError> {
+        self.service.validate_request(request)?;
+        self.backend.query(Query::RequestOutcome {
+            request: request.clone(),
+        })
+    }
     pub(super) fn new(
         backend: BackendHandle,
         workspace: WorkspaceKey,
@@ -81,6 +105,7 @@ impl TypedSessionClient {
             discovery: None,
             outcome: None,
             buffered: None,
+            commands: commands::CommandRequests::default(),
         })
     }
 
@@ -88,8 +113,45 @@ impl TypedSessionClient {
         &self.service
     }
 
+    pub(super) fn backend(&self) -> minipi_api::BackendHandle {
+        self.backend.clone()
+    }
+
     pub(super) fn workspace(&self) -> &WorkspaceKey {
         &self.workspace
+    }
+
+    /// Admission retains the original request until its terminal result is read.
+    /// Subscription replacement and workspace presentation changes do not replay it.
+    pub(super) fn command(
+        &mut self,
+        command: minipi_api::Command,
+    ) -> Result<RequestId, BackendError> {
+        self.service.validate_service(&self.backend.identity())?;
+        self.commands.admit(
+            &self.backend,
+            &self.service,
+            &self.workspace,
+            command,
+            self.wake.as_ref(),
+        )
+    }
+
+    pub(super) fn poll_commands(&mut self, quota: usize) -> bool {
+        self.commands.poll(&self.service, quota, self.wake.as_ref())
+    }
+
+    pub(super) fn take_command(&mut self) -> Option<CommandOutcome> {
+        self.commands.take_outcome()
+    }
+
+    /// A fresh presentation opening must not consume lookahead from its
+    /// predecessor. Replace observations without touching original requests.
+    pub(super) fn refresh_observations(&mut self) {
+        self.buffered = None;
+        self.subscription = None;
+        self.resync = true;
+        self.closed = false;
     }
 
     pub(super) fn bootstrap(&mut self) -> Result<BackendSnapshot, BackendError> {
@@ -155,15 +217,28 @@ impl TypedSessionClient {
             ));
         }
         let handle = self.discover()?;
-        self.discovery = Some(Discovery { generation, handle });
+        let notified = self
+            .wake
+            .as_ref()
+            .is_none_or(|wake| handle.notify_when_complete(wake.clone()).is_ok());
+        self.discovery = Some(Discovery {
+            generation,
+            handle,
+            notified,
+        });
         Ok(())
     }
 
     /// One poll is reserved independently of event traffic. Pending never wakes.
     pub(super) fn poll_catalog_completion(&mut self) -> bool {
-        let Some(discovery) = &self.discovery else {
+        let Some(discovery) = &mut self.discovery else {
             return false;
         };
+        if !discovery.notified
+            && let Some(wake) = &self.wake
+        {
+            discovery.notified = discovery.handle.notify_when_complete(wake.clone()).is_ok();
+        }
         let result = match self.service.validate_request(discovery.handle.id()) {
             Err(error) => Err(error),
             Ok(()) if discovery.handle.id().sequence == 0 => Err(BackendError::new(
@@ -285,3 +360,6 @@ impl TypedSessionClient {
         })
     }
 }
+
+#[cfg(test)]
+pub(in crate::ui) mod tests;

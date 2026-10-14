@@ -1,152 +1,127 @@
-//! Controlled locale popover; PopupMenu retains keyboard and focus behavior.
-
+//! Language selection uses the same retained Kit Select as other value controls.
 use super::selection_guard::{Activation, ControlId, probe};
 use crate::domain::settings::locale::LocalePreference;
-use crate::ui::app::AppView;
-use gpui_kit::base::Popover;
-use gpui_kit::component::button::Button;
-use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use crate::ui::{
+    app::AppView,
+    components::selector::{Choice, Selector, select},
+};
 use gpui_kit::{
-    Context, DismissEvent, Entity, Focusable as _, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, SharedString, Styled as _, WeakEntity, div,
+    Context, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
+    Window, div,
 };
 use std::{cell::RefCell, rc::Rc};
 
 #[derive(Default)]
 pub(super) struct MenuState {
-    open: bool,
-    menu: Option<Entity<PopupMenu>>,
+    selector: Selector<LocalePreference>,
+    prior_focus: Option<FocusHandle>,
 }
-
-#[cfg(test)]
 impl MenuState {
-    pub(super) fn menu_handle(&self) -> Option<WeakEntity<PopupMenu>> {
-        self.menu.as_ref().map(Entity::downgrade)
+    pub(super) fn reset(&mut self) {
+        *self = Self::default();
+    }
+    #[cfg(test)]
+    pub(super) fn is_open(&self, cx: &gpui_kit::App) -> bool {
+        self.selector.is_open(cx)
+    }
+    #[cfg(test)]
+    pub(super) fn menu_handle(
+        &self,
+    ) -> Option<
+        gpui_kit::WeakEntity<
+            gpui_kit::component::select::SelectState<
+                crate::ui::components::selector::Choices<LocalePreference>,
+            >,
+        >,
+    > {
+        self.selector.state.as_ref().map(|state| state.downgrade())
     }
 }
 
 pub(super) fn render(
     state: Rc<RefCell<MenuState>>,
-    trigger: Button,
+    label: String,
     entries: [(LocalePreference, String); 3],
     selected: LocalePreference,
+    window: &mut Window,
     cx: &mut Context<AppView>,
 ) -> impl IntoElement + use<> {
     let weak = cx.weak_entity();
-    let owner = cx.entity().entity_id();
-    let open = state.borrow().open;
-    let toggle: Activation = {
+    let choose: crate::ui::components::selector::Choose<LocalePreference> = Rc::new({
         let weak = weak.clone();
-        Rc::new(move |_, window, cx| {
-            let _ = weak.update(cx, |view, cx| {
-                let mut state = view.locale.menu.borrow_mut();
-                if state.open == open {
-                    state.open = !open;
-                    if !state.open {
-                        state.menu = None;
+        move |choice, window, cx| {
+            let weak = weak.clone();
+            window.defer(cx, move |window, cx| {
+                let _ = weak.update(cx, |view, cx| {
+                    view.select_locale(choice, window, cx);
+                    let menu = view.locale.menu.borrow();
+                    menu.selector.close(window, cx);
+                    if let Some(focus) = &menu.prior_focus {
+                        focus.focus(window, cx);
                     }
-                    window.refresh();
-                    cx.notify();
-                }
-            });
-        })
-    };
-    let click = toggle.clone();
-    let change = weak.clone();
-    Popover::new("locale-popover")
-        .open(open)
-        .overlay_closable(false)
-        .trigger_with(move |_, _, _| {
-            probe(
-                ControlId::Trigger(owner),
-                trigger
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(move |event, window, cx| click(event, window, cx)),
-                Some(toggle),
-            )
-            .into_any_element()
-        })
-        .on_open_change(move |open, _, cx| {
-            let _ = change.update(cx, |view, cx| {
-                let mut state = view.locale.menu.borrow_mut();
-                state.open = *open;
-                if !state.open {
-                    state.menu = None;
-                }
-                cx.notify();
-            });
-        })
-        .content(move |_, window, cx| {
-            let existing = state.borrow().menu.clone();
-            let menu = existing.unwrap_or_else(|| {
-                let menu = PopupMenu::build(window, cx, |menu, _, cx| {
-                    let menu_id = cx.entity().entity_id();
-                    let menu_weak = cx.weak_entity();
-                    entries
-                        .iter()
-                        .enumerate()
-                        .fold(menu, |menu, (index, (choice, label))| {
-                            let handler = choose(weak.clone(), *choice);
-                            let activation: Activation = {
-                                let handler = handler.clone();
-                                let menu = menu_weak.clone();
-                                Rc::new(move |event, window, cx| {
-                                    if let Some(menu) = menu.upgrade()
-                                        && menu.focus_handle(cx).contains_focused(window, cx)
-                                    {
-                                        handler(event, window, cx);
-                                        window.dispatch_action(
-                                            Box::new(gpui_kit::base::actions::Cancel),
-                                            cx,
-                                        );
-                                    }
-                                })
-                            };
-                            // The item factory clones this label every render, so
-                            // keep it cheap to clone.
-                            let label: SharedString = label.into();
-                            menu.item(
-                                PopupMenuItem::element(move |_, _| {
-                                    probe(
-                                        ControlId::Choice(menu_id, index),
-                                        div().flex_1().self_stretch().flex().items_center().child(
-                                            gpui_kit::Text::new(
-                                                "locale-choice-label".into(),
-                                                label.clone(),
-                                            ),
-                                        ),
-                                        Some(activation.clone()),
-                                    )
-                                })
-                                .checked(*choice == selected)
-                                .on_click(move |event, window, cx| handler(event, window, cx)),
-                            )
-                        })
                 });
-                let popup = cx.weak_entity();
-                let weak = weak.clone();
-                window
-                    .subscribe(&menu, cx, move |_, _: &DismissEvent, window, cx| {
-                        let _ = popup.update(cx, |state, cx| state.dismiss(window, cx));
-                        let _ = weak.update(cx, |view, cx| {
-                            let mut state = view.locale.menu.borrow_mut();
-                            state.open = false;
-                            state.menu = None;
-                            cx.notify();
-                        });
-                        window.refresh();
-                    })
-                    .detach();
-                state.borrow_mut().menu = Some(menu.clone());
-                menu.focus_handle(cx).focus(window, cx);
-                menu
             });
-            probe(ControlId::Menu(menu.entity_id()), menu, None)
-        })
-}
-
-fn choose(weak: WeakEntity<AppView>, choice: LocalePreference) -> Activation {
-    Rc::new(move |_, window, cx| {
-        let _ = weak.update(cx, |view, cx| view.select_locale(choice, window, cx));
+        }
+    });
+    let owner = cx.entity_id();
+    state.borrow_mut().selector.row_wrapper = Some(Rc::new({
+        let choose = choose.clone();
+        move |index, item, row| {
+            let choose = choose.clone();
+            let value = item.value;
+            let activation: Activation = Rc::new(move |_, window, cx| choose(value, window, cx));
+            probe(ControlId::Choice(owner, index), row, Some(activation)).into_any_element()
+        }
+    }));
+    let choices = entries
+        .into_iter()
+        .enumerate()
+        .map(|(index, (value, label))| Choice::new(format!("locale-choice-{index}"), value, label))
+        .collect();
+    let selector =
+        state
+            .borrow_mut()
+            .selector
+            .sync(choices, Some(selected), false, choose, window, cx);
+    let keyboard = weak.clone();
+    let outside = weak.clone();
+    let activation: Activation = Rc::new(move |_, window, cx| {
+        let _ = weak.update(cx, |view, cx| {
+            let mut menu = view.locale.menu.borrow_mut();
+            if menu.selector.is_open(cx) {
+                menu.selector.close(window, cx);
+                if let Some(focus) = &menu.prior_focus {
+                    focus.focus(window, cx);
+                }
+            } else {
+                menu.prior_focus = window.focused(cx);
+                menu.selector.open(window, cx);
+            }
+        });
+    });
+    probe(
+        ControlId::Trigger(owner),
+        div()
+            .w_full()
+            .h(gpui_kit::px(40.))
+            .on_key_down(move |event, window, cx| {
+                if event.keystroke.key == "space" {
+                    let _ = keyboard.update(cx, |view, cx| {
+                        let menu = view.locale.menu.borrow();
+                        if !menu.selector.is_open(cx) {
+                            menu.selector.open(window, cx);
+                            cx.stop_propagation();
+                        }
+                    });
+                }
+            })
+            .on_action(|_: &gpui_kit::base::actions::Confirm, _, cx| cx.stop_propagation())
+            .child(select("locale-selector", &selector, label, cx)),
+        Some(activation),
+    )
+    .on_outside_press(move |window, cx| {
+        let _ = outside.update(cx, |view, cx| {
+            view.locale.menu.borrow().selector.close(window, cx)
+        });
     })
 }

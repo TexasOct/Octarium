@@ -64,6 +64,57 @@ fn seed(p: &Probe, id: &SessionId, cx: &mut VisualTestContext) {
 }
 
 #[gpui_kit::test]
+fn provider_error_allows_model_choice_only_after_runtime_settlement(cx: &mut TestAppContext) {
+    let (p, cx) = probe(cx);
+    let id = SessionId::new("failed-settings");
+    open(&p, cx, &id.0);
+    attach(&p, cx, &id);
+    seed(&p, &id, cx);
+    let live = generation(&p, &id);
+    route(&p, pi_event(&id, live, PiEvent::AgentStart), cx);
+    route(
+        &p,
+        pi_event(
+            &id,
+            live,
+            PiEvent::MessageEnd {
+                message: crate::pi::protocol::normalize_message(
+                    json!({"role":"assistant","content":[],
+            "stopReason":"error","errorMessage":"stream failed"}),
+                ),
+            },
+        ),
+        cx,
+    );
+    let choice = SettingsIntent::Model(decode_model(model("b")).unwrap().identity());
+    let count = p.controller.borrow().runtime.lock().unwrap().commands.len();
+    p.controller
+        .borrow_mut()
+        .settings_intent(&id, choice.clone(), cx);
+    assert_eq!(
+        p.controller.borrow().runtime.lock().unwrap().commands.len(),
+        count
+    );
+
+    route(&p, pi_event(&id, live, PiEvent::AgentSettled), cx);
+    p.controller.borrow_mut().settings_intent(&id, choice, cx);
+    assert_eq!(
+        resource_entity(&p, &id).read_with(cx, |r, _| r.conversation().phase.clone()),
+        ConversationPhase::Failed
+    );
+    let controller = p.controller.borrow();
+    let runtime = controller.runtime.lock().unwrap();
+    let command = runtime
+        .commands
+        .iter()
+        .find(|command| command["type"] == "set_model")
+        .expect("model choice after failure must reach Pi");
+    assert_eq!(command["modelId"], "b");
+    assert_eq!(runtime.start_calls, 1);
+    assert!(runtime.stop_calls.is_empty());
+}
+
+#[gpui_kit::test]
 fn settings_timeout_preserves_history_receipt_for_late_reply_and_retry(cx: &mut TestAppContext) {
     let (p, cx) = probe(cx);
     open(&p, cx, "s");

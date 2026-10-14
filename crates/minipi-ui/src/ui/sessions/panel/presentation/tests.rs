@@ -72,6 +72,256 @@ fn recovered(p: &Presentation) -> String {
 }
 
 #[test]
+fn provider_error_is_visible_after_empty_thinking_and_history_reconciliation() {
+    use crate::domain::{ConversationPhase, HistoryApplyMode};
+    use crate::pi::history::entry::decode_history_batch;
+    let raw = json!({"role":"assistant","content":[{"type":"thinking","thinking":""}],
+        "stopReason":"error","errorMessage":"\tUpstream HTTP/2 stream failed\n"});
+    let mut r = resource(vec![]);
+    r.apply_pi_event(PiEvent::MessageEnd {
+        message: crate::pi::protocol::normalize_message(raw.clone()),
+    });
+    r.apply_pi_event(PiEvent::AgentSettled);
+    let mut p = Presentation::default();
+    assert!(p.update(&r, |_, _| true));
+    assert_eq!(
+        p.rows.len(),
+        1,
+        "blank failed generation needs a visible error row"
+    );
+    assert_eq!(recovered(&p), "\tUpstream HTTP/2 stream failed\n");
+    assert_eq!(r.conversation().phase, ConversationPhase::Failed);
+    let key = p.rows[0].key;
+    assert!(!p.update(&r, |_, _| true));
+
+    r.conversation_mut().apply_history_batch(
+        decode_history_batch(
+            json!({"entries":[{"type":"message","id":"failure","message":raw}],"leafId":"failure"}),
+        ),
+        HistoryApplyMode::Full,
+    );
+    p.update(&r, |_, _| true);
+    assert_eq!(
+        p.rows.len(),
+        1,
+        "persisted/live replacement must not duplicate the error"
+    );
+    assert_eq!(p.rows[0].key, key);
+    assert_eq!(recovered(&p), "\tUpstream HTTP/2 stream failed\n");
+}
+
+#[test]
+fn provider_error_retains_partial_output_and_never_pairs_an_unexecuted_tool() {
+    use super::InformationKind;
+    let raw = json!({"role":"assistant","stopReason":"error","errorMessage":"stream failed",
+        "content":[{"type":"text","text":"partial answer"},
+            {"type":"toolCall","id":"unfinished","name":"apply_patch","arguments":{"input":"*** Begin Patch"}}]});
+    let r = resource(vec![TimelineItem::HistoryMessage(
+        crate::pi::protocol::normalize_message(raw.clone()),
+    )]);
+    let mut p = Presentation::default();
+    p.update(&r, |_, _| true);
+    assert_eq!(p.rows.len(), 3);
+    assert!(matches!(&p.rows[0].body, DisplayBody::Prose { .. }));
+    assert!(matches!(&p.rows[1].body, DisplayBody::Information(info)
+        if info.kind == InformationKind::Tool && info.state == Some(crate::domain::ActivityState::Interrupted)));
+    assert!(matches!(&p.rows[2].body, DisplayBody::Information(info)
+        if info.kind == InformationKind::MessageError && !info.expandable));
+    assert_eq!(pairs(&p), 0);
+    assert!(recovered(&p).starts_with("partial answer\n"));
+    assert!(recovered(&p).ends_with("stream failed"));
+    let TimelineItem::HistoryMessage(message) = &r.conversation().timeline[0] else {
+        unreachable!()
+    };
+    assert_eq!(message.raw, raw);
+}
+
+#[test]
+fn provider_error_without_reason_stays_visible_and_abort_remains_separate() {
+    use super::InformationKind;
+    for error in [json!(null), json!(""), json!(" \n\t")] {
+        let r = resource(vec![TimelineItem::Message(
+            crate::pi::protocol::normalize_message(
+                json!({"role":"assistant","content":[],"stopReason":"error","errorMessage":error}),
+            ),
+        )]);
+        let mut p = Presentation::default();
+        p.update(&r, |_, _| true);
+        assert_eq!(p.rows.len(), 1);
+        assert!(matches!(&p.rows[0].body, DisplayBody::Information(info)
+            if info.kind == InformationKind::MessageError && !info.expandable));
+    }
+    let r = resource(vec![TimelineItem::Message(
+        crate::pi::protocol::normalize_message(
+            json!({"role":"assistant","content":[],"stopReason":"aborted","errorMessage":"cancelled"}),
+        ),
+    )]);
+    let mut p = Presentation::default();
+    p.update(&r, |_, _| true);
+    assert!(p.rows.is_empty());
+}
+
+#[test]
+fn empty_tool_result_displays_its_error_message_and_failed_state() {
+    let r = resource(vec![
+        call("failed"),
+        TimelineItem::HistoryMessage(crate::pi::protocol::normalize_message(
+            json!({"role":"toolResult","toolCallId":"failed","toolName":"read","content":[],
+            "errorMessage":"\tfile unavailable\n"}),
+        )),
+    ]);
+    let mut p = Presentation::default();
+    p.update(&r, |_, _| true);
+    assert_eq!(pairs(&p), 1);
+    assert!(recovered(&p).ends_with("\tfile unavailable\n"));
+    assert!(matches!(&p.rows[0].body, DisplayBody::Information(info)
+        if info.state == Some(crate::domain::ActivityState::Failed)));
+}
+
+#[test]
+fn tool_activity_updates_headers_without_reformatting_history() {
+    use crate::domain::ActivityState;
+    let mut r = resource(vec![call("live")]);
+    let mut p = Presentation::default();
+    p.update(&r, |_, _| true);
+    let key = p.rows[0].key;
+    let formatted = p.formatted_atoms;
+    let matched = p.matched_atoms;
+    let state = |p: &Presentation| match &p.rows[0].body {
+        DisplayBody::Information(info) => info.state,
+        _ => panic!("expected a tool row"),
+    };
+    assert_eq!(state(&p), Some(ActivityState::Interrupted));
+    r.apply_pi_event(PiEvent::ToolStart {
+        tool_call_id: "live".into(),
+        tool_name: "read".into(),
+        args: json!({"path":"/repo/live.rs"}),
+    });
+    assert!(p.update(&r, |_, _| true));
+    assert_eq!(state(&p), Some(ActivityState::Running));
+    assert_eq!(p.rows[0].key, key);
+    assert_eq!((p.formatted_atoms, p.matched_atoms), (formatted, matched));
+    r.apply_pi_event(PiEvent::ToolEnd {
+        tool_call_id: "live".into(),
+        tool_name: "read".into(),
+        result: json!({"content":[{"type":"text","text":"missing file"}]}),
+        is_error: true,
+    });
+    assert!(p.update(&r, |_, _| true));
+    assert_eq!(state(&p), Some(ActivityState::Failed));
+    assert_eq!(p.rows[0].key, key);
+    assert_eq!((p.formatted_atoms, p.matched_atoms), (formatted, matched));
+    assert!(!p.update(&r, |_, _| true));
+}
+
+#[test]
+fn restored_tool_results_supply_success_failure_and_terminal_input() {
+    use crate::domain::ActivityState;
+    let TimelineItem::Message(mut failed) = result("failed") else {
+        unreachable!()
+    };
+    failed.is_error = true;
+    let bash = TimelineItem::Message(NormalizedMessage::new(
+        MessageRole::BashExecution,
+        vec![ContentBlock::Text("  result\n\toutput\n".into())],
+        json!({"role":"bashExecution","command":"printf 'result'"}),
+    ));
+    let r = resource(vec![
+        call("ok"),
+        result("ok"),
+        call("failed"),
+        TimelineItem::Message(failed),
+        bash,
+    ]);
+    let mut p = Presentation::default();
+    p.update(&r, |_, _| true);
+    let states: Vec<_> = p
+        .rows
+        .iter()
+        .map(|row| match &row.body {
+            DisplayBody::Information(info) => info.state,
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        states,
+        vec![
+            Some(ActivityState::Succeeded),
+            Some(ActivityState::Failed),
+            Some(ActivityState::Succeeded)
+        ]
+    );
+    let DisplayBody::Information(bash) = &p.rows[2].body else {
+        unreachable!()
+    };
+    assert_eq!(bash.label.as_deref(), Some("bash"));
+    assert_eq!(bash.sections[0].kind, SectionKind::Input);
+    assert_eq!(
+        bash.sections[0].contents[0].text.as_ref(),
+        "printf 'result'"
+    );
+    assert_eq!(bash.sections[1].kind, SectionKind::Output);
+    assert_eq!(
+        bash.sections[1].contents[0].text.as_ref(),
+        "  result\n\toutput\n"
+    );
+}
+
+#[test]
+fn standalone_terminal_status_uses_exit_code_and_cancellation_without_changing_source() {
+    use crate::domain::ActivityState;
+    for (raw, details, aborted, expected) in [
+        (json!({"exitCode":0}), None, false, ActivityState::Succeeded),
+        (json!({"exitCode":1}), None, false, ActivityState::Failed),
+        (
+            json!({}),
+            Some(json!({"exitCode":2})),
+            false,
+            ActivityState::Failed,
+        ),
+        (
+            json!({"details":{"exitCode":3}}),
+            None,
+            false,
+            ActivityState::Failed,
+        ),
+        (
+            json!({"cancelled":true}),
+            None,
+            false,
+            ActivityState::Cancelled,
+        ),
+        (json!({}), None, true, ActivityState::Cancelled),
+    ] {
+        let mut message = NormalizedMessage::new(
+            MessageRole::BashExecution,
+            vec![ContentBlock::Text("\tcomplete original output\n".into())],
+            raw.clone(),
+        );
+        message.details = details;
+        if aborted {
+            message.stop_reason = Some("aborted".into());
+        }
+        let r = resource(vec![TimelineItem::HistoryMessage(message.clone())]);
+        let mut p = Presentation::default();
+        p.update(&r, |_, _| true);
+        let DisplayBody::Information(info) = &p.rows[0].body else {
+            unreachable!()
+        };
+        assert_eq!(info.state, Some(expected));
+        assert_eq!(info.error, expected == ActivityState::Failed);
+        assert_eq!(
+            info.sections[0].contents[0].text.as_ref(),
+            "\tcomplete original output\n"
+        );
+        assert_eq!(
+            r.conversation().timeline[0],
+            TimelineItem::HistoryMessage(message)
+        );
+    }
+}
+
+#[test]
 fn exact_id_pairs_recover_full_input_output_and_source_locations() {
     let r = resource(vec![
         call("a"),

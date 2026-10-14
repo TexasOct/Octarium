@@ -338,6 +338,9 @@ impl LocalBackendHost {
         expected: &HostBinding,
         target: Option<WorkspaceKey>,
     ) -> Result<HostTransition, HostError> {
+        if self.shared_registry.is_some() {
+            return Err(error("retained workspace hosts cannot use legacy rebind"));
+        }
         if self.closed || &self.binding() != expected {
             return Err(error("source binding is stale or closed"));
         }
@@ -380,6 +383,7 @@ impl LocalBackendHost {
                 adopted,
                 target,
                 self.session_root_override.clone(),
+                self.runtime_dependencies.clone(),
             )?
         };
         #[cfg(not(test))]
@@ -388,6 +392,7 @@ impl LocalBackendHost {
             adopted,
             target,
             self.session_root_override.clone(),
+            self.runtime_dependencies.clone(),
         )?;
         candidate.session_root_override = self.session_root_override.clone();
         candidate.session_drafts = Arc::clone(&self.session_drafts);
@@ -538,6 +543,9 @@ impl LocalBackendHost {
         target: Option<WorkspaceKey>,
         retirement_timeout: Duration,
     ) -> Result<HostTransition, HostError> {
+        if self.shared_registry.is_some() {
+            return Err(error("retained workspace hosts cannot use legacy rebind"));
+        }
         self.check_transition(failed)?;
         if !self.poll_candidate_cleanup()? {
             return Err(error("previous candidate cleanup remains owned"));
@@ -609,6 +617,7 @@ impl LocalBackendHost {
                 adopted,
                 target,
                 self.session_root_override.clone(),
+                self.runtime_dependencies.clone(),
             )?
         };
         #[cfg(not(test))]
@@ -617,6 +626,7 @@ impl LocalBackendHost {
             adopted,
             target,
             self.session_root_override.clone(),
+            self.runtime_dependencies.clone(),
         )?;
         candidate.session_root_override = self.session_root_override.clone();
         candidate.session_drafts = Arc::clone(&self.session_drafts);
@@ -971,6 +981,7 @@ impl LocalBackendHost {
                 self.finished_at = Arc::clone(&candidate.finished_at);
                 self.workspace = candidate.workspace.take();
                 self.session_root_override = candidate.session_root_override.take();
+                self.shared_registry = candidate.shared_registry.take();
                 self.file_drafts = candidate.file_drafts.take();
                 self.revision = revision;
                 self.retirement_deadline = None;
@@ -1106,3 +1117,7 @@ impl LocalBackendHost {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "runtime_dependencies/tests.rs"]
+mod runtime_dependencies_tests;

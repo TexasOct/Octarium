@@ -1,7 +1,8 @@
 //! Immutable transcript inputs shared by retained resources and API observations.
 use crate::domain::session::projection::StreamingMessage;
 use crate::domain::session::provenance::{CompletionHandoff, StreamEpoch};
-use crate::domain::{ConversationPhase, TimelineItem};
+use crate::domain::{ActivityItem, ConversationPhase, TimelineItem};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy)]
 pub(in crate::ui::sessions) struct TranscriptRead<'a> {
@@ -9,6 +10,7 @@ pub(in crate::ui::sessions) struct TranscriptRead<'a> {
     pub(in crate::ui::sessions) streaming: Option<&'a StreamingMessage>,
     pub(in crate::ui::sessions) streaming_hidden: bool,
     pub(in crate::ui::sessions) phase: &'a ConversationPhase,
+    pub(in crate::ui::sessions) activities: &'a BTreeMap<String, ActivityItem>,
     pub(in crate::ui::sessions) sources: u64,
     pub(in crate::ui::sessions) stream: u64,
     pub(in crate::ui::sessions) active: Option<&'a StreamEpoch>,
@@ -30,6 +32,7 @@ impl<'a> TranscriptRead<'a> {
             streaming: conversation.streaming.as_ref(),
             streaming_hidden: conversation.streaming_hidden,
             phase: &conversation.phase,
+            activities: &conversation.activities,
             sources: revision.sources,
             stream: revision.stream,
             active: revision.active.as_ref(),
@@ -48,6 +51,7 @@ impl<'a> TranscriptRead<'a> {
             streaming: conversation.streaming.as_ref(),
             streaming_hidden: conversation.streaming_hidden,
             phase: &conversation.phase,
+            activities: &conversation.activities,
             sources: revision.sources,
             stream: revision.stream,
             active: revision.active.as_ref(),

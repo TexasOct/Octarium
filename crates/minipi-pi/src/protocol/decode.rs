@@ -49,12 +49,9 @@ pub fn normalize_message(raw: Value) -> NormalizedMessage {
         _ => wire.summary.map(ContentBlock::Text).into_iter().collect(),
     };
 
-    let detached_tool = (role == MessageRole::ToolResult && !wire.is_error)
-        .then(|| adapt_tool_result(&raw, wire.tool_call_id.as_deref()))
-        .flatten();
     let detached_custom = adapt_custom_message(wire.custom_type.as_deref(), wire.details.as_ref());
-    NormalizedMessage {
-        detached_tool,
+    let mut message = NormalizedMessage {
+        detached_tool: None,
         detached_custom,
         role,
         visibility,
@@ -63,10 +60,15 @@ pub fn normalize_message(raw: Value) -> NormalizedMessage {
         tool_name: wire.tool_name,
         is_error: wire.is_error,
         stop_reason: wire.stop_reason,
+        error_message: wire.error_message,
         custom_type: wire.custom_type,
         details: wire.details,
         raw,
+    };
+    if message.role == MessageRole::ToolResult && !message.is_error && !message.was_failed() {
+        message.detached_tool = adapt_tool_result(&message.raw, message.tool_call_id.as_deref());
     }
+    message
 }
 
 fn normalize_block(raw: Value) -> ContentBlock {

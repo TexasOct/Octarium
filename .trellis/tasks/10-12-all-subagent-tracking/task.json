@@ -1,0 +1,41 @@
+{
+  "id": "all-subagent-tracking",
+  "name": "all-subagent-tracking",
+  "title": "全类型 Subagent 持续追踪与独立 Agent Dock",
+  "description": "统一前台、异步、detach、workflow 与嵌套观察，追加当前 workspace 会话选择器、独立 Agent Dock 和精确 steer；持续验证生命周期与原生验收。",
+  "status": "in_progress",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "TexasOct",
+  "assignee": "TexasOct",
+  "createdAt": "2026-10-12",
+  "completedAt": null,
+  "branch": "feature/all-subagent-tracking",
+  "base_branch": "refactor/backend-capabilities",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [
+    ".trellis/tasks/10-12-native-subagent-panels/prd.md",
+    ".trellis/tasks/10-12-native-subagent-panels/design.md",
+    ".trellis/tasks/10-12-all-subagent-tracking/prd.md",
+    ".trellis/tasks/10-12-all-subagent-tracking/design.md",
+    ".trellis/tasks/10-12-all-subagent-tracking/implement.md",
+    ".trellis/tasks/10-12-all-subagent-tracking/research/source-map.md",
+    ".trellis/tasks/10-12-all-subagent-tracking/research/coverage-matrix.md",
+    ".trellis/tasks/10-12-all-subagent-tracking/research/workspace-agent-window-design.md",
+    ".trellis/tasks/10-12-all-subagent-tracking/research/agent-dock-implementation.md",
+    ".trellis/tasks/10-12-all-subagent-tracking/research/planning-validation.md"
+  ],
+  "notes": "Originally created with --no-start to preserve the existing session task pointer. Observation and current-directory integration are implemented. P6/P7 now implement the workspace All/named-conversation selector, independent exact-owner Agent Dock and explicit steer with deduplicated receipts. Qualified source/native-SDK/bridge/GPUI checks are recorded in agent-dock-implementation.md; broad lifetime/full-UI/desktop acceptance remains open and coverage remains incomplete. The native panel task's acceptance stays separate. Current staged updates from other work are preserved.",
+  "meta": {
+    "followup_of": "native-subagent-panels",
+    "planning_scope": "all-subagent-observation",
+    "inspected_producer": "pi-subagents@0.77.0"
+  }
+}

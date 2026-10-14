@@ -82,3 +82,37 @@ actual failed status is preserved in `research/verification-20261012/`.
 The user then explicitly authorized a task commit after PASS without blocking
 on other concurrent modifications. No source changes or additional test/review
 cycle were needed for that staging-only difference.
+
+## Confirmed migration stage
+
+User instruction: “开始替换”. The implementation boundary is real consumer
+adoption of the accepted six modules; backend/domain transport and native launch
+are outside this stage. Preparation and receipts live under
+`/tmp/minipi-ui-component-migration-20261012`.
+
+| Lane | Exclusive leases under crates/minipi-ui/src/ui/ |
+| --- | --- |
+| pane-tabs | files/surface.rs, workspace/subagents.rs, components/pane_tabs.rs |
+| icon-action | shell/layout.rs, shell/notices.rs, workspace/navigator.rs, files/panel.rs, subagents.rs, components/controls.rs |
+| image-tile | sessions/panel/rows.rs, information/sections.rs, image_tile.rs |
+| setting-trigger | sessions/panel/settings.rs, setting_trigger.rs |
+| extension-binding | sessions/panel/extensions.rs, extension_binding.rs, tests/extensions.rs |
+| draft-binding | sessions/panel/composer.rs, attachments.rs, transcript.rs, draft_binding.rs, tests/composer.rs |
+| parent integration | sessions/panel.rs, task/spec records and conflict-safe import |
+
+- [x] Preserve current sources/index and prepare six isolated lanes.
+- [x] Migrate all leased production sites, with parent-owned field registration.
+- [x] Inspect lane deltas and integrate against their exact captured baselines.
+- [x] Run full UI lib tests, architecture, all-target check, strict Clippy and
+  changed-file formatting serially. This includes rows/transcript regressions.
+- [x] Obtain independent full migration review and resolve in-scope findings.
+- [x] Record current acceptance and preservation without relabeling historical failures.
+
+The final source scope is 25 files: the original 23 lane files plus panel.rs and
+one attachments test fixture. Compiler repairs are an unused pane import and
+the test's removed-field observation. Full fixed UI execution remains raw FAILED
+783/4; architecture12, all-target check, strict Clippy and 25-file read-only format
+pass. Four exact old-implementation controls reproduce the failed cases while
+all 853 outside entries remain identical. Live scoped hashes match the fixed
+verification; concurrent outside changes are not accepted as a whole-checkout
+PASS. See research/migration-acceptance.md and its retained raw receipts.

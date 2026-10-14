@@ -166,7 +166,7 @@ fn matching_variables(english: &Inspected, chinese: &Inspected) -> Result<(), Ve
 
 fn fixture(name: &str, number: i64) -> Option<UiValue> {
     match name {
-        "count" | "steer" | "followup" | "number" | "files" | "sessions" => {
+        "count" | "steer" | "followup" | "number" | "files" | "sessions" | "runs" | "children" => {
             Some(UiValue::Integer(number))
         }
         "value" => Some(UiValue::Text("sample".into())),

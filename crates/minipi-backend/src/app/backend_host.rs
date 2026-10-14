@@ -117,6 +117,8 @@ pub struct LocalBackendHost {
     file_drafts: Option<GenerationDraftStore>,
     workspace: Option<minipi_api::WorkspaceKey>,
     session_root_override: Option<PathBuf>,
+    runtime_dependencies: RuntimeDependencies,
+    shared_registry: Option<WorkspaceRegistryAdapter>,
     owner: u64,
     revision: u64,
     next_transition: u64,
@@ -159,7 +161,32 @@ impl LocalBackendHost {
     ) -> Result<Self, HostError> {
         let paths = paths_for_metadata_store(metadata_store);
         let adopted = activate(&paths, metadata_store, draft_store)?;
-        Self::compose_configured(paths, adopted, workspace, session_root_override)
+        Self::compose_configured(
+            paths,
+            adopted,
+            workspace,
+            session_root_override,
+            RuntimeDependencies::default(),
+        )
+    }
+
+    /// Open with captured adapter and offline-reader policy.
+    pub fn open_with_runtime_dependencies(
+        metadata_store: &UiMetadataStore,
+        draft_store: &DraftStore,
+        workspace: Option<minipi_api::WorkspaceKey>,
+        session_root_override: Option<PathBuf>,
+        runtime_dependencies: RuntimeDependencies,
+    ) -> Result<Self, HostError> {
+        let paths = paths_for_metadata_store(metadata_store);
+        let adopted = activate(&paths, metadata_store, draft_store)?;
+        Self::compose_configured(
+            paths,
+            adopted,
+            workspace,
+            session_root_override,
+            runtime_dependencies,
+        )
     }
 
     /// Adopt an already-activated split store (repeat startup). The activation
@@ -187,7 +214,13 @@ impl LocalBackendHost {
             backend_id: activation.backend_id.clone(),
             published,
         };
-        Self::compose_configured(paths, adopted, workspace, session_root_override)
+        Self::compose_configured(
+            paths,
+            adopted,
+            workspace,
+            session_root_override,
+            RuntimeDependencies::default(),
+        )
     }
 
     fn compose(
@@ -195,7 +228,13 @@ impl LocalBackendHost {
         adopted: AdoptedSplit,
         workspace: Option<minipi_api::WorkspaceKey>,
     ) -> Result<Self, HostError> {
-        Self::compose_configured(paths, adopted, workspace, None)
+        Self::compose_configured(
+            paths,
+            adopted,
+            workspace,
+            None,
+            RuntimeDependencies::default(),
+        )
     }
 
     fn compose_configured(
@@ -203,27 +242,49 @@ impl LocalBackendHost {
         adopted: AdoptedSplit,
         workspace: Option<minipi_api::WorkspaceKey>,
         session_root_override: Option<PathBuf>,
+        runtime_dependencies: RuntimeDependencies,
+    ) -> Result<Self, HostError> {
+        Self::compose_configured_shared(
+            paths,
+            adopted,
+            workspace,
+            session_root_override,
+            runtime_dependencies,
+            None,
+        )
+    }
+
+    pub(super) fn compose_configured_shared(
+        paths: SplitStorePaths,
+        adopted: AdoptedSplit,
+        workspace: Option<minipi_api::WorkspaceKey>,
+        session_root_override: Option<PathBuf>,
+        runtime_dependencies: RuntimeDependencies,
+        registry: Option<WorkspaceRegistryAdapter>,
     ) -> Result<Self, HostError> {
         let runtime_root_override = session_root_override.clone();
-        let mut host = Self::compose_with(
+        let runtime_policy = runtime_dependencies.clone();
+        let mut host = Self::compose_with_registry(
             paths,
             adopted,
             workspace,
             |service_id, root| {
-                RuntimeService::new(
-                    service_id,
-                    crate::pi::runtime::RuntimeSupervisor::new(
-                        crate::pi::runtime::RuntimeSupervisor::default_pi_path(),
-                    ),
+                RuntimeService::with_runtime(
+                    service_id.clone(),
+                    runtime_policy.scoped_runtime(service_id),
+                    crate::sessions::WorkerSpawner::threaded(),
                     runtime_root_override.unwrap_or_else(|| default_session_root(root)),
                 )
             },
-            std::sync::Arc::new(crate::pi::offline::read_settings),
+            runtime_dependencies.offline_reader(),
+            registry,
         )?;
         host.session_root_override = session_root_override;
+        host.runtime_dependencies = runtime_dependencies;
         Ok(host)
     }
 
+    #[cfg(test)]
     fn compose_with<A: crate::sessions::service::RuntimeAdapter + 'static>(
         paths: SplitStorePaths,
         adopted: AdoptedSplit,
@@ -231,6 +292,23 @@ impl LocalBackendHost {
         runtime: impl FnOnce(minipi_api::ServiceId, &Path) -> RuntimeService<A>,
         offline_reader: crate::pi::offline::OfflineReader,
     ) -> Result<Self, HostError> {
+        Self::compose_with_registry(paths, adopted, workspace, runtime, offline_reader, None)
+    }
+
+    fn compose_with_registry<A: crate::sessions::service::RuntimeAdapter + 'static>(
+        paths: SplitStorePaths,
+        adopted: AdoptedSplit,
+        workspace: Option<minipi_api::WorkspaceKey>,
+        runtime: impl FnOnce(minipi_api::ServiceId, &Path) -> RuntimeService<A>,
+        offline_reader: crate::pi::offline::OfflineReader,
+        registry: Option<WorkspaceRegistryAdapter>,
+    ) -> Result<Self, HostError> {
+        if registry.as_ref().is_some_and(|registry| {
+            !registry.matches_address(&paths, &adopted.generation, &adopted.backend_id)
+        }) {
+            return Err(HostError::Backend("shared registry address changed".into()));
+        }
+        let shared_registry = registry.clone();
         let owner = binding::allocate_owner()?;
         if workspace
             .as_ref()
@@ -264,6 +342,8 @@ impl LocalBackendHost {
                 file_drafts,
                 workspace: None,
                 session_root_override: None,
+                runtime_dependencies: RuntimeDependencies::default(),
+                shared_registry,
                 owner,
                 revision: 1,
                 next_transition: 0,
@@ -305,12 +385,15 @@ impl LocalBackendHost {
             .map_err(|error| HostError::Workspace(error.to_string()))?;
         let files = FileServiceAdapter::new(service, workspace.clone());
 
-        let registry = WorkspaceRegistryAdapter::open_published(
-            paths.clone(),
-            adopted.generation.clone(),
-            adopted.backend_id.clone(),
-        )
-        .map_err(|error| HostError::Backend(error.detail))?;
+        let registry = match registry {
+            Some(registry) => registry,
+            None => WorkspaceRegistryAdapter::open_published(
+                paths.clone(),
+                adopted.generation.clone(),
+                adopted.backend_id.clone(),
+            )
+            .map_err(|error| HostError::Backend(error.detail))?,
+        };
 
         let snapshot = registry.snapshot();
         let projects: std::collections::HashMap<_, _> = snapshot
@@ -341,6 +424,9 @@ impl LocalBackendHost {
             offline_reader,
         };
         let (backend, mut worker) = LocalBackend::new(config, runtime, files, registry);
+        if shared_registry.is_some() {
+            worker.retain_until_explicit_close();
+        }
 
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let worker_stop = std::sync::Arc::clone(&stop);
@@ -387,6 +473,8 @@ impl LocalBackendHost {
             file_drafts,
             workspace: Some(workspace),
             session_root_override: None,
+            runtime_dependencies: RuntimeDependencies::default(),
+            shared_registry,
             owner,
             revision: 1,
             next_transition: 0,
@@ -635,5 +723,19 @@ pub fn desktop_capabilities() -> minipi_api::Capabilities {
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+mod idle_tests;
+
 mod binding;
 pub use binding::{HostBinding, HostRebindPhase, HostRebindPoll, HostTransition};
+
+mod runtime_dependencies;
+pub use runtime_dependencies::RuntimeDependencies;
+
+mod owner;
+pub use owner::{
+    LocalBackendOwner, OwnerAdmissionToken, OwnerShutdownPoll, WorkspaceAcquirePoll,
+    WorkspaceAcquireToken,
+};
+
+mod execution;

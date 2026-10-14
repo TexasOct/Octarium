@@ -46,6 +46,7 @@ struct FakeRuntime {
     commands: Vec<Value>,
     command_sessions: Vec<SessionId>,
     send_error: Option<RuntimeCommandError>,
+    disappear_on_prompt: bool,
     poll_batches: VecDeque<VecDeque<RuntimeEvent>>,
     event_ready_wake: Option<EventReadyWake>,
     stop_outcome: Option<RuntimeStopOutcome>,
@@ -164,6 +165,13 @@ impl SessionRuntime for FakeRuntime {
         session_id: &SessionId,
         mut command: Value,
     ) -> Result<String, RuntimeCommandError> {
+        if command["type"] == "prompt" && self.disappear_on_prompt {
+            self.disappear_on_prompt = false;
+            self.running.remove(session_id);
+            return Err(RuntimeCommandError::NotRunning {
+                session_id: session_id.clone(),
+            });
+        }
         if let Some(error) = self.send_error.clone() {
             return Err(error);
         }
@@ -461,6 +469,7 @@ mod close;
 mod commands;
 mod deferred;
 mod idle;
+mod inspection;
 mod opening;
 mod polling;
 mod projection;

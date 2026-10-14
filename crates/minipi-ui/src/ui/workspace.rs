@@ -1,6 +1,10 @@
 pub(in crate::ui) mod dock;
 pub(in crate::ui) mod files;
 pub(in crate::ui) mod navigator;
+mod registration;
+pub(in crate::ui) mod residency;
 pub(in crate::ui) mod restore;
 pub(in crate::ui) mod snapshot;
+pub(in crate::ui) mod subagents;
 pub(in crate::ui) mod switch;
+pub(in crate::ui) mod teardown;

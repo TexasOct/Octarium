@@ -100,6 +100,9 @@ impl ExtensionUiRequestWire {
                 };
             }
             SetStatus(fields) => {
+                if fields.status_key.as_deref() == Some(super::liveness::STATUS_KEY) {
+                    return super::liveness::decode_status(fields.status_text.as_deref(), raw);
+                }
                 return PiEvent::ExtensionStatus {
                     key: fields.status_key.unwrap_or_default(),
                     text: fields.status_text,
@@ -107,6 +110,9 @@ impl ExtensionUiRequestWire {
                 };
             }
             SetWidget(fields) => {
+                if let Some(event) = super::subagents::decode_widget(&raw) {
+                    return PiEvent::Subagents(event);
+                }
                 return PiEvent::ExtensionWidget {
                     key: fields.widget_key.unwrap_or_default(),
                     lines: fields.widget_lines,

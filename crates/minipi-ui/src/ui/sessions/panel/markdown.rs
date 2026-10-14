@@ -41,6 +41,15 @@ pub(super) use text_layout::{
 pub(crate) type FileOpenSink = file_targets::FileOpenSink;
 pub(crate) type FileTarget = file_targets::FileTarget;
 
+// Fold the previous 6 px block gap into the 20 px body line height.
+const BODY_TYPOGRAPHY: theme::TypeToken = theme::TypeToken {
+    size: theme::typography::BODY_MEDIUM.size,
+    line_height: px(26.0),
+};
+// One body line between blocks at the application's 16 px rem. Keep block
+// spacing, chunk boundaries and cached height metrics in sync.
+const PARAGRAPH_GAP_REMS: f32 = 1.625;
+
 #[cfg(test)]
 static DOCUMENT_STATE_REPLACEMENTS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
@@ -299,14 +308,23 @@ fn copy_selection(_: &gpui_kit::base::input::Copy, window: &mut Window, cx: &mut
     }
 }
 
-fn text_style(tokens: &theme::MaterialTokens, mono: SharedString) -> TextViewStyle {
+fn text_style(
+    tokens: &theme::MaterialTokens,
+    mono: SharedString,
+    typography: theme::TypeToken,
+) -> TextViewStyle {
+    let code_typography = if typography.size < theme::typography::BODY_SMALL.size {
+        typography
+    } else {
+        theme::typography::BODY_SMALL
+    };
     let mut code = div()
         .rounded(theme::shape::ROW)
         .px(theme::spacing::SM)
         .py(theme::spacing::SM)
         .font_family(mono)
-        .text_size(theme::typography::BODY_SMALL.size)
-        .line_height(theme::typography::BODY_SMALL.line_height);
+        .text_size(code_typography.size)
+        .line_height(code_typography.line_height);
     // Base retains the horizontal track at `max(viewport, sum of column floors)`.
     // Its authored cell widths snap separately from the summed track width; a
     // large number of narrow cells can therefore extend past the scroll range.
@@ -326,7 +344,7 @@ fn text_style(tokens: &theme::MaterialTokens, mono: SharedString) -> TextViewSty
         .with_code_background(tokens.surface_container_low)
         .with_border(tokens.outline_variant)
         .with_dark(tokens.surface.l < tokens.on_surface.l)
-        .with_paragraph_gap(rems(0.5))
+        .with_paragraph_gap(rems(PARAGRAPH_GAP_REMS))
         .with_heading(|level| {
             gpui_kit::StyleRefinement::default().text_size(if level <= 2 {
                 theme::typography::TITLE_MEDIUM.size
@@ -412,8 +430,14 @@ fn render_code(
     code: &CodeContent,
     tokens: &theme::MaterialTokens,
     mono: SharedString,
+    typography: theme::TypeToken,
 ) -> gpui_kit::Div {
     let id: SharedString = id.into();
+    let code_typography = if typography.size < theme::typography::BODY_SMALL.size {
+        typography
+    } else {
+        theme::typography::BODY_SMALL
+    };
     div()
         .v_flex()
         .w_full()
@@ -423,8 +447,8 @@ fn render_code(
         .py(theme::spacing::SM)
         .bg(tokens.surface_container_low)
         .font_family(mono)
-        .text_size(theme::typography::BODY_SMALL.size)
-        .line_height(theme::typography::BODY_SMALL.line_height)
+        .text_size(code_typography.size)
+        .line_height(code_typography.line_height)
         .children(code.language.as_ref().map(|language| {
             div()
                 .text_size(theme::typography::LABEL_SMALL.size)
@@ -617,6 +641,7 @@ struct MarkdownRenderContext {
     owner: String,
     tokens: theme::MaterialTokens,
     mono: SharedString,
+    typography: theme::TypeToken,
     definitions: Definitions,
     references: html_literals::ReferenceTargets,
     fragments: FragmentCache,
@@ -691,6 +716,7 @@ fn render_list(
                     code,
                     &context.tokens,
                     context.mono.clone(),
+                    context.typography,
                 )
                 .into_any_element(),
                 ListChild::Markdown { source, offset } => {
@@ -701,6 +727,7 @@ fn render_list(
                         ),
                         &context.tokens,
                         context.mono.clone(),
+                        context.typography,
                     );
                     let view = match nested {
                         Some(nested) => view.markdown_extensions(nested.clone()),
@@ -934,6 +961,7 @@ fn build_extensions(
                         code,
                         &observed_context.tokens,
                         observed_context.mono.clone(),
+                        observed_context.typography,
                     )
                     .into_any_element()
                 } else {
@@ -1036,6 +1064,7 @@ fn rich_text(
         owner: String::new(),
         tokens: *tokens,
         mono,
+        typography: BODY_TYPOGRAPHY,
         references: html_literals::ReferenceTargets::from_definitions(definitions.clone()),
         definitions,
         fragments: FragmentCache::default(),
@@ -1067,6 +1096,7 @@ fn configured_extensions_with_reference_targets(
         owner: String::new(),
         tokens: *tokens,
         mono,
+        typography: BODY_TYPOGRAPHY,
         references,
         definitions,
         fragments: FragmentCache::default(),
@@ -1092,7 +1122,12 @@ fn rich_text_with(
     context: &MarkdownRenderContext,
     nested: Option<&MarkdownExtensions>,
 ) -> mapped_view::MappedTextView {
-    let view = styled_rich_text(view, &context.tokens, context.mono.clone());
+    let view = styled_rich_text(
+        view,
+        &context.tokens,
+        context.mono.clone(),
+        context.typography,
+    );
     let view = match nested {
         Some(nested) => view.markdown_extensions(nested.clone()),
         None => view,
@@ -1104,9 +1139,10 @@ fn styled_rich_text(
     view: TextView,
     tokens: &theme::MaterialTokens,
     mono: SharedString,
+    typography: theme::TypeToken,
 ) -> mapped_view::MappedTextView {
     mapped_view::MappedTextView::new(
-        view.style(text_style(tokens, mono.clone()))
+        view.style(text_style(tokens, mono.clone(), typography))
             .selection_format(SelectionFormat::Source)
             .selectable(true)
             .scrollable(false)
@@ -1115,6 +1151,7 @@ fn styled_rich_text(
             .w_full(),
         *tokens,
         mono,
+        typography,
     )
 }
 
@@ -1146,6 +1183,7 @@ pub(super) fn render_literal(
         mono,
         literal: true,
         file_host: None,
+        typography: BODY_TYPOGRAPHY,
     }
 }
 
@@ -1174,6 +1212,7 @@ pub(super) fn render_literal_shared(
         mono,
         literal: true,
         file_host: None,
+        typography: BODY_TYPOGRAPHY,
     }
 }
 
@@ -1191,6 +1230,29 @@ pub(super) fn render_shared_with_file_host(
         mono,
         literal: false,
         file_host,
+        typography: BODY_TYPOGRAPHY,
+    }
+}
+
+/// Tool output keeps rich selection and links at the tool's secondary text size.
+pub(super) fn render_tool_shared(
+    id: impl Into<String>,
+    source: SharedString,
+    tokens: &theme::MaterialTokens,
+    mono: SharedString,
+    file_host: Option<FileOpenHost>,
+) -> impl IntoElement {
+    MarkdownView {
+        id: id.into(),
+        source,
+        tokens: *tokens,
+        mono,
+        literal: false,
+        file_host,
+        typography: theme::TypeToken {
+            size: super::information::TOOL_TEXT.size,
+            line_height: BODY_TYPOGRAPHY.line_height,
+        },
     }
 }
 
@@ -1257,6 +1319,7 @@ impl RenderOnce for ChunkView {
                     TextView::new(&state),
                     &self.context.tokens,
                     self.context.mono.clone(),
+                    self.context.typography,
                 )
                 .file_host(self.context.file_host.clone())
                 .markdown_extensions(extensions),
@@ -1272,6 +1335,7 @@ struct MarkdownView {
     mono: SharedString,
     literal: bool,
     file_host: Option<FileOpenHost>,
+    typography: theme::TypeToken,
 }
 
 impl RenderOnce for MarkdownView {
@@ -1331,6 +1395,7 @@ impl RenderOnce for MarkdownView {
             owner: self.id.clone(),
             tokens: self.tokens,
             mono: self.mono.clone(),
+            typography: self.typography,
             references: html_literals::ReferenceTargets::from_definitions(definitions.clone()),
             definitions,
             fragments,
@@ -1378,9 +1443,14 @@ impl RenderOnce for MarkdownView {
                     cx.stop_propagation();
                 })
                 .child(
-                    styled_rich_text(TextView::new(&view), &self.tokens, self.mono.clone())
-                        .file_host(self.file_host.clone())
-                        .markdown_extensions(extensions),
+                    styled_rich_text(
+                        TextView::new(&view),
+                        &self.tokens,
+                        self.mono.clone(),
+                        self.typography,
+                    )
+                    .file_host(self.file_host.clone())
+                    .markdown_extensions(extensions),
                 );
         }
         // Chunked document: SelectAll belongs to one hidden participant whose
@@ -1401,7 +1471,11 @@ impl RenderOnce for MarkdownView {
         // The first chunk keeps the document's own observation ids so existing
         // heading/code selectors stay stable; later chunks are namespaced.
         let document_id = self.id.clone();
-        let metrics = chunk_layout::TextMetrics::theme(window.rem_size());
+        let metrics = chunk_layout::TextMetrics {
+            body_size: self.typography.size,
+            body_line_height: self.typography.line_height,
+            ..chunk_layout::TextMetrics::theme(window.rem_size())
+        };
         let mono = context.mono.clone();
         let root_focus = view.read(cx).focus_handle().clone();
         let mut stack = div()
@@ -1409,7 +1483,7 @@ impl RenderOnce for MarkdownView {
             .v_flex()
             .min_w_0()
             .w_full()
-            .gap(rems(0.5));
+            .gap(rems(PARAGRAPH_GAP_REMS));
         let stack_focus = root_focus.clone();
         stack = stack.on_any_mouse_down(move |_, window, cx| stack_focus.focus(window, cx));
         #[cfg(test)]

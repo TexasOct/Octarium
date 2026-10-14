@@ -36,6 +36,305 @@ use minipi_domain::workspace::{WorkspaceDefinition, WorkspaceFileId, WorkspaceId
 
 type JobQueue = Arc<Mutex<VecDeque<WorkerJob>>>;
 
+mod attached_initialization;
+mod inspection;
+mod preparation;
+mod preparation_admission;
+mod source_opening;
+
+#[test]
+fn retained_bootstrap_after_publication_preserves_atomic_cursor_and_event_order() {
+    use minipi_api::events::{BackendEvent, SubscriptionPoll};
+    let mut h = harness();
+    let first = h.backend.snapshot_subscribe(vec![], None).unwrap();
+    let key = h.session_key("bootstrap-retained");
+    let open = h
+        .backend
+        .command(Command::OpenSession {
+            session: key.clone(),
+        })
+        .unwrap();
+    h.worker.run_once();
+    assert!(matches!(
+        open.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(_))
+    ));
+    let mut last = first.snapshot.cursor;
+    while let SubscriptionPoll::Event(event) = first.subscription.try_poll().unwrap() {
+        assert!(event.cursor.revision > last.revision);
+        last = event.cursor;
+    }
+    assert!(last.revision > 0);
+    drop(first.subscription);
+    let resumed = h.backend.snapshot_subscribe(vec![], None).unwrap();
+    assert_eq!(resumed.snapshot.cursor, last);
+    assert!(
+        resumed
+            .snapshot
+            .sessions
+            .iter()
+            .any(|session| session.key == key)
+    );
+    assert!(matches!(
+        resumed.subscription.try_poll().unwrap(),
+        SubscriptionPoll::Empty
+    ));
+    let later = h.session_key("bootstrap-later");
+    let open_later = h
+        .backend
+        .command(Command::OpenSession {
+            session: later.clone(),
+        })
+        .unwrap();
+    h.worker.run_once();
+    assert!(matches!(
+        open_later.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(_))
+    ));
+    let mut publications = 0;
+    while let SubscriptionPoll::Event(event) = resumed.subscription.try_poll().unwrap() {
+        assert_eq!(event.cursor.service, last.service);
+        assert_eq!(event.cursor.revision, last.revision + 1);
+        last = event.cursor;
+        if let BackendEvent::SessionChanged(session) = event.value {
+            assert_eq!(session.key, later);
+            publications += 1;
+        }
+    }
+    assert!(publications > 0);
+    assert_eq!(
+        h.backend
+            .snapshot_subscribe(vec![], None)
+            .unwrap()
+            .snapshot
+            .cursor,
+        last
+    );
+}
+
+fn image_a_payload(data: &str) -> minipi_domain::session::PromptImage {
+    minipi_domain::session::PromptImage {
+        mime_type: "image/png".into(),
+        data: data.into(),
+        display_name: Some("test.png".into()),
+    }
+}
+
+#[test]
+fn image_rpc_refusal_and_unconsumed_exit_restore_without_replay() {
+    for refused in [true, false] {
+        let mut h = harness();
+        let key = open_and_attach(&mut h, "image-returned");
+        let lease = h.worker.state.runtime.lease(&key.session).unwrap();
+        let before = h.command_count("prompt");
+        let image = image_a_payload("YWJj");
+        let prompt = h
+            .backend
+            .command(Command::PromptWithImages {
+                session: key.clone(),
+                text: "held".into(),
+                images: vec![image.clone()],
+                mode: minipi_api::commands::PromptMode::Steer,
+            })
+            .unwrap();
+        h.worker.inner.run_once();
+        h.drain_runtime();
+        assert!(matches!(
+            prompt.try_poll().unwrap(),
+            RequestPoll::Ready(Ok(_))
+        ));
+        let request = h.issued("prompt");
+        h.reply(
+            &key,
+            lease.generation,
+            &request,
+            !refused,
+            Some(serde_json::json!({"disposition":"queued"})),
+        );
+        if !refused {
+            h.trace.lock().unwrap().events.push(RuntimeEvent {
+                session_id: key.session.clone(),
+                generation: lease.generation,
+                kind: crate::pi::runtime::RuntimeEventKind::Exited { code: Some(1) },
+            });
+            h.drain_runtime();
+        }
+        let drafts = h.worker.state.sessions[&key.session].drafts();
+        assert_eq!(drafts.steer, "held");
+        assert_eq!(drafts.steer_images, vec![image]);
+        assert_eq!(h.command_count("prompt"), before + 1);
+    }
+}
+
+#[test]
+fn image_only_queued_payload_survives_empty_queue_update_and_correlated_clear() {
+    let mut h = harness();
+    let key = open_and_attach(&mut h, "image-queue-clear");
+    let lease = h.worker.state.runtime.lease(&key.session).unwrap();
+    let image = image_a_payload("YWJj");
+    let prompt = h
+        .backend
+        .command(Command::PromptWithImages {
+            session: key.clone(),
+            text: String::new(),
+            images: vec![image.clone()],
+            mode: minipi_api::commands::PromptMode::Steer,
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    h.drain_runtime();
+    assert!(matches!(
+        prompt.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(minipi_api::CommandResult::Delivered(_)))
+    ));
+    let request = h.issued("prompt");
+    let wire = h
+        .trace
+        .lock()
+        .unwrap()
+        .commands
+        .iter()
+        .find(|(_, id, _)| id == &request)
+        .unwrap()
+        .2
+        .clone();
+    assert_eq!(wire["message"], "");
+    assert_eq!(wire["images"][0], image.wire_value());
+    assert_eq!(wire["streamingBehavior"], "steer");
+    h.reply(
+        &key,
+        lease.generation,
+        &request,
+        true,
+        Some(serde_json::json!({"disposition":"queued"})),
+    );
+    let clear = h
+        .backend
+        .command(Command::ClearQueue {
+            lease: lease.clone(),
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    let request = h.issued("clear_queue");
+    h.trace.lock().unwrap().events.push(RuntimeEvent {
+        session_id: key.session.clone(),
+        generation: lease.generation,
+        kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
+            serde_json::json!({"type":"queue_update","steering":[],"followUp":[]}),
+        )),
+    });
+    h.drain_runtime();
+    assert!(matches!(clear.try_poll().unwrap(), RequestPoll::Pending));
+    h.reply(
+        &key,
+        lease.generation,
+        &request,
+        true,
+        Some(serde_json::json!({"steering":[""],"followUp":[]})),
+    );
+    let returned = queue_receipt(&clear).clear.unwrap();
+    assert_eq!(returned.steering, vec![String::new()]);
+    assert_eq!(returned.steering_images, vec![image]);
+    assert!(returned.follow_up_images.is_empty());
+}
+
+#[test]
+fn consumed_image_only_queue_is_not_restored_from_pi_stale_empty_text() {
+    let mut h = harness();
+    let key = open_and_attach(&mut h, "image-consumption");
+    let lease = h.worker.state.runtime.lease(&key.session).unwrap();
+    let image = image_a_payload("ZGVm");
+    let prompt = h
+        .backend
+        .command(Command::PromptWithImages {
+            session: key.clone(),
+            text: String::new(),
+            images: vec![image.clone()],
+            mode: minipi_api::commands::PromptMode::FollowUp,
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    h.drain_runtime();
+    assert!(matches!(
+        prompt.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(_))
+    ));
+    let request = h.issued("prompt");
+    h.trace.lock().unwrap().events.push(RuntimeEvent { session_id: key.session.clone(), generation: lease.generation, kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"message_start","message":{"role":"user","content":[{"type":"text","text":""}, image.wire_value()]}}))) });
+    h.drain_runtime();
+    h.reply(
+        &key,
+        lease.generation,
+        &request,
+        true,
+        Some(serde_json::json!({"disposition":"queued"})),
+    );
+    let clear = h
+        .backend
+        .command(Command::ClearQueue {
+            lease: lease.clone(),
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    let request = h.issued("clear_queue");
+    h.reply(
+        &key,
+        lease.generation,
+        &request,
+        true,
+        Some(serde_json::json!({"steering":[],"followUp":[""]})),
+    );
+    assert!(
+        queue_receipt(&clear)
+            .clear
+            .unwrap()
+            .follow_up_images
+            .is_empty()
+    );
+}
+
+#[test]
+fn image_changes_supersede_same_text_while_opening_delivery_is_held() {
+    let mut h = harness();
+    let key = open_and_attach(&mut h, "image-intent-change");
+    let before = h.command_count("prompt");
+    let runtime = h.worker.state.runtime.test_runtime();
+    let guard = runtime.lock().unwrap();
+    let submit = |image| Command::PromptWithImages {
+        session: key.clone(),
+        text: "same".into(),
+        images: vec![image],
+        mode: minipi_api::commands::PromptMode::Prompt,
+    };
+    let first = h.backend.command(submit(image_a_payload("YWJj"))).unwrap();
+    h.worker.inner.run_once();
+    let second = h.backend.command(submit(image_a_payload("ZGVm"))).unwrap();
+    h.worker.inner.run_once();
+    assert!(
+        matches!(first.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Cancelled)
+    );
+    assert!(matches!(second.try_poll().unwrap(), RequestPoll::Pending));
+    drop(guard);
+    h.drain_runtime();
+    assert!(matches!(
+        second.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(_))
+    ));
+    let wire = h
+        .trace
+        .lock()
+        .unwrap()
+        .commands
+        .iter()
+        .rev()
+        .find(|(_, _, c)| c["type"] == "prompt")
+        .unwrap()
+        .2
+        .clone();
+    assert_eq!(wire["images"][0]["data"], "ZGVm");
+    assert_eq!(h.command_count("prompt"), before + 1);
+}
+
 #[test]
 fn production_service_prefix_checks_time_width_zero_and_fixed_boundaries() {
     use std::time::UNIX_EPOCH;
@@ -1066,7 +1365,8 @@ fn queue_control_matching_clear_success_or_rejection_precedes_one_acknowledged_a
                 receipt.clear.unwrap(),
                 minipi_api::QueuedText {
                     steering: vec!["".into(), "  \t\n".into(), "後で 🦀".into(), "end".into()],
-                    follow_up: vec!["é\n".into(), "".into()]
+                    follow_up: vec!["é\n".into(), "".into()],
+                    ..Default::default()
                 }
             );
         } else {
@@ -4387,6 +4687,7 @@ struct RuntimeTrace {
     commands: Vec<(SessionId, String, serde_json::Value)>,
     extension_responses: Vec<(SessionId, crate::pi::protocol::ExtensionUiResponse)>,
     events: Vec<RuntimeEvent>,
+    poll_barrier: Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>,
 }
 
 /// A deterministic empty offline catalog for the harness's settings reads.
@@ -4505,6 +4806,11 @@ impl RuntimeAdapter for FakeRuntime {
     }
 
     fn poll(&mut self) -> Vec<RuntimeEvent> {
+        let barrier = self.trace.lock().unwrap().poll_barrier.take();
+        if let Some((entered, release)) = barrier {
+            let _ = entered.send(());
+            let _ = release.recv();
+        }
         let events = std::mem::take(&mut self.trace.lock().unwrap().events);
         for event in &events {
             if matches!(
@@ -4847,6 +5153,34 @@ impl Harness {
             RequestPoll::Ready(Ok(_))
         ));
         self.issued("set_thinking_level")
+    }
+    fn settle_attached_settings(&mut self, key: &minipi_api::identity::SessionKey) {
+        let generation = self.worker.attached_generation(key).unwrap();
+        let state = self.issued("get_state");
+        self.reply(
+            key,
+            generation,
+            &state,
+            true,
+            Some(effective_state(key, "high")),
+        );
+        let levels = self.issued("get_available_thinking_levels");
+        self.reply(
+            key,
+            generation,
+            &levels,
+            true,
+            Some(serde_json::json!({"levels":["off","low","high"]})),
+        );
+        let history = self.issued("get_entries");
+        self.reply(
+            key,
+            generation,
+            &history,
+            true,
+            Some(serde_json::json!({"entries":[],"leafId":null})),
+        );
+        assert!(!self.settings_snapshot(key).pending);
     }
     fn session_key(&self, id: &str) -> minipi_api::identity::SessionKey {
         minipi_api::identity::SessionKey {
@@ -5832,7 +6166,7 @@ fn attached_settings_ack_reads_clamp_and_no_op_with_generation_consistent_events
     for (reads_before, thinking) in ["low", "low"].into_iter().enumerate() {
         let transcript = h.worker.session_snapshot(&key).unwrap().revision;
         let setter = h.thinking_setter(&key);
-        assert_eq!(h.command_count("get_state"), reads_before);
+        assert_eq!(h.command_count("get_state"), reads_before + 1); // automatic attachment read
         assert!(h.settings_snapshot(&key).pending);
         let before_invalid = format!("{:?}", h.settings_snapshot(&key));
         // Unknown IDs and replies for another generation/session cannot consume the real receipt.
@@ -5985,11 +6319,11 @@ fn settings_timeout_preserves_real_history_receipt_and_retry_serializes_reads() 
     );
     assert_eq!(
         h.command_count("get_entries"),
-        1,
+        2,
         "retry waits behind outstanding history"
     );
     h.reply(&key, generation, &history, true, Some(serde_json::json!({"entries":[{"id":"setting-entry","type":"thinking_level_change","thinkingLevel":"low","extra":{"keep":"raw"}}],"leafId":"setting-entry"})));
-    assert_eq!(h.command_count("get_entries"), 2);
+    assert_eq!(h.command_count("get_entries"), 3); // includes settled automatic history
     assert_eq!(
         h.worker.state.sessions[&key.session]
             .conversation()
@@ -6031,7 +6365,7 @@ fn settings_timeout_preserves_real_history_receipt_and_retry_serializes_reads() 
         "setting-entry"
     );
     h.reply(&key, generation, &cursor_read, false, None);
-    assert_eq!(h.command_count("get_entries"), 3, "one full recovery read");
+    assert_eq!(h.command_count("get_entries"), 4, "one full recovery read");
     let full_read = h.issued("get_entries");
     assert!(
         h.trace
@@ -6088,7 +6422,7 @@ fn stale_state_keeps_identity_quarantine_and_exit_invalidates_confirmation_witho
         Some(effective_state(&other, "max")),
     );
     assert!(h.settings_snapshot(&key).confirmed_lease.is_none());
-    assert_eq!(h.command_count("get_available_thinking_levels"), 0);
+    assert_eq!(h.command_count("get_available_thinking_levels"), 1); // automatic initialization only
     h.run_jobs();
     h.worker.pump();
     assert!(h.worker.attached_generation(&key).is_none());
@@ -6159,7 +6493,7 @@ fn attached_settings_rejection_is_visible_in_query_and_event() {
         }
     }
     assert_eq!(format!("{:?}", observed.unwrap()), format!("{query:?}"));
-    assert_eq!(h.command_count("get_state"), 0);
+    assert_eq!(h.command_count("get_state"), 1); // rejection issues no read beyond initialization
 }
 
 #[test]
@@ -6232,6 +6566,7 @@ fn dormant_choices_preserve_accepted_setter_failure_until_explicit_recovery() {
             .ensure_runtime(&key.session, selection)
             .unwrap();
         h.settle_start(&key.session);
+        h.settle_attached_settings(&key);
         let generation = h.worker.attached_generation(&key).unwrap();
         let setter = h.thinking_setter(&key);
         if acknowledge {
@@ -6331,6 +6666,7 @@ fn dormant_choices_preserve_accepted_setter_failure_until_explicit_recovery() {
 fn stale_effective_state_cannot_confirm_and_retry_never_replays_the_setter() {
     let mut h = harness();
     let key = open_and_attach(&mut h, "stale-state");
+    let initial = h.settings_snapshot(&key);
     let generation = h.worker.attached_generation(&key).unwrap();
     let setter = h.thinking_setter(&key);
     h.reply(&key, generation, &setter, true, None);
@@ -6355,7 +6691,7 @@ fn stale_effective_state_cannot_confirm_and_retry_never_replays_the_setter() {
         Some(effective_state(&key, "max")),
     );
     assert_eq!(format!("{:?}", h.settings_snapshot(&key)), expired);
-    assert_eq!(h.command_count("get_available_thinking_levels"), 0);
+    assert_eq!(h.command_count("get_available_thinking_levels"), 1); // no new levels from stale state
     h.worker
         .settings(key.clone(), minipi_api::commands::SettingsIntent::Retry)
         .unwrap();
@@ -6366,7 +6702,21 @@ fn stale_effective_state_cannot_confirm_and_retry_never_replays_the_setter() {
         h.settings_snapshot(&key).failure.unwrap().code,
         ErrorCode::SynchronizationFailed
     );
-    assert!(h.settings_snapshot(&key).confirmed_lease.is_none());
+    assert_eq!(
+        h.settings_snapshot(&key)
+            .confirmed_lease
+            .unwrap()
+            .generation,
+        generation
+    );
+    assert_eq!(
+        format!("{:?}", h.settings_snapshot(&key).confirmed),
+        format!("{:?}", initial.confirmed)
+    );
+    assert_eq!(
+        h.settings_snapshot(&key).confirmed_lease,
+        initial.confirmed_lease
+    );
 }
 
 #[test]
@@ -6835,6 +7185,11 @@ fn open_and_attach(h: &mut Harness, id: &str) -> minipi_api::identity::SessionKe
     };
     assert!(receipt.prompt_version.is_some());
 
+    // Existing controls begin with a ready attached runtime. Attachment now
+    // automatically reads settings, so settle those actual issued receipts
+    // before exercising their original mutation/lifecycle behavior.
+    h.settle_attached_settings(&key);
+
     key
 }
 
@@ -7019,6 +7374,7 @@ fn rename_and_settings_setters_require_a_live_generation() {
 
     // After attachment the setter is delivered.
     h.settle_start(&key.session);
+    h.settle_attached_settings(&key);
     let model = h
         .backend
         .command(Command::Settings {
@@ -7350,7 +7706,8 @@ fn clear_queue_stop_work_and_release_use_the_exact_lease() {
         receipt.clear.unwrap(),
         minipi_api::QueuedText {
             steering: vec!["  queued\n".into(), "".into()],
-            follow_up: vec!["後で".into()]
+            follow_up: vec!["後で".into()],
+            ..Default::default()
         }
     );
     assert_eq!(receipt.abort, None);
@@ -7387,7 +7744,8 @@ fn clear_queue_stop_work_and_release_use_the_exact_lease() {
         receipt.clear.unwrap(),
         minipi_api::QueuedText {
             steering: vec!["stop queue".into()],
-            follow_up: vec!["\t ".into()]
+            follow_up: vec!["\t ".into()],
+            ..Default::default()
         }
     );
     assert_eq!(receipt.abort, Some(Ok(())));
@@ -9554,8 +9912,8 @@ fn context_window_confirmed_origin_and_used_tokens_survive_public_observation() 
         assert!(!done.settings.pending);
         assert!(done.settings.failure.is_none());
         assert_eq!(h.command_count("set_thinking_level"), 1);
-        assert_eq!(h.command_count("get_state"), 1);
-        assert_eq!(h.command_count("get_entries"), 1);
+        assert_eq!(h.command_count("get_state"), 2); // automatic plus setter confirmation
+        assert_eq!(h.command_count("get_entries"), 2);
         let slow = h.backend.snapshot_subscribe(vec![], None).unwrap();
         let sends = h.trace.lock().unwrap().commands.len();
         for _ in 0..257 {
@@ -10336,7 +10694,7 @@ fn editor_observation_settings_and_history_keep_issued_receipts_and_original_dea
     assert!(done.settings.failure.is_none());
     assert_eq!(done.editor_text, Some(original));
     assert_eq!(h.command_count("set_thinking_level"), 1);
-    assert_eq!(h.command_count("get_entries"), 1);
+    assert_eq!(h.command_count("get_entries"), 2); // automatic plus setter history
 }
 
 #[test]

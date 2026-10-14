@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use gpui_kit::{App, AppContext as _, Context, Entity, Task, Window};
 
+use crate::domain::settings::syntax::FileLanguageOverrides;
 use crate::domain::workspace::{IdentityError, WorkspaceFileId, WorkspaceId};
 use crate::files::{
     BatchApproval, CloseDecision, CloseRequest, ConflictDecision, FileResourceActionError,
@@ -29,6 +30,7 @@ use crate::persistence::{DraftStore, FileDraft};
 use crate::ui::files::editor::resource::{
     CloseBegin, CloseResolve, FileEditorResource, FileEditorSignal, ResolveOutcome, SaveBegin,
 };
+use crate::ui::syntax::{ResourceRegistry, SyntaxAppearance};
 
 /// How often a visible open file re-checks its on-disk fingerprint.
 pub const EXTERNAL_CHECK_INTERVAL: Duration = Duration::from_secs(2);
@@ -36,6 +38,8 @@ pub const EXTERNAL_CHECK_INTERVAL: Duration = Duration::from_secs(2);
 /// Injected pane-placement command. The dock integration supplies the body;
 /// until then the controller works with no command installed.
 pub type PanelCommand = Rc<dyn Fn(&WorkspaceFileId, &mut Window, &mut App)>;
+pub(crate) type LanguageCommand =
+    Rc<dyn Fn(&WorkspaceFileId, Option<String>, &mut Window, &mut App) -> bool>;
 
 /// Coordinates every open file editor in one workspace.
 pub struct FileEditorController {
@@ -58,6 +62,8 @@ pub struct FileEditorController {
     external_check_task: Option<Task<()>>,
     closed: bool,
     draft_store: DraftStore,
+    syntax_config: Option<(ResourceRegistry, SyntaxAppearance, FileLanguageOverrides)>,
+    language_command: Option<LanguageCommand>,
     #[cfg(test)]
     manual_requests: Option<RefCell<Vec<FileIoRequest>>>,
     #[cfg(test)]
@@ -87,6 +93,8 @@ impl FileEditorController {
             external_check_task: None,
             closed: false,
             draft_store: DraftStore::default_store(),
+            syntax_config: None,
+            language_command: None,
             #[cfg(test)]
             manual_requests: None,
             #[cfg(test)]
@@ -140,6 +148,92 @@ impl FileEditorController {
 
     pub fn resource(&self, file_id: &WorkspaceFileId) -> Option<&Entity<FileEditorResource>> {
         self.resources.get(file_id)
+    }
+
+    pub(crate) fn configure_syntax(
+        &mut self,
+        registry: ResourceRegistry,
+        appearance: SyntaxAppearance,
+        overrides: FileLanguageOverrides,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.syntax_config = Some((registry.clone(), appearance.clone(), overrides.clone()));
+        for (id, resource) in &self.resources {
+            resource.update(cx, |resource, cx| {
+                resource.configure_syntax(
+                    self.executor.service().root().join(id.as_path()),
+                    registry.clone(),
+                    appearance.clone(),
+                    overrides.get(id).map(str::to_owned),
+                    window,
+                    cx,
+                )
+            });
+        }
+    }
+
+    pub(crate) fn set_language_command(&mut self, command: LanguageCommand) {
+        self.language_command = Some(command);
+    }
+
+    pub(crate) fn select_language(
+        &mut self,
+        file: &WorkspaceFileId,
+        language: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.closed || self.syntax_config.is_none() {
+            return;
+        }
+        if let Some(command) = &self.language_command
+            && !command(file, language.clone(), window, cx)
+        {
+            return;
+        }
+        let Some((registry, appearance, overrides)) = &mut self.syntax_config else {
+            return;
+        };
+        if overrides.set(file.clone(), language.clone()).is_err() {
+            return;
+        }
+        if let Some(resource) = self.resources.get(file) {
+            resource.update(cx, |resource, cx| {
+                resource.configure_syntax(
+                    self.executor.service().root().join(file.as_path()),
+                    registry.clone(),
+                    appearance.clone(),
+                    language.clone(),
+                    window,
+                    cx,
+                )
+            });
+        }
+    }
+
+    fn configure_resource_syntax(
+        &self,
+        resource: &Entity<FileEditorResource>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((registry, appearance, overrides)) = &self.syntax_config {
+            resource.update(cx, |resource, cx| {
+                let language = overrides.get(resource.file_id()).map(str::to_owned);
+                resource.configure_syntax(
+                    self.executor
+                        .service()
+                        .root()
+                        .join(resource.file_id().as_path()),
+                    registry.clone(),
+                    appearance.clone(),
+                    language,
+                    window,
+                    cx,
+                );
+            });
+        }
     }
 
     pub fn set_draft_store(&mut self, store: DraftStore) {
@@ -218,6 +312,7 @@ impl FileEditorController {
             }
             let workspace = self.workspace_id.clone();
             let resource = cx.new(|cx| FileEditorResource::new(workspace, id.clone(), cx));
+            self.configure_resource_syntax(&resource, window, cx);
             resource.update(cx, |resource, cx| resource.restore_draft(draft, window, cx));
             self.resources.insert(id.clone(), resource);
             if let Some(command) = self.request_panel.clone() {
@@ -324,6 +419,7 @@ impl FileEditorController {
 
         let workspace_id = self.workspace_id.clone();
         let resource = cx.new(|cx| FileEditorResource::new(workspace_id, file_id.clone(), cx));
+        self.configure_resource_syntax(&resource, window, cx);
         resource.update(cx, |resource, cx| {
             resource.set_visible(true, cx);
             resource.set_active(true, cx);
@@ -765,7 +861,6 @@ impl FileEditorController {
         result
     }
 
-    #[cfg(test)]
     pub fn begin_close_batch(&mut self, cx: &mut Context<Self>) {
         self.close_batch = Some(BTreeMap::new());
         self.close_batch_candidates = self.resources.keys().cloned().collect();
@@ -777,7 +872,6 @@ impl FileEditorController {
         cx.notify();
     }
 
-    #[cfg(test)]
     pub fn next_batch_close(&self, cx: &App) -> Option<WorkspaceFileId> {
         self.close_batch.as_ref()?;
         self.resources.iter().find_map(|(id, resource)| {
@@ -789,7 +883,6 @@ impl FileEditorController {
         })
     }
 
-    #[cfg(test)]
     pub fn batch_close_approved(&self, id: &WorkspaceFileId, cx: &App) -> bool {
         let Some(approval) = self.close_batch.as_ref().and_then(|batch| batch.get(id)) else {
             return false;
@@ -821,7 +914,10 @@ impl FileEditorController {
         cx.notify();
     }
 
-    #[cfg(test)]
+    pub fn close_batch_cancelled(&self) -> bool {
+        self.batch_cancelled
+    }
+
     pub fn validate_close_batch(&self, cx: &App) -> Result<(), Vec<WorkspaceFileId>> {
         let Some(_) = &self.close_batch else {
             return Err(self.resources.keys().cloned().collect());

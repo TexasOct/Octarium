@@ -39,9 +39,11 @@ use crate::domain::{
 };
 use crate::pi::history::entry::decode_history_batch;
 use crate::pi::protocol::{DecodedRecord, PiEvent, RpcResponse};
+#[cfg(test)]
+use crate::pi::runtime::EventReadyWake;
 use crate::pi::runtime::{
-    EventReadyWake, RuntimeCommandError, RuntimeEvent, RuntimeEventKind, RuntimeStatus,
-    RuntimeStopOutcome, RuntimeSupervisor,
+    RuntimeCommandError, RuntimeEvent, RuntimeEventKind, RuntimeStatus, RuntimeStopOutcome,
+    RuntimeSupervisor,
 };
 use crate::ui::sessions::panel::SessionPanel;
 use crate::ui::sessions::resource::{
@@ -243,7 +245,9 @@ struct WorkspaceCommitRecord {
 /// `R` is the runtime backend: [`RuntimeSupervisor`] in production, a
 /// deterministic fake in tests.
 pub(in crate::ui) struct SessionController<R = RuntimeSupervisor> {
+    inspections: HashMap<(SessionId, String), inspection::PendingInspection>,
     typed_client: Option<typed_client::TypedSessionClient>,
+    backend_authority: Option<authority::BackendAuthority>,
     sessions: HashMap<SessionId, OwnedSession>,
     /// Unsent creation titles survive dormant tab removal in this workspace.
     focused: Option<SessionId>,
@@ -286,6 +290,7 @@ pub(in crate::ui) struct SessionController<R = RuntimeSupervisor> {
     worker_wake: Option<Arc<dyn Fn() + Send + Sync>>,
     /// Weakly captured by runtime producers, so a late callback after teardown
     /// cannot retain the UI's wake channel or entity.
+    #[cfg(test)]
     event_ready_wake: Arc<Mutex<Option<EventReadyWake>>>,
     #[cfg(test)]
     performance: ControllerPerformance,
@@ -303,6 +308,22 @@ struct ControllerPerformance {
 pub(in crate::ui) type OpeningJobs = Arc<Mutex<VecDeque<backend::WorkerJob>>>;
 
 impl SessionController<RuntimeSupervisor> {
+    /// Bind execution ownership before installing wakes or restoring panels.
+    pub(in crate::ui) fn from_backend(
+        backend: minipi_api::BackendHandle,
+        workspace: minipi_api::WorkspaceKey,
+        session_root: PathBuf,
+        wake: Option<minipi_api::Wake>,
+    ) -> Result<Self, minipi_api::BackendError> {
+        let mut controller = Self::with_runtime(
+            RuntimeSupervisor::new(RuntimeSupervisor::default_pi_path()),
+            WorkerSpawner::threaded(),
+            session_root,
+        );
+        controller.bind_backend_authority(backend, workspace, wake)?;
+        Ok(controller)
+    }
+
     /// Controls only worker scheduling and catalog I/O in app integration tests.
     /// Jobs still run the production reader, result channel and runtime owner.
     #[cfg(test)]
@@ -320,6 +341,7 @@ impl SessionController<RuntimeSupervisor> {
 
     /// Production constructor. `session_root` is the Pi session directory used
     /// for sessions this controller starts itself.
+    #[cfg(test)]
     pub(in crate::ui) fn new(supervisor: RuntimeSupervisor, session_root: PathBuf) -> Self {
         let mut controller =
             Self::with_runtime(supervisor, WorkerSpawner::threaded(), session_root);
@@ -331,13 +353,17 @@ impl SessionController<RuntimeSupervisor> {
     }
 }
 
+mod authority;
+pub(in crate::ui) use authority::{CloseDecisionStatus, CloseIntentKey};
 mod backend;
 mod commands;
+mod inspection;
+pub(in crate::ui) use inspection::{InspectionDispatchState, SubagentInspectionSink};
 mod lifecycle;
 mod opening;
 mod projection;
 mod runtime;
-mod typed_client;
+pub(in crate::ui) mod typed_client;
 use backend::{SessionRuntime, WorkerSpawner};
 pub(in crate::ui) use typed_client::TypedCatalogOutcome;
 
@@ -349,7 +375,9 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
         let (load_tx, load_rx) = mpsc::channel();
         let (workspace_stop_failure_tx, workspace_stop_failure_rx) = mpsc::channel();
         Self {
+            inspections: HashMap::new(),
             typed_client: None,
+            backend_authority: None,
             sessions: HashMap::new(),
             focused: None,
             runtime: Arc::new(Mutex::new(runtime)),
@@ -377,18 +405,26 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
             workspace_stop_failure_rx,
             workers,
             worker_wake: None,
+            #[cfg(test)]
             event_ready_wake: Arc::new(Mutex::new(None)),
             #[cfg(test)]
             performance: ControllerPerformance::default(),
         }
     }
 
+    #[cfg(test)]
     pub(in crate::ui) fn bind_typed_client(
         &mut self,
         backend: minipi_api::BackendHandle,
         workspace: minipi_api::WorkspaceKey,
         wake: Option<minipi_api::Wake>,
     ) -> Result<(), minipi_api::BackendError> {
+        if self.backend_authority.is_some() {
+            return Err(minipi_api::BackendError::new(
+                minipi_api::ErrorCode::Busy,
+                "Backend command authority is already bound",
+            ));
+        }
         let mut client = typed_client::TypedSessionClient::new(backend, workspace, wake)?;
         match client.bootstrap() {
             Ok(_) => {}
@@ -407,7 +443,81 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
             .map(|client| (client.workspace(), client.service()))
     }
 
+    pub(in crate::ui) fn typed_backend_handle(&self) -> Option<minipi_api::BackendHandle> {
+        self.typed_client.as_ref().map(|client| client.backend())
+    }
+
+    /// Initial session histories/settings have settled, including visible failures.
+    /// The shell separately owns catalog discovery and saved-tab resolution.
+    pub(in crate::ui) fn initial_sessions_ready(&self) -> bool {
+        #[cfg(test)]
+        if self.backend_authority.is_none() {
+            // Explicit predecessor controllers derive readiness from their
+            // real queued history jobs; backend startup keeps its stricter gate.
+            return self.sessions.values().all(|owned| !owned.history_loading);
+        }
+        self.sessions
+            .values()
+            .all(|owned| owned.history_loaded && !owned.history_loading)
+    }
+
+    pub(in crate::ui) fn opening_binding<C: AppContext>(
+        &self,
+        id: &SessionId,
+        cx: &C,
+    ) -> Option<(u64, Option<minipi_api::identity::RuntimeLease>)> {
+        self.resource(id)?.read_with(cx, |resource, _| {
+            resource.typed_observation().and_then(|observation| {
+                observation
+                    .opening_incarnation
+                    .map(|incarnation| (incarnation, observation.lease.clone()))
+            })
+        })
+    }
+
+    #[cfg(test)]
+    pub(in crate::ui) fn readiness_diagnostic<C: AppContext>(&self, cx: &C) -> String {
+        format!(
+            "{:?}",
+            self.sessions
+                .iter()
+                .map(|(id, owned)| (
+                    id,
+                    owned.history_loaded,
+                    owned.history_loading,
+                    &owned.host.last_feedback,
+                    owned
+                        .resource
+                        .read_with(cx, |resource, _| resource.typed_observation().map(
+                            |observation| (observation.cursor.clone(), observation.initial_ready)
+                        ))
+                ))
+                .collect::<Vec<_>>()
+        )
+    }
+
+    pub(in crate::ui) fn opening_binding_observed<C: AppContext>(
+        &self,
+        id: &SessionId,
+        cx: &C,
+    ) -> bool {
+        self.resource(id).is_some_and(|resource| {
+            resource.read_with(cx, |resource, _| resource.typed_observation().is_some())
+        })
+    }
+
+    /// Observation loss cannot cancel original commands or runtime ownership.
+    /// Returning bootstraps a current atomic snapshot without command replay.
+    pub(in crate::ui) fn suspend_backend_observations(&mut self) {
+        if let Some(client) = self.typed_client.as_mut() {
+            client.refresh_observations();
+        }
+    }
+
     pub(in crate::ui) fn detach_typed_client(&mut self) {
+        if self.backend_authority.is_some() {
+            return;
+        }
         self.typed_client = None;
     }
 
@@ -437,8 +547,12 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
     /// worker/producer and must not touch GPUI entities directly. The shell's
     /// capacity-one wake channel coalesces notifications. `DrainResult` reports
     /// deferred work that needs another frame; empty polls do not spin frames.
+    #[cfg(test)]
     pub(in crate::ui) fn set_worker_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
         self.worker_wake = Some(Arc::clone(&wake));
+        if self.backend_authority.is_some() {
+            return;
+        }
         *self
             .event_ready_wake
             .lock()
@@ -481,7 +595,8 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
         }));
     }
 
-    /// Session identity of the mounted foreground tab.
+    /// Most recent programmatically selected session, independent of which
+    /// dock groups currently mount their streams.
     pub(in crate::ui) fn focused(&self) -> Option<&SessionId> {
         self.focused.as_ref()
     }
@@ -507,10 +622,16 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
     #[cfg(test)]
     pub(in crate::ui) fn pending_prompt(&self, id: &SessionId) -> Option<PromptReceipt> {
         let pending = self.sessions.get(id)?.host.pending_prompt.as_ref()?;
-        let DeferredIntent::Prompt { text, queue, mode } = &pending.intent;
+        let DeferredIntent::Prompt {
+            text,
+            images,
+            queue,
+            mode,
+        } = &pending.intent;
         Some(PromptReceipt {
             version: pending.version,
             text: text.clone(),
+            images: images.clone(),
             queue: *queue,
             mode: *mode,
             request_id: None,
@@ -558,7 +679,7 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
         result
     }
 
-    /// Retains a session for dock restoration without overriding saved activation.
+    /// Retains a dock-managed session without overriding its group's activation.
     pub(in crate::ui) fn open_retained<C: AppContext>(
         &mut self,
         summary: SessionSummary,
@@ -588,14 +709,34 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
                     history_loaded: false,
                 },
             );
-            self.load_history(&id, cx);
-            self.load_offline_settings(&id, cx);
+            if self.backend_authority.is_some() {
+                self.open_backend_session(&id, cx);
+            } else {
+                self.load_history(&id, cx);
+                self.load_offline_settings(&id, cx);
+            }
             OpenResult::Opened
         }
     }
 
-    /// Marks `id` as the mounted foreground tab. Retained state is untouched;
-    /// only presentation activity changes.
+    /// Records selection while the dock owns presentation activation. Other
+    /// displayed sessions keep their resource and panel mount state.
+    pub(in crate::ui) fn focus_docked(&mut self, id: &SessionId) -> bool {
+        if !self.sessions.contains_key(id) {
+            return false;
+        }
+        self.focused = Some(id.clone());
+        true
+    }
+
+    pub(in crate::ui) fn observation_history_loading(&self, id: &SessionId) -> bool {
+        self.sessions
+            .get(id)
+            .is_some_and(|owned| owned.history_loading)
+    }
+
+    /// Exclusively activates `id` for a host without a dock. Dock-managed panels
+    /// receive independent activation from their tab groups instead.
     pub(in crate::ui) fn focus<C: AppContext>(&mut self, id: &SessionId, cx: &mut C) -> bool {
         if !self.sessions.contains_key(id) {
             return false;

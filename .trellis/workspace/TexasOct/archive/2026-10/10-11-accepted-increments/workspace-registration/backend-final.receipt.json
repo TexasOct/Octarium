@@ -1,0 +1,27 @@
+{
+  "name": "backend-final",
+  "args": [
+    "test",
+    "-p",
+    "minipi-backend",
+    "--lib",
+    "--locked",
+    "--offline",
+    "-j1",
+    "--",
+    "--test-threads=1"
+  ],
+  "start": "2026-10-11T15:10:20.869Z",
+  "end": "2026-10-11T15:11:41.343Z",
+  "exit": 0,
+  "signal": null,
+  "summary": [
+    "test result: ok. 468 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 72.93s"
+  ],
+  "stderrTail": [
+    "   Compiling minipi-backend v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-backend)",
+    "    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.65s",
+    "     Running unittests src/lib.rs (/tmp/mpi-check/target/debug/build/minipi-backend/534efceab50dcb4e/out/minipi_backend-534efceab50dcb4e)",
+    ""
+  ]
+}

@@ -1,0 +1,483 @@
+use super::preparation::hold_poll;
+use super::*;
+use crate::backend::OUTCOME_CAPACITY;
+use minipi_api::requests::{PREPARATION_ADMISSION_BUDGET, RequestPhase};
+use minipi_api::{CommandResult, SessionKey};
+use std::time::Instant;
+
+fn bounded(h: &Harness, key: &SessionKey, workspace: bool, deadline: Instant) -> Command {
+    if workspace {
+        Command::PrepareWorkspaceReleaseBy {
+            workspace: h.workspace.clone(),
+            admission_deadline: deadline,
+        }
+    } else {
+        Command::PrepareSessionCloseAtBy {
+            session: key.clone(),
+            incarnation: h.worker.state.opening.open_epochs[&key.session],
+            lease: h.worker.state.runtime.lease(&key.session),
+            admission_deadline: deadline,
+        }
+    }
+}
+
+fn no_effects(h: &Harness, key: &SessionKey, epoch: u64, sequence: u64) {
+    assert_eq!(h.worker.state.opening.open_epochs[&key.session], epoch);
+    assert_eq!(h.worker.state.next_preparation, sequence);
+    assert!(h.worker.state.session_closes.is_empty());
+    assert!(h.worker.state.workspace_releases.is_empty());
+}
+
+#[test]
+fn real_held_poll_keeps_original_queued_and_cancel_wins_without_effects() {
+    for workspace in [false, true] {
+        let mut h = harness();
+        let key = open_and_attach(&mut h, "admission-cancel");
+        editor_arrival(&mut h, &key, "preserved editor");
+        let before = public_snapshot(&mut h, &key);
+        let epoch = h.worker.state.opening.open_epochs[&key.session];
+        let sequence = h.worker.state.next_preparation;
+        let held = hold_poll(&mut h);
+        let request = h
+            .backend
+            .command(bounded(
+                &h,
+                &key,
+                workspace,
+                Instant::now() + PREPARATION_ADMISSION_BUDGET,
+            ))
+            .unwrap();
+        let id = request.id().clone();
+        h.worker.inner.run_once();
+        assert_eq!(
+            h.backend.inner.command_completions.lock().unwrap()[&id]
+                .phase()
+                .unwrap(),
+            RequestPhase::Queued
+        );
+        assert!(matches!(request.try_poll().unwrap(), RequestPoll::Pending));
+        no_effects(&h, &key, epoch, sequence);
+        assert_eq!(
+            h.backend.cancel(&id).unwrap(),
+            Cancellation::CancelledBeforeExecution
+        );
+        h.worker.inner.pump();
+        assert!(
+            matches!(request.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Cancelled)
+        );
+        no_effects(&h, &key, epoch, sequence);
+        drop(held); // genuine producer join, including unwind cleanup
+        assert_eq!(
+            public_snapshot(&mut h, &key).editor_text,
+            before.editor_text
+        );
+    }
+}
+
+#[test]
+fn real_held_poll_expiry_is_terminal_for_original_request_and_late_ready_cannot_revive_it() {
+    for workspace in [false, true] {
+        let mut h = harness();
+        let key = open_and_attach(&mut h, "admission-expiry");
+        let epoch = h.worker.state.opening.open_epochs[&key.session];
+        let held = hold_poll(&mut h);
+        let request = h
+            .backend
+            .command(bounded(
+                &h,
+                &key,
+                workspace,
+                Instant::now() + Duration::from_millis(20),
+            ))
+            .unwrap();
+        h.worker.inner.run_once();
+        std::thread::sleep(Duration::from_millis(25));
+        h.worker.inner.pump();
+        assert!(
+            matches!(request.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::DeadlineExceeded)
+        );
+        no_effects(&h, &key, epoch, 0);
+        drop(held);
+        h.worker.inner.pump();
+        assert!(
+            matches!(request.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::DeadlineExceeded)
+        );
+        no_effects(&h, &key, epoch, 0);
+    }
+}
+
+#[test]
+fn ready_after_real_contention_applies_original_draft_once_without_ui_frame_or_busy_replay() {
+    for workspace in [false, true] {
+        let mut h = harness();
+        let key = open_and_attach(&mut h, "admission-ready");
+        let held = hold_poll(&mut h);
+        let request = h
+            .backend
+            .command(bounded(
+                &h,
+                &key,
+                workspace,
+                Instant::now() + PREPARATION_ADMISSION_BUDGET,
+            ))
+            .unwrap();
+        let id = request.id().clone();
+        h.worker.inner.run_once();
+        for _ in 0..10 {
+            assert_eq!(h.worker.inner.run_once(), 0);
+        }
+        assert_eq!(request.id(), &id);
+        assert!(matches!(request.try_poll().unwrap(), RequestPoll::Pending));
+        drop(held);
+        std::thread::sleep(Duration::from_millis(6));
+        h.worker.inner.run_once();
+        let RequestPoll::Ready(Ok(result)) = request.try_poll().unwrap() else {
+            panic!("original queued request must prepare after actual producer join")
+        };
+        let token = match result {
+            CommandResult::SessionClosePrepared { token, .. } => token,
+            CommandResult::Prepared(preparation) => preparation.token,
+            _ => panic!("unexpected preparation"),
+        };
+        assert_eq!(token.sequence, 1);
+        for _ in 0..10 {
+            h.worker.inner.run_once();
+        }
+        assert_eq!(h.worker.state.next_preparation, 1);
+        assert_eq!(
+            h.worker.state.session_closes.len() + h.worker.state.workspace_releases.len(),
+            1
+        );
+        assert_eq!(
+            h.backend.cancel(&id).unwrap(),
+            Cancellation::AlreadyCompleted
+        );
+    }
+}
+
+#[test]
+fn first_logical_witness_refuses_changed_opening_and_workspace_membership_without_recapture() {
+    for workspace in [false, true] {
+        let mut h = harness();
+        let key = open_and_attach(&mut h, "admission-witness");
+        let held = hold_poll(&mut h);
+        let request = h
+            .backend
+            .command(bounded(
+                &h,
+                &key,
+                workspace,
+                Instant::now() + PREPARATION_ADMISSION_BUDGET,
+            ))
+            .unwrap();
+        h.worker.inner.run_once();
+        if workspace {
+            let added = h
+                .backend
+                .command(Command::CreateSession {
+                    workspace: h.workspace.clone(),
+                })
+                .unwrap();
+            h.worker.inner.run_once();
+            assert!(matches!(
+                added.try_poll().unwrap(),
+                RequestPoll::Ready(Ok(_))
+            ));
+        } else {
+            // Exercise the real opening invalidator; ordinary OpenSession on
+            // an already retained session intentionally reuses its incarnation.
+            h.worker.inner.invalidate_workspace_opening(&key.workspace);
+        }
+        std::thread::sleep(Duration::from_millis(6));
+        h.worker.inner.run_once();
+        assert!(
+            matches!(request.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::StaleRevision)
+        );
+        assert_eq!(h.worker.state.next_preparation, 0);
+        drop(held);
+    }
+}
+
+#[test]
+fn first_witness_refuses_actual_resource_removal_and_replacement() {
+    for workspace in [false, true] {
+        for replace in [false, true] {
+            let mut h = harness();
+            let key = open_and_attach(&mut h, "admission-replacement");
+            let held = hold_poll(&mut h);
+            let request = h
+                .backend
+                .command(bounded(
+                    &h,
+                    &key,
+                    workspace,
+                    Instant::now() + PREPARATION_ADMISSION_BUDGET,
+                ))
+                .unwrap();
+            h.worker.inner.run_once();
+            h.worker.inner.remove_session(&key.session).unwrap();
+            if replace {
+                h.worker.inner.open_session(key.clone()).unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(6));
+            h.worker.inner.run_once();
+            assert!(
+                matches!(request.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if matches!(error.code, ErrorCode::NotOpen | ErrorCode::StaleRevision))
+            );
+            assert_eq!(h.worker.state.next_preparation, 0);
+            drop(held);
+        }
+    }
+}
+
+#[test]
+fn poison_starting_and_observed_generation_refuse_without_parking_or_effects() {
+    for workspace in [false, true] {
+        let mut h = harness();
+        let key = open_and_attach(&mut h, "admission-poison");
+        h.drain_runtime();
+        let runtime = h.worker.state.runtime.test_runtime();
+        assert!(
+            std::thread::spawn(move || {
+                let _guard = runtime.lock().unwrap();
+                panic!("controlled actual runtime mutex poison");
+            })
+            .join()
+            .is_err()
+        );
+        let request = h
+            .backend
+            .command(bounded(
+                &h,
+                &key,
+                workspace,
+                Instant::now() + PREPARATION_ADMISSION_BUDGET,
+            ))
+            .unwrap();
+        h.worker.inner.run_once();
+        assert!(
+            matches!(request.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::WorkerFailed)
+        );
+        assert_eq!(h.worker.state.next_preparation, 0);
+
+        let mut h = harness();
+        let key = h.session_key("admission-starting");
+        h.worker.state.offline_reader = Arc::new(|_| Ok(local_catalog("a")));
+        h.worker.open_session(key.clone()).unwrap();
+        let original = admit_test_prompt(&mut h, &key, "unsent original");
+        assert!(h.worker.state.runtime.is_starting(&key.session));
+        let request = h
+            .backend
+            .command(bounded(
+                &h,
+                &key,
+                workspace,
+                Instant::now() + PREPARATION_ADMISSION_BUDGET,
+            ))
+            .unwrap();
+        h.worker.inner.run_once();
+        assert!(
+            matches!(request.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Starting)
+        );
+        assert!(matches!(original.try_poll().unwrap(), RequestPoll::Pending));
+        assert_eq!(h.worker.state.next_preparation, 0);
+    }
+    let mut h = harness();
+    let key = open_and_attach(&mut h, "admission-generation");
+    let mut lease = h.worker.state.runtime.lease(&key.session).unwrap();
+    lease.generation += 1;
+    let request = h
+        .backend
+        .command(Command::PrepareSessionCloseAtBy {
+            session: key.clone(),
+            incarnation: h.worker.state.opening.open_epochs[&key.session],
+            lease: Some(lease),
+            admission_deadline: Instant::now() + PREPARATION_ADMISSION_BUDGET,
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    assert!(
+        matches!(request.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::StaleGeneration)
+    );
+    assert_eq!(h.worker.state.next_preparation, 0);
+}
+
+#[test]
+fn parked_pool_and_channel_have_separate_bounded_capacity_and_cancellation_releases_pool() {
+    for workspace in [false, true] {
+        let mut h = harness();
+        let key = open_and_attach(&mut h, "admission-capacity");
+        let held = hold_poll(&mut h);
+        let command = bounded(
+            &h,
+            &key,
+            workspace,
+            Instant::now() + PREPARATION_ADMISSION_BUDGET,
+        );
+        let requests: Vec<_> = (0..REQUEST_CAPACITY)
+            .map(|_| h.backend.command(command.clone()).unwrap())
+            .collect();
+        assert!(
+            matches!(h.backend.command(command.clone()), Err(error) if error.code == ErrorCode::QueueFull)
+        );
+        h.worker.inner.run_once();
+        assert!(
+            requests
+                .iter()
+                .all(|r| matches!(r.try_poll().unwrap(), RequestPoll::Pending))
+        );
+        let refused = h.backend.command(command.clone()).unwrap();
+        h.worker.inner.run_once();
+        assert!(
+            matches!(refused.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Busy && error.detail.contains("parked preparation capacity"))
+        );
+        for request in &requests {
+            assert_eq!(
+                h.backend.cancel(request.id()).unwrap(),
+                Cancellation::CancelledBeforeExecution
+            );
+        }
+        h.worker.inner.run_once();
+        let next = h.backend.command(command).unwrap();
+        h.worker.inner.run_once();
+        assert!(matches!(next.try_poll().unwrap(), RequestPoll::Pending));
+        h.backend.cancel(next.id()).unwrap();
+        h.worker.inner.run_once();
+        assert_eq!(h.worker.state.next_preparation, 0);
+        drop(held);
+    }
+}
+
+#[test]
+fn distant_deadline_is_clamped_to_new_backend_budget_and_probe_is_not_tight_spin() {
+    let mut h = harness();
+    let key = open_and_attach(&mut h, "admission-clamp");
+    let held = hold_poll(&mut h);
+    let request = h
+        .backend
+        .command(bounded(
+            &h,
+            &key,
+            true,
+            Instant::now() + Duration::from_secs(60),
+        ))
+        .unwrap();
+    let started = Instant::now();
+    h.worker.inner.run_once();
+    while started.elapsed() < PREPARATION_ADMISSION_BUDGET + Duration::from_millis(20) {
+        h.worker.inner.run_once();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        matches!(request.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::DeadlineExceeded)
+    );
+    assert_eq!(h.worker.state.next_preparation, 0);
+    drop(held);
+}
+
+#[test]
+fn unrelated_session_admission_does_not_invalidate_parked_session_witness() {
+    let mut h = harness();
+    let key = open_and_attach(&mut h, "admission-unrelated");
+    let held = hold_poll(&mut h);
+    let request = h
+        .backend
+        .command(bounded(
+            &h,
+            &key,
+            false,
+            Instant::now() + PREPARATION_ADMISSION_BUDGET,
+        ))
+        .unwrap();
+    h.worker.inner.run_once();
+    let unrelated = h
+        .backend
+        .command(Command::CreateSession {
+            workspace: h.workspace.clone(),
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    let RequestPoll::Ready(Ok(CommandResult::SessionCreated(unrelated))) =
+        unrelated.try_poll().unwrap()
+    else {
+        panic!("actual unrelated resource must be retained")
+    };
+    h.worker
+        .state
+        .registry
+        .assign_session(&h.workspace.workspace, unrelated.session)
+        .unwrap();
+    drop(held);
+    std::thread::sleep(Duration::from_millis(6));
+    h.worker.inner.run_once();
+    assert!(
+        matches!(request.try_poll().unwrap(), RequestPoll::Ready(Ok(CommandResult::SessionClosePrepared { session, .. })) if session == key)
+    );
+    assert_eq!(h.worker.state.next_preparation, 1);
+}
+
+#[test]
+fn original_preparation_completion_eviction_preserves_other_subsystem_ids_and_observer_result() {
+    let mut h = harness();
+    let key = open_and_attach(&mut h, "admission-retention");
+    let legacy = h
+        .backend
+        .command(Command::OpenSession {
+            session: key.clone(),
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    let request = h
+        .backend
+        .command(bounded(
+            &h,
+            &key,
+            false,
+            Instant::now() + PREPARATION_ADMISSION_BUDGET,
+        ))
+        .unwrap();
+    assert_eq!(
+        h.backend.cancel(request.id()).unwrap(),
+        Cancellation::CancelledBeforeExecution
+    );
+    h.worker.inner.run_once();
+    assert!(
+        h.backend
+            .inner
+            .command_completions
+            .lock()
+            .unwrap()
+            .contains_key(request.id())
+    );
+    for _ in 0..OUTCOME_CAPACITY {
+        let query = h.backend.query(Query::Registry).unwrap();
+        h.worker.inner.run_once();
+        assert!(matches!(
+            query.try_poll().unwrap(),
+            RequestPoll::Ready(Ok(_))
+        ));
+    }
+    let completions = h.backend.inner.command_completions.lock().unwrap();
+    assert!(!completions.contains_key(request.id()));
+    assert!(
+        completions.contains_key(legacy.id()),
+        "other subsystem retention remains unchanged"
+    );
+    drop(completions);
+    assert!(
+        matches!(request.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Cancelled)
+    );
+    let expired = h
+        .backend
+        .query(Query::RequestOutcome {
+            request: request.id().clone(),
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    assert!(matches!(
+        expired.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(QueryResult::RequestOutcome(
+            minipi_api::requests::RetainedOutcome::Expired
+        )))
+    ));
+}

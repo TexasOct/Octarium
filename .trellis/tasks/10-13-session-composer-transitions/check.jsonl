@@ -1,0 +1,7 @@
+{"file":".trellis/spec/backend/session-settings-contract.md","reason":"Verify confirmed current-runtime choices, context and failure recovery"}
+{"file":".trellis/spec/backend/first-prompt-delivery-contract.md","reason":"Verify actual once-only startup and prompt delivery identity/order"}
+{"file":".trellis/spec/backend/queue-control-contract.md","reason":"Verify Stop sequencing and queue restoration"}
+{"file":".trellis/spec/backend/ui-module-guidelines.md","reason":"Verify visible draft continuity, images, slot ownership and original-source preservation"}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Require source-bound GPUI/Backend evidence and honest validation scope"}
+{"file":".trellis/spec/backend/directory-structure.md","reason":"Affected-package compilation, tests and lint"}
+{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"Review producer-consumer flow across retained source boundaries"}

@@ -31,10 +31,10 @@ pub mod sizing {
     use gpui_kit::{Pixels, px};
     pub const APPEARANCE_PREVIEW_HEIGHT: Pixels = px(68.0);
     pub const APPEARANCE_PREVIEW_SCENE_HEIGHT: Pixels = px(28.0);
-    /// Content width of the appearance popover. The mode tiles share it in one
-    /// row and the swatches wrap inside it, matching the rail panel it replaces.
-    pub const APPEARANCE_POPOVER_WIDTH: Pixels = px(240.0);
-    pub const SWATCH_TILE: Pixels = px(44.0);
+    pub const SETTINGS_WIDTH: Pixels = px(920.0);
+    pub const SETTINGS_HEIGHT: Pixels = px(800.0);
+    pub const SETTINGS_APPEARANCE_SAMPLE_HEIGHT: Pixels = px(200.0);
+    pub const SETTINGS_SYNTAX_SAMPLE_HEIGHT: Pixels = px(320.0);
     pub const SWATCH_SAMPLE: Pixels = px(28.0);
     pub const TEXTAREA_HEIGHT: Pixels = px(92.0);
     pub const SESSION_CONTENT_MAX_WIDTH: Pixels = px(880.0);
@@ -84,8 +84,9 @@ pub mod shape {
     pub const PREVIEW_TILE: Pixels = px(12.0);
     pub const OVERLAY: Pixels = PREVIEW_TILE;
     pub const APPEARANCE_PANEL: Pixels = px(16.0);
-    pub const PANEL: Pixels = APPEARANCE_PANEL;
-    pub const MAJOR_SURFACE: Pixels = px(20.0);
+    // Workspace containers share the radius of their inset Dock controls.
+    pub const PANEL: Pixels = CONTROL;
+    pub const MAJOR_SURFACE: Pixels = PANEL;
     pub const FULL: Pixels = px(9999.0);
 }
 

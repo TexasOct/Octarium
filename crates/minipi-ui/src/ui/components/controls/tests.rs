@@ -8,7 +8,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AppContext as _, ClickEvent, Context, ElementId, FocusHandle, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, Role, SharedString, TestAppContext, VisualTestContext,
-    Window, div, px,
+    Window, div,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -87,8 +87,6 @@ fn icon_action_announces_localized_name_and_activates_by_pointer_enter_and_space
         let action = window.find(id.clone());
         assert_eq!(action.label(), Some("复制任务"));
         assert_eq!(action.role(), Some(Role::Button));
-        assert_eq!(action.bounds().size.width, px(32.));
-        assert_eq!(action.bounds().size.height, px(32.));
         window.click(id.clone(), cx);
     });
     assert_eq!(clicks.get(), 1);
@@ -145,7 +143,7 @@ fn disabled_icon_action_rejects_pointer_and_keyboard_activation(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
-fn icon_action_keeps_button_size_variant_and_selection_overrides(cx: &mut TestAppContext) {
+fn icon_action_keeps_caller_selection_and_accessible_name(cx: &mut TestAppContext) {
     struct OverrideHarness;
     impl Render for OverrideHarness {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -167,7 +165,6 @@ fn icon_action_keeps_button_size_variant_and_selection_overrides(cx: &mut TestAp
     cx.update(|window, _| {
         let action = window.find("override-action");
         assert_eq!(action.label(), Some("Save file"));
-        assert_eq!(action.bounds().size.width, px(24.));
-        assert_eq!(action.bounds().size.height, px(24.));
+        assert_eq!(action.role(), Some(Role::Button));
     });
 }

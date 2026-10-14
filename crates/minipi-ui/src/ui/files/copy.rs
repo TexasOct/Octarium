@@ -11,6 +11,9 @@ use crate::i18n::{
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum FilesText {
+    Language,
+    AutomaticLanguage,
+    PlainText,
     Draft,
     EmptyFolder,
     Loading,
@@ -57,6 +60,9 @@ pub(crate) type FilesCopy = Rc<dyn Fn(FilesText) -> String>;
 pub(in crate::ui) fn translate(i18n: &mut I18n, text: FilesText) -> String {
     use FilesText as F;
     let (id, args): (MessageId, Vec<(&'static str, UiValue)>) = match text {
+        F::Language => (MessageId::SyntaxLanguage, vec![]),
+        F::AutomaticLanguage => (MessageId::SyntaxAutomatic, vec![]),
+        F::PlainText => (MessageId::SyntaxPlainText, vec![]),
         F::Draft => (MessageId::FileDraft, vec![]),
         F::EmptyFolder => (MessageId::FileEmptyFolder, vec![]),
         F::Loading | F::StatusLoading => (MessageId::FileLoading, vec![]),

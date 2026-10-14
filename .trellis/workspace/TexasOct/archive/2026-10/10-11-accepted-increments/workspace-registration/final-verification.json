@@ -1,0 +1,128 @@
+{
+  "backend": {
+    "name": "backend-final",
+    "args": [
+      "test",
+      "-p",
+      "minipi-backend",
+      "--lib",
+      "--locked",
+      "--offline",
+      "-j1",
+      "--",
+      "--test-threads=1"
+    ],
+    "start": "2026-10-11T15:10:20.869Z",
+    "end": "2026-10-11T15:11:41.343Z",
+    "exit": 0,
+    "signal": null,
+    "summary": [
+      "test result: ok. 468 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 72.93s"
+    ],
+    "stderrTail": [
+      "   Compiling minipi-backend v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-backend)",
+      "    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.65s",
+      "     Running unittests src/lib.rs (/tmp/mpi-check/target/debug/build/minipi-backend/534efceab50dcb4e/out/minipi_backend-534efceab50dcb4e)",
+      ""
+    ]
+  },
+  "ui": {
+    "name": "ui-app-final",
+    "args": [
+      "test",
+      "-p",
+      "minipi-ui",
+      "--lib",
+      "ui::app::tests::",
+      "--locked",
+      "--offline",
+      "-j1",
+      "--",
+      "--test-threads=1"
+    ],
+    "start": "2026-10-11T15:14:02.697Z",
+    "end": "2026-10-11T15:15:11.198Z",
+    "exit": 0,
+    "signal": null,
+    "summary": [
+      "test result: ok. 126 passed; 0 failed; 0 ignored; 0 measured; 526 filtered out; finished in 42.52s"
+    ],
+    "stderrTail": [
+      "   Compiling minipi-backend v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-backend)",
+      "   Compiling minipi-ui v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-ui)",
+      "    Finished `test` profile [unoptimized + debuginfo] target(s) in 24.63s",
+      "warning: the following packages contain code that will be rejected by a future version of Rust: block v0.1.6",
+      "note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`",
+      "     Running unittests src/lib.rs (/tmp/mpi-check/target/debug/build/minipi-ui/4d92a7b09f9d8a4c/out/minipi_ui-4d92a7b09f9d8a4c)",
+      ""
+    ]
+  },
+  "clippy": {
+    "name": "clippy-final",
+    "args": [
+      "clippy",
+      "-p",
+      "minipi-backend",
+      "-p",
+      "minipi-ui",
+      "--lib",
+      "--tests",
+      "--locked",
+      "--offline",
+      "-j1",
+      "--",
+      "-D",
+      "warnings"
+    ],
+    "start": "2026-10-11T15:18:17.589Z",
+    "end": "2026-10-11T15:18:30.883Z",
+    "exit": 0,
+    "signal": null,
+    "summary": [],
+    "stderrTail": [
+      "    Checking minipi-backend v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-backend)",
+      "    Checking minipi-ui v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-ui)",
+      "    Finished `dev` profile [unoptimized + debuginfo] target(s) in 13.21s",
+      "warning: the following packages contain code that will be rejected by a future version of Rust: block v0.1.6",
+      "note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`",
+      ""
+    ]
+  },
+  "release": {
+    "args": [
+      "build",
+      "-p",
+      "minipi-desktop",
+      "--bin",
+      "minipi-ui",
+      "--release",
+      "--locked",
+      "--offline",
+      "-j1"
+    ],
+    "start": "2026-10-11T15:23:29.265Z",
+    "end": "2026-10-11T15:24:30.373Z",
+    "exit": 0,
+    "signal": null,
+    "stderrTail": [
+      "   Compiling minipi-backend v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-backend)",
+      "   Compiling minipi-ui v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-ui)",
+      "   Compiling minipi-desktop v0.1.0 (/Users/texas/Workspace/minipi-ui/apps/minipi-desktop)",
+      "    Finished `release` profile [optimized] target(s) in 1m 01s",
+      "warning: the following packages contain code that will be rejected by a future version of Rust: block v0.1.6",
+      "note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`",
+      ""
+    ]
+  },
+  "stagedEntriesPreserved": true,
+  "cachedPatchPreserved": true,
+  "rawIndexPreserved": true,
+  "newRegistrationTrailingWhitespace": false,
+  "binary": {
+    "path": "/Users/texas/Workspace/minipi-ui/target/release/minipi-ui",
+    "bytes": 35312816,
+    "sha256": "8c94a2f122d8f824fbdad68b3430b652fbfb094db1c9c1e872c40a070e76e862"
+  },
+  "noNativeLaunch": true,
+  "noNewCommit": true
+}

@@ -31,7 +31,7 @@ fn setup(
     std::fs::create_dir(directory.path().join("src")).unwrap();
     std::fs::write(directory.path().join("src/go.mod"), "module example\n").unwrap();
     let service = WorkspaceService::new(directory.path()).unwrap();
-    let (view, cx) = cx.add_window_view(AppView::new);
+    let (view, cx) = cx.add_window_view(crate::ui::test_support::app::new_isolated_app);
     cx.update(|window, cx| {
         let view = view.clone();
         window.replace_root(cx, move |window, cx| Root::new(view, window, cx));

@@ -8,6 +8,7 @@
 
 use minipi_api::{BackendId, WorkspaceKey};
 use minipi_domain::settings::appearance::{AppearancePreference, ThemePreset};
+use minipi_domain::settings::syntax::{FileLanguageOverrides, SyntaxThemePreferences};
 use minipi_domain::workspace::{ProjectId, WorkspaceId};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -32,6 +33,38 @@ pub struct ClientBackendState {
     pub workspace_order: Vec<WorkspaceId>,
     /// Neutral dock/navigator snapshots keyed by workspace identity.
     pub snapshots: HashMap<WorkspaceId, WorkspaceSnapshot>,
+    /// File view preferences; no file content or backend definitions.
+    #[serde(default, deserialize_with = "deserialize_file_languages")]
+    pub file_languages: HashMap<WorkspaceId, FileLanguageOverrides>,
+}
+
+fn deserialize_file_languages<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<HashMap<WorkspaceId, FileLanguageOverrides>, D::Error> {
+    struct Visitor;
+    impl<'de> serde::de::Visitor<'de> for Visitor {
+        type Value = HashMap<WorkspaceId, FileLanguageOverrides>;
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("unique workspace file-language preferences")
+        }
+        fn visit_map<M: serde::de::MapAccess<'de>>(
+            self,
+            mut map: M,
+        ) -> Result<Self::Value, M::Error> {
+            let mut result = HashMap::new();
+            while let Some((id, overrides)) =
+                map.next_entry::<WorkspaceId, FileLanguageOverrides>()?
+            {
+                if result.insert(id, overrides).is_some() {
+                    return Err(serde::de::Error::custom(
+                        "duplicate file-language workspace",
+                    ));
+                }
+            }
+            Ok(result)
+        }
+    }
+    deserializer.deserialize_map(Visitor)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -42,6 +75,8 @@ pub struct ClientStateV4 {
     pub appearance: AppearancePreference,
     pub theme_preset: ThemePreset,
     pub locale_override: Option<String>,
+    #[serde(default)]
+    pub syntax_themes: SyntaxThemePreferences,
     /// `None` remains unselected; it is never derived from the process dir.
     pub active_workspace: Option<WorkspaceKey>,
     pub backends: Vec<ClientBackendState>,
@@ -56,12 +91,14 @@ impl ClientStateV4 {
             appearance: AppearancePreference::System,
             theme_preset: ThemePreset::Teal,
             locale_override: None,
+            syntax_themes: SyntaxThemePreferences::default(),
             active_workspace: None,
             backends: vec![ClientBackendState {
                 backend_id,
                 project_order: Vec::new(),
                 workspace_order: Vec::new(),
                 snapshots: HashMap::new(),
+                file_languages: HashMap::new(),
             }],
         }
     }
@@ -90,6 +127,9 @@ impl ClientStateV4 {
         }
         if self.backends.len() > MAX_CLIENT_BACKENDS {
             return Err(ClientStateError::TooManyBackends);
+        }
+        if !self.syntax_themes.is_valid() {
+            return Err(ClientStateError::InvalidSyntaxTheme);
         }
         let mut seen = HashSet::new();
         for entry in &self.backends {
@@ -131,6 +171,14 @@ impl ClientStateV4 {
             .map_err(|_| ClientStateError::InvalidOrder)?;
         validate_order_references(&entry.workspace_order, backend.workspaces.keys().cloned())
             .map_err(|_| ClientStateError::InvalidOrder)?;
+        if entry.file_languages.len() > MAX_WORKSPACES
+            || entry
+                .file_languages
+                .keys()
+                .any(|id| !backend.workspaces.contains_key(id))
+        {
+            return Err(ClientStateError::FileLanguageWithoutWorkspace);
+        }
         for (workspace_id, snapshot) in &entry.snapshots {
             let Some(definition) = backend.workspaces.get(workspace_id) else {
                 return Err(ClientStateError::SnapshotWithoutWorkspace);
@@ -170,7 +218,10 @@ fn validate_order_references<T: Eq + std::hash::Hash + Clone>(
 ) -> Result<(), ()> {
     let expected: HashSet<_> = keys.collect();
     let actual: HashSet<_> = order.iter().cloned().collect();
-    if actual != expected || actual.len() != order.len() {
+    // Registry additions are durable before clients learn their identities.
+    // Existing client order remains valid during that interval; it may only
+    // reference registered identities and must still reject duplicates.
+    if !actual.is_subset(&expected) || actual.len() != order.len() {
         Err(())
     } else {
         Ok(())
@@ -187,6 +238,8 @@ pub enum ClientStateError {
     UnsupportedVersion(u32),
     InvalidGeneration,
     InvalidLocale,
+    InvalidSyntaxTheme,
+    FileLanguageWithoutWorkspace,
     TooManyBackends,
     DuplicateBackend,
     UnknownActiveBackend,

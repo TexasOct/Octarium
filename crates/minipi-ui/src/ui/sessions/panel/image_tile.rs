@@ -1,6 +1,4 @@
 //! Cached image frames. Callers own gallery allocation, captions and viewer state.
-// Staged foundation: production callers remain behind the migration confirmation.
-#![allow(dead_code)]
 
 use super::information::{IMAGE_THUMBNAIL_HEIGHT, IMAGE_THUMBNAIL_WIDTH, ImageOpenSink};
 use super::rows::{GALLERY_SINGLE_TILE_HEIGHT, GALLERY_TILE_HEIGHT};
@@ -34,6 +32,7 @@ pub(super) struct ImageTile {
     label: SharedString,
     fallback: SharedString,
     presentation: Presentation,
+    inherit_fallback_tone: bool,
     open: Option<(ImageOpenSink, SharedString)>,
 }
 
@@ -51,6 +50,7 @@ impl ImageTile {
             label: label.into(),
             fallback: fallback.into(),
             presentation,
+            inherit_fallback_tone: false,
             open: None,
         }
     }
@@ -66,11 +66,18 @@ impl ImageTile {
         self
     }
 
+    /// Prose galleries inherit their caller's foreground, including user bubbles.
+    pub(super) fn inherit_fallback_tone(mut self) -> Self {
+        self.inherit_fallback_tone = true;
+        self
+    }
+
     /// Returns a composable frame; gallery callers retain flex and row geometry.
     pub(super) fn render(
         self,
         tokens: &MaterialTokens,
     ) -> gpui_kit::base::ObservedElement<gpui_kit::Stateful<Div>> {
+        let inherit_fallback_tone = self.inherit_fallback_tone;
         let fallback = self.fallback;
         let tone = match self.presentation {
             Presentation::Thumbnail => tokens.on_surface_variant,
@@ -100,13 +107,14 @@ impl ImageTile {
                 .object_fit(self.presentation.fit())
                 .with_fallback(move || {
                     // Scoped below the tile, so repeated gallery fallbacks remain distinct.
-                    div()
+                    let mut fallback_element = div()
                         .id("image-tile-fallback")
                         .test_support()
-                        .aria_label(fallback.clone())
-                        .text_color(tone)
-                        .child(fallback.clone())
-                        .into_any_element()
+                        .aria_label(fallback.clone());
+                    if !inherit_fallback_tone {
+                        fallback_element = fallback_element.text_color(tone);
+                    }
+                    fallback_element.child(fallback.clone()).into_any_element()
                 }),
         );
         if let Some((open, description)) = self.open {

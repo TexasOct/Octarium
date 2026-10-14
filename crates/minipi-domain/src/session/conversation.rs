@@ -72,6 +72,7 @@ impl TimelineItem {
                     && history.tool_name == live.tool_name
                     && history.is_error == live.is_error
                     && history.stop_reason == live.stop_reason
+                    && history.error_message == live.error_message
                     && history.custom_type == live.custom_type
                     && history.details == live.details
             }
@@ -160,6 +161,14 @@ pub enum ConversationPhase {
     Aborted,
 }
 
+impl ConversationPhase {
+    /// Terminal presentation may retain a failed outcome. Runtime settlement
+    /// still belongs to the actual AgentSettled event.
+    pub fn is_finished(&self) -> bool {
+        matches!(self, Self::Settled | Self::Failed)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HistoryApplyMode {
     Full,
@@ -176,6 +185,105 @@ pub struct ConversationDrafts {
     pub prompt: String,
     pub steer: String,
     pub follow_up: String,
+    pub prompt_images: Vec<super::PromptImage>,
+    pub steer_images: Vec<super::PromptImage>,
+    pub follow_up_images: Vec<super::PromptImage>,
+}
+
+impl ConversationDrafts {
+    pub fn draft(&self, mode: super::DraftMode) -> &str {
+        match mode {
+            super::DraftMode::Prompt => &self.prompt,
+            super::DraftMode::Steer => &self.steer,
+            super::DraftMode::FollowUp => &self.follow_up,
+        }
+    }
+
+    pub fn set_draft(&mut self, mode: super::DraftMode, text: String) {
+        *match mode {
+            super::DraftMode::Prompt => &mut self.prompt,
+            super::DraftMode::Steer => &mut self.steer,
+            super::DraftMode::FollowUp => &mut self.follow_up,
+        } = text;
+    }
+
+    pub fn draft_images(&self, mode: super::DraftMode) -> &[super::PromptImage] {
+        match mode {
+            super::DraftMode::Prompt => &self.prompt_images,
+            super::DraftMode::Steer => &self.steer_images,
+            super::DraftMode::FollowUp => &self.follow_up_images,
+        }
+    }
+
+    pub fn set_draft_images(&mut self, mode: super::DraftMode, images: Vec<super::PromptImage>) {
+        *match mode {
+            super::DraftMode::Prompt => &mut self.prompt_images,
+            super::DraftMode::Steer => &mut self.steer_images,
+            super::DraftMode::FollowUp => &mut self.follow_up_images,
+        } = images;
+    }
+
+    /// Replace both halves only while the slot still belongs to this payload.
+    pub fn replace_if_matches(
+        &mut self,
+        mode: super::DraftMode,
+        text: &str,
+        images: &[super::PromptImage],
+        replacement: String,
+        replacement_images: Vec<super::PromptImage>,
+    ) -> bool {
+        if self.draft(mode) != text || self.draft_images(mode) != images {
+            return false;
+        }
+        self.set_draft(mode, replacement);
+        self.set_draft_images(mode, replacement_images);
+        true
+    }
+
+    /// Restore returned work alongside edits made while delivery was pending.
+    pub fn restore_payload(
+        &mut self,
+        mode: super::DraftMode,
+        text: String,
+        images: Vec<super::PromptImage>,
+    ) {
+        let current = self.draft(mode).to_owned();
+        let current_images = self.draft_images(mode).to_vec();
+        let same_text = current.trim() == text.trim();
+        if same_text && current_images == images {
+            return;
+        }
+        let replacement = if same_text {
+            current.clone()
+        } else {
+            match (current.trim().is_empty(), text.trim().is_empty()) {
+                (true, _) => text,
+                (_, true) => current.clone(),
+                _ => format!("{current}\n\n{text}"),
+            }
+        };
+        let mut replacement_images = current_images.clone();
+        for (index, image) in images.iter().enumerate() {
+            let returned_count = images[..=index]
+                .iter()
+                .filter(|candidate| *candidate == image)
+                .count();
+            let retained_count = current_images
+                .iter()
+                .filter(|candidate| *candidate == image)
+                .count();
+            if returned_count > retained_count {
+                replacement_images.push(image.clone());
+            }
+        }
+        self.replace_if_matches(
+            mode,
+            &current,
+            &current_images,
+            replacement,
+            replacement_images,
+        );
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -1,5 +1,21 @@
 # Workspace switching and retained resources
 
+## Pending selection policy revision
+
+The user now requires running agents to survive ordinary workspace selection.
+The proposed [backend retention design](../../tasks/10-04-extract-backend-capabilities/research/workspace-agent-retention-design.md)
+defines application-owned workspace slots and a foreground-only selection route.
+It is design-only pending implementation review. Ordinary selection must not be
+migrated to the delivered release/rebind protocol described below.
+
+Sections 1 through 7 record the current legacy stop-before-mount implementation.
+Their session/file teardown ordering remains the basis for explicit close and
+project removal, but is superseded as the target for ordinary selection by the
+linked design. Backend exact-release and headless host-binding PASS records retain
+their original bounded scope and provenance; neither establishes agent retention
+across workspace selection. Keep these distinctions when implementing or reviewing
+the next typed production controller and switch route.
+
 Bounded backend StopWork/ClearQueue now has independent PASS under
 [queue control](./queue-control-contract.md). Its typed returned-text retention
 does not accept production composer restoration or workspace/close UI routing.
@@ -467,3 +483,15 @@ correct: observe original deadline -> retain first failure and worker -> genuine
 wrong: recovery error -> retry until success
 correct: prove eligible original failure and healthy pending cleanup -> join -> recover once
 ```
+
+## Accepted captured runtime composition policy
+
+The [composition contract](./runtime-dependency-composition-contract.md#3-contracts)
+requires genuine initial/candidate/recovery `factory: None` paths to clone
+captured dependencies and raw session-root policy. Host allocates fresh service
+identities, resolves each target root, and uses its existing threaded spawner.
+None invokes neither boundary and substitutes no cwd. Exact release, fences,
+draining, physical outgoing/candidate join proofs, retained cleanup failures,
+validation and immutable deadlines remain host responsibilities. Client session
+draft Arc and stores remain intact. This bounded PASS does not close detached
+physical-worker joining, typed owning switch integration or whole-task gates.

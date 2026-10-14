@@ -92,6 +92,7 @@ pub fn plan_generation(
         appearance: source.appearance,
         theme_preset: source.theme_preset,
         locale_override: source.locale_override.clone(),
+        syntax_themes: Default::default(),
         active_workspace: source.active_workspace.clone().map(|workspace| {
             minipi_api::WorkspaceKey {
                 backend: backend_id.clone(),
@@ -103,6 +104,7 @@ pub fn plan_generation(
             project_order: source.project_order.clone(),
             workspace_order: source.workspace_order.clone(),
             snapshots: source.snapshots.clone(),
+            file_languages: Default::default(),
         }],
     };
     client_state
@@ -231,6 +233,24 @@ pub fn client_view_from_published(published: &PublishedGeneration) -> UiStateV3 
         .backends
         .iter()
         .find(|entry| entry.backend_id == backend.backend_id);
+    let mut project_order = entry.map(|e| e.project_order.clone()).unwrap_or_default();
+    let mut projects: Vec<_> = backend
+        .projects
+        .keys()
+        .filter(|id| !project_order.contains(id))
+        .cloned()
+        .collect();
+    projects.sort_by(|a, b| a.as_path().cmp(b.as_path()));
+    project_order.extend(projects);
+    let mut workspace_order = entry.map(|e| e.workspace_order.clone()).unwrap_or_default();
+    let mut workspaces: Vec<_> = backend
+        .workspaces
+        .keys()
+        .filter(|id| !workspace_order.contains(id))
+        .cloned()
+        .collect();
+    workspaces.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+    workspace_order.extend(workspaces);
     UiStateV3 {
         version: super::schema::METADATA_VERSION,
         appearance: client.appearance,
@@ -241,9 +261,9 @@ pub fn client_view_from_published(published: &PublishedGeneration) -> UiStateV3 
             .as_ref()
             .map(|key| key.workspace.clone()),
         projects: backend.projects.clone(),
-        project_order: entry.map(|e| e.project_order.clone()).unwrap_or_default(),
+        project_order,
         workspaces: backend.workspaces.clone(),
-        workspace_order: entry.map(|e| e.workspace_order.clone()).unwrap_or_default(),
+        workspace_order,
         snapshots: entry.map(|e| e.snapshots.clone()).unwrap_or_default(),
     }
 }

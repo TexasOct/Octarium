@@ -68,6 +68,8 @@ pub enum SessionEvent {
         raw: Value,
     },
     ExtensionRequest(ExtensionRequest),
+    Subagents(super::subagents::SubagentEvent),
+    SessionLiveness(super::subagents::SessionLiveness),
     ExtensionNotification {
         message: String,
         level: ExtensionNotificationLevel,

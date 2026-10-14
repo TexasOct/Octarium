@@ -25,6 +25,7 @@ pub struct RecordedSelection {
 pub struct SavedHistory {
     pub batch: HistoryBatch,
     pub selection: RecordedSelection,
+    pub observation: Box<minipi_domain::session::subagents::observation::RetainedObservation>,
 }
 
 pub fn read_saved_history(path: &Path, expected: &SessionId) -> Result<SavedHistory> {
@@ -128,8 +129,13 @@ pub fn read_saved_history(path: &Path, expected: &SessionId) -> Result<SavedHist
             _ => {}
         }
     }
-    Ok(SavedHistory { batch, selection })
+    Ok(SavedHistory {
+        batch,
+        selection,
+        observation: Box::new(observation::read(path, expected)),
+    })
 }
+mod observation;
 
 #[cfg(test)]
 mod tests {

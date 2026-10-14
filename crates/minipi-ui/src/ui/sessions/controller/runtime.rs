@@ -9,19 +9,15 @@ use super::{
 };
 
 impl<R: SessionRuntime + 'static> SessionController<R> {
-    /// Releases attached runtimes that have remained settled and idle for at
-    /// least `grace`. Resources and panels remain open; only their process
-    /// attachment is detached. A contended shared runtime mutex defers work
-    /// until a later tick without losing the original idle timestamp.
-    pub(in crate::ui) fn tick_idle<C: AppContext>(
+    /// Expire timed extension dialogs without releasing their parent runtime.
+    pub(in crate::ui) fn tick_extension_deadlines<C: AppContext>(
         &mut self,
         now: Instant,
-        grace: Duration,
         cx: &mut C,
     ) {
-        // Expire timed extension dialogs on the owning resource. Expiration
-        // makes it idle only when the conversation reducer has no other work;
-        // this tick is also the controller's safe deadline boundary.
+        if self.backend_authority.is_some() {
+            return;
+        }
         for owned in self.sessions.values() {
             let expired = owned.resource.read_with(cx, |resource, _| {
                 matches!(resource.close_phase(), ClosePhase::Open)
@@ -39,7 +35,18 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
                 });
             }
         }
+    }
 
+    /// Inject the former idle retirement policy for lifecycle recovery tests.
+    /// Production maintenance keeps started runtimes attached until teardown.
+    #[cfg(test)]
+    pub(in crate::ui) fn tick_idle<C: AppContext>(
+        &mut self,
+        now: Instant,
+        grace: Duration,
+        cx: &mut C,
+    ) {
+        self.tick_extension_deadlines(now, cx);
         let mut candidates = Vec::new();
         for (id, owned) in &mut self.sessions {
             if owned
@@ -51,7 +58,7 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
             let (generation, idle) = owned.resource.read_with(cx, |resource, _| {
                 (
                     resource.runtime_generation(),
-                    !resource.has_active_work()
+                    !resource.has_retained_work()
                         && matches!(resource.close_phase(), ClosePhase::Open),
                 )
             });
@@ -91,7 +98,7 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
             };
             let still_matches = owned.resource.read_with(cx, |resource, _| {
                 resource.runtime_generation() == Some(generation)
-                    && !resource.has_active_work()
+                    && !resource.has_retained_work()
                     && !resource.workspace_switch_prepared()
                     && matches!(resource.close_phase(), ClosePhase::Open)
             });
@@ -99,14 +106,19 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
                 continue;
             }
             owned.host.idle_release_generation = Some(generation);
+            self.invalidate_inspection(&id);
             self.stop_async(id, generation);
         }
     }
 
     /// Expire stalled starts and retry unsent user intents without blocking a
     /// frame on the shared supervisor. The drain invokes this once per pass;
-    /// the shell's subsequent idle-release tick must not invoke it again.
+    /// the shell's subsequent maintenance pass must not invoke it again.
     pub(in crate::ui) fn tick_startups<C: AppContext>(&mut self, now: Instant, cx: &mut C) {
+        if self.backend_authority.is_some() {
+            return;
+        }
+        self.tick_inspections(now, cx);
         self.tick_settings(now, cx);
         let expired: Vec<_> = self
             .sessions
@@ -145,9 +157,8 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
                 });
                 continue;
             }
-            // These intents were never accepted. Leave the panel's draft in
-            // place, but do not automatically replay it on a later start.
-            owned.host.pending_prompt = None;
+            // fail_start restores this unsent intent if the panel cleared its
+            // draft, then retires it so a later start cannot replay it.
             #[cfg(test)]
             {
                 owned.pending_rename = None;
@@ -168,6 +179,27 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
                 // A close decision pauses retries; Cancel resumes them. Confirm
                 // removes the owning session and cannot revive this reservation.
                 continue;
+            }
+            if self.refuse_uncertain_deferred(&id, cx) {
+                continue;
+            }
+            if self.sessions[&id].host.idle_release_generation.is_some() {
+                // The stop worker still owns this exact generation. Waiting
+                // for its acknowledgement spends no startup/delivery retries.
+                continue;
+            }
+            if self.sessions[&id].host.pending_prompt.is_some()
+                && self.sessions[&id].host.start_token.is_none()
+                && !self.sessions[&id]
+                    .resource
+                    .read_with(cx, |r, _| r.has_runtime())
+            {
+                self.sessions
+                    .get_mut(&id)
+                    .expect("open")
+                    .host
+                    .start_retry
+                    .get_or_insert(0);
             }
             if let Some(attempts) = self
                 .sessions
@@ -230,6 +262,7 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
         message: String,
         cx: &mut C,
     ) {
+        self.restore_unsent_prompt(id, cx);
         if let Some(owned) = self.sessions.get_mut(id) {
             owned.host.last_feedback = Some(CommandFeedback::StartFailed(message.clone()));
             owned.host.pending_prompt = None;
@@ -287,10 +320,16 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
         id: &SessionId,
         cx: &mut C,
     ) -> Result<RuntimeReady, CommandFeedback> {
+        if self.backend_authority.is_some() {
+            return Err(CommandFeedback::InvalidCommand);
+        }
         let Some(owned) = self.sessions.get(id) else {
             return Err(CommandFeedback::NotOpen);
         };
-        if owned.host.quarantined.is_some() || self.retiring_starts.contains_key(id) {
+        if owned.host.quarantined.is_some()
+            || owned.host.idle_release_generation.is_some()
+            || self.retiring_starts.contains_key(id)
+        {
             return Err(CommandFeedback::Stopping);
         }
         let resource = owned.resource.clone();
@@ -303,10 +342,15 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
         ) {
             return Err(CommandFeedback::Stopping);
         }
-        if resource.read_with(cx, |resource, _| resource.has_runtime()) {
+        if let Some(generation) =
+            resource.read_with(cx, |resource, _| resource.runtime_generation())
+            && !self.reconcile_missing_runtime(id, generation, cx)?
+        {
             return Ok(RuntimeReady::Attached);
         }
-        if owned.history_loading || resource.read_with(cx, |r, _| r.settings.catalog_loading) {
+        if self.sessions[id].history_loading
+            || resource.read_with(cx, |r, _| r.settings.catalog_loading)
+        {
             self.sessions
                 .get_mut(id)
                 .expect("open")
@@ -410,6 +454,53 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
         Ok(RuntimeReady::Starting)
     }
 
+    /// An authoritative absence may retire only the attachment we inspected.
+    /// Provider errors and a live/stopping replacement never authorize recovery.
+    pub(super) fn reconcile_missing_runtime<C: AppContext>(
+        &mut self,
+        id: &SessionId,
+        generation: u64,
+        cx: &mut C,
+    ) -> Result<bool, CommandFeedback> {
+        let status = self.lock_ui()?.status(id);
+        match status {
+            RuntimeStatus::Running { generation: live } if live == generation => return Ok(false),
+            RuntimeStatus::Running { .. } | RuntimeStatus::Stopping { .. } => {
+                return Err(CommandFeedback::Stopping);
+            }
+            RuntimeStatus::NotRunning => {}
+        }
+        let eligible = self.sessions.get(id).is_some_and(|owned| {
+            owned.host.idle_release_generation.is_none()
+                && owned.host.quarantined.is_none()
+                && !self.retiring_starts.contains_key(id)
+                && owned.resource.read_with(cx, |r, _| {
+                    r.runtime_generation() == Some(generation)
+                        && matches!(r.close_phase(), ClosePhase::Open)
+                        && !r.workspace_switch_prepared()
+                        && !r.settings.operation.as_ref().is_some_and(|op| {
+                            matches!(
+                                op.stage,
+                                crate::sessions::SettingsStage::Setting
+                                    | crate::sessions::SettingsStage::Synchronizing
+                            )
+                        })
+                })
+        });
+        if !eligible {
+            return Err(CommandFeedback::Stopping);
+        }
+        self.route_event(
+            super::RuntimeEvent {
+                session_id: id.clone(),
+                generation,
+                kind: super::RuntimeEventKind::Exited { code: None },
+            },
+            cx,
+        );
+        Ok(true)
+    }
+
     /// Attaches a worker-accepted generation only after the receive side has
     /// matched its token against the still-open resource. This is the single
     /// seed point for each accepted generation.
@@ -431,6 +522,7 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
         if resource.read_with(cx, |resource, _| resource.has_runtime()) {
             return Ok(());
         }
+        self.invalidate_inspection(id);
         if let Some(owned) = self.sessions.get_mut(id) {
             owned.catalog_token = 0;
             owned.history_loaded = false;
@@ -491,6 +583,9 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
     /// remains. The batch is delivered even when empty: the receive side
     /// clears its in-flight marker from that message.
     pub(in crate::ui) fn request_poll(&mut self) -> bool {
+        if self.backend_authority.is_some() {
+            return false;
+        }
         if self.poll_in_flight || !self.poll_batch.is_empty() || !self.events.is_empty() {
             return false;
         }
@@ -543,6 +638,9 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
         now: impl Fn() -> Instant,
         cx: &mut C,
     ) -> DrainResult {
+        if self.backend_authority.is_some() {
+            return self.drain_backend(budget, now, cx);
+        }
         let started = now();
         #[cfg(test)]
         let measured = Instant::now();

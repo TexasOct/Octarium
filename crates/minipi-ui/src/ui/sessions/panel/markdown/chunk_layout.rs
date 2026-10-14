@@ -50,14 +50,14 @@ impl TextMetrics {
     /// rem-relative.
     pub(crate) fn theme(rem_size: Pixels) -> Self {
         Self {
-            body_size: theme::typography::BODY_MEDIUM.size,
-            body_line_height: theme::typography::BODY_MEDIUM.line_height,
+            body_size: super::BODY_TYPOGRAPHY.size,
+            body_line_height: super::BODY_TYPOGRAPHY.line_height,
             heading_medium_size: theme::typography::TITLE_MEDIUM.size,
             heading_small_size: theme::typography::TITLE_SMALL.size,
             code_size: theme::typography::BODY_SMALL.size,
             code_line_height: theme::typography::BODY_SMALL.line_height,
             rem_size,
-            paragraph_gap_rems: 0.5,
+            paragraph_gap_rems: super::PARAGRAPH_GAP_REMS,
             code_padding: theme::spacing::SM,
             list_gap: theme::spacing::XS,
         }

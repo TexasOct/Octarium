@@ -193,6 +193,25 @@ the entry, and return an explicit skip path when it does not.
 
 ## Testing Requirements
 
+### Prefer behavior assertions over appearance descriptions
+
+The user prefers UI tests to focus on logic and interaction. Assert real
+pointer/keyboard callbacks, accessible names/roles, selected state, exact source
+Copy, retained ownership, persistence and lifecycle outcomes. Avoid pinning
+decorative colors, icon sizes, spacing or preview pixel values in these tests.
+Visual reference review remains separate from behavioral acceptance.
+
+In mixed tests, retain geometry only where it proves behavior: overflow
+containment, reachable scroll content, selection/source mapping or meaningful
+reflow. Use narrow/wide constraints for those cases, without multiplying every
+case across theme presets and appearances. Keep a theme/reduced-motion variant
+when the tested behavior itself depends on that setting. Animation scheduling
+and stopping are behavior; exact painted timing, tint and position are style.
+
+Remove a style-only case when independent behavior tests already cover its
+controls. Do not delete, ignore or weaken functional failures to obtain a green
+suite. Preserve original full-suite failures separately from later scoped runs.
+
 ### Preserve active observations while refusing unavailable admission
 
 The editor predecessor remains507/REWORK despite green checks. Its source-traced
@@ -391,3 +410,74 @@ change cannot close an unresolved product contract.
 <!-- What reviewers should check -->
 
 (To be filled by the team)
+
+## Accepted reader and virtual tab verification
+
+The current committed reader checker records actual four-key PASS/findings[]:
+panel309/controller119/architecture12 are440 distinct executed passes; UI
+all-target check and strict UI lib/tests Clippy are the other two exit0 Cargo
+gates. Five direct serial locked/offline/j1 gates ran once with test-threads1,
+without retries or exclusions. Fresh ten-path read-only rustfmt and tracked/
+cached whitespace exit0 retain their limited scopes. Both no-index source
+whitespace commands remain raw1/empty diagnostics with a separate passing
+trailing-space/newline validator. Retain the block v0.1.6 future-incompatibility
+dependency warning. Follow
+[the executable reader contract](./ui-module-guidelines.md#accepted-borrowed-transcript-reader)
+and [the actual evidence record](../../tasks/10-04-extract-backend-capabilities/research/transcript-read-contract.md#independent-committed-reader-acceptance).
+
+Require all five actual typed_read controls: saved-history borrowing/cache reuse,
+public runtime sparse-token/completion correspondence, stock Root entity/key/Copy,
+disclosure/wheel/theme retention and real painted WorkspaceDock tabs. Tab tests
+must reconcile active/mounted state under a finite bound, retain panel/resource/
+composer/scroller identities and source/disclosure/navigation/logical scroll,
+and prove focus containment with production pointer/keyboard input. Stock Root
+clears selection on tab mouse-down. Assert empty selection after away/return;
+assert exact virtual source Copy after genuine reselection. Assigned list offsets,
+manufactured selection or direct activation do not establish this tab interaction.
+Isolated AppServices must enter the sole cfg(test) forwarding constructor before
+startup work. Detached fixture physical join/retirement stays UNVERIFIED.
+
+Both production projector callers remain on legacy resources. Public Backend
+snapshots prove compatible observation, without typed owning UI activation or
+command/lifecycle authorization. Preserve79 original identical test files, the
+complete panel/tests.rs prefix, Presentation's exact reader-only reversal and
+the complete original four-control prefix. Seven current concurrent test deltas,
+diagnostic renames and retired footer assertions are a separate preservation
+scope. Two historical failing names are absent; current green is not an unchanged
+rerun of all historical failures. No four-settings exception was used currently.
+
+Retain original reader REWORK, diagnostic/incomplete BLOCKED deliveries,
+panel252/4,256/4,255/5, private observed Copy1/0 with unresolved causation,
+UI521/18 and workspacefmt1 under their original inputs. Context lookup/reused-hash
+corrections, copied-sleep/null-exit, birth-parser,5-vs4 validator and failed POSIX/
+Git-mode comparison remain separate tooling history. The628-file/49280368-byte
+accepted packet references permanent primary dependency copies;45245 records
+normalize to44728 distinct files. This is neither a self-contained dependency
+duplicate nor an exact compile graph. Earlier559/511/420/436 seams add no tests
+to440. Current HEAD9b1f70b has empty staging/noStagedFiles=true; older89-path
+nonempty index evidence remains historical.
+
+Documentation-only validation uses Node/read-only Git, exact eight-path delta
+and original prefixes, links/anchors/manifests/whitespace, captured bytes/disk
+modes and raw/text/NUL/cached index. Verify actual report/log hashes and reject
+an injected unsupported preserveStagedIndex output key. That policy stays at
+launch; the writer's ten-key LAST report and independent four-key verdict keep
+separate schemas. No source/test/dependency/index writes, Cargo/formatter replay
+or automatic next stage follows. Typed owning UI, concurrent presentation,
+native/SDK/provider/remote and task-wide ACs remain open.
+
+## Accepted runtime composition verification
+
+Follow the [composition contract](./runtime-dependency-composition-contract.md#6-tests-required)
+for seven additive controls and exact preservation assertions. Independent
+Backend436/API20/UI646/architecture12 are 1,114 distinct cases counted once;
+strict Clippy, eleven-path read-only rustfmt, and whitespace retain exit0.
+Documentation reuses those receipts without executing tests. Preserve writer,
+BLOCKED, interrupted UI, HTTP/2, tooling/coverage/schema failures separately,
+the `block v0.1.6` notice, and the frozen inventory's non-compile-graph scope.
+The docs-entry baseline protects 6,478 inputs/full modes and exact index;
+6,571 retained copies and original reports/receipts remain unchanged.
+Use Node/read-only Git for the ten existing leased documents and one new spec,
+prefix, links/anchors, complete manifests, schema and whitespace checks. Reject
+unsupported output keys; `preserveStagedIndex` remains launch policy. No Python
+execution is authorized by the docs stage. Broader gates remain open.

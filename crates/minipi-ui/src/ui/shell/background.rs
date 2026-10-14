@@ -13,12 +13,11 @@ use crate::persistence::{PersistenceCoordinator, PersistenceEvent};
 use crate::pi::history::index::discover_sessions;
 use gpui_kit::{Context, Window};
 
-/// The controller stops each idle attached runtime on a worker and reports a
+/// The controller stops each explicitly closing runtime on a worker and reports a
 /// generation-bearing acknowledgement on a later drain. This bounds how long the
 /// shell waits for those acknowledgements before it proceeds with its own
 /// bounded metadata flush and reports the failure.
 pub(in crate::ui) const SESSION_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
-pub(in crate::ui) const IDLE_RUNTIME_GRACE: Duration = Duration::from_secs(5);
 
 /// A worker posts at most one pending wake. The background executor waits for
 /// it without occupying a thread, then the foreground schedules a GPUI frame.
@@ -133,23 +132,27 @@ impl AppView {
     pub(in crate::ui) fn catalog_source(
         &self,
     ) -> Option<(minipi_api::BackendHandle, minipi_api::WorkspaceKey)> {
-        let host = self.saved.backend_host.as_ref()?;
+        let owner = self.saved.owner_identity.as_ref()?;
         let workspace = self.saved.metadata.active_workspace.as_ref()?;
         let workset = self.saved.metadata.workspaces.get(workspace)?;
         let project = self.saved.metadata.projects.get(&workset.project_id)?;
         if self.workspace.workspace_root.as_deref() != Some(project.id.as_path()) {
             return None;
         }
-        let binding = host.binding();
-        let key = host.workspace()?;
-        let service = host.service_id()?;
-        let handle = host.handle()?;
-        (key.workspace == *workspace
-            && key.backend == *host.backend_id()
-            && binding.workspace() == Some(key)
-            && binding.service() == Some(&service)
-            && handle.identity() == service)
-            .then(|| (handle, key.clone()))
+        let key = minipi_api::WorkspaceKey {
+            backend: owner.backend_id.clone(),
+            workspace: workspace.clone(),
+        };
+        let controller = self.session_ui.sessions.as_ref()?.borrow();
+        let (scope, service) = controller.typed_client_scope()?;
+        if scope != &key {
+            return None;
+        }
+        let handle = controller.typed_backend_handle()?;
+        if handle.identity() != *service {
+            return None;
+        }
+        Some((handle, key))
     }
 
     fn catalog_scope_matches(
@@ -198,10 +201,16 @@ impl AppView {
                     .borrow_mut()
                     .discover_typed_catalog(catalog_generation)
                 {
-                    Ok(()) => self.background.catalog_generation = catalog_generation,
-                    Err(error) => self
-                        .shell
-                        .push_banner(format!("Could not load Pi sessions: {error}")),
+                    Ok(()) => {
+                        self.background.catalog_generation = catalog_generation;
+                        self.workspace.catalog_pending = true;
+                    }
+                    Err(error) => {
+                        self.workspace.catalog_pending = false;
+                        self.workspace.restore_pending_sessions.clear();
+                        self.shell
+                            .push_banner(format!("Could not load Pi sessions: {error}"));
+                    }
                 }
                 return;
             }
@@ -212,6 +221,7 @@ impl AppView {
             }
         }
         self.background.catalog_generation = catalog_generation;
+        self.workspace.catalog_pending = true;
         let tx = self.background.background_tx.clone();
         let workspace_id = self.saved.metadata.active_workspace.clone();
         thread::spawn(move || {
@@ -296,7 +306,14 @@ impl AppView {
             .shutdown
             .closing_sessions
             .iter()
-            .filter(|id| !controller.borrow().is_open(id))
+            .filter(|id| {
+                !self
+                    .shutdown
+                    .product_closes
+                    .iter()
+                    .any(|target| &target.id == *id)
+                    && !controller.borrow().is_open(id)
+            })
             .cloned()
             .collect();
         let layout_changed = !removed.is_empty();
@@ -315,6 +332,28 @@ impl AppView {
         if layout_changed && !self.is_closing() && !self.workspace_switch_committing() {
             self.persist_workspace_tab_layout(cx);
         }
+        // Dock activation is deferred by the toolkit. On a later drain, adopt
+        // the sole active retained session without opening or focusing a tab.
+        if self.session_ui.catalog.selected.is_none() {
+            let active: Vec<_> = controller
+                .borrow()
+                .open_ids()
+                .into_iter()
+                .filter(|id| {
+                    self.workspace.workspace_dock.as_ref().is_some_and(|dock| {
+                        dock.is_registered(&crate::domain::workspace::WorkspaceTabKey::session(
+                            id.clone(),
+                        ))
+                    }) && self
+                        .session_resource(id)
+                        .is_some_and(|resource| resource.read(cx).is_active())
+                })
+                .collect();
+            if active.len() == 1 {
+                self.session_ui.catalog.selected = active.into_iter().next();
+                changed = true;
+            }
+        }
         if matches!(
             self.shutdown.session_shutdown,
             SessionShutdown::Stopping { .. }
@@ -324,6 +363,7 @@ impl AppView {
         if self.workspace_switch_committing() {
             self.advance_workspace_switch_commit(window, cx);
         }
+        self.reconcile_subagents(window, cx);
         changed
     }
 
@@ -333,6 +373,21 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> bool {
         let mut changed = self.poll_client_preference_events();
+        changed |= self.advance_native_admission(cx);
+        changed |= self.advance_workspace_removal(window, cx);
+        self.sync_workspace_removal_file_dialog(window, cx);
+        // Hidden controllers only consume their own backend observations and
+        // original completions. They cannot change foreground focus or catalog.
+        for resident in self.workspace.residents.values().filter(|_| {
+            !matches!(self.shutdown.session_shutdown, SessionShutdown::Idle)
+                || self.workspace.workspace_teardown.is_some()
+                || !self.shutdown.product_closes.is_empty()
+        }) {
+            if let Some(controller) = resident.sessions.sessions.as_ref() {
+                changed |= controller.borrow_mut().drain(cx).needs_frame;
+            }
+        }
+        changed |= self.poll_terminals(cx);
         while let Some(event) = self
             .saved
             .persistence
@@ -345,24 +400,155 @@ impl AppView {
                 changed = true;
             }
         }
+        changed | self.poll_background_events(window, cx)
+    }
+
+    fn drain_product_closes(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let targets = std::mem::take(&mut self.shutdown.product_closes);
+        let mut changed = false;
+        for target in targets {
+            let original = target.controller.clone();
+            let Ok(controller) = original.try_borrow() else {
+                self.shutdown.product_closes.push(target);
+                continue;
+            };
+            let current = controller.resource(&target.id);
+            let replaced = current.is_some_and(|resource| {
+                resource.entity_id() != target.resource
+                    || match (&target.binding, controller.opening_binding(&target.id, cx)) {
+                        (Some((original, lease)), Some((current, observed))) => {
+                            *original != current || matches!((lease, observed), (Some(original), Some(current)) if original != &current)
+                        }
+                        _ => false,
+                    }
+            });
+            let completed = current.is_none()
+                && target
+                    .intent
+                    .as_ref()
+                    .is_none_or(|key| controller.backend_close_completed(key));
+            let cancelled = current.is_some_and(|resource| {
+                resource.read(cx).close_phase() == crate::ui::sessions::resource::ClosePhase::Open
+                    && target.intent.as_ref().is_none_or(|key| {
+                        controller.backend_close_key(&target.id).as_ref() != Some(key)
+                    })
+            });
+            drop(controller);
+            if !replaced && !completed && !cancelled {
+                self.shutdown.product_closes.push(target);
+                continue;
+            }
+            if completed {
+                let selected =
+                    self.session_ui.sessions.as_ref().is_some_and(|controller| {
+                        std::rc::Rc::ptr_eq(controller, &target.controller)
+                    }) && self.selected_workspace_key() == target.workspace;
+                if selected {
+                    if let Some(dock) = self.workspace.workspace_dock.as_mut() {
+                        dock.remove(
+                            &crate::domain::workspace::WorkspaceTabKey::session(target.id.clone()),
+                            window,
+                            cx,
+                        );
+                    }
+                    self.remove_session_catalog(&target.id, window, cx);
+                    self.session_ui.catalog.sessions.remove(&target.id);
+                    self.session_ui
+                        .catalog
+                        .active_order
+                        .retain(|id| id != &target.id);
+                    self.persist_workspace_tab_layout(cx);
+                    changed = true;
+                } else if let Some(key) = &target.workspace
+                    && let Some(resident) = self.workspace.residents.get_mut(key)
+                    && resident
+                        .sessions
+                        .sessions
+                        .as_ref()
+                        .is_some_and(|controller| {
+                            std::rc::Rc::ptr_eq(controller, &target.controller)
+                        })
+                {
+                    if let Some(dock) = resident.dock.as_mut() {
+                        dock.remove(
+                            &crate::domain::workspace::WorkspaceTabKey::session(target.id.clone()),
+                            window,
+                            cx,
+                        );
+                    }
+                    resident.sessions.catalog.sessions.remove(&target.id);
+                    resident
+                        .sessions
+                        .catalog
+                        .active_order
+                        .retain(|id| id != &target.id);
+                    resident.sessions.catalog.archived.remove(&target.id);
+                    resident.sessions.bound_panels.remove(&target.id);
+                    resident.pending_sessions.retain(|id| id != &target.id);
+                    if resident.sessions.catalog.selected.as_ref() == Some(&target.id) {
+                        resident.sessions.catalog.selected = None;
+                    }
+                    let mut candidate = self.saved.metadata.clone();
+                    if let Some(snapshot) = candidate.snapshots.get_mut(&key.workspace) {
+                        if let Some(dock) = &resident.dock {
+                            snapshot.dock = dock.dump(cx);
+                        }
+                        snapshot.sessions.remove(&target.id);
+                    }
+                    if let Err(error) = self.schedule_retained_workspace_snapshots(&candidate) {
+                        self.shell.push_banner(format!(
+                            "Could not save closed workspace layout: {error}"
+                        ));
+                    }
+                    self.saved.metadata = candidate;
+                    changed = true;
+                }
+            }
+            // The global set is compatibility/native presentation only. A
+            // duplicate id's other captured owner still retains its marker.
+            if !self
+                .shutdown
+                .product_closes
+                .iter()
+                .any(|other| other.id == target.id)
+            {
+                self.shutdown.closing_sessions.remove(&target.id);
+            }
+        }
+        for target in &self.shutdown.product_closes {
+            self.shutdown.closing_sessions.insert(target.id.clone());
+        }
+        changed
+    }
+    fn poll_background_events(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let mut changed = false;
         while let Ok(event) = self.background.background_rx.try_recv() {
             changed = true;
             self.apply_background_event(event, window, cx);
         }
         if let Some(controller) = self.session_ui.sessions.clone() {
-            // The maintenance tick still probes a quiet runtime when no frame
-            // or worker wake arrives, alongside idle and persistence work.
+            // Keep draining quiet runtimes and expiring dialogs without retiring
+            // a started session when its parent turn settles.
             changed |= self.drain_session_updates(window, cx);
             if !self.is_closing() && self.workspace.workspace_switch_state.is_none() {
                 controller
                     .borrow_mut()
-                    .tick_idle(Instant::now(), IDLE_RUNTIME_GRACE, cx);
+                    .tick_extension_deadlines(Instant::now(), cx);
             }
         } else if matches!(
             self.shutdown.session_shutdown,
             SessionShutdown::Stopping { .. }
         ) {
             self.advance_session_shutdown(window, cx);
+        }
+        changed |= self.drain_product_closes(window, cx);
+        if self.shutdown.foreground_before_close.is_some()
+            && !self.file_ui.file_close_requested
+            && matches!(self.shutdown.session_shutdown, SessionShutdown::Idle)
+            && let Some(key) = self.shutdown.foreground_before_close.take()
+        {
+            self.show_resident_for_teardown(&key);
+            changed = true;
         }
         changed
     }
@@ -420,6 +606,7 @@ impl AppView {
                 if self.workspace.workspace_root.is_none() {
                     return;
                 }
+                self.workspace.catalog_pending = false;
                 let owned = workspace_id
                     .as_ref()
                     .and_then(|id| self.saved.metadata.workspaces.get(id));
@@ -438,18 +625,23 @@ impl AppView {
                     })
                     .collect();
                 self.session_ui.unowned_sessions = unowned;
+                let selected = self.session_ui.catalog.selected.clone();
                 self.session_ui.catalog.merge_discovered(sessions);
+                // Discovery cannot choose a session after the user closed the
+                // last tab. Preserve only an existing explicit selection.
+                self.session_ui.catalog.selected =
+                    selected.filter(|id| self.session_ui.catalog.sessions.contains_key(id));
                 let restore = std::mem::take(&mut self.workspace.restore_pending_sessions);
                 for id in restore {
                     if self.saved.metadata.session_owner(&id) != workspace_id.as_ref() {
                         continue;
                     }
-                    if let Some(summary) = self.session_ui.catalog.sessions.get(&id).cloned()
+                    if let Some(summary) = self.restored_session_summary(&id, true, cx)
                         && let Some(controller) = self.session_ui.sessions.as_ref()
                     {
                         controller.borrow_mut().open_retained(summary, window, cx);
                         self.apply_restored_session_state(&id, cx);
-                        self.bind_session_panel(&id, window, cx);
+                        self.bind_restored_session_panel(&id, window, cx);
                     }
                 }
                 // Discovery updates membership presentation only; opening a
@@ -461,6 +653,8 @@ impl AppView {
                 {
                     return;
                 }
+                self.workspace.catalog_pending = false;
+                self.workspace.restore_pending_sessions.clear();
                 self.shell
                     .push_banner(format!("Could not load Pi sessions: {error}"));
             }

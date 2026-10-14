@@ -31,20 +31,25 @@ impl ScrollbarHandle for TranscriptScrollbarHandle {
     fn viewport_bounds(&self) -> Bounds<Pixels> {
         ScrollbarHandle::viewport_bounds(&self.list)
     }
+
     fn offset(&self) -> Point<Pixels> {
         ScrollbarHandle::offset(&self.list)
     }
+
     fn set_offset(&self, offset: Point<Pixels>) {
         self.navigation.set(self.navigation.get() + 1);
         self.observer_pending.set(true);
         ScrollbarHandle::set_offset(&self.list, offset);
     }
+
     fn content_size(&self) -> Size<Pixels> {
         ScrollbarHandle::content_size(&self.list)
     }
+
     fn start_drag(&self) {
         ScrollbarHandle::start_drag(&self.list);
     }
+
     fn end_drag(&self) {
         ScrollbarHandle::end_drag(&self.list);
     }
@@ -97,12 +102,15 @@ impl TranscriptScrollerState {
             viewport_changes: 0,
         }
     }
+
     pub(super) fn navigation(&self) -> u64 {
         self.scrollbar.navigation.get()
     }
+
     pub(super) fn record_navigation(&self) {
         self.scrollbar.navigation.set(self.navigation() + 1);
     }
+
     fn schedule_scroll_notification(&mut self, cx: &mut Context<Self>) {
         if self.callback_pending {
             return;
@@ -120,23 +128,29 @@ impl TranscriptScrollerState {
             });
         });
     }
+
     pub(super) fn item_count(&self) -> usize {
         self.list.item_count()
     }
+
     pub(super) fn is_following_tail(&self) -> bool {
         self.list.is_following_tail()
     }
+
     pub(super) fn is_scrolled_up(&self) -> bool {
         self.list.max_offset_for_scrollbar().y > px(0.)
             && !self.list.is_following_tail()
             && !self.list.is_scrolled_to_end().unwrap_or(false)
     }
+
     pub(super) fn logical_scroll_top(&self) -> ListOffset {
         self.list.logical_scroll_top()
     }
+
     pub(super) fn viewport_bounds(&self) -> Bounds<Pixels> {
         self.list.viewport_bounds()
     }
+
     /// Actual pane/viewport size the retained list was last laid out against.
     ///
     /// Consumers resolve the shared reading column from this value outside
@@ -145,10 +159,12 @@ impl TranscriptScrollerState {
     pub(super) fn viewport_size(&self) -> Size<Pixels> {
         self.list.viewport_bounds().size
     }
+
     /// The shared reading column resolved against the actual pane viewport.
     pub(super) fn reading_column(&self) -> layout::ReadingColumn {
         layout::ReadingColumn::for_pane(self.viewport_size().width)
     }
+
     /// Detects an actual pane/viewport geometry change and clamps a paused
     /// reader to its surviving source row.
     ///
@@ -180,6 +196,7 @@ impl TranscriptScrollerState {
             }
         }
     }
+
     /// Remembers the paused reader's source row and pixel offset so a geometry
     /// change can restore it. Tail mode has no anchor to keep.
     fn remember_anchor(&mut self) {
@@ -189,6 +206,7 @@ impl TranscriptScrollerState {
             Some((self.list.logical_scroll_top(), self.navigation()))
         };
     }
+
     /// Clamps a paused reader to its surviving source row after a geometry
     /// change.
     ///
@@ -222,9 +240,11 @@ impl TranscriptScrollerState {
         });
         true
     }
+
     pub(super) fn bounds_for_item(&self, index: usize) -> Option<Bounds<Pixels>> {
         self.list.bounds_for_item(index)
     }
+
     pub(super) fn splice(
         &mut self,
         range: Range<usize>,
@@ -245,6 +265,7 @@ impl TranscriptScrollerState {
         cx.notify();
         true
     }
+
     pub(super) fn remeasure_items(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> bool {
         if range.start > range.end || range.end > self.item_count() {
             return false;
@@ -253,6 +274,7 @@ impl TranscriptScrollerState {
         cx.notify();
         true
     }
+
     pub(super) fn scroll_to(&mut self, mut offset: ListOffset, cx: &mut Context<Self>) -> bool {
         if offset.item_ix >= self.item_count() {
             return false;
@@ -263,6 +285,7 @@ impl TranscriptScrollerState {
         cx.notify();
         true
     }
+
     #[cfg(test)]
     pub(super) fn scroll_to_item(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
         self.record_navigation();
@@ -274,6 +297,7 @@ impl TranscriptScrollerState {
             cx,
         )
     }
+
     pub(super) fn scroll_to_end(&mut self, cx: &mut Context<Self>) {
         self.record_navigation();
         self.list.set_follow_mode(FollowMode::Tail);

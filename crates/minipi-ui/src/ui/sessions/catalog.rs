@@ -9,7 +9,7 @@ impl AppView {
     pub(in crate::ui) fn remove_session_catalog(
         &mut self,
         id: &SessionId,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let was_selected = self.session_ui.catalog.selected.as_ref() == Some(id);
@@ -28,28 +28,8 @@ impl AppView {
         self.session_ui.bound_panels.remove(id);
         if was_selected {
             self.session_ui.catalog.selected = None;
-            if let Some(next) = self
-                .session_ui
-                .catalog
-                .active_order
-                .iter()
-                .find(|next| {
-                    *next != id
-                        && self.session_ui.sessions.as_ref().is_none_or(|controller| {
-                            let controller = controller.borrow();
-                            controller.is_open(next)
-                                || self
-                                    .session_ui
-                                    .catalog
-                                    .sessions
-                                    .get(next)
-                                    .is_some_and(|s| s.session_file.is_some())
-                        })
-                })
-                .cloned()
-            {
-                self.select_session(next, window, cx);
-            }
+            // Dock removal activates the remaining tab in its pane. Catalog
+            // membership alone must never reopen a closed session.
         }
     }
 

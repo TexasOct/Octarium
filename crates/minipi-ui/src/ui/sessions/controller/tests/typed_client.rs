@@ -171,6 +171,48 @@ fn code<T>(result: Result<T, BackendError>) -> ErrorCode {
 }
 
 #[test]
+fn catalog_completion_wakes_initial_restore_without_events_and_keeps_original_request() {
+    let (backend, workspace) = CatalogBackend::new(4);
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let signal = wakes.clone();
+    let mut client = TypedSessionClient::new(
+        backend.handle(),
+        workspace.clone(),
+        Some(Arc::new(move || {
+            signal.fetch_add(1, Ordering::SeqCst);
+        })),
+    )
+    .unwrap();
+    client.bootstrap().unwrap();
+    client.start_catalog(73).unwrap();
+    let original = backend.admitted();
+    let request = original.completion.id().clone();
+    assert!(!client.poll_catalog_completion());
+    assert_eq!(wakes.load(Ordering::SeqCst), 0);
+    original
+        .completion
+        .complete(Ok(QueryResult::Sessions(vec![record(
+            &workspace, "restored",
+        )])))
+        .unwrap();
+    assert_eq!(wakes.load(Ordering::SeqCst), 1);
+    assert!(client.poll_catalog_completion());
+    let outcome = client.take_catalog().unwrap();
+    assert_eq!(outcome.request, request);
+    assert_eq!(outcome.generation, 73);
+    assert_eq!(
+        outcome.result.unwrap()[0].key.session,
+        SessionId::new("restored")
+    );
+    assert!(!client.poll_catalog_completion());
+    assert!(matches!(
+        client.poll_observation().unwrap(),
+        ClientObservation::Empty
+    ));
+    assert_eq!(backend.queries.load(Ordering::SeqCst), 1);
+}
+
+#[test]
 fn construction_and_atomic_bootstrap_preserve_exact_identity_and_before_after_events() {
     let (backend, workspace) = CatalogBackend::new(4);
     let before = backend.publish(&workspace);
@@ -677,4 +719,775 @@ fn overflow_atomic_resync_and_zero_budget_leave_retained_client_state_in_place(
         *admitted.completion.id()
     );
     assert_eq!(backend.queries.load(Ordering::SeqCst), 1);
+}
+
+#[gpui_kit::test]
+fn typed_close_cancellation_waits_for_the_original_preparation(cx: &mut TestAppContext) {
+    use super::super::typed_client::tests::CommandBackend;
+    use minipi_api::identity::PreparationToken;
+    let (probe, cx) = probe(cx);
+    let backend = CommandBackend::new(8);
+    probe
+        .controller
+        .borrow_mut()
+        .bind_backend_authority(backend.clone(), backend.workspace.clone(), None)
+        .unwrap();
+    let id = SessionId::new("cancel-before-prepared");
+    open(&probe, cx, &id.0);
+    backend
+        .next()
+        .completion
+        .complete(Ok(CommandResult::SessionOpened(backend.session(&id.0))))
+        .unwrap();
+    backend.publish_session(summary(&id.0), true, None);
+    drain_all(&probe, cx);
+    let entity = resource_entity(&probe, &id);
+    entity.update(cx, |resource, _| {
+        resource.set_draft(
+            crate::domain::session::DraftMode::Prompt,
+            "keep this draft".into(),
+        )
+    });
+    assert_eq!(
+        probe
+            .controller
+            .borrow_mut()
+            .request_close(&id, Instant::now(), cx),
+        Some(super::super::CloseRequest::AwaitDecision)
+    );
+    let preparation = backend.next();
+    assert!(
+        matches!(preparation.payload, Command::PrepareSessionCloseAtBy { ref session, incarnation: 1, ref lease, .. } if session == &backend.session(&id.0) && lease == &Some(backend.lease(&id.0, 41)))
+    );
+    assert!(probe.controller.borrow_mut().cancel_close(&id, cx));
+    drain_all(&probe, cx);
+    assert_eq!(backend.admitted.load(Ordering::SeqCst), 2);
+    {
+        let cancellations = backend.close_cancellations.lock().unwrap();
+        assert!(!cancellations.is_empty());
+        assert!(cancellations.iter().all(|(request, phase, cancellation)| {
+            request == preparation.completion.id()
+                && *phase == minipi_api::requests::RequestPhase::Executing
+                && *cancellation == minipi_api::Cancellation::OutcomeUncertain
+        }));
+    }
+    let token = PreparationToken {
+        service: backend.service.clone(),
+        sequence: 7,
+        revision: 7,
+    };
+    preparation
+        .completion
+        .complete(Ok(CommandResult::SessionClosePrepared {
+            token: token.clone(),
+            session: backend.session(&id.0),
+            lease: Some(backend.lease(&id.0, 41)),
+        }))
+        .unwrap();
+    drain_all(&probe, cx);
+    let cancel = backend.next();
+    assert!(
+        matches!(cancel.payload, Command::CancelSessionClose { token: ref original } if original == &token)
+    );
+    assert!(probe.controller.borrow().is_open(&id));
+    cancel
+        .completion
+        .complete(Ok(CommandResult::Applied { revision: 0 }))
+        .unwrap();
+    drain_all(&probe, cx);
+    assert_eq!(resource_entity(&probe, &id).entity_id(), entity.entity_id());
+    assert_eq!(
+        entity.read_with(cx, |resource, _| resource.close_phase()),
+        super::super::ClosePhase::Open
+    );
+    assert_eq!(
+        entity.read_with(cx, |resource, _| resource.drafts().prompt.clone()),
+        "keep this draft"
+    );
+    assert_eq!(
+        entity.read_with(cx, |resource, _| resource.runtime_generation()),
+        Some(41)
+    );
+    assert_eq!(backend.admitted.load(Ordering::SeqCst), 3);
+    assert!(
+        probe
+            .controller
+            .borrow()
+            .runtime
+            .lock()
+            .unwrap()
+            .stop_calls
+            .is_empty()
+    );
+    assert_eq!(run_jobs(&probe), 0);
+}
+
+#[gpui_kit::test]
+fn typed_close_commit_survives_on_close_and_removes_only_after_receipt(cx: &mut TestAppContext) {
+    use super::super::typed_client::tests::CommandBackend;
+    use minipi_api::identity::PreparationToken;
+    let (probe, cx) = probe(cx);
+    let backend = CommandBackend::new(8);
+    probe
+        .controller
+        .borrow_mut()
+        .bind_backend_authority(backend.clone(), backend.workspace.clone(), None)
+        .unwrap();
+    let id = SessionId::new("commit-before-prepared");
+    open(&probe, cx, &id.0);
+    backend
+        .next()
+        .completion
+        .complete(Ok(CommandResult::SessionOpened(backend.session(&id.0))))
+        .unwrap();
+    backend.publish_session(summary(&id.0), true, None);
+    drain_all(&probe, cx);
+    assert_eq!(
+        probe
+            .controller
+            .borrow_mut()
+            .request_close(&id, Instant::now(), cx),
+        Some(super::super::CloseRequest::AwaitDecision)
+    );
+    let preparation = backend.next();
+    let key = probe.controller.borrow().backend_close_key(&id).unwrap();
+    probe
+        .controller
+        .borrow_mut()
+        .commit_close_intent(&key, Instant::now(), cx)
+        .unwrap();
+    assert!(!probe.controller.borrow_mut().cancel_close_intent(&key, cx));
+    let token = PreparationToken {
+        service: backend.service.clone(),
+        sequence: 8,
+        revision: 8,
+    };
+    preparation
+        .completion
+        .complete(Ok(CommandResult::SessionClosePrepared {
+            token: token.clone(),
+            session: backend.session(&id.0),
+            lease: Some(backend.lease(&id.0, 41)),
+        }))
+        .unwrap();
+    drain_all(&probe, cx);
+    let commit = backend.next();
+    assert!(
+        matches!(commit.payload, Command::CommitSessionClose { token: ref original } if original == &token)
+    );
+    assert!(probe.controller.borrow().is_open(&id));
+    assert!(!probe.controller.borrow_mut().cancel_close_intent(&key, cx));
+    assert_eq!(
+        probe
+            .controller
+            .borrow_mut()
+            .commit_close_intent(&key, Instant::now(), cx),
+        Ok(super::super::StopDirective::AlreadyStopping)
+    );
+    drain_all(&probe, cx);
+    assert_eq!(backend.admitted.load(Ordering::SeqCst), 3);
+    commit
+        .completion
+        .complete(Ok(CommandResult::Released {
+            lease: backend.lease(&id.0, 41),
+        }))
+        .unwrap();
+    drain_all(&probe, cx);
+    assert!(!probe.controller.borrow().is_open(&id));
+    assert_eq!(backend.admitted.load(Ordering::SeqCst), 3);
+    assert!(
+        probe
+            .controller
+            .borrow()
+            .runtime
+            .lock()
+            .unwrap()
+            .stop_calls
+            .is_empty()
+    );
+    assert_eq!(run_jobs(&probe), 0);
+}
+
+#[gpui_kit::test]
+fn typed_close_preserves_uncertain_effects_and_recovers_only_from_original_refusal(
+    cx: &mut TestAppContext,
+) {
+    use super::super::typed_client::tests::CommandBackend;
+    use minipi_api::identity::PreparationToken;
+    for original_refusal in [false, true] {
+        let (probe, cx) = probe(cx);
+        let backend = CommandBackend::new(8);
+        probe
+            .controller
+            .borrow_mut()
+            .bind_backend_authority(backend.clone(), backend.workspace.clone(), None)
+            .unwrap();
+        let id = SessionId::new(if original_refusal {
+            "refused-original-close"
+        } else {
+            "uncertain-close-result"
+        });
+        open(&probe, cx, &id.0);
+        backend
+            .next()
+            .completion
+            .complete(Ok(CommandResult::SessionOpened(backend.session(&id.0))))
+            .unwrap();
+        backend.publish_session(summary(&id.0), true, None);
+        drain_all(&probe, cx);
+        let entity = resource_entity(&probe, &id);
+        entity.update(cx, |resource, _| {
+            resource.set_draft(
+                crate::domain::session::DraftMode::Prompt,
+                "retained through refusal".into(),
+            )
+        });
+        probe
+            .controller
+            .borrow_mut()
+            .request_close(&id, Instant::now(), cx);
+        let prepare = backend.next();
+        let token = PreparationToken {
+            service: backend.service.clone(),
+            sequence: 9,
+            revision: 9,
+        };
+        prepare
+            .completion
+            .complete(Ok(CommandResult::SessionClosePrepared {
+                token: token.clone(),
+                session: backend.session(&id.0),
+                lease: Some(backend.lease(&id.0, 41)),
+            }))
+            .unwrap();
+        drain_all(&probe, cx);
+        let key = probe.controller.borrow().backend_close_key(&id).unwrap();
+        probe
+            .controller
+            .borrow_mut()
+            .commit_close_intent(&key, Instant::now(), cx)
+            .unwrap();
+        let commit = backend.next();
+        if original_refusal {
+            backend.publish_session_generation(summary(&id.0), false, None, Some(42));
+            drain_all(&probe, cx);
+            commit
+                .completion
+                .complete(Err(BackendError::new(
+                    ErrorCode::StaleGeneration,
+                    "original runtime changed",
+                )))
+                .unwrap();
+            drain_all(&probe, cx);
+            // The original terminal refusal authorizes a scoped user Cancel;
+            // it does not automatically withdraw or replay the preparation.
+            assert!(probe.controller.borrow_mut().cancel_close_intent(&key, cx));
+            let cancel = backend.next();
+            assert!(
+                matches!(cancel.payload, Command::CancelSessionClose { token: ref original } if original == &token)
+            );
+            cancel
+                .completion
+                .complete(Ok(CommandResult::Applied { revision: 0 }))
+                .unwrap();
+            drain_all(&probe, cx);
+            assert_eq!(backend.admitted.load(Ordering::SeqCst), 4);
+            assert!(probe.controller.borrow().backend_close_key(&id).is_none());
+            assert_eq!(
+                entity.read_with(cx, |resource, _| resource.close_phase()),
+                super::super::ClosePhase::Open
+            );
+            assert_eq!(
+                entity.read_with(cx, |resource, _| resource.runtime_generation()),
+                Some(42)
+            );
+        } else {
+            // An invalid success can follow real effects. It is not a producer
+            // refusal and must not trigger cancellation, release or replay.
+            commit
+                .completion
+                .complete(Ok(CommandResult::Applied { revision: 0 }))
+                .unwrap();
+            drain_all(&probe, cx);
+            assert_eq!(backend.admitted.load(Ordering::SeqCst), 3);
+            assert_eq!(
+                probe.controller.borrow().backend_close_key(&id),
+                Some(key.clone())
+            );
+            assert!(!probe.controller.borrow_mut().cancel_close_intent(&key, cx));
+            assert!(matches!(
+                entity.read_with(cx, |resource, _| resource.close_phase()),
+                super::super::ClosePhase::Stopping { generation: 41, .. }
+            ));
+        }
+        assert_eq!(resource_entity(&probe, &id).entity_id(), entity.entity_id());
+        assert_eq!(
+            entity.read_with(cx, |resource, _| resource.drafts().prompt.clone()),
+            "retained through refusal"
+        );
+        assert!(
+            probe
+                .controller
+                .borrow()
+                .runtime
+                .lock()
+                .unwrap()
+                .stop_calls
+                .is_empty()
+        );
+        assert_eq!(run_jobs(&probe), 0);
+    }
+}
+
+#[gpui_kit::test]
+fn typed_backend_opening_keeps_explicit_history_provenance(cx: &mut TestAppContext) {
+    use super::super::typed_client::tests::CommandBackend;
+    use minipi_api::commands::SessionOpenSource;
+    for path in [
+        Some(std::path::PathBuf::from(
+            "/previous-session-root/original.jsonl",
+        )),
+        None,
+    ] {
+        let (probe, cx) = probe(cx);
+        let backend = CommandBackend::new(8);
+        probe
+            .controller
+            .borrow_mut()
+            .bind_backend_authority(backend.clone(), backend.workspace.clone(), None)
+            .unwrap();
+        let id = SessionId::new("explicit-source");
+        let mut original = summary(&id.0);
+        original.session_file = path.clone();
+        probe.root.update_in(cx, |_, window, cx| {
+            probe
+                .controller
+                .borrow_mut()
+                .open_retained(original, window, cx)
+        });
+        let opening = backend.next();
+        let actual = match opening.payload {
+            Command::OpenSessionAt {
+                session,
+                source,
+                workspace_root,
+            } => {
+                assert_eq!(session, backend.session(&id.0));
+                assert_eq!(workspace_root, summary(&id.0).workspace_root);
+                Some(match source {
+                    SessionOpenSource::SavedFile(path) => Some(path),
+                    SessionOpenSource::Pathless => None,
+                })
+            }
+            Command::OpenSession { .. } => None,
+            _ => panic!("expected a Session opening"),
+        };
+        assert_eq!(actual, Some(path));
+        opening
+            .completion
+            .complete(Ok(CommandResult::SessionOpened(backend.session(&id.0))))
+            .unwrap();
+        assert_eq!(run_jobs(&probe), 0);
+        assert_eq!(
+            probe
+                .controller
+                .borrow()
+                .runtime
+                .lock()
+                .unwrap()
+                .start_calls,
+            0
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn backend_authority_opens_and_delivers_through_original_handles_without_legacy_jobs(
+    cx: &mut TestAppContext,
+) {
+    use super::super::{CommandFeedback, typed_client::tests::CommandBackend};
+    use minipi_api::commands::DeliveryReceipt;
+    let (probe, cx) = probe(cx);
+    let backend = CommandBackend::new(8);
+    probe
+        .controller
+        .borrow_mut()
+        .bind_backend_authority(backend.clone(), backend.workspace.clone(), None)
+        .unwrap();
+    let id = SessionId::new("backend-parent");
+    open(&probe, cx, &id.0);
+    assert!(!probe.controller.borrow().initial_sessions_ready());
+    let opening = backend.next();
+    assert!(
+        matches!(opening.payload, Command::OpenSessionAt { ref session, source: minipi_api::commands::SessionOpenSource::Pathless, .. } if session == &backend.session(&id.0))
+    );
+    let resource = resource_entity(&probe, &id);
+    let panel = probe.controller.borrow().panel(&id).unwrap().clone();
+    resource.update(cx, |resource, _| {
+        resource.set_draft(
+            crate::domain::session::DraftMode::Prompt,
+            "original submitted text".into(),
+        )
+    });
+    assert_eq!(
+        probe
+            .controller
+            .borrow_mut()
+            .submit_prompt(&id, "original submitted text", cx),
+        Err(CommandFeedback::Busy)
+    );
+    opening
+        .completion
+        .complete(Ok(CommandResult::SessionOpened(backend.session(&id.0))))
+        .unwrap();
+    backend.publish_session(summary(&id.0), true, None);
+    drain_all(&probe, cx);
+    assert_eq!(
+        probe
+            .controller
+            .borrow_mut()
+            .submit_prompt(&id, "original submitted text", cx),
+        Err(CommandFeedback::Busy)
+    );
+    backend.publish_session(summary(&id.0), false, None);
+    drain_all(&probe, cx);
+    assert!(probe.controller.borrow().initial_sessions_ready());
+    assert_eq!(
+        probe
+            .controller
+            .borrow_mut()
+            .submit_prompt(&id, "original submitted text", cx),
+        Err(CommandFeedback::Deferred)
+    );
+    let original = backend.next();
+    let request = original.completion.id().clone();
+    assert!(
+        matches!(original.payload, Command::PromptWithImages { ref text, ref images, .. } if text == "original submitted text" && images.is_empty())
+    );
+    assert_eq!(
+        probe
+            .controller
+            .borrow_mut()
+            .submit_prompt(&id, "original submitted text", cx),
+        Err(CommandFeedback::Busy)
+    );
+    drain_all(&probe, cx);
+    assert_eq!(
+        resource.read_with(cx, |resource, _| resource.drafts().prompt.clone()),
+        "original submitted text"
+    );
+    original
+        .completion
+        .complete(Ok(CommandResult::Delivered(DeliveryReceipt {
+            lease: backend.lease(&id.0, 41),
+            request,
+            prompt_version: Some(1),
+        })))
+        .unwrap();
+    drain_all(&probe, cx);
+    assert_eq!(
+        resource.read_with(cx, |resource, _| resource.drafts().prompt.clone()),
+        ""
+    );
+    assert_eq!(
+        resource_entity(&probe, &id).entity_id(),
+        resource.entity_id()
+    );
+    assert_eq!(
+        probe.controller.borrow().panel(&id).unwrap().entity_id(),
+        panel.entity_id()
+    );
+    assert_eq!(
+        resource.read_with(cx, |resource, _| resource.runtime_generation()),
+        Some(41)
+    );
+    assert_eq!(run_jobs(&probe), 0);
+    let controller = probe.controller.borrow();
+    let legacy = controller.runtime.lock().unwrap();
+    assert_eq!(legacy.start_calls, 0);
+    assert!(legacy.commands.is_empty());
+    assert!(legacy.stop_calls.is_empty());
+    assert!(legacy.extension_calls.is_empty());
+    assert!(!controller.poll_in_flight);
+}
+
+#[gpui_kit::test]
+fn backend_refusal_restores_original_payload_beside_edits_and_preserves_settings_uncertainty(
+    cx: &mut TestAppContext,
+) {
+    use super::super::{CommandFeedback, typed_client::tests::CommandBackend};
+    let (probe, cx) = probe(cx);
+    let backend = CommandBackend::new(8);
+    probe
+        .controller
+        .borrow_mut()
+        .bind_backend_authority(backend.clone(), backend.workspace.clone(), None)
+        .unwrap();
+    let id = SessionId::new("backend-refusal");
+    open(&probe, cx, &id.0);
+    backend
+        .next()
+        .completion
+        .complete(Ok(CommandResult::SessionOpened(backend.session(&id.0))))
+        .unwrap();
+    backend.publish_session(
+        summary(&id.0),
+        false,
+        Some(BackendError::new(
+            ErrorCode::SynchronizationFailed,
+            "original uncertainty",
+        )),
+    );
+    drain_all(&probe, cx);
+    let resource = resource_entity(&probe, &id);
+    resource.update(cx, |resource, _| {
+        resource.set_draft(
+            crate::domain::session::DraftMode::Prompt,
+            "submitted text".into(),
+        )
+    });
+    assert_eq!(
+        probe
+            .controller
+            .borrow_mut()
+            .submit_prompt(&id, "submitted text", cx),
+        Err(CommandFeedback::Deferred)
+    );
+    let prompt = backend.next();
+    resource.update(cx, |resource, _| {
+        resource.set_draft(
+            crate::domain::session::DraftMode::Prompt,
+            "new user edit".into(),
+        )
+    });
+    prompt
+        .completion
+        .complete(Err(BackendError::new(
+            ErrorCode::Busy,
+            "settings outcome uncertain",
+        )))
+        .unwrap();
+    drain_all(&probe, cx);
+    resource.read_with(cx, |resource, _| {
+        assert_eq!(resource.drafts().prompt, "new user edit\n\nsubmitted text");
+        assert_eq!(
+            resource.settings.failure.as_ref().unwrap().kind,
+            crate::sessions::SettingsFailureKind::Sync
+        );
+        assert_eq!(
+            resource.settings.failure.as_ref().unwrap().detail,
+            "original uncertainty"
+        );
+    });
+    assert_eq!(run_jobs(&probe), 0);
+    assert_eq!(
+        probe
+            .controller
+            .borrow()
+            .runtime
+            .lock()
+            .unwrap()
+            .start_calls,
+        0
+    );
+}
+
+#[gpui_kit::test]
+fn backend_authority_refuses_adoption_over_an_existing_legacy_resource(cx: &mut TestAppContext) {
+    use super::super::typed_client::tests::CommandBackend;
+    let (probe, cx) = probe(cx);
+    open(&probe, cx, "legacy-retained");
+    let backend = CommandBackend::new(1);
+    let before = resource_entity(&probe, &SessionId::new("legacy-retained"));
+    assert_eq!(
+        probe
+            .controller
+            .borrow_mut()
+            .bind_backend_authority(backend.clone(), backend.workspace.clone(), None)
+            .unwrap_err()
+            .code,
+        ErrorCode::Busy
+    );
+    assert!(probe.controller.borrow().backend_authority.is_none());
+    assert!(probe.controller.borrow().typed_client_scope().is_none());
+    assert_eq!(
+        resource_entity(&probe, &SessionId::new("legacy-retained")).entity_id(),
+        before.entity_id()
+    );
+}
+
+#[gpui_kit::test]
+fn backend_command_adapters_keep_images_exact_drafts_settings_queue_and_editor_ownership(
+    cx: &mut TestAppContext,
+) {
+    use super::super::{CommandFeedback, typed_client::tests::CommandBackend};
+    use crate::domain::session::{DraftMode, PromptImage};
+    use minipi_api::commands::{
+        DeliveryReceipt, QueueControlKind, QueueControlReceipt, QueuedText,
+    };
+    let (probe, cx) = probe(cx);
+    let backend = CommandBackend::new(16);
+    probe
+        .controller
+        .borrow_mut()
+        .bind_backend_authority(backend.clone(), backend.workspace.clone(), None)
+        .unwrap();
+    let id = SessionId::new("typed-payloads");
+    open(&probe, cx, &id.0);
+    backend
+        .next()
+        .completion
+        .complete(Ok(CommandResult::SessionOpened(backend.session(&id.0))))
+        .unwrap();
+    backend.publish_session(summary(&id.0), false, None);
+    drain_all(&probe, cx);
+    let entity = resource_entity(&probe, &id);
+    let image = PromptImage {
+        mime_type: "image/png".into(),
+        data: "YWJj".into(),
+        display_name: Some("exact.png".into()),
+    };
+    let text = "  exact\nUnicode 文  ";
+    entity.update(cx, |resource, _| {
+        resource.set_draft(DraftMode::Prompt, text.into());
+        resource.set_draft_images(DraftMode::Prompt, vec![image.clone()]);
+    });
+    assert_eq!(
+        probe
+            .controller
+            .borrow_mut()
+            .submit_prompt_with_images(&id, text, vec![image.clone()], cx),
+        Err(CommandFeedback::Deferred)
+    );
+    let prompt = backend.next();
+    assert!(
+        matches!(prompt.payload, Command::PromptWithImages { ref text, ref images, .. } if text == "  exact\nUnicode 文  " && images == std::slice::from_ref(&image))
+    );
+    entity.update(cx, |resource, _| {
+        resource.set_draft(DraftMode::Prompt, "later edit".into())
+    });
+    prompt
+        .completion
+        .complete(Ok(CommandResult::Delivered(DeliveryReceipt {
+            lease: backend.lease(&id.0, 41),
+            request: prompt.completion.id().clone(),
+            prompt_version: Some(1),
+        })))
+        .unwrap();
+    drain_all(&probe, cx);
+    entity.read_with(cx, |resource, _| {
+        assert_eq!(resource.drafts().prompt, "later edit");
+        assert_eq!(
+            resource.draft_images(DraftMode::Prompt),
+            std::slice::from_ref(&image)
+        );
+    });
+    for intent in [
+        crate::sessions::SettingsIntent::Refresh,
+        crate::sessions::SettingsIntent::Retry,
+        crate::sessions::SettingsIntent::Thinking(crate::pi::protocol::ThinkingLevel::High),
+    ] {
+        probe
+            .controller
+            .borrow_mut()
+            .settings_intent(&id, intent, cx);
+        let setting = backend.next();
+        assert!(
+            matches!(setting.payload, Command::Settings { ref session, .. } if session == &backend.session(&id.0))
+        );
+        setting
+            .completion
+            .complete(Ok(CommandResult::Applied { revision: 0 }))
+            .unwrap();
+        drain_all(&probe, cx);
+    }
+    probe
+        .controller
+        .borrow_mut()
+        .send(&id, serde_json::json!({"type":"clear_queue"}))
+        .unwrap();
+    let clear = backend.next();
+    assert!(
+        matches!(clear.payload, Command::ClearQueue { ref lease } if lease == &backend.lease(&id.0, 41))
+    );
+    let original = clear.completion.id().clone();
+    clear
+        .completion
+        .complete(Ok(CommandResult::QueueControlled(QueueControlReceipt {
+            kind: QueueControlKind::ClearQueue,
+            lease: backend.lease(&id.0, 41),
+            request: original.clone(),
+            operation: original,
+            clear: Ok(QueuedText {
+                steering: vec![" queued 文 ".into()],
+                steering_images: vec![image.clone()],
+                ..Default::default()
+            }),
+            abort: None,
+        })))
+        .unwrap();
+    drain_all(&probe, cx);
+    entity.read_with(cx, |resource, _| {
+        assert_eq!(resource.drafts().steer, " queued 文 ");
+        assert_eq!(
+            resource.draft_images(DraftMode::Steer),
+            std::slice::from_ref(&image)
+        );
+    });
+    let lease = backend.lease(&id.0, 41);
+    backend.mutate_session(&id, |snapshot| {
+        snapshot.editor_text = Some(minipi_api::snapshots::EditorTextObservation {
+            lease: lease.clone(),
+            version: minipi_api::identity::EditorTextVersion::new(
+                std::num::NonZeroU64::new(1).unwrap(),
+            ),
+            text: "editor 文".into(),
+        });
+        snapshot.extension_request_version =
+            Some(minipi_api::identity::ExtensionRequestVersion::new(
+                std::num::NonZeroU64::new(1).unwrap(),
+            ));
+        snapshot.conversation.pending_extension_request = Some(super::ExtensionRequest {
+            id: "typed-dialog".into(),
+            method: super::ExtensionMethod::Input,
+            title: None,
+            message: None,
+            options: Vec::new(),
+            placeholder: None,
+            prefill: None,
+            timeout_ms: None,
+            raw: serde_json::json!({}),
+        });
+    });
+    drain_all(&probe, cx);
+    assert_eq!(
+        entity.read_with(cx, |resource, _| resource.drafts().prompt.clone()),
+        "editor 文"
+    );
+    probe
+        .controller
+        .borrow_mut()
+        .respond_to_extension(
+            &id,
+            serde_json::json!({"value":"  exact reply 文  "}),
+            Instant::now(),
+            cx,
+        )
+        .unwrap();
+    let answer = backend.next();
+    assert!(
+        matches!(answer.payload, Command::RespondToExtension { ref lease, ref request, ref answer, .. } if lease == &backend.lease(&id.0, 41) && request == "typed-dialog" && answer == &minipi_api::commands::ExtensionAnswer::Text("  exact reply 文  ".into()))
+    );
+    answer
+        .completion
+        .complete(Ok(CommandResult::Applied { revision: 0 }))
+        .unwrap();
+    drain_all(&probe, cx);
+    assert_eq!(run_jobs(&probe), 0);
+    let controller = probe.controller.borrow();
+    let legacy = controller.runtime.lock().unwrap();
+    assert_eq!(legacy.start_calls, 0);
+    assert!(legacy.commands.is_empty());
+    assert!(legacy.extension_calls.is_empty());
+    assert!(legacy.stop_calls.is_empty());
 }

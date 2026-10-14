@@ -110,6 +110,59 @@ Follow [Composer Model and Thinking](./session-settings-contract.md) for typed s
 - Correlate calls and results by `toolCallId`.
 - Preserve unknown events, roles, blocks, and custom types in fallback variants.
 
+### Message failure feedback
+
+1. **Scope/trigger:** Provider failures, partial failed generations, empty tool
+   results, terminal compaction errors, and saved failure-message replay.
+2. **Signatures:** `MessageWire.error_message: Option<String>` decodes
+   `errorMessage` with the tolerant string codec. `NormalizedMessage` retains
+   that field and provides `failure_message() -> Option<&str>` and
+   `was_failed() -> bool`. `ConversationPhase::is_finished()` includes Settled
+   and Failed; `SessionResource::has_finished_turn()` additionally keeps a
+   failed turn unavailable to idle controls while runtime work remains.
+3. **Contracts:** Preserve original error whitespace, blocks and raw JSON.
+   Missing/null/non-string reasons normalize to None; blank reasons do not
+   create failures by themselves. `stopReason == "error"`, `isError`, or a
+   nonblank reason identify failure; explicit `aborted` remains cancellation.
+   Assistant errors set Failed. AgentSettled keeps that outcome while the
+   runtime becomes Idle; AgentStart/MessageStart/RetryStart advance the current
+   phase normally. History projects the same message-owned error display
+   without changing an active conversation's phase or adding synthetic
+   diagnostic entries that could duplicate during reconciliation.
+4. **Validation/error matrix:**
+
+   | Condition | Required result |
+   | --- | --- |
+   | Empty/blank Thinking plus failed assistant message | Direct visible MessageError row with error glyph |
+   | Partial prose/tool arguments plus failure | Keep original content and append one message-owned error row |
+   | Failure without a readable reason | Localized SessionMessageError fallback; no empty invisible row |
+   | Live message replaced by matching history | One error row with retained display key |
+   | Tool result has only errorMessage | Failed Output with complete readable error; no detached success adoption |
+   | Terminal compaction error with readable reason | Direct diagnostic and retained Failed outcome |
+   | Compaction retries or is explicitly aborted | Preserve retry/cancellation semantics; no terminal-error diagnostic |
+   | Failed generation before AgentSettled | Runtime remains busy; no model mutation or fabricated quiet exit |
+   | Failed generation after AgentSettled | Idle close and model selection remain usable; healthy runtime is reusable |
+
+5. **Good/base/bad cases:** An HTTP/2 failure remains visible after settlement
+   and saved reopening. Successful messages keep their ordinary presentation.
+   An interrupted partial tool call has no fabricated execution result; its
+   message error explains the interruption. Treating a provider failure as a
+   Pi process crash, or hiding its empty message entirely, is incorrect.
+6. **Tests required:** Exercise real protocol decoding and MessageEnd followed
+   by AgentSettled/new attempt; preserve raw bytes and tolerant reasons. Verify
+   live/history reconciliation, empty and partial content, explicit abort,
+   tool failure and terminal/retrying/aborted compaction. Mount SessionPanel in
+   stock Root at narrow/wide Light/Dark sizes, verify directly visible error
+   content, exact virtual Copy and localized missing-reason fallback. Drive
+   actual model-picker input after failure; verify controller admission before
+   and after settlement, idle close, and settled versus premature runtime exit.
+7. **Wrong/correct:** Do not read raw `errorMessage` in row paint or append a
+   separate domain diagnostic for each assistant-message replay. Decode once,
+   derive the companion from typed message fields in cached Presentation, and
+   give it its own source/display key after the original blocks. That metadata
+   has no streaming-block handoff. Keep external reasons as literal selectable
+   text and derive labels from the current locale.
+
 ### Session history projection
 
 - `crates/minipi-pi/src/history/saved.rs::read_saved_history` validates the header identity and hydrates saved history off GPUI, independently of runtime/catalog loading. Current files decode once through `decode_history_batch`; legacy normalization uses the installed SDK's in-memory migration function, never `SessionManager.open` or a JSONL write. The SDK's saved leaf is the last non-header entry; follow its parent chain for active settings, including assistant model metadata, instead of taking the last appended model marker. Preserve all append-order entries for projection/cursor semantics.
@@ -419,3 +472,14 @@ let revision = persistence.schedule(metadata.clone())?;
 The file service in `crates/minipi-backend/src/files/service.rs` owns containment and canonical file
 identity. Preview uses one bounded file handle, and the persistence worker owns
 encoding, flush, and atomic replacement.
+
+## Accepted runtime dependency forwarding
+
+The [composition contract](./runtime-dependency-composition-contract.md#3-contracts)
+preserves all seven RuntimeAdapter methods, including event-ready wake,
+dedicated typed extension errors without ordinary receipts, original stop
+timeout/outcome, and normalized poll events. RuntimeDependencies captures lazy
+policy; host identity, threaded workers, admission, release, validation, cleanup,
+recovery and deadlines retain their existing owners. Genuine None invokes
+neither boundary. Production legacy controller supervisor ownership and broader
+typed owning/UI/native/SDK/provider/remote/task gates remain open.

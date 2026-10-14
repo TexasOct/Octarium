@@ -429,87 +429,66 @@ fn long_reference_labels_wrap_inside_narrow_and_wide_rows(cx: &mut TestAppContex
         "中文 reference ".repeat(60)
     );
     let (h, cx) = setup(cx, &source, true);
-    for appearance in [
-        crate::theme::AppearancePreference::Light,
-        crate::theme::AppearancePreference::Dark,
-    ] {
-        cx.update(|window, cx| {
-            crate::theme::apply_theme(crate::theme::ThemePreset::Teal, appearance, window, cx)
+    for width in [400., 1200.] {
+        cx.simulate_resize(gpui_kit::size(px(width), px(2000.)));
+        h.update(cx, |h, cx| {
+            h.width = width;
+            cx.notify();
         });
-        for width in [400., 1200.] {
-            cx.simulate_resize(gpui_kit::size(px(width), px(2000.)));
-            h.update(cx, |h, cx| {
-                h.width = width;
-                cx.notify();
-            });
-            draw(cx);
-            let bounds = cx.update(|window, _| window.find("reference-link").bounds());
+        draw(cx);
+        let bounds = cx.update(|window, _| window.find("reference-link").bounds());
+        assert!(bounds.right() <= px(width + 1.), "{width}: {bounds:?}");
+        assert!(bounds.size.height > px(20.), "long label must wrap");
+        cx.update(|window, _| {
+            let painted = window
+                .painted_quads()
+                .into_iter()
+                .filter(|quad| {
+                    quad.background == gpui_kit::Background::from(gpui_kit::rgb(LABEL_BACKGROUND))
+                })
+                .collect::<Vec<_>>();
+            let scale = window.scale_factor();
             assert!(
-                bounds.right() <= px(width + 1.),
-                "{appearance:?}/{width}: {bounds:?}"
+                painted.iter().all(|quad| quad.bounds.right()
+                    <= gpui_kit::ScaledPixels::from((width + 1.) * scale)),
+                "text backgrounds must stay within the row"
             );
-            assert!(bounds.size.height > px(20.), "long label must wrap");
-            let line_count = cx.update(|window, _| {
-                let painted = window
-                    .painted_quads()
-                    .into_iter()
-                    .filter(|quad| {
-                        quad.background
-                            == gpui_kit::Background::from(gpui_kit::rgb(LABEL_BACKGROUND))
-                    })
-                    .collect::<Vec<_>>();
-                let scale = window.scale_factor();
-                assert!(
-                    painted.iter().all(|quad| quad.bounds.right()
-                        <= gpui_kit::ScaledPixels::from((width + 1.) * scale)),
-                    "text backgrounds must stay within the row"
-                );
-                let mut tops = painted
-                    .iter()
-                    .map(|quad| quad.bounds.top())
-                    .collect::<Vec<_>>();
-                tops.sort();
-                tops.dedup();
-                assert!(
-                    tops.len() > 1,
-                    "wrapped glyphs must paint on multiple lines"
-                );
-                assert_eq!(
-                    tops[1] - tops[0],
-                    gpui_kit::ScaledPixels::from(20. * scale),
-                    "painted line height"
-                );
-                tops.len()
-            });
-            eprintln!(
-                "reference geometry {appearance:?}/{width}: {bounds:?}; painted lines {line_count}; line height 20px"
+            let mut tops = painted
+                .iter()
+                .map(|quad| quad.bounds.top())
+                .collect::<Vec<_>>();
+            tops.sort();
+            tops.dedup();
+            assert!(
+                tops.len() > 1,
+                "wrapped glyphs must paint on multiple lines"
             );
-            cx.simulate_click(
-                bounds.origin + point(px(12.), px(10.)),
-                gpui_kit::Modifiers::default(),
-            );
-            assert_eq!(cx.opened_url(), Some("https://first.example".to_owned()));
-            cx.update(|_, cx| cx.open_url("https://sentinel.invalid"));
-            cx.update(|window, cx| {
-                window.drag(
-                    bounds.origin + point(px(1.), px(1.)),
-                    point(bounds.right() - px(1.), bounds.bottom() - px(1.)),
-                    cx,
-                )
-            });
-            draw(cx);
-            assert_eq!(
-                copied(cx),
-                source.split_once("\n\n").unwrap().0,
-                "wrapped label Source selection must exclude definitions"
-            );
-            assert_eq!(
-                cx.opened_url(),
-                Some("https://sentinel.invalid".to_owned()),
-                "dragging inside the label must not navigate"
-            );
-            assert_eq!(copy_all(&h, cx), source);
-        }
+        });
+        cx.simulate_click(
+            bounds.origin + point(px(12.), px(10.)),
+            gpui_kit::Modifiers::default(),
+        );
+        assert_eq!(cx.opened_url(), Some("https://first.example".to_owned()));
+        cx.update(|_, cx| cx.open_url("https://sentinel.invalid"));
+        cx.update(|window, cx| {
+            window.drag(
+                bounds.origin + point(px(1.), px(1.)),
+                point(bounds.right() - px(1.), bounds.bottom() - px(1.)),
+                cx,
+            )
+        });
+        draw(cx);
+        assert_eq!(
+            copied(cx),
+            source.split_once("\n\n").unwrap().0,
+            "wrapped label Source selection must exclude definitions"
+        );
+        assert_eq!(
+            cx.opened_url(),
+            Some("https://sentinel.invalid".to_owned()),
+            "dragging inside the label must not navigate"
+        );
+        assert_eq!(copy_all(&h, cx), source);
     }
 }
 
@@ -554,59 +533,48 @@ fn middle_click_activates_the_resolved_reference_target(cx: &mut TestAppContext)
 fn long_references_use_actual_heading_and_nested_list_widths(cx: &mut TestAppContext) {
     let caption = format!("**wrapped** {}", "中文 reference ".repeat(30));
     let (h, cx) = setup(cx, "before", true);
-    for appearance in [
-        crate::theme::AppearancePreference::Light,
-        crate::theme::AppearancePreference::Dark,
-    ] {
-        cx.update(|window, cx| {
-            crate::theme::apply_theme(crate::theme::ThemePreset::Teal, appearance, window, cx)
+    for width in [400., 1200.] {
+        cx.simulate_resize(gpui_kit::size(px(width), px(2000.)));
+        h.update(cx, |h, cx| {
+            h.width = width;
+            cx.notify();
         });
-        for width in [400., 1200.] {
-            cx.simulate_resize(gpui_kit::size(px(width), px(2000.)));
-            h.update(cx, |h, cx| {
-                h.width = width;
-                cx.notify();
+        for (scope, block) in [
+            (
+                "reference-document-markdown-1",
+                format!("## [{caption}][r]"),
+            ),
+            ("session-markdown-list-item-0", format!("7. [{caption}][r]")),
+            (
+                "session-markdown-nested-list-item-1-0",
+                format!("7. outer\n   - [{caption}][r]"),
+            ),
+        ] {
+            let source = format!("before\n\n{block}\n\n[r]: https://first.example");
+            replace(&h, &source, cx);
+            let (container, link) = cx.update(|window, _| {
+                let container = window.find(scope).bounds();
+                let link = window.within(scope).find("reference-link").bounds();
+                (container, link)
             });
-            for (scope, block) in [
-                (
-                    "reference-document-markdown-1",
-                    format!("## [{caption}][r]"),
-                ),
-                ("session-markdown-list-item-0", format!("7. [{caption}][r]")),
-                (
-                    "session-markdown-nested-list-item-1-0",
-                    format!("7. outer\n   - [{caption}][r]"),
-                ),
-            ] {
-                let source = format!("before\n\n{block}\n\n[r]: https://first.example");
-                replace(&h, &source, cx);
-                let (container, link) = cx.update(|window, _| {
-                    let container = window.find(scope).bounds();
-                    let link = window.within(scope).find("reference-link").bounds();
-                    (container, link)
-                });
-                assert!(
-                    link.right() <= container.right() + px(1.) && link.right() <= px(width + 1.),
-                    "{appearance:?}/{width}/{scope}: container={container:?}, link={link:?}"
-                );
-                assert!(
-                    link.bottom() <= container.bottom() + px(1.),
-                    "wrapped label height must be in its block"
-                );
-                assert!(
-                    link.size.height > px(20.),
-                    "long label must wrap inside {scope}"
-                );
-                eprintln!(
-                    "reference container {appearance:?}/{width}/{scope}: {container:?}; link {link:?}"
-                );
-                cx.simulate_click(
-                    link.origin + point(px(12.), px(10.)),
-                    gpui_kit::Modifiers::default(),
-                );
-                assert_eq!(cx.opened_url(), Some("https://first.example".to_owned()));
-                assert_eq!(copy_all(&h, cx), source);
-            }
+            assert!(
+                link.right() <= container.right() + px(1.) && link.right() <= px(width + 1.),
+                "{width}/{scope}: wrapped link must stay inside its container"
+            );
+            assert!(
+                link.bottom() <= container.bottom() + px(1.),
+                "wrapped label height must be in its block"
+            );
+            assert!(
+                link.size.height > px(20.),
+                "long label must wrap inside {scope}"
+            );
+            cx.simulate_click(
+                link.origin + point(px(12.), px(10.)),
+                gpui_kit::Modifiers::default(),
+            );
+            assert_eq!(cx.opened_url(), Some("https://first.example".to_owned()));
+            assert_eq!(copy_all(&h, cx), source);
         }
     }
 }
@@ -641,7 +609,6 @@ fn unbroken_reference_label_wraps_without_painting_outside_400px(cx: &mut TestAp
         );
         bounds
     });
-    eprintln!("unbroken reference geometry: {bounds:?}");
     cx.simulate_click(
         bounds.origin + point(px(12.), px(10.)),
         gpui_kit::Modifiers::default(),

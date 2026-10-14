@@ -215,18 +215,19 @@ pub(super) fn render_conversation(
                             )
                             .into_any_element()
                         }
-                        DisplayBody::Prose { role, blocks } => super::rows::prose_row(
+                        DisplayBody::Prose { role, blocks } => super::rows::prose_row_with_images(
                             role,
                             blocks,
                             &tokens,
                             &locale,
                             cx.theme().mono_font_family.clone(),
                             file_host.clone(),
+                            open_image.clone(),
                         )
                         .1
                         .into_any_element(),
                         DisplayBody::Placeholder => {
-                            super::rows::thinking_placeholder_row(&tokens, &locale)
+                            super::rows::working_placeholder_row(&tokens, &locale)
                                 .1
                                 .into_any_element()
                         }
@@ -373,6 +374,10 @@ impl SessionPanel {
             && self.synchronized_stream == Some(revisions)
             && self.synchronized_phase.as_ref() == Some(&phase)
             && !self.presentation.borrow().pending
+            && !self
+                .presentation
+                .borrow()
+                .tool_states_changed(self.resource.read(cx).transcript_read())
         {
             return;
         }
@@ -778,13 +783,30 @@ impl SessionPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if std::mem::take(&mut self.preserve_composer_on_next_resource_change) {
+        let slot = Self::draft_slot(self.resource.read(cx));
+        let composer_focus = self.composer.read(cx).presentation().focus_handle().clone();
+        let synchronize = self.active
+            && (composer_focus.is_focused(window)
+                || self.focus_handle.is_focused(window)
+                || slot != self.draft_binding.slot());
+        let editor = self.composer.read(cx).value().to_string();
+        let source = self.draft_binding.slot();
+        let change = self.resource.update(cx, |resource, _| {
+            self.draft_binding
+                .resource_changed(slot, &editor, resource.drafts_mut(), synchronize)
+        });
+        if source != super::DraftSlot::Prompt
+            && self.draft_binding.slot() == super::DraftSlot::Prompt
+        {
+            self.transfer_pending_images(source);
+        }
+        if change.preserved {
             cx.notify();
             return;
         }
         self.sync_extension_dialog(window, cx);
-        if self.active {
-            self.load_focus(window, cx);
+        if let Some(value) = change.replacement {
+            self.set_composer_value(value, window, cx);
         }
         if let RuntimeState::Crashed { reason } = self.resource.read(cx).runtime_state().clone() {
             self.notice = Some(SessionNotice::error(

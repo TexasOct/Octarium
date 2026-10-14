@@ -73,7 +73,10 @@ fn startup_saved_first_session_mounts_composer_and_retains_both_tabs(cx: &mut Te
             }
             view.apply_startup_metadata(result, window, cx);
             // Keep the controlled catalog independent of the filesystem worker.
-            view.background.catalog_generation = view.background.catalog_generation.wrapping_add(1);
+            if delayed_catalog {
+                view.background.catalog_generation =
+                    view.background.catalog_generation.wrapping_add(1);
+            }
         });
         if delayed_catalog {
             view.update_in(cx, |view, window, cx| {
@@ -90,6 +93,7 @@ fn startup_saved_first_session_mounts_composer_and_retains_both_tabs(cx: &mut Te
             });
         }
         cx.run_until_parked();
+        super::close::backend_wait(&view, cx, |view, _| view.initial_workspace_ready());
         cx.update(|window, cx| {
             window.render_frame(cx);
             window.render_frame(cx);
@@ -423,14 +427,16 @@ pub(super) mod typed_discovery {
             view.saved.draft_store = drafts;
             view.background.catalog_generation = 0;
             while view.background.background_rx.try_recv().is_ok() {}
-            view.opening_controller_factory = Some(Box::new(move |root| {
-                SessionController::with_opening_io(
-                    crate::pi::runtime::RuntimeSupervisor::new(executable),
-                    root,
-                    Arc::new(|_| Err("isolated opening reader".into())),
-                    OpeningJobs::default(),
-                )
-            }));
+            view.opening_controller_factory = restore.then(|| {
+                Box::new(move |root| {
+                    SessionController::with_opening_io(
+                        crate::pi::runtime::RuntimeSupervisor::new(executable),
+                        root,
+                        Arc::new(|_| Err("isolated opening reader".into())),
+                        OpeningJobs::default(),
+                    )
+                }) as Box<dyn FnOnce(std::path::PathBuf) -> SessionController>
+            });
             view.apply_startup_metadata(result, window, cx);
         });
         (view, store, cx)
@@ -446,16 +452,20 @@ pub(super) mod typed_discovery {
         let file = directory.path().join("exact-sessions/different-name.jsonl");
         let bytes = std::fs::read(&file).unwrap();
         view.read_with(cx, |view, _| {
-            let host = view.saved.backend_host.as_ref().unwrap();
+            let key = view.selected_workspace_key().unwrap();
+            let token = &view.workspace.acquire_tokens[&key];
+            let mut owner = view.saved.backend_owner.as_ref().unwrap().lock().unwrap();
+            let minipi_backend::app::WorkspaceAcquirePoll::Ready { binding, handle } =
+                owner.poll_workspace(token).unwrap()
+            else {
+                panic!("startup must retain its actual acquired owner scope");
+            };
             let controller = view.session_ui.sessions.as_ref().unwrap().borrow();
             assert_eq!(
                 controller.typed_client_scope(),
-                Some((host.workspace().unwrap(), &host.service_id().unwrap()))
+                Some((&key, &handle.identity()))
             );
-            assert_eq!(
-                host.binding().service(),
-                Some(&host.handle().unwrap().identity())
-            );
+            assert_eq!(binding.service(), Some(&handle.identity()));
             assert_eq!(view.background.catalog_generation, 1);
             assert!(view.background.background_rx.try_recv().is_err());
         });
@@ -526,13 +536,16 @@ pub(super) mod typed_discovery {
                     .read_with(cx, |resource, _| resource.drafts().prompt.clone()),
                 "retained typed discovery draft"
             );
+            let key = view.selected_workspace_key().unwrap();
+            let token = &view.workspace.acquire_tokens[&key];
+            let mut owner = view.saved.backend_owner.as_ref().unwrap().lock().unwrap();
+            let minipi_backend::app::WorkspaceAcquirePoll::Ready { handle, .. } =
+                owner.poll_workspace(token).unwrap()
+            else {
+                panic!("catalog fixture lost its exact owner scope");
+            };
             assert!(
-                view.saved
-                    .backend_host
-                    .as_ref()
-                    .unwrap()
-                    .handle()
-                    .unwrap()
+                handle
                     .snapshot_subscribe(vec![], None)
                     .unwrap()
                     .snapshot
@@ -568,7 +581,8 @@ pub(super) mod typed_discovery {
             view.start_catalog_load();
         });
         view.read_with(cx, |view, _| {
-            assert!(view.saved.backend_host.as_ref().unwrap().handle().is_none());
+            assert!(view.saved.backend_owner.is_some());
+            assert!(view.workspace.acquire_tokens.is_empty());
             assert!(view.session_ui.sessions.is_none());
             assert!(view.workspace.workspace_root.is_none());
             assert!(view.workspace.session_root.is_none());

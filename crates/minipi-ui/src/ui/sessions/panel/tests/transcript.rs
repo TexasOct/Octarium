@@ -351,7 +351,29 @@ fn expanded_long_skill_read_output_reuses_retained_markdown_state_through_wheels
     );
     let copy_skill = |cx: &mut VisualTestContext| {
         let viewport = p.read_with(cx, |p, cx| p.scroller.read(cx).viewport_bounds());
-        cx.simulate_click(viewport.center(), gpui_kit::Modifiers::default());
+        let text_point = cx.update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .filter(|element| element.visible())
+                .filter(|element| {
+                    matches!(element.path().last(), Some(gpui_kit::ElementId::Name(id))
+                        if id.starts_with(&document_id)
+                            && (id.contains("-markdown-") || id.contains("-chunk-")))
+                })
+                .find_map(|element| {
+                    let bounds = element.bounds().intersect(&viewport);
+                    (bounds.size.width > gpui_kit::px(0.) && bounds.size.height > gpui_kit::px(0.))
+                        .then(|| {
+                            bounds.origin
+                                + gpui_kit::point(
+                                    gpui_kit::px(12.).min(bounds.size.width / 2.),
+                                    gpui_kit::px(10.).min(bounds.size.height / 2.),
+                                )
+                        })
+                })
+                .expect("the Skill has a visible Markdown chunk to focus")
+        });
+        cx.simulate_click(text_point, gpui_kit::Modifiers::default());
         draw(&p, cx);
         cx.simulate_keystrokes("cmd-a");
         draw(&p, cx);
@@ -881,19 +903,73 @@ fn prose_and_plain_output_render_markdown_structure(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn thinking_spinner_requests_frames_only_while_visible_and_motion_is_allowed(
+fn working_dots_bounce_in_sequence_only_while_visible_and_motion_is_allowed(
     cx: &mut TestAppContext,
 ) {
+    use crate::domain::settings::locale::SupportedLocale;
+    use gpui_kit::px;
+    use std::time::Duration;
+
     let (r, p, cx) = setup(cx, 0);
     activate(&p, true, cx);
     r.update(cx, |r, cx| {
         r.apply_pi_event(PiEvent::AgentStart);
         cx.notify();
     });
-    paint(&p, cx);
+    for (locale, expected) in [
+        (SupportedLocale::ZhCn, "处理中"),
+        (SupportedLocale::EnUs, "Working"),
+    ] {
+        p.update_in(cx, |p, window, cx| p.set_locale(locale, window, cx));
+        draw(&p, cx);
+        cx.update(|w, _| {
+            assert_eq!(
+                w.find("session-thinking-placeholder").label(),
+                Some(expected)
+            );
+            for index in 0usize..3 {
+                assert!(w.find(("session-working-dot", index)).visible());
+            }
+        });
+    }
+    let baseline = cx.update(|w, _| w.find(("session-working-dot", 0usize)).bounds().top());
+    let label_bounds = cx.update(|w, _| w.find("session-thinking-placeholder").bounds());
+    for hopping_dot in 0..3 {
+        cx.executor().advance_clock(Duration::from_millis(150));
+        draw(&p, cx);
+        cx.update(|w, _| {
+            let tops: Vec<_> = (0usize..3)
+                .map(|index| w.find(("session-working-dot", index)).bounds().top())
+                .collect();
+            assert!(tops[hopping_dot] < baseline - px(1.), "dot tops: {tops:?}");
+            for index in 0..3 {
+                if index != hopping_dot {
+                    assert!(tops[hopping_dot] < tops[index], "dot tops: {tops:?}");
+                }
+            }
+            assert_eq!(
+                w.find("session-thinking-placeholder").bounds(),
+                label_bounds
+            );
+        });
+    }
     assert!(cx.update(|w, cx| w.simulate_next_frame(cx)) > 0);
     cx.update(|_, cx| cx.set_reduce_motion(true));
-    paint(&p, cx);
+    draw(&p, cx);
+    let resting_dots = cx.update(|w, _| {
+        let bounds: Vec<_> = (0usize..3)
+            .map(|index| w.find(("session-working-dot", index)).bounds())
+            .collect();
+        assert!(bounds.iter().all(|dot| dot.top() == bounds[0].top()));
+        bounds
+    });
+    cx.executor().advance_clock(Duration::from_millis(600));
+    draw(&p, cx);
+    cx.update(|w, _| {
+        for (index, bounds) in resting_dots.iter().enumerate() {
+            assert_eq!(w.find(("session-working-dot", index)).bounds(), *bounds);
+        }
+    });
     cx.update(|w, cx| w.simulate_next_frame(cx));
     assert_eq!(cx.update(|w, cx| w.simulate_next_frame(cx)), 0);
     cx.update(|_, cx| cx.set_reduce_motion(false));
@@ -1315,6 +1391,151 @@ fn full_markers_keep_localized_activity_states_visible_and_accessible(cx: &mut T
                 }
             }
         }
+    }
+}
+
+/// TestPlatform establishes mounted geometry and accessibility labels here;
+/// colours and glyph shapes require style/source inspection or native pixels.
+#[gpui_kit::test]
+fn tool_headers_keep_icon_only_status_inside_the_right_slot(cx: &mut TestAppContext) {
+    use crate::domain::settings::locale::SupportedLocale;
+    use crate::domain::{ActivityItem, ActivityKind, ActivityState};
+    let (resource, panel, cx) = setup(cx, 0);
+    activate(&panel, true, cx);
+    install(
+        &resource,
+        vec![call("status", json!({"path":"/repo/long/file.rs"}))],
+        cx,
+    );
+    for locale in [SupportedLocale::EnUs, SupportedLocale::ZhCn] {
+        panel.update_in(cx, |panel, window, cx| panel.set_locale(locale, window, cx));
+        for state in [
+            ActivityState::Queued,
+            ActivityState::Running,
+            ActivityState::WaitingForInput,
+            ActivityState::Succeeded,
+            ActivityState::Failed,
+            ActivityState::Cancelled,
+            ActivityState::Interrupted,
+        ] {
+            resource.update(cx, |resource, cx| {
+                resource.conversation_mut().activities.insert(
+                    "status".into(),
+                    ActivityItem {
+                        id: "status".into(),
+                        label: "read".into(),
+                        kind: ActivityKind::Tool,
+                        state,
+                        external_id: None,
+                        source_tool_call_id: None,
+                        latest: None,
+                        history_derived: false,
+                    },
+                );
+                cx.notify();
+            });
+            let expected = panel.read_with(cx, |panel, _| {
+                panel
+                    .locale
+                    .text(super::super::locale::activity_state(state))
+            });
+            for appearance in [
+                crate::theme::AppearancePreference::Light,
+                crate::theme::AppearancePreference::Dark,
+            ] {
+                theme(appearance, cx);
+                for width in [360., 1200.] {
+                    cx.simulate_resize(gpui_kit::size(
+                        gpui_kit::px(width * 2.),
+                        gpui_kit::px(1600.),
+                    ));
+                    draw(&panel, cx);
+                    let id = key(&panel, 0, 0, cx);
+                    cx.update(|window, _| {
+                        let row = window.within(id.clone());
+                        let header = row.find("session-detail-summary");
+                        let status = row.find("session-detail-state");
+                        assert!(status.visible());
+                        assert_eq!(status.label(), Some(expected.as_str()));
+                        assert_eq!(
+                            status.bounds().size,
+                            gpui_kit::size(
+                                super::super::information::STATUS_SLOT,
+                                super::super::information::STATUS_SLOT
+                            )
+                        );
+                        assert!(header.bounds().contains(&status.bounds().center()));
+                        assert!(
+                            row.find("session-detail-text-column").bounds().right()
+                                <= status.bounds().left()
+                        );
+                        assert_ne!(
+                            row.find("session-detail-leading-chevron").visible(),
+                            row.find("session-row-leading-icon").visible(),
+                            "the leading slot paints exactly one glyph"
+                        );
+                    });
+                }
+            }
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn real_tool_events_repaint_status_without_body_changes_or_disclosure_loss(
+    cx: &mut TestAppContext,
+) {
+    use crate::domain::ActivityState;
+    let (resource, panel, cx) = setup(cx, 0);
+    activate(&panel, true, cx);
+    install(
+        &resource,
+        vec![call("events", json!({"path":"/repo/events.rs"}))],
+        cx,
+    );
+    draw(&panel, cx);
+    click(&panel, 0, 0, cx);
+    draw(&panel, cx);
+    let display = key(&panel, 0, 0, cx);
+    for (event, state) in [
+        (
+            PiEvent::ToolStart {
+                tool_call_id: "events".into(),
+                tool_name: "read".into(),
+                args: json!({"path":"/repo/events.rs"}),
+            },
+            ActivityState::Running,
+        ),
+        (
+            PiEvent::ToolEnd {
+                tool_call_id: "events".into(),
+                tool_name: "read".into(),
+                result: json!({"content":[{"type":"text","text":"missing file"}]}),
+                is_error: true,
+            },
+            ActivityState::Failed,
+        ),
+    ] {
+        resource.update(cx, |resource, cx| {
+            resource.apply_pi_event(event);
+            cx.notify();
+        });
+        draw(&panel, cx);
+        assert_eq!(key(&panel, 0, 0, cx), display);
+        assert!(expanded(&panel, 0, 0, cx));
+        let expected = panel.read_with(cx, |panel, _| {
+            panel
+                .locale
+                .text(super::super::locale::activity_state(state))
+        });
+        cx.update(|window, _| {
+            let row = window.within(display.clone());
+            assert_eq!(
+                row.find("session-detail-state").label(),
+                Some(expected.as_str())
+            );
+            assert!(row.find("session-detail-expanded-content").visible());
+        });
     }
 }
 
@@ -1931,18 +2152,21 @@ fn informational_rows_have_inline_content_without_standalone_title_lines(cx: &mu
                 let row = w.within(format!("session-row-{i}"));
                 let text = row.find("session-detail-text-column").bounds().origin.x;
                 let icon = row.find("session-row-leading-icon").bounds().origin.x;
-                // Every information row now leads with the same single 16 px
-                // affordance, so disclosure rows share the direct rows' offsets
-                // instead of reserving a second slot.
-                assert_eq!(*text_x.get_or_insert(text), text);
-                assert_eq!(*icon_x.get_or_insert(icon), icon);
                 if i == 5 || i == 7 {
-                    // The resting content is the semantic icon; the arrow shares
-                    // its box and only surfaces under the pointer.
+                    assert_eq!(icon, icon_x.unwrap());
+                    assert_eq!(
+                        text,
+                        text_x.unwrap()
+                            + (super::super::information::SEMANTIC_ICON_SLOT - gpui_kit::px(16.))
+                    );
                     assert!(row.try_find("session-detail-expand-affordance").is_some());
-                    assert!(row.find("session-row-leading-icon").visible());
-                    assert!(!row.find("session-detail-leading-chevron").visible());
+                    assert_ne!(
+                        row.find("session-row-leading-icon").visible(),
+                        row.find("session-detail-leading-chevron").visible()
+                    );
                 } else {
+                    assert_eq!(*text_x.get_or_insert(text), text);
+                    assert_eq!(*icon_x.get_or_insert(icon), icon);
                     assert!(row.try_find("session-detail-expand-affordance").is_none());
                     assert!(row.find("session-detail-expanded-content").visible());
                 }
@@ -1969,7 +2193,7 @@ fn informational_rows_have_inline_content_without_standalone_title_lines(cx: &mu
 }
 
 #[gpui_kit::test]
-fn operational_rows_recede_behind_readable_assistant_prose(cx: &mut TestAppContext) {
+fn operational_rows_use_the_preview_header_height_and_start_collapsed(cx: &mut TestAppContext) {
     let (r, p, cx) = setup(cx, 0);
     install(
         &r,
@@ -1984,9 +2208,14 @@ fn operational_rows_recede_behind_readable_assistant_prose(cx: &mut TestAppConte
     activate(&p, true, cx);
     draw(&p, cx);
     cx.update(|w, _| {
-        let prose = w.find("session-row-0").bounds().size.height;
-        for i in 1..4 {
-            assert!(w.find(format!("session-row-{i}")).bounds().size.height < prose);
+        assert!(w.find("session-row-0").bounds().size.height > gpui_kit::px(0.));
+        for i in 1..3 {
+            let row = w.within(format!("session-row-{i}"));
+            assert_eq!(
+                row.find("session-detail-summary").bounds().size.height,
+                super::super::information::DISCLOSURE_HEADER_HEIGHT
+            );
+            assert!(row.try_find("session-detail-expanded-content").is_none());
         }
     });
     click(&p, 1, 0, cx);
@@ -2449,7 +2678,7 @@ fn single_disclosure_stable_header_full_payload_and_detail_selection(cx: &mut Te
                 assert!(row.try_find("session-detail-target-label").is_some());
                 assert_eq!(
                     header.bounds().size.height,
-                    super::super::information::HEADER_HEIGHT
+                    super::super::information::DISCLOSURE_HEADER_HEIGHT
                 );
                 (
                     header.bounds().size,
@@ -2577,42 +2806,36 @@ fn tools_and_thinking_collapse_and_direct_information_has_no_arrow_inset(cx: &mu
                 ));
                 draw(&p, cx);
                 let id = key(&p, 0, 0, cx);
-                // One reading-column offset per viewport width; the shared slot
-                // only has to hold across the information kinds of one width.
-                let mut leading = None;
-                // Merging the retired arrow slot and the semantic-icon slot into
-                // one affordance removed 16 px plus `spacing::XS` from disclosure
-                // rows, so no information kind may start further left than another.
                 let header = cx.update(|window, _| {
                     let row_bounds = window.find(id.clone()).bounds();
                     let row = window.within(id.clone());
                     let icon = row.find("session-row-leading-icon");
                     let column = row.find("session-detail-text-column");
                     let slot = row.try_find("session-detail-expand-affordance");
-                    assert_eq!(icon.bounds().size.width, gpui_kit::px(16.));
+                    let icon_width = if tool_arrow {
+                        super::super::information::SEMANTIC_ICON_SLOT
+                    } else {
+                        gpui_kit::px(16.)
+                    };
+                    assert_eq!(icon.bounds().size.width, icon_width);
                     assert_eq!(
                         icon.bounds().origin.x,
                         row_bounds.origin.x + crate::theme::sizing::STREAM_CONTENT_INSET
                     );
                     assert_eq!(
                         column.bounds().origin.x,
-                        icon.bounds().origin.x + gpui_kit::px(16.) + crate::theme::spacing::SM
-                    );
-                    assert_eq!(
-                        *leading.get_or_insert((icon.bounds().origin.x, column.bounds().origin.x)),
-                        (icon.bounds().origin.x, column.bounds().origin.x),
-                        "every information row leads with the same single affordance"
+                        icon.bounds().origin.x + icon_width + crate::theme::spacing::SM
                     );
                     if tool_arrow {
-                        // The slot is the one leading box: the semantic icon rests
-                        // in it and the arrow shares its bounds, surfacing only
-                        // under the pointer.
-                        let slot = slot.expect("a disclosure row keeps one affordance");
+                        let slot = slot.expect("a disclosure row shares the icon slot");
                         assert_eq!(slot.bounds(), icon.bounds());
-                        assert!(icon.visible());
                         let chevron = row.find("session-detail-leading-chevron");
-                        assert_eq!(chevron.bounds(), icon.bounds());
-                        assert!(!chevron.visible());
+                        assert_eq!(chevron.bounds().center(), slot.bounds().center());
+                        assert_eq!(
+                            chevron.bounds().size.width,
+                            super::super::information::SEMANTIC_ICON_SIZE
+                        );
+                        assert_ne!(icon.visible(), chevron.visible());
                         assert!(row.try_find("session-detail-expanded-content").is_none());
                         Some(row.find("session-detail-summary").bounds())
                     } else {
@@ -2698,14 +2921,10 @@ fn tools_and_thinking_collapse_and_direct_information_has_no_arrow_inset(cx: &mu
     }
 }
 
-/// One leading affordance serves both glyphs: the semantic icon rests in it and
-/// the disclosure arrow takes over while the pointer is on that header, still
-/// pointing at the state a click would move to. The swap is driven by GPUI's
-/// group hover, so it is exercised here through real pointer input.
+/// Each row swaps its semantic icon for the current disclosure arrow on hover,
+/// including hover over the expanded body, without moving neighbouring rows.
 #[gpui_kit::test]
-fn one_leading_affordance_swaps_to_the_disclosure_arrow_only_while_hovered(
-    cx: &mut TestAppContext,
-) {
+fn semantic_icons_swap_to_disclosure_arrows_only_on_the_hovered_row(cx: &mut TestAppContext) {
     let (r, p, cx) = setup(cx, 0);
     activate(&p, true, cx);
     install(
@@ -2738,7 +2957,7 @@ fn one_leading_affordance_swaps_to_the_disclosure_arrow_only_while_hovered(
             )
         })
     };
-    // At rest only the semantic icon shows, in both disclosure rows alike.
+    // Semantic icons show at rest.
     assert_eq!(
         leading(cx, &first),
         (true, Some(false), Some("Expand full output".to_owned()))
@@ -2749,8 +2968,13 @@ fn one_leading_affordance_swaps_to_the_disclosure_arrow_only_while_hovered(
     );
     // A row without disclosure never gains an arrow or an affordance slot.
     assert_eq!(leading(cx, &direct), (true, None, None));
-    // The slot is the trigger, so a pointer on the header text leaves the
-    // semantic icon in place.
+    let header_bounds = cx.update(|window, _| {
+        window
+            .within(first.clone())
+            .find("session-detail-summary")
+            .bounds()
+    });
+    // Hovering the text swaps the first row's icon.
     cx.update(|window, cx| {
         window
             .within(first.clone())
@@ -2759,8 +2983,8 @@ fn one_leading_affordance_swaps_to_the_disclosure_arrow_only_while_hovered(
     draw(&p, cx);
     assert_eq!(
         leading(cx, &first),
-        (true, Some(false), Some("Expand full output".to_owned())),
-        "the header text must not reveal the arrow"
+        (false, Some(true), Some("Expand full output".to_owned())),
+        "hovering header text exposes the expansion arrow"
     );
     cx.update(|window, cx| {
         window
@@ -2771,17 +2995,15 @@ fn one_leading_affordance_swaps_to_the_disclosure_arrow_only_while_hovered(
     assert_eq!(
         leading(cx, &first),
         (false, Some(true), Some("Expand full output".to_owned())),
-        "the hovered affordance replaces the semantic icon with the arrow"
+        "hovering the shared slot keeps the arrow visible"
     );
     assert_eq!(
         leading(cx, &second),
         (true, Some(false), Some("Expand full output".to_owned())),
-        "a hovered row must not reveal another row's arrow"
+        "neighbouring rows keep their own glyphs visible"
     );
     assert_eq!(leading(cx, &direct), (true, None, None));
-    // Expanding flips the announced action, which is the same state that picks
-    // the chevron's direction. The click moves the pointer to the header centre,
-    // off the slot, so the arrow leaves and the slot is hovered again after.
+    // Expanding changes the announced action and the chevron direction.
     cx.update(|window, cx| {
         window
             .within(first.clone())
@@ -2791,7 +3013,7 @@ fn one_leading_affordance_swaps_to_the_disclosure_arrow_only_while_hovered(
     assert!(expanded(&p, 0, 0, cx));
     assert_eq!(
         leading(cx, &first),
-        (true, Some(false), Some("Collapse full output".to_owned()))
+        (false, Some(true), Some("Collapse full output".to_owned()))
     );
     cx.update(|window, cx| {
         window
@@ -2803,7 +3025,24 @@ fn one_leading_affordance_swaps_to_the_disclosure_arrow_only_while_hovered(
         leading(cx, &first),
         (false, Some(true), Some("Collapse full output".to_owned()))
     );
-    // Leaving restores the semantic icon and keeps the announced action.
+    cx.update(|window, cx| {
+        assert_eq!(
+            window
+                .within(first.clone())
+                .find("session-detail-summary")
+                .bounds(),
+            header_bounds
+        );
+        window
+            .within(format!("{first}-payload-0-0"))
+            .hover("session-detail-expanded-content", cx);
+    });
+    draw(&p, cx);
+    assert_eq!(
+        leading(cx, &first),
+        (false, Some(true), Some("Collapse full output".to_owned()))
+    );
+    // Leaving restores the semantic icon and keeps the collapse action.
     cx.simulate_mouse_move(
         gpui_kit::point(gpui_kit::px(1.), gpui_kit::px(1.)),
         None,
@@ -2818,6 +3057,75 @@ fn one_leading_affordance_swaps_to_the_disclosure_arrow_only_while_hovered(
         leading(cx, &second),
         (true, Some(false), Some("Expand full output".to_owned()))
     );
+}
+
+/// Rich tool output uses smaller, secondary text while assistant prose keeps
+/// its body typography and each copy control retains the complete source.
+#[gpui_kit::test]
+fn rich_tool_output_stays_secondary_to_prose_and_copies_its_source(cx: &mut TestAppContext) {
+    let (r, p, cx) = setup(cx, 0);
+    let source = "Readable **output** with `inline code`.\n";
+    install(
+        &r,
+        vec![
+            message(source),
+            call("secondary-text", json!({})),
+            result("secondary-text", source),
+        ],
+        cx,
+    );
+    activate(&p, true, cx);
+    draw(&p, cx);
+    click(&p, 1, 0, cx);
+    draw(&p, cx);
+    let tool = key(&p, 1, 0, cx);
+    for appearance in [
+        crate::theme::AppearancePreference::Light,
+        crate::theme::AppearancePreference::Dark,
+    ] {
+        theme(appearance, cx);
+        for width in [400., 1200.] {
+            cx.simulate_resize(gpui_kit::size(
+                gpui_kit::px(width * 2.),
+                gpui_kit::px(1600.),
+            ));
+            super::super::markdown::clear_text_root_observations();
+            p.update(cx, |_, cx| cx.notify());
+            draw(&p, cx);
+            let roots = super::super::markdown::text_root_observations();
+            let observed: Vec<_> = roots
+                .iter()
+                .map(|root| {
+                    (
+                        root.text_style.font_size.to_pixels(root.rem_size),
+                        root.text_style.color,
+                    )
+                })
+                .collect();
+            let tokens = cx.update(|_, cx| crate::theme::MaterialTokens::current(cx));
+            assert!(
+                roots.iter().any(|root| {
+                    root.text_style.font_size.to_pixels(root.rem_size) == gpui_kit::px(14.)
+                        && root.text_style.color == tokens.on_surface
+                }),
+                "assistant prose retains its primary body text: {observed:?}"
+            );
+            assert!(
+                roots.iter().any(|root| {
+                    root.text_style.font_size.to_pixels(root.rem_size) == gpui_kit::px(12.)
+                        && root.text_style.color == tokens.on_surface_variant
+                }),
+                "rich tool output paints smaller secondary text: {observed:?}"
+            );
+            cx.update(|window, cx| {
+                window.click(format!("{tool}-payload-1-0-copy-control"), cx);
+                assert_eq!(
+                    cx.read_from_clipboard().unwrap().text().as_deref(),
+                    Some(source)
+                );
+            });
+        }
+    }
 }
 
 /// A labelled Input/Output section also names its payload's format, because
@@ -3022,12 +3330,20 @@ fn expanded_payload_copy_controls_write_their_own_source(cx: &mut TestAppContext
                     let payload_bounds = window.find(payload_id.clone()).bounds();
                     (
                         expected,
-                        payload_bounds.contains(&control.bounds().center()),
+                        if *section == "Detail" {
+                            payload_bounds.contains(&control.bounds().center())
+                        } else {
+                            control.bounds().bottom() <= payload_bounds.top()
+                                && window
+                                    .find(format!("{payload_id}-heading"))
+                                    .bounds()
+                                    .contains(&control.bounds().center())
+                        },
                     )
                 });
                 assert!(
                     control_inside,
-                    "{name}: {section} copy control escaped its payload"
+                    "{name}: {section} copy control escaped its owning section"
                 );
                 // A sentinel makes a click that never reached the control visible
                 // instead of silently matching whatever was already on the clipboard.
@@ -3767,7 +4083,7 @@ fn scroller_rejects_invalid_indexes_sanitizes_offsets_and_clamps_collapse(cx: &m
     assert_eq!(offset.item_ix, 0);
     assert_eq!(
         measured,
-        super::super::information::HEADER_HEIGHT + crate::theme::spacing::XS
+        super::super::information::DISCLOSURE_HEADER_HEIGHT + crate::theme::spacing::XS
     );
     assert!(offset.offset_in_item <= measured);
     assert!(!p.read_with(cx, |p, cx| p.scroller.read(cx).is_following_tail()));

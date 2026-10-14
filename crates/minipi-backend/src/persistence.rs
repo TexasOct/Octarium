@@ -5,6 +5,7 @@ mod client_state;
 mod client_store;
 mod coordinator;
 mod drafts;
+mod finalization;
 mod migration;
 mod schema;
 mod store;
@@ -24,13 +25,17 @@ pub use client_state::{
     CLIENT_STATE_VERSION, ClientBackendState, ClientStateError, ClientStateV4,
     valid_workspace_reference,
 };
-pub use client_store::{ClientPreferenceError, ClientPreferenceStore, ClientPreferences};
+pub use client_store::{
+    CapturedClientWorkspaceRemoval, ClientNavigation, ClientPreferenceError, ClientPreferenceStore,
+    ClientPreferences, ClientRemovalFailure, ClientWorkspaceRemoval, FileLanguagePatch,
+};
 pub use coordinator::{
-    ClientPreferenceCoordinator, ClientPreferenceFinalizeOutcome, DEFAULT_PERSISTENCE_DEBOUNCE,
-    DEFAULT_PERSISTENCE_SHUTDOWN_TIMEOUT, PersistenceCoordinator, PersistenceEvent,
-    PersistenceFinalizeOutcome,
+    ClientFlushReceipt, ClientPreferenceCoordinator, ClientPreferenceFinalizeOutcome,
+    ClientRemovalReceipt, DEFAULT_PERSISTENCE_DEBOUNCE, DEFAULT_PERSISTENCE_SHUTDOWN_TIMEOUT,
+    PersistenceCoordinator, PersistenceEvent, PersistenceFinalizeOutcome,
 };
 pub use drafts::{DraftSourceState, DraftStore, FileDraft};
+pub use finalization::{ClientPreferenceFinalization, PersistenceFinalization};
 pub use migration::{
     MigrationError, MigrationOutcome, MigrationRequest, PublishedGeneration,
     client_view_from_published, load_activation, migrate, paths_for_metadata_store,
@@ -42,6 +47,11 @@ pub use store::{
     UiMetadataStore, WorkspaceMetadataLoad, WorkspaceRestoreLoad,
 };
 pub use validation::{MetadataLoadError, MetadataValidationError};
+
+// Registry commands and client snapshot membership share the activated pair.
+// Serialize their read/validate/write sections so neither can overwrite a
+// session admitted by the other writer in this process.
+pub(crate) static SPLIT_STORE_WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg(test)]
 mod tests;

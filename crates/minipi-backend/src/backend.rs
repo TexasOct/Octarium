@@ -100,6 +100,8 @@ struct BackendState<A: RuntimeAdapter + 'static> {
     queue_terminal_order: VecDeque<RequestId>,
     extensions: extension::ExtensionState,
     editor_text: editor_text::EditorTextState,
+    inspections: HashMap<(SessionId, String), inspection::PendingInspection>,
+    preparations: preparation_admission::PreparationAdmission,
 }
 
 impl<A: RuntimeAdapter + 'static> BackendState<A> {
@@ -138,6 +140,9 @@ pub struct LocalBackendWorker<A: RuntimeAdapter + 'static> {
     state: BackendState<A>,
     command_rx: RequestReceiver<Command, CommandResult>,
     query_rx: RequestReceiver<Query, QueryResult>,
+    retain_until_close: bool,
+    #[cfg(test)]
+    settled_clock: Option<std::time::Instant>,
 }
 
 /// Parameters required to bring a local backend online.
@@ -240,12 +245,17 @@ impl LocalBackend {
             queue_terminal_order: VecDeque::new(),
             extensions: extension::ExtensionState::default(),
             editor_text: editor_text::EditorTextState::default(),
+            inspections: HashMap::new(),
+            preparations: Default::default(),
         };
         let worker = LocalBackendWorker {
             inner: Arc::clone(&inner),
             state,
             command_rx,
             query_rx,
+            retain_until_close: false,
+            #[cfg(test)]
+            settled_clock: None,
         };
         (Self { inner }, worker)
     }
@@ -339,8 +349,12 @@ impl Backend for LocalBackend {
             .inner
             .hub
             .snapshot_subscribe(NonZeroUsize::new(SUBSCRIPTION_CAPACITY).unwrap(), wake)?;
+        let mut snapshot = bootstrap.snapshot;
+        // The hub captures state, cursor and listener under one lock. Its
+        // generic state does not update this embedded cursor during publish.
+        snapshot.cursor = bootstrap.cursor;
         Ok(SnapshotSubscription {
-            snapshot: bootstrap.snapshot,
+            snapshot,
             subscription: bootstrap.subscription,
         })
     }
@@ -361,6 +375,12 @@ impl Backend for LocalBackend {
 }
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+    /// Application-owned scopes retain healthy processes through quiet turns.
+    /// Explicit release and physical retirement keep their existing authority.
+    pub(crate) fn retain_until_explicit_close(&mut self) {
+        self.retain_until_close = true;
+    }
+
     /// Advancess the service by one bounded step: apply completed start/stop
     /// lifecycle outcomes, claim one runtime poll batch, route its events
     /// through the owning retained resources, and republish changed session
@@ -396,6 +416,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         let extension_arrived = matches!(&event.kind,
                             crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::DecodedRecord::Event(pi_event))
                                 if matches!(pi_event.as_ref(), crate::pi::protocol::PiEvent::ExtensionRequest(_)));
+                        let settled = matches!(&event.kind,
+                            crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::DecodedRecord::Event(pi_event))
+                                if pi_event.establishes_runtime_quiescence());
                         let editor_text = match &event.kind {
                             crate::pi::runtime::RuntimeEventKind::Record(
                                 crate::pi::protocol::DecodedRecord::Event(pi_event),
@@ -407,7 +430,29 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             },
                             _ => None,
                         };
+                        let consumed_request = match &event.kind {
+                            crate::pi::runtime::RuntimeEventKind::Record(
+                                crate::pi::protocol::DecodedRecord::Event(pi_event),
+                            ) => match pi_event.as_ref() {
+                                crate::pi::protocol::PiEvent::MessageStart { message } => {
+                                    self.state.runtime.matching_prompt_images(&id, message)
+                                }
+                                _ => None,
+                            },
+                            _ => None,
+                        };
                         let routed = resource.route_runtime_event(event);
+                        if matches!(routed, crate::sessions::resource::RoutedEvent::Applied) {
+                            if let Some(request) = consumed_request {
+                                self.state.runtime.consume_prompt_images(&id, &request);
+                            }
+                            self.note_applied_settlement(
+                                &id,
+                                generation,
+                                settled,
+                                self.settled_now(),
+                            );
+                        }
                         if extension_arrived
                             && matches!(routed, crate::sessions::resource::RoutedEvent::Applied)
                         {
@@ -435,6 +480,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 } => {
                     if let Some(resource) = self.state.sessions.get_mut(&session_id) {
                         resource.note_exit(None);
+                        for payload in self.state.runtime.take_retained_prompt_images(&session_id) {
+                            resource.drafts_mut().restore_payload(
+                                payload.slot,
+                                payload.text,
+                                payload.images,
+                            );
+                        }
                         self.state.history_refresh.remove(&session_id);
                         self.state.history_recovery.remove(&session_id);
                         let _ = generation;
@@ -464,6 +516,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             }
         }
         self.reconcile_extensions();
+        self.expire_inspections(std::time::Instant::now());
         for id in self.reconcile_editor_text() {
             if !changed.contains(&id) {
                 changed.push(id);
@@ -474,7 +527,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
         self.advance_releases(std::time::Instant::now());
         self.advance_queue_controls(std::time::Instant::now());
-        self.run_once()
+        let processed = self.run_once();
+        if !self.retain_until_close {
+            self.tick_settled_idle(self.settled_now());
+        }
+        processed
     }
 
     /// Mirrors each retained resource's runtime slot onto the generation the
@@ -483,6 +540,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     /// remains the projection owner; the service remains the authority.
     fn sync_session_runtimes(&mut self) -> Vec<SessionId> {
         let mut changed = Vec::new();
+        let mut attached = Vec::new();
         let ids: Vec<SessionId> = self.state.sessions.keys().cloned().collect();
         for id in ids {
             let service_generation = self.state.runtime.generation(&id);
@@ -495,7 +553,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     if resource.runtime_generation().is_some() {
                         resource.note_exit(None);
                     }
-                    let _ = resource.attach_runtime(live);
+                    if resource.attach_runtime(live).is_ok() {
+                        attached.push(id.clone());
+                    }
                     changed.push(id.clone());
                 }
                 (Some(current), None) => {
@@ -510,20 +570,37 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 (None, None) => {}
             }
         }
+        for session in attached {
+            let key = SessionKey {
+                workspace: self.state.workspace.clone(),
+                session,
+            };
+            // Attachment invalidates offline/previous-generation capabilities.
+            // Begin and stamp the current context before issuing any read; the
+            // existing projection owns state -> levels -> coalesced history.
+            let _ = self.refresh_attached_settings(&key);
+        }
         changed
     }
     /// Drain and execute every currently-admitted request. Returns how many
     /// requests were executed.
     pub fn run_once(&mut self) -> usize {
-        let mut processed = 0;
-        while let Ok(admitted) = self.command_rx.try_recv() {
+        let mut processed = self.advance_preparation_admission(std::time::Instant::now());
+        for _ in 0..REQUEST_CAPACITY {
+            let Ok(admitted) = self.command_rx.try_recv() else {
+                break;
+            };
             self.execute_command(admitted);
             processed += 1;
         }
-        while let Ok(admitted) = self.query_rx.try_recv() {
+        for _ in 0..REQUEST_CAPACITY {
+            let Ok(admitted) = self.query_rx.try_recv() else {
+                break;
+            };
             self.execute_query(admitted);
             processed += 1;
         }
+        self.evict_preparation_outcomes();
         processed
     }
 
@@ -535,6 +612,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             completion,
         } = admitted;
         let id = completion.id().clone();
+        if self.admit_preparation(&payload, completion.clone(), std::time::Instant::now()) {
+            return;
+        }
         // Pre-execution cancellation is settled here; an already-cancelled
         // request never reaches the service.
         match completion.begin_execution() {
@@ -566,13 +646,43 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         if self.admit_release_command(&payload, completion.clone()) {
             return;
         }
+        if let Command::InspectSubagent { lease, request } = payload {
+            self.admit_inspection(
+                lease,
+                minipi_domain::session::subagents::SubagentInspectionRequest::Legacy(request),
+                completion,
+            );
+            return;
+        }
+        if let Command::InspectSubagentObservation { lease, request } = payload {
+            self.admit_inspection(
+                lease,
+                minipi_domain::session::subagents::SubagentInspectionRequest::Observation(request),
+                completion,
+            );
+            return;
+        }
+        if let Command::SteerSubagentObservation { lease, request } = payload {
+            self.admit_child_steering(lease, request, completion);
+            return;
+        }
         if let Command::Prompt {
             session,
             text,
             mode,
         } = payload
         {
-            self.admit_prompt(session, text, mode, completion);
+            self.admit_prompt(session, text, Vec::new(), mode, completion);
+            return;
+        }
+        if let Command::PromptWithImages {
+            session,
+            text,
+            images,
+            mode,
+        } = payload
+        {
+            self.admit_prompt(session, text, images, mode, completion);
             return;
         }
         match self.apply_command(payload) {
@@ -628,9 +738,23 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     /// a fabricated success.
     fn apply_command(&mut self, command: Command) -> Result<CommandResult, BackendError> {
         match command {
+            Command::CancelSubagentInspection { lease, request_id } => {
+                self.cancel_inspection_discovery(lease, &request_id)
+            }
+            Command::InspectSubagent { .. }
+            | Command::InspectSubagentObservation { .. }
+            | Command::SteerSubagentObservation { .. } => Err(BackendError::new(
+                ErrorCode::Unsupported,
+                "inspection requires its original completion",
+            )),
             Command::OpenSession { session } => self.open_session(session),
+            Command::OpenSessionAt {
+                session,
+                source,
+                workspace_root,
+            } => self.open_session_at(session, source, workspace_root),
             Command::CreateSession { workspace } => self.create_session(workspace),
-            Command::Prompt { .. } => Err(BackendError::new(
+            Command::Prompt { .. } | Command::PromptWithImages { .. } => Err(BackendError::new(
                 ErrorCode::InvalidInput,
                 "prompt requires its admitted completion",
             )),
@@ -640,6 +764,17 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             Command::StopWork { lease } => self.stop_work(lease),
             Command::ReleaseSession { lease } => self.release_session(lease),
             Command::PrepareSessionClose { session } => self.prepare_session_close(session),
+            Command::PrepareSessionCloseAt {
+                session,
+                incarnation,
+                lease,
+            } => self.prepare_session_close_at(session, incarnation, lease),
+            Command::PrepareSessionCloseAtBy { .. } | Command::PrepareWorkspaceReleaseBy { .. } => {
+                Err(BackendError::new(
+                    ErrorCode::InvalidInput,
+                    "bounded preparation requires its original queued completion",
+                ))
+            }
             Command::CancelSessionClose { token } => self.cancel_session_close(token),
             Command::CommitSessionClose { token } => self.commit_session_close(token),
             Command::RespondToExtension {
@@ -779,6 +914,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             }
             Query::RequestOutcome { request } => Ok(QueryResult::RequestOutcome(
                 self.pending_prompt_outcome(&request)
+                    .or_else(|| self.pending_inspection_outcome(&request))
                     .or_else(|| self.pending_release_outcome(&request))
                     .or_else(|| self.pending_queue_outcome(&request))
                     .or_else(|| self.state.outcomes.get(&request).cloned())
@@ -1077,9 +1213,16 @@ fn allocate_service_epoch(
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+#[path = "backend/idle/tests.rs"]
+pub(crate) mod settled_idle_tests;
+
 mod editor_text;
 mod extension;
+mod idle;
+mod inspection;
 mod opening;
+mod preparation_admission;
 mod prompt;
 mod queue_control;
 mod release;
@@ -1103,6 +1246,8 @@ pub(crate) struct WorkspaceReleasePreparation {
     pub(crate) workspace: WorkspaceKey,
     pub(crate) leases: Vec<minipi_api::identity::RuntimeLease>,
     captures: Vec<release::SessionCapture>,
+    openings: Vec<minipi_api::commands::PreparedOpening>,
+    registry: minipi_api::commands::CapturedRegistryAuthority,
     token: minipi_api::identity::PreparationToken,
     approved: bool,
     committed: bool,

@@ -201,6 +201,8 @@ input.on('line', line => {
             session_root_override: Some(root.join("sessions")),
             metadata_path: store.path().to_path_buf(),
         });
+    minipi_backend::app::activate_for_desktop(&services.metadata_store, &services.draft_store)
+        .unwrap();
     let executable = root.join("fixture-pi");
     let (_, cx) = cx.add_window_view(move |window, cx| {
         let view = cx.new(|cx| {
@@ -223,6 +225,9 @@ input.on('line', line => {
     });
     let view = captured.borrow_mut().take().unwrap();
     assert!(view.read_with(cx, |view, _| view.saved.metadata_ready));
+    // The explicit queued-job fixture owns history/catalog chronology. Its
+    // separate workspace discovery still settles through the real producer.
+    super::close::backend_wait(&view, cx, |view, _| !view.workspace.catalog_pending);
     cx.simulate_resize(gpui_kit::size(px(1536.), px(1000.)));
     frames(cx);
     (view, jobs, cx)
@@ -302,8 +307,12 @@ fn close_runtime(view: &Entity<AppView>, jobs: &Jobs, id: &SessionId, cx: &mut V
     });
     frames(cx);
     cx.update(|window, cx| {
-        if window.try_find("session-stop-and-close").is_some() {
-            window.click("session-stop-and-close", cx);
+        if window.try_find("dialog").is_some() {
+            assert_eq!(
+                view.read(cx).shutdown.product_close_decision.as_ref(),
+                Some(id)
+            );
+            window.within("dialog").click("ok", cx);
         }
     });
     frames(cx);
@@ -317,6 +326,48 @@ fn close_runtime(view: &Entity<AppView>, jobs: &Jobs, id: &SessionId, cx: &mut V
                 .is_open(id)
         })
     });
+}
+
+#[cfg(unix)]
+fn liveness_source_argument(args: &[&str]) -> String {
+    use std::os::unix::fs::PermissionsExt as _;
+    assert_eq!(args[4], "--extension");
+    let path = std::path::Path::new(args[5]);
+    assert!(path.is_absolute());
+    assert_eq!(path.file_name().unwrap(), "app-bridge.ts");
+    let source = std::fs::read_to_string(path).unwrap();
+    assert!(source.contains("import liveness from './liveness.ts'"));
+    assert!(source.contains("import subagents from './subagents_bridge.ts'"));
+    assert!(source.contains("liveness(pi); subagents(pi);"));
+    let liveness = path.parent().unwrap().join("liveness.ts");
+    let subagents = path.parent().unwrap().join("subagents_bridge.ts");
+    let source = std::fs::read_to_string(&liveness).unwrap();
+    assert!(source.contains("@agegr/pi-web/session-liveness/v1"));
+    assert!(source.contains("minipi-session-liveness"));
+    assert!(
+        std::fs::read_to_string(&subagents)
+            .unwrap()
+            .contains("subagents:rpc:v1:request")
+    );
+    for sibling in [&liveness, &subagents] {
+        assert_eq!(
+            std::fs::metadata(sibling).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    assert_eq!(
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(
+        std::fs::metadata(path.parent().unwrap())
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
+    args[5].to_owned()
 }
 
 fn choose_a(view: &Entity<AppView>, jobs: &Jobs, cx: &mut VisualTestContext) {
@@ -784,9 +835,26 @@ fn saved_order(cx: &mut TestAppContext, catalog_first: bool) {
         );
     });
     let argv = std::fs::read_to_string(directory.path().join("argv")).unwrap();
+    let arguments = argv.lines().collect::<Vec<_>>();
+    let bridge = liveness_source_argument(&arguments);
     assert_eq!(
-        &argv.lines().collect::<Vec<_>>()[6..],
-        ["--provider", "p", "--model", "a", "--thinking", "high"]
+        arguments,
+        [
+            "--mode",
+            "rpc",
+            "--session-dir",
+            directory.path().join("sessions").to_str().unwrap(),
+            "--extension",
+            bridge.as_str(),
+            "--session",
+            directory.path().join("saved.jsonl").to_str().unwrap(),
+            "--provider",
+            "p",
+            "--model",
+            "a",
+            "--thinking",
+            "high",
+        ]
     );
     assert_eq!(
         std::fs::read_to_string(directory.path().join("saved.jsonl")).unwrap(),
@@ -898,6 +966,10 @@ fn retry_locale(cx: &mut TestAppContext, final_locale_index: usize) {
     cx.simulate_click(input, Default::default());
     cx.update(|window, cx| window.input("retry prompt exact", cx));
     frames(cx);
+    cx.update(|window, cx| window.click("settings", cx));
+    frames(cx);
+    cx.update(|window, cx| window.click("settings-page-language", cx));
+    frames(cx);
     for locale_index in [3 - final_locale_index, final_locale_index] {
         cx.update(|window, cx| window.click("locale-selector", cx));
         frames(cx);
@@ -932,6 +1004,8 @@ fn retry_locale(cx: &mut TestAppContext, final_locale_index: usize) {
             assert!(!content_label.contains("上次已知"));
         });
     }
+    cx.update(|window, cx| window.within("settings-footer").click("settings-done", cx));
+    frames(cx);
     let bytes = format!(
         "{}\n{}\n",
         json!({"type":"session","version":3,"id":id.0,"cwd":directory.path()}),
@@ -1026,13 +1100,17 @@ fn shell_send_uses_actual_supervisor_argv_and_delivers_one_first_prompt(cx: &mut
     assert_eq!(prompts[0]["message"], "first exact 中文 / $literal");
     assert!(prompts[0]["id"].as_str().unwrap().starts_with("gui-"));
     let args = std::fs::read_to_string(directory.path().join("argv")).unwrap();
+    let arguments = args.lines().collect::<Vec<_>>();
+    let bridge = liveness_source_argument(&arguments);
     assert_eq!(
-        args.lines().collect::<Vec<_>>(),
+        arguments,
         vec![
             "--mode",
             "rpc",
             "--session-dir",
             directory.path().join("sessions").to_str().unwrap(),
+            "--extension",
+            bridge.as_str(),
             "--session-id",
             &id.0,
             "--provider",

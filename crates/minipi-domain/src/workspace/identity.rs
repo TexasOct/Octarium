@@ -183,8 +183,21 @@ pub enum WorkspaceTabKey {
         #[serde(rename = "sessionId")]
         session_id: SessionId,
     },
+    Subagents {
+        #[serde(rename = "sessionId")]
+        session_id: SessionId,
+    },
+    Agent {
+        #[serde(rename = "sessionId")]
+        session_id: SessionId,
+        identity: crate::session::subagents::observation::ObservationIdentity,
+    },
     File {
         path: WorkspaceFileId,
+    },
+    Terminal {
+        #[serde(rename = "terminalId")]
+        terminal_id: WorkspaceTerminalId,
     },
 }
 
@@ -193,8 +206,64 @@ impl WorkspaceTabKey {
         Self::Session { session_id }
     }
 
+    pub fn subagents(session_id: SessionId) -> Self {
+        Self::Subagents { session_id }
+    }
+
+    pub fn agent(
+        session_id: SessionId,
+        identity: crate::session::subagents::observation::ObservationIdentity,
+    ) -> Self {
+        Self::Agent {
+            session_id,
+            identity,
+        }
+    }
+
     pub fn file(path: WorkspaceFileId) -> Self {
         Self::File { path }
+    }
+
+    pub fn terminal(terminal_id: WorkspaceTerminalId) -> Self {
+        Self::Terminal { terminal_id }
+    }
+}
+
+/// A terminal is scoped by its workspace, independently of its PTY process id.
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct WorkspaceTerminalId(String);
+
+impl WorkspaceTerminalId {
+    pub fn new() -> Self {
+        Self(format!("term-{}", WorkspaceId::new().as_str()))
+    }
+
+    pub fn parse(value: impl Into<String>) -> Result<Self, IdentityError> {
+        let value = value.into();
+        if value.is_empty()
+            || value.len() > 128
+            || value.chars().any(|c| c.is_control() || c.is_whitespace())
+        {
+            return Err(IdentityError::InvalidTerminalId);
+        }
+        Ok(Self(value))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Default for WorkspaceTerminalId {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<'de> Deserialize<'de> for WorkspaceTerminalId {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Self::parse(String::deserialize(d)?).map_err(de::Error::custom)
     }
 }
 
@@ -206,6 +275,7 @@ pub enum IdentityError {
     InvalidWorkspaceRelativePath,
     WorkspaceRelativePathNotUtf8,
     InvalidWorkspaceId,
+    InvalidTerminalId,
 }
 
 impl fmt::Display for IdentityError {
@@ -221,6 +291,7 @@ impl fmt::Display for IdentityError {
             Self::InvalidWorkspaceId => {
                 "workspace id is empty, too long, or contains control characters"
             }
+            Self::InvalidTerminalId => "terminal id is empty, too long, or contains whitespace",
         })
     }
 }

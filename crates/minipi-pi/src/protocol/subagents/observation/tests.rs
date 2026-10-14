@@ -1,0 +1,368 @@
+use super::*;
+use base64::Engine as _;
+use minipi_domain::ConversationState;
+use minipi_domain::session::event::SessionEvent;
+use serde_json::json;
+
+#[test]
+#[ignore = "requires a source-bound native producer and bridge frame receipt"]
+fn actual_native_producer_bridge_frames_decode_with_exact_six_inspections() {
+    let file = std::env::var_os("MINIPI_OBSERVER_NATIVE_WIRE_EVIDENCE")
+        .expect("native producer/bridge frame receipt");
+    let value: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    let mut state = ConversationState::default();
+    for raw in value["frames"].as_array().unwrap() {
+        let event = decode_widget(raw).expect("dedicated app-owned observation frame");
+        assert!(
+            !matches!(event, SubagentEvent::Malformed { .. }),
+            "{event:?}"
+        );
+        state.apply(SessionEvent::Subagents(event));
+    }
+    let snapshot = state.subagent_observation.snapshot.as_ref().unwrap();
+    assert_eq!(
+        snapshot.owner_session_uuid,
+        value["ownerSessionUuid"].as_str().unwrap()
+    );
+    fn count(nodes: &[ObservationNode]) -> usize {
+        nodes
+            .iter()
+            .map(|node| {
+                usize::from(node.kind == ObservationNodeKind::Agent) + count(&node.children)
+            })
+            .sum()
+    }
+    assert_eq!(
+        count(&snapshot.roots),
+        value["expectedExecutions"].as_u64().unwrap() as usize
+    );
+    let mut outputs = state
+        .subagent_observation
+        .inspections
+        .iter()
+        .map(|detail| {
+            detail
+                .reply
+                .final_output
+                .clone()
+                .expect("canonical native execution output")
+        })
+        .collect::<Vec<_>>();
+    outputs.sort();
+    let mut expected = value["expectedOutputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().to_string())
+        .collect::<Vec<_>>();
+    expected.sort();
+    assert_eq!(outputs.len(), 6);
+    assert_eq!(outputs, expected);
+    assert!(
+        !state.has_retained_extension_work(),
+        "the observation feed does not grant retirement authority"
+    );
+}
+
+#[test]
+#[ignore = "requires a source-bound native child control and bridge receipt"]
+fn actual_native_child_control_frames_keep_exact_receipt_and_grant_no_liveness() {
+    let file = std::env::var_os("MINIPI_NATIVE_CONTROL_EVIDENCE")
+        .expect("source-bound native control receipt");
+    let value: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    let mut state = ConversationState::default();
+    let mut controls = 0;
+    for raw in value["frames"].as_array().unwrap() {
+        let event = decode_widget(raw).expect("app-owned frame");
+        assert!(
+            !matches!(event, SubagentEvent::Malformed { .. }),
+            "{event:?}"
+        );
+        if matches!(
+            &event,
+            SubagentEvent::Observation(ObservationEvent::Control(Some(_)))
+        ) {
+            controls += 1;
+        }
+        state.apply(SessionEvent::Subagents(event));
+    }
+    assert_eq!(controls, 2);
+    let receipt = state.subagent_observation.control_receipts.back().unwrap();
+    assert_eq!(receipt.request_id, "native-explicit-steer");
+    assert_eq!(receipt.state, ControlDeliveryState::Delivered);
+    assert_eq!(
+        serde_json::to_value(&receipt.target).unwrap(),
+        value["target"]
+    );
+    assert_eq!(value["consumed"][0]["text"], value["message"]);
+    assert_eq!(value["consumed"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        state
+            .subagent_observation
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .active_executions,
+        0
+    );
+    assert!(!state.has_retained_extension_work());
+}
+
+#[test]
+#[ignore = "requires a source-bound native RPC outliving receipt"]
+fn actual_native_rpc_parent_settles_while_child_activity_and_output_decode() {
+    let file = std::env::var_os("MINIPI_NATIVE_OUTLIVE_EVIDENCE")
+        .expect("source-bound native RPC outliving receipt");
+    let value: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    assert_eq!(value["parentState"]["isStreaming"], false);
+    assert_eq!(value["liveness"]["active"], true);
+    assert_eq!(value["liveness"]["subagentsRegistered"], true);
+    let mut state = ConversationState::default();
+    let mut live_seen = false;
+    for raw in value["frames"].as_array().unwrap() {
+        let Some(event) = decode_widget(raw) else {
+            continue;
+        };
+        assert!(
+            !matches!(event, SubagentEvent::Malformed { .. }),
+            "native frame failed to decode: {event:?}"
+        );
+        state.apply(SessionEvent::Subagents(event));
+        live_seen |= state
+            .subagent_observation
+            .snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.active_executions > 0);
+        assert!(
+            !state.has_retained_extension_work(),
+            "observer activity does not supply the registered liveness authority"
+        );
+    }
+    assert!(live_seen);
+    assert_eq!(
+        state
+            .subagent_observation
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .active_executions,
+        0
+    );
+    for (key, expected) in [
+        ("detail", "OUTLIVING_NATIVE_DESCENDANT_OUTPUT"),
+        ("nestedDetail", "EXACT_NATIVE_GRANDCHILD_OUTPUT"),
+    ] {
+        let Some(request_id) = value[key]["requestId"].as_str() else {
+            assert_eq!(key, "nestedDetail", "direct execution detail is required");
+            continue;
+        };
+        let detail = state
+            .subagent_observation
+            .inspections
+            .iter()
+            .find(|detail| detail.reply.request_id == request_id)
+            .expect("exact native request remains in the retained inspection ledger");
+        assert_eq!(detail.reply.final_output.as_deref(), Some(expected));
+        assert_eq!(
+            serde_json::to_value(&detail.reply.target).unwrap(),
+            value[key]["target"]
+        );
+        assert_eq!(
+            detail.reply.target.identity.owner_session_uuid,
+            value["parentState"]["sessionId"].as_str().unwrap()
+        );
+    }
+}
+
+fn fixture() -> Value {
+    json!({"kind":OBSERVATION_KIND,"version":1,"ownerSessionUuid":"owner","epoch":"epoch-a","revision":2,
+        "coverage":{"complete":false,"modes":["single","delegated"],"limitations":["Fixture coverage"]},
+        "roots":[{"identity":{"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"one","nodeId":"root"},
+            "kind":"run","label":"single","state":"complete","children":[
+                {"identity":{"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"one","nodeId":"child:0"},
+                 "parent":{"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"one","nodeId":"root"},
+                 "kind":"agent","label":"worker","state":"complete","children":[]}
+            ]}],"activeExecutions":0,"omitted":{"roots":0,"nodes":0,"history":0}})
+}
+fn frame(value: &Value) -> SubagentEvent {
+    decode_widget(&json!({"widgetKey":OBSERVATION_WIDGET_KEY,"widgetLines":[format!("{OBSERVATION_WIDGET_PREFIX}{value}")]})).unwrap()
+}
+fn apply(state: &mut ConversationState, value: &Value) {
+    state.apply(SessionEvent::Subagents(frame(value)));
+}
+
+#[test]
+fn observation_revisions_epochs_and_disconnect_retain_facts_without_retirement_authority() {
+    let mut state = ConversationState::default();
+    let mut value = fixture();
+    value["roots"][0]["children"][0]["state"] = json!("running");
+    value["activeExecutions"] = json!(1);
+    apply(&mut state, &value);
+    assert!(state.subagent_observation.connected);
+    assert!(
+        !state.has_retained_extension_work(),
+        "Observation is not the registered liveness provider"
+    );
+    value["revision"] = json!(1);
+    value["roots"][0]["label"] = json!("obsolete");
+    apply(&mut state, &value);
+    assert_eq!(
+        state
+            .subagent_observation
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .revision,
+        2
+    );
+    value["epoch"] = json!("replacement");
+    apply(&mut state, &value);
+    value["epoch"] = json!("epoch-a");
+    value["revision"] = json!(99);
+    apply(&mut state, &value);
+    assert_eq!(
+        state.subagent_observation.snapshot.as_ref().unwrap().epoch,
+        "replacement"
+    );
+    state.apply(SessionEvent::Subagents(SubagentEvent::Observation(
+        ObservationEvent::Snapshot(None),
+    )));
+    assert!(!state.subagent_observation.connected);
+    let retained = &state.subagent_observation.snapshot.as_ref().unwrap().roots[0].children[0];
+    assert_eq!(retained.freshness, Some(ObservationFreshness::Disconnected));
+    assert_eq!(
+        retained.state,
+        minipi_domain::session::subagents::SubagentState::Running
+    );
+}
+
+#[test]
+fn identities_parents_duplicate_nodes_and_oversize_frames_are_validated_at_pi_boundary() {
+    for mutate in 0..7 {
+        let mut value = fixture();
+        match mutate {
+            0 => {
+                value["roots"][0]["children"][0]["identity"]["ownerSessionUuid"] = json!("foreign")
+            }
+            1 => value["roots"][0]["children"][0]["parent"]["nodeId"] = json!("wrong"),
+            2 => {
+                let duplicate = value["roots"][0]["children"][0].clone();
+                value["roots"][0]["children"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(duplicate);
+            }
+            3 => value["revision"] = json!(MAX_REVISION + 1),
+            4 => value["future"] = json!("x".repeat(MAX_INSPECTION_BYTES)),
+            5 => value["omitted"]["history"] = json!(MAX_REVISION + 1),
+            _ => value["activeExecutions"] = json!(MAX_REVISION + 1),
+        }
+        assert!(
+            matches!(frame(&value), SubagentEvent::Malformed { .. }),
+            "case {mutate}"
+        );
+    }
+    let mut value = fixture();
+    value["future"] = json!({"compatible":true});
+    assert!(matches!(
+        frame(&value),
+        SubagentEvent::Observation(ObservationEvent::Snapshot(Some(_)))
+    ));
+}
+
+#[test]
+fn encoded_command_preserves_opaque_identifiers_and_inspection_retraction_preserves_exact_source() {
+    let request = ObservationInspectRequest {
+        request_id: "inspect_42".into(),
+        limit: 100,
+        target: ObservationTarget {
+            epoch: "epoch-a".into(),
+            identity: ObservationIdentity {
+                owner_session_uuid: "owner".into(),
+                provider_id: "pi-subagents".into(),
+                run_id: "opaque --id / 空格".into(),
+                node_id: "child:0".into(),
+            },
+        },
+    };
+    let command = inspection_command(&request).unwrap();
+    let encoded = command["message"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("/minipi-subagents-inspect ")
+        .unwrap();
+    assert!(!encoded.contains(char::is_whitespace));
+    let decoded: ObservationInspectRequest = serde_json::from_slice(
+        &base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(encoded)
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(request, decoded);
+    let detail = json!({"kind":OBSERVATION_INSPECTION_KIND,"version":1,"requestId":request.request_id,"target":request.target,
+        "revision":2,"nodeKind":"agent","task":"任务\nexact","messages":[],"finalOutput":"output",
+        "fields":{"task":"available","transcript":"absent","output":"available"},
+        "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false},"future":{"original":true}});
+    let source = serde_json::to_string_pretty(&detail).unwrap();
+    let event = decode_widget(&json!({"widgetKey":OBSERVATION_INSPECT_WIDGET_KEY,"widgetLines":[format!("{OBSERVATION_INSPECT_WIDGET_PREFIX}{source}")]})).unwrap();
+    let mut state = ConversationState::default();
+    apply(&mut state, &fixture());
+    state.apply(SessionEvent::Subagents(event));
+    state.apply(SessionEvent::Subagents(
+        decode_widget(&json!({"widgetKey":OBSERVATION_INSPECT_WIDGET_KEY})).unwrap(),
+    ));
+    assert_eq!(state.subagent_observation.inspections.len(), 1);
+    let received = state.subagent_observation.inspections.back().unwrap();
+    assert_eq!(received.source, source);
+    assert!(request.matches(&received.reply));
+}
+
+#[test]
+fn child_control_command_preserves_text_and_bounds_the_actual_frame() {
+    let target: ObservationTarget = serde_json::from_value(json!({"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"same name / 空格","nodeId":"child:0","epoch":"epoch-a"})).unwrap();
+    let request = new_steer_request(target.clone(), "  exact 😀\n".into()).unwrap();
+    let command = steer_command(&request).unwrap();
+    let encoded = command["message"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("/minipi-subagents-steer ")
+        .unwrap();
+    let decoded: ObservationSteerRequest = serde_json::from_slice(
+        &base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(encoded)
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(decoded, request);
+    assert!(serde_json::to_vec(&command).unwrap().len() < MAX_INSPECTION_BYTES);
+    for text in [" \n".to_owned(), "😀".repeat(2049), "\0".repeat(8000)] {
+        assert!(new_steer_request(target.clone(), text).is_err());
+    }
+}
+
+#[test]
+fn control_receipts_are_correlated_and_retraction_does_not_clear_or_grant_liveness() {
+    let mut state = ConversationState::default();
+    apply(&mut state, &fixture());
+    let target = json!({"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"one","nodeId":"child:0","epoch":"epoch-a"});
+    let receipt = json!({"kind":OBSERVATION_CONTROL_KIND,"version":1,"requestId":"control-42","target":target,"state":"queued"});
+    let event = decode_widget(&json!({"widgetKey":OBSERVATION_CONTROL_WIDGET_KEY,"widgetLines":[format!("{OBSERVATION_CONTROL_WIDGET_PREFIX}{receipt}")]})).unwrap();
+    state.apply(SessionEvent::Subagents(event));
+    state.apply(SessionEvent::Subagents(
+        decode_widget(&json!({"widgetKey":OBSERVATION_CONTROL_WIDGET_KEY})).unwrap(),
+    ));
+    assert_eq!(state.subagent_observation.control_receipts.len(), 1);
+    assert_eq!(
+        state.subagent_observation.control_receipts[0].state,
+        ControlDeliveryState::Queued
+    );
+    let mut foreign = receipt;
+    foreign["target"]["epoch"] = json!("wrong");
+    foreign["state"] = json!("delivered");
+    state.apply(SessionEvent::Subagents(decode_widget(&json!({"widgetKey":OBSERVATION_CONTROL_WIDGET_KEY,"widgetLines":[format!("{OBSERVATION_CONTROL_WIDGET_PREFIX}{foreign}")]})).unwrap()));
+    assert_eq!(
+        state.subagent_observation.control_receipts[0].state,
+        ControlDeliveryState::Queued
+    );
+    assert!(!state.has_retained_extension_work());
+}

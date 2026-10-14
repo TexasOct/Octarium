@@ -1,4 +1,5 @@
 mod lifecycle;
+mod liveness_bridge;
 mod supervisor;
 mod transport;
 pub use lifecycle::{RuntimeStartError, RuntimeStatus, RuntimeStopOutcome, RuntimeStopResult};

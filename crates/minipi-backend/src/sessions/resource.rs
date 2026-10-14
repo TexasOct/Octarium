@@ -221,6 +221,7 @@ struct RuntimeSlot {
     generation: u64,
     attached: bool,
     latest: u64,
+    parent_settled: bool,
 }
 
 impl RuntimeSlot {
@@ -399,6 +400,7 @@ pub struct SessionResource {
     stop_grace: Duration,
 }
 
+mod observation;
 mod provenance;
 mod routing;
 pub(crate) mod settings;

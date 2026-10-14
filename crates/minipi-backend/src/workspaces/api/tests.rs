@@ -14,6 +14,35 @@ fn backend_id() -> BackendId {
     BackendId::parse("local-registry").unwrap()
 }
 
+#[test]
+fn registry_revision_exhaustion_refuses_aba_before_any_durable_mutation() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("project");
+    fs::create_dir(&root).unwrap();
+    let (adapter, paths) = open(dir.path(), "gen-exhaustion");
+    adapter
+        .register_project(root, "Original".into(), None)
+        .unwrap();
+    let path = paths.backend_state_path("gen-exhaustion");
+    let mut document: crate::persistence::BackendStateV1 =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    document.revision = u64::MAX - 1;
+    fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
+    let mut definition = adapter.snapshot().workspaces[0].clone();
+    let original = definition.clone();
+    definition.name = "Last admitted mutation".into();
+    adapter.update_workspace(definition.clone()).unwrap();
+    let before = fs::read(&path).unwrap();
+    let persisted: crate::persistence::BackendStateV1 = serde_json::from_slice(&before).unwrap();
+    assert_eq!(persisted.revision, u64::MAX);
+    assert_eq!(persisted.workspaces[&definition.id], definition);
+    let error = adapter.update_workspace(original).unwrap_err();
+    assert_eq!(error.code, minipi_api::ErrorCode::Rejected);
+    assert!(error.detail.contains("RevisionExhausted"));
+    assert_eq!(fs::read(&path).unwrap(), before);
+    assert_eq!(adapter.snapshot().workspaces[0], definition);
+}
+
 fn open(root: &std::path::Path, generation: &str) -> (WorkspaceRegistryAdapter, SplitStorePaths) {
     let metadata = root.join("ui-metadata.json");
     let store = UiMetadataStore::new(&metadata);
@@ -23,6 +52,338 @@ fn open(root: &std::path::Path, generation: &str) -> (WorkspaceRegistryAdapter, 
             .unwrap();
     let paths = SplitStorePaths::new(root);
     (adapter, paths)
+}
+
+fn captured_batch(adapter: &WorkspaceRegistryAdapter) -> super::CapturedRegistryRemoval {
+    let authority = adapter.capture_release_authority().unwrap();
+    super::CapturedRegistryRemoval {
+        workspaces: authority.workspaces.keys().cloned().collect(),
+        project: authority.projects.keys().next().cloned(),
+        authority,
+        deadline: std::time::Instant::now() + std::time::Duration::from_secs(2),
+    }
+}
+
+#[test]
+fn captured_registry_batch_second_member_aba_and_new_member_delete_nothing() {
+    for mutation in ["second", "aba", "new-member", "incomplete"] {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("project");
+        fs::create_dir(&root).unwrap();
+        let (adapter, paths) = open(dir.path(), "batch-stale");
+        adapter
+            .register_project(root, "Original".into(), None)
+            .unwrap();
+        let first = adapter.snapshot().workspaces[0].clone();
+        let second = WorkspaceDefinition {
+            id: WorkspaceId::parse("batch-second").unwrap(),
+            project_id: first.project_id.clone(),
+            name: "Second".into(),
+            session_ids: vec![],
+        };
+        adapter.register_workspace(second.clone()).unwrap();
+        let mut batch = captured_batch(&adapter);
+        match mutation {
+            "second" | "aba" => {
+                let mut renamed = second.clone();
+                renamed.name = "Concurrent".into();
+                adapter.update_workspace(renamed).unwrap();
+                if mutation == "aba" {
+                    adapter.update_workspace(second.clone()).unwrap();
+                }
+            }
+            "new-member" => {
+                adapter
+                    .register_workspace(WorkspaceDefinition {
+                        id: WorkspaceId::parse("batch-new").unwrap(),
+                        name: "New".into(),
+                        ..second.clone()
+                    })
+                    .unwrap();
+            }
+            _ => {
+                batch.workspaces = vec![first.id.clone()];
+            }
+        }
+        let before = fs::read(paths.backend_state_path("batch-stale")).unwrap();
+        let failure = adapter.remove_captured(batch).unwrap_err();
+        assert!(!failure.effect_uncertain);
+        assert_eq!(
+            failure.error.code,
+            if mutation == "incomplete" {
+                minipi_api::ErrorCode::InvalidInput
+            } else {
+                minipi_api::ErrorCode::StaleRevision
+            }
+        );
+        assert_eq!(
+            fs::read(paths.backend_state_path("batch-stale")).unwrap(),
+            before
+        );
+        assert!(adapter.snapshot().workspaces.contains(&first));
+        assert!(adapter.snapshot().workspaces.contains(&second) || mutation == "second");
+    }
+}
+
+#[test]
+fn captured_registry_batch_client_success_one_revision_receipt_and_recreation() {
+    use crate::persistence::{
+        CapturedClientWorkspaceRemoval, ClientPreferenceCoordinator, ClientPreferenceStore,
+        ClientWorkspaceRemoval,
+    };
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("project");
+    fs::create_dir(&root).unwrap();
+    let (adapter, paths) = open(dir.path(), "batch-success");
+    adapter
+        .register_project(root, "Original".into(), None)
+        .unwrap();
+    let first = adapter.snapshot().workspaces[0].clone();
+    adapter
+        .register_workspace(WorkspaceDefinition {
+            id: WorkspaceId::parse("batch-second").unwrap(),
+            project_id: first.project_id.clone(),
+            name: "Second".into(),
+            session_ids: vec![],
+        })
+        .unwrap();
+    let batch = captured_batch(&adapter);
+    let mut writer = ClientPreferenceCoordinator::new(ClientPreferenceStore::new(
+        paths.clone(),
+        "batch-success",
+    ));
+    let mut ack = writer
+        .schedule_captured_workspace_removal(CapturedClientWorkspaceRemoval::new(
+            ClientWorkspaceRemoval {
+                backend_id: backend_id(),
+                workspaces: batch.workspaces.clone(),
+                projects: vec![first.project_id.clone()],
+            },
+            batch.authority.clone(),
+            batch.deadline,
+        ))
+        .unwrap();
+    loop {
+        if let Some(result) = ack.try_poll() {
+            result.unwrap();
+            break;
+        }
+        assert!(std::time::Instant::now() < batch.deadline);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let receipt = adapter.remove_captured(batch.clone()).unwrap();
+    assert_eq!(receipt.original_revision, batch.authority.revision);
+    assert_eq!(receipt.revision, receipt.original_revision + 1);
+    assert_eq!(receipt.removed.len(), 2);
+    assert_eq!(receipt.project.as_ref().unwrap().id, first.project_id);
+    assert_eq!(receipt.backend_id, backend_id());
+    let current: crate::persistence::BackendStateV1 =
+        serde_json::from_slice(&fs::read(paths.backend_state_path("batch-success")).unwrap())
+            .unwrap();
+    assert_eq!(current.revision, receipt.revision);
+    assert!(current.workspaces.is_empty());
+    assert!(current.projects.is_empty());
+    adapter
+        .with_removal_receipt(&receipt, || {
+            assert!(matches!(
+                adapter.try_snapshot().unwrap(),
+                super::RegistryAccess::WouldBlock
+            ));
+        })
+        .unwrap();
+    ClientPreferenceStore::new(paths.clone(), "batch-success")
+        .load()
+        .unwrap();
+    let before = fs::read(paths.backend_state_path("batch-success")).unwrap();
+    assert_eq!(
+        adapter
+            .remove_captured(batch.clone())
+            .unwrap_err()
+            .error
+            .code,
+        minipi_api::ErrorCode::StaleRevision
+    );
+    assert_eq!(
+        fs::read(paths.backend_state_path("batch-success")).unwrap(),
+        before
+    );
+    // A deferred old success cannot authorize deletion of a same-ID recreation.
+    adapter
+        .register_project(
+            std::path::PathBuf::from(first.project_id.as_str()),
+            "Replacement".into(),
+            None,
+        )
+        .unwrap();
+    let default_b = adapter.snapshot().workspaces[0].clone();
+    let replacement = WorkspaceDefinition {
+        name: "Same-ID replacement".into(),
+        ..first.clone()
+    };
+    adapter.register_workspace(replacement.clone()).unwrap();
+    assert_eq!(replacement.id, first.id);
+    writer
+        .schedule_navigation(crate::persistence::ClientNavigation {
+            backend_id: backend_id(),
+            project_order: vec![first.project_id.clone()],
+            workspace_order: vec![default_b.id.clone(), replacement.id.clone()],
+            active_workspace: Some(minipi_api::WorkspaceKey {
+                backend: backend_id(),
+                workspace: replacement.id.clone(),
+            }),
+        })
+        .unwrap();
+    writer.flush(std::time::Duration::from_secs(2)).unwrap();
+    let new_client = fs::read(paths.client_state_path("batch-success")).unwrap();
+    let new_backend = fs::read(paths.backend_state_path("batch-success")).unwrap();
+    let called = std::cell::Cell::new(false);
+    assert_eq!(
+        adapter
+            .with_removal_receipt(&receipt, || called.set(true))
+            .unwrap_err()
+            .code,
+        minipi_api::ErrorCode::StaleRevision
+    );
+    assert!(!called.get());
+    assert_eq!(
+        adapter.remove_captured(batch).unwrap_err().error.code,
+        minipi_api::ErrorCode::StaleRevision
+    );
+    assert!(adapter.snapshot().workspaces.contains(&replacement));
+    assert!(adapter.snapshot().workspaces.contains(&default_b));
+    assert_eq!(
+        fs::read(paths.client_state_path("batch-success")).unwrap(),
+        new_client
+    );
+    assert_eq!(
+        fs::read(paths.backend_state_path("batch-success")).unwrap(),
+        new_backend
+    );
+    writer.shutdown(std::time::Duration::from_secs(2)).unwrap();
+}
+
+#[test]
+fn captured_registry_real_contention_refuses_before_write_without_queue() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("project");
+    fs::create_dir(&root).unwrap();
+    let (adapter, paths) = open(dir.path(), "batch-busy");
+    adapter
+        .register_project(root, "Original".into(), None)
+        .unwrap();
+    let batch = captured_batch(&adapter);
+    let before = fs::read(paths.backend_state_path("batch-busy")).unwrap();
+    let guard = adapter.state.lock().unwrap();
+    let failure = adapter.remove_captured(batch.clone()).unwrap_err();
+    assert_eq!(failure.error.code, minipi_api::ErrorCode::Busy);
+    assert!(!failure.effect_uncertain);
+    drop(guard);
+    let guard = crate::persistence::SPLIT_STORE_WRITE_LOCK.lock().unwrap();
+    let failure = adapter.remove_captured(batch).unwrap_err();
+    assert_eq!(failure.error.code, minipi_api::ErrorCode::Busy);
+    assert!(!failure.effect_uncertain);
+    drop(guard);
+    assert_eq!(
+        fs::read(paths.backend_state_path("batch-busy")).unwrap(),
+        before
+    );
+    assert_eq!(adapter.snapshot().workspaces.len(), 1);
+}
+
+#[test]
+#[cfg(unix)]
+fn captured_registry_real_write_failure_preserves_attempt_uncertainty() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("project");
+    fs::create_dir(&root).unwrap();
+    let (adapter, paths) = open(dir.path(), "batch-write");
+    adapter
+        .register_project(root, "Original".into(), None)
+        .unwrap();
+    let batch = captured_batch(&adapter);
+    let path = paths.backend_state_path("batch-write");
+    let before = fs::read(&path).unwrap();
+    let parent = path.parent().unwrap();
+    let permissions = fs::metadata(parent).unwrap().permissions();
+    fs::set_permissions(parent, fs::Permissions::from_mode(0o555)).unwrap();
+    let failure = adapter.remove_captured(batch).unwrap_err();
+    fs::set_permissions(parent, permissions).unwrap();
+    assert_eq!(failure.error.code, minipi_api::ErrorCode::WriteFailed);
+    assert!(failure.effect_uncertain);
+    assert_eq!(fs::read(&path).unwrap(), before);
+    assert_eq!(adapter.snapshot().workspaces.len(), 1);
+}
+
+#[test]
+fn captured_registry_empty_project_and_original_deadline_are_exact() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("project");
+    fs::create_dir(&root).unwrap();
+    let (adapter, paths) = open(dir.path(), "batch-empty");
+    adapter
+        .register_project(root, "Empty".into(), None)
+        .unwrap();
+    let id = adapter.snapshot().workspaces[0].id.clone();
+    adapter.remove_workspace(&id).unwrap();
+    let batch = captured_batch(&adapter);
+    let mut expired = batch.clone();
+    expired.deadline = std::time::Instant::now();
+    let before = fs::read(paths.backend_state_path("batch-empty")).unwrap();
+    let error = adapter.remove_captured(expired).unwrap_err();
+    assert_eq!(error.error.code, minipi_api::ErrorCode::DeadlineExceeded);
+    assert!(!error.effect_uncertain);
+    assert_eq!(
+        fs::read(paths.backend_state_path("batch-empty")).unwrap(),
+        before
+    );
+    let receipt = adapter.remove_captured(batch).unwrap();
+    assert!(receipt.removed.is_empty());
+    assert!(receipt.project.is_some());
+    assert!(adapter.snapshot().projects.is_empty());
+}
+
+#[test]
+fn captured_registry_refuses_client_reference_reintroduced_after_ack() {
+    use crate::persistence::{
+        ClientNavigation, ClientPreferenceCoordinator, ClientPreferenceStore,
+    };
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("project");
+    fs::create_dir(&root).unwrap();
+    let (adapter, paths) = open(dir.path(), "batch-client");
+    adapter
+        .register_project(root, "Original".into(), None)
+        .unwrap();
+    let batch = captured_batch(&adapter);
+    let mut writer =
+        ClientPreferenceCoordinator::new(ClientPreferenceStore::new(paths.clone(), "batch-client"));
+    writer
+        .schedule_navigation(ClientNavigation {
+            backend_id: backend_id(),
+            project_order: vec![],
+            workspace_order: batch.workspaces.clone(),
+            active_workspace: Some(minipi_api::WorkspaceKey {
+                backend: backend_id(),
+                workspace: batch.workspaces[0].clone(),
+            }),
+        })
+        .unwrap();
+    writer.flush(std::time::Duration::from_secs(2)).unwrap();
+    let client = fs::read(paths.client_state_path("batch-client")).unwrap();
+    let backend = fs::read(paths.backend_state_path("batch-client")).unwrap();
+    let failure = adapter.remove_captured(batch).unwrap_err();
+    assert_eq!(failure.error.code, minipi_api::ErrorCode::StaleRevision);
+    assert!(!failure.effect_uncertain);
+    assert_eq!(
+        fs::read(paths.client_state_path("batch-client")).unwrap(),
+        client
+    );
+    assert_eq!(
+        fs::read(paths.backend_state_path("batch-client")).unwrap(),
+        backend
+    );
+    writer.shutdown(std::time::Duration::from_secs(2)).unwrap();
 }
 
 #[test]
@@ -45,6 +406,68 @@ fn registry_mutation_persists_before_the_identity_is_returned() {
     let text = String::from_utf8(fs::read(paths.backend_state_path("gen-one")).unwrap()).unwrap();
     assert!(text.contains("Project"));
     assert_eq!(adapter.snapshot().projects.len(), 1);
+}
+
+#[test]
+fn new_registry_entries_leave_existing_client_preferences_readable() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("new-project");
+    fs::create_dir(&root).unwrap();
+    let (adapter, paths) = open(dir.path(), "gen-new-project");
+    adapter
+        .register_project(root, "New project".into(), None)
+        .unwrap();
+    crate::persistence::ClientPreferenceStore::new(paths, "gen-new-project")
+        .load()
+        .expect("backend additions must not invalidate existing client ordering");
+}
+
+#[test]
+fn registry_mutations_and_flush_retain_client_added_session_membership() {
+    use crate::persistence::{BackendStateV1, ClientPreferenceCoordinator, ClientPreferenceStore};
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("project");
+    fs::create_dir(&root).unwrap();
+    let (adapter, paths) = open(dir.path(), "gen-membership");
+    adapter
+        .register_project(root.clone(), "Project".into(), None)
+        .unwrap();
+    let definition = adapter.snapshot().workspaces[0].clone();
+    let mut snapshot =
+        crate::workspaces::dock::WorkspaceSnapshot::for_workspace(definition.id.clone(), &root);
+    // Use a real coordinator/store membership patch, while the adapter retains
+    // the registry snapshot from before this dormant session was admitted.
+    let session = SessionId::new("retained-dormant");
+    let mut writer = ClientPreferenceCoordinator::new(ClientPreferenceStore::new(
+        paths.clone(),
+        "gen-membership",
+    ));
+    snapshot.workspace_root = root;
+    writer
+        .schedule_workspace_snapshot(snapshot, vec![session.clone()])
+        .unwrap();
+    writer.flush(std::time::Duration::from_secs(2)).unwrap();
+    adapter.flush().unwrap();
+    adapter
+        .register_workspace(WorkspaceDefinition {
+            id: WorkspaceId::parse("new-workset").unwrap(),
+            project_id: definition.project_id,
+            name: "Second".into(),
+            session_ids: vec![],
+        })
+        .unwrap();
+    let backend: BackendStateV1 =
+        serde_json::from_slice(&fs::read(paths.backend_state_path("gen-membership")).unwrap())
+            .unwrap();
+    assert_eq!(backend.session_owner(&session), Some(&definition.id));
+    assert!(
+        backend
+            .workspaces
+            .contains_key(&WorkspaceId::parse("new-workset").unwrap())
+    );
+    ClientPreferenceStore::new(paths, "gen-membership")
+        .load()
+        .unwrap();
 }
 
 #[test]
@@ -138,4 +561,96 @@ fn workspace_registration_and_session_assignment_are_scoped() {
             .assign_session(&workspace, SessionId::new("sess-1"))
             .is_err()
     );
+}
+
+#[test]
+fn cloned_registry_scopes_share_committed_records_and_rejected_mutations() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("project");
+    fs::create_dir(&root).unwrap();
+    let (authority, paths) = open(dir.path(), "gen-shared");
+    let first = authority.clone();
+    let second = authority.clone();
+    let minipi_api::commands::CommandResult::ProjectRegistered(project) = first
+        .register_project(root, "Shared project".into(), None)
+        .unwrap()
+    else {
+        panic!("expected original project registration result");
+    };
+    assert_eq!(second.snapshot().projects, authority.snapshot().projects);
+    let id = WorkspaceId::parse("shared-second").unwrap();
+    let definition = WorkspaceDefinition {
+        id: id.clone(),
+        project_id: project.id,
+        name: "Second scope".into(),
+        session_ids: vec![],
+    };
+    let result = second.register_workspace(definition.clone()).unwrap();
+    assert!(matches!(result,
+        minipi_api::commands::CommandResult::WorkspaceRegistered(ref key)
+            if key.workspace == id && key.backend == backend_id()));
+    assert_eq!(first.registered(&id).unwrap().0, definition);
+    let session = SessionId::new("shared-original-session");
+    first.assign_session(&id, session.clone()).unwrap();
+    assert_eq!(
+        second.registered(&id).unwrap().0.session_ids,
+        vec![session.clone()]
+    );
+    let before = fs::read(paths.backend_state_path("gen-shared")).unwrap();
+    assert!(second.assign_session(&id, session.clone()).is_err());
+    assert_eq!(
+        fs::read(paths.backend_state_path("gen-shared")).unwrap(),
+        before
+    );
+    assert_eq!(
+        authority.registered(&id).unwrap().0.session_ids,
+        vec![session]
+    );
+    drop(authority);
+    first.flush().unwrap();
+    let reopened =
+        WorkspaceRegistryAdapter::open_published(paths, "gen-shared", backend_id()).unwrap();
+    assert_eq!(reopened.registered(&id), second.registered(&id));
+}
+
+#[test]
+fn concurrent_registry_scopes_keep_both_original_mutation_results() {
+    let dir = tempdir().unwrap();
+    let roots = [dir.path().join("project-a"), dir.path().join("project-b")];
+    for root in &roots {
+        fs::create_dir(root).unwrap();
+    }
+    let (authority, paths) = open(dir.path(), "gen-concurrent");
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let workers = roots.map(|root| {
+        let scope = authority.clone();
+        let barrier = std::sync::Arc::clone(&barrier);
+        std::thread::spawn(move || {
+            barrier.wait();
+            scope.register_project(root, "Concurrent project".into(), None)
+        })
+    });
+    let projects = workers.map(|worker| {
+        let minipi_api::commands::CommandResult::ProjectRegistered(project) =
+            worker.join().unwrap().unwrap()
+        else {
+            panic!("expected original project registration result");
+        };
+        project
+    });
+    assert_ne!(projects[0].id, projects[1].id);
+    let snapshot = authority.snapshot();
+    assert_eq!(snapshot.projects.len(), 2);
+    assert_eq!(snapshot.workspaces.len(), 2);
+    for project in &projects {
+        assert!(snapshot.projects.contains(project));
+    }
+    let reopened =
+        WorkspaceRegistryAdapter::open_published(paths, "gen-concurrent", backend_id()).unwrap();
+    let durable = reopened.snapshot();
+    assert_eq!(durable.projects.len(), 2);
+    assert_eq!(durable.workspaces.len(), 2);
+    for project in &projects {
+        assert!(durable.projects.contains(project));
+    }
 }

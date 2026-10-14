@@ -1,18 +1,36 @@
 use super::{
-    AppView, CLOSE_PERSISTENCE_UNAVAILABLE, CloseDecision, CloseFlush, CloseFlushOutcome,
-    ClosePhase, CloseRequest, Duration, Instant, RuntimeState, SessionShutdown, TestAppContext,
-    ThemePreset, UiStateV3, attach_fake_pi, close_fixture, close_flush_fixture, drain_until,
-    init_themed_app, install_close_persistence, install_fake_pi, mount_test_session_dock,
-    open_idle_session, thread, wait_for_file,
+    CLOSE_PERSISTENCE_UNAVAILABLE, CloseDecision, CloseFlush, CloseFlushOutcome, ClosePhase,
+    CloseRequest, Duration, Instant, RuntimeState, SessionShutdown, TestAppContext, ThemePreset,
+    UiStateV3, attach_fake_pi, close_fixture, close_flush_fixture, drain_until, init_themed_app,
+    install_close_persistence, install_fake_pi, mount_test_session_dock, open_idle_session, thread,
+    wait_for_file,
 };
 
 use gpui_kit::test::TestWindowExt as _;
+
+pub(super) fn wait_native_removal(
+    view: &gpui_kit::Entity<crate::ui::app::AppView>,
+    cx: &mut gpui_kit::VisualTestContext,
+) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !view.read_with(cx, |view, _| view.shutdown.window_remove_scheduled) {
+        assert!(
+            Instant::now() < deadline,
+            "actual owner did not join before native removal"
+        );
+        super::run_ready_tasks(cx);
+        cx.run_until_parked();
+        cx.background_executor
+            .advance_clock(Duration::from_millis(2));
+        thread::yield_now();
+    }
+}
 
 #[gpui_kit::test]
 fn selected_panel_end_uses_product_close_coordinator(cx: &mut TestAppContext) {
     init_themed_app(cx);
     let directory = tempfile::tempdir().unwrap();
-    let (view, cx) = cx.add_window_view(AppView::new);
+    let (view, cx) = cx.add_window_view(crate::ui::test_support::app::new_isolated_app);
     view.update_in(cx, |view, _, _| view.saved.startup_metadata_request = None);
     let id = open_idle_session(&view, cx, directory.path().to_path_buf(), "panel-end");
     mount_test_session_dock(&view, cx);
@@ -176,6 +194,8 @@ fn native_close_persists_long_debounce_snapshot_before_removing_window(cx: &mut 
 
     cx.run_until_parked();
 
+    wait_native_removal(&view, cx);
+
     view.read_with(cx, |view, _| {
         assert!(view.shutdown.window_remove_scheduled);
         // Theme selections are written to the activated client document, not
@@ -222,6 +242,7 @@ fn native_close_persists_the_explicitly_scheduled_final_revision(cx: &mut TestAp
 
     assert!(!cx.simulate_close());
     cx.run_until_parked();
+    wait_native_removal(&view, cx);
 
     view.read_with(cx, |view, _| {
         assert!(view.shutdown.window_remove_scheduled);
@@ -246,6 +267,7 @@ fn native_close_reports_persistence_failure_and_still_removes_window(cx: &mut Te
 
     assert!(!cx.simulate_close());
     cx.run_until_parked();
+    wait_native_removal(&view, cx);
 
     view.read_with(cx, |view, _| {
         assert!(view.shutdown.window_remove_scheduled);
@@ -279,10 +301,13 @@ fn native_close_without_a_coordinator_reports_failure_and_removes_window(cx: &mu
 
     // The unavailable-worker branch settles and queues removal in one step,
     // which removes the test window during the close callback itself. Drive
-    // the branch directly so the assertions below can still read the shell.
+    // branch directly so the assertions below can still read the shell.
     view.update_in(cx, |view, window, cx| {
         view.begin_close_persistence(window, cx);
     });
+
+    // The actual owner joins before removal, including a writer refusal.
+    wait_native_removal(&view, cx);
 
     view.read_with(cx, |view, _| {
         assert!(view.shutdown.window_remove_scheduled);
@@ -322,6 +347,8 @@ fn native_close_reports_a_failed_final_schedule(cx: &mut TestAppContext) {
         view.begin_close_persistence(window, cx);
     });
 
+    wait_native_removal(&view, cx);
+
     view.read_with(cx, |view, _| {
         assert!(view.shutdown.window_remove_scheduled);
         let CloseFlush::Settled(CloseFlushOutcome::Failed { reason }) = &view.shutdown.close_flush
@@ -355,6 +382,7 @@ fn native_close_starts_one_final_flush_for_repeated_close_requests(cx: &mut Test
     });
 
     cx.run_until_parked();
+    wait_native_removal(&view, cx);
     view.read_with(cx, |view, _| {
         assert!(view.shutdown.window_remove_scheduled);
         // The theme selection writes to the client document, so the close
@@ -388,7 +416,7 @@ fn only_a_running_close_flush_accepts_a_completion() {
 fn workspace_capture_records_open_session_name_draft_and_selection(cx: &mut TestAppContext) {
     init_themed_app(cx);
     let directory = tempfile::tempdir().unwrap();
-    let (view, cx) = cx.add_window_view(AppView::new);
+    let (view, cx) = cx.add_window_view(crate::ui::test_support::app::new_isolated_app);
     view.update_in(cx, |view, _, _| view.saved.startup_metadata_request = None);
     let id = open_idle_session(&view, cx, directory.path().to_path_buf(), "captured");
     mount_test_session_dock(&view, cx);
@@ -432,7 +460,7 @@ fn workspace_capture_records_open_session_name_draft_and_selection(cx: &mut Test
 fn restored_session_workspace_state_seeds_name_draft_and_selection(cx: &mut TestAppContext) {
     init_themed_app(cx);
     let directory = tempfile::tempdir().unwrap();
-    let (view, cx) = cx.add_window_view(AppView::new);
+    let (view, cx) = cx.add_window_view(crate::ui::test_support::app::new_isolated_app);
     view.update_in(cx, |view, _, _| view.saved.startup_metadata_request = None);
     let id = open_idle_session(&view, cx, directory.path().to_path_buf(), "restored");
     view.update_in(cx, |view, _, cx| {
@@ -446,6 +474,7 @@ fn restored_session_workspace_state_seeds_name_draft_and_selection(cx: &mut Test
             .insert(
                 id.clone(),
                 crate::workspaces::dock::SessionWorkspaceState {
+                    history: Default::default(),
                     name: Some("Restored name".into()),
                     prompt_draft: "restored draft".into(),
                     model: Some(crate::workspaces::dock::SessionModelState {
@@ -520,6 +549,7 @@ fn native_close_flushes_the_snapshot_only_after_dirty_file_teardown(cx: &mut Tes
     });
     cx.run_until_parked();
 
+    wait_native_removal(&view, cx);
     view.read_with(cx, |view, _| {
         assert!(view.shutdown.window_remove_scheduled);
         assert!(matches!(
@@ -564,6 +594,7 @@ fn native_close_keeps_open_session_tabs_in_the_final_snapshot(cx: &mut TestAppCo
     });
     assert!(!cx.simulate_close());
     cx.run_until_parked();
+    wait_native_removal(&view, cx);
     view.read_with(cx, |view, _| {
         assert!(view.shutdown.window_remove_scheduled);
     });

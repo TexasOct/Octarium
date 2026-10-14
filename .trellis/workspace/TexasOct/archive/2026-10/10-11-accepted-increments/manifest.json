@@ -1,0 +1,432 @@
+{
+  "createdAt": "2026-10-11T16:41:00.211Z",
+  "safetySnapshot": "/Users/texas/Workspace/.minipi-ui-recovery/workspace-archive-20261011-ebzE3g",
+  "originalEvidence": "/tmp/minipi-missing-workspace-bijWSn",
+  "copies": [
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/backend-final.log",
+      "file": "workspace-registration/backend-final.log",
+      "sha256": "27ad2ff410554f8ba969b8c38995515cd48e4bf6037445c4bd101abecb8ecc17",
+      "bytes": 47925,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/backend-final.receipt.json",
+      "file": "workspace-registration/backend-final.receipt.json",
+      "sha256": "3b37132f5bad084d69995463454bf52eb96fbb6f02c9cdf8ad6afe4452e50281",
+      "bytes": 765,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/backend-final.running.json",
+      "file": "workspace-registration/backend-final.running.json",
+      "sha256": "de8c11dcdd0e3069d29217776e255371946157657258c914a80db33ef869982f",
+      "bytes": 222,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/backend-final.stderr",
+      "file": "workspace-registration/backend-final.stderr",
+      "sha256": "4cc5bb46e7195015012653c7b4812ba40326bf78615de95d60726048e27750b1",
+      "bytes": 303,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/build-release.cjs",
+      "file": "workspace-registration/build-release.cjs",
+      "sha256": "be0301879b5b9473dc9c89d8b29c519ec800c9f1d4fcf63254197151581da16b",
+      "bytes": 1040,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/build-release.log",
+      "file": "workspace-registration/build-release.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/build-release.receipt.json",
+      "file": "workspace-registration/build-release.receipt.json",
+      "sha256": "c8e87f8ff346c4d43add95fc81c2cb09276c566bcdb957c35e2e754267e7e33c",
+      "bytes": 904,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/build-release.running.json",
+      "file": "workspace-registration/build-release.running.json",
+      "sha256": "ac6139d31eb3ccea20f317a45362b4d28d3e4897f6855c572954e388490ddc3c",
+      "bytes": 200,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/build-release.stderr",
+      "file": "workspace-registration/build-release.stderr",
+      "sha256": "a699ece548dd2b9869528f00d8fb3c801b45e8f619f7b76aaac748ec4cc3bde9",
+      "bytes": 570,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/clippy-final.log",
+      "file": "workspace-registration/clippy-final.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/clippy-final.receipt.json",
+      "file": "workspace-registration/clippy-final.receipt.json",
+      "sha256": "cb1e6071be9a23d4c29862216d6aa16c3629fda610f3ff7974951f5035249bce",
+      "bytes": 905,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/clippy-final.running.json",
+      "file": "workspace-registration/clippy-final.running.json",
+      "sha256": "d0c270de0b3759504166758490a0bedf09abf5501e65297e47cd65dd800be2ac",
+      "bytes": 248,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/clippy-final.stderr",
+      "file": "workspace-registration/clippy-final.stderr",
+      "sha256": "d96c6b3f50a37baf9a5186984e883bfa72552bb8137f2508d802c505751dc1d1",
+      "bytes": 490,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/final-verification.json",
+      "file": "workspace-registration/final-verification.json",
+      "sha256": "b50a01df12582e054aad7cb6e44572ab4db6362fb3b5b4957eeec01b3e5ed78e",
+      "bytes": 4357,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/gate.cjs",
+      "file": "workspace-registration/gate.cjs",
+      "sha256": "2b345f96c57e45eb7440d6c7155e61af1e15b193530bab58a6b2cf4ac46f2076",
+      "bytes": 1231,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/green-ui-2.log",
+      "file": "workspace-registration/green-ui-2.log",
+      "sha256": "aa26a533c76e5eeb38c3335021815e02a5976d05e5450c1f678a778fb6fbfaef",
+      "bytes": 227,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/green-ui-2.receipt.json",
+      "file": "workspace-registration/green-ui-2.receipt.json",
+      "sha256": "2120362c263a5496fee05140826f85b1f8bc92e36c627def6a7758bdc40d16ab",
+      "bytes": 1066,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/green-ui-2.running.json",
+      "file": "workspace-registration/green-ui-2.running.json",
+      "sha256": "66a8747f762d7a08dfd32bf51565ee5831a506b40b5a605f2c78a0db1c5c8678",
+      "bytes": 284,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/green-ui-2.stderr",
+      "file": "workspace-registration/green-ui-2.stderr",
+      "sha256": "7b2880996194fafbd62548effe3f55ca6c93f7e811c743ee45779a8e24740ca0",
+      "bytes": 527,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/green-ui.log",
+      "file": "workspace-registration/green-ui.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/green-ui.receipt.json",
+      "file": "workspace-registration/green-ui.receipt.json",
+      "sha256": "194de22b906bb986d022854d66b120a94b5ca4048bcb573fbc7a1e2c28c707ff",
+      "bytes": 1095,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/green-ui.running.json",
+      "file": "workspace-registration/green-ui.running.json",
+      "sha256": "f6582d14710ff4d2b5d273645f8c1049a1458d4d6b8ec41253c14581cd11c806",
+      "bytes": 284,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/green-ui.stderr",
+      "file": "workspace-registration/green-ui.stderr",
+      "sha256": "9cfe7239283e02b72c11cc0d7ca56c9ea532c27d01c84d43d0d59ab8cf065366",
+      "bytes": 1232,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/red-registry.log",
+      "file": "workspace-registration/red-registry.log",
+      "sha256": "0b966b789fd342d1572e43083e168e543e15d0279da67794d00e807ca159faa8",
+      "bytes": 785,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/red-registry.receipt.json",
+      "file": "workspace-registration/red-registry.receipt.json",
+      "sha256": "1c256b03d9b53d46bb20c4c5573ce63517d69f291d38f3fd0a181186b6e39958",
+      "bytes": 1296,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/red-registry.running.json",
+      "file": "workspace-registration/red-registry.running.json",
+      "sha256": "bb6b5b07d313901c391eb8d9bace6c98623811cc37f35b1ce250f1b3eb5477d6",
+      "bytes": 288,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/red-registry.stderr",
+      "file": "workspace-registration/red-registry.stderr",
+      "sha256": "3e38d5812ed2beffa6ae9a58393e739ef82e4acd51875f365c36b062cce6ccba",
+      "bytes": 364,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/red-ui-2.log",
+      "file": "workspace-registration/red-ui-2.log",
+      "sha256": "888351c9d7760ddedfc61857e2f834d7527a7254be6194a7270fe0226e56ef1d",
+      "bytes": 860,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/red-ui-2.receipt.json",
+      "file": "workspace-registration/red-ui-2.receipt.json",
+      "sha256": "0130924d3b7aec876095f14cbf91421b6070418429d3862656d2d76f5ca19ca1",
+      "bytes": 1460,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/red-ui-2.running.json",
+      "file": "workspace-registration/red-ui-2.running.json",
+      "sha256": "894c7a652594f8fcf2faebc80cf4373c0aab5517bdee2b0844d4144f95ab69be",
+      "bytes": 283,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/red-ui-2.stderr",
+      "file": "workspace-registration/red-ui-2.stderr",
+      "sha256": "887972fcdddf3cc0f922bc1d570eee9c89763a53dd18ad303ceecd086d565c65",
+      "bytes": 582,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/red-ui-3.log",
+      "file": "workspace-registration/red-ui-3.log",
+      "sha256": "39b097b1d88b9ff3ec3131f6d4579c03d1b859d7c0714ae2db288e3af427bdb6",
+      "bytes": 871,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/red-ui-3.receipt.json",
+      "file": "workspace-registration/red-ui-3.receipt.json",
+      "sha256": "4574f165802467de192bfff800bb1bd329dc48863f677c6dcd417f3036d5b94a",
+      "bytes": 1582,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/red-ui-3.running.json",
+      "file": "workspace-registration/red-ui-3.running.json",
+      "sha256": "5c3be123d683d0513fe98642b0f2021758a5ce446f14ce32c6a721b9beb6d6a4",
+      "bytes": 284,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/red-ui-3.stderr",
+      "file": "workspace-registration/red-ui-3.stderr",
+      "sha256": "09cace18257349c295e1bfe7ab24cbf64f5c6c2b3e727fbdf3f0f95ec30b603d",
+      "bytes": 582,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/red-ui.log",
+      "file": "workspace-registration/red-ui.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/red-ui.receipt.json",
+      "file": "workspace-registration/red-ui.receipt.json",
+      "sha256": "d03c3e2b7126a0384646296a028ba059fb3e99c3d4d1729ba5d9d3dcc018a4fa",
+      "bytes": 1095,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/red-ui.running.json",
+      "file": "workspace-registration/red-ui.running.json",
+      "sha256": "b37be0e4734a81d11197b0ebea21d4a920e25c6a95c79d27c325bd76be9d505c",
+      "bytes": 284,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/red-ui.stderr",
+      "file": "workspace-registration/red-ui.stderr",
+      "sha256": "f70024b035cdcfcd678c43bc1a78fef54a9625d8ab3c88d32bd7c0d7cb458b7c",
+      "bytes": 703,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/ui-app-final.log",
+      "file": "workspace-registration/ui-app-final.log",
+      "sha256": "cbb5cff8a0d8d38edb0a1d975f486b1fab4e94d5f48b36236d47726e42e94fa4",
+      "bytes": 12785,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/ui-app-final.receipt.json",
+      "file": "workspace-registration/ui-app-final.receipt.json",
+      "sha256": "ec04623d4345784e732d5936296948cbf45dea5c809f217228d6ce8d6fe9ebd7",
+      "bytes": 1122,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/ui-app-final.running.json",
+      "file": "workspace-registration/ui-app-final.running.json",
+      "sha256": "7c286f509a78e0c1aeee9b5396758554bfb8b88c2ed3d8577ce34732fdb0b438",
+      "bytes": 236,
+      "mode": 33188
+    },
+    {
+      "source": "/tmp/minipi-missing-workspace-bijWSn/ui-app-final.stderr",
+      "file": "workspace-registration/ui-app-final.stderr",
+      "sha256": "5754b074a2b06f6e72cec00d265c1daf3a82e08c82aa7dad014a44185e5f35c0",
+      "bytes": 619,
+      "mode": 33188
+    }
+  ],
+  "gates": [
+    {
+      "name": "backend-final",
+      "args": [
+        "test",
+        "-p",
+        "minipi-backend",
+        "--lib",
+        "--locked",
+        "--offline",
+        "-j1",
+        "--",
+        "--test-threads=1"
+      ],
+      "start": "2026-10-11T15:10:20.869Z",
+      "end": "2026-10-11T15:11:41.343Z",
+      "exit": 0,
+      "signal": null,
+      "summary": [
+        "test result: ok. 468 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 72.93s"
+      ],
+      "stderrTail": [
+        "   Compiling minipi-backend v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-backend)",
+        "    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.65s",
+        "     Running unittests src/lib.rs (/tmp/mpi-check/target/debug/build/minipi-backend/534efceab50dcb4e/out/minipi_backend-534efceab50dcb4e)",
+        ""
+      ]
+    },
+    {
+      "name": "ui-app-final",
+      "args": [
+        "test",
+        "-p",
+        "minipi-ui",
+        "--lib",
+        "ui::app::tests::",
+        "--locked",
+        "--offline",
+        "-j1",
+        "--",
+        "--test-threads=1"
+      ],
+      "start": "2026-10-11T15:14:02.697Z",
+      "end": "2026-10-11T15:15:11.198Z",
+      "exit": 0,
+      "signal": null,
+      "summary": [
+        "test result: ok. 126 passed; 0 failed; 0 ignored; 0 measured; 526 filtered out; finished in 42.52s"
+      ],
+      "stderrTail": [
+        "   Compiling minipi-backend v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-backend)",
+        "   Compiling minipi-ui v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-ui)",
+        "    Finished `test` profile [unoptimized + debuginfo] target(s) in 24.63s",
+        "warning: the following packages contain code that will be rejected by a future version of Rust: block v0.1.6",
+        "note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`",
+        "     Running unittests src/lib.rs (/tmp/mpi-check/target/debug/build/minipi-ui/4d92a7b09f9d8a4c/out/minipi_ui-4d92a7b09f9d8a4c)",
+        ""
+      ]
+    },
+    {
+      "name": "clippy-final",
+      "args": [
+        "clippy",
+        "-p",
+        "minipi-backend",
+        "-p",
+        "minipi-ui",
+        "--lib",
+        "--tests",
+        "--locked",
+        "--offline",
+        "-j1",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "start": "2026-10-11T15:18:17.589Z",
+      "end": "2026-10-11T15:18:30.883Z",
+      "exit": 0,
+      "signal": null,
+      "summary": [],
+      "stderrTail": [
+        "    Checking minipi-backend v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-backend)",
+        "    Checking minipi-ui v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-ui)",
+        "    Finished `dev` profile [unoptimized + debuginfo] target(s) in 13.21s",
+        "warning: the following packages contain code that will be rejected by a future version of Rust: block v0.1.6",
+        "note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`",
+        ""
+      ]
+    },
+    {
+      "name": "build-release",
+      "args": [
+        "build",
+        "-p",
+        "minipi-desktop",
+        "--bin",
+        "minipi-ui",
+        "--release",
+        "--locked",
+        "--offline",
+        "-j1"
+      ],
+      "start": "2026-10-11T15:23:29.265Z",
+      "end": "2026-10-11T15:24:30.373Z",
+      "exit": 0,
+      "signal": null,
+      "stderrTail": [
+        "   Compiling minipi-backend v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-backend)",
+        "   Compiling minipi-ui v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-ui)",
+        "   Compiling minipi-desktop v0.1.0 (/Users/texas/Workspace/minipi-ui/apps/minipi-desktop)",
+        "    Finished `release` profile [optimized] target(s) in 1m 01s",
+        "warning: the following packages contain code that will be rejected by a future version of Rust: block v0.1.6",
+        "note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`",
+        ""
+      ]
+    }
+  ],
+  "sourceCommit": "776ae127c80d134ac6c8a0503468be22a57d8925",
+  "sourceCommitScope": "opening producer refusal only; workspace registration changes remain uncommitted",
+  "wholeTaskAcceptance": false,
+  "archiveMoves": [],
+  "noNewTask": true,
+  "noAutoCommit": true
+}

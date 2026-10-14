@@ -17,6 +17,22 @@ use std::sync::Arc;
 /// Real 1x1 RGBA PNG payloads, the shape Pi sends as base64 in `data`.
 const PNG_1X1: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 
+/// A real 8 x 32 PNG: four times as tall as it is wide, so the overlay has to
+/// clamp it rather than take its shape at the card's full width.
+const PNG_TALL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAgCAIAAACgkq6HAAAAKElEQVR42mNgYGDg4OAQEBCQkJBQUFDQ0NAwMDCwsLBgGJUYlRiVAADQr1QB/KTFygAAAABJRU5ErkJggg==";
+
+/// The decode counter in `content.rs` is process-global, so two image tests
+/// running at once can each observe the other's decodes. Serialize this
+/// module's image tests on one guard: only one of them can own a counter delta
+/// at a time.
+static IMAGE_DECODE_GUARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn decode_guard() -> std::sync::MutexGuard<'static, ()> {
+    IMAGE_DECODE_GUARD
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+}
+
 fn image_message(mime_type: Option<&str>, data: Option<&str>) -> super::TimelineItem {
     super::TimelineItem::Message(NormalizedMessage::new(
         super::MessageRole::Assistant,
@@ -96,6 +112,7 @@ fn wheel(panel: &Entity<super::SessionPanel>, delta: f32, cx: &mut VisualTestCon
 
 #[gpui_kit::test]
 fn pi_image_block_renders_a_bounded_thumbnail_and_a_dismissible_viewer(cx: &mut TestAppContext) {
+    let _decode_guard = decode_guard();
     let (r, p, cx) = setup(cx, 0);
     activate(&p, true, cx);
     cx.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(900.)));
@@ -120,6 +137,14 @@ fn pi_image_block_renders_a_bounded_thumbnail_and_a_dismissible_viewer(cx: &mut 
             super::super::information::IMAGE_THUMBNAIL_HEIGHT
         );
         assert!(thumbnail.bounds().size.width <= super::super::information::IMAGE_THUMBNAIL_WIDTH);
+        // The tile carries the picture's format beside it, because Pi's image
+        // block has no filename to print there either.
+        assert_eq!(
+            window
+                .find(format!("{id}-payload-0-0-image-format"))
+                .label(),
+            Some("image/png")
+        );
         thumbnail.bounds()
     });
 
@@ -162,6 +187,7 @@ fn pi_image_block_renders_a_bounded_thumbnail_and_a_dismissible_viewer(cx: &mut 
 
 #[gpui_kit::test]
 fn unusable_image_data_keeps_the_text_placeholder_and_no_thumbnail(cx: &mut TestAppContext) {
+    let _decode_guard = decode_guard();
     let (r, p, cx) = setup(cx, 0);
     activate(&p, true, cx);
     for (name, mime_type, data, placeholder) in [
@@ -210,6 +236,7 @@ fn unusable_image_data_keeps_the_text_placeholder_and_no_thumbnail(cx: &mut Test
 /// revision, so the prepared payload is reused instead of decoded again.
 #[gpui_kit::test]
 fn ordinary_wheel_frames_reuse_the_prepared_image_payload(cx: &mut TestAppContext) {
+    let _decode_guard = decode_guard();
     let (r, p, cx) = setup(cx, 600);
     activate(&p, true, cx);
     r.update(cx, |resource, cx| {
@@ -239,6 +266,7 @@ fn ordinary_wheel_frames_reuse_the_prepared_image_payload(cx: &mut TestAppContex
 /// without re-preparing the payload.
 #[gpui_kit::test]
 fn viewer_copy_follows_the_panel_locale(cx: &mut TestAppContext) {
+    let _decode_guard = decode_guard();
     let (r, p, cx) = setup(cx, 0);
     activate(&p, true, cx);
     install_image(&r, Some("image/png"), Some(PNG_1X1), cx);
@@ -275,6 +303,7 @@ fn viewer_copy_follows_the_panel_locale(cx: &mut TestAppContext) {
 /// so it can open the viewer again.
 #[gpui_kit::test]
 fn viewer_backdrop_click_dismisses_and_the_thumbnail_reopens(cx: &mut TestAppContext) {
+    let _decode_guard = decode_guard();
     let (r, p, cx) = setup(cx, 0);
     activate(&p, true, cx);
     install_image(&r, Some("image/png"), Some(PNG_1X1), cx);
@@ -301,4 +330,80 @@ fn viewer_backdrop_click_dismisses_and_the_thumbnail_reopens(cx: &mut TestAppCon
     cx.update(|window, cx| window.click(thumbnail_id, cx));
     draw(&p, cx);
     assert!(p.read_with(cx, |panel, _| panel.image_viewer.is_some()));
+}
+
+/// The overlay takes the picture's shape instead of a fixed share of the panel,
+/// prints the metadata line the prototype prints, and stays inside the panel
+/// when a picture is taller than the card is wide. Pixel appearance is still
+/// out of reach here: no native capture exists, so radius, border and backdrop
+/// are not covered.
+#[gpui_kit::test]
+fn viewer_takes_the_picture_shape_and_stays_inside_the_overlay(cx: &mut TestAppContext) {
+    let _decode_guard = decode_guard();
+    let (r, p, cx) = setup(cx, 0);
+    activate(&p, true, cx);
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(900.)));
+
+    // A square picture: the card hugs it rather than filling a fixed 80% box,
+    // which is what used to leave an empty band above and below the picture.
+    install_image(&r, Some("image/png"), Some(PNG_1X1), cx);
+    let id = disclosure(&p, 0, cx);
+    draw(&p, cx);
+    cx.update(|window, cx| window.click(format!("{id}-payload-0-0-image"), cx));
+    draw(&p, cx);
+    assert!(
+        p.read_with(cx, |panel, _| panel.image_viewer.is_some()),
+        "the thumbnail click opens the overlay"
+    );
+    cx.update(|window, _| {
+        assert_eq!(
+            window.find("session-image-viewer-meta").label(),
+            Some("1 × 1 · 1 KB · image/png")
+        );
+        let overlay = window.find("session-image-viewer").bounds();
+        let card = window.find("session-image-viewer-card").bounds();
+        let area = window.find("session-image-viewer-image").bounds();
+        assert!(
+            (area.size.width / area.size.height - 1.).abs() < 0.05,
+            "a square picture gives a square picture area: {area:?}"
+        );
+        assert!(
+            card.size.height - area.size.height <= gpui_kit::px(80.),
+            "the card hugs the picture instead of a fixed box: card {card:?} area {area:?}"
+        );
+        assert!(card.size.height < overlay.size.height);
+    });
+
+    // An 8 x 32 picture is four times the card width tall, so the 90% cap has to
+    // shrink it and nothing may paint outside the overlay. Close the first
+    // overlay first: it occludes the panel, so a click would land on its backdrop.
+    cx.update(|window, cx| window.click("session-image-viewer-close", cx));
+    draw(&p, cx);
+    assert!(p.read_with(cx, |panel, _| panel.image_viewer.is_none()));
+    install_image(&r, Some("image/png"), Some(PNG_TALL), cx);
+    let id = disclosure(&p, 0, cx);
+    draw(&p, cx);
+    cx.update(|window, cx| window.click(format!("{id}-payload-0-0-image"), cx));
+    draw(&p, cx);
+    assert!(
+        p.read_with(cx, |panel, _| panel.image_viewer.is_some()),
+        "the second thumbnail click opens the overlay"
+    );
+    cx.update(|window, _| {
+        assert_eq!(
+            window.find("session-image-viewer-meta").label(),
+            Some("8 × 32 · 1 KB · image/png")
+        );
+        let overlay = window.find("session-image-viewer").bounds();
+        let card = window.find("session-image-viewer-card").bounds();
+        let area = window.find("session-image-viewer-image").bounds();
+        assert!(
+            card.size.height <= overlay.size.height * 0.9 + gpui_kit::px(1.),
+            "the 90% cap has to hold the tall picture: card {card:?} overlay {overlay:?}"
+        );
+        assert!(
+            card.bottom() <= overlay.bottom() && area.bottom() <= card.bottom(),
+            "nothing paints outside the overlay: card {card:?} area {area:?} overlay {overlay:?}"
+        );
+    });
 }

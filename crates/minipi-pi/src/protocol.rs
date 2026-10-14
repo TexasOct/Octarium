@@ -5,10 +5,12 @@ mod decode;
 mod delta;
 mod event;
 mod extension;
+mod liveness;
 mod message;
 mod response;
 mod rpc;
 mod settings;
+pub mod subagents;
 use crate::domain::session::event::SessionEvent;
 pub use crate::domain::session::message::{
     ContentBlock, ExtensionMethod, ExtensionNotificationLevel, ExtensionRequest, MessageDelta,

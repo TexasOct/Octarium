@@ -1,0 +1,29 @@
+   Compiling minipi-ui v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-ui)
+warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `minipi-ui` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 36.05s
+warning: the following packages contain code that will be rejected by a future version of Rust: block v0.1.6
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 3`
+     Running unittests src/lib.rs (target/debug/deps/minipi_ui-45aede210c7c69f6)
+
+running 1 test
+test ui::sessions::panel::tests::settings::pointer_search_keyboard_confirm_escape_preserve_draft ... FAILED
+
+failures:
+
+---- ui::sessions::panel::tests::settings::pointer_search_keyboard_confirm_escape_preserve_draft stdout ----
+
+thread 'ui::sessions::panel::tests::settings::pointer_search_keyboard_confirm_escape_preserve_draft' (1090352979) panicked at crates/minipi-ui/src/ui/sessions/panel/tests/settings.rs:96:9:
+assertion failed: window.try_find("session-model-option-5-alpha-same").is_none()
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    ui::sessions::panel::tests::settings::pointer_search_keyboard_confirm_escape_preserve_draft
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 872 filtered out; finished in 0.17s
+
+error: test failed, to rerun pass `-p minipi-ui --lib`

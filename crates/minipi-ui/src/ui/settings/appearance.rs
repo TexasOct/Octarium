@@ -9,7 +9,6 @@ use crate::i18n::{
 use crate::persistence::UiStateV3;
 use crate::theme::{self, AppearancePreference, MaterialTokens, ThemePreset, ThemePresetExt};
 use crate::ui::app::AppView;
-use gpui_kit::base::Popover;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::{IconName, Selectable as _, StyledExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -23,7 +22,6 @@ use gpui_kit::{
 /// The popover content runs against its own state, without `AppView` access, so
 /// every string it shows is resolved here first.
 struct AppearanceCopy {
-    tooltip: SharedString,
     heading: SharedString,
     color_heading: SharedString,
     modes: [(AppearancePreference, SharedString, SharedString); 3],
@@ -84,7 +82,6 @@ impl AppearanceCopy {
             presets.push((preset, label.into(), accessibility.into()));
         }
         Self {
-            tooltip: i18n.tr(MessageId::SessionAppearance, &[]).into(),
             heading: i18n.tr(MessageId::AppearanceHeading, &[]).into(),
             color_heading: i18n.tr(MessageId::AppearanceColorHeading, &[]).into(),
             modes,
@@ -94,58 +91,22 @@ impl AppearanceCopy {
 }
 
 impl AppView {
-    /// The palette trigger and its secondary window.
-    ///
-    /// Uses the same `Popover` host as the locale selector, so both settings
-    /// controls open the same kind of surface instead of one popup and one
-    /// inline rail panel.
-    pub(in crate::ui) fn render_appearance_control(
+    pub(in crate::ui) fn render_appearance_page(
         &mut self,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let copy = AppearanceCopy::resolve(self.locale.resolved_locale());
         let appearance = self.saved.metadata.appearance;
         let theme_preset = self.saved.metadata.theme_preset;
-        let open = self.appearance.popover_open;
         let weak = cx.weak_entity();
-
-        let trigger = Button::new("appearance")
-            .ghost()
-            .compact()
-            .icon(IconName::Palette)
-            .accessibility_label(copy.tooltip.clone())
-            .tooltip(copy.tooltip.clone())
-            .selected(open)
-            .toggled(open);
-
-        // The default `TopLeft` anchor places the window below the trigger, which
-        // is what keeps the palette button clickable while it is open. A
-        // bottom-anchored placement would cover it from the rail's header.
-        // Padding belongs on the popup content, never here: styling the `Popover`
-        // itself pads its trigger container, which would grow the rail header.
-        Popover::new("appearance-popover")
-            .open(open)
-            .trigger(trigger)
-            .on_open_change({
-                let weak = weak.clone();
-                move |open, window, cx| {
-                    let _ = weak.update(cx, |view, cx| {
-                        view.appearance.popover_open = *open;
-                        window.refresh();
-                        cx.notify();
-                    });
-                }
-            })
-            .content(move |_, _, cx| {
-                appearance_popup(
-                    cx,
-                    MaterialTokens::current(cx),
-                    &copy,
-                    appearance,
-                    theme_preset,
-                    weak.clone(),
-                )
-            })
+        appearance_page(
+            cx,
+            MaterialTokens::current(cx),
+            &copy,
+            appearance,
+            theme_preset,
+            weak,
+        )
     }
 }
 
@@ -153,7 +114,7 @@ impl AppView {
 ///
 /// A selection keeps the window open, so several modes or presets can be
 /// compared in a row; the populated host closes it on an outside click.
-fn appearance_popup(
+fn appearance_page(
     cx: &App,
     tokens: MaterialTokens,
     copy: &AppearanceCopy,
@@ -298,7 +259,8 @@ fn appearance_popup(
                         .hover(tokens.hover)
                         .active(tokens.primary_container),
                 )
-                .size(theme::sizing::SWATCH_TILE)
+                .w(gpui_kit::relative(0.23))
+                .h(gpui_kit::px(44.))
                 .p(theme::spacing::XS)
                 .rounded(theme::shape::PREVIEW_TILE)
                 .border_2()
@@ -322,6 +284,7 @@ fn appearance_popup(
                         .text_color(preset.swatch_foreground())
                         .when(selected, |sample| sample.child(IconName::Check)),
                 )
+                .child(label.clone())
                 .on_click({
                     let weak = weak.clone();
                     move |_, window, cx| {
@@ -333,16 +296,9 @@ fn appearance_popup(
     }
 
     div()
-        .id("appearance-popup")
+        .id("appearance-page")
         .test_support()
-        .w(theme::sizing::APPEARANCE_POPOVER_WIDTH)
-        .p(theme::spacing::SM)
-        // The popover host paints no surface of its own, so the popup body carries
-        // the floating background, outline and corners.
-        .rounded(theme::shape::APPEARANCE_PANEL)
-        .border_1()
-        .border_color(tokens.outline_variant)
-        .bg(tokens.surface_container_high)
+        .w_full()
         .v_flex()
         .gap(theme::spacing::MD)
         .text_color(tokens.on_surface)
@@ -434,6 +390,7 @@ impl AppView {
             window,
             cx,
         );
+        self.refresh_file_syntax(window, cx);
         window.refresh();
         cx.notify();
     }
@@ -471,6 +428,4 @@ impl PendingThemeOverrides {
 /// Retained appearance state owned by this UI feature.
 pub(in crate::ui) struct AppearanceState {
     pub(in crate::ui) pending_theme_overrides: PendingThemeOverrides,
-    /// Whether the appearance popover is open.
-    pub(in crate::ui) popover_open: bool,
 }

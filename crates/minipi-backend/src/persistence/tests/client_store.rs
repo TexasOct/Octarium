@@ -23,6 +23,426 @@ fn backend_id() -> BackendId {
     BackendId::parse("local-client-store").unwrap()
 }
 
+fn await_client_flush(receipt: &mut crate::persistence::ClientFlushReceipt) -> Result<u64, String> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        if let Some(result) = receipt.try_poll() {
+            return result;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "original client flush did not settle"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn captured_client_removal_expired_original_deadline_never_writes_or_replays() {
+    use crate::persistence::{
+        CapturedClientWorkspaceRemoval, ClientPreferenceCoordinator, ClientWorkspaceRemoval,
+    };
+    let dir = tempdir().unwrap();
+    let (source, a, project) = rich_v3(dir.path());
+    let metadata = UiMetadataStore::new(dir.path().join("expired-captured.json"));
+    metadata.save(&source).unwrap();
+    let paths = paths_for_metadata_store(&metadata);
+    let registry = crate::workspaces::api::WorkspaceRegistryAdapter::migrate_and_open(
+        &metadata,
+        &DraftStore::for_metadata_path(metadata.path()),
+        "expired-captured",
+        backend_id(),
+    )
+    .unwrap();
+    let before = fs::read(paths.client_state_path("expired-captured")).unwrap();
+    let mut writer = ClientPreferenceCoordinator::new(ClientPreferenceStore::new(
+        paths.clone(),
+        "expired-captured",
+    ));
+    let deadline = std::time::Instant::now();
+    let mut receipt = writer
+        .schedule_captured_workspace_removal(CapturedClientWorkspaceRemoval {
+            removal: ClientWorkspaceRemoval {
+                backend_id: backend_id(),
+                workspaces: vec![a],
+                projects: vec![project],
+            },
+            authority: registry.capture_release_authority().unwrap(),
+            deadline,
+            before_write: None,
+        })
+        .unwrap();
+    let first = receipt.try_poll().unwrap();
+    assert!(first.as_ref().unwrap_err().contains("deadline exceeded"));
+    writer.flush(Duration::from_secs(2)).unwrap();
+    assert_eq!(
+        fs::read(paths.client_state_path("expired-captured")).unwrap(),
+        before
+    );
+    assert_eq!(receipt.try_poll(), Some(first));
+    writer.shutdown(Duration::from_secs(2)).unwrap();
+}
+
+#[test]
+#[cfg(unix)]
+fn captured_client_removal_real_write_failure_is_sticky_through_unrelated_success() {
+    use crate::persistence::{
+        CapturedClientWorkspaceRemoval, ClientPreferenceCoordinator, ClientWorkspaceRemoval,
+    };
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempdir().unwrap();
+    let (source, a, project) = rich_v3(dir.path());
+    let metadata = UiMetadataStore::new(dir.path().join("write-captured.json"));
+    metadata.save(&source).unwrap();
+    let paths = paths_for_metadata_store(&metadata);
+    let registry = crate::workspaces::api::WorkspaceRegistryAdapter::migrate_and_open(
+        &metadata,
+        &DraftStore::for_metadata_path(metadata.path()),
+        "write-captured",
+        backend_id(),
+    )
+    .unwrap();
+    let path = paths.client_state_path("write-captured");
+    let before = fs::read(&path).unwrap();
+    let parent = path.parent().unwrap();
+    let original_permissions = fs::metadata(parent).unwrap().permissions();
+    fs::set_permissions(parent, fs::Permissions::from_mode(0o555)).unwrap();
+    let mut writer = ClientPreferenceCoordinator::new(ClientPreferenceStore::new(
+        paths.clone(),
+        "write-captured",
+    ));
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    let mut receipt = writer
+        .schedule_captured_workspace_removal(CapturedClientWorkspaceRemoval {
+            removal: ClientWorkspaceRemoval {
+                backend_id: backend_id(),
+                workspaces: vec![a],
+                projects: vec![project],
+            },
+            authority: registry.capture_release_authority().unwrap(),
+            deadline,
+            before_write: None,
+        })
+        .unwrap();
+    let result = loop {
+        if let Some(result) = receipt.try_poll() {
+            break result;
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    // Restore before any assertion may unwind, retaining real TempDir disposal.
+    fs::set_permissions(parent, original_permissions).unwrap();
+    assert!(result.is_err());
+    assert!(receipt.effect_uncertain());
+    assert_eq!(fs::read(&path).unwrap(), before);
+    let preferences = ClientPreferences::new(AppearancePreference::Light, ThemePreset::Amber, None);
+    writer.schedule(preferences).unwrap();
+    writer.flush(Duration::from_secs(2)).unwrap();
+    assert_eq!(receipt.try_poll(), Some(result));
+    let after: crate::persistence::ClientStateV4 =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let before: crate::persistence::ClientStateV4 = serde_json::from_slice(&before).unwrap();
+    assert_eq!(after.backends, before.backends);
+    writer.shutdown(Duration::from_secs(2)).unwrap();
+}
+
+#[test]
+fn captured_client_removal_original_receipt_refuses_real_mutation_without_replay() {
+    use crate::persistence::{
+        CapturedClientWorkspaceRemoval, ClientPreferenceCoordinator, ClientWorkspaceRemoval,
+    };
+    for selected_target in [true, false] {
+        for mutation in 0..4 {
+            let dir = tempdir().unwrap();
+            let (mut source, a, project) = rich_v3(dir.path());
+            let root_b = dir.path().join("unrelated-b");
+            fs::create_dir(&root_b).unwrap();
+            let b = source
+                .register_project(crate::domain::workspace::ProjectMetadata {
+                    id: ProjectId::from_persisted_path(&root_b.canonicalize().unwrap()).unwrap(),
+                    display_name: "B retained".into(),
+                    description: None,
+                })
+                .unwrap();
+            source.active_workspace = Some(if selected_target {
+                a.clone()
+            } else {
+                b.clone()
+            });
+            let metadata = UiMetadataStore::new(dir.path().join("captured.json"));
+            metadata.save(&source).unwrap();
+            let paths = paths_for_metadata_store(&metadata);
+            let registry = crate::workspaces::api::WorkspaceRegistryAdapter::migrate_and_open(
+                &metadata,
+                &DraftStore::for_metadata_path(metadata.path()),
+                "captured",
+                backend_id(),
+            )
+            .unwrap();
+            let authority = registry.capture_release_authority().unwrap();
+            let store = ClientPreferenceStore::new(paths.clone(), "captured");
+            let mut writer =
+                ClientPreferenceCoordinator::with_debounce(store.clone(), Duration::from_secs(30));
+            let service =
+                crate::files::WorkspaceService::for_workspace(dir.path(), a.clone()).unwrap();
+            writer
+                .schedule_file_language(
+                    store
+                        .file_language_patch(&a, &service, "keep.rs", Some("rust".into()))
+                        .unwrap(),
+                )
+                .unwrap();
+            writer.flush(Duration::from_secs(2)).unwrap();
+            let before = fs::read(paths.client_state_path("captured")).unwrap();
+            let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+            let (resume_tx, resume_rx) = std::sync::mpsc::channel();
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            let mut receipt = writer
+                .schedule_captured_workspace_removal(CapturedClientWorkspaceRemoval {
+                    removal: ClientWorkspaceRemoval {
+                        backend_id: backend_id(),
+                        workspaces: vec![a.clone()],
+                        projects: vec![project.clone()],
+                    },
+                    authority: authority.clone(),
+                    deadline,
+                    before_write: Some(std::sync::Arc::new(std::sync::Mutex::new((
+                        entered_tx, resume_rx,
+                    )))),
+                })
+                .unwrap();
+            entered_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+            let original = authority.workspaces[&a].clone();
+            if mutation == 2 {
+                let mut replacement = original.clone();
+                replacement.name = "Replacement definition".into();
+                replacement
+                    .session_ids
+                    .push(crate::domain::SessionId::new("replacement-owned"));
+                registry.update_workspace(replacement).unwrap();
+            } else if mutation != 3 {
+                let mut changed = original.clone();
+                changed.name = "Actual concurrent rename".into();
+                registry.update_workspace(changed).unwrap();
+                if mutation == 1 {
+                    registry.update_workspace(original).unwrap();
+                }
+            }
+            // Mutation precedes this actual store gate: no split→adapter inversion.
+            let guard = crate::persistence::SPLIT_STORE_WRITE_LOCK.lock().unwrap();
+            resume_tx.send(()).unwrap();
+            assert!(receipt.try_poll().is_none());
+            drop(guard);
+            let result = loop {
+                if let Some(result) = receipt.try_poll() {
+                    break result;
+                }
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(2));
+            };
+            if mutation == 3 {
+                assert_eq!(result, Ok(receipt.revision()));
+                let after: crate::persistence::ClientStateV4 =
+                    serde_json::from_slice(&fs::read(paths.client_state_path("captured")).unwrap())
+                        .unwrap();
+                assert!(!after.backends[0].workspace_order.contains(&a));
+                assert!(!after.backends[0].snapshots.contains_key(&a));
+                assert!(!after.backends[0].file_languages.contains_key(&a));
+                let before: crate::persistence::ClientStateV4 =
+                    serde_json::from_slice(&before).unwrap();
+                assert_eq!(
+                    after.backends[0].snapshots.get(&b),
+                    before.backends[0].snapshots.get(&b)
+                );
+                assert_eq!(
+                    after.backends[0].file_languages.get(&b),
+                    before.backends[0].file_languages.get(&b)
+                );
+                assert!(after.backends[0].workspace_order.contains(&b));
+                assert_eq!(
+                    after.active_workspace,
+                    if selected_target {
+                        None
+                    } else {
+                        before.active_workspace
+                    }
+                );
+            } else {
+                assert!(result.as_ref().unwrap_err().contains("authority changed"));
+                assert!(!receipt.effect_uncertain());
+                assert_eq!(
+                    fs::read(paths.client_state_path("captured")).unwrap(),
+                    before
+                );
+                let prefs =
+                    ClientPreferences::new(AppearancePreference::Light, ThemePreset::Amber, None);
+                writer.schedule(prefs).unwrap();
+                writer.flush(Duration::from_secs(2)).unwrap();
+                assert_eq!(receipt.try_poll(), Some(result));
+                let after: crate::persistence::ClientStateV4 =
+                    serde_json::from_slice(&fs::read(paths.client_state_path("captured")).unwrap())
+                        .unwrap();
+                let before: crate::persistence::ClientStateV4 =
+                    serde_json::from_slice(&before).unwrap();
+                assert_eq!(after.backends, before.backends);
+            }
+            writer.shutdown(Duration::from_secs(2)).unwrap();
+        }
+    }
+}
+
+#[test]
+fn scoped_removal_flush_prunes_only_affected_refs_before_registry_deletion() {
+    use crate::domain::workspace::ProjectMetadata;
+    use crate::persistence::{ClientPreferenceCoordinator, ClientStateV4, ClientWorkspaceRemoval};
+    let dir = tempdir().unwrap();
+    let (mut source, a, project_a) = rich_v3(dir.path());
+    let root_b = dir.path().join("unrelated-b");
+    fs::create_dir(&root_b).unwrap();
+    let b = source
+        .register_project(ProjectMetadata {
+            id: ProjectId::from_persisted_path(&root_b.canonicalize().unwrap()).unwrap(),
+            display_name: "Unrelated B".into(),
+            description: None,
+        })
+        .unwrap();
+    let metadata = UiMetadataStore::new(dir.path().join("removal.json"));
+    metadata.save(&source).unwrap();
+    let paths = paths_for_metadata_store(&metadata);
+    migrate(MigrationRequest {
+        metadata_store: &metadata,
+        draft_store: &DraftStore::for_metadata_path(metadata.path()),
+        paths: paths.clone(),
+        generation: "removal".into(),
+        backend_id: backend_id(),
+    })
+    .unwrap();
+    let store = ClientPreferenceStore::new(paths.clone(), "removal");
+    let mut writer =
+        ClientPreferenceCoordinator::with_debounce(store.clone(), Duration::from_secs(30));
+    for (id, root) in [(&a, dir.path()), (&b, root_b.as_path())] {
+        let service = crate::files::WorkspaceService::for_workspace(root, id.clone()).unwrap();
+        writer
+            .schedule_file_language(
+                store
+                    .file_language_patch(id, &service, "retained.rs", Some("rust".into()))
+                    .unwrap(),
+            )
+            .unwrap();
+    }
+    writer.flush(Duration::from_secs(2)).unwrap();
+    let client_path = paths.client_state_path("removal");
+    let before: ClientStateV4 = serde_json::from_slice(&fs::read(&client_path).unwrap()).unwrap();
+    let backend_before = fs::read(paths.backend_state_path("removal")).unwrap();
+    let rollback = fs::read(metadata.path()).unwrap();
+    let preferences = ClientPreferences::new(AppearancePreference::Light, ThemePreset::Amber, None);
+    writer.schedule(preferences.clone()).unwrap();
+    let revision = writer
+        .schedule_workspace_removal(ClientWorkspaceRemoval {
+            backend_id: backend_id(),
+            workspaces: vec![a.clone()],
+            projects: vec![project_a.clone()],
+        })
+        .unwrap();
+    let guard = crate::persistence::SPLIT_STORE_WRITE_LOCK.lock().unwrap();
+    let mut receipt = writer.begin_flush().unwrap();
+    assert_eq!(receipt.revision(), revision);
+    assert!(
+        receipt.try_poll().is_none(),
+        "pending flush cannot count as durable removal"
+    );
+    drop(guard);
+    assert_eq!(await_client_flush(&mut receipt).unwrap(), revision);
+    assert_eq!(
+        receipt.try_poll(),
+        Some(Ok(revision)),
+        "duplicate observer reads remain stable"
+    );
+    assert_eq!(
+        fs::read(paths.backend_state_path("removal")).unwrap(),
+        backend_before
+    );
+    let after: ClientStateV4 = serde_json::from_slice(&fs::read(&client_path).unwrap()).unwrap();
+    let entry = &after.backends[0];
+    assert!(!entry.workspace_order.contains(&a));
+    assert!(!entry.project_order.contains(&project_a));
+    assert!(!entry.snapshots.contains_key(&a));
+    assert!(!entry.file_languages.contains_key(&a));
+    assert_eq!(
+        entry.snapshots.get(&b),
+        before.backends[0].snapshots.get(&b)
+    );
+    assert_eq!(
+        entry.file_languages.get(&b),
+        before.backends[0].file_languages.get(&b)
+    );
+    assert_eq!(after.active_workspace, None);
+    assert_eq!(store.load().unwrap(), preferences);
+    assert_eq!(after.syntax_themes, before.syntax_themes);
+    let registry = crate::workspaces::api::WorkspaceRegistryAdapter::open_published(
+        paths.clone(),
+        "removal",
+        backend_id(),
+    )
+    .unwrap();
+    registry.remove_workspace(&a).unwrap();
+    registry.remove_project(&project_a).unwrap();
+    assert_eq!(store.load().unwrap(), preferences);
+    writer
+        .schedule_workspace_removal(ClientWorkspaceRemoval {
+            backend_id: backend_id(),
+            workspaces: vec![a],
+            projects: vec![project_a],
+        })
+        .unwrap();
+    await_client_flush(&mut writer.begin_flush().unwrap()).unwrap();
+    assert_eq!(fs::read(metadata.path()).unwrap(), rollback);
+    writer.shutdown(Duration::from_secs(2)).unwrap();
+}
+
+#[test]
+fn failed_removal_flush_retains_pending_patch_and_original_failure_receipt() {
+    use crate::persistence::{ClientPreferenceCoordinator, ClientWorkspaceRemoval};
+    let dir = tempdir().unwrap();
+    let (store, paths, client, legacy) = activated(dir.path());
+    let original = fs::read(&client).unwrap();
+    let backend = fs::read(paths.backend_state_path("gen-one")).unwrap();
+    let rollback = fs::read(&legacy).unwrap();
+    let mut writer =
+        ClientPreferenceCoordinator::with_debounce(store.clone(), Duration::from_secs(30));
+    let revision = writer
+        .schedule_workspace_removal(ClientWorkspaceRemoval {
+            backend_id: backend_id(),
+            workspaces: vec![WorkspaceId::parse("ws-one").unwrap()],
+            projects: Vec::new(),
+        })
+        .unwrap();
+    fs::write(&client, b"invalid original document").unwrap();
+    let mut rejected = writer.begin_flush().unwrap();
+    let failure = await_client_flush(&mut rejected).unwrap_err();
+    assert_eq!(fs::read(&client).unwrap(), b"invalid original document");
+    assert_eq!(
+        fs::read(paths.backend_state_path("gen-one")).unwrap(),
+        backend
+    );
+    fs::write(&client, original).unwrap();
+    let mut retry = writer.begin_flush().unwrap();
+    assert_eq!(await_client_flush(&mut retry).unwrap(), revision);
+    assert_eq!(
+        rejected.try_poll(),
+        Some(Err(failure)),
+        "later retry cannot revive an earlier failure"
+    );
+    assert_eq!(fs::read(&legacy).unwrap(), rollback);
+    assert_eq!(
+        fs::read(paths.backend_state_path("gen-one")).unwrap(),
+        backend
+    );
+    store.load().unwrap();
+    writer.shutdown(Duration::from_secs(2)).unwrap();
+}
+
 /// Activate a generation beside a temp metadata path and return its store, the
 /// split paths, the client-state path and the legacy document path.
 fn activated(
@@ -109,6 +529,456 @@ fn rich_v3(root: &std::path::Path) -> (UiStateV3, WorkspaceId, ProjectId) {
     state.active_workspace = Some(workspace.clone());
     state.validate().unwrap();
     (state, workspace, project)
+}
+
+#[test]
+fn old_client_view_decode_defaults_and_additive_roundtrip_preserve_other_owners() {
+    use minipi_domain::settings::syntax::{SyntaxThemePatch, SyntaxThemePreferences};
+    let dir = tempdir().unwrap();
+    let (store, paths, client_path, legacy) = activated(dir.path());
+    let backend_before = fs::read(paths.backend_state_path("gen-one")).unwrap();
+    let legacy_before = fs::read(legacy).unwrap();
+    let mut old: serde_json::Value =
+        serde_json::from_slice(&fs::read(&client_path).unwrap()).unwrap();
+    old.as_object_mut().unwrap().remove("syntaxThemes");
+    old["backends"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("fileLanguages");
+    fs::write(&client_path, serde_json::to_vec(&old).unwrap()).unwrap();
+    let before: crate::persistence::ClientStateV4 = serde_json::from_value(old).unwrap();
+    assert_eq!(
+        store.load_syntax_themes().unwrap(),
+        SyntaxThemePreferences::default()
+    );
+    assert!(
+        store
+            .load_file_languages(&WorkspaceId::parse("ws-one").unwrap())
+            .unwrap()
+            .is_empty()
+    );
+    store
+        .apply_syntax_theme_patch(SyntaxThemePatch::Light(Some("user:unknown.tmTheme".into())))
+        .unwrap();
+    store
+        .apply_syntax_theme_patch(SyntaxThemePatch::Dark(Some(
+            "builtin:base16-ocean.dark".into(),
+        )))
+        .unwrap();
+    let after: crate::persistence::ClientStateV4 =
+        serde_json::from_slice(&fs::read(&client_path).unwrap()).unwrap();
+    let mut expected = before;
+    expected.syntax_themes = SyntaxThemePreferences {
+        light: Some("user:unknown.tmTheme".into()),
+        dark: Some("builtin:base16-ocean.dark".into()),
+    };
+    assert_eq!(after, expected);
+    assert_eq!(
+        serde_json::from_slice::<crate::persistence::ClientStateV4>(
+            &serde_json::to_vec(&after).unwrap()
+        )
+        .unwrap(),
+        after
+    );
+    assert_eq!(
+        fs::read(paths.backend_state_path("gen-one")).unwrap(),
+        backend_before
+    );
+    assert_eq!(
+        fs::read(dir.path().join("ui-metadata.json")).unwrap(),
+        legacy_before
+    );
+}
+
+#[test]
+fn syntax_file_navigation_snapshot_and_legacy_preferences_coalesce_in_both_orders() {
+    use crate::files::WorkspaceService;
+    use crate::persistence::{ClientNavigation, ClientPreferenceCoordinator, ClientStateV4};
+    use minipi_domain::settings::syntax::{SyntaxThemePatch, SyntaxThemePreferences};
+    use minipi_domain::workspace::{ProjectMetadata, WorkspaceFileId};
+    for view_last in [false, true] {
+        let dir = tempdir().unwrap();
+        let second_root = dir.path().join("other-root");
+        fs::create_dir(&second_root).unwrap();
+        let (mut source, first, _) = rich_v3(dir.path());
+        let second = source
+            .register_project(ProjectMetadata {
+                id: ProjectId::from_persisted_path(&second_root.canonicalize().unwrap()).unwrap(),
+                display_name: "Other".into(),
+                description: None,
+            })
+            .unwrap();
+        let metadata = UiMetadataStore::new(dir.path().join("state.json"));
+        metadata.save(&source).unwrap();
+        let paths = paths_for_metadata_store(&metadata);
+        migrate(MigrationRequest {
+            metadata_store: &metadata,
+            draft_store: &DraftStore::for_metadata_path(metadata.path()),
+            paths: paths.clone(),
+            generation: "views".into(),
+            backend_id: backend_id(),
+        })
+        .unwrap();
+        let store = ClientPreferenceStore::new(paths.clone(), "views");
+        let backend_before = fs::read(paths.backend_state_path("views")).unwrap();
+        let rollback_before = fs::read(metadata.path()).unwrap();
+        let first_service = WorkspaceService::for_workspace(dir.path(), first.clone()).unwrap();
+        let second_service = WorkspaceService::for_workspace(&second_root, second.clone()).unwrap();
+        let file = WorkspaceFileId::new("removed-源.rs").unwrap();
+        let first_patch = store
+            .file_language_patch(
+                &first,
+                &first_service,
+                file.as_path(),
+                Some("source.rust".into()),
+            )
+            .unwrap();
+        let second_patch = store
+            .file_language_patch(
+                &second,
+                &second_service,
+                file.as_path(),
+                Some("source.python".into()),
+            )
+            .unwrap();
+        let preferences =
+            ClientPreferences::new(AppearancePreference::Light, ThemePreset::Amber, None);
+        let mut writer =
+            ClientPreferenceCoordinator::with_debounce(store.clone(), Duration::from_secs(30));
+        let mut snapshot = source.snapshots[&first].clone();
+        snapshot.navigator_width = 415.;
+        let mut expected: ClientStateV4 =
+            serde_json::from_slice(&fs::read(paths.client_state_path("views")).unwrap()).unwrap();
+        expected.appearance = preferences.appearance;
+        expected.theme_preset = preferences.theme_preset;
+        expected.locale_override = None;
+        expected.syntax_themes = SyntaxThemePreferences {
+            light: Some("builtin:InspiredGitHub".into()),
+            dark: Some("user:missing.tmTheme".into()),
+        };
+        expected.backends[0]
+            .snapshots
+            .insert(first.clone(), snapshot.clone());
+        expected.backends[0].workspace_order.reverse();
+        expected.active_workspace = None;
+        expected.backends[0]
+            .file_languages
+            .entry(first.clone())
+            .or_default()
+            .set(file.clone(), Some("source.rust".into()))
+            .unwrap();
+        expected.backends[0]
+            .file_languages
+            .entry(second.clone())
+            .or_default()
+            .set(file.clone(), Some("source.python".into()))
+            .unwrap();
+        let schedule_views = |writer: &mut ClientPreferenceCoordinator| {
+            writer
+                .schedule_syntax_theme(SyntaxThemePatch::Light(Some("obsolete".into())))
+                .unwrap();
+            writer
+                .schedule_syntax_theme(SyntaxThemePatch::Dark(Some("user:missing.tmTheme".into())))
+                .unwrap();
+            writer
+                .schedule_syntax_theme(SyntaxThemePatch::Light(Some(
+                    "builtin:InspiredGitHub".into(),
+                )))
+                .unwrap();
+            writer.schedule_file_language(first_patch.clone()).unwrap();
+            writer.schedule_file_language(second_patch.clone()).unwrap();
+        };
+        if !view_last {
+            schedule_views(&mut writer);
+        }
+        writer.schedule(preferences.clone()).unwrap();
+        writer
+            .schedule_workspace_snapshot(snapshot, vec![])
+            .unwrap();
+        writer
+            .schedule_navigation(ClientNavigation {
+                backend_id: backend_id(),
+                project_order: expected.backends[0].project_order.clone(),
+                workspace_order: expected.backends[0].workspace_order.clone(),
+                active_workspace: None,
+            })
+            .unwrap();
+        if view_last {
+            schedule_views(&mut writer);
+        }
+        writer.flush(Duration::from_secs(2)).unwrap();
+        let actual: ClientStateV4 =
+            serde_json::from_slice(&fs::read(paths.client_state_path("views")).unwrap()).unwrap();
+        assert_eq!(actual, expected);
+        assert_eq!(store.load().unwrap(), preferences);
+        assert_eq!(store.load_syntax_themes().unwrap(), expected.syntax_themes);
+        assert_eq!(
+            store.load_file_languages(&first).unwrap().get(&file),
+            Some("source.rust")
+        );
+        assert_eq!(
+            store.load_file_languages(&second).unwrap().get(&file),
+            Some("source.python")
+        );
+        // A later automatic-language choice removes only this workspace/file.
+        writer
+            .schedule_file_language(
+                store
+                    .file_language_patch(&first, &first_service, file.as_path(), None)
+                    .unwrap(),
+            )
+            .unwrap();
+        writer
+            .schedule_syntax_theme(SyntaxThemePatch::Light(None))
+            .unwrap();
+        writer.flush(Duration::from_secs(2)).unwrap();
+        assert!(store.load_file_languages(&first).unwrap().is_empty());
+        assert_eq!(
+            store.load_file_languages(&second).unwrap().get(&file),
+            Some("source.python")
+        );
+        assert_eq!(
+            store.load_syntax_themes().unwrap().dark.as_deref(),
+            Some("user:missing.tmTheme")
+        );
+        assert_eq!(
+            fs::read(paths.backend_state_path("views")).unwrap(),
+            backend_before
+        );
+        assert_eq!(fs::read(metadata.path()).unwrap(), rollback_before);
+    }
+}
+
+#[test]
+fn invalid_stored_view_preferences_never_hydrate_or_overwrite_original_bytes() {
+    use minipi_domain::settings::syntax::SyntaxThemePatch;
+    let dir = tempdir().unwrap();
+    let (store, paths, client_path, legacy) = activated(dir.path());
+    let valid: serde_json::Value =
+        serde_json::from_slice(&fs::read(&client_path).unwrap()).unwrap();
+    let backend_before = fs::read(paths.backend_state_path("gen-one")).unwrap();
+    let rollback_before = fs::read(&legacy).unwrap();
+    let mut invalids = vec![];
+    for value in [
+        serde_json::json!({"light":"", "dark":null}),
+        serde_json::json!({"light":null,"dark":"bad\n"}),
+    ] {
+        let mut bad = valid.clone();
+        bad["syntaxThemes"] = value;
+        invalids.push(serde_json::to_vec(&bad).unwrap());
+    }
+    for value in [
+        serde_json::json!({"ws-one":{"./file.rs":"source.rust"}}),
+        serde_json::json!({"ws-one":{"../file.rs":"source.rust"}}),
+        serde_json::json!({"ws-one":{"file.rs":""}}),
+        serde_json::json!({"removed-workspace":{"file.rs":"source.rust"}}),
+    ] {
+        let mut bad = valid.clone();
+        bad["backends"][0]["fileLanguages"] = value;
+        invalids.push(serde_json::to_vec(&bad).unwrap());
+    }
+    let raw = serde_json::to_string(&valid).unwrap();
+    invalids.push(
+        raw.replace(
+            "\"fileLanguages\":{}",
+            "\"fileLanguages\":{\"ws-one\":{},\"ws-one\":{}}",
+        )
+        .into_bytes(),
+    );
+    invalids.push(
+        raw.replace(
+            "\"fileLanguages\":{}",
+            "\"fileLanguages\":{\"ws-one\":{\"file.rs\":\"one\",\"file.rs\":\"two\"}}",
+        )
+        .into_bytes(),
+    );
+    for bytes in invalids {
+        fs::write(&client_path, &bytes).unwrap();
+        assert!(store.load().is_err());
+        assert!(store.load_syntax_themes().is_err());
+        assert!(
+            store
+                .load_file_languages(&WorkspaceId::parse("ws-one").unwrap())
+                .is_err()
+        );
+        assert!(
+            store
+                .apply_syntax_theme_patch(SyntaxThemePatch::Light(None))
+                .is_err()
+        );
+        assert_eq!(fs::read(&client_path).unwrap(), bytes);
+        assert_eq!(
+            fs::read(paths.backend_state_path("gen-one")).unwrap(),
+            backend_before
+        );
+        assert_eq!(fs::read(&legacy).unwrap(), rollback_before);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn canonical_file_patch_rechecks_alias_scope_and_refuses_stale_targets() {
+    use crate::files::WorkspaceService;
+    use std::os::unix::fs::symlink;
+    let dir = tempdir().unwrap();
+    let (store, paths, client_path, _) = activated(dir.path());
+    let workspace = WorkspaceId::parse("ws-one").unwrap();
+    let service = WorkspaceService::for_workspace(dir.path(), workspace.clone()).unwrap();
+    fs::write(dir.path().join("real.rs"), "original").unwrap();
+    symlink("real.rs", dir.path().join("alias.rs")).unwrap();
+    let patch = store
+        .file_language_patch(&workspace, &service, "alias.rs", Some("source.rust".into()))
+        .unwrap();
+    assert_eq!(patch.file_id().as_path(), std::path::Path::new("real.rs"));
+    store.apply_file_language_patch(patch.clone()).unwrap();
+    fs::remove_file(dir.path().join("real.rs")).unwrap();
+    assert_eq!(
+        store
+            .load_file_languages(&workspace)
+            .unwrap()
+            .get(patch.file_id()),
+        Some("source.rust")
+    );
+    // Missing contained files can be explicitly returned to automatic mode.
+    store
+        .apply_file_language_patch(
+            store
+                .file_language_patch(&workspace, &service, "real.rs", None)
+                .unwrap(),
+        )
+        .unwrap();
+    let before = fs::read(&client_path).unwrap();
+    let backend_before = fs::read(paths.backend_state_path("gen-one")).unwrap();
+    let outside = tempdir().unwrap();
+    fs::write(outside.path().join("target.rs"), "outside").unwrap();
+    symlink(outside.path().join("target.rs"), dir.path().join("real.rs")).unwrap();
+    assert!(store.apply_file_language_patch(patch).is_err());
+    assert!(
+        store
+            .file_language_patch(&workspace, &service, "../bad.rs", None)
+            .is_err()
+    );
+    assert!(
+        store
+            .file_language_patch(&workspace, &service, ".", None)
+            .is_err()
+    );
+    let other = WorkspaceService::for_workspace(outside.path(), workspace.clone()).unwrap();
+    assert!(
+        store
+            .file_language_patch(&workspace, &other, "target.rs", None)
+            .is_err()
+    );
+    assert!(
+        store
+            .load_file_languages(&WorkspaceId::parse("stale").unwrap())
+            .is_err()
+    );
+    assert_eq!(fs::read(&client_path).unwrap(), before);
+    assert_eq!(
+        fs::read(paths.backend_state_path("gen-one")).unwrap(),
+        backend_before
+    );
+}
+
+#[test]
+fn view_worker_failure_is_retained_and_can_retry_without_changing_invalid_bytes() {
+    use crate::persistence::{ClientPreferenceCoordinator, PersistenceEvent};
+    use minipi_domain::settings::syntax::SyntaxThemePatch;
+    let dir = tempdir().unwrap();
+    let (store, paths, client_path, legacy) = activated(dir.path());
+    let original = fs::read(&client_path).unwrap();
+    let backend_before = fs::read(paths.backend_state_path("gen-one")).unwrap();
+    let rollback_before = fs::read(&legacy).unwrap();
+    let mut writer =
+        ClientPreferenceCoordinator::with_debounce(store.clone(), Duration::from_secs(30));
+    writer
+        .schedule_syntax_theme(SyntaxThemePatch::Dark(Some("user:dark.tmTheme".into())))
+        .unwrap();
+    fs::write(&client_path, b"corrupt").unwrap();
+    assert!(writer.flush(Duration::from_secs(2)).is_err());
+    assert!(matches!(
+        writer.try_recv(),
+        Some(PersistenceEvent::Failed { .. })
+    ));
+    assert_eq!(fs::read(&client_path).unwrap(), b"corrupt");
+    assert_eq!(
+        fs::read(paths.backend_state_path("gen-one")).unwrap(),
+        backend_before
+    );
+    assert_eq!(fs::read(&legacy).unwrap(), rollback_before);
+    // Test-only restoration of exact fixture bytes permits an explicit retry.
+    fs::write(&client_path, original).unwrap();
+    writer
+        .schedule_syntax_theme(SyntaxThemePatch::Light(Some(
+            "builtin:InspiredGitHub".into(),
+        )))
+        .unwrap();
+    writer.flush(Duration::from_secs(2)).unwrap();
+    assert_eq!(
+        store.load_syntax_themes().unwrap().dark.as_deref(),
+        Some("user:dark.tmTheme")
+    );
+    assert_eq!(
+        store.load_syntax_themes().unwrap().light.as_deref(),
+        Some("builtin:InspiredGitHub")
+    );
+    let missing = ClientPreferenceStore::new(paths, "missing-generation");
+    assert!(missing.load_syntax_themes().is_err());
+    assert!(
+        missing
+            .apply_syntax_theme_patch(SyntaxThemePatch::Light(None))
+            .is_err()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn filesystem_view_write_failure_preserves_all_addressed_bytes_and_reports_failure() {
+    use crate::persistence::{ClientPreferenceCoordinator, PersistenceEvent};
+    use minipi_domain::settings::syntax::SyntaxThemePatch;
+    use std::os::unix::fs::PermissionsExt;
+    // A root process bypasses directory write permissions. This control is
+    // executed under the ordinary product user on supported Unix hosts.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    let dir = tempdir().unwrap();
+    let (store, paths, client_path, legacy) = activated(dir.path());
+    let before = fs::read(&client_path).unwrap();
+    let backend_before = fs::read(paths.backend_state_path("gen-one")).unwrap();
+    let rollback_before = fs::read(&legacy).unwrap();
+    let activation_before = fs::read(paths.activation_path()).unwrap();
+    let mut writer =
+        ClientPreferenceCoordinator::with_debounce(store.clone(), Duration::from_secs(30));
+    writer
+        .schedule_syntax_theme(SyntaxThemePatch::Light(Some("user:light.tmTheme".into())))
+        .unwrap();
+    let parent = client_path.parent().unwrap();
+    let original_permissions = fs::metadata(parent).unwrap().permissions();
+    fs::set_permissions(parent, fs::Permissions::from_mode(0o555)).unwrap();
+    let result = writer.flush(Duration::from_secs(2));
+    fs::set_permissions(parent, original_permissions).unwrap();
+    assert!(result.is_err());
+    assert!(matches!(
+        writer.try_recv(),
+        Some(PersistenceEvent::Failed { .. })
+    ));
+    assert_eq!(fs::read(&client_path).unwrap(), before);
+    assert_eq!(
+        fs::read(paths.backend_state_path("gen-one")).unwrap(),
+        backend_before
+    );
+    assert_eq!(fs::read(&legacy).unwrap(), rollback_before);
+    assert_eq!(
+        fs::read(paths.activation_path()).unwrap(),
+        activation_before
+    );
+    writer.flush(Duration::from_secs(2)).unwrap();
+    assert_eq!(
+        store.load_syntax_themes().unwrap().light.as_deref(),
+        Some("user:light.tmTheme")
+    );
 }
 
 #[test]

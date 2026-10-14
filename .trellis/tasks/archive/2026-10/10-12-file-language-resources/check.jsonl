@@ -1,0 +1,4 @@
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Real GPUI state/paint verification and source-bound receipts."}
+{"file":".trellis/spec/backend/directory-structure.md","reason":"Package ownership and neutral boundary checks."}
+{"file":".trellis/spec/backend/client-preference-persistence-contract.md","reason":"Preserve preference failure and newest-write behavior."}
+{"file":".trellis/tasks/10-12-file-preview-git/research/existing-language-implementation.md","reason":"Verify real language import/reload and retained-state acceptance."}

@@ -3,6 +3,9 @@ name = "minipi-backend"
 version.workspace = true
 edition.workspace = true
 
+[features]
+test-support = []
+
 [dependencies]
 minipi-api.workspace = true
 minipi-domain.workspace = true
@@ -14,6 +17,8 @@ libc.workspace = true
 errno.workspace = true
 sha2.workspace = true
 sys-locale.workspace = true
+alacritty_terminal.workspace = true
+portable-pty.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

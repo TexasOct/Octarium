@@ -328,7 +328,9 @@ fn unboxed_information_rows_use_the_shared_text_frame(cx: &mut TestAppContext) {
 /// control sits inside the 28 px slot the surface reserved rather than adding a
 /// second outer inset across the text.
 #[gpui_kit::test]
-fn expanded_payload_reserves_its_copy_slot_once(cx: &mut TestAppContext) {
+fn expanded_tool_controls_sit_above_payload_and_thinking_reserves_copy_slot(
+    cx: &mut TestAppContext,
+) {
     let (r, p, cx) = setup(cx, 0);
     install(
         &r,
@@ -358,7 +360,7 @@ fn expanded_payload_reserves_its_copy_slot_once(cx: &mut TestAppContext) {
             draw(&p, cx);
             cx.update(|window, _| {
                 let column = window.find("session-reading-column-0").bounds();
-                let text_right = column.right() - layout::TEXT_INSET;
+                let text_right = column.right() - information::BODY_INSET;
                 for (section, section_index) in [("Input", 0usize), ("Output", 1)] {
                     let payload_id = format!("{tool}-payload-{section_index}-0");
                     let payload = window
@@ -374,7 +376,7 @@ fn expanded_payload_reserves_its_copy_slot_once(cx: &mut TestAppContext) {
                         .find(format!("{payload_id}-copy-control"))
                         .bounds();
 
-                    // Surface left = section indent once; surface right = T.right.
+                    // Both surface edges keep the preview's 8 px inner margin.
                     assert!(
                         near(
                             payload_bounds.left(),
@@ -395,37 +397,31 @@ fn expanded_payload_reserves_its_copy_slot_once(cx: &mut TestAppContext) {
                         "width {width} {section}: content left {:?}",
                         content.left()
                     );
-                    // Copy slot reserved once from the right.
+                    // A labelled payload has symmetric surface padding. Its
+                    // Copy control lives in the heading, leaving this line free.
                     assert!(
-                        near(
-                            content.right(),
-                            payload_bounds.right() - information::PAYLOAD_COPY_SLOT
-                        ),
+                        near(content.right(), payload_bounds.right() - theme::spacing::MD),
                         "width {width} {section}: content right {:?}",
                         content.right()
                     );
-                    // Square control, inside the reserved slot, off the text.
+                    // Square control, above its payload and inside its heading.
                     assert_eq!(copy.size.width, information::PAYLOAD_COPY_CONTROL);
                     assert_eq!(copy.size.height, information::PAYLOAD_COPY_CONTROL);
                     assert!(
-                        near(
-                            copy.right(),
-                            payload_bounds.right()
-                                - (information::PAYLOAD_COPY_SLOT
-                                    - information::PAYLOAD_COPY_CONTROL)
-                        ),
+                        near(copy.right(), payload_bounds.right()),
                         "width {width} {section}: copy right {:?}",
                         copy.right()
                     );
                     assert!(
-                        copy.left() >= content.right() - px(1.),
-                        "width {width} {section}: copy left {:?} overlaps text right {:?}",
-                        copy.left(),
-                        content.right()
+                        copy.bottom() + theme::spacing::XS <= payload_bounds.top() + px(1.),
+                        "width {width} {section}: copy overlaps payload vertically"
                     );
                     assert!(
-                        payload_bounds.contains(&copy.center()),
-                        "width {width} {section}: copy escaped its payload"
+                        window
+                            .find(format!("{payload_id}-heading"))
+                            .bounds()
+                            .contains(&copy.center()),
+                        "width {width} {section}: copy escaped its heading"
                     );
                 }
                 // A plain (unfilled) payload has no surface padding of its own:
@@ -528,16 +524,10 @@ fn streaming_placeholder_keeps_the_unboxed_text_inset(cx: &mut TestAppContext) {
             let column = window.find("session-reading-column-0").bounds();
             let text_left = column.left() + layout::TEXT_INSET;
             let placeholder = window.find("session-thinking-placeholder").bounds();
-            // The placeholder text follows the leading spinner inside the row,
-            // so its left is the text inset plus the spinner and its gap; it is
-            // always at or past the shared text inset and never outside the row.
-            assert!(
-                placeholder.left() >= text_left,
-                "width {width}: placeholder left {:?} before T.left {:?}",
-                placeholder.left(),
-                text_left
-            );
-            assert!(placeholder.left() < column.right());
+            assert_eq!(placeholder.left(), text_left, "width {width}");
+            let dots = window.find("session-working-dots").bounds();
+            assert!(dots.left() > placeholder.right());
+            assert!(dots.right() <= column.right() - layout::TEXT_INSET);
         });
     }
 }

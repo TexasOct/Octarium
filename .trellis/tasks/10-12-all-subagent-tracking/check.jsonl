@@ -1,0 +1,11 @@
+{"file":".trellis/spec/backend/index.md","reason":"Current local guideline entry point"}
+{"file":".trellis/spec/backend/subagent-observation-contract.md","reason":"Verify locally implemented producer/native boundary without claiming unaccepted runtime coverage"}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Meaningful GPUI tests, source provenance and acceptance limits"}
+{"file":".trellis/spec/backend/pi-rpc-gui-contract.md","reason":"Compatibility, identity, bounded data and no launch replay"}
+{"file":".trellis/spec/backend/runtime-dependency-composition-contract.md","reason":"Runtime policy forwarding and lifetime authority preservation"}
+{"file":".trellis/spec/backend/ui-module-guidelines.md","reason":"Source ownership and retained Entity interaction"}
+{"file":".trellis/spec/backend/workspace-dock-snapshot-contract.md","reason":"Persistence compatibility and auxiliary panel ownership"}
+{"file":".trellis/tasks/10-12-all-subagent-tracking/research/source-map.md","reason":"Review proposed versus currently available producer contracts"}
+{"file":".trellis/tasks/10-12-all-subagent-tracking/research/coverage-matrix.md","reason":"Verify every mode and failure control without claiming fallback as full acceptance"}
+{"file":".trellis/tasks/10-12-all-subagent-tracking/research/workspace-agent-window-design.md","reason":"Verify workspace isolation, per-execution drafts/focus, targeted steering receipts and no recovery/duplicate dispatch"}
+{"file":".trellis/tasks/10-12-all-subagent-tracking/research/agent-dock-implementation.md","reason":"Verify current implementation receipts, package revision and honest broad acceptance/preservation limits"}

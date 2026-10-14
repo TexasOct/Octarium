@@ -15,14 +15,15 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use super::StartupConfig;
 use super::backend_host::LocalBackendHost;
+use super::{RuntimeDependencies, StartupConfig};
 use crate::persistence::{DraftStore, PersistenceCoordinator, UiMetadataStore};
 
 /// Bounded wait for the backend worker to stop during application teardown.
 pub const BACKEND_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub struct AppServices {
+    pub runtime_dependencies: RuntimeDependencies,
     pub session_root_override: Option<PathBuf>,
     pub metadata_store: UiMetadataStore,
     pub persistence: PersistenceCoordinator,
@@ -38,10 +39,18 @@ impl AppServices {
     /// Share one metadata store between background restore and the writer.
     /// An explicit config also allows construction without mutating process env.
     pub fn from_config(config: StartupConfig) -> Self {
+        Self::from_config_with_runtime_dependencies(config, RuntimeDependencies::default())
+    }
+
+    pub fn from_config_with_runtime_dependencies(
+        config: StartupConfig,
+        runtime_dependencies: RuntimeDependencies,
+    ) -> Self {
         let metadata_store = UiMetadataStore::new(config.metadata_path);
         let draft_store = DraftStore::for_metadata_path(metadata_store.path());
         let persistence = PersistenceCoordinator::new(metadata_store.clone());
         Self {
+            runtime_dependencies,
             session_root_override: config.session_root_override,
             metadata_store,
             persistence,
@@ -58,14 +67,18 @@ impl AppServices {
         &self,
         workspace: Option<minipi_api::WorkspaceKey>,
     ) -> Result<LocalBackendHost, super::backend_host::HostError> {
-        LocalBackendHost::open_with_session_root_override(
+        LocalBackendHost::open_with_runtime_dependencies(
             &self.metadata_store,
             &self.draft_store,
             workspace,
             self.session_root_override.clone(),
+            self.runtime_dependencies.clone(),
         )
     }
 }
+
+#[cfg(test)]
+mod runtime_dependencies_tests;
 
 #[cfg(test)]
 mod tests {

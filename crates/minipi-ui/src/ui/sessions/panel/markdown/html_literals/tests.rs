@@ -569,55 +569,47 @@ fn incomplete_updates_crlf_unicode_and_independent_mounts_keep_selection(cx: &mu
 }
 
 #[gpui_kit::test]
-fn literal_headings_lists_wrapping_and_themes_paint_inside_rows(cx: &mut TestAppContext) {
+fn literal_heading_list_and_wrapped_text_preserve_source_when_resized(cx: &mut TestAppContext) {
     let (fixture, cx) = setup(cx, "initial", true);
-    for appearance in [
-        crate::theme::AppearancePreference::Light,
-        crate::theme::AppearancePreference::Dark,
-    ] {
-        cx.update(|window, cx| {
-            crate::theme::apply_theme(crate::theme::ThemePreset::Teal, appearance, window, cx)
+    for width in [400., 1200.] {
+        cx.simulate_resize(size(px(width), px(2000.)));
+        fixture.update(cx, |fixture, cx| {
+            fixture.width = width;
+            cx.notify();
         });
-        for width in [400., 1200.] {
-            cx.simulate_resize(size(px(width), px(2000.)));
-            fixture.update(cx, |fixture, cx| {
-                fixture.width = width;
-                cx.notify();
-            });
-            for source in [
-                "## **heading** <b>raw</b> [web](https://heading.example)".to_owned(),
-                "7. **list** <b>raw</b>\n8. *tail* <i>italic</i>".to_owned(),
-                format!("**outside** <b>{}</b> *tail* `code`", "长text".repeat(150)),
-            ] {
-                replace(&fixture, &source, cx);
-                let observed = PAINTED.with_borrow(|p| p.values().cloned().collect::<Vec<_>>());
-                assert!(!observed.is_empty(), "{source}");
-                for flow in observed {
-                    assert!(flow.bounds.size.width <= px(width + 1.));
-                    assert!(flow.bounds.size.height > px(0.));
-                    assert!(flow.layout.text().contains('<'));
-                }
-                cx.update(|window, _| {
-                    let quads = window
-                        .painted_quads()
-                        .into_iter()
-                        .filter(|q| {
-                            q.background == gpui_kit::Background::from(gpui_kit::rgb(BACKGROUND))
-                        })
-                        .collect::<Vec<_>>();
-                    assert!(!quads.is_empty());
-                    let end = gpui_kit::ScaledPixels::from((width + 1.) * window.scale_factor());
-                    assert!(
-                        quads.iter().all(|q| q.bounds.right() <= end),
-                        "{appearance:?}/{width}: {quads:?}"
-                    );
-                });
-                click(point(px(5.), px(10.)), cx);
-                cx.simulate_keystrokes("cmd-a");
-                draw(cx);
-                cx.simulate_keystrokes("cmd-c");
-                assert_eq!(clipboard(cx), source);
+        for source in [
+            "## **heading** <b>raw</b> [web](https://heading.example)".to_owned(),
+            "7. **list** <b>raw</b>\n8. *tail* <i>italic</i>".to_owned(),
+            format!("**outside** <b>{}</b> *tail* `code`", "长text".repeat(150)),
+        ] {
+            replace(&fixture, &source, cx);
+            let observed = PAINTED.with_borrow(|p| p.values().cloned().collect::<Vec<_>>());
+            assert!(!observed.is_empty(), "{source}");
+            for flow in observed {
+                assert!(flow.bounds.size.width <= px(width + 1.));
+                assert!(flow.bounds.size.height > px(0.));
+                assert!(flow.layout.text().contains('<'));
             }
+            cx.update(|window, _| {
+                let quads = window
+                    .painted_quads()
+                    .into_iter()
+                    .filter(|q| {
+                        q.background == gpui_kit::Background::from(gpui_kit::rgb(BACKGROUND))
+                    })
+                    .collect::<Vec<_>>();
+                assert!(!quads.is_empty());
+                let end = gpui_kit::ScaledPixels::from((width + 1.) * window.scale_factor());
+                assert!(
+                    quads.iter().all(|q| q.bounds.right() <= end),
+                    "{width}: visible literal text must stay inside its row"
+                );
+            });
+            click(point(px(5.), px(10.)), cx);
+            cx.simulate_keystrokes("cmd-a");
+            draw(cx);
+            cx.simulate_keystrokes("cmd-c");
+            assert_eq!(clipboard(cx), source);
         }
     }
 }

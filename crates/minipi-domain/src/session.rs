@@ -7,7 +7,11 @@ pub mod history;
 pub mod identity;
 pub mod message;
 pub mod projection;
+pub mod prompt;
 pub mod provenance;
+pub mod subagents;
+
+pub use prompt::{DraftMode, PromptImage};
 
 #[cfg(test)]
 mod tests;

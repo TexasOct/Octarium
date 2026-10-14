@@ -1,9 +1,11 @@
 use super::{
-    Arc, Duration, EventReadyWake, Path, RuntimeCommandError, RuntimeEvent, RuntimeStatus,
-    RuntimeStopOutcome, RuntimeSupervisor, SessionId, Value, thread,
+    Arc, Duration, Path, RuntimeCommandError, RuntimeEvent, RuntimeStatus, RuntimeStopOutcome,
+    RuntimeSupervisor, SessionId, Value, thread,
 };
 #[cfg(test)]
 use super::{Mutex, VecDeque};
+#[cfg(test)]
+use crate::pi::runtime::EventReadyWake;
 /// The transport surface the controller needs from one `SessionId`'s runtime.
 ///
 /// [`RuntimeSupervisor`] is the production implementation and the only shared
@@ -18,6 +20,7 @@ pub(in crate::ui) trait SessionRuntime: Send {
         0
     }
     /// Attach a nonblocking wake for events enqueued after an empty poll.
+    #[cfg(test)]
     fn set_event_ready_wake(&mut self, _wake: Option<EventReadyWake>) {}
 
     fn status(&self, session_id: &SessionId) -> RuntimeStatus;
@@ -79,6 +82,7 @@ impl SessionRuntime for RuntimeSupervisor {
             selection,
         )
     }
+    #[cfg(test)]
     fn set_event_ready_wake(&mut self, wake: Option<EventReadyWake>) {
         RuntimeSupervisor::set_event_ready_wake(self, wake);
     }

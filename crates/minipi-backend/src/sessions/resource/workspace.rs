@@ -41,7 +41,7 @@ impl SessionResource {
             return Err(WorkspaceSwitchError::StalePreparation);
         }
         let generation = self.runtime.lease().map(|lease| lease.generation());
-        let needs_decision = self.has_active_work();
+        let needs_decision = self.has_retained_work();
         self.workspace_preparation = Some(WorkspacePreparation {
             token,
             generation,
@@ -110,7 +110,7 @@ impl SessionResource {
         {
             return Err(WorkspaceSwitchError::StalePreparation);
         }
-        if !preparation.approved || (self.has_active_work() && !preparation.needs_decision) {
+        if !preparation.approved || (self.has_retained_work() && !preparation.needs_decision) {
             return Err(WorkspaceSwitchError::DecisionRequired);
         }
         Ok(())

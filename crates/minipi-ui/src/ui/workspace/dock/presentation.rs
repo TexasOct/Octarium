@@ -48,7 +48,10 @@ impl BasePanelView for TabPresentation {
         self.panel.panel_id(cx)
     }
     fn closable(&self, _: &App) -> bool {
-        false
+        matches!(
+            &self.target,
+            CloseTarget::Resource(WorkspaceTabKey::Terminal { .. })
+        )
     }
     fn zoomable(&self, cx: &App) -> bool {
         self.panel.zoomable(cx)
@@ -112,10 +115,11 @@ impl PanelView for TabPresentation {
             .unwrap_or_else(|| self.panel.title(window, cx));
         div()
             .h_flex()
+            .flex_auto()
             .min_w_0()
             .items_center()
             .gap_1()
-            .child(div().min_w_0().overflow_hidden().child(title))
+            .child(div().min_w_0().truncate().child(title))
             .child(
                 Button::new(("workspace-tab-close", self.panel.view().entity_id()))
                     .small()

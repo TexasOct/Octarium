@@ -7,8 +7,10 @@ use super::presentation::{
 };
 use crate::i18n::message::{MessageId, UiValue};
 use crate::theme::{self, MaterialTokens};
+use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::{Disableable as _, Icon, IconName, StyledExt as _};
+use gpui_kit::component::{Disableable as _, Icon, Sizable as _, StyledExt as _};
+use gpui_kit::component::{spinner::Spinner, tooltip::Tooltip};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Bounds, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
@@ -20,12 +22,18 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 pub(super) const HEADER_HEIGHT: Pixels = px(26.);
-/// Indent for an expanded body, measured from the row's content origin. Header
-/// content already sits at `spacing::XS`, so this adds a full `spacing::SM`
-/// step below it, which is what makes the body read as subordinate. The retired
-/// 48 px header-column inset instead derived the body's left edge from the
-/// header's slot arithmetic, which read as a gap rather than as a hierarchy.
-pub(super) const BODY_INSET: Pixels = px(12.);
+pub(super) const DISCLOSURE_HEADER_HEIGHT: Pixels = px(36.);
+pub(super) const SEMANTIC_ICON_SLOT: Pixels = px(20.);
+pub(super) const SEMANTIC_ICON_SIZE: Pixels = px(16.);
+pub(super) const STATUS_SLOT: Pixels = px(24.);
+pub(super) const STATUS_ICON_SIZE: Pixels = px(14.);
+pub(super) const TOOL_TEXT: theme::TypeToken = theme::TypeToken {
+    size: px(12.),
+    line_height: px(20.),
+};
+pub(super) const TOOL_PLAIN_LINE_HEIGHT: Pixels = px(20.);
+/// The preview's 8 px body inset starts inside the shared text boundary.
+pub(super) const BODY_INSET: Pixels = px(24.);
 
 /// Horizontal slot an expanded payload reserves for its copy control: the square
 /// control plus `spacing::XS` of right inset. The control is absolutely
@@ -37,11 +45,13 @@ pub(super) const PAYLOAD_COPY_SLOT: Pixels = px(28.);
 /// square: this one and the dialog's icon button.
 pub(super) const PAYLOAD_COPY_CONTROL: Pixels = px(24.);
 
-/// Bounded box for an inline image payload. The box is fixed so a mounted row
+/// Bounded tile for an inline image payload. The box is fixed so a mounted row
 /// keeps its measured height while GPUI's decoded frame is still loading, and
-/// `ObjectFit::Contain` letterboxes the image inside it.
-pub(super) const IMAGE_THUMBNAIL_WIDTH: Pixels = px(240.);
-pub(super) const IMAGE_THUMBNAIL_HEIGHT: Pixels = px(180.);
+/// `ObjectFit::Cover` crops the picture into it; the viewer opens the whole
+/// frame. The accepted preview draws this payload at 120 x 84 with the
+/// picture's format beside it.
+pub(super) const IMAGE_THUMBNAIL_WIDTH: Pixels = px(120.);
+pub(super) const IMAGE_THUMBNAIL_HEIGHT: Pixels = px(84.);
 
 /// Opens one prepared payload image in the panel's full-size viewer.
 pub(super) type ImageOpenSink =
@@ -168,12 +178,12 @@ fn semantic(
 ) -> (IconName, gpui_kit::Hsla, String) {
     let (icon, color, label) = match &info.kind {
         InformationKind::Tool => (
-            if info.summary.target.is_some() {
-                IconName::FileText
-            } else {
-                IconName::Settings2
+            match info.label.as_deref() {
+                Some("edit" | "Edit" | "functions.edit" | "apply_patch") => IconName::Code,
+                _ if info.summary.target.is_some() => IconName::FileText,
+                _ => IconName::Settings2,
             },
-            tokens.secondary,
+            tokens.on_surface_variant,
             locale.text(
                 if info
                     .sections
@@ -188,11 +198,11 @@ fn semantic(
         ),
         InformationKind::Terminal => (
             IconName::SquareTerminal,
-            tokens.secondary,
+            tokens.on_surface_variant,
             locale.text(MessageId::SessionRoleBash),
         ),
         InformationKind::Thinking => (
-            IconName::Info,
+            IconName::Brain,
             tokens.on_surface_variant,
             locale.text(MessageId::SessionThinking),
         ),
@@ -226,8 +236,13 @@ fn semantic(
             tokens.error,
             locale.text(MessageId::SessionDiagnostic),
         ),
+        InformationKind::MessageError => (
+            IconName::CircleX,
+            tokens.error,
+            locale.text(MessageId::SessionMessageError),
+        ),
         InformationKind::Marker(kind) => (
-            super::rows::marker_icon(*kind),
+            super::rows::marker_icon(*kind).into(),
             tokens.on_surface_variant,
             info.label.clone().unwrap_or_default(),
         ),
@@ -249,11 +264,21 @@ fn semantic(
                 .unwrap_or_else(|| role.label().to_owned()),
         ),
     };
-    let color = info
-        .state
-        .map(|state| state_color(state, tokens))
-        .unwrap_or(color);
-    if info.error {
+    let color = if info.kind.is_tool() {
+        match info.state {
+            Some(super::ActivityState::Failed) => tokens.error,
+            Some(super::ActivityState::Running) => tokens.primary,
+            Some(super::ActivityState::WaitingForInput | super::ActivityState::Interrupted) => {
+                tokens.warning
+            }
+            _ => color,
+        }
+    } else {
+        info.state
+            .map(|state| state_color(state, tokens))
+            .unwrap_or(color)
+    };
+    if info.error && !info.kind.is_tool() {
         (
             IconName::CircleX,
             tokens.error,
@@ -279,18 +304,58 @@ fn state_color(state: super::ActivityState, tokens: &MaterialTokens) -> gpui_kit
     }
 }
 
-/// Header label color. The label names the record, so it stays in the readable
-/// foreground; the state color belongs to the icon and the state label beside
-/// it. An error keeps the label in the error role, because there the label
-/// carries the failure rather than a name.
+/// Tool and Thinking labels use the secondary foreground. Other records keep
+/// their normal or error foreground; activity colors belong to the glyphs.
 fn label_color(info: &InformationModel, tokens: &MaterialTokens) -> gpui_kit::Hsla {
-    if info.error {
+    if info.error && !info.kind.is_tool() {
         tokens.error
-    } else if matches!(info.kind, InformationKind::Thinking) {
+    } else if info.kind.is_tool() || matches!(info.kind, InformationKind::Thinking) {
         tokens.on_surface_variant
     } else {
         tokens.on_surface
     }
+}
+
+fn tool_status(
+    state: super::ActivityState,
+    text: String,
+    tokens: &MaterialTokens,
+) -> gpui_kit::AnyElement {
+    let (icon, color, tinted) = match state {
+        super::ActivityState::Succeeded => (IconName::Check, tokens.success, false),
+        super::ActivityState::Failed => (IconName::CircleX, tokens.error, true),
+        super::ActivityState::Running => (IconName::LoaderCircle, tokens.primary, true),
+        super::ActivityState::Queued => (IconName::Clock, tokens.on_surface_variant, false),
+        super::ActivityState::WaitingForInput => (IconName::Clock, tokens.warning, true),
+        super::ActivityState::Cancelled => {
+            (IconName::CircleMinus, tokens.on_surface_variant, false)
+        }
+        super::ActivityState::Interrupted => (IconName::TriangleAlert, tokens.warning, false),
+    };
+    let glyph = if state == super::ActivityState::Running {
+        Spinner::new()
+            .icon(icon)
+            .with_size(STATUS_ICON_SIZE)
+            .color(color)
+            .into_any_element()
+    } else {
+        Icon::new(icon).size(STATUS_ICON_SIZE).into_any_element()
+    };
+    div()
+        .id("session-detail-state")
+        .test_support()
+        .aria_label(text.clone())
+        .size(STATUS_SLOT)
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(theme::shape::ROW)
+        .text_color(color)
+        .when(tinted, |slot| slot.bg(color.alpha(0.09)))
+        .tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
+        .child(glyph)
+        .into_any_element()
 }
 
 #[cfg(test)]
@@ -355,12 +420,6 @@ pub(super) fn render_with_file_host(
     let state_text = info
         .state
         .map(|state| locale.text(super::locale::activity_state(state)));
-    let state_label = info.state.zip(state_text.clone()).map(|(state, text)| {
-        (
-            gpui_kit::SharedString::from(text),
-            state_color(state, tokens),
-        )
-    });
     let accessible = if matches!(info.kind, InformationKind::Thinking) {
         semantic
     } else {
@@ -377,13 +436,10 @@ pub(super) fn render_with_file_host(
         MessageId::SessionExpandRecord
     }));
     let tool_disclosure = info.expandable;
+    let hover_group =
+        gpui_kit::SharedString::from(format!("{}-disclosure-hover", row.key.disclosure()));
     let label_tone = label_color(info, tokens);
     let mono = style.mono.clone();
-    // The single leading affordance is hovered through its header, so the group
-    // has to be named per row: one shared name would let a row's arrow react to
-    // a pointer resting on a different row of the same virtualized list.
-    let affordance_group =
-        gpui_kit::SharedString::from(format!("{}-affordance", row.key.disclosure()));
     let line = div()
         .id("session-detail-summary")
         .test_support()
@@ -392,60 +448,62 @@ pub(super) fn render_with_file_host(
         .items_center()
         .w_full()
         .min_w_0()
-        .h(HEADER_HEIGHT)
-        .px(layout::TEXT_INSET)
+        .h(DISCLOSURE_HEADER_HEIGHT)
+        .pl(layout::TEXT_INSET)
+        .pr(BODY_INSET)
+        .rounded(theme::shape::ROW)
+        .text_size(TOOL_TEXT.size)
+        .line_height(TOOL_TEXT.line_height)
         .gap(theme::spacing::SM)
-        // One 16 px affordance holds both glyphs. The semantic icon rests in it
-        // and the disclosure arrow takes over while the pointer is anywhere on
-        // this header, pointing at the state a click would move to. The swap is
-        // a group-hover style change, so both glyphs stay mounted and the
-        // expand/collapse label stays on the slot instead of on either arrow.
         .child(
             div()
-                .id("session-detail-expand-affordance")
-                .test_support()
-                .relative()
-                .w(px(16.))
-                .h(px(16.))
+                .size(SEMANTIC_ICON_SLOT)
                 .flex_shrink_0()
-                .when(tool_disclosure, |d| {
-                    // Only the 16 px slot reveals the arrow. Registering the group
-                    // on the whole header made a pointer resting anywhere on the
-                    // row swap the glyph, which overstated the hit target.
-                    d.aria_label(disclosure.clone())
-                        .group(affordance_group.clone())
-                })
+                .relative()
+                .flex()
+                .items_center()
+                .justify_center()
                 .child(
                     div()
                         .id("session-row-leading-icon")
                         .test_support()
-                        .w(px(16.))
-                        .h(px(16.))
+                        .size(SEMANTIC_ICON_SLOT)
+                        .flex()
+                        .items_center()
+                        .justify_center()
                         .text_color(color)
-                        .when(tool_disclosure, |d| {
-                            d.group_hover(affordance_group.clone(), |style| style.opacity(0.))
+                        .when(tool_disclosure, |icon| {
+                            icon.group_hover(hover_group.clone(), |style| style.invisible())
                         })
-                        .child(Icon::new(icon).size_4()),
+                        .child(Icon::new(icon).size(SEMANTIC_ICON_SIZE)),
                 )
-                .when(tool_disclosure, |d| {
-                    d.child(
+                .when(tool_disclosure, |slot| {
+                    slot.child(
                         div()
-                            .id("session-detail-leading-chevron")
+                            .id("session-detail-expand-affordance")
                             .test_support()
                             .absolute()
-                            .top_0()
-                            .left_0()
-                            .w(px(16.))
-                            .h(px(16.))
-                            .opacity(0.)
-                            .group_hover(affordance_group.clone(), |style| style.opacity(1.))
+                            .inset_0()
+                            .aria_label(disclosure.clone())
+                            .text_color(tokens.on_surface_variant)
+                            .invisible()
+                            .group_hover(hover_group.clone(), |style| style.visible())
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .child(
-                                Icon::new(if expanded {
-                                    gpui_kit::assets::IconName::ChevronDown
-                                } else {
-                                    gpui_kit::assets::IconName::ChevronRight
-                                })
-                                .size_4(),
+                                div()
+                                    .id("session-detail-leading-chevron")
+                                    .test_support()
+                                    .size(SEMANTIC_ICON_SIZE)
+                                    .child(
+                                        Icon::new(if expanded {
+                                            IconName::ChevronDown
+                                        } else {
+                                            IconName::ChevronRight
+                                        })
+                                        .size(SEMANTIC_ICON_SIZE),
+                                    ),
                             ),
                     )
                 }),
@@ -455,7 +513,7 @@ pub(super) fn render_with_file_host(
                 .id("session-detail-text-column")
                 .test_support()
                 .h_flex()
-                .items_center()
+                .items_baseline()
                 .min_w_0()
                 .flex_1()
                 .gap(theme::spacing::SM)
@@ -469,12 +527,16 @@ pub(super) fn render_with_file_host(
                             .flex_shrink_0()
                             .max_w(gpui_kit::relative(0.35))
                             .truncate()
-                            .text_size(theme::typography::LABEL_SMALL.size)
+                            .text_size(TOOL_TEXT.size)
+                            .when(info.kind.is_tool(), |label| {
+                                label.font_weight(gpui_kit::FontWeight::MEDIUM)
+                            })
                             .text_color(label_tone)
                             .child(label),
                     )
                 })
                 .when_some(info.summary.target.as_deref(), |d, target| {
+                    let full_target = target.to_owned();
                     d.child(
                         div()
                             .id("session-detail-target-label")
@@ -482,17 +544,17 @@ pub(super) fn render_with_file_host(
                             .aria_label(target)
                             .min_w_0()
                             .flex_shrink(1.)
-                            .max_w(gpui_kit::relative(0.4))
+                            .when(!preview.is_empty(), |target| {
+                                target.max_w(gpui_kit::relative(0.4))
+                            })
+                            .when(preview.is_empty(), |target| target.flex_1())
                             .truncate()
                             .font_family(mono.clone())
                             .text_color(tokens.on_surface_variant)
-                            .child(
-                                target
-                                    .rsplit(['/', '\\'])
-                                    .find(|part| !part.is_empty())
-                                    .unwrap_or(target)
-                                    .to_owned(),
-                            ),
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(full_target.clone()).build(window, cx)
+                            })
+                            .child(target.to_owned()),
                     )
                 })
                 .child(
@@ -500,33 +562,31 @@ pub(super) fn render_with_file_host(
                         .id("session-detail-preview")
                         .test_support()
                         .aria_label(preview.clone())
-                        .flex_1()
+                        .when(!preview.is_empty(), |preview| preview.flex_1())
+                        .when(preview.is_empty(), |preview| {
+                            preview.w(px(0.)).flex_shrink_0()
+                        })
                         .min_w_0()
                         .truncate()
                         .font_family(mono)
                         .text_color(tokens.on_surface_variant)
                         .child(preview),
-                )
-                .when_some(state_label, |row, (state, tone)| {
-                    row.child(
-                        div()
-                            .id("session-detail-state")
-                            .test_support()
-                            .aria_label(state.clone())
-                            .flex_shrink_0()
-                            .text_size(theme::typography::LABEL_SMALL.size)
-                            .text_color(tone)
-                            .child(state),
-                    )
-                }),
-        );
+                ),
+        )
+        .when_some(info.state.zip(state_text), |line, (state, text)| {
+            line.child(tool_status(state, text, tokens))
+        });
     let mut body = div()
         .v_flex()
         .w_full()
         .min_w_0()
         .relative()
+        .group(hover_group)
         .text_size(theme::typography::BODY_SMALL.size)
         .line_height(theme::typography::BODY_SMALL.line_height)
+        .when(matches!(info.kind, InformationKind::Thinking), |body| {
+            body.line_height(TOOL_TEXT.line_height)
+        })
         .child(row_probe(row.key, stamp, expanded, geometry.clone()));
     let header = div()
         .id(observed_kind(&info.kind))
@@ -543,6 +603,7 @@ pub(super) fn render_with_file_host(
                     .w_full()
                     .min_w_0()
                     .cursor_pointer()
+                    .rounded(theme::shape::ROW)
                     .hover(move |s| s.bg(tokens.hover))
                     .on_click(toggle)
                     .child(line),
@@ -559,18 +620,26 @@ pub(super) fn render_with_file_host(
             stamp,
             expanded,
             inset: BODY_INSET,
-            right_inset: layout::TEXT_INSET,
+            right_inset: BODY_INSET,
             labels: true,
             file_host: file_host.clone(),
         };
+        let mut expanded_body = div()
+            .v_flex()
+            .w_full()
+            .min_w_0()
+            .mt(theme::spacing::XS)
+            .pb(theme::spacing::MD)
+            .gap(theme::spacing::SM);
         for (section_index, section) in info.sections.iter().enumerate() {
-            body = body.child(sections::render(
+            expanded_body = expanded_body.child(sections::render(
                 row,
                 section,
                 section_index,
                 &section_style,
             ));
         }
+        body = body.child(expanded_body);
     }
     body
 }
@@ -582,6 +651,7 @@ fn observed_kind(kind: &InformationKind) -> &'static str {
         InformationKind::Tool | InformationKind::Terminal => "session-tool-detail-content",
         InformationKind::Notice(_) => "session-notification-content",
         InformationKind::Diagnostic(_) => "session-diagnostic-content",
+        InformationKind::MessageError => "session-message-error-content",
         InformationKind::Marker(_) => "session-marker-content",
         _ => "session-detail-content",
     }
@@ -622,8 +692,20 @@ fn render_full(
         .flex_1()
         .min_w_0()
         .gap(theme::spacing::XS);
-    if let Some(label) = info.label.as_ref().filter(|label| !label.is_empty()) {
-        let label = gpui_kit::SharedString::from(label.as_str());
+    let label = info
+        .label
+        .as_deref()
+        .filter(|label| !label.is_empty())
+        .or_else(|| {
+            (info.kind == InformationKind::MessageError
+                && info
+                    .sections
+                    .iter()
+                    .all(|section| section.contents.is_empty()))
+            .then_some(semantic.as_str())
+        });
+    if let Some(label) = label {
+        let label = gpui_kit::SharedString::from(label);
         contents = contents.child(
             div()
                 .id("session-detail-summary")

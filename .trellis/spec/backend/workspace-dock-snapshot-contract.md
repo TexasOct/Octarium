@@ -115,6 +115,34 @@ snapshot.dock = workspace_dock.dump(cx);
 candidate.update_snapshot(snapshot)?;
 ```
 
+## Empty session restoration
+
+`SessionWorkspaceState.history` records `Unknown`, `Pathless`, or `Saved(PathBuf)`.
+Legacy records default to Unknown and omit that value during serialization.
+Saved paths must be absolute UTF-8 paths within the 4096-byte bound, without
+control characters. Known saved paths keep the existing history reader's missing
+or corrupt-file failures; restoration does not create replacement history.
+The current reader accepts legacy records. Older binaries with strict nested
+fields can reject newly written explicit provenance; downgrade compatibility is
+not established by this addition.
+
+Owned saved dock slots with known Saved paths restore before discovery.
+Pathless and Unknown legacy fallbacks wait for successful scoped discovery;
+a discovered saved summary takes precedence over a stale pathless snapshot.
+Unknown legacy slots prefer retained or discovered summaries. After successful
+scoped discovery, an owned saved slot with the generated three-hex-field
+`minipi-*` identity may restore as dormant pathless. Non-provisional and foreign
+legacy identities remain unavailable. A deleted history file with that same
+legacy identity is indistinguishable from an unsent session; retain Unknown
+when capturing that fallback and report this compatibility limit.
+
+Restore the exact identity, workspace, name, draft, model/thinking and saved dock
+selection. Opening schedules the independent offline catalog reader without a
+prompt, runtime launch, or new JSONL. Catalog completion enriches an explicit
+local model's metadata only from the same provider/ID, preserving its selection
+and thinking. Saved usage and that model's `contextWindow` must render the context
+ring before Send. Dock groups keep independent activation ownership.
+
 ## Backend observer snapshot prerequisite
 
 The subsequent independent composed PASS adds origin-only context_window:
@@ -248,3 +276,80 @@ inputs. Production UI, host rebinding/extensions and B2-L3/B3/B4/B5 remain open.
 Wrong: fill selected metadata from a catalog match or mutate work while observing.
 Correct: copy the actual selected snapshot and retained owners through shared
 constructors, preserving the barrier and leaving execution authority untouched.
+
+## Terminal tabs and retained PTYs
+
+Terminal leaves use `MiniPiTerminalPanel` and the payload
+`{"kind":"terminal","id":"<terminal identity>"}`. `WorkspaceTerminalId` is
+nonempty, at most 128 bytes, and contains no whitespace or control characters.
+Known Terminal payloads reject additional fields. The identity belongs to the
+Dock; it is not a SessionId or a saved history path. Preserve the existing Dock
+version and future-leaf behavior.
+
+`ui::terminal::TerminalUiState` owns panels by `(WorkspaceId, WorkspaceTerminalId)`.
+A selected Dock mounts those retained entities. Replacing the Dock,
+FilesSurface, or SessionController during a workspace switch must not drop the
+Terminal owner. Remount a saved Terminal slot with the same panel and PTY, and
+restore focus when that slot was active. PTY reads and ANSI parsing run in the
+backend worker, including while the workspace is hidden.
+
+`minipi_backend::terminal::LoginEnvironment` resolves the current Unix account's
+shell, home and user through `getpwuid_r`. Use portable-pty's default-program
+login path and a controlling PTY, inheriting the parent environment and setting
+the account, working-directory and terminal variables. Start in the project's
+directory and let the shell execute its normal interactive login configuration.
+Reject an unavailable configured shell rather than silently selecting another.
+
+Closing a tab through its title control or the stock Dock action, deleting its
+workspace, or completing application close requests PTY shutdown. Keep retiring
+panels and pending startup tasks owned until cleanup completes. Signal the
+owned shell and foreground process groups with SIGHUP, then escalate after
+500 ms even if the shell has already exited. Reap the shell before reporting
+cleanup completion. Application close waits for all workspaces' terminals before
+final persistence.
+
+The title close control also handles the last tab. The stock menu follows the
+installed Dock group's closability constraints, which require a draggable group.
+
+Snapshots retain Terminal identities and layout. A fresh application process
+starts fresh shells for restored tabs; PTYs and scrollback are retained only
+within the running application.
+
+Acceptance uses isolated HOME/configuration directories and real PTYs, plus
+stock Root virtual-window tests with isolated AppServices. Exercise Unicode
+input, ordinary navigator clicks from A to B and back, hidden output, unchanged
+panel/PTY/process identity, restored input focus, and both close routes. Compare
+live layout topology separately from pixel sizes that GPUI resolves during
+measurement. Preserve failed receipts and run Cargo with the existing serial,
+locked/offline testing policy.
+
+## Subagents identity and owner restoration
+
+Subagents leaves use `MiniPiSubagentsPanel` and
+`{"kind":"subagents","sessionId":"<owning session>"}`. Save the logical
+owner and Dock placement. Runtime trees, disclosure, inspection replies and
+detail selections remain in memory. Missing owners remove their leaves and
+empty groups; repair active indexes without changing surviving split sizes.
+An explicitly restored panel with a valid owner and no runs shows its localized
+empty state.
+
+A Subagents-only Dock still needs the owner's retained resource, draft and
+settings. Opening that resource during restoration does not request a Stream
+tab. `AppView::bind_restored_session_panel` binds callbacks and fills existing
+Session or Subagents slots from the live Dock. It does not add or select a new
+Session slot. Both immediate restoration and delayed scoped-catalog completion
+use this entry point. User opening uses `bind_session_panel` and retains its
+explicit opening behavior.
+
+Exercise a Subagents-only saved Dock through owner binding, repeated binding,
+and late owner completion after the auxiliary slot closes. Require the draft
+to survive without a new Stream or auxiliary pane. An explicit subsequent
+session selection must still open its Stream. Preserve ordinary Session/File/
+Terminal restoration and the current active tab. The regression is
+`saved_subagents_only_dock_binds_owner_without_opening_stream` in
+`ui/workspace/subagents/tests.rs`.
+
+Validate startup and restart through the ordinary desktop entry point with
+isolated metadata/session directories. A controlled rendering fixture verifies
+its own scenes; it cannot establish ordinary startup, actual extension delivery,
+desktop clipboard behavior or scrolling performance.

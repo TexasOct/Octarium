@@ -3,11 +3,12 @@
 ## 1. Scope and trigger
 
 Apply this contract to appearance, preset and locale changes, split-store adoption,
-worker failure reporting and final close. The live owners are backend
+worker failure reporting, workspace dock closure and final close. The live owners are backend
 `persistence/client_store.rs` and `persistence/coordinator.rs`, and UI
 `ui/shell/persistence.rs`, `ui/shell/close.rs`, `ui/settings/appearance.rs` and
-`ui/settings/locale.rs`. Layout and drafts retain their existing legacy paths;
-this seam does not complete B4. The original v3 input remains rollback-readable.
+`ui/settings/locale.rs`. Activated workspace dock snapshots share the client
+writer; drafts retain their existing path. This seam does not complete B4.
+The original v3 input remains rollback-readable.
 
 ## 2. Signatures
 
@@ -21,6 +22,8 @@ ClientPreferenceStore::apply(&self, preferences: &ClientPreferences)
 ClientPreferenceCoordinator::new(store: ClientPreferenceStore) -> Self
 ClientPreferenceCoordinator::schedule(&mut self, preferences: ClientPreferences)
     -> Result<u64, String>
+ClientPreferenceCoordinator::schedule_workspace_snapshot(&mut self,
+    snapshot: WorkspaceSnapshot, owned_sessions: Vec<SessionId>) -> Result<u64, String>
 ClientPreferenceCoordinator::try_recv(&self) -> Option<PersistenceEvent>
 ClientPreferenceCoordinator::flush(&self, timeout: Duration) -> Result<u64, String>
 ClientPreferenceCoordinator::finalize(self, timeout: Duration)
@@ -43,12 +46,44 @@ manifest validation. Never fabricate a generation or hydrate defaults over inval
 System. Scheduling accepts a revision, not a durable write. The worker performs
 encoding and disk I/O after the existing 300 ms coalescing interval.
 
+Syntax themes and canonical file-language overrides are additive independent
+patches on this same writer, outside the unchanged three-field
+`ClientPreferences` API. Follow [Syntax Resource Binding](./syntax-resource-binding-contract.md)
+for their read/patch signatures, pending-intent adoption, canonical validation
+and retained editor contract. Ordinary preference patches must preserve these
+fields and syntax patches must preserve ordinary preferences and snapshots.
+
 Load and apply bounded-read both addressed documents and validate schema,
 generation and registry references. Apply rereads the client, overlays only these
 three fields, rereads the backend registry and revalidates the candidate before
 atomically replacing the same generation's `client-state-v4.json`. Preserve
 selection, ordering and snapshots. Do not create a generation, publish a manifest,
 write `backend-state-v1.json` or write preferences back to legacy metadata.
+
+Workspace snapshot patches use this same worker and atomic client replacement.
+Coalescing retains the newest snapshot per workspace independently of pending
+preferences, so a later theme selection cannot discard a tab close. Snapshot
+patches leave client ordering, selection, unrelated workspaces and unscheduled
+preferences intact. Validate the entire candidate before writing. New dormant
+session membership in an existing workspace enters through
+`BackendStateV1::assign_session`; foreign ownership is rejected. These additions
+preserve the previous client's validity and are published before the client
+snapshot. Do not remove membership when a tab closes, or mutate project/workspace
+definitions through this snapshot seam. Invalid snapshots publish neither file.
+
+Dock removal uses the mounted pane's remaining tab activation. Catalog cleanup
+clears a removed selection without opening another history session. A later
+drain adopts the sole active registered session after the toolkit's deferred
+activation; it issues no opening or focus command and does not steal a file
+tab's selection. Capture the
+live dock after matching close acknowledgement and remove saved per-session
+state for absent tabs. Require the host and client writer to address the same
+generation and client document before replacing the legacy layout path. An
+independent preference writer does not own that layout; preserve the legacy
+route in that case. A missing writer for the adopted host reports a save failure.
+Native close also
+schedules the current workspace capture on the shared client writer before
+consuming it under the existing deadline.
 
 Pre-load choices remain pending without immediate save-error text. Adoption
 hydrates validated preferences and overlays explicit pending theme/locale
@@ -96,6 +131,19 @@ corrupt input with defaults, silently succeed without a writer, or restart the
 close timeout for each coordinator.
 
 ## 6. Required tests and evidence limits
+
+Keep the actual close-control regression
+`dock_last_session_close_stays_empty_after_split_startup`: closing the sole tab
+must leave no open session or selected catalog neighbor, including after later
+discovery. Both ordinary flush and native close must restore an empty dock from
+the activated pair while retaining session history ownership.
+Keep `dock_session_close_adopts_remaining_tab_without_stealing_file_selection`
+for actual remaining-tab activation and closing an inactive session beside an
+active file editor. Keep backend
+coalescing coverage for both preference/snapshot orders, multiple workspaces,
+new dormant membership, subsequent closure and rejected snapshots preserving
+both documents. These are Rust/TestPlatform controls; they do not launch the
+desktop or establish OS interaction.
 
 The independently accepted test-only split ownership assertion now inspects
 serialized field keys recursively, preserving canonical registry identity keys
@@ -148,3 +196,28 @@ deadline = now + CLOSE_FLUSH_TIMEOUT
 finalize(preferences, remaining(deadline))
 finalize(metadata, remaining(deadline))
 ```
+
+## 8. Project and workspace registration after activation
+
+Navigator registration persists backend definitions before publishing a row or
+switching to its workspace. A selected host uses the existing Backend commands;
+an unselected host uses the durable registry adapter on the background executor.
+Adopt the returned default workspace identity instead of generating a second
+client identity. A new workset retains its exact admitted definition identity.
+Reject completion adoption after host replacement or the close mutation fence.
+
+Client ordering contains unique registered references and may temporarily omit
+new backend entries. Startup preserves explicit order and appends omitted
+registry identities deterministically, without inventing an active selection.
+Unknown or duplicate references remain invalid. Ordering and selection patches
+share the client writer with preferences and snapshots; registry definitions
+remain outside that patch. Workspace switch selection targets the activated
+client document as well as the transitional legacy view.
+
+Registry mutations and flush reread durable membership under the same process
+write lock as client snapshot patches. They preserve dormant session membership
+admitted after the adapter was opened. Keep the new-project, selected-project
+and second-workset roundtrip controls, including exact session ownership and
+restored dock tabs, plus the registry/client-membership flush control. These
+tests use isolated stores and virtual GPUI windows; they establish no native
+or whole-task acceptance.

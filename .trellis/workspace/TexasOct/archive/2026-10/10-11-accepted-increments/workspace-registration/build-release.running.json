@@ -1,0 +1,1 @@
+{"pid":55528,"start":"2026-10-11T15:23:29.265Z","args":["build","-p","minipi-desktop","--bin","minipi-ui","--release","--locked","--offline","-j1"],"target":"/Users/texas/Workspace/minipi-ui/target"}

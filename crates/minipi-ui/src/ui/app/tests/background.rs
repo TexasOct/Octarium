@@ -1,15 +1,14 @@
 use super::{
-    AppView, Arc, ConversationPhase, Duration, EmptyHarness, ExtensionMethod, ExtensionRequest,
-    Instant, Rc, RefCell, RuntimeSupervisor, SessionController, TestAppContext, drain_until,
-    fake_pi_for_event_batch, init_themed_app, next_frame, open_idle_session, run_ready_tasks,
-    thread, wait_for_file,
+    Arc, Duration, EmptyHarness, Instant, Rc, RefCell, RuntimeSupervisor, SessionController,
+    TestAppContext, drain_until, fake_pi_for_event_batch, init_themed_app, next_frame,
+    open_idle_session, run_ready_tasks, thread, wait_for_file,
 };
 
 #[gpui_kit::test]
 fn worker_wakes_coalesce_into_one_real_frame_callback(cx: &mut TestAppContext) {
     init_themed_app(cx);
     let (view, cx) = cx.add_window_view(|window, cx| {
-        let mut view = AppView::new(window, cx);
+        let mut view = crate::ui::test_support::app::new_isolated_app(window, cx);
         view.saved.startup_metadata_request = None;
         view
     });
@@ -36,7 +35,7 @@ fn worker_wakes_coalesce_into_one_real_frame_callback(cx: &mut TestAppContext) {
 fn empty_poll_does_not_request_another_frame(cx: &mut TestAppContext) {
     init_themed_app(cx);
     let (view, cx) = cx.add_window_view(|window, cx| {
-        let mut view = AppView::new(window, cx);
+        let mut view = crate::ui::test_support::app::new_isolated_app(window, cx);
         view.saved.startup_metadata_request = None;
         view
     });
@@ -62,7 +61,7 @@ fn empty_poll_from_a_live_runtime_does_not_request_another_frame(cx: &mut TestAp
     init_themed_app(cx);
     let directory = tempfile::tempdir().unwrap();
     let script = fake_pi_for_event_batch(directory.path());
-    let (view, cx) = cx.add_window_view(AppView::new);
+    let (view, cx) = cx.add_window_view(crate::ui::test_support::app::new_isolated_app);
     view.update_in(cx, |view, _, _| {
         view.saved.startup_metadata_request = None;
         view.session_ui.sessions = Some(Rc::new(RefCell::new(SessionController::new(
@@ -107,7 +106,7 @@ fn empty_poll_from_a_live_runtime_does_not_request_another_frame(cx: &mut TestAp
 fn dropping_view_with_pending_worker_wake_is_safe(cx: &mut TestAppContext) {
     init_themed_app(cx);
     let (view, cx) = cx.add_window_view(|window, cx| {
-        let mut view = AppView::new(window, cx);
+        let mut view = crate::ui::test_support::app::new_isolated_app(window, cx);
         view.saved.startup_metadata_request = None;
         view
     });
@@ -141,7 +140,7 @@ fn deferred_batch_advances_on_frames_without_a_tick_per_chunk(cx: &mut TestAppCo
     init_themed_app(cx);
     let directory = tempfile::tempdir().unwrap();
     let script = fake_pi_for_event_batch(directory.path());
-    let (view, cx) = cx.add_window_view(AppView::new);
+    let (view, cx) = cx.add_window_view(crate::ui::test_support::app::new_isolated_app);
     view.update_in(cx, |view, _, _| {
         view.saved.startup_metadata_request = None;
         view.session_ui.sessions = Some(Rc::new(RefCell::new(SessionController::new(
@@ -249,7 +248,7 @@ fn maintenance_tick_discovers_output_that_arrives_after_an_empty_poll(cx: &mut T
     init_themed_app(cx);
     let directory = tempfile::tempdir().unwrap();
     let script = fake_pi_for_event_batch(directory.path());
-    let (view, cx) = cx.add_window_view(AppView::new);
+    let (view, cx) = cx.add_window_view(crate::ui::test_support::app::new_isolated_app);
     view.update_in(cx, |view, _, _| {
         view.saved.startup_metadata_request = None;
         view.session_ui.sessions = Some(Rc::new(RefCell::new(SessionController::new(
@@ -329,34 +328,105 @@ fn maintenance_tick_discovers_output_that_arrives_after_an_empty_poll(cx: &mut T
 
 #[gpui_kit::test]
 fn shell_tick_expires_extension_dialog_even_without_runtime_events(cx: &mut TestAppContext) {
-    init_themed_app(cx);
     let directory = tempfile::tempdir().unwrap();
-    let (view, cx) = cx.add_window_view(AppView::new);
-    view.update_in(cx, |view, _, _| view.saved.startup_metadata_request = None);
-    let id = open_idle_session(&view, cx, directory.path().to_path_buf(), "expired-dialog");
+    let (view, cx) = super::close::backend_root_fixture(cx, directory.path());
+    let id = super::close::backend_idle_session(
+        &view,
+        cx,
+        directory.path().to_path_buf(),
+        "expired-dialog",
+    );
     let resource = view.read_with(cx, |view, _| view.session_resource(&id).unwrap());
-    resource.update(cx, |resource, _| {
-        resource.conversation_mut().pending_extension_request = Some(ExtensionRequest {
-            id: "expired".into(),
-            method: ExtensionMethod::Input,
-            title: None,
-            message: None,
-            options: vec![],
-            placeholder: None,
-            prefill: None,
-            timeout_ms: None,
-            raw: serde_json::Value::Null,
-        });
-        resource.conversation_mut().pending_extension_deadline =
-            Some(Instant::now() - Duration::from_secs(1));
-        resource.conversation_mut().phase = ConversationPhase::WaitingForInput;
+    view.update(cx, |view, cx| {
+        let result = view
+            .session_ui
+            .sessions
+            .as_ref()
+            .unwrap()
+            .borrow_mut()
+            .submit_prompt(&id, "fixture-expired-extension", cx);
+        assert!(matches!(
+            result,
+            Ok(_) | Err(crate::ui::sessions::controller::CommandFeedback::Deferred)
+        ));
     });
+    super::close::backend_wait(&view, cx, |_, cx| {
+        resource
+            .read(cx)
+            .conversation()
+            .pending_extension_request
+            .is_some()
+            && resource
+                .read(cx)
+                .conversation()
+                .pending_extension_deadline
+                .is_some_and(|deadline| Instant::now() >= deadline)
+    });
+    // Expiry is a real versioned backend admission, never a presentation edit.
+    // The shell tick adopts its published result without further runtime events.
+    let (handle, workspace) = view.read_with(cx, |view, _| view.catalog_source().unwrap());
+    let session = minipi_api::SessionKey {
+        workspace,
+        session: id.clone(),
+    };
+    let minipi_api::RequestPoll::Ready(Ok(minipi_api::QueryResult::Session(snapshot))) = handle
+        .query(minipi_api::Query::Session {
+            session: session.clone(),
+        })
+        .unwrap()
+        .wait_timeout(Duration::from_secs(2))
+        .unwrap()
+    else {
+        panic!("actual extension snapshot must settle")
+    };
+    let result = handle
+        .command(minipi_api::Command::RespondToExtension {
+            lease: minipi_api::identity::RuntimeLease {
+                session,
+                service: handle.identity(),
+                generation: snapshot.generation.unwrap(),
+            },
+            request: "expired".into(),
+            version: snapshot.extension_request_version.unwrap(),
+            answer: minipi_api::commands::ExtensionAnswer::Cancel,
+        })
+        .unwrap()
+        .wait_timeout(Duration::from_secs(2))
+        .unwrap();
+    assert!(
+        matches!(result, minipi_api::RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::DeadlineExceeded)
+    );
     view.update_in(cx, |view, window, cx| {
         view.poll_updates(window, cx);
+    });
+    super::close::backend_wait(&view, cx, |_, cx| {
+        resource
+            .read(cx)
+            .conversation()
+            .pending_extension_request
+            .is_none()
     });
     assert!(resource.read_with(cx, |resource, _| {
         resource.conversation().pending_extension_request.is_none()
     }));
+    std::fs::write(directory.path().join(format!("release-stop-{}", id.0)), "").unwrap();
+    let owner = view.read_with(cx, |view, _| view.saved.backend_owner.clone().unwrap());
+    owner
+        .lock()
+        .unwrap()
+        .begin_shutdown(Duration::from_secs(2))
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        match owner.lock().unwrap().poll_shutdown().unwrap() {
+            minipi_backend::app::OwnerShutdownPoll::Complete => break,
+            minipi_backend::app::OwnerShutdownPoll::Failed(error) => panic!("{error}"),
+            minipi_backend::app::OwnerShutdownPoll::Pending => {
+                assert!(Instant::now() < deadline);
+                thread::sleep(Duration::from_millis(2));
+            }
+        }
+    }
 }
 
 mod typed_catalog {
@@ -571,6 +641,8 @@ mod typed_catalog {
             view.shell.clear_banner();
             view.drain_session_updates(window, cx);
             view.start_catalog_load();
+            // None invalidates the selected catalog consumer, while approved
+            // retention keeps this controller's original scoped authority.
             assert!(
                 view.session_ui
                     .sessions
@@ -578,7 +650,7 @@ mod typed_catalog {
                     .unwrap()
                     .borrow()
                     .typed_client_scope()
-                    .is_none()
+                    .is_some()
             );
             view.apply_background_event(
                 BackgroundEvent::TypedSessions(TypedCatalogOutcome {
@@ -613,6 +685,17 @@ mod typed_catalog {
         let (view, _, cx) = fixture(cx, directory.path(), false);
         super::super::drain_until(&view, cx, |view, _| {
             !view.session_ui.catalog.sessions.is_empty()
+        });
+        // Finish this window's real syntax startup before counting session wakes.
+        // Initial errors and changed preference owners fail explicitly.
+        super::super::drain_until(&view, cx, |view, cx| {
+            view.syntax_startup_settled(cx)
+                .expect("syntax startup must settle for the actual fixture owner")
+        });
+        // Forward only the real worker-posted token held by the headless bridge.
+        // Otherwise a full channel can leave its withheld waiter parked.
+        view.read_with(cx, |view, _| {
+            view.background.session_wake.deliver_worker_wake();
         });
         run_ready_tasks(cx);
         while next_frame(cx) != 0 {

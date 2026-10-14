@@ -1,0 +1,6 @@
+const fs=require('fs'),cp=require('child_process');
+const root='/Users/texas/Workspace/minipi-ui',out='/tmp/minipi-missing-workspace-bijWSn',name=process.argv[2],args=JSON.parse(process.argv[3]);
+const stdout=fs.openSync(out+'/'+name+'.log','wx'),stderr=fs.openSync(out+'/'+name+'.stderr','wx');
+const env={...process.env,CARGO_TARGET_DIR:'/tmp/mpi-check/target',TMPDIR:out,TMP:out,TEMP:out};for(const k of ['GIT_DIR','GIT_WORK_TREE','GIT_INDEX_FILE'])delete env[k];
+const start=new Date().toISOString(),p=cp.spawn('cargo',args,{cwd:root,env,stdio:['ignore',stdout,stderr]});fs.writeFileSync(out+'/'+name+'.running.json',JSON.stringify({pid:p.pid,start,args,cwd:root,target:env.CARGO_TARGET_DIR})+'\n');
+p.on('exit',(exit,signal)=>{fs.closeSync(stdout);fs.closeSync(stderr);const text=fs.readFileSync(out+'/'+name+'.log','utf8'),err=fs.readFileSync(out+'/'+name+'.stderr','utf8'),summary=text.split('\n').filter(l=>/test result:|FAILED|MissingWorkspace|InvalidOrder|panicked at/.test(l));const receipt={name,args,start,end:new Date().toISOString(),exit,signal,summary,stderrTail:err.split('\n').slice(-12)};fs.writeFileSync(out+'/'+name+'.receipt.json',JSON.stringify(receipt,null,2)+'\n');console.log(JSON.stringify(receipt));});

@@ -193,6 +193,25 @@ pub(crate) struct ReleaseCapture {
     status: RuntimeStatus,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ReleaseOwnership {
+    open: bool,
+    generation: Option<u64>,
+    start: Option<u64>,
+    retiring: Option<RetiringStart>,
+}
+
+pub(crate) enum CaptureAttemptError {
+    MutexWouldBlock,
+    Refused(BackendError),
+}
+
+impl From<BackendError> for CaptureAttemptError {
+    fn from(error: BackendError) -> Self {
+        Self::Refused(error)
+    }
+}
+
 struct StopOperation {
     deadline: Instant,
     result: Option<Result<(), BackendError>>,
@@ -591,22 +610,47 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     }
 
     pub(crate) fn release_capture(&self, id: &SessionId) -> Result<ReleaseCapture, BackendError> {
+        self.try_release_capture(id).map_err(|error| match error {
+            CaptureAttemptError::MutexWouldBlock => {
+                BackendError::new(ErrorCode::Busy, "runtime ownership is contended")
+            }
+            CaptureAttemptError::Refused(error) => error,
+        })
+    }
+
+    pub(crate) fn release_ownership(
+        &self,
+        id: &SessionId,
+    ) -> Result<ReleaseOwnership, BackendError> {
+        let owned = self.sessions.get(id).ok_or_else(|| {
+            BackendError::new(ErrorCode::NotOpen, "runtime authority is not retained")
+        })?;
+        Ok(ReleaseOwnership {
+            open: owned.close_open,
+            generation: owned.generation,
+            start: owned.host.start_token,
+            retiring: self.retiring_starts.get(id).copied(),
+        })
+    }
+
+    pub(crate) fn try_release_capture(
+        &self,
+        id: &SessionId,
+    ) -> Result<ReleaseCapture, CaptureAttemptError> {
         let owned = self.sessions.get(id).ok_or_else(|| {
             BackendError::new(ErrorCode::NotOpen, "runtime authority is not retained")
         })?;
         let status = match self.runtime.try_lock() {
             Ok(runtime) => runtime.status(id),
             Err(TryLockError::WouldBlock) => {
-                return Err(BackendError::new(
-                    ErrorCode::Busy,
-                    "runtime ownership is contended",
-                ));
+                return Err(CaptureAttemptError::MutexWouldBlock);
             }
             Err(TryLockError::Poisoned(_)) => {
                 return Err(BackendError::new(
                     ErrorCode::WorkerFailed,
                     "runtime supervisor lock is poisoned",
-                ));
+                )
+                .into());
             }
         };
         match (owned.generation, status) {
@@ -618,14 +662,16 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 return Err(BackendError::new(
                     ErrorCode::StaleGeneration,
                     "retained generation no longer matches actual runtime ownership",
-                ));
+                )
+                .into());
             }
             (None, RuntimeStatus::NotRunning) => {}
             (None, _) => {
                 return Err(BackendError::new(
                     ErrorCode::Starting,
                     "unattached startup runtime still owns this identity",
-                ));
+                )
+                .into());
             }
         }
         Ok(ReleaseCapture {
@@ -635,6 +681,28 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             retiring: self.retiring_starts.get(id).copied(),
             status,
         })
+    }
+
+    /// Completes a successful preflight after preparation retires unsent work.
+    /// Actual runtime status stays the observed preflight status; commitment
+    /// revalidates it. Do not reacquire the runtime mutex after effects begin.
+    pub(crate) fn refresh_prepared_release_capture(
+        &self,
+        id: &SessionId,
+        capture: &mut ReleaseCapture,
+    ) -> Result<(), BackendError> {
+        let owned = self.sessions.get(id).ok_or_else(|| {
+            BackendError::new(ErrorCode::NotOpen, "runtime authority is not retained")
+        })?;
+        if owned.close_open != capture.open || owned.generation != capture.generation {
+            return Err(BackendError::new(
+                ErrorCode::StaleGeneration,
+                "runtime authority changed during preparation",
+            ));
+        }
+        capture.start = owned.host.start_token;
+        capture.retiring = self.retiring_starts.get(id).copied();
+        Ok(())
     }
 
     pub(crate) fn release_result(
@@ -722,6 +790,17 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_pending_command(
+        &self,
+        id: &SessionId,
+        request: &str,
+    ) -> Option<&PendingCommand> {
+        self.sessions
+            .get(id)
+            .and_then(|owned| owned.host.pending.get(request))
+    }
+
     /// Records a transport-accepted command against this identity.
     pub fn accept_command(
         &mut self,
@@ -807,6 +886,116 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     }
 
     /// Status and the original absolute deadline are checked at transport admission.
+    pub(crate) fn send_inspection_command(
+        &mut self,
+        lease: &RuntimeLease,
+        command: serde_json::Value,
+        deadline: Instant,
+    ) -> Result<String, BackendError> {
+        self.validate_lease(lease)?;
+        let id = &lease.session.session;
+        if !self.extension_lifecycle_open(id) {
+            return Err(BackendError::new(
+                ErrorCode::Stopping,
+                "inspection lifecycle changed",
+            ));
+        }
+        let owned = &self.sessions[id];
+        if owned.host.start_token.is_some() {
+            return Err(BackendError::new(
+                ErrorCode::Starting,
+                "runtime startup is pending",
+            ));
+        }
+        if self.queue_control_pending(id)
+            || owned.host.pending_prompt.is_some()
+            || owned.host.pending.values().any(|p| {
+                matches!(
+                    p.kind.as_str(),
+                    "prompt" | "reload" | "new_session" | "switch_session"
+                )
+            })
+        {
+            return Err(BackendError::new(
+                ErrorCode::Busy,
+                "mutation owns the session",
+            ));
+        }
+        let kind = command["type"].as_str().unwrap_or("unknown").to_owned();
+        let request = {
+            let mut runtime = self.runtime.try_lock().map_err(|error| {
+                BackendError::new(
+                    if matches!(error, TryLockError::WouldBlock) {
+                        ErrorCode::Busy
+                    } else {
+                        ErrorCode::WorkerFailed
+                    },
+                    "inspection runtime lock unavailable",
+                )
+            })?;
+            match runtime.status(id) {
+                RuntimeStatus::Running { generation } if generation == lease.generation => {}
+                RuntimeStatus::NotRunning => {
+                    return Err(BackendError::new(
+                        ErrorCode::NotRunning,
+                        "inspection runtime disappeared",
+                    ));
+                }
+                RuntimeStatus::Stopping { generation } if generation == lease.generation => {
+                    return Err(BackendError::new(
+                        ErrorCode::Stopping,
+                        "inspection runtime stopping",
+                    ));
+                }
+                _ => {
+                    return Err(BackendError::new(
+                        ErrorCode::StaleGeneration,
+                        "inspection runtime replaced",
+                    ));
+                }
+            }
+            if Instant::now() >= deadline {
+                return Err(BackendError::new(
+                    ErrorCode::DeadlineExceeded,
+                    "inspection discovery expired",
+                ));
+            }
+            runtime.send_command(id, command).map_err(|error| {
+                let code = match error {
+                    RuntimeCommandError::NotRunning { .. }
+                    | RuntimeCommandError::Disconnected { .. } => ErrorCode::NotRunning,
+                    RuntimeCommandError::Stopping { .. } => ErrorCode::Stopping,
+                    RuntimeCommandError::Backpressure { .. } => ErrorCode::Backpressure,
+                    RuntimeCommandError::InvalidCommand => ErrorCode::InvalidInput,
+                };
+                BackendError::new(code, format!("{error:?}"))
+            })?
+        };
+        let host = &mut self.sessions.get_mut(id).expect("validated session").host;
+        // The RPC envelope is prompt-shaped, but its receipt must never enter
+        // parent prompt mutation, image restoration or queue admission paths.
+        host.accepted(
+            request.clone(),
+            if kind == "prompt" {
+                "subagent-command".into()
+            } else {
+                kind
+            },
+            false,
+        );
+        host.pending
+            .get_mut(&request)
+            .expect("accepted receipt")
+            .deadline = deadline;
+        Ok(request)
+    }
+
+    pub(crate) fn forget_inspection_discovery(&mut self, id: &SessionId, receipt: &str) {
+        if let Some(owned) = self.sessions.get_mut(id) {
+            owned.host.pending.remove(receipt);
+        }
+    }
+
     /// Extension replies never enter the ordinary host pending map.
     pub(crate) fn deliver_extension_response(
         &mut self,
@@ -1038,10 +1227,16 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// Deferred prompt intent, if the session holds one.
     pub fn deferred_prompt(&self, id: &SessionId) -> Option<PromptReceipt> {
         let pending = self.sessions.get(id)?.host.pending_prompt.as_ref()?;
-        let DeferredIntent::Prompt { text, queue, mode } = &pending.intent;
+        let DeferredIntent::Prompt {
+            text,
+            images,
+            queue,
+            mode,
+        } = &pending.intent;
         Some(PromptReceipt {
             version: pending.version,
             text: text.clone(),
+            images: images.clone(),
             queue: *queue,
             mode: *mode,
             request_id: None,
@@ -1051,15 +1246,30 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// Defers an unsent prompt until a generation attaches. Identical resubmits
     /// reuse the pending version; a changed submission bumps it.
     pub fn defer_prompt(&mut self, id: &SessionId, text: String, queue: bool, mode: ComposerMode) {
+        self.defer_prompt_with_images(id, text, Vec::new(), queue, mode);
+    }
+
+    pub fn defer_prompt_with_images(
+        &mut self,
+        id: &SessionId,
+        text: String,
+        images: Vec<minipi_domain::session::PromptImage>,
+        queue: bool,
+        mode: ComposerMode,
+    ) {
         if let Some(owned) = self.sessions.get_mut(id) {
-            owned
-                .host
-                .defer(DeferredIntent::Prompt { text, queue, mode });
+            owned.host.defer(DeferredIntent::Prompt {
+                text,
+                images,
+                queue,
+                mode,
+            });
             owned.prompt_ready = owned.host.pending_prompt.as_ref().map(|p| p.version);
         }
     }
 
     /// Retain the intent behind Backend's opening/source validation.
+    #[cfg(test)]
     pub(crate) fn hold_prompt(
         &mut self,
         id: &SessionId,
@@ -1067,8 +1277,19 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         queue: bool,
         mode: ComposerMode,
     ) {
+        self.hold_prompt_with_images(id, text, Vec::new(), queue, mode);
+    }
+
+    pub(crate) fn hold_prompt_with_images(
+        &mut self,
+        id: &SessionId,
+        text: String,
+        images: Vec<minipi_domain::session::PromptImage>,
+        queue: bool,
+        mode: ComposerMode,
+    ) {
         let was_pending = self.deferred_prompt(id).is_some();
-        self.defer_prompt(id, text, queue, mode);
+        self.defer_prompt_with_images(id, text, images, queue, mode);
         if let Some(owned) = self.sessions.get_mut(id) {
             owned.prompt_ready = None;
             if !was_pending && owned.host.start_token.is_none() && owned.generation.is_none() {
@@ -1167,6 +1388,11 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             // A duplicate request during startup must not spawn a second process.
             return Ok(ExecutionReady::Starting);
         }
+        // Exhaustion cannot reuse an earlier worker's token or touch an unsent
+        // selection/runtime while deciding whether another start can be owned.
+        let token = self.next_start_token.checked_add(1).ok_or_else(|| {
+            ExecutionFeedback::StartFailed("runtime startup identity exhausted".into())
+        })?;
         let selection = self
             .sessions
             .get_mut(id)
@@ -1199,8 +1425,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             return Ok(ExecutionReady::Attached);
         }
 
-        self.next_start_token = self.next_start_token.wrapping_add(1).max(1);
-        let token = self.next_start_token;
+        self.next_start_token = token;
         let workspace_root = PathBuf::from(&self.sessions[id].workspace_root);
         let session_file = self.sessions[id].session_file.clone();
         let session_root = self.session_root.clone();
@@ -1332,10 +1557,10 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         {
             return;
         }
-        let Some((text, queue, mode)) = self.deferred_prompt_intent(id) else {
+        let Some((text, images, queue, mode)) = self.deferred_prompt_intent(id) else {
             return;
         };
-        let mut command = serde_json::json!({"type": "prompt", "message": text.trim()});
+        let mut command = minipi_domain::session::prompt::prompt_command(&text, &images);
         if queue {
             command["streamingBehavior"] = serde_json::Value::String(
                 match mode {
@@ -1385,18 +1610,31 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                     owned
                         .host
                         .accepted(request_id.clone(), "prompt".into(), false);
+                    owned.host.retain_prompt(
+                        request_id.clone(),
+                        text.clone(),
+                        images.clone(),
+                        queue,
+                        mode,
+                    );
                     owned.host.pending_prompt = None;
                     owned.prompt_ready = None;
                     owned.host.last_prompt_delivery = Some(PromptReceipt {
                         version,
                         text,
+                        images,
                         queue,
                         mode,
                         request_id: Some(request_id),
                     });
                 }
             }
-            Err(PromptFailure::Feedback(ExecutionFeedback::Busy | ExecutionFeedback::Starting)) => {
+            Err(PromptFailure::Feedback(feedback))
+                if matches!(
+                    feedback,
+                    ExecutionFeedback::Busy | ExecutionFeedback::Starting
+                ) || (feedback == ExecutionFeedback::Backpressure && !images.is_empty()) =>
+            {
                 let owned = self.sessions.get_mut(id).expect("open prompt");
                 let pending = owned.host.pending_prompt.as_mut().expect("unsent prompt");
                 if pending.attempts >= MAX_START_RETRIES {
@@ -1427,10 +1665,83 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     }
 
     /// The pending deferred prompt's text, queue flag and composer mode.
-    fn deferred_prompt_intent(&self, id: &SessionId) -> Option<(String, bool, ComposerMode)> {
+    fn deferred_prompt_intent(
+        &self,
+        id: &SessionId,
+    ) -> Option<(
+        String,
+        Vec<minipi_domain::session::PromptImage>,
+        bool,
+        ComposerMode,
+    )> {
         let pending = self.sessions.get(id)?.host.pending_prompt.as_ref()?;
-        let DeferredIntent::Prompt { text, queue, mode } = &pending.intent;
-        Some((text.clone(), *queue, *mode))
+        let DeferredIntent::Prompt {
+            text,
+            images,
+            queue,
+            mode,
+        } = &pending.intent;
+        Some((text.clone(), images.clone(), *queue, *mode))
+    }
+
+    pub(crate) fn matching_prompt_images(
+        &self,
+        id: &SessionId,
+        message: &minipi_domain::session::message::NormalizedMessage,
+    ) -> Option<String> {
+        self.sessions.get(id)?.host.matching_prompt_request(message)
+    }
+
+    pub(crate) fn consume_prompt_images(&mut self, id: &SessionId, request: &str) {
+        if let Some(owned) = self.sessions.get_mut(id) {
+            owned.host.consume_prompt_request(request);
+        }
+    }
+
+    pub(crate) fn prompt_image_response(
+        &mut self,
+        id: &SessionId,
+        response: &crate::pi::protocol::RpcResponse,
+    ) -> Option<super::runtime::host::AcceptedPrompt> {
+        if let Some(owned) = self.sessions.get_mut(id) {
+            let queued = response
+                .data
+                .as_ref()
+                .and_then(|d| d.get("disposition"))
+                .and_then(serde_json::Value::as_str)
+                == Some("queued");
+            if let Some(request) = response.id.as_deref() {
+                return owned
+                    .host
+                    .prompt_response(request, response.success, queued);
+            }
+        }
+        None
+    }
+
+    pub(crate) fn cleared_prompt_images(
+        &mut self,
+        id: &SessionId,
+        steering: &[String],
+        follow_up: &[String],
+    ) -> (
+        Vec<minipi_domain::session::PromptImage>,
+        Vec<minipi_domain::session::PromptImage>,
+    ) {
+        self.sessions
+            .get_mut(id)
+            .map(|o| o.host.cleared_images(steering, follow_up))
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn take_retained_prompt_images(
+        &mut self,
+        id: &SessionId,
+    ) -> Vec<super::runtime::host::AcceptedPrompt> {
+        self.sessions
+            .get_mut(id)
+            .map(|o| std::mem::take(&mut o.host.accepted_prompts))
+            .unwrap_or_default()
     }
 
     /// Releases ownership for exactly one generation; returns true when that
@@ -1458,6 +1769,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         }
         owned.generation = None;
         owned.has_active_work = false;
+        owned.host.idle_since = None;
         owned.host.pending.clear();
         owned.host.idle_release_generation = None;
         owned.host.abort_after_clear = None;
@@ -2139,6 +2451,171 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                     .insert(id.clone(), RetiringStart::Pending(token));
             }
         }
+    }
+
+    fn settled_work_pending(&self, id: &SessionId) -> bool {
+        self.sessions.get(id).is_none_or(|owned| {
+            owned.has_active_work
+                || owned.host.pending_prompt.is_some()
+                || owned.host.pending_settings.is_some()
+                || owned.host.pending_settings_deadline.is_some()
+                || owned.host.start_token.is_some()
+                || owned.host.start_retry.is_some()
+                || owned.host.queue_control_deadline.is_some()
+                || owned.host.history_refresh
+                || owned.host.recovering_history
+                || owned.host.abort_after_clear.is_some()
+                || owned.host.pending.values().any(|receipt| {
+                    matches!(
+                        receipt.kind.as_str(),
+                        "prompt"
+                            | "bash"
+                            | "clear_queue"
+                            | "abort"
+                            | "set_model"
+                            | "set_thinking_level"
+                            | "get_state"
+                            | "get_available_models"
+                            | "get_available_thinking_levels"
+                            | "get_entries"
+                    )
+                })
+        }) || self.retiring_starts.contains_key(id)
+    }
+
+    pub(crate) fn settled_idle_candidate(
+        &mut self,
+        id: &SessionId,
+        now: Instant,
+        grace: Duration,
+    ) -> bool {
+        if self.settled_work_pending(id) {
+            if let Some(owned) = self.sessions.get_mut(id) {
+                owned.host.idle_since = None;
+            }
+            return false;
+        }
+        !self.retiring
+            && self.extension_lifecycle_open(id)
+            && self.sessions.get(id).is_some_and(|owned| {
+                owned
+                    .host
+                    .idle_since
+                    .is_some_and(|since| now.saturating_duration_since(since) >= grace)
+            })
+    }
+
+    pub(crate) fn note_settled(
+        &mut self,
+        lease: &RuntimeLease,
+        now: Instant,
+    ) -> Result<(), BackendError> {
+        self.validate_lease(lease)?;
+        let id = &lease.session.session;
+        if self.retiring || !self.extension_lifecycle_open(id) {
+            return Err(BackendError::new(
+                ErrorCode::Stopping,
+                "settled lifecycle is closed",
+            ));
+        }
+        if self.settled_work_pending(id) {
+            self.sessions
+                .get_mut(id)
+                .expect("retained lease")
+                .host
+                .idle_since = None;
+            return Err(BackendError::new(
+                ErrorCode::Busy,
+                "semantic work blocks settlement",
+            ));
+        }
+        self.sessions
+            .get_mut(id)
+            .expect("retained lease")
+            .host
+            .idle_since = Some(now);
+        Ok(())
+    }
+
+    pub(crate) fn try_release_settled(
+        &mut self,
+        lease: &RuntimeLease,
+        now: Instant,
+        grace: Duration,
+    ) -> Result<Option<IdleRelease>, BackendError> {
+        self.validate_lease(lease)?;
+        let id = &lease.session.session;
+        if self.retiring || !self.extension_lifecycle_open(id) {
+            return Err(BackendError::new(
+                ErrorCode::Stopping,
+                "settled lifecycle is closed",
+            ));
+        }
+        if self.settled_work_pending(id) {
+            self.sessions
+                .get_mut(id)
+                .expect("retained lease")
+                .host
+                .idle_since = None;
+            return Ok(None);
+        }
+        let Some(since) = self.sessions[id].host.idle_since else {
+            return Ok(None);
+        };
+        if now.saturating_duration_since(since) < grace {
+            return Ok(None);
+        }
+        // Current batch tails and outstanding poll ownership defer admission.
+        // An empty claimed batch leaves no poll in flight for this maintenance
+        // turn; future periodic polls cannot permanently starve settlement.
+        if self.poll_in_flight
+            || !self.poll_batch.is_empty()
+            || !self.events.is_empty()
+            || self.event_wake_epoch.load(Ordering::SeqCst) != self.drained_event_epoch
+        {
+            return Ok(None);
+        }
+        self.release_capacity(1)?;
+        let runtime = self.runtime.try_lock().map_err(|error| match error {
+            TryLockError::WouldBlock => {
+                BackendError::new(ErrorCode::Busy, "settled runtime is contended")
+            }
+            TryLockError::Poisoned(_) => {
+                BackendError::new(ErrorCode::WorkerFailed, "settled runtime is poisoned")
+            }
+        })?;
+        match runtime.status(id) {
+            RuntimeStatus::Running { generation } if generation == lease.generation => {}
+            RuntimeStatus::Running { .. } => {
+                return Err(BackendError::new(
+                    ErrorCode::StaleGeneration,
+                    "settled generation was replaced",
+                ));
+            }
+            RuntimeStatus::Stopping { .. } => {
+                return Err(BackendError::new(
+                    ErrorCode::Stopping,
+                    "settled runtime is stopping",
+                ));
+            }
+            RuntimeStatus::NotRunning => {
+                return Err(BackendError::new(
+                    ErrorCode::NotRunning,
+                    "settled runtime disappeared",
+                ));
+            }
+        }
+        self.sessions
+            .get_mut(id)
+            .expect("retained lease")
+            .host
+            .idle_release_generation = Some(lease.generation);
+        drop(runtime);
+        self.stop_generation(id.clone(), lease.generation);
+        Ok(Some(IdleRelease {
+            session_id: id.clone(),
+            generation: lease.generation,
+        }))
     }
 
     /// Releases attached runtimes that have remained settled and idle for at

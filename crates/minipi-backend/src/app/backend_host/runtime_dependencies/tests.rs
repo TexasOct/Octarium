@@ -1,0 +1,717 @@
+use super::super::runtime_dependencies::RuntimeDependencies;
+use super::*;
+use crate::domain::SessionId;
+use crate::domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
+use crate::persistence::{DraftStore, UiMetadataStore, UiStateV3, paths_for_metadata_store};
+use crate::pi::history::saved::RecordedSelection;
+use crate::pi::protocol::ExtensionUiResponse;
+use crate::pi::protocol::ExtensionUiResponsePayload;
+use crate::pi::runtime::RuntimeEventKind;
+use crate::pi::runtime::{
+    EventReadyWake, RuntimeCommandError, RuntimeEvent, RuntimeStatus, RuntimeStopOutcome,
+};
+use crate::sessions::RuntimeAdapter;
+use minipi_api::{Command, CommandResult, Query, QueryResult, RequestPoll, WorkspaceKey};
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Instant;
+
+#[derive(Default)]
+struct Trace {
+    starts: Vec<(usize, SessionId, PathBuf, PathBuf)>,
+    stops: Vec<(usize, SessionId, Duration)>,
+    polls: Vec<usize>,
+    readers: Vec<PathBuf>,
+}
+
+struct Runtime {
+    index: usize,
+    trace: Arc<Mutex<Trace>>,
+    running: std::collections::HashSet<SessionId>,
+}
+
+impl RuntimeAdapter for Runtime {
+    fn status(&self, id: &SessionId) -> RuntimeStatus {
+        if self.running.contains(id) {
+            RuntimeStatus::Running { generation: 41 }
+        } else {
+            RuntimeStatus::NotRunning
+        }
+    }
+    fn start_selected(
+        &mut self,
+        id: SessionId,
+        workspace: &Path,
+        root: &Path,
+        file: Option<&Path>,
+        _: &RecordedSelection,
+    ) -> anyhow::Result<u64> {
+        assert!(file.is_none());
+        self.trace.lock().unwrap().starts.push((
+            self.index,
+            id.clone(),
+            workspace.to_path_buf(),
+            root.to_path_buf(),
+        ));
+        self.running.insert(id);
+        Ok(41)
+    }
+    fn send_command(
+        &mut self,
+        _: &SessionId,
+        _: serde_json::Value,
+    ) -> Result<String, RuntimeCommandError> {
+        Ok("supplied-receipt".into())
+    }
+    fn extension_response_typed(
+        &mut self,
+        _: &SessionId,
+        _: ExtensionUiResponse,
+    ) -> Result<(), RuntimeCommandError> {
+        Ok(())
+    }
+    fn stop(&mut self, id: &SessionId, timeout: Duration) -> RuntimeStopOutcome {
+        self.trace
+            .lock()
+            .unwrap()
+            .stops
+            .push((self.index, id.clone(), timeout));
+        assert!(self.running.remove(id));
+        RuntimeStopOutcome::Stopped {
+            session_id: id.clone(),
+            generation: 41,
+            code: Some(0),
+        }
+    }
+    fn poll(&mut self) -> Vec<RuntimeEvent> {
+        self.trace.lock().unwrap().polls.push(self.index);
+        Vec::new()
+    }
+}
+
+fn policy(trace: &Arc<Mutex<Trace>>, count: &Arc<AtomicUsize>) -> RuntimeDependencies {
+    let runtime_trace = Arc::clone(trace);
+    let count = Arc::clone(count);
+    let reader_trace = Arc::clone(trace);
+    RuntimeDependencies::new(
+        move || {
+            Box::new(Runtime {
+                index: count.fetch_add(1, Ordering::SeqCst),
+                trace: Arc::clone(&runtime_trace),
+                running: Default::default(),
+            })
+        },
+        Arc::new(move |root| {
+            reader_trace
+                .lock()
+                .unwrap()
+                .readers
+                .push(root.to_path_buf());
+            serde_json::from_value(serde_json::json!({
+                "models":[{"provider":"isolated","id":"model","name":"Injected","reasoning":false}],
+                "capabilities":[],
+                "default":{"model":{"provider":"isolated","modelId":"model"},"thinking":"off"}
+            }))
+            .map_err(|error| error.to_string())
+        }),
+    )
+}
+
+struct Fixture {
+    _directory: tempfile::TempDir,
+    store: UiMetadataStore,
+    drafts: DraftStore,
+    roots: [PathBuf; 2],
+    keys: [WorkspaceKey; 2],
+    rollback: Vec<u8>,
+}
+
+fn fixture() -> Fixture {
+    let directory = tempfile::tempdir().unwrap();
+    let roots = [
+        directory.path().join("project-a"),
+        directory.path().join("project-b"),
+    ];
+    let mut state = UiStateV3::default();
+    let mut ids = Vec::new();
+    for (index, root) in roots.iter().enumerate() {
+        std::fs::create_dir(root).unwrap();
+        let project = ProjectId::from_persisted_path(&root.canonicalize().unwrap()).unwrap();
+        let id = WorkspaceId::parse(format!("injected-{index}")).unwrap();
+        state.project_order.push(project.clone());
+        state.projects.insert(
+            project.clone(),
+            ProjectMetadata {
+                id: project.clone(),
+                display_name: format!("Project {index}"),
+                description: None,
+            },
+        );
+        state.workspace_order.push(id.clone());
+        state.workspaces.insert(
+            id.clone(),
+            WorkspaceDefinition {
+                id: id.clone(),
+                project_id: project,
+                name: format!("Workspace {index}"),
+                session_ids: vec![],
+            },
+        );
+        state.snapshots.insert(
+            id.clone(),
+            crate::workspaces::dock::WorkspaceSnapshot::for_workspace(
+                id.clone(),
+                &root.canonicalize().unwrap(),
+            ),
+        );
+        ids.push(id);
+    }
+    let store = UiMetadataStore::new(directory.path().join("metadata.json"));
+    store.save(&state).unwrap();
+    let rollback = std::fs::read(store.path()).unwrap();
+    let drafts = DraftStore::for_metadata_path(store.path());
+    let adopted = activate(&paths_for_metadata_store(&store), &store, &drafts).unwrap();
+    let keys = std::array::from_fn(|index| WorkspaceKey {
+        backend: adopted.backend_id.clone(),
+        workspace: ids[index].clone(),
+    });
+    Fixture {
+        _directory: directory,
+        store,
+        drafts,
+        roots: roots.map(|root| root.canonicalize().unwrap()),
+        keys,
+        rollback,
+    }
+}
+
+fn observe(
+    host: &mut LocalBackendHost,
+    token: &HostTransition,
+    done: impl Fn(&HostRebindPoll) -> bool,
+) -> HostRebindPoll {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let value = host.poll_rebind(token).unwrap();
+        if done(&value) {
+            return value;
+        }
+        assert!(Instant::now() < deadline, "transition stalled: {value:?}");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+fn attach(host: &LocalBackendHost) -> minipi_api::SessionKey {
+    let handle = host.handle().unwrap();
+    let RequestPoll::Ready(Ok(CommandResult::SessionCreated(key))) = handle
+        .command(Command::CreateSession {
+            workspace: host.workspace().unwrap().clone(),
+        })
+        .unwrap()
+        .wait_timeout(Duration::from_secs(2))
+        .unwrap()
+    else {
+        panic!("create did not complete")
+    };
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let RequestPoll::Ready(Ok(QueryResult::Settings(settings))) = handle
+            .query(Query::Settings {
+                session: key.clone(),
+            })
+            .unwrap()
+            .wait_timeout(Duration::from_secs(2))
+            .unwrap()
+        else {
+            panic!("settings query did not complete")
+        };
+        if settings.catalog_loaded {
+            assert_eq!(settings.models[0].name, "Injected");
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(matches!(
+        handle
+            .command(Command::Prompt {
+                session: key.clone(),
+                text: "isolated prompt".into(),
+                mode: minipi_api::commands::PromptMode::Prompt
+            })
+            .unwrap()
+            .wait_timeout(Duration::from_secs(2))
+            .unwrap(),
+        RequestPoll::Ready(Ok(CommandResult::Delivered(_)))
+    ));
+    key
+}
+
+fn release_scoped_runtime(host: &LocalBackendHost, session: minipi_api::SessionKey) {
+    let handle = host.handle().unwrap();
+    let request = handle
+        .command(Command::ReleaseSession {
+            lease: minipi_api::identity::RuntimeLease {
+                service: handle.identity(),
+                session,
+                generation: 41,
+            },
+        })
+        .unwrap();
+    assert!(matches!(
+        request.wait_timeout(Duration::from_secs(2)).unwrap(),
+        RequestPoll::Ready(Ok(CommandResult::Released { .. }))
+    ));
+}
+
+#[test]
+fn production_initial_candidate_and_rebound_keep_policy_roots_identities_and_release() {
+    for explicit in [false, true] {
+        let f = fixture();
+        let trace = Arc::new(Mutex::new(Trace::default()));
+        let count = Arc::new(AtomicUsize::new(0));
+        let raw = explicit.then(|| f._directory.path().join("raw-policy/../sessions"));
+        let mut host = LocalBackendHost::open_with_runtime_dependencies(
+            &f.store,
+            &f.drafts,
+            Some(f.keys[0].clone()),
+            raw.clone(),
+            policy(&trace, &count),
+        )
+        .unwrap();
+        assert!(host.factory.is_none());
+        let drafts = host.session_drafts();
+        let source = host.binding();
+        let initial = host.service_id().unwrap();
+        assert_eq!(host.handle().unwrap().identity(), initial);
+        let first = attach(&host);
+        let token = host
+            .prepare_rebind(&source, Some(f.keys[1].clone()))
+            .unwrap();
+        assert_eq!(count.load(Ordering::SeqCst), 2);
+        let candidate = host
+            .transition
+            .as_ref()
+            .unwrap()
+            .candidate
+            .as_ref()
+            .unwrap();
+        assert!(candidate.factory.is_none());
+        let next = candidate.service_id().unwrap();
+        assert_ne!(initial, next);
+        assert_eq!(next.backend, initial.backend);
+        assert_eq!(candidate.session_root_override, raw);
+        assert!(Arc::ptr_eq(&drafts, &candidate.session_drafts()));
+        observe(&mut host, &token, |value| {
+            matches!(value, HostRebindPoll::Prepared(_))
+        });
+        host.approve_rebind(&token).unwrap();
+        observe(&mut host, &token, |value| {
+            matches!(value, HostRebindPoll::Approved(_))
+        });
+        host.commit_rebind(&token, Duration::from_secs(2)).unwrap();
+        assert!(matches!(
+            observe(&mut host, &token, |value| matches!(
+                value,
+                HostRebindPoll::Rebound(_) | HostRebindPoll::Failed { .. }
+            )),
+            HostRebindPoll::Rebound(_)
+        ));
+        assert_eq!(host.service_id(), Some(next));
+        assert_eq!(host.workspace(), Some(&f.keys[1]));
+        assert!(Arc::ptr_eq(&drafts, &host.session_drafts()));
+        let state = host.transition.as_ref().unwrap();
+        assert_eq!(state.original_commands.len(), 3);
+        assert!(
+            state
+                .original_commands
+                .iter()
+                .all(|request| matches!(request.try_poll().unwrap(), RequestPoll::Ready(Ok(_))))
+        );
+        assert_eq!(state.progress.as_ref().unwrap().released[0].session, first);
+        assert!(state.validation.is_none());
+        let rebound_session = attach(&host);
+        release_scoped_runtime(&host, rebound_session);
+        host.shutdown(Duration::from_secs(2)).unwrap();
+        assert!(host.worker.is_none());
+        let trace = trace.lock().unwrap();
+        assert_eq!(trace.starts.len(), 2);
+        for (index, (_, _, workspace, root)) in trace.starts.iter().enumerate() {
+            assert_eq!(workspace, &f.roots[index]);
+            assert_eq!(
+                root,
+                &raw.clone()
+                    .unwrap_or_else(|| super::super::default_session_root(&f.roots[index]))
+            );
+            assert!(trace.polls.contains(&index));
+        }
+        assert_eq!(trace.readers, f.roots);
+        assert_eq!(trace.stops.len(), 2);
+        assert_eq!(std::fs::read(f.store.path()).unwrap(), f.rollback);
+    }
+}
+
+#[test]
+fn none_and_invalid_targets_invoke_neither_boundary_and_defaults_are_lazy() {
+    let f = fixture();
+    let defaults = RuntimeDependencies::default();
+    let _clone = defaults.clone();
+    let trace = Arc::new(Mutex::new(Trace::default()));
+    let count = Arc::new(AtomicUsize::new(0));
+    let raw = Some(PathBuf::from("unresolved/../raw"));
+    let mut host = LocalBackendHost::open_with_runtime_dependencies(
+        &f.store,
+        &f.drafts,
+        None,
+        raw.clone(),
+        policy(&trace, &count),
+    )
+    .unwrap();
+    assert_eq!(host.session_root_override, raw);
+    assert!(host.handle().is_none());
+    assert!(host.service_id().is_none());
+    let foreign = WorkspaceKey {
+        backend: minipi_api::BackendId::parse("foreign").unwrap(),
+        workspace: f.keys[0].workspace.clone(),
+    };
+    assert!(host.prepare_rebind(&host.binding(), Some(foreign)).is_err());
+    let missing = WorkspaceKey {
+        backend: f.keys[0].backend.clone(),
+        workspace: WorkspaceId::parse("missing").unwrap(),
+    };
+    assert!(host.prepare_rebind(&host.binding(), Some(missing)).is_err());
+    assert_eq!(count.load(Ordering::SeqCst), 0);
+    assert!(trace.lock().unwrap().readers.is_empty());
+    host.shutdown(Duration::from_secs(2)).unwrap();
+    assert_eq!(std::fs::read(f.store.path()).unwrap(), f.rollback);
+}
+
+#[test]
+fn production_recovery_uses_fresh_adapter_after_actual_failed_candidate_join() {
+    let f = fixture();
+    let trace = Arc::new(Mutex::new(Trace::default()));
+    let count = Arc::new(AtomicUsize::new(0));
+    let raw = Some(f._directory.path().join("retained-policy"));
+    let mut host = LocalBackendHost::open_with_runtime_dependencies(
+        &f.store,
+        &f.drafts,
+        Some(f.keys[0].clone()),
+        raw.clone(),
+        policy(&trace, &count),
+    )
+    .unwrap();
+    let drafts = host.session_drafts();
+    attach(&host);
+    let initial = host.service_id().unwrap();
+    let token = host
+        .prepare_rebind(&host.binding(), Some(f.keys[1].clone()))
+        .unwrap();
+    let candidate_id = host
+        .transition
+        .as_ref()
+        .unwrap()
+        .candidate
+        .as_ref()
+        .unwrap()
+        .service_id()
+        .unwrap();
+    observe(&mut host, &token, |value| {
+        matches!(value, HostRebindPoll::Prepared(_))
+    });
+    host.approve_rebind(&token).unwrap();
+    observe(&mut host, &token, |value| {
+        matches!(value, HostRebindPoll::Approved(_))
+    });
+    host.commit_rebind(&token, Duration::from_secs(2)).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        host.poll_rebind(&token).unwrap();
+        if host.transition.as_ref().unwrap().phase == HostRebindPhase::Retiring {
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    std::fs::remove_dir(&f.roots[1]).unwrap();
+    let failed = observe(&mut host, &token, |value| {
+        matches!(value, HostRebindPoll::Failed { .. })
+    });
+    assert!(matches!(
+        failed,
+        HostRebindPoll::Failed {
+            phase: HostRebindPhase::Publishing,
+            ..
+        }
+    ));
+    let release_ids: Vec<_> = host
+        .transition
+        .as_ref()
+        .unwrap()
+        .original_commands
+        .iter()
+        .map(|request| request.id().clone())
+        .collect();
+    while host
+        .transition
+        .as_ref()
+        .unwrap()
+        .candidate
+        .as_ref()
+        .unwrap()
+        .worker
+        .is_some()
+    {
+        assert_eq!(
+            format!("{:?}", host.poll_rebind(&token).unwrap()),
+            format!("{failed:?}")
+        );
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(host.worker.is_none());
+    std::fs::create_dir(&f.roots[1]).unwrap();
+    let recovery = host
+        .recover_rebind(&token, Some(f.keys[1].clone()), Duration::from_secs(2))
+        .unwrap();
+    assert_eq!(count.load(Ordering::SeqCst), 3);
+    let candidate = host
+        .transition
+        .as_ref()
+        .unwrap()
+        .candidate
+        .as_ref()
+        .unwrap();
+    let recovered = candidate.service_id().unwrap();
+    assert_ne!(recovered, candidate_id);
+    assert_ne!(recovered, initial);
+    assert_eq!(candidate.session_root_override, raw);
+    assert!(Arc::ptr_eq(&drafts, &candidate.session_drafts()));
+    assert!(candidate.factory.is_none());
+    assert!(matches!(
+        observe(&mut host, &recovery, |value| matches!(
+            value,
+            HostRebindPoll::Rebound(_) | HostRebindPoll::Failed { .. }
+        )),
+        HostRebindPoll::Rebound(_)
+    ));
+    assert_eq!(host.service_id(), Some(recovered));
+    assert_eq!(
+        host.transition
+            .as_ref()
+            .unwrap()
+            .original_commands
+            .iter()
+            .map(|request| request.id().clone())
+            .collect::<Vec<_>>(),
+        release_ids
+    );
+    assert_eq!(
+        format!("{:?}", host.poll_rebind(&token).unwrap()),
+        format!("{failed:?}")
+    );
+    let recovered_session = attach(&host);
+    release_scoped_runtime(&host, recovered_session);
+    host.shutdown(Duration::from_secs(2)).unwrap();
+    assert_eq!(
+        trace
+            .lock()
+            .unwrap()
+            .starts
+            .iter()
+            .map(|row| row.0)
+            .collect::<Vec<_>>(),
+        [0, 2]
+    );
+    assert_eq!(trace.lock().unwrap().stops.len(), 2);
+    assert_eq!(std::fs::read(f.store.path()).unwrap(), f.rollback);
+}
+
+#[test]
+fn boxed_delegate_preserves_every_payload_wake_receipt_and_error_category() {
+    #[derive(Default)]
+    struct DelegateTrace {
+        calls: Vec<String>,
+        error: Option<RuntimeCommandError>,
+    }
+    struct Delegate(Arc<Mutex<DelegateTrace>>);
+    impl RuntimeAdapter for Delegate {
+        fn set_event_ready_wake(&mut self, wake: Option<EventReadyWake>) {
+            self.0
+                .lock()
+                .unwrap()
+                .calls
+                .push(format!("wake:{}", wake.is_some()));
+            if let Some(wake) = wake {
+                wake();
+            }
+        }
+        fn status(&self, id: &SessionId) -> RuntimeStatus {
+            self.0
+                .lock()
+                .unwrap()
+                .calls
+                .push(format!("status:{}", id.0));
+            RuntimeStatus::Stopping { generation: 73 }
+        }
+        fn start_selected(
+            &mut self,
+            id: SessionId,
+            workspace: &Path,
+            root: &Path,
+            file: Option<&Path>,
+            selection: &RecordedSelection,
+        ) -> anyhow::Result<u64> {
+            self.0.lock().unwrap().calls.push(format!(
+                "start:{id}:{workspace:?}:{root:?}:{file:?}:{selection:?}"
+            ));
+            Ok(73)
+        }
+        fn send_command(
+            &mut self,
+            id: &SessionId,
+            command: serde_json::Value,
+        ) -> Result<String, RuntimeCommandError> {
+            let mut trace = self.0.lock().unwrap();
+            trace.calls.push(format!("command:{id}:{command}"));
+            trace
+                .error
+                .clone()
+                .map_or_else(|| Ok("original-receipt".into()), Err)
+        }
+        fn extension_response_typed(
+            &mut self,
+            id: &SessionId,
+            response: ExtensionUiResponse,
+        ) -> Result<(), RuntimeCommandError> {
+            let mut trace = self.0.lock().unwrap();
+            trace.calls.push(format!("extension:{id}:{response:?}"));
+            trace.error.clone().map_or(Ok(()), Err)
+        }
+        fn stop(&mut self, id: &SessionId, timeout: Duration) -> RuntimeStopOutcome {
+            self.0
+                .lock()
+                .unwrap()
+                .calls
+                .push(format!("stop:{id}:{timeout:?}"));
+            RuntimeStopOutcome::Forced {
+                session_id: id.clone(),
+                generation: 73,
+                code: Some(9),
+            }
+        }
+        fn poll(&mut self) -> Vec<RuntimeEvent> {
+            self.0.lock().unwrap().calls.push("poll".into());
+            vec![RuntimeEvent {
+                session_id: SessionId("delegate".into()),
+                generation: 73,
+                kind: RuntimeEventKind::Stderr("verbatim".into()),
+            }]
+        }
+    }
+    let trace = Arc::new(Mutex::new(DelegateTrace::default()));
+    let factory_trace = Arc::clone(&trace);
+    let dependencies = RuntimeDependencies::new(
+        move || Box::new(Delegate(Arc::clone(&factory_trace))),
+        Arc::new(|_| panic!("delegate control must not read settings")),
+    );
+    let mut adapter = dependencies.runtime();
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let invoked = Arc::clone(&wakes);
+    adapter.set_event_ready_wake(Some(Arc::new(move || {
+        invoked.fetch_add(1, Ordering::SeqCst);
+    })));
+    adapter.set_event_ready_wake(None);
+    assert_eq!(wakes.load(Ordering::SeqCst), 1);
+    let id = SessionId("delegate".into());
+    assert_eq!(
+        adapter.status(&id),
+        RuntimeStatus::Stopping { generation: 73 }
+    );
+    let selection = RecordedSelection {
+        thinking: Some(crate::pi::protocol::ThinkingLevel::High),
+        has_messages: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        adapter
+            .start_selected(
+                id.clone(),
+                Path::new("workspace"),
+                Path::new("raw/../root"),
+                Some(Path::new("file")),
+                &selection
+            )
+            .unwrap(),
+        73
+    );
+    let command = serde_json::json!({"type":"verbatim","id":"client","payload":[1,2]});
+    assert_eq!(
+        adapter.send_command(&id, command.clone()).unwrap(),
+        "original-receipt"
+    );
+    let response = ExtensionUiResponse::new(
+        "original-extension",
+        ExtensionUiResponsePayload::Confirm { confirmed: false },
+    );
+    adapter
+        .extension_response_typed(&id, response.clone())
+        .unwrap();
+    for error in [
+        RuntimeCommandError::NotRunning {
+            session_id: id.clone(),
+        },
+        RuntimeCommandError::Stopping {
+            session_id: id.clone(),
+        },
+        RuntimeCommandError::Backpressure {
+            session_id: id.clone(),
+            capacity: 17,
+        },
+        RuntimeCommandError::Disconnected {
+            session_id: id.clone(),
+        },
+        RuntimeCommandError::InvalidCommand,
+    ] {
+        trace.lock().unwrap().error = Some(error.clone());
+        assert_eq!(
+            adapter.send_command(&id, command.clone()),
+            Err(error.clone())
+        );
+        assert_eq!(
+            adapter.extension_response_typed(&id, response.clone()),
+            Err(error)
+        );
+    }
+    assert_eq!(
+        adapter.stop(&id, Duration::from_millis(321)),
+        RuntimeStopOutcome::Forced {
+            session_id: id.clone(),
+            generation: 73,
+            code: Some(9)
+        }
+    );
+    assert_eq!(
+        adapter.poll(),
+        [RuntimeEvent {
+            session_id: id.clone(),
+            generation: 73,
+            kind: RuntimeEventKind::Stderr("verbatim".into())
+        }]
+    );
+    let calls = &trace.lock().unwrap().calls;
+    assert_eq!(&calls[..3], ["wake:true", "wake:false", "status:delegate"]);
+    assert_eq!(
+        calls[3],
+        format!(
+            "start:{id}:{:?}:{:?}:{:?}:{selection:?}",
+            Path::new("workspace"),
+            Path::new("raw/../root"),
+            Some(Path::new("file"))
+        )
+    );
+    assert_eq!(calls[4], format!("command:{id}:{command}"));
+    assert_eq!(calls[5], format!("extension:{id}:{response:?}"));
+    assert_eq!(calls.len(), 18);
+    assert_eq!(&calls[16..], ["stop:delegate:321ms", "poll"]);
+}

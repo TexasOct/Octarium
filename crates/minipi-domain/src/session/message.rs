@@ -145,6 +145,7 @@ pub struct NormalizedMessage {
     pub tool_name: Option<String>,
     pub is_error: bool,
     pub stop_reason: Option<String>,
+    pub error_message: Option<String>,
     pub custom_type: Option<String>,
     pub details: Option<Value>,
     pub raw: Value,
@@ -162,6 +163,7 @@ impl NormalizedMessage {
             tool_name: None,
             is_error: false,
             stop_reason: None,
+            error_message: None,
             custom_type: None,
             details: None,
             raw,
@@ -176,6 +178,19 @@ impl NormalizedMessage {
 
     pub fn was_aborted(&self) -> bool {
         self.stop_reason.as_deref() == Some("aborted")
+    }
+
+    pub fn failure_message(&self) -> Option<&str> {
+        self.error_message
+            .as_deref()
+            .filter(|message| !message.trim().is_empty())
+    }
+
+    pub fn was_failed(&self) -> bool {
+        !self.was_aborted()
+            && (self.is_error
+                || self.stop_reason.as_deref() == Some("error")
+                || self.failure_message().is_some())
     }
 
     pub fn plain_text(&self) -> String {

@@ -53,6 +53,10 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
         intent: SettingsIntent,
         cx: &mut C,
     ) {
+        if self.backend_authority.is_some() {
+            self.backend_settings(id, intent, cx);
+            return;
+        }
         let Some(resource) = self.resource(id).cloned() else {
             return;
         };
@@ -79,8 +83,7 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
         let eligible = resource.read_with(cx, |r, _| {
             matches!(r.close_phase(), ClosePhase::Open)
                 && !r.workspace_switch_prepared()
-                && (!requires_settled
-                    || matches!(r.conversation().phase, ConversationPhase::Settled))
+                && (!requires_settled || r.has_finished_turn())
         }) && self.sessions.get(id).is_some_and(|o| {
             o.host.pending_settings.is_none()
                 && (!requires_settled
@@ -268,9 +271,7 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
         let allowed = resource.read_with(cx, |r, _| {
             matches!(r.close_phase(), ClosePhase::Open)
                 && !r.workspace_switch_prepared()
-                && (!requires_settled
-                    || (matches!(r.conversation().phase, ConversationPhase::Settled)
-                        && !prompt_pending))
+                && (!requires_settled || (r.has_finished_turn() && !prompt_pending))
                 && r.settings.operation.is_none()
                 && match &intent {
                     SettingsIntent::Model(pair) => {

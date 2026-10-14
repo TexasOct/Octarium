@@ -4,7 +4,6 @@ use gpui_kit::base::input::{EditorState, RopeExt as _};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::IconName;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelState};
 use gpui_kit::component::input::Editor;
 use gpui_kit::component::{Disableable as _, Sizable as _, StyledExt as _};
@@ -23,6 +22,8 @@ use super::editor::{
 use crate::domain::workspace::{FILE_PANEL_NAME, WorkspaceFileId, WorkspacePanelPayload};
 use crate::files::{CloseDecision, FileResourceState};
 use crate::theme::{self, MaterialTokens};
+use crate::ui::components::controls::icon_action;
+use crate::ui::components::selector::{Choice, Selector, select};
 use crate::ui::workspace::snapshot::encode_panel_state;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -45,6 +46,7 @@ pub(crate) struct FilePanel {
     close_prompt: bool,
     waiting_write: bool,
     observed_strip: Option<DecisionStrip>,
+    language_selector: Selector<Option<String>>,
     _resource_observer: Subscription,
 }
 
@@ -87,6 +89,7 @@ impl FilePanel {
             close_prompt: false,
             waiting_write: false,
             observed_strip: None,
+            language_selector: Selector::default(),
             _resource_observer: observer,
         }
     }
@@ -127,7 +130,6 @@ impl FilePanel {
         cx.notify();
     }
 
-    #[cfg(test)]
     pub(super) fn cancel_batch_ui(&mut self, cx: &mut Context<Self>) {
         self.close_prompt = false;
         self.waiting_write = false;
@@ -584,7 +586,7 @@ impl Panel for FilePanel {
 }
 
 impl Render for FilePanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = MaterialTokens::current(cx);
         let resource = self.resource.read(cx);
         let status = resource.status();
@@ -598,9 +600,63 @@ impl Render for FilePanel {
                 }
                 _ => None,
             })
-            .map(|text| (self.copy)(text));
+            .map(|text| (self.copy)(text))
+            .or_else(|| resource.syntax_diagnostic());
+        let languages = resource
+            .syntax_registry()
+            .map(|registry| registry.languages());
+        let manual_language = resource.language_override().map(str::to_owned);
+        let language_label = (self.copy)(FilesText::Language);
+        let automatic_label = (self.copy)(FilesText::AutomaticLanguage);
+        let plain_label = (self.copy)(FilesText::PlainText);
+        let language_controller = self.controller.clone();
+        let language_file = self.file_id.clone();
         let editor = resource.editor().cloned();
+        let file_label = if resource.draft_revision().is_some() {
+            format!("{} ({})", self.file_id, (self.copy)(FilesText::Draft))
+        } else {
+            self.file_id.to_string()
+        };
         let save_controller = self.active.then(|| self.controller.upgrade()).flatten();
+        let language_control = languages.map(|languages| {
+            let entries = [
+                (None, automatic_label.clone()),
+                (Some("text.plain".to_owned()), plain_label),
+            ]
+            .into_iter()
+            .chain(
+                languages
+                    .iter()
+                    .filter(|language| language.id != "text.plain")
+                    .map(|language| (Some(language.id.clone()), language.name.clone())),
+            )
+            .enumerate()
+            .map(|(index, (value, name))| {
+                Choice::new(format!("file-language-{index}"), value, name)
+            })
+            .collect();
+            let state = self.language_selector.sync(
+                entries,
+                Some(manual_language.clone()),
+                true,
+                std::rc::Rc::new(move |id, window, cx| {
+                    let _ = language_controller.update(cx, |controller, cx| {
+                        controller.select_language(&language_file, id, window, cx)
+                    });
+                }),
+                window,
+                cx,
+            );
+            div().h(px(28.)).w(px(140.)).flex_shrink_0().child(
+                select("file-language", &state, language_label, cx)
+                    .small()
+                    .h(px(28.))
+                    .placeholder(manual_language.unwrap_or(automatic_label))
+                    .menu_width(
+                        px(280.).min((window.viewport_size().width - px(32.)).max(px(120.))),
+                    ),
+            )
+        });
 
         let status_color = match &status {
             FileEditorStatus::Clean => tokens.success,
@@ -640,11 +696,7 @@ impl Render for FilePanel {
                     .overflow_hidden()
                     .text_size(theme::typography::BODY_SMALL.size)
                     .text_color(tokens.on_surface)
-                    .child(if resource.draft_revision().is_some() {
-                        format!("{} ({})", self.file_id, (self.copy)(FilesText::Draft))
-                    } else {
-                        self.file_id.to_string()
-                    }),
+                    .child(file_label),
             )
             .when(status.is_dirty(), |header| {
                 header.child(div().text_color(tokens.warning).child("*"))
@@ -675,25 +727,26 @@ impl Render for FilePanel {
                     .child((self.copy)(status_label)),
             )
             .child(
-                Button::new("file-save")
-                    .small()
-                    .ghost()
-                    .icon(gpui_kit::assets::IconName::Save)
-                    .tooltip((self.copy)(FilesText::SaveFile))
-                    .accessibility_label((self.copy)(FilesText::SaveFile))
-                    .disabled(!can_save)
-                    .on_click(cx.listener(|panel, _, window, cx| panel.save(window, cx))),
+                icon_action(
+                    "file-save",
+                    gpui_kit::assets::IconName::Save,
+                    (self.copy)(FilesText::SaveFile),
+                )
+                .small()
+                .disabled(!can_save)
+                .on_click(cx.listener(|panel, _, window, cx| panel.save(window, cx))),
             )
+            .when_some(language_control, |header, control| header.child(control))
             .child(
-                Button::new("file-close")
-                    .small()
-                    .ghost()
-                    .icon(IconName::Close)
-                    .tooltip((self.copy)(FilesText::CloseFile))
-                    .accessibility_label((self.copy)(FilesText::CloseFile))
-                    .on_click(cx.listener(|panel, _, window, cx| {
-                        panel.request_close(window, cx);
-                    })),
+                icon_action(
+                    "file-close",
+                    IconName::Close,
+                    (self.copy)(FilesText::CloseFile),
+                )
+                .small()
+                .on_click(cx.listener(|panel, _, window, cx| {
+                    panel.request_close(window, cx);
+                })),
             );
 
         div()
@@ -738,6 +791,9 @@ impl Render for FilePanel {
                         div()
                             .id("file-editor-viewport")
                             .test_support()
+                            .capture_any_mouse_down(|_, window, cx| {
+                                crate::ui::components::selector::dismiss_before_input(window, cx);
+                            })
                             // Inset by position, not by margin. This surface fills
                             // its parent, and a 100%-height child with a top margin
                             // pushes its bottom past the parent; the enclosing clip

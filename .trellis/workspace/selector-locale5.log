@@ -1,0 +1,29 @@
+
+running 1 test
+test ui::app::tests::locale::locale_pointer_release_cancel_padding_and_outside_focus ... FAILED
+
+failures:
+
+---- ui::app::tests::locale::locale_pointer_release_cancel_padding_and_outside_focus stdout ----
+
+thread 'ui::app::tests::locale::locale_pointer_release_cancel_padding_and_outside_focus' (1089605047) panicked at crates/minipi-ui/src/ui/app/tests/locale.rs:975:5:
+assertion failed: cx.update(|window, _| focus.is_focused(window))
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    ui::app::tests::locale::locale_pointer_release_cancel_padding_and_outside_focus
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 872 filtered out; finished in 1.40s
+
+   Compiling minipi-ui v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-ui)
+warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `minipi-ui` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 21.42s
+warning: the following packages contain code that will be rejected by a future version of Rust: block v0.1.6
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 3`
+     Running unittests src/lib.rs (target/debug/deps/minipi_ui-45aede210c7c69f6)
+error: test failed, to rerun pass `-p minipi-ui --lib`

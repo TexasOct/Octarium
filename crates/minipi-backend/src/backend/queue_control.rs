@@ -51,15 +51,19 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             Command::ClearQueue { .. } | Command::StopWork { .. } => return Ok(()),
             Command::OpenSession { session }
             | Command::Prompt { session, .. }
+            | Command::PromptWithImages { session, .. }
             | Command::RenameSession { session, .. }
             | Command::Settings { session, .. }
             | Command::PrepareSessionClose { session }
+            | Command::PrepareSessionCloseAt { session, .. }
+            | Command::PrepareSessionCloseAtBy { session, .. }
             | Command::ArchiveSession { session, .. }
             | Command::RestoreSession { session } => Some(session),
             Command::ReleaseSession { lease } | Command::RespondToExtension { lease, .. } => {
                 Some(&lease.session)
             }
             Command::PrepareWorkspaceRelease { workspace }
+            | Command::PrepareWorkspaceReleaseBy { workspace, .. }
             | Command::RemoveWorkspace { workspace }
             | Command::CreateSession { workspace } => self
                 .state
@@ -289,9 +293,15 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 slot.clear = Some(if response.success {
                     let text =
                         decode_cleared_queue(response.data.unwrap_or(serde_json::Value::Null));
+                    let (steering_images, follow_up_images) = self
+                        .state
+                        .runtime
+                        .cleared_prompt_images(id, &text.steering, &text.follow_up);
                     Ok(QueuedText {
                         steering: text.steering,
                         follow_up: text.follow_up,
+                        steering_images,
+                        follow_up_images,
                     })
                 } else {
                     Err(rejection())

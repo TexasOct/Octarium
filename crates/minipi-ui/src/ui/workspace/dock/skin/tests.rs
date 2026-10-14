@@ -59,7 +59,7 @@ fn setup(cx: &mut TestAppContext) -> (Entity<DockArea>, &mut VisualTestContext) 
     let (_, cx) = cx.add_window_view(move |window, cx| {
         // The dock's tab-bar session button needs an owning view, so the
         // fixture mounts a real AppView behind the isolated dock area.
-        let view = cx.new(|cx| AppView::new(window, cx));
+        let view = cx.new(|cx| crate::ui::test_support::app::new_isolated_app(window, cx));
         let area = view.update(cx, |_, cx| super::dock_area(window, cx));
         let a = cx.new(|cx| Probe {
             name: "A",
@@ -171,4 +171,165 @@ fn material_panel_maximizes_and_restores_through_the_skin(cx: &mut TestAppContex
         cx.read(|cx| area.read(cx).is_zoomed()),
         "the panel menu's zoom entry must reach the tab group's ToggleZoom handler"
     );
+}
+
+#[gpui_kit::test]
+fn session_tab_status_tracks_hidden_sessions_and_reduced_motion(cx: &mut TestAppContext) {
+    use crate::domain::settings::locale::SupportedLocale;
+    use crate::domain::workspace::WorkspaceTabKey;
+    use crate::domain::{ConversationPhase, RuntimeState};
+    use crate::i18n::{I18n, message::MessageId};
+    use crate::ui::sessions::{panel::SessionPanel, resource::SessionResource};
+    use crate::ui::workspace::dock::presentation::{CloseTarget, handle};
+    use minipi_backend::app::{AppServices, StartupConfig};
+
+    crate::ui::test_support::app::init_themed_app(cx);
+    gpui_kit::component::set_locale("en");
+    let directory = tempfile::tempdir().unwrap();
+    let services = AppServices::from_config(StartupConfig {
+        metadata_path: directory.path().join("metadata.json"),
+        session_root_override: Some(directory.path().join("sessions")),
+    });
+    let captured = Rc::new(RefCell::new(None));
+    let capture = captured.clone();
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        let owner = cx.new(|cx| AppView::test_with_services(window, cx, services));
+        let area = owner.update(cx, |_, cx| super::dock_area(window, cx));
+        let resources = ["background", "foreground"].map(|name| {
+            cx.new(|_| SessionResource::new(crate::ui::test_support::pi::session_summary(name)))
+        });
+        let panels = resources.each_ref().map(|resource| {
+            cx.new(|cx| {
+                SessionPanel::new(
+                    resource.read(cx).session_id().clone(),
+                    resource.clone(),
+                    window,
+                    cx,
+                )
+            })
+        });
+        area.update(cx, |area, cx| {
+            let mut tabs = DockLayout::tabs();
+            for (panel, resource) in panels.into_iter().zip(&resources) {
+                let target = CloseTarget::Resource(WorkspaceTabKey::session(
+                    resource.read(cx).session_id().clone(),
+                ));
+                tabs = tabs.panel_view(handle(panel, owner.downgrade(), target), cx);
+            }
+            area.set_center(tabs.active_index(1), window, cx);
+        });
+        *capture.borrow_mut() = Some((owner, area.clone(), resources));
+        Root::new(area, window, cx)
+    });
+    let (_owner, area, resources) = captured.borrow_mut().take().unwrap();
+    let status_id = ("session-tab-status", resources[0].entity_id());
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    let mut i18n = I18n::new(SupportedLocale::EnUs);
+    cx.simulate_resize(size(px(480.), px(600.)));
+    for (runtime, phase, message) in [
+        (RuntimeState::Dormant, ConversationPhase::Settled, None),
+        (RuntimeState::Idle, ConversationPhase::Settled, None),
+        (
+            RuntimeState::Starting,
+            ConversationPhase::Settled,
+            Some(MessageId::SessionRuntimeStarting),
+        ),
+        (
+            RuntimeState::Running,
+            ConversationPhase::Settled,
+            Some(MessageId::SessionRuntimeRunning),
+        ),
+        (
+            RuntimeState::Idle,
+            ConversationPhase::Queued,
+            Some(MessageId::SessionPhaseQueued),
+        ),
+        (
+            RuntimeState::Running,
+            ConversationPhase::Streaming,
+            Some(MessageId::SessionPhaseStreaming),
+        ),
+        (
+            RuntimeState::WaitingForInput,
+            ConversationPhase::WaitingForInput,
+            Some(MessageId::SessionPhaseWaiting),
+        ),
+        (
+            RuntimeState::Retrying,
+            ConversationPhase::Retrying,
+            Some(MessageId::SessionPhaseRetrying),
+        ),
+        (
+            RuntimeState::Compacting,
+            ConversationPhase::Compacting,
+            Some(MessageId::SessionPhaseCompacting),
+        ),
+        (
+            RuntimeState::Stopping,
+            ConversationPhase::Streaming,
+            Some(MessageId::SessionRuntimeStopping),
+        ),
+        (
+            RuntimeState::Crashed {
+                reason: "fixture failure".into(),
+            },
+            ConversationPhase::Streaming,
+            Some(MessageId::SessionRuntimeCrashed),
+        ),
+        (
+            RuntimeState::Idle,
+            ConversationPhase::Failed,
+            Some(MessageId::SessionPhaseFailed),
+        ),
+        (RuntimeState::Idle, ConversationPhase::Aborted, None),
+    ] {
+        resources[0].update(cx, |resource, cx| {
+            resource.set_runtime_state(runtime);
+            resource.conversation_mut().phase = phase;
+            cx.notify();
+        });
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+        }
+        cx.update(|window, _| {
+            let mut bar_scope = window.within("tab-bar");
+            let tab = bar_scope.within(0usize);
+            if let Some(message) = message {
+                let dot = tab.find(status_id);
+                let label = i18n.tr(message, &[]);
+                assert_eq!(dot.label(), Some(label.as_str()));
+                assert!(dot.visible());
+            } else {
+                assert!(tab.try_find(status_id).is_none());
+            }
+        });
+        assert!(!resources[0].read_with(cx, |resource, _| resource.mounts_conversation()));
+        assert_eq!(
+            cx.read(|cx| area.read(cx).dump(cx)).center.children[0].info,
+            PanelInfo::Tabs { active_index: 1 }
+        );
+    }
+    resources[0].update(cx, |resource, cx| {
+        resource.set_runtime_state(RuntimeState::Running);
+        resource.conversation_mut().phase = ConversationPhase::Settled;
+        cx.notify();
+    });
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    cx.update(|window, cx| window.render_frame(cx));
+    assert!(cx.update(|window, cx| window.simulate_next_frame(cx)) > 0);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.update(|window, cx| window.render_frame(cx));
+    cx.update(|window, cx| window.simulate_next_frame(cx));
+    assert_eq!(cx.update(|window, cx| window.simulate_next_frame(cx)), 0);
+    cx.update(|window, _| assert!(window.try_find(status_id).is_some()));
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    resources[0].update(cx, |resource, cx| {
+        resource.set_runtime_state(RuntimeState::Idle);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    cx.update(|window, cx| window.simulate_next_frame(cx));
+    assert_eq!(cx.update(|window, cx| window.simulate_next_frame(cx)), 0);
 }

@@ -74,8 +74,7 @@ impl AppView {
             .h_flex()
             .items_center()
             .gap(theme::spacing::SM)
-            .child(self.render_appearance_control(cx))
-            .child(self.render_locale_selector(cx))
+            .child(self.render_settings_control(cx))
     }
 }
 

@@ -1,0 +1,1 @@
+{"pid":15421,"start":"2026-10-11T15:14:02.697Z","args":["test","-p","minipi-ui","--lib","ui::app::tests::","--locked","--offline","-j1","--","--test-threads=1"],"cwd":"/Users/texas/Workspace/minipi-ui","target":"/tmp/mpi-check/target"}

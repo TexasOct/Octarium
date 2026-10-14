@@ -1,0 +1,5 @@
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Real temporary Git fixtures and retained GPUI controls."}
+{"file":".trellis/spec/backend/directory-structure.md","reason":"No GPUI/process implementation leakage through neutral APIs."}
+{"file":".trellis/spec/backend/workspace-dock-snapshot-contract.md","reason":"Round-trip Git graph/diff panels and prior dock compatibility."}
+{"file":".trellis/spec/backend/workspace-switch-contract.md","reason":"Verify correct workspace registration and late-result rejection."}
+{"file":".trellis/tasks/10-12-file-preview-git/research/git-machine-readable-adapter.md","reason":"Check layered Git state, unusual paths and genuinely read-only queries."}

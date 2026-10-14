@@ -18,7 +18,7 @@ use gpui_kit::{
 };
 
 use crate::domain::workspace::WorkspaceFileId;
-use crate::domain::{ConversationPhase, RuntimeState, SessionId, SessionSummary};
+use crate::domain::{RuntimeState, SessionId, SessionSummary};
 use crate::files::WorkspaceService;
 use crate::persistence::{PersistenceCoordinator, UiMetadataStore, UiStateV3};
 use crate::pi::protocol::{ExtensionMethod, ExtensionRequest, PiEvent};
@@ -152,7 +152,7 @@ fn begin_test_workspace_switch(
             .unwrap()
     });
     view.update_in(cx, |view, window, cx| {
-        view.request_workspace_switch(target.clone(), window, cx)
+        view.prepare_test_workspace_teardown(target.clone(), window, cx)
     });
     drain_until(view, cx, |view, _| {
         view.workspace
@@ -162,6 +162,33 @@ fn begin_test_workspace_switch(
             || view.saved.metadata.active_workspace.as_ref() == Some(&target)
     });
     target
+}
+
+fn close_root_fixture<'a>(
+    cx: &'a mut TestAppContext,
+    fixture_root: &Path,
+) -> (Entity<AppView>, &'a mut VisualTestContext) {
+    let captured = Rc::new(RefCell::new(None));
+    let result = captured.clone();
+    let services =
+        minipi_backend::app::AppServices::from_config(minipi_backend::app::StartupConfig {
+            metadata_path: fixture_root
+                .ancestors()
+                .find(|path| path.is_dir())
+                .unwrap()
+                .join("close-fixture-startup.json"),
+            session_root_override: Some(fixture_root.join("sessions")),
+        });
+    services.metadata_store.save(&UiStateV3::default()).unwrap();
+    minipi_backend::app::activate_for_desktop(&services.metadata_store, &services.draft_store)
+        .unwrap();
+    let (_, visual) = cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| AppView::test_with_services(window, cx, services));
+        *result.borrow_mut() = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let view = captured.borrow_mut().take().unwrap();
+    (view, visual)
 }
 
 fn close_fixture(
@@ -179,7 +206,7 @@ fn close_fixture(
     std::fs::write(directory.path().join("alpha.rs"), "alpha\n").unwrap();
     std::fs::write(directory.path().join("beta.rs"), "beta\n").unwrap();
     let service = WorkspaceService::new(directory.path()).unwrap();
-    let (view, cx) = cx.add_window_view(AppView::new);
+    let (view, cx) = close_root_fixture(cx, directory.path());
     let surface = view.update_in(cx, |view, window, cx| {
         view.saved.startup_metadata_request = None;
         view.saved.metadata_ready = true;
@@ -470,6 +497,8 @@ fn drain_until(
             Instant::now() < deadline,
             "session did not reach expected state"
         );
+        cx.background_executor
+            .advance_clock(Duration::from_millis(2));
         run_ready_tasks(cx);
         view.update_in(cx, |view, window, cx| {
             view.poll_updates(window, cx);
@@ -564,7 +593,7 @@ fn close_flush_fixture(
     metadata_path: PathBuf,
 ) -> (Entity<AppView>, UiMetadataStore, &mut VisualTestContext) {
     init_themed_app(cx);
-    let (view, cx) = cx.add_window_view(AppView::new);
+    let (view, cx) = close_root_fixture(cx, metadata_path.parent().unwrap());
     let store = install_close_persistence(&view, cx, metadata_path);
     view.update_in(cx, |view, window, cx| {
         view.saved.startup_metadata_request = None;
@@ -589,11 +618,14 @@ fn startup_fixture(
     metadata_path: PathBuf,
 ) -> (Entity<AppView>, UiMetadataStore, &mut VisualTestContext) {
     init_themed_app(cx);
-    let (view, cx) = cx.add_window_view(AppView::new);
+    let (view, cx) = cx.add_window_view(crate::ui::test_support::app::new_isolated_app);
     let store = UiMetadataStore::new(metadata_path);
     view.update_in(cx, |view, _, _| {
         view.saved.startup_metadata_request = Some(1);
         view.saved.metadata_ready = false;
+        view.saved.backend_owner = None;
+        view.saved.client_preferences = None;
+        view.saved.client_preference_store = None;
         view.file_ui.files_surface = None;
         view.file_ui._files_expansion_subscription = None;
         view.file_ui._files_surface_observer = None;
@@ -634,9 +666,11 @@ mod close;
 mod file_opening;
 mod files;
 mod locale;
+mod multi_stream;
 mod notices;
 mod persistence;
 mod session_opening;
+mod session_restore;
 mod sessions;
 mod startup;
 mod stream_window_layout;

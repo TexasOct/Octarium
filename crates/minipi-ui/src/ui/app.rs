@@ -36,10 +36,14 @@ pub(in crate::ui) struct AppView {
     pub(in crate::ui) workspace: WorkspaceUiState,
     pub(in crate::ui) session_ui: SessionUiState,
     pub(in crate::ui) file_ui: FileUiState,
+    pub(in crate::ui) terminal_ui: crate::ui::terminal::TerminalUiState,
+    pub(in crate::ui) subagent_ui: crate::ui::workspace::subagents::SubagentUiState,
     pub(in crate::ui) shutdown: ShutdownState,
     pub(in crate::ui) saved: SavedUiState,
     pub(in crate::ui) background: BackgroundState,
     pub(in crate::ui) appearance: AppearanceState,
+    pub(in crate::ui) settings_dialog: crate::ui::settings::dialog::SettingsDialogState,
+    pub(in crate::ui) syntax_settings: crate::ui::settings::syntax::SyntaxSettings,
     pub(in crate::ui) locale: LocaleUiState,
     pub(in crate::ui) shell: ShellState,
     _window_activation_subscription: Subscription,
@@ -47,6 +51,9 @@ pub(in crate::ui) struct AppView {
     _startup_metadata_task: Task<()>,
     _poll_task: Task<()>,
     _session_wake_task: Task<()>,
+    #[cfg(test)]
+    pub(in crate::ui) test_fixture_storage:
+        Option<std::sync::Arc<crate::ui::test_support::app::FixtureStorage>>,
 }
 
 impl AppView {
@@ -82,6 +89,17 @@ impl AppView {
                 crate::ui::files::copy::translate(&mut translator.borrow_mut(), text)
             });
             surface.update(cx, |surface, cx| surface.set_copy(copy, cx));
+        }
+        for surface in self.subagent_ui.surfaces.values() {
+            surface.update(cx, |surface, cx| surface.set_locale(locale, cx));
+        }
+        for surface in self.subagent_ui.agent_surfaces.values() {
+            surface.update(cx, |surface, cx| {
+                surface.set_agent_locale(locale, window, cx)
+            });
+        }
+        for browser in self.subagent_ui.browsers.values() {
+            browser.update(cx, |browser, cx| browser.set_locale(locale, window, cx));
         }
         let session_name = self
             .locale
@@ -122,8 +140,36 @@ impl AppView {
         Self::with_services(window, cx, services)
     }
 
+    #[cfg(test)]
+    pub(in crate::ui) fn test_with_fixture_storage(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        services: AppServices,
+        storage: std::sync::Arc<crate::ui::test_support::app::FixtureStorage>,
+    ) -> Self {
+        Self::build_with_services(window, cx, services, Some(storage))
+    }
+
     fn with_services(window: &mut Window, cx: &mut Context<Self>, services: AppServices) -> Self {
+        Self::build_with_services(
+            window,
+            cx,
+            services,
+            #[cfg(test)]
+            None,
+        )
+    }
+
+    fn build_with_services(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        services: AppServices,
+        #[cfg(test)] fixture_storage: Option<
+            std::sync::Arc<crate::ui::test_support::app::FixtureStorage>,
+        >,
+    ) -> Self {
         let AppServices {
+            runtime_dependencies,
             session_root_override,
             metadata_store,
             persistence,
@@ -142,11 +188,17 @@ impl AppView {
 
         let startup_request_id = 1;
         let startup_store = metadata_store.clone();
+        let startup_dependencies = runtime_dependencies.clone();
+        #[cfg(test)]
+        let startup_storage = fixture_storage.clone();
         let startup_load = cx.background_executor().spawn(async move {
-            crate::ui::shell::persistence::resolve_startup_metadata(
+            #[cfg(test)]
+            let _storage_lifetime = startup_storage;
+            crate::ui::shell::persistence::resolve_startup_metadata_with_dependencies(
                 startup_request_id,
                 &startup_store,
                 session_root_override,
+                startup_dependencies,
             )
         });
 
@@ -166,6 +218,7 @@ impl AppView {
                     cx,
                 );
                 window.refresh();
+                view.refresh_file_syntax(window, cx);
                 cx.notify();
             }
         });
@@ -220,10 +273,26 @@ impl AppView {
             }
         });
 
+        let syntax_directory = metadata_store
+            .path()
+            .parent()
+            .expect("metadata parent")
+            .join("syntax-resources");
+        let syntax_settings =
+            crate::ui::settings::syntax::SyntaxSettings::start(syntax_directory, window, cx);
+
         Self {
             #[cfg(test)]
             opening_controller_factory: None,
             workspace: WorkspaceUiState {
+                residents: Default::default(),
+                workspace_teardown: None,
+                removal_file_dialog: None,
+                acquire_tokens: Default::default(),
+                selection_pending: false,
+                selection_cancellation: None,
+                selection_deadline: None,
+                catalog_pending: false,
                 workspace_root: None,
                 session_root: None,
                 workspace_switch_generation: 0,
@@ -234,6 +303,8 @@ impl AppView {
                 rename: None,
                 pending_project_removal: None,
             },
+            terminal_ui: crate::ui::terminal::TerminalUiState::default(),
+            subagent_ui: crate::ui::workspace::subagents::SubagentUiState::default(),
             session_ui: SessionUiState {
                 catalog: SessionCatalog::default(),
                 unowned_sessions: Vec::new(),
@@ -252,14 +323,24 @@ impl AppView {
                 pending_close_focus: None,
             },
             shutdown: crate::ui::shell::close::ShutdownState {
+                product_closes: Vec::new(),
+                session_owners: Default::default(),
+                foreground_before_close: None,
+                finalization_deadline: None,
+                owner_admission: None,
+                pending_native_close: None,
                 close_flush: crate::ui::shell::close::CloseFlush::default(),
                 session_shutdown: crate::ui::shell::close::SessionShutdown::Idle,
                 native_close_cancelled: false,
                 product_close_decision: None,
+                session_close_dialog: None,
                 closing_sessions: HashSet::new(),
                 window_remove_scheduled: false,
             },
             saved: crate::ui::shell::persistence::SavedUiState {
+                owner_identity: None,
+                backend_owner: None,
+                session_root_override: None,
                 persistence: Some(persistence),
                 draft_store,
                 metadata,
@@ -267,6 +348,7 @@ impl AppView {
                 startup_metadata_request: Some(startup_request_id),
                 client_preferences: None,
                 client_preference_store: None,
+                #[cfg(test)]
                 backend_host: None,
             },
             background: crate::ui::shell::background::BackgroundState {
@@ -279,8 +361,9 @@ impl AppView {
             appearance: crate::ui::settings::appearance::AppearanceState {
                 pending_theme_overrides:
                     crate::ui::settings::appearance::PendingThemeOverrides::default(),
-                popover_open: false,
             },
+            settings_dialog: Default::default(),
+            syntax_settings,
             locale: LocaleUiState::new(),
             shell: crate::ui::shell::layout::ShellState {
                 #[cfg(test)]
@@ -301,9 +384,20 @@ impl AppView {
             _startup_metadata_task: startup_metadata_task,
             _poll_task: task,
             _session_wake_task: wake_task,
+            #[cfg(test)]
+            test_fixture_storage: fixture_storage,
         }
     }
 }
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod runtime_dependencies_tests;
+
+#[cfg(test)]
+mod residency_tests;
+
+#[cfg(all(test, unix))]
+mod close_dialog_tests;

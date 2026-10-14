@@ -151,25 +151,31 @@ impl AppView {
                 .background_executor()
                 .spawn(async move { store.load_workspace(&load_id) })
                 .await;
-            let _ = weak.update_in(cx, |view, window, cx| {
-                if view.saved.metadata.active_workspace.as_ref() != Some(&id)
-                    || view
-                        .file_ui
-                        .files_surface
-                        .as_ref()
-                        .is_none_or(|current| current.entity_id() != surface.entity_id())
-                {
-                    return;
-                }
-                if !errors.is_empty() {
-                    view.shell.push_banner(format!(
-                        "Some workspace drafts could not be restored: {}",
-                        errors.join("; ")
-                    ));
-                }
-                surface.update(cx, |surface, cx| surface.restore_drafts(drafts, window, cx));
-                cx.notify();
-            });
+            let _ =
+                weak.update_in(cx, |view, window, cx| {
+                    let retained =
+                        view.file_ui
+                            .files_surface
+                            .as_ref()
+                            .is_some_and(|current| current.entity_id() == surface.entity_id())
+                            || view.workspace.residents.iter().any(|(key, resident)| {
+                                key.workspace == id
+                                    && resident.files.files_surface.as_ref().is_some_and(
+                                        |current| current.entity_id() == surface.entity_id(),
+                                    )
+                            });
+                    if !retained {
+                        return;
+                    }
+                    if !errors.is_empty() {
+                        view.shell.push_banner(format!(
+                            "Some workspace drafts could not be restored: {}",
+                            errors.join("; ")
+                        ));
+                    }
+                    surface.update(cx, |surface, cx| surface.restore_drafts(drafts, window, cx));
+                    cx.notify();
+                });
         })
         .detach();
     }
@@ -248,11 +254,11 @@ impl AppView {
                             .push_banner(format!("Refused a foreign session tab: {session_id:?}"));
                         continue;
                     }
-                    if let Some(summary) = self.summary_for(&session_id, cx) {
+                    if let Some(summary) = self.restored_session_summary(&session_id, false, cx) {
                         if let Some(controller) = self.session_ui.sessions.as_ref() {
                             controller.borrow_mut().open_retained(summary, window, cx);
                             self.apply_restored_session_state(&session_id, cx);
-                            self.bind_session_panel(&session_id, window, cx);
+                            self.bind_restored_session_panel(&session_id, window, cx);
                         }
                     } else {
                         self.workspace.restore_pending_sessions.push(session_id);
@@ -265,9 +271,95 @@ impl AppView {
                             .update(cx, |surface, cx| surface.restore_file(&file_id, window, cx));
                     }
                 }
+                RestoredTabDescriptor::Available(WorkspaceTabKey::Terminal { terminal_id }) => {
+                    self.restore_terminal_panel(terminal_id, window, cx);
+                }
+                RestoredTabDescriptor::Available(
+                    WorkspaceTabKey::Subagents { session_id }
+                    | WorkspaceTabKey::Agent { session_id, .. },
+                ) => {
+                    if self.saved.metadata.session_owner(&session_id) != owner.as_ref() {
+                        continue;
+                    }
+                    if let Some(summary) = self.restored_session_summary(&session_id, false, cx) {
+                        if let Some(controller) = self.session_ui.sessions.as_ref() {
+                            controller.borrow_mut().open_retained(summary, window, cx);
+                            self.apply_restored_session_state(&session_id, cx);
+                        }
+                        self.reconcile_subagents(window, cx);
+                        self.restore_subagent_panel(&session_id, window, cx);
+                    } else if !self
+                        .workspace
+                        .restore_pending_sessions
+                        .contains(&session_id)
+                    {
+                        self.workspace.restore_pending_sessions.push(session_id);
+                    }
+                }
                 RestoredTabDescriptor::Unavailable(_) => {}
             }
         }
+        self.prune_subagent_slots(window, cx);
+    }
+
+    /// Known saved paths restore immediately. Pathless and legacy provisional
+    /// slots wait for scoped discovery so newer history wins over a stale snapshot.
+    pub(in crate::ui) fn restored_session_summary(
+        &mut self,
+        id: &crate::domain::SessionId,
+        scoped_catalog_complete: bool,
+        cx: &gpui_kit::App,
+    ) -> Option<crate::domain::SessionSummary> {
+        if let Some(summary) = self.summary_for(id, cx) {
+            return Some(summary);
+        }
+        let owner = self.saved.metadata.active_workspace.as_ref()?;
+        if self.saved.metadata.session_owner(id) != Some(owner) {
+            return None;
+        }
+        let key = crate::domain::workspace::WorkspaceTabKey::session(id.clone());
+        if !self.workspace.workspace_dock.as_ref()?.has_saved_slot(&key)
+            && !self
+                .workspace
+                .workspace_dock
+                .as_ref()?
+                .has_saved_slot(&WorkspaceTabKey::subagents(id.clone()))
+            && self
+                .workspace
+                .workspace_dock
+                .as_ref()?
+                .saved_agent_keys(id)
+                .is_empty()
+        {
+            return None;
+        }
+        let record = self.saved.metadata.snapshots.get(owner)?.sessions.get(id)?;
+        let session_file = match &record.history {
+            crate::workspaces::dock::SessionHistoryState::Saved(path) => Some(path.clone()),
+            crate::workspaces::dock::SessionHistoryState::Pathless if scoped_catalog_complete => {
+                None
+            }
+            crate::workspaces::dock::SessionHistoryState::Unknown
+                if scoped_catalog_complete && legacy_provisional_session(id) =>
+            {
+                None
+            }
+            crate::workspaces::dock::SessionHistoryState::Unknown
+            | crate::workspaces::dock::SessionHistoryState::Pathless => return None,
+        };
+        let summary = crate::domain::SessionSummary {
+            id: id.clone(),
+            session_file,
+            workspace_root: self.workspace.workspace_root.clone()?,
+            name: record.name.clone(),
+            name_display: None,
+            first_message: None,
+            last_activity: 0,
+            runtime_state: crate::domain::RuntimeState::Dormant,
+            unread_activity: false,
+        };
+        self.session_ui.catalog.insert_new(summary.clone());
+        Some(summary)
     }
 
     pub(in crate::ui) fn install_files_surface(
@@ -326,6 +418,7 @@ impl AppView {
             }
         });
         self.file_ui.files_surface = Some(surface);
+        self.bind_file_syntax(window, cx);
         self.file_ui._files_expansion_subscription = Some(expansion_subscription);
         self.file_ui._files_panel_open_subscription = Some(panel_open_subscription);
         self.file_ui._files_surface_observer = Some(surface_observer);
@@ -366,6 +459,20 @@ impl AppView {
             .as_ref()
             .is_none_or(|mounted| mounted.entity_id() != surface.entity_id())
         {
+            if let Some(resident) = self.workspace.residents.values_mut().find(|resident| {
+                resident
+                    .files
+                    .files_surface
+                    .as_ref()
+                    .is_some_and(|current| current.entity_id() == surface.entity_id())
+            }) && let Some(dock) = resident.dock.as_mut()
+                && let Some(panel) = surface.read(cx).panel(file_id)
+            {
+                let key = WorkspaceTabKey::file(file_id.clone());
+                if !dock.is_registered(&key) {
+                    dock.add_file(key, panel, window, cx);
+                }
+            }
             return;
         }
         let Some(panel) = surface.read(cx).panel(file_id) else {
@@ -522,6 +629,17 @@ impl AppView {
             cx.notify();
         }
     }
+}
+
+fn legacy_provisional_session(id: &crate::domain::SessionId) -> bool {
+    let Some(suffix) = id.0.strip_prefix("minipi-") else {
+        return false;
+    };
+    let fields: Vec<_> = suffix.split('-').collect();
+    fields.len() == 3
+        && fields
+            .iter()
+            .all(|field| !field.is_empty() && field.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
 /// Retained file ui state owned by this UI feature.

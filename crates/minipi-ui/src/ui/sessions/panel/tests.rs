@@ -27,6 +27,7 @@ use crate::ui::sessions::resource::{CloseRequest, ComposerMode, RoutedEvent, Ses
 use crate::ui::workspace::snapshot::encode_panel_state;
 
 mod composer;
+mod composer_transitions;
 mod extensions;
 mod images;
 mod lifecycle;
@@ -114,7 +115,7 @@ fn seed(resource: &Entity<SessionResource>, rows: usize, cx: &mut VisualTestCont
     });
 }
 
-fn setup(
+pub(super) fn setup(
     cx: &mut TestAppContext,
     timeline_rows: usize,
 ) -> (
@@ -242,17 +243,17 @@ fn setup_with_root(
 }
 
 /// Clears the row trace, paints one frame, and reports which rows painted.
-fn paint(panel: &Entity<SessionPanel>, cx: &mut VisualTestContext) -> Vec<usize> {
+pub(super) fn paint(panel: &Entity<SessionPanel>, cx: &mut VisualTestContext) -> Vec<usize> {
     panel.update(cx, |panel, _| panel.rendered_rows.borrow_mut().clear());
     cx.update(|window, cx| window.render_frame(cx));
     panel.read_with(cx, |panel, _| panel.rendered_rows.borrow().clone())
 }
 
-fn activate(panel: &Entity<SessionPanel>, active: bool, cx: &mut VisualTestContext) {
+pub(super) fn activate(panel: &Entity<SessionPanel>, active: bool, cx: &mut VisualTestContext) {
     panel.update_in(cx, |panel, window, cx| panel.set_active(active, window, cx));
 }
 
-fn focus_composer(panel: &Entity<SessionPanel>, cx: &mut VisualTestContext) {
+pub(super) fn focus_composer(panel: &Entity<SessionPanel>, cx: &mut VisualTestContext) {
     paint(panel, cx);
     let focus = panel.read_with(cx, |panel, cx| {
         panel

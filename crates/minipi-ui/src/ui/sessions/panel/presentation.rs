@@ -8,7 +8,7 @@ use super::tool_summary::{self, ToolSummary};
 use crate::domain::session::message::{
     ContentBlock, MessageRole, MessageVisibility, NormalizedMessage,
 };
-use crate::domain::{ConversationPhase, TimelineItem};
+use crate::domain::{ActivityKind, ActivityState, ConversationPhase, TimelineItem};
 use crate::sessions::BlockIdentity;
 #[cfg(test)]
 use crate::sessions::SessionResource;
@@ -55,6 +55,8 @@ pub(super) enum InformationKind {
     /// A failure record with its typed origin. The origin, not the message
     /// text, decides whether the row can offer a retry.
     Diagnostic(crate::domain::DiagnosticOrigin),
+    /// Error metadata owned by an original message, including an empty failure.
+    MessageError,
     Marker(crate::domain::MarkerKind),
     Raw,
     Image,
@@ -100,6 +102,7 @@ pub(super) struct ProseBlock {
     /// hold tens of kilobytes. `None` for a block kind this row does not render.
     pub(super) text: Option<gpui_kit::SharedString>,
     pub(super) literal_json: bool,
+    pub(super) image: Option<content::PreparedImage>,
 }
 
 /// Classify prose blocks once, while the row is being projected.
@@ -110,10 +113,20 @@ pub(super) fn prose_blocks(blocks: &[ContentBlock]) -> Vec<ProseBlock> {
             ContentBlock::Text(text) => ProseBlock {
                 literal_json: serde_json::from_str::<serde_json::Value>(text).is_ok(),
                 text: Some(gpui_kit::SharedString::from(text.as_str())),
+                image: None,
             },
+            ContentBlock::Image { .. } => {
+                let prepared = Content::blocks(std::slice::from_ref(block), false).remove(0);
+                ProseBlock {
+                    literal_json: false,
+                    text: Some(prepared.text),
+                    image: prepared.image,
+                }
+            }
             _ => ProseBlock {
                 literal_json: false,
                 text: None,
+                image: None,
             },
         })
         .collect()
@@ -152,6 +165,11 @@ pub(super) struct Presentation {
     stream: Vec<Atom>,
     stream_epoch: Option<(u64, Option<u64>)>,
     pub(super) rows: Vec<DisplayRow>,
+    /// Current display indexes and their exact tool IDs. State-only events can
+    /// refresh these headers without reformatting or rematching history.
+    tool_rows: Vec<(usize, String, Option<ActivityState>)>,
+    observed_tool_states: HashMap<String, ActivityState>,
+    observed_phase: Option<ConversationPhase>,
     pub(super) revision: u64,
     pub(super) pending: bool,
     placeholder_key: Option<DisplayKey>,
@@ -196,6 +214,41 @@ fn fingerprint(item: &TimelineItem) -> u64 {
     hash.finish()
 }
 
+/// Standalone terminal records carry exit/cancellation metadata rather than a
+/// ToolResult's isError flag. This changes display only; original data is kept.
+fn terminal_state(message: &NormalizedMessage) -> ActivityState {
+    let field = |name: &str| {
+        message
+            .raw
+            .get(name)
+            .or_else(|| {
+                message
+                    .details
+                    .as_ref()
+                    .and_then(|details| details.get(name))
+            })
+            .or_else(|| {
+                message
+                    .raw
+                    .get("details")
+                    .and_then(|details| details.get(name))
+            })
+    };
+    if message.was_aborted()
+        || field("cancelled").and_then(serde_json::Value::as_bool) == Some(true)
+    {
+        ActivityState::Cancelled
+    } else if message.was_failed()
+        || field("exitCode")
+            .and_then(serde_json::Value::as_i64)
+            .is_some_and(|code| code != 0)
+    {
+        ActivityState::Failed
+    } else {
+        ActivityState::Succeeded
+    }
+}
+
 impl Presentation {
     fn append_output(input: &mut InformationModel, output: &InformationModel) {
         let mut sections = output.sections.clone();
@@ -211,6 +264,7 @@ impl Presentation {
         }
         input.sections.extend(sections);
         input.error |= output.error;
+        input.state = output.state.or(input.state);
     }
 
     fn allocate(&mut self) -> (SourceKey, DisplayKey) {
@@ -338,6 +392,14 @@ impl Presentation {
                 );
                 if let DisplayBody::Information(info) = &mut body {
                     info.summary = tool_summary::input(name, arguments, argument_buffer);
+                    if matches!(name.as_str(), "bash" | "Bash" | "exec" | "functions.bash") {
+                        info.kind = InformationKind::Terminal;
+                        info.sections[0].contents = arguments
+                            .get("command")
+                            .and_then(serde_json::Value::as_str)
+                            .map(|command| vec![Content::terminal(command)])
+                            .unwrap_or_else(|| info.sections[0].contents.clone());
+                    }
                 }
                 (body, Operation::Call(id.clone()))
             }
@@ -403,6 +465,13 @@ impl Presentation {
                 if metadata.owns_payload {
                     contents = std::mem::take(&mut metadata.contents);
                 }
+                if let Some(error) = message.failure_message()
+                    && !contents
+                        .iter()
+                        .any(|content| content.text.as_ref() == error)
+                {
+                    contents.push(Content::text(error.to_owned()));
+                }
                 let mut summary = message
                     .blocks
                     .iter()
@@ -450,7 +519,33 @@ impl Presentation {
                 );
                 if let DisplayBody::Information(info) = &mut body {
                     info.summary = summary;
-                    info.error = message.is_error;
+                    info.error = message.is_error || message.was_failed();
+                    let state = if message.role == MessageRole::BashExecution {
+                        terminal_state(message)
+                    } else if info.error {
+                        ActivityState::Failed
+                    } else {
+                        ActivityState::Succeeded
+                    };
+                    info.state = Some(state);
+                    info.error |= state == ActivityState::Failed;
+                    if message.role == MessageRole::BashExecution {
+                        info.label = Some("bash".into());
+                        if let Some(command) = message
+                            .raw
+                            .get("command")
+                            .and_then(serde_json::Value::as_str)
+                        {
+                            info.sections.insert(
+                                0,
+                                DetailSection {
+                                    kind: SectionKind::Input,
+                                    sources: vec![],
+                                    contents: vec![Content::terminal(command)],
+                                },
+                            );
+                        }
+                    }
                 }
                 let op = if message.role == MessageRole::ToolResult {
                     Operation::Result(message.tool_call_id.clone().unwrap_or_default())
@@ -463,7 +558,10 @@ impl Presentation {
                     .map(BlockIdentity::of)
                     .unwrap_or(BlockIdentity::Unknown);
                 let mut atom = self.atom(Some(index), None, 0, body, op, identity);
-                if message.blocks.is_empty() && !metadata.owns_payload {
+                if message.blocks.is_empty()
+                    && message.failure_message().is_none()
+                    && !metadata.owns_payload
+                {
                     atom.visible = false;
                     atom.operation = Operation::Boundary;
                 }
@@ -480,12 +578,12 @@ impl Presentation {
                 }
                 return vec![atom];
             }
-            // User prose remains one content-sized bubble.
+            // Text and image blocks share one user bubble and source mapping.
             if message.role == MessageRole::User
                 && message
                     .blocks
                     .iter()
-                    .all(|b| matches!(b, ContentBlock::Text(_)))
+                    .all(|b| matches!(b, ContentBlock::Text(_) | ContentBlock::Image { .. }))
             {
                 let mut atom = self.atom(
                     Some(index),
@@ -496,7 +594,11 @@ impl Presentation {
                         blocks: prose_blocks(&message.blocks),
                     },
                     Operation::Boundary,
-                    BlockIdentity::Text,
+                    message
+                        .blocks
+                        .first()
+                        .map(BlockIdentity::of)
+                        .unwrap_or(BlockIdentity::Text),
                 );
                 atom.visible = !message.blocks.is_empty();
                 atom.row.sources = (0..message.blocks.len().max(1))
@@ -538,6 +640,30 @@ impl Presentation {
                 );
                 atom.visible = false;
                 atoms.push(atom);
+            }
+            if message.role == MessageRole::Assistant && message.was_failed() {
+                let contents = message
+                    .failure_message()
+                    .map(|error| Content::text(error.to_owned()))
+                    .into_iter()
+                    .collect();
+                // This metadata gets its own key after the original blocks. It
+                // has no streaming-block handoff and never alters source bytes.
+                atoms.push(self.atom(
+                    Some(index),
+                    None,
+                    message.blocks.len(),
+                    Self::info(
+                        InformationKind::MessageError,
+                        None,
+                        String::new(),
+                        contents,
+                        SectionKind::Detail,
+                        false,
+                    ),
+                    Operation::Boundary,
+                    BlockIdentity::Unknown,
+                ));
             }
             if matches!(
                 message.role,
@@ -850,6 +976,11 @@ impl Presentation {
                     });
                 }
                 if let DisplayBody::Information(info) = &mut atom.row.body {
+                    info.state = Some(if active.is_error {
+                        ActivityState::Failed
+                    } else {
+                        ActivityState::Running
+                    });
                     for section in &mut info.sections {
                         section.sources = atom.row.sources.clone();
                     }
@@ -984,12 +1115,24 @@ impl Presentation {
                             Self::append_output(input, output);
                         }
                     }
+                    if let Some((_, id, settled)) = self
+                        .tool_rows
+                        .iter()
+                        .find(|(row_index, _, _)| *row_index == index)
+                        && let DisplayBody::Information(info) = &mut row.body
+                    {
+                        info.state = Some(Self::tool_state(conversation, id, *settled));
+                    }
                     if *current != row {
                         *current = row;
                         changed.push(index);
                     }
                 }
             }
+            let refresh_stream_states = !changed.is_empty();
+            self.refresh_tool_states(conversation, &mut changed, refresh_stream_states);
+            changed.sort_unstable();
+            changed.dedup();
             if !changed.is_empty() {
                 self.revision += 1;
                 self.changed_rows = Some(changed);
@@ -1082,6 +1225,7 @@ impl Presentation {
         }
         let consumed: HashSet<_> = pairs.values().copied().collect();
         let mut rows = Vec::with_capacity(atoms.len());
+        self.tool_rows.clear();
         for (i, atom) in atoms.iter().enumerate() {
             if !atom.visible || consumed.contains(&i) {
                 continue;
@@ -1094,6 +1238,18 @@ impl Presentation {
                 {
                     Self::append_output(input, output);
                 }
+            }
+            if let Operation::Call(id) | Operation::Result(id) = &atom.operation
+                && !id.trim().is_empty()
+                && self.call_counts.get(id).copied().unwrap_or_default()
+                    + stream_calls.get(id.as_str()).copied().unwrap_or_default()
+                    <= 1
+                && results
+                    .get(id.as_str())
+                    .is_none_or(|results| results.len() <= 1)
+                && let DisplayBody::Information(info) = &row.body
+            {
+                self.tool_rows.push((rows.len(), id.clone(), info.state));
             }
             rows.push(row);
         }
@@ -1111,12 +1267,84 @@ impl Presentation {
         self.stream_topology = topology;
         self.stream_call_ids = stream_call_ids;
         self.projected_placeholder = placeholder;
+        // State is an observation of the existing activity owner. It neither
+        // authorizes commands nor changes source/disclosure identities.
+        let previous = std::mem::replace(&mut self.rows, rows);
+        self.refresh_tool_states(conversation, &mut vec![], true);
+        let rows = std::mem::replace(&mut self.rows, previous);
         if self.rows == rows {
             return false;
         }
         self.previous_rows = Some(std::mem::replace(&mut self.rows, rows));
         self.revision += 1;
         true
+    }
+
+    fn refresh_tool_states(
+        &mut self,
+        conversation: TranscriptRead<'_>,
+        changed: &mut Vec<usize>,
+        force: bool,
+    ) {
+        let tool_activities = || {
+            conversation.activities.iter().filter(|(_, activity)| {
+                matches!(activity.kind, ActivityKind::Tool | ActivityKind::Bash)
+            })
+        };
+        if !force && !self.tool_states_changed(conversation) {
+            return;
+        }
+        self.observed_tool_states = tool_activities()
+            .map(|(id, activity)| (id.clone(), activity.state))
+            .collect();
+        self.observed_phase = Some(conversation.phase.clone());
+        for (index, id, settled) in &self.tool_rows {
+            let DisplayBody::Information(info) = &mut self.rows[*index].body else {
+                continue;
+            };
+            let state = Self::tool_state(conversation, id, *settled);
+            if info.state != Some(state) {
+                info.state = Some(state);
+                changed.push(*index);
+            }
+        }
+    }
+
+    pub(super) fn tool_states_changed(&self, conversation: TranscriptRead<'_>) -> bool {
+        let activities = || {
+            conversation.activities.iter().filter(|(_, activity)| {
+                matches!(activity.kind, ActivityKind::Tool | ActivityKind::Bash)
+            })
+        };
+        self.observed_phase.as_ref() != Some(conversation.phase)
+            || self.observed_tool_states.len() != activities().count()
+            || activities()
+                .any(|(id, activity)| self.observed_tool_states.get(id) != Some(&activity.state))
+    }
+
+    fn tool_state(
+        conversation: TranscriptRead<'_>,
+        id: &str,
+        settled: Option<ActivityState>,
+    ) -> ActivityState {
+        settled
+            .filter(|state| matches!(state, ActivityState::Succeeded | ActivityState::Failed))
+            .or_else(|| {
+                conversation
+                    .activities
+                    .get(id)
+                    .filter(|activity| {
+                        matches!(activity.kind, ActivityKind::Tool | ActivityKind::Bash)
+                    })
+                    .map(|activity| activity.state)
+            })
+            .or(settled)
+            .unwrap_or(match conversation.phase {
+                ConversationPhase::Queued | ConversationPhase::Streaming => ActivityState::Queued,
+                ConversationPhase::WaitingForInput => ActivityState::WaitingForInput,
+                ConversationPhase::Aborted => ActivityState::Cancelled,
+                _ => ActivityState::Interrupted,
+            })
     }
 
     #[cfg(test)]

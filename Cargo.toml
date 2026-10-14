@@ -27,6 +27,8 @@ unic-langid = "=0.9.6"
 sys-locale = "=0.3.2"
 jiff = "=0.2.35"
 base64 = "=0.22.1"
+alacritty_terminal = "=0.25.1"
+portable-pty = "=0.9.0"
 
 fluent-syntax = "=0.12.0"
 tempfile = "3.15"

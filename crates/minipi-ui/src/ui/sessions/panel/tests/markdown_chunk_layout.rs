@@ -392,7 +392,9 @@ fn history_scroll_remeasures_into_the_same_layout_version(cx: &mut TestAppContex
         !retired.current[last],
         "the offscreen tail is a stale estimate"
     );
-    let total: f32 = retired.heights.iter().flatten().copied().sum::<f32>() + (last as f32) * 8.;
+    let metrics = metrics();
+    let gap = metrics.paragraph_gap_rems * f32::from(metrics.rem_size);
+    let total: f32 = retired.heights.iter().flatten().copied().sum::<f32>() + (last as f32) * gap;
 
     let replacements = document_state_replacements();
     let fragments = fragment_builds_for(owner);

@@ -1,9 +1,11 @@
 //! Panel identity and payload validation; no recursive layout state lives here.
-use super::{WorkspaceFileId, WorkspaceTabKey};
+use super::{WorkspaceFileId, WorkspaceTabKey, WorkspaceTerminalId};
 use crate::SessionId;
 use serde_json::Value;
 use std::fmt;
 
+#[cfg(test)]
+mod agent_tests;
 mod payload_wire;
 use payload_wire::{FuturePanelFieldsWire, PanelKindWire};
 pub use payload_wire::{KnownPanelPayloadWire, PanelPayloadWire};
@@ -14,26 +16,44 @@ pub const MAX_OPEN_TABS: usize = 256;
 pub const MAX_EXPANDED_PATHS: usize = 4096;
 pub const MAX_PANEL_PAYLOAD_BYTES: usize = 16 * 1024;
 pub const SESSION_PANEL_NAME: &str = "MiniPiSessionPanel";
+pub const SUBAGENTS_PANEL_NAME: &str = "MiniPiSubagentsPanel";
+pub const AGENT_PANEL_NAME: &str = "MiniPiAgentPanel";
 pub const FILE_PANEL_NAME: &str = "MiniPiFilePanel";
+pub const TERMINAL_PANEL_NAME: &str = "MiniPiTerminalPanel";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum WorkspacePanelPayload {
     Session(SessionId),
+    Subagents(SessionId),
+    Agent {
+        session_id: SessionId,
+        identity: crate::session::subagents::observation::ObservationIdentity,
+    },
     File(WorkspaceFileId),
+    Terminal(WorkspaceTerminalId),
 }
 
 impl WorkspacePanelPayload {
     pub fn key(&self) -> WorkspaceTabKey {
         match self {
             Self::Session(session_id) => WorkspaceTabKey::session(session_id.clone()),
+            Self::Subagents(session_id) => WorkspaceTabKey::subagents(session_id.clone()),
+            Self::Agent {
+                session_id,
+                identity,
+            } => WorkspaceTabKey::agent(session_id.clone(), identity.clone()),
             Self::File(path) => WorkspaceTabKey::file(path.clone()),
+            Self::Terminal(id) => WorkspaceTabKey::terminal(id.clone()),
         }
     }
 
     pub fn panel_name(&self) -> &'static str {
         match self {
             Self::Session(_) => SESSION_PANEL_NAME,
+            Self::Subagents(_) => SUBAGENTS_PANEL_NAME,
+            Self::Agent { .. } => AGENT_PANEL_NAME,
             Self::File(_) => FILE_PANEL_NAME,
+            Self::Terminal(_) => TERMINAL_PANEL_NAME,
         }
     }
 }
@@ -50,6 +70,8 @@ pub enum PanelPayloadError {
     NotAnObject,
     MissingKind,
     InvalidSessionId,
+    InvalidAgentIdentity,
+    InvalidTerminalId,
     InvalidFilePath(String),
     UnexpectedField(String),
     PanelNameMismatch,
@@ -63,6 +85,12 @@ impl fmt::Display for PanelPayloadError {
             Self::MissingKind => formatter.write_str("panel payload has no string kind"),
             Self::InvalidSessionId => {
                 formatter.write_str("panel payload has an invalid session id")
+            }
+            Self::InvalidAgentIdentity => {
+                formatter.write_str("panel payload has an invalid agent execution identity")
+            }
+            Self::InvalidTerminalId => {
+                formatter.write_str("panel payload has an invalid terminal id")
             }
             Self::InvalidFilePath(error) => {
                 write!(formatter, "panel payload path is invalid: {error}")
@@ -84,8 +112,21 @@ pub fn encode_panel_payload(payload: &WorkspacePanelPayload) -> Value {
         WorkspacePanelPayload::Session(session_id) => KnownPanelPayloadWire::Session {
             session_id: serde_json::to_value(session_id).expect("session id serializes"),
         },
+        WorkspacePanelPayload::Subagents(session_id) => KnownPanelPayloadWire::Subagents {
+            session_id: serde_json::to_value(session_id).expect("session id serializes"),
+        },
+        WorkspacePanelPayload::Agent {
+            session_id,
+            identity,
+        } => KnownPanelPayloadWire::Agent {
+            session_id: serde_json::to_value(session_id).expect("session id serializes"),
+            identity: serde_json::to_value(identity).expect("agent identity serializes"),
+        },
         WorkspacePanelPayload::File(path) => KnownPanelPayloadWire::File {
             path: serde_json::to_value(path).expect("workspace file id serializes"),
+        },
+        WorkspacePanelPayload::Terminal(id) => KnownPanelPayloadWire::Terminal {
+            terminal_id: serde_json::to_value(id).expect("terminal id serializes"),
         },
     };
     serde_json::to_value(wire).expect("panel payload contains only JSON values")
@@ -105,6 +146,57 @@ pub fn decode_panel_payload(value: &Value) -> Result<DecodedPanelPayload, PanelP
     let wire: PanelPayloadWire = serde_json::from_value(value.clone())
         .expect("unknown panel payloads retain any JSON value");
     match wire {
+        PanelPayloadWire::Known(KnownPanelPayloadWire::Agent {
+            session_id,
+            identity,
+        }) => {
+            reject_unexpected_fields(object.keys(), &["kind", "sessionId", "identity"])?;
+            let session_id = session_id
+                .as_str()
+                .filter(|id| !id.is_empty() && id.len() <= 512 && !id.chars().any(char::is_control))
+                .ok_or(PanelPayloadError::InvalidSessionId)?;
+            let fields = identity
+                .as_object()
+                .ok_or(PanelPayloadError::InvalidAgentIdentity)?;
+            reject_unexpected_fields(
+                fields.keys(),
+                &["ownerSessionUuid", "providerId", "runId", "nodeId"],
+            )?;
+            let identity: crate::session::subagents::observation::ObservationIdentity =
+                serde_json::from_value(identity)
+                    .map_err(|_| PanelPayloadError::InvalidAgentIdentity)?;
+            if identity.owner_session_uuid != session_id {
+                return Err(PanelPayloadError::InvalidAgentIdentity);
+            }
+            if [
+                &identity.owner_session_uuid,
+                &identity.provider_id,
+                &identity.run_id,
+                &identity.node_id,
+            ]
+            .iter()
+            .any(|value| {
+                value.is_empty()
+                    || value.encode_utf16().count() > 256
+                    || value.chars().any(char::is_control)
+            }) {
+                return Err(PanelPayloadError::InvalidAgentIdentity);
+            }
+            Ok(DecodedPanelPayload::Known(WorkspacePanelPayload::Agent {
+                session_id: SessionId::new(session_id),
+                identity,
+            }))
+        }
+        PanelPayloadWire::Known(KnownPanelPayloadWire::Subagents { session_id }) => {
+            reject_unexpected_fields(object.keys(), &["kind", "sessionId"])?;
+            let session_id = session_id
+                .as_str()
+                .filter(|id| !id.is_empty() && id.len() <= 512 && !id.chars().any(char::is_control))
+                .ok_or(PanelPayloadError::InvalidSessionId)?;
+            Ok(DecodedPanelPayload::Known(
+                WorkspacePanelPayload::Subagents(SessionId::new(session_id)),
+            ))
+        }
         PanelPayloadWire::Known(KnownPanelPayloadWire::Session { session_id }) => {
             reject_unexpected_fields(object.keys(), &["kind", "sessionId"])?;
             let session_id = session_id
@@ -124,6 +216,17 @@ pub fn decode_panel_payload(value: &Value) -> Result<DecodedPanelPayload, PanelP
                 .map_err(|error| PanelPayloadError::InvalidFilePath(error.to_string()))?;
             Ok(DecodedPanelPayload::Known(WorkspacePanelPayload::File(
                 path,
+            )))
+        }
+        PanelPayloadWire::Known(KnownPanelPayloadWire::Terminal { terminal_id }) => {
+            reject_unexpected_fields(object.keys(), &["kind", "id"])?;
+            let id = terminal_id
+                .as_str()
+                .ok_or(PanelPayloadError::InvalidTerminalId)?;
+            let id =
+                WorkspaceTerminalId::parse(id).map_err(|_| PanelPayloadError::InvalidTerminalId)?;
+            Ok(DecodedPanelPayload::Known(WorkspacePanelPayload::Terminal(
+                id,
             )))
         }
         PanelPayloadWire::Unknown(_) => {
@@ -185,8 +288,18 @@ mod tests {
                 json!({"kind": "session", "sessionId": "s-1"}),
             ),
             (
+                WorkspacePanelPayload::Subagents(SessionId::new("s-1")),
+                json!({"kind": "subagents", "sessionId": "s-1"}),
+            ),
+            (
                 WorkspacePanelPayload::File(WorkspaceFileId::new("./src/main.rs").unwrap()),
                 json!({"kind": "file", "path": "src/main.rs"}),
+            ),
+            (
+                WorkspacePanelPayload::Terminal(
+                    WorkspaceTerminalId::parse("terminal-one").unwrap(),
+                ),
+                json!({"kind": "terminal", "id": "terminal-one"}),
             ),
         ] {
             assert_eq!(encode_panel_payload(&payload), expected);
@@ -317,6 +430,31 @@ mod tests {
         assert_eq!(
             decode_panel_payload(&oversized),
             Err(PanelPayloadError::TooLarge)
+        );
+    }
+
+    #[test]
+    fn terminal_payload_rejects_missing_invalid_identity_and_unexpected_fields() {
+        for id in [
+            Value::Null,
+            json!(42),
+            json!(""),
+            json!("with space"),
+            json!("\n"),
+            json!("x".repeat(129)),
+        ] {
+            assert_eq!(
+                decode_panel_payload(&json!({"kind": "terminal", "id": id})),
+                Err(PanelPayloadError::InvalidTerminalId)
+            );
+        }
+        assert_eq!(
+            decode_panel_payload(&json!({"kind": "terminal"})),
+            Err(PanelPayloadError::InvalidTerminalId)
+        );
+        assert_eq!(
+            decode_panel_payload(&json!({"kind": "terminal", "id": "one", "shell": "/bin/zsh"})),
+            Err(PanelPayloadError::UnexpectedField("shell".into()))
         );
     }
 }

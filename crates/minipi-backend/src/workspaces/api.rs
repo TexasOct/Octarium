@@ -6,7 +6,7 @@
 //! change.
 
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use minipi_api::commands::CommandResult;
 use minipi_api::error::{BackendError, ErrorCode};
@@ -26,15 +26,50 @@ mod tests;
 
 /// Durable registry mutations. Each call validates and persists the candidate
 /// document before returning, so a reported identity is already durable.
+/// Clones serialize mutations through the same registry state.
+#[derive(Clone)]
 pub struct WorkspaceRegistryAdapter {
     paths: SplitStorePaths,
     backend_key: WorkspaceRegistryKey,
-    state: Mutex<AdapterState>,
+    state: Arc<Mutex<AdapterState>>,
 }
 
 struct AdapterState {
     generation: String,
     state: BackendStateV1,
+}
+
+/// Contention is an unstarted read, distinct from a missing registry target.
+pub enum RegistryAccess<T> {
+    Ready(T),
+    WouldBlock,
+}
+
+/// The final, original-intent deletion. Client references must already have
+/// been retired; this call never rebases authority or expands project members.
+#[derive(Clone, Debug)]
+pub struct CapturedRegistryRemoval {
+    pub authority: minipi_api::commands::CapturedRegistryAuthority,
+    pub workspaces: Vec<WorkspaceId>,
+    pub project: Option<ProjectId>,
+    pub deadline: std::time::Instant,
+}
+
+#[derive(Clone, Debug)]
+pub struct RegistryRemovalReceipt {
+    pub backend_id: minipi_api::BackendId,
+    pub generation: String,
+    pub original_revision: u64,
+    pub revision: u64,
+    pub removed: Vec<WorkspaceDefinition>,
+    pub project: Option<ProjectMetadata>,
+}
+
+#[derive(Clone, Debug)]
+pub struct RegistryRemovalFailure {
+    pub error: BackendError,
+    /// A write was attempted; failed acknowledgment does not prove no effect.
+    pub effect_uncertain: bool,
 }
 
 /// The local backend identity plus its active generation directory.
@@ -45,6 +80,279 @@ pub struct WorkspaceRegistryKey {
 }
 
 impl WorkspaceRegistryAdapter {
+    /// Nonblocking, in-memory publication fence for the original application
+    /// owner's deferred GUI cleanup. The caller must still match its captured
+    /// owner/controller/resources. No disk access or split-store waits here.
+    /// Keep the callback short: no client writes, retirement or physical joins.
+    pub fn with_removal_receipt<T>(
+        &self,
+        receipt: &RegistryRemovalReceipt,
+        publish: impl FnOnce() -> T,
+    ) -> Result<T, BackendError> {
+        let guard = self.state.try_lock().map_err(|error| match error {
+            std::sync::TryLockError::WouldBlock => {
+                BackendError::new(ErrorCode::Busy, "registry publication is contended")
+            }
+            std::sync::TryLockError::Poisoned(_) => {
+                BackendError::new(ErrorCode::WorkerFailed, "registry ownership is poisoned")
+            }
+        })?;
+        if receipt.backend_id != guard.state.backend_id
+            || receipt.generation != guard.generation
+            || receipt.revision != guard.state.revision
+            || receipt.original_revision.checked_add(1) != Some(receipt.revision)
+            || receipt
+                .removed
+                .iter()
+                .any(|row| guard.state.workspaces.contains_key(&row.id))
+            || receipt
+                .project
+                .as_ref()
+                .is_some_and(|row| guard.state.projects.contains_key(&row.id))
+        {
+            return Err(BackendError::new(
+                ErrorCode::StaleRevision,
+                "removed registry publication was replaced",
+            ));
+        }
+        Ok(publish())
+    }
+
+    /// Background-only final deletion, after retirement and the exact client
+    /// acknowledgment. Both guards cover compare, one write and publication,
+    /// never physical retirement or client flushing.
+    pub fn remove_captured(
+        &self,
+        removal: CapturedRegistryRemoval,
+    ) -> Result<RegistryRemovalReceipt, RegistryRemovalFailure> {
+        let reject = |error| RegistryRemovalFailure {
+            error,
+            effect_uncertain: false,
+        };
+        let expired = || {
+            BackendError::new(
+                ErrorCode::DeadlineExceeded,
+                "original registry removal deadline exceeded",
+            )
+        };
+        if std::time::Instant::now() >= removal.deadline {
+            return Err(reject(expired()));
+        }
+        let mut guard = self.state.try_lock().map_err(|error| {
+            reject(match error {
+                std::sync::TryLockError::WouldBlock => {
+                    BackendError::new(ErrorCode::Busy, "registry ownership is contended")
+                }
+                std::sync::TryLockError::Poisoned(_) => {
+                    BackendError::new(ErrorCode::WorkerFailed, "registry ownership is poisoned")
+                }
+            })
+        })?;
+        let _write = crate::persistence::SPLIT_STORE_WRITE_LOCK
+            .try_lock()
+            .map_err(|error| {
+                reject(match error {
+                    std::sync::TryLockError::WouldBlock => {
+                        BackendError::new(ErrorCode::Busy, "registry durable mutation is contended")
+                    }
+                    std::sync::TryLockError::Poisoned(_) => BackendError::new(
+                        ErrorCode::WorkerFailed,
+                        "split-state write ownership is poisoned",
+                    ),
+                })
+            })?;
+        let mut current = self.read_current(&guard.generation).map_err(reject)?;
+        let expected = &removal.authority;
+        if expected.backend_id != current.backend_id
+            || expected.generation != current.generation
+            || expected.revision != current.revision
+            || expected.projects != current.projects
+            || expected.workspaces != current.workspaces
+        {
+            return Err(reject(BackendError::new(
+                ErrorCode::StaleRevision,
+                "original registry authority changed",
+            )));
+        }
+        let ids: std::collections::HashSet<_> = removal.workspaces.iter().cloned().collect();
+        if ids.len() != removal.workspaces.len()
+            || ids.iter().any(|id| !current.workspaces.contains_key(id))
+        {
+            return Err(reject(BackendError::new(
+                ErrorCode::InvalidInput,
+                "captured removal scope is invalid",
+            )));
+        }
+        let project = removal
+            .project
+            .as_ref()
+            .map(|id| {
+                current.projects.get(id).cloned().ok_or_else(|| {
+                    reject(BackendError::new(
+                        ErrorCode::InvalidInput,
+                        "captured project is absent",
+                    ))
+                })
+            })
+            .transpose()?;
+        if let Some(project) = &project {
+            let members: std::collections::HashSet<_> = current
+                .workspaces
+                .values()
+                .filter(|row| row.project_id == project.id)
+                .map(|row| row.id.clone())
+                .collect();
+            if members != ids {
+                return Err(reject(BackendError::new(
+                    ErrorCode::InvalidInput,
+                    "captured project membership is incomplete",
+                )));
+            }
+        } else if ids.is_empty() {
+            return Err(reject(BackendError::new(
+                ErrorCode::InvalidInput,
+                "empty workspace removal",
+            )));
+        }
+        let removed = removal
+            .workspaces
+            .iter()
+            .map(|id| current.workspaces[id].clone())
+            .collect();
+        current
+            .mutate(|candidate| {
+                for id in &ids {
+                    candidate.workspaces.remove(id);
+                }
+                if let Some(project) = &project {
+                    candidate.projects.remove(&project.id);
+                }
+                Ok(())
+            })
+            .map_err(|error| reject(backend_state_error(error)))?;
+        // A later client update may have referenced an original row again.
+        // Never publish an invalid pair or erase those preferences here.
+        let activation = crate::persistence::load_activation(&self.paths)
+            .map_err(|error| reject(migration_error(error)))?
+            .ok_or_else(|| {
+                reject(BackendError::new(
+                    ErrorCode::NotFound,
+                    "no activation manifest",
+                ))
+            })?;
+        let published = crate::persistence::read_generation(&self.paths, &activation)
+            .map_err(|error| reject(migration_error(error)))?;
+        published
+            .client_state
+            .validate_against_registry(&current)
+            .map_err(|error| {
+                reject(BackendError::new(
+                    ErrorCode::StaleRevision,
+                    format!("client references changed after removal: {error}"),
+                ))
+            })?;
+        if std::time::Instant::now() >= removal.deadline {
+            return Err(reject(expired()));
+        }
+        write_document(&self.paths.backend_state_path(&guard.generation), &current).map_err(
+            |error| RegistryRemovalFailure {
+                error: BackendError::new(
+                    ErrorCode::WriteFailed,
+                    format!("failed to persist captured removal: {error}"),
+                ),
+                effect_uncertain: true,
+            },
+        )?;
+        let receipt = RegistryRemovalReceipt {
+            backend_id: current.backend_id.clone(),
+            generation: current.generation.clone(),
+            original_revision: expected.revision,
+            revision: current.revision,
+            removed,
+            project,
+        };
+        guard.state = current;
+        Ok(receipt)
+    }
+
+    /// Backend/background-only durable observation. Never call from GPUI.
+    pub(crate) fn capture_release_authority(
+        &self,
+    ) -> Result<minipi_api::commands::CapturedRegistryAuthority, BackendError> {
+        self.with_release_registry(None, |current| {
+            Ok(minipi_api::commands::CapturedRegistryAuthority {
+                backend_id: current.backend_id.clone(),
+                generation: current.generation.clone(),
+                revision: current.revision,
+                projects: current.projects.clone(),
+                workspaces: current.workspaces.clone(),
+            })
+        })
+    }
+
+    /// Serialize a short effect-admission boundary against registry mutation.
+    /// Caller must not wait for retirement, physical joins or client writes.
+    pub(crate) fn with_release_authority<T>(
+        &self,
+        expected: &minipi_api::commands::CapturedRegistryAuthority,
+        admit: impl FnOnce() -> Result<T, BackendError>,
+    ) -> Result<T, BackendError> {
+        self.with_release_registry(Some(expected), |_| admit())
+    }
+
+    fn with_release_registry<T>(
+        &self,
+        expected: Option<&minipi_api::commands::CapturedRegistryAuthority>,
+        read: impl FnOnce(&BackendStateV1) -> Result<T, BackendError>,
+    ) -> Result<T, BackendError> {
+        let guard = self.state.try_lock().map_err(|error| match error {
+            std::sync::TryLockError::WouldBlock => {
+                BackendError::new(ErrorCode::Busy, "registry ownership is contended")
+            }
+            std::sync::TryLockError::Poisoned(_) => {
+                BackendError::new(ErrorCode::WorkerFailed, "registry ownership is poisoned")
+            }
+        })?;
+        let _write = crate::persistence::SPLIT_STORE_WRITE_LOCK
+            .try_lock()
+            .map_err(|error| match error {
+                std::sync::TryLockError::WouldBlock => {
+                    BackendError::new(ErrorCode::Busy, "registry durable mutation is contended")
+                }
+                std::sync::TryLockError::Poisoned(_) => BackendError::new(
+                    ErrorCode::WorkerFailed,
+                    "split-state write ownership is poisoned",
+                ),
+            })?;
+        let current = self.read_current(&guard.generation)?;
+        if let Some(expected) = expected
+            && (expected.backend_id != current.backend_id
+                || expected.generation != current.generation
+                || expected.revision != current.revision
+                || expected.projects != current.projects
+                || expected.workspaces != current.workspaces)
+        {
+            return Err(BackendError::new(
+                ErrorCode::StaleRevision,
+                "original registry authority changed",
+            ));
+        }
+        read(&current)
+    }
+
+    /// Integration controls hold the genuine producer mutex. This seam is
+    /// absent from normal builds and never manufactures registry readiness.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn hold_state_for_test(
+        &self,
+        ready: std::sync::mpsc::Sender<()>,
+        release: std::sync::mpsc::Receiver<()>,
+        watchdog: std::time::Duration,
+    ) {
+        let _guard = self.state.lock().unwrap();
+        ready.send(()).unwrap();
+        let _ = release.recv_timeout(watchdog);
+    }
     /// Migrate/load the split store and adopt the published generation.
     ///
     /// `generation` must be a fresh name; the migration writes both documents
@@ -76,10 +384,10 @@ impl WorkspaceRegistryAdapter {
                 generation,
                 backend_id,
             },
-            state: Mutex::new(AdapterState {
+            state: Arc::new(Mutex::new(AdapterState {
                 generation: published.generation.clone(),
                 state: published.backend_state,
-            }),
+            })),
         })
     }
 
@@ -107,10 +415,10 @@ impl WorkspaceRegistryAdapter {
                 generation,
                 backend_id,
             },
-            state: Mutex::new(AdapterState {
+            state: Arc::new(Mutex::new(AdapterState {
                 generation: published.generation,
                 state: published.backend_state,
-            }),
+            })),
         })
     }
 
@@ -120,20 +428,38 @@ impl WorkspaceRegistryAdapter {
     /// reporting persistence completion. It performs a real synced write, not
     /// a fabricated success.
     pub fn flush(&self) -> Result<u64, BackendError> {
-        let guard = self.state.lock().expect("registry state");
-        let AdapterState { generation, state } = &*guard;
+        let mut guard = self.state.lock().expect("registry state");
+        let AdapterState { generation, state } = &mut *guard;
+        let _write_guard = crate::persistence::SPLIT_STORE_WRITE_LOCK
+            .lock()
+            .map_err(|_| {
+                BackendError::new(ErrorCode::WriteFailed, "split-state write lock is poisoned")
+            })?;
+        let current = self.read_current(generation)?;
         let path = self.paths.backend_state_path(generation);
-        write_document(&path, state).map_err(|error| {
+        write_document(&path, &current).map_err(|error| {
             BackendError::new(
                 ErrorCode::WriteFailed,
                 format!("failed to flush registry: {error}"),
             )
         })?;
+        *state = current;
         Ok(state.revision)
     }
 
     pub fn key(&self) -> &WorkspaceRegistryKey {
         &self.backend_key
+    }
+
+    pub(crate) fn matches_address(
+        &self,
+        paths: &SplitStorePaths,
+        generation: &str,
+        backend: &minipi_api::BackendId,
+    ) -> bool {
+        self.paths.root() == paths.root()
+            && self.backend_key.generation == generation
+            && &self.backend_key.backend_id == backend
     }
 
     pub fn snapshot(&self) -> RegistrySnapshot {
@@ -142,6 +468,83 @@ impl WorkspaceRegistryAdapter {
             projects: state.state.projects.values().cloned().collect(),
             workspaces: state.state.workspaces.values().cloned().collect(),
         }
+    }
+
+    pub fn try_snapshot(&self) -> Result<RegistryAccess<RegistrySnapshot>, BackendError> {
+        Ok(match self.try_snapshot_with_revision()? {
+            RegistryAccess::Ready((_, snapshot)) => RegistryAccess::Ready(snapshot),
+            RegistryAccess::WouldBlock => RegistryAccess::WouldBlock,
+        })
+    }
+
+    /// Snapshot and revision from the same actual nonblocking registry read.
+    pub fn try_snapshot_with_revision(
+        &self,
+    ) -> Result<RegistryAccess<(u64, RegistrySnapshot)>, BackendError> {
+        let state = match self.state.try_lock() {
+            Ok(state) => state,
+            Err(std::sync::TryLockError::WouldBlock) => return Ok(RegistryAccess::WouldBlock),
+            Err(std::sync::TryLockError::Poisoned(_)) => {
+                return Err(BackendError::new(
+                    ErrorCode::WorkerFailed,
+                    "registry ownership is poisoned",
+                ));
+            }
+        };
+        Ok(RegistryAccess::Ready((
+            state.state.revision,
+            RegistrySnapshot {
+                projects: state.state.projects.values().cloned().collect(),
+                workspaces: state.state.workspaces.values().cloned().collect(),
+            },
+        )))
+    }
+
+    pub(crate) fn try_registered_access(
+        &self,
+        id: &WorkspaceId,
+    ) -> Result<RegistryAccess<Option<(WorkspaceDefinition, ProjectMetadata)>>, BackendError> {
+        let state = match self.state.try_lock() {
+            Ok(state) => state,
+            Err(std::sync::TryLockError::WouldBlock) => return Ok(RegistryAccess::WouldBlock),
+            Err(std::sync::TryLockError::Poisoned(_)) => {
+                return Err(BackendError::new(
+                    ErrorCode::WorkerFailed,
+                    "registry ownership is poisoned",
+                ));
+            }
+        };
+        Ok(RegistryAccess::Ready(
+            state.state.workspaces.get(id).and_then(|definition| {
+                state
+                    .state
+                    .projects
+                    .get(&definition.project_id)
+                    .map(|project| (definition.clone(), project.clone()))
+            }),
+        ))
+    }
+
+    /// Resolve a registered workspace definition and its owning project.
+    pub(crate) fn try_registered(
+        &self,
+        id: &WorkspaceId,
+    ) -> Result<Option<(WorkspaceDefinition, ProjectMetadata)>, BackendError> {
+        let state = self.state.try_lock().map_err(|error| match error {
+            std::sync::TryLockError::WouldBlock => {
+                BackendError::new(ErrorCode::Busy, "registry ownership is contended")
+            }
+            std::sync::TryLockError::Poisoned(_) => {
+                BackendError::new(ErrorCode::WorkerFailed, "registry ownership is poisoned")
+            }
+        })?;
+        Ok(state.state.workspaces.get(id).and_then(|definition| {
+            state
+                .state
+                .projects
+                .get(&definition.project_id)
+                .map(|project| (definition.clone(), project.clone()))
+        }))
     }
 
     /// Resolve a registered workspace definition and its owning project.
@@ -261,7 +664,14 @@ impl WorkspaceRegistryAdapter {
     ) -> Result<CommandResult, BackendError> {
         let mut guard = self.state.lock().expect("registry state");
         let AdapterState { generation, state } = &mut *guard;
-        let mut candidate = state.clone();
+        let _write_guard = crate::persistence::SPLIT_STORE_WRITE_LOCK
+            .lock()
+            .map_err(|_| {
+                BackendError::new(ErrorCode::WriteFailed, "split-state write lock is poisoned")
+            })?;
+        // The client snapshot writer may have admitted dormant membership
+        // since this adapter was opened. Start from the current durable owner.
+        let mut candidate = self.read_current(generation)?;
         let result = change(&mut candidate).map_err(backend_state_error)?;
         // Persist before publishing the in-memory change.
         let path = self.paths.backend_state_path(generation);
@@ -273,6 +683,27 @@ impl WorkspaceRegistryAdapter {
         })?;
         *state = candidate;
         Ok(result)
+    }
+
+    fn read_current(&self, generation: &str) -> Result<BackendStateV1, BackendError> {
+        let activation = crate::persistence::load_activation(&self.paths)
+            .map_err(migration_error)?
+            .ok_or_else(|| BackendError::new(ErrorCode::NotFound, "no activation manifest"))?;
+        if activation.generation != generation
+            || activation.backend_id != self.backend_key.backend_id
+        {
+            return Err(BackendError::new(
+                ErrorCode::StaleService,
+                "registry generation changed",
+            ));
+        }
+        let published = crate::persistence::read_generation(&self.paths, &activation)
+            .map_err(migration_error)?;
+        published
+            .client_state
+            .validate_against_registry(&published.backend_state)
+            .map_err(|error| BackendError::new(ErrorCode::InvalidInput, error.to_string()))?;
+        Ok(published.backend_state)
     }
 }
 
@@ -295,6 +726,7 @@ fn backend_state_error(error: BackendStateError) -> BackendError {
         }
         BackendStateError::MissingWorkspace => ErrorCode::NotFound,
         BackendStateError::DuplicateWorkspace
+        | BackendStateError::RevisionExhausted
         | BackendStateError::DuplicateWorkspaceName
         | BackendStateError::DuplicateSessionOwner
         | BackendStateError::ProjectHasWorkspaces => ErrorCode::Rejected,

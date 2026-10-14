@@ -1,5 +1,39 @@
 # Backend services and UI capabilities
 
+## Workspace selection retains backend agents
+
+The user requires running agents to survive ordinary workspace selection.
+The new [retention design](./research/workspace-agent-retention-design.md) is the
+approved B2/B3 target for implementation. It replaces the
+older plan to release sessions or replace the single host on every selection.
+Existing exact-release and host-binding receipts remain bounded evidence for
+explicit teardown/replacement; they are not cross-workspace retention evidence.
+
+An application-lifetime backend owner retains scoped workspace hosts/workers
+and one shared registry authority. UI selection changes only the foreground
+projection, with client-owned view state retained per workspace. Production
+panels must consume typed Backend state and commands before that selection route
+is activated. UI subscriptions may disappear without stopping backend work.
+Explicit close/removal and application shutdown retain exact teardown; shutdown
+must enumerate hidden workspaces as well as the selected one.
+
+Ordinary selection directly keeps tasks alive, without a confirmation or a
+keepalive toggle. Explicit teardown decisions use the existing dialog component,
+replacing the session confirmation strip between workspace header and dock.
+Section 3 of the retention design defines scoped callback identity, cancellation,
+admission and programmatic dismissal; AC-B3-K6/K7 cover the dialog interactions.
+
+The seven-section design covers proposed interfaces, a single registry/client
+writer, hidden extension/editor/queue results, rapid selection and failure rules,
+bounded acquisition, dialogs, no-frame acceptance and the serial migration. Its
+product scope is application-lifetime local retention. Daemon/remote survival
+and a new background dashboard remain outside scope. The user approved
+implementation and added workspace loading on 2026-10-12. Section 3 defines the
+readiness boundary; AC-B3-K8 covers all-session initial loading. Component scope
+and source ownership are recorded in
+[the implementation scope](./research/workspace-retention-implementation.md).
+No PASS or checkbox advance follows from implementation approval.
+
 ## Independently checked composed editor observation and retirement
 
 Fresh mapped check-recovered-editor-text-retirement.json parses with exactly
@@ -516,9 +550,13 @@ Keep local behavior explicit:
 - Product close still asks Stop and Close or Cancel for active work. Idle
   release follows the existing grace predicate. View disappearance alone does
   not execute either decision.
-- Workspace/native close prepares all owners, collects decisions, revalidates
-  tokens/generations/revisions, captures outgoing state, then commits teardown.
-  Stop failure after commit remains partial teardown; it is not rollback.
+- Ordinary workspace selection captures client state, acquires or reuses the
+  target's retained backend scope and changes the foreground view. It does not
+  prepare sessions, close dirty editors or replace the outgoing runtime owner.
+- Explicit workspace/project removal and native close prepare affected owners,
+  collect decisions, revalidate tokens/generations/revisions and capture client
+  state before teardown. Native close includes every retained workspace. Stop
+  failure after commit remains partial teardown; it is not rollback.
 - Backend retains ownership until the exact generation stop/drain receipt is
   observed. Desktop shutdown uses the existing bounded finalization policy;
   missing workers, failed schedules and timeouts cannot become success.
@@ -901,3 +939,114 @@ Acceptance remains open. Prior full panel255/5 FAILED, four settings exceptions,
 independent Copy outcome and historical protected-spec drift stay separate from
 fresh entry stability. Current layout/table prose discrepancies are retained
 without source repair. Detached internal fixture-worker join stays UNVERIFIED.
+
+## Independently accepted borrowed transcript read compatibility
+
+The actual four-key `check-committed-transcript-reader.json` records PASS with
+findings[] at HEAD `9b1f70b88fdaddb653b6356a3318198740feecfc`. Independent panel309,
+controller119 and architecture12 establish440 distinct passes; UI all-target check
+and strict UI lib/tests Clippy exit0. The
+[accepted reader record](./research/transcript-read-contract.md#independent-committed-reader-acceptance)
+retains report/log hashes, frozen-input accounting, original-test preservation,
+corrections and separate historical failures. The
+[executable UI contract](../../spec/backend/ui-module-guidelines.md#accepted-borrowed-transcript-reader)
+defines the borrowed fields, signatures, validation limits and five controls.
+
+This acceptance supersedes pending/REWORK language above only for current read
+compatibility. Both production callers still use retained legacy resources;
+public Backend snapshot tests establish compatible observation without activating
+typed owning resources, opening, settings or controllers. Projection retains
+cached payloads, provenance, sparse/completion/display keys and source bytes.
+Existing owners retain entities, disclosure, focus, navigation, scroll and drafts.
+Stock Root clears text selection on real tab mouse-down. Exact source Copy passes
+after genuine reselection; pre-tab selection survival is not established.
+
+Task status and AC checkboxes remain open, as do typed owning controller/resource/
+composer/close/switch, B2-L3/B3/B4/B5, concurrent layout/theme/Markdown acceptance,
+native/SDK/provider/remote and whole-task acceptance. Internally detached fixture
+physical join/retirement remains UNVERIFIED. No next source lease is granted.
+
+## Frozen runtime dependency composition lease
+
+The parent-approved runtime-dependencies-composition scope grants eleven Rust
+paths and three planning records. RuntimeDependencies captures a lazy adapter
+factory and offline reader. A private boxed adapter forwards every RuntimeAdapter
+method. Host composition retains identity allocation, validated roots and its
+threaded worker spawner; initial, prepared candidate and recovery composition
+clone the captured dependencies and raw session-root override. An unselected
+host invokes neither factory nor reader.
+
+AppServices retains the policy, AppView stores it before asynchronous startup,
+and the startup handler opens the Host against the result's actual metadata
+store. Existing release proof, cleanup, deadlines, client draft Arc, preference
+target and rollback inputs remain owned by their current components. New tests
+belong only to the three dedicated modules. The sole existing fixture change is
+the lazy default field in stepped_fixture; reverse removal must recover its
+original 124 lines exactly. This record makes no acceptance claim.
+
+The required full Rust UI library gate may execute the unchanged isolated
+fake_pi_for_commands fixture under the parent authority at
+/Users/texas/Workspace/.minipi-ui-recovery/continue-backend-e5sgnuun/runtime-dependencies-composition-python-fixture-adjudication.md.
+That exception covers its existing tempfile callers only. Python acceptance
+drivers, direct Python execution and other Python fixtures remain outside scope.
+
+## Accepted bounded runtime dependency composition
+
+The independent four-field checker report is PASS with findings[], SHA-256
+`2db8c24e270422813e90e6fa3c8146d8499b9d730ef4c2349756b4c72a2960bb`.
+The [accepted composition contract](../../spec/backend/runtime-dependency-composition-contract.md)
+records lazy captured policy, private seven-method forwarding, genuine
+initial/candidate/recovery host composition, and actual asynchronous startup
+adoption using the result metadata store and SavedUiState dependencies.
+Host identity, validation, release, cleanup, deadlines, and client stores retain
+their existing owners. This acceptance is limited to that increment; historical
+failures remain above. Detached physical-worker joining, typed owning/controller/
+composer/close/switch integration, B2-L/L3/B3/B4/B5, native/SDK/provider/remote,
+and whole-task gates remain open. No broader checkbox is closed.
+
+## Frozen settled-idle seam
+
+The approved runtime-settled-idle-approved-scope.md leases three existing Rust
+owners, three additive Rust modules and three planning records. Preserve the
+original pump order/count and every original test/helper body. Capture only an
+actual service Delivered/resource Applied quiet AgentSettled. Reuse host.idle_since;
+fresh settlement resets it, active semantic work clears it, and attachment or
+quiet maintenance never arms it. Preparation freezes scheduling without reviving
+retired opening/prompt authority. Real monotonic time remains production policy.
+
+At pump end, execute the existing run_once before settled maintenance. Hold the
+actual active admission mutex through final semantic reconciliation, exact lease/
+status preflight, capacity check, reservation and existing stop scheduling. Current
+batch tails and contention defer; semantic work invalidates settlement. Preserve
+the existing real 750ms deadline, worker recheck, result/drain/retirement owners,
+resource/history identities and projection constructors. A scheduling observation
+does not establish release. Private test time affects observation/maintenance only.
+
+The external writer capture retains 6479 originals/full modes, complete test/helper
+files and assertion locations, dirty patch and raw/text/NUL/cached index. Dedicated
+fixtures use public Backend and Host construction with RuntimeDependencies, real
+commands, issued receipts and controlled jobs/channels. A genuine five-second Host
+behavioral red precedes production edits. Periodic expiry, original fixture migration,
+UI/native/SDK/provider/remote and broader task acceptance remain outside this seam.
+
+The retained resource projects a real new attachment as Starting. It enters Idle
+on AgentSettled. The public attachment control follows that source contract and
+checks its retained generation across quiet ticks, observer reads and rejected
+foreign/stale settlements. A separate service-owner control makes the existing
+set_active_work(false) call and checks settled-only eligibility before and after
+grace without supplying any settled event or timestamp. It does not claim a
+publicly projected Idle attachment.
+
+## Settled-idle coverage repair
+
+The parent consumed predecessor REWORK for SI-1 and SI-2. The repair adds a real
+held get_entries control across the original settings and receipt deadlines,
+plus separate adapter NotRunning and Stopping controls at the unchanged due
+instant. Existing production behavior and all predecessor controls stay intact.
+
+The approved individually cfg(test) test_pending_command accessor borrows the
+actual retained PendingCommand. Only the new SI-1 control consumes this read
+interface. It neither correlates the receipt nor changes its context or deadline,
+and it does not exist in production builds. Removing this accessor must recover
+the complete predecessor service.rs bytes. The additive adapter defaults remain
+unchanged; status overrides affect the actual adapter seam under the runtime mutex.

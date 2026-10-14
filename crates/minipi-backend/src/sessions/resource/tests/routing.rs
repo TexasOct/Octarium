@@ -4,6 +4,7 @@ use super::{
     pi_event, resource,
 };
 use crate::domain::DiagnosticOrigin;
+mod observation;
 
 #[test]
 fn settled_runtime_release_retains_the_logical_scroll_anchor() {
@@ -18,6 +19,53 @@ fn settled_runtime_release_retains_the_logical_scroll_anchor() {
     assert_eq!(resource.runtime_state(), &RuntimeState::Dormant);
     assert_eq!(resource.drafts().prompt, "kept draft");
     assert_eq!(resource.scroll().anchor().unwrap().item_id.clone(), "row-1");
+}
+
+#[test]
+fn failed_generation_exit_requires_actual_parent_settlement() {
+    for settled in [false, true] {
+        let mut resource = resource("failed-generation");
+        resource.attach_runtime(1).unwrap();
+        resource.route_runtime_event(pi_event("failed-generation", 1, PiEvent::AgentStart));
+        resource.route_runtime_event(pi_event(
+            "failed-generation",
+            1,
+            PiEvent::MessageEnd {
+                message: crate::pi::protocol::normalize_message(
+                    json!({"role":"assistant","content":[],
+                "stopReason":"error","errorMessage":"stream failed"}),
+                ),
+            },
+        ));
+        assert_eq!(
+            resource.conversation().phase,
+            crate::domain::ConversationPhase::Failed
+        );
+        assert!(!resource.has_finished_turn());
+        if settled {
+            resource.route_runtime_event(pi_event("failed-generation", 1, PiEvent::AgentSettled));
+            assert_eq!(resource.runtime_state(), &RuntimeState::Idle);
+            assert!(resource.has_finished_turn());
+            assert!(!resource.has_active_work());
+            assert_eq!(
+                resource.request_close(Instant::now()),
+                CloseRequest::ReleaseRuntime { generation: 1 }
+            );
+        }
+        resource.note_exit(Some(0));
+        assert_eq!(
+            resource.conversation().phase,
+            crate::domain::ConversationPhase::Failed
+        );
+        if settled {
+            assert_eq!(resource.runtime_state(), &RuntimeState::Dormant);
+        } else {
+            assert!(matches!(
+                resource.runtime_state(),
+                RuntimeState::Crashed { .. }
+            ));
+        }
+    }
 }
 
 #[test]
@@ -279,6 +327,34 @@ fn idle_session_with_a_live_process_releases_its_generation_without_prompting() 
     assert!(resource.note_stopped(1));
     assert!(resource.is_disposed());
     assert!(!resource.has_runtime());
+}
+
+#[test]
+fn parent_settlement_is_observed_per_run_and_never_inherited_by_a_replacement() {
+    let mut resource = resource("parent");
+    resource.attach_runtime(1).unwrap();
+    assert!(!resource.has_observed_parent_settlement());
+    assert_eq!(
+        resource.route_runtime_event(pi_event("parent", 1, PiEvent::AgentSettled)),
+        RoutedEvent::Applied
+    );
+    assert!(resource.has_observed_parent_settlement());
+    assert_eq!(
+        resource.route_runtime_event(pi_event("parent", 1, PiEvent::AgentStart)),
+        RoutedEvent::Applied
+    );
+    assert!(!resource.has_observed_parent_settlement());
+    resource.route_runtime_event(pi_event("parent", 1, PiEvent::AgentSettled));
+    assert!(resource.has_observed_parent_settlement());
+    resource.note_exit(Some(0));
+    assert!(!resource.has_observed_parent_settlement());
+    resource.attach_runtime(2).unwrap();
+    assert!(!resource.has_observed_parent_settlement());
+    assert_eq!(
+        resource.route_runtime_event(pi_event("parent", 1, PiEvent::AgentSettled)),
+        RoutedEvent::Rejected(EventRejection::StaleGeneration)
+    );
+    assert!(!resource.has_observed_parent_settlement());
 }
 
 #[test]

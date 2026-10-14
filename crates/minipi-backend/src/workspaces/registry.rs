@@ -139,7 +139,10 @@ impl<T> OpenTabRegistry<T> {
 
     fn resolve_key(&self, key: &WorkspaceTabKey) -> Result<WorkspaceTabKey, OpenTabRegistryError> {
         match key {
-            WorkspaceTabKey::Session { .. } => Ok(key.clone()),
+            WorkspaceTabKey::Session { .. }
+            | WorkspaceTabKey::Subagents { .. }
+            | WorkspaceTabKey::Agent { .. }
+            | WorkspaceTabKey::Terminal { .. } => Ok(key.clone()),
             WorkspaceTabKey::File { path } => self
                 .resolver
                 .canonical_file_identity(path)

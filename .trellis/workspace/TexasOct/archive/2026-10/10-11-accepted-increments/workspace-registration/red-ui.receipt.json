@@ -1,0 +1,34 @@
+{
+  "name": "red-ui",
+  "args": [
+    "test",
+    "-p",
+    "minipi-ui",
+    "--lib",
+    "new_project_workspace_saves_session_layout_in_the_activated_pair",
+    "--locked",
+    "--offline",
+    "-j1",
+    "--",
+    "--test-threads=1"
+  ],
+  "start": "2026-10-11T14:36:09.787Z",
+  "end": "2026-10-11T14:36:14.484Z",
+  "exit": 101,
+  "signal": null,
+  "summary": [],
+  "stderrTail": [
+    "error[E0593]: closure is expected to take 2 arguments, but it takes 1 argument",
+    "   --> crates/minipi-ui/src/ui/app/tests/client_preferences.rs:848:5",
+    "    |",
+    "848 |     drain_until(&view, cx, |view| view.workspace.workspace_root.as_ref() == Some(&root));",
+    "    |     ^^^^^^^^^^^^^^^^^^^^^^^------^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+    "    |     |                      |",
+    "    |     |                      takes 1 argument",
+    "    |     expected closure that takes 2 arguments",
+    "",
+    "For more information about this error, try `rustc --explain E0593`.",
+    "error: could not compile `minipi-ui` (lib test) due to 1 previous error",
+    ""
+  ]
+}

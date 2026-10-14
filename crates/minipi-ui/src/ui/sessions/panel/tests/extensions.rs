@@ -22,14 +22,26 @@ fn two_panels_keep_independent_extension_dialogs_and_drafts(cx: &mut TestAppCont
     );
     render_frame(cx);
 
-    assert_eq!(
-        panel_a.read_with(cx, |panel, _| panel.bound_extension_request.clone()),
-        Some("req-a".to_owned())
-    );
-    assert_eq!(
-        panel_b.read_with(cx, |panel, _| panel.bound_extension_request.clone()),
-        Some("req-b".to_owned())
-    );
+    assert!(panel_a.read_with(cx, |panel, cx| {
+        panel.extension_binding.answer_eligible(
+            "req-a",
+            resource_a
+                .read(cx)
+                .conversation()
+                .pending_extension_request
+                .as_ref(),
+        )
+    }));
+    assert!(panel_b.read_with(cx, |panel, cx| {
+        panel.extension_binding.answer_eligible(
+            "req-b",
+            resource_b
+                .read(cx)
+                .conversation()
+                .pending_extension_request
+                .as_ref(),
+        )
+    }));
 
     focus_extension_input(&panel_a, cx);
     cx.update(|window, cx| window.input("typed into A", cx));
@@ -51,6 +63,13 @@ fn two_panels_keep_independent_extension_dialogs_and_drafts(cx: &mut TestAppCont
         "typing in one panel must not reach another panel's dialog"
     );
 
+    // The retained Editor has its own unsent bytes even for the same request.
+    panel_a.update_in(cx, |panel, window, cx| {
+        panel.extension_editor.update(cx, |editor, cx| {
+            editor.set_value("editor A\t\n\n".to_owned(), window, cx);
+        });
+    });
+
     set_extension_request(
         &resource_a,
         extension_request("req-a-2", ExtensionMethod::Input),
@@ -66,13 +85,16 @@ fn two_panels_keep_independent_extension_dialogs_and_drafts(cx: &mut TestAppCont
         "",
         "a superseding request starts from its own prefill"
     );
-    assert_eq!(
-        panel_a.read_with(cx, |panel, _| panel
-            .extension_input_drafts
-            .get("req-a")
-            .cloned()),
-        Some("typed into A".to_owned())
-    );
+    assert!(!panel_a.read_with(cx, |panel, cx| {
+        panel.extension_binding.answer_eligible(
+            "req-a",
+            resource_a
+                .read(cx)
+                .conversation()
+                .pending_extension_request
+                .as_ref(),
+        )
+    }));
 
     set_extension_request(
         &resource_a,
@@ -88,6 +110,15 @@ fn two_panels_keep_independent_extension_dialogs_and_drafts(cx: &mut TestAppCont
             .to_string()),
         "typed into A",
         "returning to an earlier request restores that request's own draft"
+    );
+    assert_eq!(
+        panel_a.read_with(cx, |panel, cx| panel
+            .extension_editor
+            .read(cx)
+            .value()
+            .to_string()),
+        "editor A\t\n\n",
+        "Editor restoration must remain independent of the Input draft"
     );
     assert_eq!(
         panel_b.read_with(cx, |panel, cx| panel

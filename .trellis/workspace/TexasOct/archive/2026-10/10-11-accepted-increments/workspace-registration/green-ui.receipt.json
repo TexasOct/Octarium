@@ -1,0 +1,34 @@
+{
+  "name": "green-ui",
+  "args": [
+    "test",
+    "-p",
+    "minipi-ui",
+    "--lib",
+    "new_project_workspace_saves_session_layout_in_the_activated_pair",
+    "--locked",
+    "--offline",
+    "-j1",
+    "--",
+    "--test-threads=1"
+  ],
+  "start": "2026-10-11T14:55:55.110Z",
+  "end": "2026-10-11T14:56:05.287Z",
+  "exit": 101,
+  "signal": null,
+  "summary": [],
+  "stderrTail": [
+    "help: consider importing one of these structs instead",
+    "   |",
+    "55 -             let registry = minipi_backend::workspaces::api::WorkspaceRegistryAdapter::open_published(",
+    "55 +             let registry = crate::workspaces::WorkspaceRegistryAdapter::open_published(",
+    "   |",
+    "55 -             let registry = minipi_backend::workspaces::api::WorkspaceRegistryAdapter::open_published(",
+    "55 +             let registry = minipi_backend::workspaces::WorkspaceRegistryAdapter::open_published(",
+    "   |",
+    "",
+    "For more information about this error, try `rustc --explain E0603`.",
+    "error: could not compile `minipi-ui` (lib test) due to 1 previous error",
+    ""
+  ]
+}

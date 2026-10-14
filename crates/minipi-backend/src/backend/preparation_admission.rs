@@ -1,0 +1,367 @@
+//! Original queued preparation ownership, separate from executed operations.
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
+
+use super::release::{SessionCapture, SessionWitness};
+use super::{CommandCompletion, LocalBackendWorker, REQUEST_CAPACITY, RetainedOutcome};
+use crate::domain::SessionId;
+use crate::sessions::service::{CaptureAttemptError, RuntimeAdapter};
+use minipi_api::requests::{PREPARATION_ADMISSION_BUDGET, RequestPhase};
+use minipi_api::{BackendError, Command, ErrorCode, RequestId, RequestPoll, WorkspaceKey};
+use minipi_domain::workspace::{ProjectMetadata, WorkspaceDefinition};
+
+const PROBE_INTERVAL: Duration = Duration::from_millis(5);
+
+#[derive(Default)]
+pub(super) struct PreparationAdmission {
+    pending: HashMap<RequestId, Pending>,
+    terminal: HashSet<RequestId>,
+}
+
+impl PreparationAdmission {
+    pub(super) fn owns_session(&self, id: &SessionId) -> bool {
+        self.pending
+            .values()
+            .any(|entry| entry.witness.iter().any(|w| &w.key.session == id))
+    }
+}
+
+struct Pending {
+    command: Command,
+    completion: CommandCompletion,
+    witness: Vec<SessionWitness>,
+    registry: (WorkspaceDefinition, ProjectMetadata),
+    authority: RegistryWitness,
+    deadline: Instant,
+    next_probe: Instant,
+}
+
+enum Draft {
+    Session {
+        capture: Box<SessionCapture>,
+        generation: Option<u64>,
+    },
+    Workspace {
+        captures: Vec<SessionCapture>,
+        leases: Vec<minipi_api::identity::RuntimeLease>,
+    },
+}
+
+enum RegistryWitness {
+    Session,
+    Workspace(minipi_api::commands::CapturedRegistryAuthority),
+}
+
+impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+    fn preparation_workspace<'a>(&self, command: &'a Command) -> &'a WorkspaceKey {
+        match command {
+            Command::PrepareSessionCloseAtBy { session, .. } => &session.workspace,
+            Command::PrepareWorkspaceReleaseBy { workspace, .. } => workspace,
+            _ => unreachable!("only bounded preparations enter this owner"),
+        }
+    }
+
+    fn logical_preparation(&self, command: &Command) -> Result<Vec<SessionWitness>, BackendError> {
+        match command {
+            Command::PrepareSessionCloseAtBy {
+                session,
+                incarnation,
+                lease,
+                ..
+            } => {
+                self.validate_observed_close(session, *incarnation, lease)?;
+                Ok(vec![self.preparation_witness(session)?])
+            }
+            Command::PrepareWorkspaceReleaseBy { workspace, .. } => {
+                self.validate_workspace(workspace)?;
+                let mut ids: Vec<_> = self.state.sessions.keys().cloned().collect();
+                ids.sort_by(|a, b| a.0.cmp(&b.0));
+                ids.into_iter()
+                    .map(|session| {
+                        self.preparation_witness(&minipi_api::SessionKey {
+                            workspace: workspace.clone(),
+                            session,
+                        })
+                    })
+                    .collect()
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn preparation_registry(
+        &self,
+        command: &Command,
+    ) -> Result<(WorkspaceDefinition, ProjectMetadata), BackendError> {
+        let workspace = self.preparation_workspace(command);
+        let (mut definition, project) = self
+            .state
+            .registry
+            .try_registered(&workspace.workspace)?
+            .ok_or_else(|| {
+            BackendError::new(
+                ErrorCode::NotFound,
+                "preparation workspace is not registered",
+            )
+        })?;
+        if let Command::PrepareSessionCloseAtBy { session, .. } = command {
+            definition.session_ids.retain(|id| id == &session.session);
+        }
+        definition.session_ids.sort_by(|a, b| a.0.cmp(&b.0));
+        Ok((definition, project))
+    }
+
+    fn preparation_draft(&self, entry: &Pending) -> Result<Draft, CaptureAttemptError> {
+        if self.state.runtime.retirement_started() {
+            return Err(BackendError::new(
+                ErrorCode::Closed,
+                "backend retirement owns preparation",
+            )
+            .into());
+        }
+        self.queue_mutation_guard(&entry.command)?;
+        self.preparation_capacity_ready()?;
+        if let RegistryWitness::Workspace(authority) = &entry.authority {
+            self.state
+                .registry
+                .with_release_authority(authority, || Ok(()))?;
+        }
+        let registry = self.preparation_registry(&entry.command)?;
+        if registry != entry.registry {
+            return Err(BackendError::new(
+                ErrorCode::StaleRevision,
+                "preparation registry identity changed",
+            )
+            .into());
+        }
+        let current = self.logical_preparation(&entry.command)?;
+        if current != entry.witness {
+            return Err(BackendError::new(
+                ErrorCode::StaleRevision,
+                "original preparation identity or membership changed",
+            )
+            .into());
+        }
+        let captures = entry
+            .witness
+            .iter()
+            .map(|w| self.try_capture_release_session(&w.key))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(match &entry.command {
+            Command::PrepareSessionCloseAtBy { session, .. } => Draft::Session {
+                capture: Box::new(captures.into_iter().next().expect("session witness")),
+                generation: self.state.runtime.generation(&session.session),
+            },
+            Command::PrepareWorkspaceReleaseBy { .. } => Draft::Workspace {
+                leases: entry
+                    .witness
+                    .iter()
+                    .filter_map(|w| self.state.runtime.lease(&w.key.session))
+                    .collect(),
+                captures,
+            },
+            _ => unreachable!(),
+        })
+    }
+
+    fn retain_preparation_completion(&mut self, completion: &CommandCompletion) {
+        let id = completion.id().clone();
+        let outcome = match completion.handle().try_poll() {
+            Ok(RequestPoll::Ready(result)) => RetainedOutcome::Command(result.map(Box::new)),
+            _ => RetainedOutcome::Expired,
+        };
+        self.state.preparations.terminal.insert(id.clone());
+        self.state.retain(id, outcome);
+    }
+
+    fn refuse_preparation(&mut self, completion: &CommandCompletion, error: BackendError) {
+        let _ = completion.refuse_before_execution(error);
+        self.retain_preparation_completion(completion);
+    }
+
+    pub(super) fn admit_preparation(
+        &mut self,
+        command: &Command,
+        completion: CommandCompletion,
+        now: Instant,
+    ) -> bool {
+        let supplied = match command {
+            Command::PrepareSessionCloseAtBy {
+                admission_deadline, ..
+            }
+            | Command::PrepareWorkspaceReleaseBy {
+                admission_deadline, ..
+            } => *admission_deadline,
+            _ => return false,
+        };
+        let deadline = supplied.min(now + PREPARATION_ADMISSION_BUDGET);
+        if now >= deadline {
+            self.refuse_preparation(&completion, expired());
+            return true;
+        }
+        if self.state.preparations.pending.len() >= REQUEST_CAPACITY {
+            self.refuse_preparation(
+                &completion,
+                BackendError::new(ErrorCode::Busy, "parked preparation capacity reached (256)"),
+            );
+            return true;
+        }
+        let logical = (|| {
+            self.queue_mutation_guard(command)?;
+            self.preparation_capacity_ready()?;
+            let witness = self.logical_preparation(command)?;
+            let registry = self.preparation_registry(command)?;
+            let authority = match command {
+                Command::PrepareWorkspaceReleaseBy { .. } => {
+                    RegistryWitness::Workspace(self.state.registry.capture_release_authority()?)
+                }
+                Command::PrepareSessionCloseAtBy { .. } => RegistryWitness::Session,
+                _ => unreachable!(),
+            };
+            Ok::<_, BackendError>((witness, registry, authority))
+        })();
+        match logical {
+            Ok((witness, registry, authority)) => self.probe_preparation(
+                Pending {
+                    command: command.clone(),
+                    completion,
+                    witness,
+                    registry,
+                    authority,
+                    deadline,
+                    next_probe: now,
+                },
+                now,
+            ),
+            Err(error) => self.refuse_preparation(&completion, error),
+        }
+        true
+    }
+
+    fn probe_preparation(&mut self, mut entry: Pending, now: Instant) {
+        match entry.completion.phase() {
+            Ok(RequestPhase::Queued) => {}
+            Ok(_) => {
+                self.retain_preparation_completion(&entry.completion);
+                return;
+            }
+            Err(error) => {
+                self.refuse_preparation(&entry.completion, error);
+                return;
+            }
+        }
+        if now >= entry.deadline {
+            self.refuse_preparation(&entry.completion, expired());
+            return;
+        }
+        match self.preparation_draft(&entry) {
+            Err(CaptureAttemptError::MutexWouldBlock) => {
+                entry.next_probe = now + PROBE_INTERVAL;
+                self.state
+                    .preparations
+                    .pending
+                    .insert(entry.completion.id().clone(), entry);
+            }
+            Err(CaptureAttemptError::Refused(error)) => {
+                self.refuse_preparation(&entry.completion, error)
+            }
+            Ok(draft) => {
+                // The complete physical proof exists while still Queued. Check
+                // real expiry again immediately before atomic execution admission.
+                if Instant::now() >= entry.deadline {
+                    self.refuse_preparation(&entry.completion, expired());
+                    return;
+                }
+                match entry.completion.begin_execution() {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        self.retain_preparation_completion(&entry.completion);
+                        return;
+                    }
+                    Err(error) => {
+                        self.refuse_preparation(&entry.completion, error);
+                        return;
+                    }
+                }
+                let result = match (entry.command, draft, entry.authority) {
+                    (
+                        Command::PrepareSessionCloseAtBy { session, .. },
+                        Draft::Session {
+                            capture,
+                            generation,
+                        },
+                        RegistryWitness::Session,
+                    ) => self.apply_session_close_draft(session, generation, *capture),
+                    (
+                        Command::PrepareWorkspaceReleaseBy { workspace, .. },
+                        Draft::Workspace { captures, leases },
+                        RegistryWitness::Workspace(authority),
+                    ) => self.apply_workspace_release_draft(workspace, leases, captures, authority),
+                    _ => unreachable!(),
+                };
+                let _ = entry.completion.complete(result);
+                self.retain_preparation_completion(&entry.completion);
+            }
+        }
+    }
+
+    pub(super) fn advance_preparation_admission(&mut self, now: Instant) -> usize {
+        let ids: Vec<_> = self
+            .state
+            .preparations
+            .pending
+            .iter()
+            .filter(|(_, entry)| {
+                now >= entry.next_probe
+                    || now >= entry.deadline
+                    || entry
+                        .completion
+                        .phase()
+                        .is_ok_and(|phase| phase == RequestPhase::Completed)
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        let mut terminal = 0;
+        for id in ids {
+            let entry = self
+                .state
+                .preparations
+                .pending
+                .remove(&id)
+                .expect("original pending entry");
+            self.probe_preparation(entry, now);
+            terminal += usize::from(!self.state.preparations.pending.contains_key(&id));
+        }
+        terminal
+    }
+
+    pub(super) fn evict_preparation_outcomes(&mut self) {
+        let evicted: Vec<_> = self
+            .state
+            .preparations
+            .terminal
+            .iter()
+            .filter(|id| !self.state.order.contains(id))
+            .cloned()
+            .collect();
+        if evicted.is_empty() {
+            return;
+        }
+        // Only these new original owners are removed; other subsystems retain
+        // their existing request/eviction semantics.
+        if let Ok(mut completions) = self.inner.command_completions.try_lock() {
+            for id in evicted {
+                self.state.preparations.terminal.remove(&id);
+                self.state.outcomes.remove(&id);
+                completions.remove(&id);
+            }
+        }
+    }
+}
+
+fn expired() -> BackendError {
+    BackendError::new(
+        ErrorCode::DeadlineExceeded,
+        "preparation admission deadline exceeded",
+    )
+}

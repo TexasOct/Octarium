@@ -1,0 +1,22 @@
+
+running 12 tests
+test old_flat_ui_owners_are_gone ... ok
+test production_include_guard_allows_only_the_scoped_performance_fixture ... ok
+test public_open_app_guard_requires_a_public_entry ... ok
+test reviewed_feature_hierarchy_exists ... ok
+test root_is_a_real_thin_facade ... ok
+test scanner_ignores_comments_and_nested_comments ... ok
+test scanner_preserves_ordinary_identifiers_containing_r ... ok
+test scanner_strips_raw_strings_and_keeps_newlines ... ok
+test service_dependency_guard_checks_paths_and_imports_without_matching_prose ... ok
+test shared_components_have_feature_consumers_without_reverse_dependencies ... ok
+test ui_uses_modules_without_implementation_includes ... ok
+test workspace_and_persistence_contracts_have_no_ui_dependencies ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s
+
+   Compiling minipi-ui v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-ui)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 25.88s
+warning: the following packages contain code that will be rejected by a future version of Rust: block v0.1.6
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 3`
+     Running tests/ui_architecture.rs (target/debug/deps/ui_architecture-1beaf2c2256dfafe)

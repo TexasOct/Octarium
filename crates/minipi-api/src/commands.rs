@@ -32,11 +32,24 @@ pub enum SettingsIntent {
     Model(ModelChoice),
     Thinking(ThinkingChoice),
 }
+/// Client-owned history provenance for restoration. A saved file stays saved
+/// when unavailable; it never falls back to a new pathless Session.
+#[derive(Clone, Debug)]
+pub enum SessionOpenSource {
+    Pathless,
+    SavedFile(PathBuf),
+}
 #[derive(Clone, Debug)]
 pub enum Command {
     /// Registers/loads history and catalogs without starting Pi.
     OpenSession {
         session: SessionKey,
+    },
+    /// Retains explicit history provenance independently of the creation root.
+    OpenSessionAt {
+        session: SessionKey,
+        source: SessionOpenSource,
+        workspace_root: PathBuf,
     },
     CreateSession {
         workspace: WorkspaceKey,
@@ -44,6 +57,12 @@ pub enum Command {
     Prompt {
         session: SessionKey,
         text: String,
+        mode: PromptMode,
+    },
+    PromptWithImages {
+        session: SessionKey,
+        text: String,
+        images: Vec<minipi_domain::session::PromptImage>,
         mode: PromptMode,
     },
     RenameSession {
@@ -61,12 +80,42 @@ pub enum Command {
     StopWork {
         lease: RuntimeLease,
     },
+    InspectSubagent {
+        lease: RuntimeLease,
+        request: minipi_domain::session::subagents::SubagentInspectRequest,
+    },
+    InspectSubagentObservation {
+        lease: RuntimeLease,
+        request: minipi_domain::session::subagents::observation::ObservationInspectRequest,
+    },
+    SteerSubagentObservation {
+        lease: RuntimeLease,
+        request: minipi_domain::session::subagents::observation::ObservationSteerRequest,
+    },
+    CancelSubagentInspection {
+        lease: RuntimeLease,
+        request_id: String,
+    },
     /// Stop/drain completion must match this exact generation.
     ReleaseSession {
         lease: RuntimeLease,
     },
     PrepareSessionClose {
         session: SessionKey,
+    },
+    /// Refuse before preparation if the observed opening or runtime changed.
+    PrepareSessionCloseAt {
+        session: SessionKey,
+        incarnation: u64,
+        lease: Option<RuntimeLease>,
+    },
+    /// Local bounded admission; retains this original request while runtime
+    /// ownership is temporarily contended, before any preparation effects.
+    PrepareSessionCloseAtBy {
+        session: SessionKey,
+        incarnation: u64,
+        lease: Option<RuntimeLease>,
+        admission_deadline: std::time::Instant,
     },
     CancelSessionClose {
         token: PreparationToken,
@@ -117,6 +166,10 @@ pub enum Command {
     PrepareWorkspaceRelease {
         workspace: WorkspaceKey,
     },
+    PrepareWorkspaceReleaseBy {
+        workspace: WorkspaceKey,
+        admission_deadline: std::time::Instant,
+    },
     ApproveWorkspaceRelease {
         token: PreparationToken,
         leases: Vec<RuntimeLease>,
@@ -140,6 +193,35 @@ pub struct DeliveryReceipt {
 pub struct ReleasePreparation {
     pub token: PreparationToken,
     pub leases: Vec<RuntimeLease>,
+    pub openings: Vec<PreparedOpening>,
+    pub registry: CapturedRegistryAuthority,
+}
+
+/// Actual immutable registry observation. Missing rows are observed absence,
+/// including genuine headless releases, rather than an authority bypass.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CapturedRegistryAuthority {
+    pub backend_id: crate::BackendId,
+    pub generation: String,
+    pub revision: u64,
+    pub projects: std::collections::HashMap<
+        minipi_domain::workspace::ProjectId,
+        minipi_domain::workspace::ProjectMetadata,
+    >,
+    pub workspaces: std::collections::HashMap<
+        minipi_domain::workspace::WorkspaceId,
+        minipi_domain::workspace::WorkspaceDefinition,
+    >,
+}
+
+/// Immutable logical transition owned by this workspace preparation.
+/// `None` is observed absence, never permission to accept an arbitrary epoch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreparedOpening {
+    pub session: SessionKey,
+    pub lease: Option<RuntimeLease>,
+    pub before: Option<u64>,
+    pub after: Option<u64>,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum QueueControlKind {
@@ -151,6 +233,8 @@ pub enum QueueControlKind {
 pub struct QueuedText {
     pub steering: Vec<String>,
     pub follow_up: Vec<String>,
+    pub steering_images: Vec<minipi_domain::session::PromptImage>,
+    pub follow_up_images: Vec<minipi_domain::session::PromptImage>,
 }
 /// Terminal operation evidence. Inspect each phase: this result can contain errors.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -173,6 +257,18 @@ pub enum CommandResult {
     SessionCreated(SessionKey),
     Delivered(DeliveryReceipt),
     QueueControlled(QueueControlReceipt),
+    InspectionDispatched {
+        lease: RuntimeLease,
+        request: minipi_domain::session::subagents::SubagentInspectRequest,
+    },
+    ObservationInspectionDispatched {
+        lease: RuntimeLease,
+        request: minipi_domain::session::subagents::observation::ObservationInspectRequest,
+    },
+    ChildSteeringDispatched {
+        lease: RuntimeLease,
+        request: minipi_domain::session::subagents::observation::ObservationSteerRequest,
+    },
     Released {
         lease: RuntimeLease,
     },

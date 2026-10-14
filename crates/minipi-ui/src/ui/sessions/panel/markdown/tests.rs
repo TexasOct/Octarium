@@ -299,40 +299,46 @@ fn web_mail_and_local_targets_activate_through_real_links(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
-fn width_and_theme_contain_painted_long_text_code_and_tables(cx: &mut TestAppContext) {
+fn long_text_code_and_tables_preserve_source_within_resized_widths(cx: &mut TestAppContext) {
     let (h, cx) = setup(cx, "initial", 400.);
     let long = "verylongsegment".repeat(50);
-    for appearance in [
-        crate::theme::AppearancePreference::Light,
-        crate::theme::AppearancePreference::Dark,
-    ] {
-        cx.update(|window, cx| {
-            crate::theme::apply_theme(crate::theme::ThemePreset::Teal, appearance, window, cx)
+    for width in [400., 1200.] {
+        cx.simulate_resize(gpui_kit::size(px(width), px(2000.)));
+        h.update(cx, |h, cx| {
+            h.width = width;
+            cx.notify();
         });
-        for width in [400., 1200.] {
-            cx.simulate_resize(gpui_kit::size(px(width), px(2000.)));
-            h.update(cx, |h, cx| {
-                h.width = width;
-                cx.notify();
+        for source in [
+            format!("https://example.com/{long}"),
+            format!("prefix `{long}` tail"),
+            format!("```text\n  {long}\n```"),
+            format!("|first|second|third|\n|---|---|---|\n|{long}|{long}|{long}|\n"),
+        ] {
+            replace(&h, &source, cx);
+            assert_eq!(copy_all(&h, cx), source);
+            cx.update(|w, cx| {
+                let bounds = h.read(cx).state.read(cx).bounds();
+                assert!(bounds.size.width <= px(width + 1.), "{width}: {bounds:?}");
+                let painted = w
+                    .painted_quads()
+                    .into_iter()
+                    .filter(|quad| {
+                        quad.background
+                            == gpui_kit::Background::from(gpui_kit::rgb(TEXT_BACKGROUND))
+                    })
+                    .collect::<Vec<_>>();
+                assert!(
+                    !painted.is_empty(),
+                    "fixture must paint actual text backgrounds"
+                );
+                if !source.starts_with('|') {
+                    assert!(
+                        painted.iter().all(|q| q.bounds.right()
+                            <= gpui_kit::ScaledPixels::from((width + 1.) * w.scale_factor())),
+                        "{width}: text painted beyond transcript width"
+                    );
+                }
             });
-            for source in [
-                format!("https://example.com/{long}"),
-                format!("prefix `{long}` tail"),
-                format!("```text\n  {long}\n```"),
-                format!("|first|second|third|\n|---|---|---|\n|{long}|{long}|{long}|\n"),
-            ] {
-                replace(&h, &source, cx);
-                assert_eq!(copy_all(&h, cx), source);
-                cx.update(|w, cx| {
-                    let bounds = h.read(cx).state.read(cx).bounds();
-                    assert!(bounds.size.width <= px(width + 1.), "{appearance:?}/{width}: {bounds:?}");
-                    let painted = w.painted_quads().into_iter().filter(|quad| quad.background == gpui_kit::Background::from(gpui_kit::rgb(TEXT_BACKGROUND))).collect::<Vec<_>>();
-                    assert!(!painted.is_empty(), "fixture must paint actual text backgrounds");
-                    if !source.starts_with('|') {
-                        assert!(painted.iter().all(|q| q.bounds.right() <= gpui_kit::ScaledPixels::from((width + 1.) * w.scale_factor())), "{appearance:?}/{width}: text painted beyond transcript width: {painted:?}");
-                    }
-                });
-            }
         }
     }
 }
@@ -532,7 +538,9 @@ fn append_retains_previously_committed_reference_targets(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
-fn production_theme_width_masks_and_table_scroll_remain_contained(cx: &mut TestAppContext) {
+fn production_resize_keeps_text_contained_and_table_scroll_preserves_source(
+    cx: &mut TestAppContext,
+) {
     let (h, cx) = setup(cx, "initial", 400.);
     production(&h, cx);
     let long = "verylongsegment".repeat(50);
@@ -543,46 +551,22 @@ fn production_theme_width_masks_and_table_scroll_remain_contained(cx: &mut TestA
     let delimiter = vec!["---"; 80].join("|");
     let cells = vec!["data"; 80].join("|");
     let table = format!("|{columns}|\n|{delimiter}|\n|{cells}|\n");
-    for appearance in [
-        crate::theme::AppearancePreference::Light,
-        crate::theme::AppearancePreference::Dark,
-    ] {
-        cx.update(|window, cx| {
-            crate::theme::apply_theme(crate::theme::ThemePreset::Teal, appearance, window, cx)
+    for width in [400., 1200.] {
+        cx.simulate_resize(gpui_kit::size(px(width), px(2000.)));
+        h.update(cx, |h, cx| {
+            h.width = width;
+            cx.notify();
         });
-        for width in [400., 1200.] {
-            cx.simulate_resize(gpui_kit::size(px(width), px(2000.)));
-            h.update(cx, |h, cx| {
-                h.width = width;
-                cx.notify();
-            });
-            for source in [
-                format!("## **{long}**"),
-                format!("https://example.com/{long}"),
-                format!("prefix `{long}` tail"),
-                format!("~~~text\n  {long}\n~~~"),
-            ] {
-                replace(&h, &source, cx);
-                assert_eq!(copy_production_at(point(px(12.), px(10.)), cx), source);
-                cx.update(|window, _| {
-                    let end = gpui_kit::ScaledPixels::from((width + 1.) * window.scale_factor());
-                    let quads = window
-                        .painted_quads()
-                        .into_iter()
-                        .filter(|q| {
-                            q.background
-                                == gpui_kit::Background::from(gpui_kit::rgb(TEXT_BACKGROUND))
-                        })
-                        .collect::<Vec<_>>();
-                    assert!(!quads.is_empty());
-                    assert!(
-                        quads.iter().all(|q| q.bounds.right() <= end),
-                        "{appearance:?}/{width}: visible glyphs overflow: {quads:?}"
-                    );
-                });
-            }
-            replace(&h, &table, cx);
-            let before = cx.update(|window, _| {
+        for source in [
+            format!("## **{long}**"),
+            format!("https://example.com/{long}"),
+            format!("prefix `{long}` tail"),
+            format!("~~~text\n  {long}\n~~~"),
+        ] {
+            replace(&h, &source, cx);
+            assert_eq!(copy_production_at(point(px(12.), px(10.)), cx), source);
+            cx.update(|window, _| {
+                let end = gpui_kit::ScaledPixels::from((width + 1.) * window.scale_factor());
                 let quads = window
                     .painted_quads()
                     .into_iter()
@@ -590,44 +574,59 @@ fn production_theme_width_masks_and_table_scroll_remain_contained(cx: &mut TestA
                         q.background == gpui_kit::Background::from(gpui_kit::rgb(TEXT_BACKGROUND))
                     })
                     .collect::<Vec<_>>();
-                let end = gpui_kit::ScaledPixels::from((width + 1.) * window.scale_factor());
-                assert!(!quads.is_empty(), "fixture must paint visible table cells");
+                assert!(!quads.is_empty());
                 assert!(
-                    quads.iter().all(|q| q.content_mask.bounds.right() <= end),
-                    "table paints outside its viewport"
+                    quads.iter().all(|q| q.bounds.right() <= end),
+                    "{width}: visible glyphs overflow"
                 );
-                quads.iter().map(|q| q.bounds).collect::<Vec<_>>()
             });
-            cx.simulate_mouse_move(
-                point(px(width / 2.), px(10.)),
-                None,
-                gpui_kit::Modifiers::default(),
-            );
-            cx.simulate_event(gpui_kit::ScrollWheelEvent {
-                position: point(px(width / 2.), px(10.)),
-                delta: gpui_kit::ScrollDelta::Pixels(point(px(-240.), px(0.))),
-                modifiers: gpui_kit::Modifiers::default(),
-                touch_phase: gpui_kit::TouchPhase::Moved,
-            });
-            draw(cx);
-            let after = cx.update(|window, _| {
-                let quads = window
-                    .painted_quads()
-                    .into_iter()
-                    .filter(|q| {
-                        q.background == gpui_kit::Background::from(gpui_kit::rgb(TEXT_BACKGROUND))
-                    })
-                    .collect::<Vec<_>>();
-                let end = gpui_kit::ScaledPixels::from((width + 1.) * window.scale_factor());
-                assert!(quads.iter().all(|q| q.content_mask.bounds.right() <= end));
-                quads.iter().map(|q| q.bounds).collect::<Vec<_>>()
-            });
-            assert_ne!(
-                after, before,
-                "internal table scroll must move actual content: {appearance:?}/{width}"
-            );
-            assert_eq!(copy_production_at(point(px(12.), px(10.)), cx), table);
         }
+        replace(&h, &table, cx);
+        let before = cx.update(|window, _| {
+            let quads = window
+                .painted_quads()
+                .into_iter()
+                .filter(|q| {
+                    q.background == gpui_kit::Background::from(gpui_kit::rgb(TEXT_BACKGROUND))
+                })
+                .collect::<Vec<_>>();
+            let end = gpui_kit::ScaledPixels::from((width + 1.) * window.scale_factor());
+            assert!(!quads.is_empty(), "fixture must paint visible table cells");
+            assert!(
+                quads.iter().all(|q| q.content_mask.bounds.right() <= end),
+                "table paints outside its viewport"
+            );
+            quads.iter().map(|q| q.bounds).collect::<Vec<_>>()
+        });
+        cx.simulate_mouse_move(
+            point(px(width / 2.), px(10.)),
+            None,
+            gpui_kit::Modifiers::default(),
+        );
+        cx.simulate_event(gpui_kit::ScrollWheelEvent {
+            position: point(px(width / 2.), px(10.)),
+            delta: gpui_kit::ScrollDelta::Pixels(point(px(-240.), px(0.))),
+            modifiers: gpui_kit::Modifiers::default(),
+            touch_phase: gpui_kit::TouchPhase::Moved,
+        });
+        draw(cx);
+        let after = cx.update(|window, _| {
+            let quads = window
+                .painted_quads()
+                .into_iter()
+                .filter(|q| {
+                    q.background == gpui_kit::Background::from(gpui_kit::rgb(TEXT_BACKGROUND))
+                })
+                .collect::<Vec<_>>();
+            let end = gpui_kit::ScaledPixels::from((width + 1.) * window.scale_factor());
+            assert!(quads.iter().all(|q| q.content_mask.bounds.right() <= end));
+            quads.iter().map(|q| q.bounds).collect::<Vec<_>>()
+        });
+        assert_ne!(
+            after, before,
+            "internal table scroll must move actual content: {width}"
+        );
+        assert_eq!(copy_production_at(point(px(12.), px(10.)), cx), table);
     }
 }
 

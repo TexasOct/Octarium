@@ -23,46 +23,16 @@ impl SessionPanel {
             .conversation()
             .pending_extension_request
             .clone();
-        let request_id = request.as_ref().map(|request| request.id.clone());
-        if request_id == self.bound_extension_request {
+        let input = self.extension_input.read(cx).value().to_string();
+        let editor = self.extension_editor.read(cx).value().to_string();
+        let Some(values) = self
+            .extension_binding
+            .sync(request.as_ref(), &input, &editor)
+        else {
             return;
-        }
-        if request_id.is_none() {
-            // The dialog was answered or expired. Drop the archived answer for
-            // the finished request rather than resurrecting it under an id that
-            // never returns, and clear both widgets so the next request starts
-            // from its own prefill.
-            if let Some(previous) = self.bound_extension_request.take() {
-                self.extension_input_drafts.remove(&previous);
-                self.extension_editor_drafts.remove(&previous);
-            }
-            self.extension_input.update(cx, |input, cx| {
-                input.set_value(String::new(), window, cx);
-            });
-            self.extension_editor.update(cx, |editor, cx| {
-                editor.set_value(String::new(), window, cx);
-            });
-            return;
-        }
-        if let Some(previous) = self.bound_extension_request.take() {
-            let input = self.extension_input.read(cx).value().to_string();
-            let editor = self.extension_editor.read(cx).value().to_string();
-            self.extension_input_drafts.insert(previous.clone(), input);
-            self.extension_editor_drafts.insert(previous, editor);
-        }
-        self.bound_extension_request = request_id.clone();
-        let value = request_id
-            .as_ref()
-            .and_then(|id| {
-                self.extension_input_drafts
-                    .get(id)
-                    .or_else(|| self.extension_editor_drafts.get(id))
-                    .cloned()
-            })
-            .or_else(|| request.as_ref().and_then(|request| request.prefill.clone()))
-            .unwrap_or_default();
+        };
         self.extension_input.update(cx, |input, cx| {
-            input.set_value(value.clone(), window, cx);
+            input.set_value(values.input, window, cx);
             if let Some(request) = &request {
                 input.set_placeholder(
                     request.placeholder.clone().unwrap_or_else(|| {
@@ -74,7 +44,7 @@ impl SessionPanel {
             }
         });
         self.extension_editor.update(cx, |editor, cx| {
-            editor.set_value(value, window, cx);
+            editor.set_value(values.editor, window, cx);
         });
     }
 
@@ -84,15 +54,14 @@ impl SessionPanel {
         value: Value,
         cx: &mut Context<Self>,
     ) {
-        if self.bound_extension_request.as_deref() != Some(request_id)
-            || self
-                .resource
+        if !self.extension_binding.answer_eligible(
+            request_id,
+            self.resource
                 .read(cx)
                 .conversation()
                 .pending_extension_request
-                .as_ref()
-                .is_none_or(|request| request.id != request_id)
-        {
+                .as_ref(),
+        ) {
             self.notice = Some(SessionNotice::warning(UiText::message(
                 MessageId::SessionExtensionStale,
             )));
@@ -106,9 +75,9 @@ impl SessionPanel {
             cx.notify();
             return;
         };
-        if sink(&self.session_id, value, cx) {
-            self.extension_input_drafts.remove(request_id);
-            self.extension_editor_drafts.remove(request_id);
+        let accepted = sink(&self.session_id, value, cx);
+        self.extension_binding.answer_result(request_id, accepted);
+        if accepted {
             self.notice = None;
         } else {
             self.notice = Some(SessionNotice::error(UiText::message(

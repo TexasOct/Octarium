@@ -143,6 +143,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
         self.ensure_opening_workspace(&key.workspace)?;
         let summary = self.dormant_summary(key)?;
+        self.retain_session_summary(key, summary)
+    }
+
+    fn retain_session_summary(
+        &mut self,
+        key: &SessionKey,
+        summary: SessionSummary,
+    ) -> Result<bool, BackendError> {
         self.state
             .runtime
             .open(key.workspace.clone(), summary.clone());
@@ -218,6 +226,68 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(super) fn open_session(&mut self, key: SessionKey) -> Result<CommandResult, BackendError> {
         self.validate_session(&key)?;
         self.retain_session(&key)?;
+        Ok(CommandResult::SessionOpened(key))
+    }
+
+    pub(super) fn open_session_at(
+        &mut self,
+        key: SessionKey,
+        source: minipi_api::commands::SessionOpenSource,
+        workspace_root: PathBuf,
+    ) -> Result<CommandResult, BackendError> {
+        self.validate_session(&key)?;
+        if self.is_open(&key.session) {
+            return Ok(CommandResult::SessionOpened(key));
+        }
+        self.ensure_opening_workspace(&key.workspace)?;
+        if !workspace_root.is_absolute() {
+            return Err(super::opening::session_error(
+                &key,
+                ErrorCode::InvalidInput,
+                "opening workspace root must be absolute",
+            ));
+        }
+        let session_file = match source {
+            minipi_api::commands::SessionOpenSource::Pathless => None,
+            minipi_api::commands::SessionOpenSource::SavedFile(path) if path.is_absolute() => {
+                Some(path)
+            }
+            minipi_api::commands::SessionOpenSource::SavedFile(_) => {
+                return Err(super::opening::session_error(
+                    &key,
+                    ErrorCode::InvalidInput,
+                    "saved Session source must be absolute",
+                ));
+            }
+        };
+        let summary = SessionSummary {
+            id: key.session.clone(),
+            session_file,
+            workspace_root: {
+                let canonical = workspace_root.canonicalize().map_err(|_| {
+                    super::opening::session_error(
+                        &key,
+                        ErrorCode::NotFound,
+                        "opening workspace is unavailable",
+                    )
+                })?;
+                if canonical != self.state.files.service().root() {
+                    return Err(super::opening::session_error(
+                        &key,
+                        ErrorCode::WrongBackend,
+                        "opening workspace root changed",
+                    ));
+                }
+                workspace_root
+            },
+            name: None,
+            first_message: None,
+            name_display: None,
+            last_activity: 0,
+            runtime_state: crate::domain::RuntimeState::Dormant,
+            unread_activity: false,
+        };
+        self.retain_session_summary(&key, summary)?;
         Ok(CommandResult::SessionOpened(key))
     }
 
@@ -582,6 +652,54 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         ))
     }
 
+    pub(super) fn prepare_session_close_at(
+        &mut self,
+        session: SessionKey,
+        incarnation: u64,
+        lease: Option<RuntimeLease>,
+    ) -> Result<CommandResult, BackendError> {
+        self.validate_observed_close(&session, incarnation, &lease)?;
+        self.prepare_session_close(session)
+    }
+
+    pub(super) fn validate_observed_close(
+        &self,
+        session: &SessionKey,
+        incarnation: u64,
+        lease: &Option<RuntimeLease>,
+    ) -> Result<(), BackendError> {
+        self.validate_session(session)?;
+        if incarnation == 0
+            || self.state.opening.open_epochs.get(&session.session) != Some(&incarnation)
+        {
+            return Err(super::opening::session_error(
+                session,
+                ErrorCode::StaleRevision,
+                "observed Session opening changed",
+            ));
+        }
+        if let Some(lease) = lease {
+            self.service_id().validate_service(&lease.service)?;
+            if &lease.session != session || lease.generation == 0 {
+                return Err(super::opening::session_error(
+                    session,
+                    ErrorCode::StaleGeneration,
+                    "observed close lease changed",
+                ));
+            }
+        }
+        if self.state.runtime.generation(&session.session)
+            != lease.as_ref().map(|lease| lease.generation)
+        {
+            return Err(super::opening::session_error(
+                session,
+                ErrorCode::StaleGeneration,
+                "observed Session runtime changed",
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn prepare_session_close(
         &mut self,
         session: SessionKey,
@@ -591,14 +709,25 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             return Err(BackendError::new(ErrorCode::NotOpen, "session is not open"));
         }
         self.ensure_preparation_capacity()?;
-        // Preparation captures authority after retiring unsent prompt work.
+        // Runtime acquisition must succeed before retiring accepted prompt work.
+        let generation = self.state.runtime.generation(&session.session);
+        let capture = self.capture_release_session(&session)?;
+        self.apply_session_close_draft(session, generation, capture)
+    }
+
+    pub(super) fn apply_session_close_draft(
+        &mut self,
+        session: SessionKey,
+        generation: Option<u64>,
+        capture: super::release::SessionCapture,
+    ) -> Result<CommandResult, BackendError> {
+        self.ensure_preparation_capacity()?;
         self.reject_prompt(
             &session.session,
             ErrorCode::Rejected,
             "session close is prepared",
         );
-        let generation = self.state.runtime.generation(&session.session);
-        let capture = self.capture_release_session(&session)?;
+        let capture = self.refresh_preparation_capture(capture)?;
         let token = self.allocate_preparation();
         self.state.session_closes.insert(
             token.sequence,
@@ -614,8 +743,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             session: session.clone(),
             generation,
         });
-        if self.state.editor_text.invalidate(&session.session) {
-            self.publish_session(&session.session)?;
+        if self.state.editor_text.invalidate(&session.session)
+            && let Err(error) = self.publish_session(&session.session)
+        {
+            self.state.session_closes.remove(&token.sequence);
+            return Err(error);
         }
         Ok(CommandResult::SessionClosePrepared {
             token,
@@ -692,6 +824,24 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 )
             })?;
         Ok(preparation)
+    }
+
+    pub(super) fn preparation_capacity_ready(&self) -> Result<(), BackendError> {
+        let reusable = self
+            .state
+            .workspace_releases
+            .values()
+            .filter(|p| p.terminal.as_ref().is_some_and(Result::is_ok))
+            .count();
+        if self.state.session_closes.len() + self.state.workspace_releases.len() - reusable
+            >= super::OUTCOME_CAPACITY
+        {
+            return Err(BackendError::new(
+                ErrorCode::Busy,
+                "preparation ownership capacity reached",
+            ));
+        }
+        Ok(())
     }
 
     fn ensure_preparation_capacity(&mut self) -> Result<(), BackendError> {
@@ -824,6 +974,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     ) -> Result<CommandResult, BackendError> {
         self.validate_workspace(&workspace)?;
         self.ensure_preparation_capacity()?;
+        let registry = self.state.registry.capture_release_authority()?;
         // Capture exactly the generations the retained sessions own now. Commit
         // revalidates them, so a session that starts or exits in between cannot
         // satisfy the captured leases.
@@ -833,13 +984,45 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .keys()
             .filter_map(|id| self.state.runtime.lease(id))
             .collect();
+        // Preflight the complete membership before invalidating any owner.
+        let captures = self
+            .state
+            .sessions
+            .keys()
+            .map(|id| {
+                self.capture_release_session(&SessionKey {
+                    workspace: workspace.clone(),
+                    session: id.clone(),
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        self.apply_workspace_release_draft(workspace, leases, captures, registry)
+    }
+
+    pub(super) fn apply_workspace_release_draft(
+        &mut self,
+        workspace: WorkspaceKey,
+        leases: Vec<RuntimeLease>,
+        captures: Vec<super::release::SessionCapture>,
+        registry: minipi_api::commands::CapturedRegistryAuthority,
+    ) -> Result<CommandResult, BackendError> {
+        self.state
+            .registry
+            .with_release_authority(&registry, || Ok(()))?;
+        self.ensure_preparation_capacity()?;
         let token = self.allocate_preparation();
+        let before: Vec<_> = captures
+            .iter()
+            .map(|capture| (capture.key.clone(), capture.opening_epoch()))
+            .collect();
         self.state.workspace_releases.insert(
             token.sequence,
             WorkspaceReleasePreparation {
                 workspace: workspace.clone(),
                 leases: leases.clone(),
                 captures: Vec::new(),
+                openings: Vec::new(),
+                registry: registry.clone(),
                 token: token.clone(),
                 approved: false,
                 committed: false,
@@ -857,16 +1040,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         for id in ids {
             self.reject_prompt(&id, ErrorCode::Rejected, "Workspace release is prepared");
         }
-        let captures = self
-            .state
-            .sessions
-            .keys()
-            .map(|id| {
-                self.capture_release_session(&SessionKey {
-                    workspace: workspace.clone(),
-                    session: id.clone(),
-                })
-            })
+        let captures = captures
+            .into_iter()
+            .map(|capture| self.refresh_preparation_capture(capture))
             .collect::<Result<Vec<_>, _>>();
         let captures = match captures {
             Ok(captures) => captures,
@@ -875,6 +1051,30 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 return Err(error);
             }
         };
+        let openings: Vec<_> = before
+            .into_iter()
+            .zip(&captures)
+            .map(|((session, before), after)| {
+                assert_eq!(
+                    session, after.key,
+                    "refresh preserves original capture membership"
+                );
+                minipi_api::commands::PreparedOpening {
+                    lease: leases
+                        .iter()
+                        .find(|lease| lease.session == session)
+                        .cloned(),
+                    session,
+                    before,
+                    after: after.opening_epoch(),
+                }
+            })
+            .collect();
+        self.state
+            .workspace_releases
+            .get_mut(&token.sequence)
+            .expect("prepared token")
+            .openings = openings.clone();
         self.state
             .workspace_releases
             .get_mut(&token.sequence)
@@ -889,6 +1089,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         Ok(CommandResult::Prepared(ReleasePreparation {
             token,
             leases,
+            openings,
+            registry,
         }))
     }
 
@@ -908,6 +1110,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         Ok(QueryResult::ReleaseValidated(ReleasePreparation {
             token,
             leases: preparation.leases.clone(),
+            openings: preparation.openings.clone(),
+            registry: preparation.registry.clone(),
         }))
     }
 

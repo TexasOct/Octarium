@@ -10,11 +10,11 @@ use gpui_kit::{
 use std::{cell::RefCell, rc::Rc};
 
 pub(super) type Activation = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+type Dismiss = Rc<dyn Fn(&mut Window, &mut App)>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ControlId {
     Trigger(EntityId),
-    Menu(EntityId),
     Choice(EntityId, usize),
 }
 
@@ -23,6 +23,7 @@ struct PaintedControl {
     bounds: Bounds<Pixels>,
     hitbox: Hitbox,
     activate: Option<Activation>,
+    dismiss: Option<Dismiss>,
 }
 
 #[derive(Default)]
@@ -34,31 +35,30 @@ struct Frame {
 impl Frame {
     fn target(&self, window: &Window) -> Option<&PaintedControl> {
         let position = window.mouse_position();
-        // A custom ElementItem supplies the measured row height. The measured
-        // menu supplies its full horizontal hit area, including checks/insets.
-        // Menu padding between rows protects selection without activating one.
-        self.controls.iter().rev().find(|control| {
-            let (bounds, hovered) = self.hit_area(control, window);
-            hovered && bounds.contains(&position)
-        })
+        // Select row probes include the stock row's inset in their protected area.
+        self.controls
+            .iter()
+            .rev()
+            .find(|control| {
+                let (bounds, hovered) = self.hit_area(control, window);
+                hovered && bounds.contains(&position)
+            })
+            .or_else(|| {
+                // Kit clips each custom row's hitbox to its content. The surrounding
+                // row padding still preserves selection, but never activates a value.
+                self.controls.iter().find(|control| {
+                    matches!(control.id, ControlId::Choice(_, _))
+                        && !control.bounds.contains(&position)
+                        && protected_bounds(control.id, control.bounds).contains(&position)
+                })
+            })
     }
 
     fn hit_area(&self, control: &PaintedControl, window: &Window) -> (Bounds<Pixels>, bool) {
-        if let ControlId::Choice(menu, _) = control.id
-            && let Some(surface) = self
-                .controls
-                .iter()
-                .find(|entry| entry.id == ControlId::Menu(menu))
-        {
-            let mut bounds = control.bounds;
-            bounds.origin.x = surface.bounds.origin.x;
-            bounds.size.width = surface.bounds.size.width;
-            return (
-                bounds.intersect(&surface.bounds),
-                surface.hitbox.is_hovered(window),
-            );
-        }
-        (control.bounds, control.hitbox.is_hovered(window))
+        (
+            protected_bounds(control.id, control.bounds),
+            control.hitbox.is_hovered(window),
+        )
     }
 }
 
@@ -166,6 +166,17 @@ impl Element for GuardRoot {
                 frame.press = Some((target.id, event.clone()));
                 window.prevent_default();
                 cx.stop_propagation();
+            } else {
+                let dismiss = frame
+                    .controls
+                    .iter()
+                    .filter_map(|control| control.dismiss.clone())
+                    .collect::<Vec<_>>();
+                drop(frame);
+                for dismiss in dismiss {
+                    dismiss(window, cx);
+                }
+                cx.propagate();
             }
         });
         let frame = self.frame.clone();
@@ -190,7 +201,9 @@ impl Element for GuardRoot {
             let activate = frame
                 .target(window)
                 .filter(|target| {
-                    target.id == id && frame.hit_area(target, window).0.contains(&down.position)
+                    target.id == id
+                        && target.bounds.contains(&down.position)
+                        && target.bounds.contains(&event.position)
                 })
                 .and_then(|target| target.activate.clone());
             drop(frame);
@@ -225,18 +238,30 @@ pub(super) fn probe(
     id: ControlId,
     child: impl IntoElement,
     activate: Option<Activation>,
-) -> impl IntoElement {
+) -> ControlProbe {
     ControlProbe {
         id,
         child: child.into_any_element(),
         activate,
+        dismiss: None,
     }
 }
 
-struct ControlProbe {
+pub(super) struct ControlProbe {
     id: ControlId,
     child: AnyElement,
     activate: Option<Activation>,
+    dismiss: Option<Dismiss>,
+}
+
+impl ControlProbe {
+    pub(super) fn on_outside_press(
+        mut self,
+        dismiss: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.dismiss = Some(Rc::new(dismiss));
+        self
+    }
 }
 
 impl IntoElement for ControlProbe {
@@ -275,7 +300,10 @@ impl Element for ControlProbe {
     ) -> Self::PrepaintState {
         self.child.prepaint(window, cx);
         let bounds = bounds.intersect(&window.content_mask().bounds);
-        (bounds, window.insert_hitbox(bounds, HitboxBehavior::Normal))
+        (
+            bounds,
+            window.insert_hitbox(protected_bounds(self.id, bounds), HitboxBehavior::Normal),
+        )
     }
     fn paint(
         &mut self,
@@ -300,8 +328,21 @@ impl Element for ControlProbe {
                     bounds: state.0,
                     hitbox: state.1.clone(),
                     activate: self.activate.clone(),
+                    dismiss: self.dismiss.clone(),
                 });
         }
         self.child.paint(window, cx);
     }
+}
+
+fn protected_bounds(id: ControlId, mut bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+    if matches!(id, ControlId::Choice(_, _)) {
+        // Kit's searchable row wraps this content with an 8px horizontal inset.
+        // Protect the inset and inter-row padding, but activate only content.
+        bounds.origin.x -= gpui_kit::px(8.);
+        bounds.origin.y -= gpui_kit::px(8.);
+        bounds.size.width += gpui_kit::px(16.);
+        bounds.size.height += gpui_kit::px(16.);
+    }
+    bounds
 }

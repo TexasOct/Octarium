@@ -1,4 +1,5 @@
 use super::lifecycle::{RuntimeStartError, RuntimeStatus, RuntimeStopOutcome};
+use super::liveness_bridge::LivenessBridge;
 use super::transport::{
     count_decoder_tail, count_stderr_records, send_until_reaped, set_nonblocking, write_command,
 };
@@ -23,6 +24,16 @@ use crate::pi::protocol::{DecodedRecord, FrameResult, JsonlDecoder};
 /// Bounded capacity of one runtime's UI-to-process command queue.
 const CHANNEL_CAPACITY: usize = 256;
 const MAX_RUNTIME_SLOTS: usize = 256;
+
+fn command_has_images(command: &Value) -> bool {
+    matches!(
+        command.get("type").and_then(Value::as_str),
+        Some("prompt" | "steer" | "follow_up")
+    ) && command
+        .get("images")
+        .and_then(Value::as_array)
+        .is_some_and(|images| !images.is_empty())
+}
 
 /// Grace period between closing Pi's command input and forcing a kill.
 pub const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_millis(750);
@@ -301,6 +312,7 @@ impl From<RuntimeHandle> for StoppingRuntime {
 #[derive(Debug)]
 pub struct RuntimeSupervisor {
     pi_path: PathBuf,
+    liveness_bridge: Option<Arc<LivenessBridge>>,
     runtimes: HashMap<SessionId, RuntimeHandle>,
     /// Reservations for processes not yet reaped OR whose readers have not
     /// finished delivering records. No-poll callers receive Stopping on restart
@@ -324,6 +336,7 @@ impl RuntimeSupervisor {
         let (event_tx, event_rx) = mpsc::sync_channel(CHANNEL_CAPACITY);
         Self {
             pi_path: pi_path.into(),
+            liveness_bridge: None,
             runtimes: HashMap::new(),
             stopping: HashMap::new(),
             generations: HashMap::new(),
@@ -453,6 +466,12 @@ impl RuntimeSupervisor {
         let generation = self.generations.get(&session_id).copied().unwrap_or(0) + 1;
         self.generations.insert(session_id.clone(), generation);
 
+        if self.liveness_bridge.is_none() {
+            self.liveness_bridge = Some(Arc::new(
+                LivenessBridge::create().context("failed to prepare Pi session liveness")?,
+            ));
+        }
+        let liveness_bridge = Arc::clone(self.liveness_bridge.as_ref().expect("prepared bridge"));
         let mut command = Command::new(&self.pi_path);
         command
             .arg("--mode")
@@ -463,6 +482,7 @@ impl RuntimeSupervisor {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        command.arg("--extension").arg(liveness_bridge.path());
         if let Some(session_file) = session_file {
             command.arg("--session").arg(session_file);
         } else {
@@ -513,6 +533,7 @@ impl RuntimeSupervisor {
             let reaped = Arc::new(AtomicBool::new(false));
             let worker_reaped = Arc::clone(&reaped);
             let worker = thread::spawn(move || {
+                let _liveness_bridge = liveness_bridge;
                 let report = run_process_worker(&mut child, &control_rx);
                 let _ = done_tx.send(report);
                 worker_reaped.store(true, Ordering::Release);
@@ -542,6 +563,9 @@ impl RuntimeSupervisor {
         // The writer owns stdin, so dropping the last command sender closes Pi's
         // input, which is Pi's documented request to dispose its runtime and exit.
         let reader_reaped = Arc::new(AtomicBool::new(false));
+        // Resumed history may return image records before any new prompt is written.
+        let image_records = Arc::new(AtomicBool::new(session_file.is_some()));
+        let writer_image_records = Arc::clone(&image_records);
         let dropped_output = Arc::new(AtomicUsize::new(0));
         let writer_reaped = Arc::clone(&reader_reaped);
         let writer_session = session_id.clone();
@@ -558,6 +582,9 @@ impl RuntimeSupervisor {
                 };
                 if writer_reaped.load(Ordering::Acquire) {
                     break;
+                }
+                if command_has_images(&command) {
+                    writer_image_records.store(true, Ordering::Release);
                 }
                 let result = serde_json::to_vec(&command).and_then(|mut bytes| {
                     bytes.push(b'\n');
@@ -595,6 +622,9 @@ impl RuntimeSupervisor {
                         thread::sleep(WORKER_POLL_INTERVAL);
                     }
                     Ok(read) => {
+                        if image_records.load(Ordering::Acquire) {
+                            decoder.permit_image_records();
+                        }
                         let frames = decoder.push(&buffer[..read]);
                         let frame_count = frames.len();
                         for (index, frame) in frames.into_iter().enumerate() {
@@ -603,9 +633,10 @@ impl RuntimeSupervisor {
                                 FrameResult::Malformed { line, error } => {
                                     RuntimeEventKind::MalformedRecord { line, error }
                                 }
-                                FrameResult::Oversized => RuntimeEventKind::Stderr(
-                                    "Pi RPC record exceeded the 16 MiB limit".into(),
-                                ),
+                                FrameResult::Oversized => RuntimeEventKind::Stderr(format!(
+                                    "Pi RPC record exceeded the {} MiB limit",
+                                    decoder.max_record_bytes() / (1024 * 1024)
+                                )),
                             };
                             if !send_until_reaped(
                                 &stdout_events,
@@ -753,6 +784,7 @@ impl RuntimeSupervisor {
         let worker_reaped = Arc::clone(&reaped);
         let worker_reader_reaped = Arc::clone(&reader_reaped);
         let worker = thread::spawn(move || {
+            let _liveness_bridge = liveness_bridge;
             let report = run_process_worker(&mut child, &control_rx);
             // The process owner and stop result cannot wait for the UI queue.
             let _ = done_tx.send(report);
@@ -1878,6 +1910,78 @@ mod tests {
                 .start(session.clone(), directory, directory, None)
                 .unwrap()
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_image_prompt_enables_large_records_in_the_real_pipe_reader() {
+        use std::os::unix::fs::PermissionsExt as _;
+        for resumed in [false, true] {
+            let directory = tempfile::tempdir().unwrap();
+            let script = directory.path().join("image-pi");
+            std::fs::write(&script, "#!/bin/sh\nIFS= read -r command\nprintf '%s' '{\"type\":\"message_start\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"image\",\"mimeType\":\"image/png\",\"data\":\"'\ndd if=/dev/zero bs=1048576 count=17 2>/dev/null | LC_ALL=C tr '\\000' a\nprintf '%s\\n' '\"}]}}'\nwhile IFS= read -r command; do :; done\n").unwrap();
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let mut supervisor = RuntimeSupervisor::new(script);
+            let session = SessionId::new("large-image-reader");
+            let session_file = directory.path().join("restored.jsonl");
+            std::fs::write(
+                &session_file,
+                format!(
+                    "{}\n",
+                    json!({"type":"session", "version":3,"id":session.0,"cwd":directory.path()})
+                ),
+            )
+            .unwrap();
+            let generation = supervisor
+                .start(
+                    session.clone(),
+                    directory.path(),
+                    directory.path(),
+                    resumed.then_some(session_file.as_path()),
+                )
+                .unwrap();
+            let command = if resumed {
+                json!({"type":"get_messages"})
+            } else {
+                json!({"type":"prompt", "message":"", "images":[{"type":"image", "mimeType":"image/png", "data":"YWJj"}]})
+            };
+            supervisor.send_command(&session, command).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let mut received = false;
+            while Instant::now() < deadline && !received {
+                for event in supervisor.poll() {
+                    assert_eq!(event.generation, generation);
+                    if let RuntimeEventKind::Record(DecodedRecord::Event(event)) = event.kind
+                        && let crate::pi::protocol::PiEvent::MessageStart { message } =
+                            event.as_ref()
+                    {
+                        assert_eq!(
+                            message.raw["content"][0]["data"].as_str().unwrap().len(),
+                            17 * 1024 * 1024
+                        );
+                        received = true;
+                    }
+                }
+                if !received {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            let outcome = supervisor.stop(&session, Duration::from_secs(5));
+            assert!(received, "large image response was not received");
+            assert!(matches!(
+                outcome,
+                RuntimeStopOutcome::Stopped { code: Some(0), .. }
+            ));
+        }
+        assert!(!super::command_has_images(
+            &json!({"type":"prompt", "message":"plain"})
+        ));
+        assert!(!super::command_has_images(
+            &json!({"type":"prompt", "images":[]})
+        ));
+        assert!(!super::command_has_images(
+            &json!({"type":"get_state", "images":[{}]})
+        ));
     }
 
     #[cfg(unix)]

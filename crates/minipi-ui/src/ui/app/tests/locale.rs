@@ -51,10 +51,13 @@ fn language_menu_switches_locale_and_retains_mounted_state(cx: &mut TestAppConte
     std::fs::create_dir_all(&workspace).unwrap();
     std::fs::write(workspace.join("readme.md"), "workspace file\n").unwrap();
     let service = WorkspaceService::new(&workspace).unwrap();
-    let (view, cx) = cx.add_window_view(AppView::new);
+    let (view, cx) = cx.add_window_view(crate::ui::test_support::app::new_isolated_app);
     cx.update(|window, cx| {
         let view = view.clone();
-        window.replace_root(cx, move |window, cx| Root::new(view, window, cx));
+        window.replace_root(cx, move |window, cx| {
+            let harness = cx.new(|_| LocaleSelectorHarness { view });
+            Root::new(harness, window, cx)
+        });
     });
     cx.simulate_resize(gpui_kit::size(gpui_kit::px(1536.), gpui_kit::px(1000.)));
 
@@ -311,10 +314,9 @@ fn language_menu_switches_locale_and_retains_mounted_state(cx: &mut TestAppConte
             gpui_kit::base::TextSelection::selected_text(window, cx),
         ));
         window.render_frame(cx);
-        let mut menu = window.within("popup-menu");
-        assert!(menu.find(0usize).visible());
-        assert!(menu.find(2usize).visible());
-        menu.click(2usize, cx);
+        assert!(window.find("locale-choice-0").visible());
+        assert!(window.find("locale-choice-2").visible());
+        window.click("locale-choice-2", cx);
     });
     cx.update(|window, cx| {
         window.render_frame(cx);
@@ -322,7 +324,7 @@ fn language_menu_switches_locale_and_retains_mounted_state(cx: &mut TestAppConte
             "Chinese item",
             gpui_kit::base::TextSelection::selected_text(window, cx),
         ));
-        assert!(window.try_find("popup-menu").is_none());
+        assert!(window.try_find("locale-choice-0").is_none());
         assert_eq!(window.find("locale-selector").label(), Some("语言"));
         assert_eq!(window.find("new-session").label(), Some("新建会话"));
         assert_eq!(
@@ -367,7 +369,7 @@ fn language_menu_switches_locale_and_retains_mounted_state(cx: &mut TestAppConte
             gpui_kit::base::TextSelection::selected_text(window, cx),
         ));
         window.render_frame(cx);
-        window.within("popup-menu").click(1usize, cx);
+        window.click("locale-choice-1", cx);
     });
     for _ in 0..4 {
         cx.update(|window, cx| window.render_frame(cx));
@@ -380,7 +382,7 @@ fn language_menu_switches_locale_and_retains_mounted_state(cx: &mut TestAppConte
     cx.update(|window, cx| {
         window.click("locale-selector", cx);
         window.render_frame(cx);
-        window.within("popup-menu").click(2usize, cx);
+        window.click("locale-choice-2", cx);
     });
     for _ in 0..4 {
         cx.update(|window, cx| window.render_frame(cx));
@@ -484,7 +486,7 @@ fn language_menu_switches_locale_and_retains_mounted_state(cx: &mut TestAppConte
     cx.update(|window, cx| {
         window.click("locale-selector", cx);
         window.render_frame(cx);
-        window.within("popup-menu").click(1usize, cx);
+        window.click("locale-choice-1", cx);
     });
     cx.update(|window, cx| {
         window.render_frame(cx);
@@ -572,7 +574,14 @@ fn locale_selection_writes_durable_override(cx: &mut TestAppContext) {
     ));
     let preference_store = crate::persistence::ClientPreferenceStore::new(paths, generation);
 
-    let (view, cx) = cx.add_window_view(AppView::new);
+    let (view, cx) = cx.add_window_view(crate::ui::test_support::app::new_isolated_app);
+    cx.update(|window, cx| {
+        let view = view.clone();
+        window.replace_root(cx, move |window, cx| {
+            let harness = cx.new(|_| LocaleSelectorHarness { view });
+            Root::new(harness, window, cx)
+        });
+    });
     view.update_in(cx, |view, window, cx| {
         view.saved.startup_metadata_request = None;
         view.saved.metadata_ready = true;
@@ -590,9 +599,13 @@ fn locale_selection_writes_durable_override(cx: &mut TestAppContext) {
     cx.update(|window, cx| {
         window.render_frame(cx);
         window.click("locale-selector", cx);
-        window.render_frame(cx);
-        window.within("popup-menu").click(2usize, cx);
     });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click("locale-choice-2", cx);
+    });
+    cx.run_until_parked();
 
     view.read_with(cx, |view, _| {
         view.saved
@@ -636,7 +649,10 @@ fn fresh_appview_restores_persisted_chinese(cx: &mut TestAppContext) {
     let (view, store, cx) = startup_fixture(cx, metadata_path);
     cx.update(|window, cx| {
         let view = view.clone();
-        window.replace_root(cx, move |window, cx| Root::new(view, window, cx));
+        window.replace_root(cx, move |window, cx| {
+            let harness = cx.new(|_| LocaleSelectorHarness { view });
+            Root::new(harness, window, cx)
+        });
     });
     let result = resolve_startup_metadata(1, &store, None);
     assert!(
@@ -667,7 +683,7 @@ fn project_removal_dialog_renders_current_locale(cx: &mut TestAppContext) {
     let captured = std::rc::Rc::new(std::cell::RefCell::new(None));
     let capture = captured.clone();
     let (_root, cx) = cx.add_window_view(move |window, cx| {
-        let view = cx.new(|cx| AppView::new(window, cx));
+        let view = cx.new(|cx| crate::ui::test_support::app::new_isolated_app(window, cx));
         *capture.borrow_mut() = Some(view.clone());
         Root::new(view, window, cx)
     });
@@ -721,6 +737,28 @@ fn project_removal_dialog_renders_current_locale(cx: &mut TestAppContext) {
     });
 }
 
+/// Isolate the production page selector beside the retained workspace so the
+/// existing selection controls can test menu behavior independently of modal focus.
+struct LocaleSelectorHarness {
+    view: Entity<AppView>,
+}
+
+impl Render for LocaleSelectorHarness {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let selector = self
+            .view
+            .update(cx, |view, cx| view.render_locale_selector(window, cx));
+        div().size_full().child(self.view.clone()).child(
+            div()
+                .absolute()
+                .left(px(80.))
+                .top(px(8.))
+                .w(px(200.))
+                .child(selector),
+        )
+    }
+}
+
 /// A real AppView locale control shares a Base Root with a small selectable
 /// surface. The populated-session regression above remains the retention gate.
 struct LocaleControlHarness {
@@ -729,28 +767,42 @@ struct LocaleControlHarness {
 }
 
 impl Render for LocaleControlHarness {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focus = self.outside_focus.clone();
-        div().size_full().child(self.view.clone()).child(
-            div()
-                .absolute()
-                .left(px(320.))
-                .top(px(140.))
-                .w(px(360.))
-                .child(div().id("locale-test-selection").test_support().child(
-                    gpui_kit::base::SelectableText::new(
-                        "locale-test-text",
-                        "thought selection 中文 source",
+        let selector = self
+            .view
+            .update(cx, |view, cx| view.render_locale_selector(window, cx));
+        div()
+            .size_full()
+            .child(self.view.clone())
+            .child(
+                div()
+                    .absolute()
+                    .left(px(80.))
+                    .top(px(8.))
+                    .w(px(200.))
+                    .child(selector),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(320.))
+                    .top(px(140.))
+                    .w(px(360.))
+                    .child(div().id("locale-test-selection").test_support().child(
+                        gpui_kit::base::SelectableText::new(
+                            "locale-test-text",
+                            "thought selection 中文 source",
+                        ),
+                    ))
+                    .child(
+                        div().track_focus(&self.outside_focus).child(
+                            gpui_kit::component::button::Button::new("locale-outside-focus")
+                                .label("Outside locale controls")
+                                .on_click(move |_, window, cx| focus.focus(window, cx)),
+                        ),
                     ),
-                ))
-                .child(
-                    div().track_focus(&self.outside_focus).child(
-                        gpui_kit::component::button::Button::new("locale-outside-focus")
-                            .label("Outside locale controls")
-                            .on_click(move |_, window, cx| focus.focus(window, cx)),
-                    ),
-                ),
-        )
+            )
     }
 }
 
@@ -817,7 +869,7 @@ fn locale_pointer_release_cancel_padding_and_outside_focus(cx: &mut TestAppConte
     let outside = cx.update(|window, _| window.find("locale-outside-focus").bounds().center());
     // A cancelled trigger press preserves selection without opening anything.
     cx.simulate_mouse_down(trigger, gpui_kit::MouseButton::Left, Default::default());
-    assert!(cx.update(|window, _| window.try_find("popup-menu").is_none()));
+    assert!(cx.update(|window, _| window.try_find("locale-choice-0").is_none()));
     cx.simulate_mouse_move(
         outside,
         Some(gpui_kit::MouseButton::Left),
@@ -839,10 +891,10 @@ fn locale_pointer_release_cancel_padding_and_outside_focus(cx: &mut TestAppConte
     cx.run_until_parked();
     cx.simulate_mouse_up(trigger, gpui_kit::MouseButton::Left, Default::default());
     locale_frames(cx);
-    assert!(cx.update(|window, _| window.try_find("popup-menu").is_none()));
+    assert!(cx.update(|window, _| window.try_find("locale-choice-0").is_none()));
     cx.simulate_mouse_down(trigger, gpui_kit::MouseButton::Right, Default::default());
     cx.simulate_mouse_up(trigger, gpui_kit::MouseButton::Right, Default::default());
-    assert!(cx.update(|window, _| window.try_find("popup-menu").is_none()));
+    assert!(cx.update(|window, _| window.try_find("locale-choice-0").is_none()));
     assert_eq!(
         cx.update(gpui_kit::base::TextSelection::selected_text),
         original
@@ -856,14 +908,13 @@ fn locale_pointer_release_cancel_padding_and_outside_focus(cx: &mut TestAppConte
     locale_frames(cx);
     let menu = view.read_with(cx, |view, _| view.locale_menu_probe().unwrap());
     let (english, chinese, padding) = cx.update(|window, _| {
-        let scope = window.within("popup-menu");
-        let english = scope.find(1usize).bounds();
-        let chinese = scope.find(2usize).bounds();
-        let bounds = window.find("popup-menu").bounds();
+        let english = window.find("locale-choice-1").bounds();
+        let chinese = window.find("locale-choice-2").bounds();
+        let bounds = window.find("locale-choice-0").bounds();
         (
             english,
             chinese,
-            point(bounds.center().x, bounds.top() + px(1.)),
+            point(bounds.center().x, bounds.top() - px(2.)),
         )
     });
     // Padding is selection-safe but cannot choose a language.
@@ -911,7 +962,11 @@ fn locale_pointer_release_cancel_padding_and_outside_focus(cx: &mut TestAppConte
         cx.update(gpui_kit::base::TextSelection::selected_text),
         original
     );
-    assert!(menu.upgrade().is_none());
+    assert!(
+        menu.upgrade().is_some(),
+        "Select state is retained after dismissal"
+    );
+    assert!(!view.read_with(cx, |view, cx| view.locale_selector_open(cx)));
     assert!(cx.update(|window, _| focus.is_focused(window)));
     cx.update(|window, cx| window.click("locale-selector", cx));
     locale_frames(cx);
@@ -919,7 +974,7 @@ fn locale_pointer_release_cancel_padding_and_outside_focus(cx: &mut TestAppConte
     cx.update(|window, cx| window.click("locale-outside-focus", cx));
     locale_frames(cx);
     assert_eq!(cx.update(gpui_kit::base::TextSelection::selected_text), "");
-    assert!(cx.update(|window, _| window.try_find("popup-menu").is_none()));
+    assert!(cx.update(|window, _| window.try_find("locale-choice-0").is_none()));
     assert!(cx.update(|window, _| focus.is_focused(window)));
 }
 
@@ -947,12 +1002,12 @@ fn locale_keyboard_open_choice_escape_and_cancelled_press(cx: &mut TestAppContex
     // toggle the newly opened menu a second time.
     cx.simulate_mouse_up(trigger, gpui_kit::MouseButton::Left, Default::default());
     locale_frames(cx);
-    assert!(cx.update(|window, _| window.find("popup-menu").visible()));
+    assert!(cx.update(|window, _| window.find("locale-choice-0").visible()));
     assert_eq!(
         cx.update(gpui_kit::base::TextSelection::selected_text),
         original
     );
-    cx.simulate_keystrokes("down down down enter");
+    cx.simulate_keystrokes("down enter");
     locale_frames(cx);
     assert_eq!(
         view.read_with(cx, |view, _| view.locale.resolved_locale()),
@@ -965,7 +1020,7 @@ fn locale_keyboard_open_choice_escape_and_cancelled_press(cx: &mut TestAppContex
     assert!(cx.update(|window, _| trigger_focus.is_focused(window)));
     cx.simulate_keystrokes("space");
     locale_frames(cx);
-    cx.simulate_keystrokes("down down enter");
+    cx.simulate_keystrokes("up enter");
     locale_frames(cx);
     assert_eq!(
         view.read_with(cx, |view, _| view.locale.resolved_locale()),
@@ -977,13 +1032,13 @@ fn locale_keyboard_open_choice_escape_and_cancelled_press(cx: &mut TestAppContex
     );
     cx.simulate_keystrokes("enter");
     locale_frames(cx);
-    let item = cx.update(|window, _| window.within("popup-menu").find(2usize).bounds().center());
+    let item = cx.update(|window, _| window.find("locale-choice-2").bounds().center());
     cx.simulate_mouse_down(item, gpui_kit::MouseButton::Left, Default::default());
     cx.simulate_keystrokes("escape");
     locale_frames(cx);
     cx.simulate_mouse_up(item, gpui_kit::MouseButton::Left, Default::default());
     locale_frames(cx);
-    assert!(cx.update(|window, _| window.try_find("popup-menu").is_none()));
+    assert!(cx.update(|window, _| window.try_find("locale-choice-0").is_none()));
     assert_eq!(
         view.read_with(cx, |view, _| view.locale.resolved_locale()),
         SupportedLocale::EnUs
@@ -1026,7 +1081,7 @@ fn locale_guards_are_per_window_and_release_pending_open_menu(cx: &mut TestAppCo
     second_cx.update(|window, cx| {
         window.click("locale-selector", cx);
         window.render_frame(cx);
-        window.within("popup-menu").click(2usize, cx);
+        window.click("locale-choice-2", cx);
     });
     locale_frames(second_cx);
     assert_eq!(
@@ -1038,7 +1093,7 @@ fn locale_guards_are_per_window_and_release_pending_open_menu(cx: &mut TestAppCo
             gpui_kit::base::TextSelection::selected_text(window, cx),
             first_selection
         );
-        assert!(window.find("popup-menu").visible());
+        assert!(window.find("locale-choice-0").visible());
     })
     .unwrap();
     assert_eq!(
@@ -1047,7 +1102,7 @@ fn locale_guards_are_per_window_and_release_pending_open_menu(cx: &mut TestAppCo
     );
     let first_weak = first.downgrade();
     cx.update_window(first_window, |_, window, cx| {
-        let point = window.within("popup-menu").find(2usize).bounds().center();
+        let point = window.find("locale-choice-2").bounds().center();
         window.dispatch_event(
             gpui_kit::MouseDownEvent {
                 position: point,

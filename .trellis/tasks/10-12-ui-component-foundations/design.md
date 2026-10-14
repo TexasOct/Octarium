@@ -30,3 +30,25 @@ The parent captures the primary index, staged and unstaged patches, and target-f
 ## Validation limits
 
 Writers format their owned files and provide test definitions and handoffs. Combined compilation and execution run serially after registration, with one Cargo target owner. Virtual component fixtures establish their own rendering and input contracts; they do not establish migration parity in production call sites or native compositor output.
+
+## Production adoption after confirmation
+
+The user has authorized replacement. Remove repeated presentation recipes from
+Files/Subagents headers, matching icon controls, image thumbnails/galleries and
+Model/Thinking trigger wrappers. Feature callers keep IDs, labels, activation,
+surface treatment, menu cancellation and focus restoration.
+
+Replace the six raw SessionPanel binding fields with ExtensionBinding and
+DraftBinding. The panel retains the input entities, resource observer and sinks.
+Attachments obtain their slot from DraftBinding. Domain replace_if_matches and
+restore_payload still govern text/image payloads; binding acceptance only decides
+whether the matching visible editor may clear. Extension Input/Editor drafts
+restore independently as already accepted by the foundation contract.
+
+Six isolated migration writers have exclusive leases. Pane ownership includes
+workspace/subagents.rs icon controls to avoid overlap with the icon lane. The
+parent alone changes SessionPanel's fields/constructor and integrates deliveries.
+Original tests retain their behavior assertions, adapting field observations to
+the new owner without exposing internals only for tests. Remove staging allowances
+as real consumers adopt the modules. Snapshot the current HEAD and index anew;
+the earlier preservation packet is not the migration baseline.

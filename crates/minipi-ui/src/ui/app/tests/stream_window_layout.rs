@@ -15,7 +15,7 @@ use super::{
 };
 use crate::ui::test_support::app::init_themed_app;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Bounds, Entity, Pixels, Window, px};
+use gpui_kit::{AppContext as _, Bounds, Entity, Pixels, Window, px};
 
 /// The dock card's inset from the dock area on the sides it paints: the tab
 /// group's frame applies `spacing::XS` inside the shell wrapper's `spacing::XS`.
@@ -118,7 +118,14 @@ fn mount_session(
 ) -> (tempfile::TempDir, Entity<AppView>, &mut VisualTestContext) {
     init_themed_app(cx);
     let directory = tempfile::tempdir().unwrap();
-    let (view, cx) = cx.add_window_view(AppView::new);
+    let captured = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let slot = captured.clone();
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| crate::ui::test_support::app::new_isolated_app(window, cx));
+        *slot.borrow_mut() = Some(view.clone());
+        gpui_kit::component::Root::new(view, window, cx)
+    });
+    let view = captured.borrow_mut().take().unwrap();
     view.update_in(cx, |view, _, _| {
         view.saved.startup_metadata_request = None;
         view.saved.metadata_ready = true;
@@ -230,7 +237,7 @@ fn a_short_window_with_both_side_panes_keeps_the_panel_inside_its_card(cx: &mut 
 
 #[gpui_kit::test]
 fn opening_and_closing_the_files_pane_reallocates_the_card(cx: &mut TestAppContext) {
-    let (_directory, view, cx) = mount_session(cx);
+    let (directory, view, cx) = mount_session(cx);
     settle(cx);
     let hidden = cx.update(|window, app| {
         window.render_frame(app);
@@ -238,15 +245,84 @@ fn opening_and_closing_the_files_pane_reallocates_the_card(cx: &mut TestAppConte
     });
     assert_card_owns_the_pane(&hidden, "files hidden");
 
-    // Opening the right pane takes its width out of the center pane, so the
-    // dock card must shrink by exactly that amount and the transcript must stay
-    // inside the narrower card.
     view.update_in(cx, |view, _, _| {
+        // Session initialization can already mount Files; this branch exercises
+        // the shell with no Files surface before mounting one below.
+        view.file_ui.files_surface = None;
         view.shell.shell_panels.workspace_visible = true;
+    });
+    settle(cx);
+    let absent = cx.update(|window, app| {
+        window.render_frame(app);
+        read_allocation(window)
+    });
+    assert_close(
+        absent.card.size.width,
+        hidden.card.size.width,
+        "an absent Files surface must not reserve sidebar width",
+    );
+
+    // A mounted Files surface takes width from the center pane. The transcript
+    // must stay inside the narrower dock card.
+    let files = crate::files::WorkspaceService::new(directory.path()).unwrap();
+    view.update_in(cx, |view, window, cx| {
+        view.file_ui.files_surface = Some(crate::ui::workspace::files::mount_files_surface(
+            files,
+            &view.saved.metadata,
+            window,
+            cx,
+        ));
     });
     settle(cx);
     let shown = cx.update(|window, app| {
         window.render_frame(app);
+        let tree = window.find("files-tree-navigator").bounds();
+        let menu = window.find("files-panel-heading").bounds();
+        let mut dock = window.within("dock-area");
+        let group = dock.find("tab-panel").bounds();
+        let card = dock.find("active-panel").bounds();
+        // Stock Tabs observes its children, not its root. Measure the painted
+        // row and toolbar, then remove their centering offset and bar padding.
+        let bar = dock.within("tab-bar");
+        let empty_space = bar.find("tab-bar-empty-space").bounds();
+        let tab = bar.find(0usize).bounds();
+        let new_session = bar.find("new-session").bounds();
+        let options = bar.find("menu").bounds();
+        let row_height = empty_space
+            .size
+            .height
+            .max(tab.size.height)
+            .max(new_session.size.height)
+            .max(options.size.height);
+        for bounds in [tab, new_session, options] {
+            assert_close(
+                bounds.center().y,
+                empty_space.center().y,
+                "header children share the measured row center",
+            );
+        }
+        let tab_bar_top = empty_space.top()
+            - (row_height - empty_space.size.height) / 2.0
+            - crate::theme::spacing::SM;
+        assert_close(
+            tab_bar_top,
+            group.top() + CARD_INSET,
+            "painted tab bar starts inside the group frame inset",
+        );
+        assert_close(
+            card.top(),
+            tab_bar_top + row_height + crate::theme::spacing::SM * 2.0,
+            "content follows the measured header row and padding",
+        );
+        assert_close(tree.top(), tab_bar_top, "files and dock top edges");
+        assert_close(tree.bottom(), card.bottom(), "files and dock bottom edges");
+        assert_close(menu.left(), tree.left(), "menu and tree left edges");
+        assert_close(menu.right(), tree.right(), "menu and tree right edges");
+        assert_close(
+            tree.top() - menu.bottom(),
+            crate::theme::spacing::SM,
+            "detached menu gap",
+        );
         read_allocation(window)
     });
     assert_card_owns_the_pane(&shown, "files shown");

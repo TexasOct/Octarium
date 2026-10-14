@@ -24,6 +24,49 @@ pub(in crate::ui) const CLOSE_FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
 /// Reported when the close boundary cannot schedule or flush its final snapshot
 /// because the persistence worker is already gone.
 pub(in crate::ui) const CLOSE_PERSISTENCE_UNAVAILABLE: &str = "persistence worker is unavailable";
+
+pub(in crate::ui) struct NativeAdmissionHold {
+    token: minipi_backend::app::OwnerAdmissionToken,
+    owner: std::sync::Arc<std::sync::Mutex<minipi_backend::app::LocalBackendOwner>>,
+    executor: gpui_kit::BackgroundExecutor,
+}
+
+impl Drop for NativeAdmissionHold {
+    fn drop(&mut self) {
+        if let Ok(mut owner) = self.owner.try_lock() {
+            owner.cancel_shutdown_admission(&self.token);
+            return;
+        }
+        let owner = self.owner.clone();
+        let token = self.token.clone();
+        let executor = self.executor.clone();
+        self.executor
+            .spawn(async move {
+                loop {
+                    match owner.try_lock() {
+                        Ok(mut owner) => {
+                            owner.cancel_shutdown_admission(&token);
+                            return;
+                        }
+                        Err(std::sync::TryLockError::WouldBlock) => {}
+                        Err(std::sync::TryLockError::Poisoned(_)) => return,
+                    }
+                    executor.timer(Duration::from_millis(2)).await;
+                }
+            })
+            .detach();
+    }
+}
+
+pub(in crate::ui) struct PendingNativeClose {
+    workspace: minipi_api::WorkspaceKey,
+    id: SessionId,
+    intent: crate::ui::sessions::controller::CloseIntentKey,
+    controller: Rc<RefCell<SessionController>>,
+    resource: gpui_kit::EntityId,
+    prepared: Option<crate::ui::sessions::controller::CloseDecisionStatus>,
+    deadline: Instant,
+}
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(in crate::ui) enum SessionShutdown {
     #[default]
@@ -68,15 +111,8 @@ impl CloseFlush {
     }
 }
 
-/// Consumes the persistence coordinator and waits for its one bounded final flush.
-///
-/// This runs on a background task. The worker owns every encode, `write`,
-/// `flush`, `sync_all`, and atomic replace.
-pub(in crate::ui) fn finalize_persisted_snapshot(
-    persistence: PersistenceCoordinator,
-    deadline: Instant,
-) -> CloseFlushOutcome {
-    let metadata = match persistence.finalize(deadline.saturating_duration_since(Instant::now())) {
+fn metadata_outcome(outcome: PersistenceFinalizeOutcome) -> CloseFlushOutcome {
+    let metadata = match outcome {
         PersistenceFinalizeOutcome::Persisted { revision } => Ok(revision),
         PersistenceFinalizeOutcome::Failed { error } => Err(error),
         PersistenceFinalizeOutcome::TimedOut => Err(format!(
@@ -90,22 +126,8 @@ pub(in crate::ui) fn finalize_persisted_snapshot(
     }
 }
 
-/// Consumes the client-preference coordinator and waits for its one bounded
-/// final flush.
-///
-/// This is the close-boundary writer for appearance/theme/locale in the
-/// activated `client-state-v4.json`. Like the metadata flush it runs on a
-/// background task, so the encode, write, `sync_all` and atomic replace stay
-/// off the UI thread. `Ok(())` is reported even when no split pair was adopted,
-/// because then there is no client document to flush.
-pub(in crate::ui) fn finalize_client_preferences(
-    preferences: Option<ClientPreferenceCoordinator>,
-    deadline: Instant,
-) -> Result<(), String> {
-    let Some(preferences) = preferences else {
-        return Ok(());
-    };
-    match preferences.finalize(deadline.saturating_duration_since(Instant::now())) {
+fn preference_outcome(outcome: ClientPreferenceFinalizeOutcome) -> Result<(), String> {
+    match outcome {
         ClientPreferenceFinalizeOutcome::Persisted { .. } => Ok(()),
         ClientPreferenceFinalizeOutcome::Failed { error } => Err(error),
         ClientPreferenceFinalizeOutcome::TimedOut => Err(format!(
@@ -115,6 +137,7 @@ pub(in crate::ui) fn finalize_client_preferences(
     }
 }
 
+#[cfg(test)]
 fn finalize_close_writers(
     timeout: Duration,
     preferences: impl FnOnce(Instant) -> Result<(), String>,
@@ -122,7 +145,13 @@ fn finalize_close_writers(
 ) -> CloseFlushOutcome {
     let deadline = Instant::now() + timeout;
     let preference_result = preferences(deadline);
-    let mut outcome = metadata(deadline);
+    combine_writer_outcomes(preference_result, metadata(deadline))
+}
+
+fn combine_writer_outcomes(
+    preference_result: Result<(), String>,
+    mut outcome: CloseFlushOutcome,
+) -> CloseFlushOutcome {
     if let Err(mut reason) = preference_result {
         if let CloseFlushOutcome::Failed {
             reason: metadata_reason,
@@ -136,7 +165,211 @@ fn finalize_close_writers(
     outcome
 }
 
+/// Terminal delivery is independent of retirement. This detached application
+/// task captures a real executor owner (the scheduler callback itself is Weak).
+/// Failed delivery or window removal cannot abandon either original writer.
+/// Cleanup can continue while the application is alive; process exit is a
+/// separate boundary under the unchanged platform quit policy.
+fn retire_close_writers(
+    executor: gpui_kit::BackgroundExecutor,
+    preferences: Option<ClientPreferenceCoordinator>,
+    persistence: PersistenceCoordinator,
+    deadline: Instant,
+) -> std::sync::mpsc::Receiver<CloseFlushOutcome> {
+    let mut preferences = preferences.map(|writer| writer.begin_finalization(deadline));
+    let mut metadata = persistence.begin_finalization(deadline);
+    spawn_writer_retirement(executor, move || {
+        let preference = match preferences.as_mut() {
+            Some(writer) => writer.poll().map(preference_outcome),
+            None => Some(Ok(())),
+        };
+        let snapshot = metadata.poll().map(metadata_outcome);
+        let outcome = preference
+            .zip(snapshot)
+            .map(|(preference, snapshot)| combine_writer_outcomes(preference, snapshot));
+        let retired = metadata.retirement_complete()
+            && preferences
+                .as_ref()
+                .is_none_or(|writer| writer.retirement_complete());
+        (outcome, retired)
+    })
+}
+
+fn spawn_writer_retirement(
+    executor: gpui_kit::BackgroundExecutor,
+    mut poll: impl FnMut() -> (Option<CloseFlushOutcome>, bool) + Send + 'static,
+) -> std::sync::mpsc::Receiver<CloseFlushOutcome> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let owned_executor = executor.clone();
+    executor
+        .spawn(async move {
+            let mut delivery = Some(sender);
+            loop {
+                let (outcome, retired) = poll();
+                if let Some(outcome) = outcome
+                    && let Some(sender) = delivery.take()
+                {
+                    let _ = sender.send(outcome);
+                }
+                if retired && delivery.is_none() {
+                    break;
+                }
+                owned_executor.timer(Duration::from_millis(2)).await;
+            }
+        })
+        .detach();
+    receiver
+}
+
 impl AppView {
+    pub(in crate::ui) fn ensure_finalization_deadline(&mut self) -> Instant {
+        let deadline = *self
+            .shutdown
+            .finalization_deadline
+            .get_or_insert_with(|| Instant::now() + SESSION_SHUTDOWN_TIMEOUT + CLOSE_FLUSH_TIMEOUT);
+        if let SessionShutdown::Stopping {
+            deadline: session_deadline,
+            ..
+        } = &mut self.shutdown.session_shutdown
+        {
+            *session_deadline = deadline;
+        }
+        deadline
+    }
+    pub(in crate::ui) fn cancel_native_session_owners(&mut self, cx: &mut Context<Self>) {
+        for (id, key) in &self.shutdown.session_owners {
+            if let Some(controller) = self.workspace_controller(key) {
+                controller.borrow_mut().withdraw_native_preparation(id, cx);
+            }
+        }
+        self.shutdown.pending_native_close = None;
+        // Drop either reclaims synchronously through try access or hands the
+        // exact hold to application-owned cleanup; GPUI never waits for it.
+        self.shutdown.owner_admission = None;
+        self.shutdown.native_close_cancelled = true;
+    }
+
+    pub(in crate::ui) fn hold_native_owner_admission(
+        &mut self,
+        cx: &Context<Self>,
+    ) -> Result<Option<Instant>, String> {
+        let deadline = self.ensure_finalization_deadline();
+        if Instant::now() >= deadline {
+            return Err("Application finalization deadline exceeded".into());
+        }
+        if self.shutdown.owner_admission.is_none()
+            && let Some(owner) = &self.saved.backend_owner
+        {
+            let token = match owner.try_lock() {
+                Ok(mut owner) => owner
+                    .hold_shutdown_admission(deadline)
+                    .map_err(|error| error.to_string())?,
+                Err(std::sync::TryLockError::WouldBlock) => return Ok(None),
+                Err(std::sync::TryLockError::Poisoned(_)) => {
+                    return Err("Backend owner lock failed".into());
+                }
+            };
+            self.shutdown.owner_admission = Some(NativeAdmissionHold {
+                token,
+                owner: owner.clone(),
+                executor: cx.background_executor().clone(),
+            });
+        }
+        Ok(Some(deadline))
+    }
+
+    pub(in crate::ui) fn defer_native_close(
+        &mut self,
+        workspace: &minipi_api::WorkspaceKey,
+        id: &SessionId,
+        intent: &crate::ui::sessions::controller::CloseIntentKey,
+        prepared: Option<&crate::ui::sessions::controller::CloseDecisionStatus>,
+    ) {
+        if self.shutdown.pending_native_close.is_some() {
+            return;
+        }
+        let Some(controller) = self.workspace_controller(workspace) else {
+            return;
+        };
+        let Some(resource) = controller
+            .borrow()
+            .resource(id)
+            .map(|resource| resource.entity_id())
+        else {
+            return;
+        };
+        let deadline = self.ensure_finalization_deadline();
+        self.shutdown.pending_native_close = Some(PendingNativeClose {
+            workspace: workspace.clone(),
+            id: id.clone(),
+            intent: intent.clone(),
+            controller,
+            resource,
+            prepared: prepared.cloned(),
+            deadline,
+        });
+    }
+
+    pub(in crate::ui) fn advance_native_admission(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(pending) = self.shutdown.pending_native_close.as_ref() else {
+            return false;
+        };
+        let valid = !self.shutdown.native_close_cancelled
+            && self.shutdown.finalization_deadline == Some(pending.deadline)
+            && self
+                .workspace_controller(&pending.workspace)
+                .is_some_and(|controller| Rc::ptr_eq(&controller, &pending.controller))
+            && pending
+                .controller
+                .borrow()
+                .resource(&pending.id)
+                .is_some_and(|resource| resource.entity_id() == pending.resource)
+            && pending
+                .controller
+                .borrow()
+                .backend_close_key(&pending.id)
+                .as_ref()
+                == Some(&pending.intent);
+        if !valid {
+            self.shutdown.pending_native_close = None;
+            return true;
+        }
+        match self.hold_native_owner_admission(cx) {
+            Ok(None) => return false,
+            Err(reason) => {
+                self.shutdown.pending_native_close = None;
+                self.shell.push_banner(reason);
+                return true;
+            }
+            Ok(Some(_)) => {}
+        }
+        let pending = self.shutdown.pending_native_close.take().unwrap();
+        let outcome = match &pending.prepared {
+            Some(crate::ui::sessions::controller::CloseDecisionStatus::Prepared {
+                token,
+                lease,
+            }) => pending.controller.borrow_mut().commit_prepared_close(
+                &pending.intent,
+                token,
+                lease,
+                Instant::now(),
+                cx,
+            ),
+            _ => pending.controller.borrow_mut().commit_close_intent(
+                &pending.intent,
+                Instant::now(),
+                cx,
+            ),
+        };
+        if let Err(error) = outcome
+            && error != crate::ui::sessions::controller::CommandFeedback::Busy
+        {
+            self.shell
+                .push_banner(format!("Could not close original session: {error:?}"));
+        }
+        true
+    }
+
     /// Route native close through dirty-file and session decisions before final persistence.
     pub(in crate::ui) fn request_window_close(
         &mut self,
@@ -150,9 +383,18 @@ impl AppView {
             return false;
         }
         self.cancel_workspace_switch(window, cx);
-        self.workspace.workspace_switch_generation =
-            self.workspace.workspace_switch_generation.wrapping_add(1);
+        let Some(generation) = self.workspace.workspace_switch_generation.checked_add(1) else {
+            self.shell
+                .push_banner("Workspace selection identity exhausted".into());
+            cx.notify();
+            return false;
+        };
+        self.workspace.workspace_switch_generation = generation;
         self.workspace.pending_workspace_switch = None;
+        if let Some(cancelled) = self.workspace.selection_cancellation.take() {
+            cancelled.store(true, std::sync::atomic::Ordering::Release);
+        }
+        self.workspace.selection_pending = false;
         if self.file_ui.file_close_requested
             || !matches!(self.shutdown.session_shutdown, SessionShutdown::Idle)
             || self.shutdown.window_remove_scheduled
@@ -168,6 +410,11 @@ impl AppView {
             self.file_ui.file_close_requested = true;
             self.file_ui.closing_file_id = None;
             return false;
+        }
+
+        self.shutdown.foreground_before_close = self.selected_workspace_key();
+        if let Some(key) = self.next_hidden_file_decision(cx) {
+            self.show_resident_for_teardown(&key);
         }
 
         let Some(surface) = self.file_ui.files_surface.clone() else {
@@ -223,6 +470,13 @@ impl AppView {
             self.request_file_close(surface, file_id, window, cx);
             return;
         }
+        if let Some(key) = self.next_hidden_file_decision(cx) {
+            self.file_ui.file_close_requested = false;
+            self.show_resident_for_teardown(&key);
+            self.file_ui.file_close_requested = true;
+            self.continue_file_close(window, cx);
+            return;
+        }
         self.begin_session_shutdown(window, cx);
     }
 
@@ -242,13 +496,14 @@ impl AppView {
         // is scheduled, so a later capture could no longer read their drafts or
         // selection.
         let mut captured = self.saved.metadata.clone();
-        if let Err(error) = self.capture_selected_workspace_snapshot(&mut captured, cx) {
+        if let Err(error) = self.capture_all_workspace_snapshots(&mut captured, cx) {
             self.shell
                 .push_banner(format!("Could not snapshot the workspace: {error}"));
         } else {
             self.saved.metadata = captured;
         }
-        let Some(controller) = self.session_ui.sessions.clone() else {
+        let owners = self.resident_session_owners();
+        let Some(controller) = owners.first().map(|(_, controller)| controller.clone()) else {
             self.begin_close_persistence(window, cx);
             return;
         };
@@ -256,7 +511,14 @@ impl AppView {
         // catalog ordering, so close every open identity before persistence.
         // The controller, not the discovery catalog, owns every open tab.
         // Include controller-only restored resources in native shutdown.
-        let mut ids = controller.borrow().open_ids();
+        self.shutdown.session_owners.clear();
+        let mut ids = Vec::new();
+        for (key, controller) in owners {
+            for id in controller.borrow().open_ids() {
+                self.shutdown.session_owners.insert(id.clone(), key.clone());
+                ids.push(id);
+            }
+        }
         ids.sort_by(|a, b| a.0.cmp(&b.0));
         ids.dedup();
         self.shutdown.closing_sessions.extend(ids.iter().cloned());
@@ -276,7 +538,7 @@ impl AppView {
 
     pub(in crate::ui) fn request_next_native_session_close(
         &mut self,
-        controller: &Rc<RefCell<SessionController<RuntimeSupervisor>>>,
+        _controller: &Rc<RefCell<SessionController<RuntimeSupervisor>>>,
         cx: &mut Context<Self>,
     ) {
         let SessionShutdown::Stopping {
@@ -291,24 +553,47 @@ impl AppView {
         let mut unopened: Vec<_> = pending
             .iter()
             .filter(|id| {
-                controller.borrow().resource(id).is_some_and(|resource| {
-                    matches!(
-                        resource.read_with(cx, |resource, _| resource.close_phase()),
-                        sessions::resource::ClosePhase::Open
-                    )
-                })
+                self.shutdown
+                    .session_owners
+                    .get(*id)
+                    .and_then(|key| self.workspace_controller(key))
+                    .is_some_and(|controller| {
+                        controller.borrow().resource(id).is_some_and(|resource| {
+                            matches!(
+                                resource.read_with(cx, |resource, _| resource.close_phase()),
+                                sessions::resource::ClosePhase::Open
+                            )
+                        })
+                    })
             })
             .cloned()
             .collect();
         unopened.sort_by(|a, b| a.0.cmp(&b.0));
         if let Some(id) = unopened.into_iter().next()
-            && controller
-                .borrow_mut()
-                .request_close(&id, Instant::now(), cx)
-                == Some(SessionCloseRequest::AwaitDecision)
-            && let SessionShutdown::Stopping { decision, .. } = &mut self.shutdown.session_shutdown
+            && let Some(controller) = self
+                .shutdown
+                .session_owners
+                .get(&id)
+                .and_then(|key| self.workspace_controller(key))
         {
-            *decision = Some(id);
+            if controller
+                .borrow()
+                .resource(&id)
+                .is_some_and(|resource| !resource.read(cx).has_active_work())
+            {
+                self.ensure_finalization_deadline();
+            }
+            if controller.borrow_mut().request_close_until(
+                &id,
+                Instant::now(),
+                self.shutdown.finalization_deadline,
+                cx,
+            ) == Some(SessionCloseRequest::AwaitDecision)
+                && let SessionShutdown::Stopping { decision, .. } =
+                    &mut self.shutdown.session_shutdown
+            {
+                *decision = Some(id);
+            }
         }
     }
 
@@ -319,24 +604,36 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(controller) = self.session_ui.sessions.clone() else {
-            return;
-        };
+        let controllers: std::collections::HashMap<_, _> = self
+            .shutdown
+            .session_owners
+            .iter()
+            .filter_map(|(id, key)| {
+                self.workspace_controller(key)
+                    .map(|controller| (id.clone(), controller))
+            })
+            .collect();
         let SessionShutdown::Stopping {
             pending, decision, ..
         } = &mut self.shutdown.session_shutdown
         else {
             return;
         };
-        pending.retain(|id| controller.borrow().is_open(id));
+        pending.retain(|id| {
+            controllers
+                .get(id)
+                .is_some_and(|controller| controller.borrow().is_open(id))
+        });
         let mut undecided: Vec<_> = pending
             .iter()
             .filter(|id| {
-                controller.borrow().resource(id).is_some_and(|resource| {
-                    matches!(
-                        resource.read_with(cx, |resource, _| resource.close_phase()),
-                        sessions::resource::ClosePhase::Decision { .. }
-                    )
+                controllers.get(*id).is_some_and(|controller| {
+                    controller.borrow().resource(id).is_some_and(|resource| {
+                        matches!(
+                            resource.read_with(cx, |resource, _| resource.close_phase()),
+                            sessions::resource::ClosePhase::Decision { .. }
+                        )
+                    })
                 })
             })
             .cloned()
@@ -344,27 +641,49 @@ impl AppView {
         undecided.sort_by(|a, b| a.0.cmp(&b.0));
         *decision = undecided.into_iter().next();
         if self.shutdown.native_close_cancelled {
-            // Cancelled decisions are Open again; wait only for generations
-            // whose stop was already issued. Never request another close.
+            // Keep the original owner while its uncommitted preparation is
+            // asynchronously cancelled, as well as any already admitted stop.
+            // Dropping that owner early would strand closing_sessions markers.
             pending.retain(|id| {
-                controller.borrow().resource(id).is_some_and(|resource| {
-                    matches!(
-                        resource.read_with(cx, |resource, _| resource.close_phase()),
-                        sessions::resource::ClosePhase::Stopping { .. }
-                            | sessions::resource::ClosePhase::ForceStopping { .. }
-                    )
+                controllers.get(id).is_some_and(|controller| {
+                    let controller = controller.borrow();
+                    controller.backend_close_key(id).is_some()
+                        || controller.resource(id).is_some_and(|resource| {
+                            matches!(
+                                resource.read_with(cx, |resource, _| resource.close_phase()),
+                                sessions::resource::ClosePhase::Stopping { .. }
+                                    | sessions::resource::ClosePhase::ForceStopping { .. }
+                            )
+                        })
                 })
             });
             if pending.is_empty() {
+                for (id, controller) in &controllers {
+                    if controller.borrow().resource(id).is_some_and(|resource| {
+                        matches!(
+                            resource.read(cx).close_phase(),
+                            sessions::resource::ClosePhase::Open
+                        )
+                    }) {
+                        self.shutdown.closing_sessions.remove(id);
+                    }
+                }
                 self.shutdown.session_shutdown = SessionShutdown::Idle;
+                self.shutdown.session_owners.clear();
                 self.file_ui.file_close_requested = false;
                 self.shutdown.native_close_cancelled = false;
+                self.shutdown.finalization_deadline = None;
+                if let Some(key) = self.shutdown.foreground_before_close.take() {
+                    self.show_resident_for_teardown(&key);
+                }
                 cx.notify();
             }
             return;
         }
-        if decision.is_none() {
-            self.request_next_native_session_close(&controller, cx);
+        if decision.is_none()
+            && let Some(controller) = controllers.values().next()
+        {
+            self.request_next_native_session_close(controller, cx);
         }
         let SessionShutdown::Stopping {
             pending,
@@ -375,7 +694,11 @@ impl AppView {
         else {
             return;
         };
-        pending.retain(|id| controller.borrow().is_open(id));
+        pending.retain(|id| {
+            controllers
+                .get(id)
+                .is_some_and(|controller| controller.borrow().is_open(id))
+        });
         if pending.is_empty() {
             self.finish_session_shutdown(window, cx);
         } else if !*timed_out && decision.is_none() && Instant::now() >= *deadline {
@@ -397,6 +720,22 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let surfaces: Vec<_> = self
+            .workspace
+            .residents
+            .values()
+            .filter_map(|resident| resident.files.files_surface.clone())
+            .collect();
+        for surface in surfaces {
+            if surface
+                .update(cx, |surface, cx| surface.teardown(window, cx))
+                .is_err()
+            {
+                self.shell.push_banner("A hidden workspace still has unresolved editor decisions; shutdown remains pending".into());
+                cx.notify();
+                return;
+            }
+        }
         if let Some(surface) = self.file_ui.files_surface.clone() {
             match surface.update(cx, |surface, cx| surface.teardown(window, cx)) {
                 Ok(()) => {}
@@ -419,6 +758,12 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(key) = self.removal_decision()
+            && &key.session == id
+        {
+            self.decide_workspace_removal(&key, confirm, cx);
+            return;
+        }
         if self
             .workspace
             .workspace_switch_state
@@ -433,6 +778,23 @@ impl AppView {
             self.approve_switch_session(id, window, cx);
             return;
         }
+        let scoped = self
+            .shutdown
+            .session_owners
+            .get(id)
+            .cloned()
+            .or_else(|| self.selected_workspace_key())
+            .and_then(|workspace| {
+                let intent = self
+                    .workspace_controller(&workspace)?
+                    .borrow()
+                    .backend_close_key(id)?;
+                Some((workspace, intent))
+            });
+        if let Some((workspace, intent)) = scoped {
+            self.decide_scoped_session_close(&workspace, id, &intent, confirm, window, cx);
+            return;
+        }
         let Some(controller) = self.session_ui.sessions.clone() else {
             return;
         };
@@ -441,11 +803,10 @@ impl AppView {
         }
         let native = matches!(&self.shutdown.session_shutdown, SessionShutdown::Stopping { decision: Some(pending), .. } if pending == id);
         if confirm {
-            if let Err(error) =
-                controller
-                    .borrow_mut()
-                    .confirm_stop_and_close(id, Instant::now(), cx)
-            {
+            let outcome = controller
+                .borrow_mut()
+                .confirm_stop_and_close(id, Instant::now(), cx);
+            if let Err(error) = outcome {
                 self.session_feedback(id, error, cx);
                 return;
             }
@@ -462,7 +823,6 @@ impl AppView {
                 controller.borrow_mut().cancel_close(&pending_id, cx);
             }
             self.shutdown.native_close_cancelled = true;
-            self.shell.clear_banner();
             self.shutdown.closing_sessions.retain(|id| {
                 controller.borrow().resource(id).is_some_and(|resource| {
                     !matches!(
@@ -493,11 +853,28 @@ impl AppView {
         };
         if controller.borrow().is_open(id) {
             self.shutdown.closing_sessions.insert(id.clone());
-            if controller
+            let resource = controller.borrow().resource(id).unwrap().entity_id();
+            let binding = controller.borrow().opening_binding(id, cx);
+            let workspace = self.selected_workspace_key();
+            let decision = controller
                 .borrow_mut()
-                .request_close(id, Instant::now(), cx)
-                == Some(SessionCloseRequest::AwaitDecision)
-            {
+                .request_close(id, Instant::now(), cx);
+            if !self.shutdown.product_closes.iter().any(|target| {
+                target.workspace == workspace
+                    && target.id == *id
+                    && target.resource == resource
+                    && Rc::ptr_eq(&target.controller, &controller)
+            }) {
+                self.shutdown.product_closes.push(ProductCloseTarget {
+                    workspace,
+                    id: id.clone(),
+                    resource,
+                    binding,
+                    intent: controller.borrow().backend_close_key(id),
+                    controller: controller.clone(),
+                });
+            }
+            if decision == Some(SessionCloseRequest::AwaitDecision) {
                 self.shutdown.product_close_decision = Some(id.clone());
             }
         }
@@ -526,6 +903,19 @@ impl AppView {
         if !matches!(self.shutdown.close_flush, CloseFlush::Idle) {
             return;
         }
+        if self.defer_close_for_terminals(window, cx) {
+            return;
+        }
+        match self.hold_native_owner_admission(cx) {
+            Ok(None) => return,
+            Err(reason) => {
+                self.shutdown.close_flush =
+                    CloseFlush::Settled(CloseFlushOutcome::Failed { reason });
+                cx.notify();
+                return;
+            }
+            Ok(Some(_)) => {}
+        }
         // Schedule the explicit close-boundary snapshot before taking the
         // coordinator. Persisted mutations are already rejected while closing,
         // so this revision is the last write boundary and the flush below
@@ -537,6 +927,9 @@ impl AppView {
             .and_then(|_| {
                 self.saved.metadata = final_state;
                 self.schedule_client_preferences()?;
+                if self.workspace_layout_uses_activated_store() {
+                    self.schedule_client_workspace_snapshot(&self.saved.metadata.clone())?;
+                }
                 self.schedule_final_close_snapshot()
             })
         {
@@ -551,19 +944,26 @@ impl AppView {
         // Both writers share one deadline. Each consumes its coordinator even
         // if the remaining budget is zero, so Drop cannot extend the wait.
         let client_preferences = self.saved.client_preferences.take();
+        let deadline = self.ensure_finalization_deadline();
         self.shutdown.close_flush = CloseFlush::Running;
-        let finalize = cx.background_executor().spawn(async move {
-            finalize_close_writers(
-                CLOSE_FLUSH_TIMEOUT,
-                |deadline| finalize_client_preferences(client_preferences, deadline),
-                |deadline| finalize_persisted_snapshot(persistence, deadline),
-            )
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let outcome = finalize.await;
-            let _ = this.update_in(cx, |view, window, cx| {
-                view.finish_close_persistence(outcome, window, cx);
-            });
+        let executor = cx.background_executor().clone();
+        let outcome =
+            retire_close_writers(executor.clone(), client_preferences, persistence, deadline);
+        cx.spawn(async move |this, cx| {
+            loop {
+                match outcome.try_recv() {
+                    Ok(outcome) => {
+                        let _ = this.update_in(cx, |view, window, cx| {
+                            view.finish_close_persistence(outcome, window, cx);
+                        });
+                        break;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        executor.timer(Duration::from_millis(2)).await;
+                    }
+                }
+            }
         })
         .detach();
     }
@@ -620,15 +1020,59 @@ impl AppView {
         // Stop the desktop-owned backend worker within the bounded finalization
         // deadline, then drain any accepted work. A timeout is reported, never
         // hidden; the worker observes the stop flag and exits on its own.
-        if let Some(mut host) = self.saved.backend_host.take()
-            && let Err(error) = host.shutdown(minipi_backend::app::BACKEND_SHUTDOWN_TIMEOUT)
-        {
-            eprintln!("Could not stop the local backend before closing: {error}");
-            self.shell
-                .push_banner(format!("Could not stop the local backend: {error}"));
+        if let Some(owner) = self.saved.backend_owner.clone() {
+            let deadline = *self.shutdown.finalization_deadline.get_or_insert_with(|| {
+                Instant::now() + SESSION_SHUTDOWN_TIMEOUT + CLOSE_FLUSH_TIMEOUT
+            });
+            let weak = cx.weak_entity();
+            cx.spawn_in(window, async move |_, cx| {
+                let result = cx
+                    .background_executor()
+                    .spawn(async move {
+                        owner
+                            .lock()
+                            .map_err(|_| "Backend owner lock failed".to_owned())?
+                            .begin_shutdown_until(deadline)
+                            .map_err(|error| error.to_string())?;
+                        loop {
+                            let poll = owner
+                                .lock()
+                                .map_err(|_| "Backend owner lock failed".to_owned())?
+                                .poll_shutdown()
+                                .map_err(|error| error.to_string())?;
+                            match poll {
+                                minipi_backend::app::OwnerShutdownPoll::Complete => {
+                                    return Ok::<_, String>(());
+                                }
+                                minipi_backend::app::OwnerShutdownPoll::Failed(error) => {
+                                    return Err(error.to_string());
+                                }
+                                minipi_backend::app::OwnerShutdownPoll::Pending => {
+                                    std::thread::sleep(Duration::from_millis(2))
+                                }
+                            }
+                        }
+                    })
+                    .await;
+                let _ = weak.update_in(cx, |view, window, cx| match result {
+                    Ok(()) => view.schedule_window_removal(window, cx),
+                    Err(reason) => {
+                        view.shutdown.close_flush =
+                            CloseFlush::Settled(CloseFlushOutcome::Failed {
+                                reason: reason.clone(),
+                            });
+                        view.shell.push_banner(format!(
+                            "Could not retire all backend workspaces: {reason}"
+                        ));
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        } else {
+            cx.notify();
+            self.schedule_window_removal(window, cx);
         }
-        cx.notify();
-        self.schedule_window_removal(window, cx);
     }
 
     pub(in crate::ui) fn schedule_window_removal(
@@ -645,7 +1089,24 @@ impl AppView {
 }
 
 /// Retained shutdown state owned by this UI feature.
+#[derive(Clone)]
+pub(in crate::ui) struct ProductCloseTarget {
+    pub(in crate::ui) workspace: Option<minipi_api::WorkspaceKey>,
+    pub(in crate::ui) id: SessionId,
+    pub(in crate::ui) controller: Rc<RefCell<SessionController>>,
+    pub(in crate::ui) resource: gpui_kit::EntityId,
+    pub(in crate::ui) binding: Option<(u64, Option<minipi_api::identity::RuntimeLease>)>,
+    pub(in crate::ui) intent: Option<crate::ui::sessions::controller::CloseIntentKey>,
+}
+
 pub(in crate::ui) struct ShutdownState {
+    pub(in crate::ui) product_closes: Vec<ProductCloseTarget>,
+    pub(in crate::ui) session_owners:
+        std::collections::HashMap<SessionId, minipi_api::WorkspaceKey>,
+    pub(in crate::ui) foreground_before_close: Option<minipi_api::WorkspaceKey>,
+    pub(in crate::ui) finalization_deadline: Option<Instant>,
+    pub(in crate::ui) owner_admission: Option<NativeAdmissionHold>,
+    pub(in crate::ui) pending_native_close: Option<PendingNativeClose>,
     pub(in crate::ui) close_flush: CloseFlush,
     pub(in crate::ui) session_shutdown: SessionShutdown,
     /// Once the native close stage has begun, a session Cancel withdraws a
@@ -653,16 +1114,117 @@ pub(in crate::ui) struct ShutdownState {
     pub(in crate::ui) native_close_cancelled: bool,
     /// Explicit product-close decisions are distinct from native shutdown.
     pub(in crate::ui) product_close_decision: Option<crate::domain::SessionId>,
+    pub(in crate::ui) session_close_dialog: Option<super::notices::SessionCloseDialog>,
     pub(in crate::ui) closing_sessions: std::collections::HashSet<crate::domain::SessionId>,
     pub(in crate::ui) window_remove_scheduled: bool,
 }
 
 #[cfg(test)]
 mod persistence_deadline_tests {
-    use super::{CloseFlushOutcome, finalize_close_writers};
+    use super::{CloseFlushOutcome, finalize_close_writers, spawn_writer_retirement};
     use std::cell::Cell;
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
+
+    struct RetirementWindow;
+
+    impl gpui_kit::Render for RetirementWindow {
+        fn render(
+            &mut self,
+            _: &mut gpui_kit::Window,
+            _: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            gpui_kit::div()
+        }
+    }
+
+    #[gpui_kit::test]
+    fn detached_cleanup_joins_both_real_threads_after_window_and_delivery_disappear(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        for drop_delivery in [false, true] {
+            let (root, visual) = cx.add_window_view(|_, _| RetirementWindow);
+            let weak = root.downgrade();
+            let executor = visual.background_executor.clone();
+            let mut releases = Vec::new();
+            let mut workers = Vec::new();
+            for _ in 0..2 {
+                let (release, held) = mpsc::channel();
+                let (reply, acknowledgement) = mpsc::channel();
+                workers.push(Some(std::thread::spawn(move || {
+                    reply.send(()).unwrap();
+                    held.recv().unwrap();
+                })));
+                acknowledgement
+                    .recv_timeout(Duration::from_secs(1))
+                    .unwrap();
+                releases.push(release);
+            }
+            let (joined, proof) = mpsc::channel();
+            let mut joined = Some(joined);
+            let outcome = spawn_writer_retirement(executor.clone(), move || {
+                for worker in &mut workers {
+                    if worker
+                        .as_ref()
+                        .is_some_and(std::thread::JoinHandle::is_finished)
+                    {
+                        worker.take().unwrap().join().unwrap();
+                    }
+                }
+                let retired = workers.iter().all(Option::is_none);
+                if retired && let Some(joined) = joined.take() {
+                    joined.send(()).unwrap();
+                }
+                (
+                    Some(CloseFlushOutcome::Failed {
+                        reason: "original deadline expired".into(),
+                    }),
+                    retired,
+                )
+            });
+            // Removal follows the same policy as a failed native close. Its
+            // weak delivery target is gone while both actual threads remain held.
+            visual.update(|window, _| window.remove_window());
+            drop(root);
+            visual.run_until_parked();
+            assert!(weak.upgrade().is_none());
+            if !drop_delivery {
+                assert_eq!(
+                    outcome.try_recv().unwrap(),
+                    CloseFlushOutcome::Failed {
+                        reason: "original deadline expired".into()
+                    }
+                );
+                assert!(
+                    matches!(outcome.try_recv(), Err(mpsc::TryRecvError::Disconnected)),
+                    "terminal delivery closes after exactly one outcome while cleanup remains owned"
+                );
+            }
+            drop(outcome);
+            assert!(matches!(proof.try_recv(), Err(mpsc::TryRecvError::Empty)));
+            // The application's remaining executor owner runs cleanup. No
+            // view task or returned Task handle owns either original thread.
+            drop(executor);
+            for release in releases {
+                release.send(()).unwrap();
+            }
+            let deadline = Instant::now() + Duration::from_secs(1);
+            loop {
+                visual
+                    .background_executor
+                    .advance_clock(Duration::from_millis(2));
+                visual.run_until_parked();
+                if proof.try_recv().is_ok() {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "detached task did not physically join both originals"
+                );
+                std::thread::yield_now();
+            }
+        }
+    }
 
     #[test]
     fn two_blocked_writers_share_one_total_deadline_and_report_both_failures() {

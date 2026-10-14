@@ -1,10 +1,19 @@
 //! Bounded admission and result correlation shared by service implementations.
-use crate::{BackendError, ErrorCode, RequestId, ServiceId};
+use crate::{BackendError, ErrorCode, RequestId, ServiceId, Wake};
 use std::{
     num::NonZeroUsize,
     sync::{Arc, Condvar, Mutex, mpsc},
     time::Duration,
 };
+
+#[cfg(test)]
+mod tests;
+
+const MAX_COMPLETION_OBSERVERS: usize = 64;
+
+/// New bounded preparation admission policy, independent of decision time and
+/// downstream stop/finalization budgets. Local callers share this exact bound.
+pub const PREPARATION_ADMISSION_BUDGET: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Cancellation {
@@ -35,6 +44,7 @@ pub enum RequestPoll<T> {
 struct State<T> {
     phase: RequestPhase,
     result: Option<Result<T, BackendError>>,
+    wakes: Vec<Wake>,
 }
 struct Shared<T> {
     state: Mutex<State<T>>,
@@ -64,6 +74,29 @@ impl<T: Clone> RequestHandle<T> {
             Some(result) => RequestPoll::Ready(result.clone()),
             None => RequestPoll::Pending,
         })
+    }
+    /// Notify once when this original request reaches a terminal outcome.
+    /// Registration after completion notifies immediately. Pending registration
+    /// is bounded and deduplicated by callback identity; Busy registers nothing.
+    /// Callbacks run outside the request lock and must not block.
+    pub fn notify_when_complete(&self, wake: Wake) -> Result<(), BackendError> {
+        let mut state = self.shared.state.try_lock().map_err(lock_error)?;
+        if state.result.is_none() {
+            if state.wakes.iter().any(|old| Arc::ptr_eq(old, &wake)) {
+                return Ok(());
+            }
+            if state.wakes.len() >= MAX_COMPLETION_OBSERVERS {
+                return Err(BackendError::new(
+                    ErrorCode::Backpressure,
+                    "completion observers are full",
+                ));
+            }
+            state.wakes.push(wake);
+            return Ok(());
+        }
+        drop(state);
+        notify_wakes(vec![wake]);
+        Ok(())
     }
     /// Bounded waiting for worker/headless callers, never GPUI callbacks.
     pub fn wait_timeout(&self, timeout: Duration) -> Result<RequestPoll<T>, BackendError> {
@@ -138,8 +171,14 @@ impl<T: Clone> Completion<T> {
             RequestPhase::DownstreamAccepted => Cancellation::TooLate,
             RequestPhase::Completed => Cancellation::AlreadyCompleted,
         };
+        let wakes = if result == Cancellation::CancelledBeforeExecution {
+            std::mem::take(&mut state.wakes)
+        } else {
+            Vec::new()
+        };
         drop(state);
         self.shared.changed.notify_all();
+        notify_wakes(wakes);
         Ok(result)
     }
     /// Terminal outcomes cannot overwrite cancellation or a previous completion.
@@ -156,12 +195,30 @@ impl<T: Clone> Completion<T> {
         }
         state.phase = RequestPhase::Completed;
         state.result = Some(result);
+        let wakes = std::mem::take(&mut state.wakes);
         drop(state);
         self.shared.changed.notify_all();
+        notify_wakes(wakes);
         Ok(true)
     }
     pub fn phase(&self) -> Result<RequestPhase, BackendError> {
         Ok(self.shared.state.try_lock().map_err(lock_error)?.phase)
+    }
+
+    /// Refuse an original queued request without admitting execution/effects.
+    /// Cancellation and another terminal owner win atomically and are preserved.
+    pub fn refuse_before_execution(&self, error: BackendError) -> Result<bool, BackendError> {
+        let mut state = self.shared.state.lock().map_err(|_| failed())?;
+        if state.phase != RequestPhase::Queued {
+            return Ok(false);
+        }
+        state.phase = RequestPhase::Completed;
+        state.result = Some(Err(error));
+        let wakes = std::mem::take(&mut state.wakes);
+        drop(state);
+        self.shared.changed.notify_all();
+        notify_wakes(wakes);
+        Ok(true)
     }
 }
 pub struct AdmittedRequest<P, T> {
@@ -223,6 +280,7 @@ impl<P, T: Clone> RequestQueue<P, T> {
                 state: Mutex::new(State {
                     phase: RequestPhase::Queued,
                     result: None,
+                    wakes: Vec::new(),
                 }),
                 changed: Condvar::new(),
             }),
@@ -260,6 +318,14 @@ impl<P, T> RequestReceiver<P, T> {
 pub(crate) fn failed() -> BackendError {
     BackendError::new(ErrorCode::WorkerFailed, "service state lock poisoned")
 }
+
+fn notify_wakes(wakes: Vec<Wake>) {
+    for wake in wakes {
+        // A failed observer must not change the outcome or strand other clients.
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| wake()));
+    }
+}
+
 pub(crate) fn lock_error<T>(error: std::sync::TryLockError<T>) -> BackendError {
     match error {
         std::sync::TryLockError::WouldBlock => {

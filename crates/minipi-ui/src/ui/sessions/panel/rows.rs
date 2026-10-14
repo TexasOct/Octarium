@@ -1,17 +1,17 @@
 //! Prose and placeholder adapters; information layout lives in information.rs.
+use std::time::Duration;
+
+use super::image_tile::{ImageTile, Presentation};
 use super::locale::SessionLocale;
-use super::{
-    ConversationPhase, IconName, MarkerKind, MaterialTokens, MessageRole, RuntimeState, div,
-    layout, theme,
-};
+use super::{IconName, MarkerKind, MaterialTokens, MessageRole, div, layout, theme};
 #[cfg(test)]
 use crate::domain::session::message::NormalizedMessage;
 use crate::i18n::message::MessageId;
 use gpui_kit::component::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Hsla, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
+    Animation, AnimationExt as _, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    Pixels, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
 };
 
 /// Horizontal padding the user bubble draws inside its tonal surface on each
@@ -22,39 +22,22 @@ use gpui_kit::{
 /// pixels inside the reading column.
 pub(super) const BUBBLE_PADDING: Pixels = theme::spacing::MD;
 
+/// Width a user bubble takes once it holds images: two tiles fit side by side
+/// before the 80% cap applies on a narrow pane.
+pub(super) const GALLERY_BUBBLE_WIDTH: Pixels = gpui_kit::px(440.);
+
+/// Height of one tile in a user gallery. A message whose only image is that
+/// single tile gets the taller box, because the tile is then the whole message
+/// rather than one cell of a pair.
+pub(super) const GALLERY_TILE_HEIGHT: Pixels = gpui_kit::px(152.);
+pub(super) const GALLERY_SINGLE_TILE_HEIGHT: Pixels = gpui_kit::px(208.);
+
 /// Compatibility observation for the first block of a source. Disclosure uses
 /// DisplayKey, so numeric navigation positions never own expansion state.
 pub(super) fn row_key(index: usize) -> String {
     format!("session-row-{index}")
 }
 
-pub(super) fn runtime_color(state: &RuntimeState, tokens: &MaterialTokens) -> Hsla {
-    match state {
-        RuntimeState::Dormant => tokens.on_surface_variant,
-        RuntimeState::Starting | RuntimeState::Running => tokens.tertiary,
-        RuntimeState::Idle => tokens.success,
-        RuntimeState::WaitingForInput
-        | RuntimeState::Retrying
-        | RuntimeState::Compacting
-        | RuntimeState::Stopping => tokens.warning,
-        RuntimeState::Crashed { .. } => tokens.error,
-    }
-}
-pub(super) fn phase_appearance(
-    phase: &ConversationPhase,
-    tokens: &MaterialTokens,
-) -> Option<(Hsla, &'static str)> {
-    Some(match phase {
-        ConversationPhase::Settled => return None,
-        ConversationPhase::Queued => (tokens.tertiary, "queued"),
-        ConversationPhase::Streaming => (tokens.tertiary, "streaming"),
-        ConversationPhase::Retrying => (tokens.warning, "retrying"),
-        ConversationPhase::Compacting => (tokens.warning, "compacting"),
-        ConversationPhase::WaitingForInput => (tokens.warning, "waiting for input"),
-        ConversationPhase::Failed => (tokens.error, "failed"),
-        ConversationPhase::Aborted => (tokens.on_surface_variant, "aborted"),
-    })
-}
 pub(super) fn marker_icon(kind: MarkerKind) -> IconName {
     match kind {
         MarkerKind::ModelChange => IconName::Bot,
@@ -82,6 +65,7 @@ pub(super) fn message_row(
 /// The blocks arrive already classified and borrowed from the projection cache, so
 /// this path neither parses text nor clones it. One tool result in this workspace
 /// can hold tens of kilobytes, and the row is rebuilt whenever the list repaints.
+#[cfg(test)]
 pub(super) fn prose_row(
     role: &MessageRole,
     blocks: &[super::presentation::ProseBlock],
@@ -90,9 +74,77 @@ pub(super) fn prose_row(
     mono: gpui_kit::SharedString,
     file_host: Option<super::FileOpenHost>,
 ) -> (bool, gpui_kit::Div) {
+    prose_row_with_images(role, blocks, tokens, locale, mono, file_host, None)
+}
+
+pub(super) fn prose_row_with_images(
+    role: &MessageRole,
+    blocks: &[super::presentation::ProseBlock],
+    tokens: &MaterialTokens,
+    locale: &SessionLocale,
+    mono: gpui_kit::SharedString,
+    file_host: Option<super::FileOpenHost>,
+    open_image: Option<super::information::ImageOpenSink>,
+) -> (bool, gpui_kit::Div) {
     let user = *role == MessageRole::User;
-    let mut body = div().v_flex().min_w_0().gap(theme::spacing::SM);
+    let image_count = blocks.iter().filter(|block| block.image.is_some()).count();
+    let has_images = image_count > 0;
+    let single_image = image_count == 1;
+    // The accepted preview sets the prompt text apart from its image group by one
+    // 12 px step. Rows without images keep the tighter block gap.
+    let body_gap = if user && has_images {
+        theme::spacing::MD
+    } else {
+        theme::spacing::SM
+    };
+    let mut body = div().v_flex().min_w_0().gap(body_gap);
+    let mut image_run = Vec::new();
     for (block_index, block) in blocks.iter().enumerate() {
+        if let Some(image) = &block.image {
+            image_run.push((block_index, image));
+            if blocks
+                .get(block_index + 1)
+                .is_none_or(|next| next.image.is_none())
+            {
+                let mut gallery = div()
+                    .id(format!("session-user-gallery-{block_index}"))
+                    .test_support()
+                    .v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .gap(theme::spacing::SM);
+                for pair in image_run.chunks(2) {
+                    let mut row = div().h_flex().w_full().min_w_0().gap(theme::spacing::SM);
+                    for (image_index, image) in pair {
+                        let label = locale.text(MessageId::SessionImageOpen);
+                        let fallback = blocks[*image_index]
+                            .text
+                            .clone()
+                            .unwrap_or_else(|| locale.text(MessageId::SessionImagePreview).into());
+                        let mut tile = ImageTile::new(
+                            format!("session-user-image-{image_index}"),
+                            image.image().clone(),
+                            label,
+                            fallback,
+                            if single_image {
+                                Presentation::GallerySingle
+                            } else {
+                                Presentation::Gallery
+                            },
+                        )
+                        .inherit_fallback_tone();
+                        if let Some(open) = open_image.clone() {
+                            tile = tile.on_open(locale.text(MessageId::SessionImagePreview), open);
+                        }
+                        row = row.child(tile.render(tokens).flex_1().min_w_0());
+                    }
+                    gallery = gallery.child(row);
+                }
+                body = body.child(gallery);
+                image_run.clear();
+            }
+            continue;
+        }
         if let Some(text) = &block.text {
             // DisplayKey scopes the row in transcript.rs; this scope keeps
             // separate prose blocks independent within that retained row. The
@@ -141,6 +193,7 @@ pub(super) fn prose_row(
     if user {
         content = content
             .w_auto()
+            .when(has_images, |bubble| bubble.w(GALLERY_BUBBLE_WIDTH))
             .max_w(gpui_kit::relative(0.8))
             // The bubble's own right frame reaches one padding past the shared
             // text right edge, so its inner text right edge lands on `T.right`
@@ -151,7 +204,7 @@ pub(super) fn prose_row(
             .rounded(theme::shape::APPEARANCE_PANEL)
             .bg(tokens.surface_container_high)
             .px(BUBBLE_PADDING)
-            .py(theme::spacing::SM);
+            .py(theme::spacing::MD);
     } else {
         // A Markdown body needs a definite render width, not a fit-content one.
         // With `w_auto` the document measured its own natural width, so a wide
@@ -199,11 +252,45 @@ pub(super) fn prose_row(
     )
 }
 
-pub(super) fn thinking_placeholder_row(
+pub(super) fn working_placeholder_row(
     tokens: &MaterialTokens,
     locale: &SessionLocale,
 ) -> (bool, gpui_kit::Div) {
-    let text: gpui_kit::SharedString = locale.text(MessageId::SessionThinking).into();
+    let text: gpui_kit::SharedString = locale.text(MessageId::SessionWorking).into();
+    // A fixed ellipsis slot keeps the row and label still while each dot hops.
+    // All dots rest on the baseline at progress zero, including reduced motion.
+    let mut dots = div()
+        .id("session-working-dots")
+        .test_support()
+        .relative()
+        .flex_shrink_0()
+        .w(gpui_kit::px(15.))
+        .h(gpui_kit::px(16.));
+    for index in 0usize..3 {
+        dots = dots.child(
+            div()
+                .id(("session-working-dot", index))
+                .test_support()
+                .absolute()
+                .left(gpui_kit::px(index as f32 * 6.))
+                .size(gpui_kit::px(3.))
+                .rounded_full()
+                .bg(tokens.tertiary)
+                .with_animation(
+                    ("session-working-dot-bounce", index),
+                    Animation::new(Duration::from_millis(1200)).repeat_synced(),
+                    move |dot, progress| {
+                        let phase = (progress - index as f32 * 0.125).rem_euclid(1.);
+                        let lift = if phase < 0.3 {
+                            (phase / 0.3 * std::f32::consts::PI).sin() * 3.
+                        } else {
+                            0.
+                        };
+                        dot.top(gpui_kit::px(10. - lift))
+                    },
+                ),
+        );
+    }
     (
         false,
         div()
@@ -214,18 +301,15 @@ pub(super) fn thinking_placeholder_row(
             .py(theme::spacing::XS)
             .text_color(tokens.on_surface_variant)
             .child(
-                gpui_kit::component::spinner::Spinner::new()
-                    .icon(IconName::LoaderCircle)
-                    .color(tokens.tertiary),
-            )
-            .child(
                 div()
+                    // Keep the existing observation id used by transcript probes.
                     .id("session-thinking-placeholder")
                     .test_support()
                     .aria_label(text.clone())
                     .text_size(theme::typography::BODY_SMALL.size)
                     .line_height(theme::typography::BODY_SMALL.line_height)
                     .child(text),
-            ),
+            )
+            .child(dots),
     )
 }

@@ -12,16 +12,23 @@ pub(super) struct MappedTextView {
     view: TextView,
     tokens: theme::MaterialTokens,
     mono: SharedString,
+    typography: theme::TypeToken,
     format: SelectionFormat,
     file_host: Option<super::FileOpenHost>,
 }
 
 impl MappedTextView {
-    pub(super) fn new(view: TextView, tokens: theme::MaterialTokens, mono: SharedString) -> Self {
+    pub(super) fn new(
+        view: TextView,
+        tokens: theme::MaterialTokens,
+        mono: SharedString,
+        typography: theme::TypeToken,
+    ) -> Self {
         Self {
             view,
             tokens,
             mono,
+            typography,
             format: SelectionFormat::Source,
             file_host: None,
         }
@@ -89,8 +96,8 @@ impl IntoElement for MappedTextView {
             // The adapter, not the Base text root, owns the body typography, so
             // the same resolved size and line height reach both the ordinary
             // `Inline`/`StyledText` path and the inline-code `InlineFlow` path.
-            .text_size(theme::typography::BODY_MEDIUM.size)
-            .line_height(theme::typography::BODY_MEDIUM.line_height)
+            .text_size(self.typography.size)
+            .line_height(self.typography.line_height)
             .font_family(theme::typography::MARKDOWN_FONT_FAMILY)
             .capture_action(|_: &SelectAll, window, cx| TextSelection::clear(window, cx))
             .child(super::text_layout::TextRootProbe::new(

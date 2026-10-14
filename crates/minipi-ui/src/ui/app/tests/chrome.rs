@@ -52,12 +52,11 @@ fn macos_spacer_reserves_grab_width_after_pane_controls() {
 
 #[gpui_kit::test]
 fn visible_pane_headers_keep_separate_drag_hitboxes(cx: &mut gpui_kit::TestAppContext) {
-    use crate::ui::app::AppView;
     use crate::ui::test_support::app::init_themed_app;
     use gpui_kit::AppContext as _;
     use gpui_kit::test::TestWindowExt as _;
     init_themed_app(cx);
-    let (view, cx) = cx.add_window_view(AppView::new);
+    let (view, cx) = cx.add_window_view(crate::ui::test_support::app::new_isolated_app);
     let directory = tempfile::tempdir().unwrap();
     let service = crate::files::WorkspaceService::new(directory.path()).unwrap();
     view.update_in(cx, |view, window, cx| {
@@ -95,12 +94,10 @@ fn visible_pane_headers_keep_separate_drag_hitboxes(cx: &mut gpui_kit::TestAppCo
                     assert!(bounds.right() <= files_toggle.left());
                 } else {
                     // A collapsed rail hands its controls to this header.
-                    let appearance = window.find("appearance").bounds();
-                    assert!(bounds.right() <= appearance.left());
-                    assert!(appearance.right() <= window.find("locale-selector").bounds().left());
+                    let settings = window.find("settings").bounds();
+                    assert!(bounds.right() <= settings.left());
                     assert!(
-                        window.find("locale-selector").bounds().right()
-                            <= window.find("toggle-workspace-files").bounds().left()
+                        settings.right() <= window.find("toggle-workspace-files").bounds().left()
                     );
                 }
                 if !sessions {
@@ -115,11 +112,7 @@ fn visible_pane_headers_keep_separate_drag_hitboxes(cx: &mut gpui_kit::TestAppCo
                     let bounds = region.bounds();
                     assert!(bounds.size.width >= MACOS_DRAG_MIN_WIDTH);
                     assert!(bounds.left() >= crate::ui::shell::chrome::MACOS_TRAFFIC_LIGHT_INSET);
-                    assert!(bounds.right() <= window.find("appearance").bounds().left());
-                    assert!(
-                        window.find("appearance").bounds().right()
-                            <= window.find("locale-selector").bounds().left()
-                    );
+                    assert!(bounds.right() <= window.find("settings").bounds().left());
                 }
             } else {
                 assert!(
@@ -156,14 +149,24 @@ fn visible_pane_headers_keep_separate_drag_hitboxes(cx: &mut gpui_kit::TestAppCo
 }
 
 #[gpui_kit::test]
-fn sidebar_toggle_collapses_the_rail_and_keeps_its_controls_reachable(
+async fn sidebar_toggle_collapses_the_rail_and_keeps_its_controls_reachable(
     cx: &mut gpui_kit::TestAppContext,
 ) {
-    use crate::ui::app::AppView;
     use crate::ui::test_support::app::init_themed_app;
+    use gpui_kit::VisualContext as _;
+    use gpui_kit::test::TestAppContextExt as _;
     use gpui_kit::test::TestWindowExt as _;
     init_themed_app(cx);
-    let (view, cx) = cx.add_window_view(AppView::new);
+    // Stock Kit dialog fixtures settle their entrance animation on the first frame.
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (view, cx) = cx.add_window_view(crate::ui::test_support::app::new_isolated_app);
+    cx.update(|window, cx| {
+        let view = view.clone();
+        window.replace_root(cx, move |window, cx| {
+            gpui_kit::component::Root::new(view, window, cx)
+        });
+    });
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(600.)));
     view.update_in(cx, |view, _, cx| {
         // Neutralize persisted state so the fixture never reads a real store.
         view.saved.startup_metadata_request = None;
@@ -182,7 +185,7 @@ fn sidebar_toggle_collapses_the_rail_and_keeps_its_controls_reachable(
     cx.update(|window, cx| {
         window.render_frame(cx);
         assert!(
-            window.find("appearance").bounds().left() < conversation_left(window),
+            window.find("settings").bounds().left() < conversation_left(window),
             "the rail owns the appearance control while it is visible"
         );
     });
@@ -195,24 +198,29 @@ fn sidebar_toggle_collapses_the_rail_and_keeps_its_controls_reachable(
         window.render_frame(cx);
         // A collapsed rail hands its controls to the conversation header.
         assert!(
-            window.find("appearance").bounds().left() >= conversation_left(window),
+            window.find("settings").bounds().left() >= conversation_left(window),
             "collapsing the rail must move its controls into the conversation header"
         );
-        assert!(window.try_find("locale-selector").is_some());
+        assert!(window.try_find("settings").is_some());
         // The moved control still opens the appearance popover from its new home.
-        window.click("appearance", cx);
+        window.click("settings", cx);
     });
     cx.run_until_parked();
-    view.read_with(cx, |view, _| assert!(view.appearance.popover_open));
+    view.read_with(cx, |view, _| assert!(view.settings_dialog.open));
     cx.update(|window, cx| {
         window.render_frame(cx);
         assert!(
-            window.try_find("appearance-popup").is_some(),
+            window.try_find("appearance-page").is_some(),
             "the palette control opens its secondary window"
         );
         assert!(window.try_find("appearance-mode-dark").is_some());
-        window.click("appearance", cx);
+        window.within("settings-footer").click("settings-done", cx);
     });
+    let handle = cx.window_handle();
+    cx.wait_for(handle, std::time::Duration::from_secs(1), |window, cx| {
+        !gpui_kit::component::WindowExt::has_active_dialog(window, cx)
+    })
+    .await;
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.render_frame(cx);
@@ -225,7 +233,7 @@ fn sidebar_toggle_collapses_the_rail_and_keeps_its_controls_reachable(
     cx.update(|window, cx| {
         window.render_frame(cx);
         assert!(
-            window.find("appearance").bounds().left() < conversation_left(window),
+            window.find("settings").bounds().left() < conversation_left(window),
             "the rail takes its controls back when it returns"
         );
     });
@@ -233,11 +241,10 @@ fn sidebar_toggle_collapses_the_rail_and_keeps_its_controls_reachable(
 
 #[gpui_kit::test]
 fn a_rescaled_drawer_returns_to_its_persisted_width(cx: &mut gpui_kit::TestAppContext) {
-    use crate::ui::app::AppView;
     use crate::ui::test_support::app::init_themed_app;
     use gpui_kit::test::TestWindowExt as _;
     init_themed_app(cx);
-    let (view, cx) = cx.add_window_view(AppView::new);
+    let (view, cx) = cx.add_window_view(crate::ui::test_support::app::new_isolated_app);
     view.update_in(cx, |view, _, cx| {
         view.saved.startup_metadata_request = None;
         view.saved.metadata_ready = true;
@@ -283,11 +290,10 @@ fn a_rescaled_drawer_returns_to_its_persisted_width(cx: &mut gpui_kit::TestAppCo
 
 #[gpui_kit::test]
 fn dragging_the_divider_still_resizes_a_drawer(cx: &mut gpui_kit::TestAppContext) {
-    use crate::ui::app::AppView;
     use crate::ui::test_support::app::init_themed_app;
     use gpui_kit::test::TestWindowExt as _;
     init_themed_app(cx);
-    let (view, cx) = cx.add_window_view(AppView::new);
+    let (view, cx) = cx.add_window_view(crate::ui::test_support::app::new_isolated_app);
     view.update_in(cx, |view, _, cx| {
         view.saved.startup_metadata_request = None;
         view.saved.metadata_ready = true;
@@ -329,12 +335,18 @@ fn dragging_the_divider_still_resizes_a_drawer(cx: &mut gpui_kit::TestAppContext
 
 #[gpui_kit::test]
 fn file_panel_heading_matches_the_pane_title_row(cx: &mut gpui_kit::TestAppContext) {
-    use crate::ui::app::AppView;
     use crate::ui::test_support::app::init_themed_app;
     use gpui_kit::AppContext as _;
     use gpui_kit::test::TestWindowExt as _;
     init_themed_app(cx);
-    let (view, cx) = cx.add_window_view(AppView::new);
+    let captured = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let slot = captured.clone();
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| crate::ui::test_support::app::new_isolated_app(window, cx));
+        *slot.borrow_mut() = Some(view.clone());
+        gpui_kit::component::Root::new(view, window, cx)
+    });
+    let view = captured.borrow_mut().take().unwrap();
     let directory = tempfile::tempdir().unwrap();
     let service = crate::files::WorkspaceService::new(directory.path()).unwrap();
     view.update_in(cx, |view, window, cx| {
@@ -350,13 +362,11 @@ fn file_panel_heading_matches_the_pane_title_row(cx: &mut gpui_kit::TestAppConte
     });
     cx.update(|window, cx| {
         window.render_frame(cx);
-        // A pane title row is its controls' content box plus the SM step above it.
-        let drag_region = window
-            .find(ChromeHeader::Sessions.drag_region_id())
+        let title_row = window
+            .find("conversation-pane-heading")
             .bounds()
             .size
             .height;
-        let title_row = gpui_kit::px(drag_region.as_f32() + crate::theme::spacing::SM.as_f32());
         assert_eq!(
             title_row,
             crate::theme::sizing::PANE_HEADER_HEIGHT,
@@ -364,19 +374,23 @@ fn file_panel_heading_matches_the_pane_title_row(cx: &mut gpui_kit::TestAppConte
         );
         assert_eq!(
             window.find("files-panel-heading").bounds().size.height,
-            crate::theme::sizing::PANE_HEADER_HEIGHT,
-            "the file panel heading must keep the pane title row's height"
+            title_row - crate::theme::spacing::SM,
+            "the detached file menu plus its top inset must match the pane title row"
+        );
+        assert_eq!(
+            window.find("files-tree-navigator").bounds().top(),
+            window.find("conversation-pane-heading").bounds().bottom() + crate::theme::spacing::SM,
+            "the lower file card must start at the dock's title-row inset"
         );
     });
 }
 
 #[gpui_kit::test]
 fn resizing_the_window_keeps_both_drawer_widths(cx: &mut gpui_kit::TestAppContext) {
-    use crate::ui::app::AppView;
     use crate::ui::test_support::app::init_themed_app;
     use gpui_kit::test::TestWindowExt as _;
     init_themed_app(cx);
-    let (view, cx) = cx.add_window_view(AppView::new);
+    let (view, cx) = cx.add_window_view(crate::ui::test_support::app::new_isolated_app);
     view.update_in(cx, |view, _, cx| {
         view.saved.startup_metadata_request = None;
         view.saved.metadata_ready = true;
@@ -392,7 +406,8 @@ fn resizing_the_window_keeps_both_drawer_widths(cx: &mut gpui_kit::TestAppContex
     };
     // Let the group settle at the initial window size before measuring.
     settle(cx);
-    let widths = |view: &gpui_kit::Entity<AppView>, cx: &mut gpui_kit::VisualTestContext| {
+    let widths = |view: &gpui_kit::Entity<crate::ui::app::AppView>,
+                  cx: &mut gpui_kit::VisualTestContext| {
         view.read_with(cx, |view, _| {
             (
                 view.shell.shell_panels.session_width,

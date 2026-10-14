@@ -15,6 +15,12 @@ use gpui_kit::{Context, Window};
 use crate::ui::sessions::controller::CommandFeedback;
 use crate::ui::sessions::panel::{ExtensionSink, StopSink};
 
+#[derive(Clone, Copy)]
+enum SessionPanelPlacement {
+    Open,
+    Restore,
+}
+
 impl AppView {
     pub(in crate::ui) fn session_feedback(
         &mut self,
@@ -85,15 +91,7 @@ impl AppView {
             unread_activity: false,
         };
         self.session_ui.catalog.insert_new(summary.clone());
-        if let Some(controller) = self.session_ui.sessions.clone() {
-            if let Some(previous) = controller.borrow().focused().cloned()
-                && let Some(panel) = controller.borrow().panel(&previous).cloned()
-            {
-                panel.update(cx, |panel, cx| panel.set_active(false, window, cx));
-            }
-            controller.borrow_mut().open_or_focus(summary, window, cx);
-            self.bind_session_panel(&id, window, cx);
-        }
+        self.open_session_panel(summary, window, cx);
     }
 
     pub(in crate::ui) fn select_session(
@@ -117,7 +115,33 @@ impl AppView {
         let Some(summary) = self.summary_for(&id, cx) else {
             return;
         };
-        if let Some(controller) = self.session_ui.sessions.clone() {
+        self.open_session_panel(summary, window, cx);
+        self.session_ui.catalog.selected = Some(id.clone());
+        if let Some(summary) = self.summary_for(&id, cx) {
+            self.session_ui.rename_input.update(cx, |input, cx| {
+                input.set_value(summary.name.unwrap_or_default(), window, cx)
+            });
+        }
+        cx.notify();
+    }
+
+    /// Dock groups own which streams are mounted. Controller focus supplies
+    /// exclusive activation only when no dock is hosting the panels.
+    fn open_session_panel(
+        &mut self,
+        summary: SessionSummary,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(controller) = self.session_ui.sessions.clone() else {
+            return;
+        };
+        let id = summary.id.clone();
+        if self.workspace.workspace_dock.is_some() {
+            let mut controller = controller.borrow_mut();
+            controller.open_retained(summary, window, cx);
+            controller.focus_docked(&id);
+        } else {
             if let Some(previous) = controller.borrow().focused().cloned()
                 && previous != id
                 && let Some(panel) = controller.borrow().panel(&previous).cloned()
@@ -125,45 +149,9 @@ impl AppView {
                 panel.update(cx, |panel, cx| panel.set_active(false, window, cx));
             }
             controller.borrow_mut().open_or_focus(summary, window, cx);
-            self.bind_session_panel(&id, window, cx);
-            // `open_or_focus` updates controller state; release that borrow
-            // before panel updates or native focus calls.
-            let selected_panel = controller.borrow().panel(&id).cloned();
-            if let Some(panel) = selected_panel {
-                if let Some(dock) = self.workspace.workspace_dock.as_mut() {
-                    let key = crate::domain::workspace::WorkspaceTabKey::session(id.clone());
-                    let saved_slot = dock.has_saved_slot(&key);
-                    if !dock.is_registered(&key) {
-                        dock.add_session(key.clone(), panel.clone(), window, cx);
-                    }
-                    if !saved_slot {
-                        dock.select(&key, window, cx);
-                    }
-                } else {
-                    panel.update(cx, |panel, cx| panel.focus(window, cx));
-                }
-            }
         }
-        self.session_ui.catalog.selected = Some(id.clone());
-        if let Some(controller) = &self.session_ui.sessions
-            && let Some(panel) = controller.borrow().panel(&id).cloned()
-            && let Some(dock) = self.workspace.workspace_dock.as_mut()
-        {
-            let key = crate::domain::workspace::WorkspaceTabKey::session(id.clone());
-            let saved_slot = dock.has_saved_slot(&key);
-            if !dock.is_registered(&key) {
-                dock.add_session(key.clone(), panel, window, cx);
-            }
-            if !saved_slot {
-                dock.select(&key, window, cx);
-            }
-        }
-        if let Some(summary) = self.summary_for(&id, cx) {
-            self.session_ui.rename_input.update(cx, |input, cx| {
-                input.set_value(summary.name.unwrap_or_default(), window, cx)
-            });
-        }
-        cx.notify();
+        // Release the controller borrow before panel updates and native focus.
+        self.bind_session_panel(&id, window, cx);
     }
 
     /// Install each panel's command paths once; activation only changes the
@@ -174,6 +162,26 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.bind_session_panel_with_placement(id, SessionPanelPlacement::Open, window, cx);
+    }
+
+    pub(in crate::ui) fn bind_restored_session_panel(
+        &mut self,
+        id: &SessionId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.bind_session_panel_with_placement(id, SessionPanelPlacement::Restore, window, cx);
+    }
+
+    fn bind_session_panel_with_placement(
+        &mut self,
+        id: &SessionId,
+        placement: SessionPanelPlacement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.reconcile_subagents(window, cx);
         let Some(controller) = self.session_ui.sessions.clone() else {
             return;
         };
@@ -193,6 +201,18 @@ impl AppView {
                     )
                 })
             });
+            let image_owner = Rc::downgrade(&controller);
+            let images: sessions::panel::ImageSubmitSink =
+                Rc::new(move |id, message, images, cx| {
+                    image_owner.upgrade().is_some_and(|owner| {
+                        matches!(
+                            owner
+                                .borrow_mut()
+                                .submit_prompt_with_images(id, &message, images, cx),
+                            Ok(_) | Err(CommandFeedback::Deferred)
+                        )
+                    })
+                });
             let extension_owner = Rc::downgrade(&controller);
             let extension: ExtensionSink = Rc::new(move |id, value, cx| {
                 extension_owner.upgrade().is_some_and(|owner| {
@@ -216,6 +236,7 @@ impl AppView {
             });
             panel.update(cx, |panel, _| {
                 panel.set_submit_sink(submit);
+                panel.set_image_submit_sink(images);
                 panel.set_settings_sink(settings);
                 panel.set_extension_sink(extension);
                 panel.set_stop_sink(stop);
@@ -230,19 +251,24 @@ impl AppView {
             .is_some_and(|dock| dock.has_saved_slot(&key));
         panel.update(cx, |panel, cx| {
             panel.set_locale(locale, window, cx);
-            if !saved_slot {
+            if self.workspace.workspace_dock.is_none() {
                 panel.set_active(true, window, cx);
             }
         });
         if let Some(dock) = self.workspace.workspace_dock.as_mut() {
-            if !dock.is_registered(&key) {
+            // Opening an owner to restore an auxiliary pane does not imply a
+            // new Stream tab. Preserve the live saved slots and their selection.
+            if !dock.is_registered(&key)
+                && (saved_slot || matches!(placement, SessionPanelPlacement::Open))
+            {
                 dock.add_session(key.clone(), panel.clone(), window, cx);
             }
-            if !saved_slot {
+            if !saved_slot && matches!(placement, SessionPanelPlacement::Open) {
                 dock.select(&key, window, cx);
             }
         } else {
             panel.read(cx).focus_handle(cx).focus(window, cx);
         }
+        self.restore_subagent_panel(id, window, cx);
     }
 }

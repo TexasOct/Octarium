@@ -1508,6 +1508,8 @@ struct RuntimeTrace {
     starts: usize,
     stops: usize,
     sends: usize,
+    commands: Vec<(crate::domain::SessionId, String, serde_json::Value)>,
+    responses: Vec<crate::pi::runtime::RuntimeEvent>,
     fail_stop: bool,
 }
 struct ControlledRuntime {
@@ -1539,12 +1541,38 @@ impl crate::sessions::service::RuntimeAdapter for ControlledRuntime {
     }
     fn send_command(
         &mut self,
-        _: &crate::domain::SessionId,
-        _: serde_json::Value,
+        session: &crate::domain::SessionId,
+        command: serde_json::Value,
     ) -> Result<String, crate::pi::runtime::RuntimeCommandError> {
         let mut trace = self.trace.lock().unwrap();
         trace.sends += 1;
-        Ok(format!("controlled-{}", trace.sends))
+        let request = format!("controlled-{}", trace.sends);
+        // Automatic attachment reads are actual observations, retained in the
+        // same trace and answered through ordinary correlated runtime polling.
+        let data = match command["type"].as_str() {
+            Some("get_state") => Some(serde_json::json!({
+                "sessionId":session.0,
+                "model":{"provider":"controlled","id":"plain","name":"Controlled","reasoning":false},
+                "thinkingLevel":"off"
+            })),
+            Some("get_available_thinking_levels") => Some(serde_json::json!({"levels":["off"]})),
+            Some("get_entries") => Some(serde_json::json!({"entries":[],"leafId":null})),
+            _ => None,
+        };
+        if let Some(data) = data {
+            let generation = trace.generations[session];
+            trace.responses.push(crate::pi::runtime::RuntimeEvent {
+                session_id: session.clone(),
+                generation,
+                kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
+                    serde_json::json!({"type":"response","id":request,"command":command["type"],"success":true,"data":data}),
+                )),
+            });
+        }
+        trace
+            .commands
+            .push((session.clone(), request.clone(), command));
+        Ok(request)
     }
     fn extension_response_typed(
         &mut self,
@@ -1597,7 +1625,7 @@ impl crate::sessions::service::RuntimeAdapter for ControlledRuntime {
             trace.panic_poll
         };
         assert!(!panic, "actual owned runtime poll panic");
-        Vec::new()
+        std::mem::take(&mut self.trace.lock().unwrap().responses)
     }
 }
 fn inject(f: &mut Fixture) -> (Arc<std::sync::Mutex<RuntimeTrace>>, mpsc::Sender<()>) {
@@ -1690,7 +1718,18 @@ fn attach(
         if let RequestPoll::Ready(Ok(QueryResult::Session(snapshot))) =
             query.wait_timeout(Duration::from_secs(1)).unwrap()
             && snapshot.generation.is_some()
+            && !snapshot.settings.pending
         {
+            assert!(
+                snapshot.settings.failure.is_none(),
+                "actual startup failure before cancellation control: key={:?} generation={:?} revision={} settings={:?} opening={:?} runtime={:?}",
+                snapshot.key,
+                snapshot.generation,
+                snapshot.revision,
+                snapshot.settings,
+                snapshot.opening,
+                snapshot.runtime
+            );
             break;
         }
         assert!(Instant::now() < deadline);
@@ -1827,6 +1866,8 @@ fn stepped_fixture() -> SteppedFixture {
         )),
         workspace: Some(f.a.clone()),
         session_root_override: f.host.session_root_override.clone(),
+        runtime_dependencies: crate::app::RuntimeDependencies::default(),
+        shared_registry: None,
         owner: allocate_owner().unwrap(),
         revision: 1,
         next_transition: 0,
@@ -1911,7 +1952,7 @@ fn stepped_attach(f: &mut Fixture, step: &Stepper) {
             })
             .unwrap();
         step.pump();
-        if matches!(query.try_poll().unwrap(), RequestPoll::Ready(Ok(QueryResult::Session(s))) if s.generation.is_some())
+        if matches!(query.try_poll().unwrap(), RequestPoll::Ready(Ok(QueryResult::Session(s))) if s.generation.is_some() && !s.settings.pending && s.settings.failure.is_none())
         {
             break;
         }
@@ -3616,7 +3657,7 @@ fn controlled_attach(f: &mut Fixture, step: &Stepper, name: &str) {
             .unwrap();
         step.pump();
         if matches!(query.try_poll().unwrap(), RequestPoll::Ready(Ok(QueryResult::Session(s)))
-            if s.generation.is_some())
+            if s.generation.is_some() && !s.settings.pending && s.settings.failure.is_none())
         {
             break;
         }

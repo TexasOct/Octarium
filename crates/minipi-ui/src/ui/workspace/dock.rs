@@ -10,9 +10,13 @@ use gpui_kit::{
 
 use crate::ui::app::AppView;
 
-use crate::domain::workspace::{DecodedPanelPayload, WorkspaceTabKey, decode_panel_payload};
+use crate::domain::workspace::{
+    DecodedPanelPayload, WorkspacePanelPayload, WorkspaceTabKey, WorkspaceTerminalId,
+    decode_panel_payload,
+};
 use crate::ui::files::FilePanel;
 use crate::ui::sessions::panel::SessionPanel;
+use crate::ui::terminal::panel::TerminalPanel;
 use crate::ui::workspace::snapshot::{dock_from_gpui, dock_to_gpui};
 use crate::workspaces::dock::{DOCK_STATE_VERSION, DockSnapshot};
 
@@ -44,6 +48,12 @@ impl AppView {
             CloseTarget::Resource(WorkspaceTabKey::Session { session_id }) => {
                 self.request_session_close(&session_id, cx);
             }
+            CloseTarget::Resource(WorkspaceTabKey::Subagents { session_id }) => {
+                self.close_subagent_panel(&session_id, window, cx);
+            }
+            CloseTarget::Resource(key @ WorkspaceTabKey::Agent { .. }) => {
+                self.close_agent_panel(&key, window, cx);
+            }
             CloseTarget::Resource(WorkspaceTabKey::File { path }) => {
                 let Some(surface) = self.file_ui.files_surface.clone() else {
                     return;
@@ -54,6 +64,9 @@ impl AppView {
                     self.focus_close_file_panel(&surface, &path, window, cx);
                 }
                 self.remove_closed_file_tabs(&surface, window, cx);
+            }
+            CloseTarget::Resource(WorkspaceTabKey::Terminal { terminal_id }) => {
+                self.close_terminal(&terminal_id, window, cx);
             }
             CloseTarget::Placeholder(placeholder) => {
                 let Some(panel) = placeholder.upgrade() else {
@@ -89,6 +102,9 @@ impl AppView {
                                 });
                             }
                         }
+                        WorkspaceTabKey::Terminal { .. }
+                        | WorkspaceTabKey::Subagents { .. }
+                        | WorkspaceTabKey::Agent { .. } => {}
                     }
                 }
                 dock.area
@@ -103,7 +119,15 @@ impl AppView {
         let mut candidate = self.saved.metadata.clone();
         let result = self
             .capture_selected_workspace_snapshot(&mut candidate, cx)
-            .and_then(|_| self.schedule_candidate_metadata(candidate));
+            .and_then(|_| {
+                if self.workspace_layout_uses_activated_store() {
+                    self.schedule_client_workspace_snapshot(&candidate)?;
+                    self.saved.metadata = candidate;
+                    Ok(())
+                } else {
+                    self.schedule_candidate_metadata(candidate)
+                }
+            });
         if let Err(error) = result {
             self.shell
                 .push_banner(format!("Could not save GUI metadata: {error}"));
@@ -114,7 +138,9 @@ impl AppView {
 #[derive(Clone)]
 enum DockPanel {
     Session(Entity<SessionPanel>),
+    Subagents(Entity<crate::ui::workspace::subagents::SubagentDockPanel>),
     File(Entity<FilePanel>),
+    Terminal(Entity<TerminalPanel>),
 }
 
 impl DockPanel {
@@ -129,7 +155,13 @@ impl DockPanel {
             Self::Session(panel) => {
                 layout.panel_view(handle(panel.clone(), owner, CloseTarget::Resource(key)), cx)
             }
+            Self::Subagents(panel) => {
+                layout.panel_view(handle(panel.clone(), owner, CloseTarget::Resource(key)), cx)
+            }
             Self::File(panel) => {
+                layout.panel_view(handle(panel.clone(), owner, CloseTarget::Resource(key)), cx)
+            }
+            Self::Terminal(panel) => {
                 layout.panel_view(handle(panel.clone(), owner, CloseTarget::Resource(key)), cx)
             }
         }
@@ -138,7 +170,9 @@ impl DockPanel {
     fn id(&self) -> gpui_kit::component::dock::PanelId {
         match self {
             Self::Session(panel) => gpui_kit::component::dock::PanelId::from(panel.entity_id()),
+            Self::Subagents(panel) => gpui_kit::component::dock::PanelId::from(panel.entity_id()),
             Self::File(panel) => gpui_kit::component::dock::PanelId::from(panel.entity_id()),
+            Self::Terminal(panel) => gpui_kit::component::dock::PanelId::from(panel.entity_id()),
         }
     }
 }
@@ -310,6 +344,34 @@ impl WorkspaceDock {
         has_leaf(&self.live_dump(cx).center)
     }
 
+    pub(in crate::ui) fn terminal_slots(&self, cx: &App) -> HashMap<WorkspaceTerminalId, bool> {
+        fn visit(node: &PanelState, active: bool, slots: &mut HashMap<WorkspaceTerminalId, bool>) {
+            if let PanelInfo::Panel(payload) = &node.info {
+                if node.panel_name == crate::domain::workspace::TERMINAL_PANEL_NAME
+                    && let Ok(DecodedPanelPayload::Known(WorkspacePanelPayload::Terminal(id))) =
+                        decode_panel_payload(payload)
+                {
+                    slots.insert(id, active);
+                }
+                return;
+            }
+            for (index, child) in node.children.iter().enumerate() {
+                let selected = match node.info {
+                    PanelInfo::Tabs { active_index } => active_index == index,
+                    _ => true,
+                };
+                visit(child, active && selected, slots);
+            }
+        }
+        let mut slots = HashMap::new();
+        visit(&self.live_dump(cx).center, true, &mut slots);
+        slots
+    }
+
+    pub(in crate::ui) fn forget_closed_terminal(&mut self, id: &WorkspaceTerminalId) {
+        self.panels.remove(&WorkspaceTabKey::terminal(id.clone()));
+    }
+
     /// Install the validated center with workspace-owned retained panel handles.
     /// Existing resources remain entities; unavailable leaves retain their payload.
     pub(in crate::ui) fn load(
@@ -389,7 +451,17 @@ impl WorkspaceDock {
                 cx.weak_entity(),
                 CloseTarget::Resource(key.clone()),
             ),
+            DockPanel::Subagents(entity) => handle(
+                entity.clone(),
+                cx.weak_entity(),
+                CloseTarget::Resource(key.clone()),
+            ),
             DockPanel::File(entity) => handle(
+                entity.clone(),
+                cx.weak_entity(),
+                CloseTarget::Resource(key.clone()),
+            ),
+            DockPanel::Terminal(entity) => handle(
                 entity.clone(),
                 cx.weak_entity(),
                 CloseTarget::Resource(key.clone()),
@@ -417,6 +489,18 @@ impl WorkspaceDock {
     pub(in crate::ui) fn has_saved_slot(&self, key: &WorkspaceTabKey) -> bool {
         self.pending.contains_key(key)
     }
+    pub(in crate::ui) fn saved_agent_keys(
+        &self,
+        id: &crate::domain::SessionId,
+    ) -> Vec<WorkspaceTabKey> {
+        self.pending
+            .keys()
+            .filter(
+                |key| matches!(key, WorkspaceTabKey::Agent { session_id, .. } if session_id == id),
+            )
+            .cloned()
+            .collect()
+    }
 
     pub(in crate::ui) fn add_session(
         &mut self,
@@ -428,6 +512,16 @@ impl WorkspaceDock {
         self.add_panel(key, DockPanel::Session(panel), window, cx)
     }
 
+    pub(in crate::ui) fn add_subagents(
+        &mut self,
+        key: WorkspaceTabKey,
+        panel: Entity<crate::ui::workspace::subagents::SubagentDockPanel>,
+        window: &mut Window,
+        cx: &mut Context<AppView>,
+    ) -> bool {
+        self.add_panel(key, DockPanel::Subagents(panel), window, cx)
+    }
+
     pub(in crate::ui) fn add_file(
         &mut self,
         key: WorkspaceTabKey,
@@ -436,6 +530,16 @@ impl WorkspaceDock {
         cx: &mut Context<AppView>,
     ) -> bool {
         self.add_panel(key, DockPanel::File(panel), window, cx)
+    }
+
+    pub(in crate::ui) fn add_terminal(
+        &mut self,
+        key: WorkspaceTabKey,
+        panel: Entity<TerminalPanel>,
+        window: &mut Window,
+        cx: &mut Context<AppView>,
+    ) -> bool {
+        self.add_panel(key, DockPanel::Terminal(panel), window, cx)
     }
 
     pub(in crate::ui) fn select(
@@ -454,7 +558,13 @@ impl WorkspaceDock {
             DockPanel::Session(panel) => {
                 panel.update(cx, |panel, cx| panel.focus(window, cx));
             }
+            DockPanel::Subagents(panel) => {
+                panel.read(cx).focus_handle(cx).focus(window, cx);
+            }
             DockPanel::File(panel) => {
+                panel.update(cx, |panel, cx| panel.focus_panel(window, cx));
+            }
+            DockPanel::Terminal(panel) => {
                 panel.update(cx, |panel, cx| panel.focus_panel(window, cx));
             }
         }
@@ -474,7 +584,13 @@ impl WorkspaceDock {
             DockPanel::Session(panel) => self
                 .area
                 .update(cx, |area, cx| area.remove_panel(panel, window, cx)),
+            DockPanel::Subagents(panel) => self
+                .area
+                .update(cx, |area, cx| area.remove_panel(panel, window, cx)),
             DockPanel::File(panel) => self
+                .area
+                .update(cx, |area, cx| area.remove_panel(panel, window, cx)),
+            DockPanel::Terminal(panel) => self
                 .area
                 .update(cx, |area, cx| area.remove_panel(panel, window, cx)),
         }
@@ -484,7 +600,7 @@ impl WorkspaceDock {
 
 #[cfg(test)]
 mod tests {
-    use super::{AppView, SessionPanel, WorkspaceDock, WorkspaceTabKey};
+    use super::{SessionPanel, WorkspaceDock, WorkspaceTabKey};
     use crate::domain::workspace::WorkspacePanelPayload;
     use crate::domain::{RuntimeState, SessionId, SessionSummary};
     use crate::ui::sessions::resource::SessionResource;
@@ -501,9 +617,35 @@ mod tests {
     fn rendered_placeholder_close_removes_exact_slot_and_persists_live_layout(
         cx: &mut TestAppContext,
     ) {
+        // This manually seeded component fixture paints the real Dock directly.
+        // AppView correctly hides it while its synthetic restoration is pending.
+        struct PendingDockHost(gpui_kit::Entity<crate::ui::app::AppView>);
+        impl gpui_kit::Render for PendingDockHost {
+            fn render(
+                &mut self,
+                _: &mut gpui_kit::Window,
+                cx: &mut gpui_kit::Context<Self>,
+            ) -> impl gpui_kit::IntoElement {
+                use gpui_kit::IntoElement as _;
+                self.0
+                    .read(cx)
+                    .workspace
+                    .workspace_dock
+                    .as_ref()
+                    .map(|dock| dock.area().into_any_element())
+                    .unwrap_or_else(|| gpui_kit::Empty.into_any_element())
+            }
+        }
         crate::ui::test_support::app::init_themed_app(cx);
         let directory = tempfile::tempdir().unwrap();
-        let (view, cx) = cx.add_window_view(AppView::new);
+        let captured = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let slot = captured.clone();
+        let (_, cx) = cx.add_window_view(move |window, cx| {
+            let view = cx.new(|cx| crate::ui::test_support::app::new_isolated_app(window, cx));
+            *slot.borrow_mut() = Some(view.clone());
+            PendingDockHost(view)
+        });
+        let view = captured.borrow_mut().take().unwrap();
         let session = SessionId::new("unavailable");
         let key = WorkspaceTabKey::session(session.clone());
         let known = encode_panel_snapshot(&WorkspacePanelPayload::Session(session.clone()));
@@ -559,6 +701,13 @@ mod tests {
             view.workspace.workspace_dock = Some(dock);
             cx.notify();
             (known_id, unknown_id, stale, workspace_id)
+        });
+        view.read_with(cx, |view, _| {
+            assert_eq!(
+                view.workspace.restore_pending_sessions,
+                vec![session.clone()]
+            );
+            assert!(!view.initial_workspace_ready());
         });
         cx.update(|window, cx| {
             window.render_frame(cx);
@@ -663,7 +812,7 @@ mod tests {
     #[gpui_kit::test]
     fn center_emptiness_counts_nested_and_unavailable_leaves(cx: &mut TestAppContext) {
         crate::ui::test_support::app::init_themed_app(cx);
-        let (view, cx) = cx.add_window_view(AppView::new);
+        let (view, cx) = cx.add_window_view(crate::ui::test_support::app::new_isolated_app);
         let mut dock = view.update_in(cx, |_, window, cx| WorkspaceDock::new(window, cx));
         assert!(!cx.read(|cx| dock.center_has_tabs(cx)));
         let mut state = empty_dock_state();
@@ -690,7 +839,7 @@ mod tests {
     #[gpui_kit::test]
     fn invalid_saved_layout_keeps_the_mounted_center(cx: &mut TestAppContext) {
         crate::ui::test_support::app::init_themed_app(cx);
-        let (view, cx) = cx.add_window_view(AppView::new);
+        let (view, cx) = cx.add_window_view(crate::ui::test_support::app::new_isolated_app);
         let mut dock = view.update_in(cx, |_, window, cx| WorkspaceDock::new(window, cx));
         let before = cx.read(|cx| dock.dump(cx));
         let mut invalid = empty_dock_state();
@@ -708,7 +857,7 @@ mod tests {
     #[gpui_kit::test]
     fn recursive_restore_replaces_a_saved_slot_with_the_retained_panel(cx: &mut TestAppContext) {
         crate::ui::test_support::app::init_themed_app(cx);
-        let (view, cx) = cx.add_window_view(AppView::new);
+        let (view, cx) = cx.add_window_view(crate::ui::test_support::app::new_isolated_app);
         let session_id = SessionId::new("restored-session");
         let key = WorkspaceTabKey::session(session_id.clone());
         let saved = encode_panel_snapshot(&WorkspacePanelPayload::Session(session_id.clone()));

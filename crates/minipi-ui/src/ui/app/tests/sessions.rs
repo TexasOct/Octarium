@@ -6,8 +6,8 @@ use super::{
     wait_for_file,
 };
 
-use gpui_kit::Focusable as _;
 use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{AppContext as _, Focusable as _};
 
 #[gpui_kit::test]
 fn new_sessions_remain_unnamed_without_starting_pi(cx: &mut TestAppContext) {
@@ -16,7 +16,7 @@ fn new_sessions_remain_unnamed_without_starting_pi(cx: &mut TestAppContext) {
     let workspace = root.path().join("workspace");
     std::fs::create_dir_all(&workspace).unwrap();
     let service = WorkspaceService::new(&workspace).unwrap();
-    let (view, cx) = cx.add_window_view(AppView::new);
+    let (view, cx) = cx.add_window_view(crate::ui::test_support::app::new_isolated_app);
     view.update_in(cx, |view, window, cx| {
         view.saved.startup_metadata_request = None;
         view.workspace.workspace_root = Some(service.root().to_path_buf());
@@ -110,7 +110,7 @@ fn selected_center_mounts_retained_panel_without_recreating_its_scroller(cx: &mu
     std::fs::create_dir_all(&workspace).unwrap();
     std::fs::write(workspace.join("readme.md"), "workspace file\n").unwrap();
     let service = WorkspaceService::new(&workspace).unwrap();
-    let (view, cx) = cx.add_window_view(AppView::new);
+    let (view, cx) = cx.add_window_view(crate::ui::test_support::app::new_isolated_app);
     cx.update(|window, cx| {
         let view = view.clone();
         window.replace_root(cx, move |window, cx| Root::new(view, window, cx));
@@ -149,6 +149,8 @@ fn selected_center_mounts_retained_panel_without_recreating_its_scroller(cx: &mu
     view.update_in(cx, |view, window, cx| {
         view.select_session(first.clone(), window, cx)
     });
+    // Dock activation is delivered after the selection update returns.
+    cx.run_until_parked();
     cx.update(|window, cx| {
         window.render_frame(cx);
         assert!(!view.read_with(cx, |view, _| view.shell.shell_panels.workspace_visible));
@@ -219,6 +221,7 @@ fn selected_center_mounts_retained_panel_without_recreating_its_scroller(cx: &mu
     view.update_in(cx, |view, window, cx| {
         view.select_session(second.clone(), window, cx)
     });
+    cx.run_until_parked();
     cx.update(|window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("dock-area").is_some());
@@ -289,6 +292,7 @@ fn selected_center_mounts_retained_panel_without_recreating_its_scroller(cx: &mu
     view.update_in(cx, |view, window, cx| {
         view.select_session(first.clone(), window, cx)
     });
+    cx.run_until_parked();
     cx.update(|window, cx| window.render_frame(cx));
     assert_eq!(
         panel_a.read_with(cx, |panel, _| panel.scroller().entity_id()),
@@ -310,7 +314,7 @@ fn selected_center_mounts_retained_panel_without_recreating_its_scroller(cx: &mu
 fn session_panel_is_mounted_inside_the_workspace(cx: &mut TestAppContext) {
     init_themed_app(cx);
     let directory = tempfile::tempdir().unwrap();
-    let (view, cx) = cx.add_window_view(AppView::new);
+    let (view, cx) = cx.add_window_view(crate::ui::test_support::app::new_isolated_app);
     view.update_in(cx, |view, _, _| view.saved.startup_metadata_request = None);
     let first = open_idle_session(&view, cx, directory.path().to_path_buf(), "first");
     let second = open_idle_session(&view, cx, directory.path().to_path_buf(), "second");
@@ -318,6 +322,7 @@ fn session_panel_is_mounted_inside_the_workspace(cx: &mut TestAppContext) {
     view.update_in(cx, |view, window, cx| {
         view.select_session(first.clone(), window, cx)
     });
+    cx.run_until_parked();
     let panel = view.read_with(cx, |view, _| {
         view.session_ui
             .sessions
@@ -337,6 +342,7 @@ fn session_panel_is_mounted_inside_the_workspace(cx: &mut TestAppContext) {
     view.update_in(cx, |view, window, cx| {
         view.select_session(second.clone(), window, cx);
     });
+    cx.run_until_parked();
     let selected = view.read_with(cx, |view, _| view.session_ui.catalog.selected.clone());
     assert_eq!(selected, Some(second.clone()));
     let second_panel = view.read_with(cx, |view, _| {
@@ -372,7 +378,18 @@ fn session_panel_is_mounted_inside_the_workspace(cx: &mut TestAppContext) {
 fn selected_panel_composer_click_delivers_to_controller_once(cx: &mut TestAppContext) {
     init_themed_app(cx);
     let directory = tempfile::tempdir().unwrap();
-    let (view, cx) = cx.add_window_view(AppView::new);
+    let services =
+        minipi_backend::app::AppServices::from_config(minipi_backend::app::StartupConfig {
+            metadata_path: directory.path().join("ui-state.json"),
+            session_root_override: Some(directory.path().join("sessions")),
+        });
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let view = cx.new(|cx| AppView::test_with_services(window, cx, services));
+        *slot.borrow_mut() = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let view = slot.borrow_mut().take().unwrap();
     view.update_in(cx, |view, _, _| view.saved.startup_metadata_request = None);
     install_command_pi(&view, cx, directory.path());
     let id = open_idle_session(&view, cx, directory.path().to_path_buf(), "panel-submit");
@@ -424,7 +441,18 @@ fn selected_panel_composer_click_delivers_to_controller_once(cx: &mut TestAppCon
 fn selected_panel_extension_reply_and_stop_use_controller(cx: &mut TestAppContext) {
     init_themed_app(cx);
     let directory = tempfile::tempdir().unwrap();
-    let (view, cx) = cx.add_window_view(AppView::new);
+    let services =
+        minipi_backend::app::AppServices::from_config(minipi_backend::app::StartupConfig {
+            metadata_path: directory.path().join("ui-state.json"),
+            session_root_override: Some(directory.path().join("sessions")),
+        });
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let view = cx.new(|cx| AppView::test_with_services(window, cx, services));
+        *slot.borrow_mut() = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let view = slot.borrow_mut().take().unwrap();
     view.update_in(cx, |view, _, _| view.saved.startup_metadata_request = None);
     install_command_pi(&view, cx, directory.path());
     let id = open_idle_session(&view, cx, directory.path().to_path_buf(), "panel-controls");

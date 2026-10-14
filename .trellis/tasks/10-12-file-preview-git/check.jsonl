@@ -1,0 +1,9 @@
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Verify real Rust/GPUI controls and distinguish source/runtime evidence."}
+{"file":".trellis/spec/backend/directory-structure.md","reason":"Check headless backend/API neutrality and package ownership."}
+{"file":".trellis/spec/backend/pi-rpc-gui-contract.md","reason":"Check contained file access and retained editor state."}
+{"file":".trellis/spec/backend/markdown-rendering-contract.md","reason":"Protect existing selection/Copy/stream contracts and verify explicit Files preview behavior."}
+{"file":".trellis/spec/backend/workspace-dock-snapshot-contract.md","reason":"Verify view-state restoration without leaking UI types into neutral snapshots."}
+{"file":".trellis/tasks/10-12-file-preview-git/research/initial-evidence.md","reason":"Review assumptions against inspected current-source boundaries."}
+{"file":".trellis/tasks/10-12-file-preview-git/research/existing-language-implementation.md","reason":"Verify reuse of existing language/theming implementation and actual hot-load acceptance."}
+{"file":".trellis/tasks/10-12-file-preview-git/research/native-mermaid-candidate.md","reason":"Check five-diagram acceptance and distinguish native output from official parity."}
+{"file":".trellis/tasks/10-12-file-preview-git/research/git-machine-readable-adapter.md","reason":"Check path/status/diff semantics and no optional index-refresh writes."}

@@ -1,0 +1,79 @@
+{
+  "createdAt": "2026-10-11T16:47:56.627Z",
+  "operation": "workspace journal archival only; existing task archives retained",
+  "retainedProtectedFiles": 5286,
+  "originalJournalPrefixPreserved": true,
+  "copiedEvidence": 43,
+  "links": [
+    {
+      "file": ".trellis/workspace/TexasOct/journal-2.md",
+      "target": "journal-1.md",
+      "exists": true
+    },
+    {
+      "file": ".trellis/workspace/TexasOct/journal-2.md",
+      "target": "archive/2026-10/10-11-accepted-increments/README.md",
+      "exists": true
+    },
+    {
+      "file": ".trellis/workspace/TexasOct/journal-2.md",
+      "target": "../../tasks/10-04-extract-backend-capabilities/task.json",
+      "exists": true
+    },
+    {
+      "file": ".trellis/workspace/TexasOct/index.md",
+      "target": "archive/2026-10/10-11-accepted-increments/README.md",
+      "exists": true
+    },
+    {
+      "file": ".trellis/workspace/TexasOct/archive/2026-10/10-11-accepted-increments/README.md",
+      "target": "../../../../../tasks/10-04-extract-backend-capabilities/research/verified-opening-producer-refusal.md",
+      "exists": true
+    },
+    {
+      "file": ".trellis/workspace/TexasOct/archive/2026-10/10-11-accepted-increments/README.md",
+      "target": "manifest.json",
+      "exists": true
+    },
+    {
+      "file": ".trellis/workspace/TexasOct/archive/2026-10/10-11-accepted-increments/README.md",
+      "target": "workspace-registration/",
+      "exists": true
+    }
+  ],
+  "active": [
+    {
+      "directory": "10-04-add-quic-recovery",
+      "status": "planning"
+    },
+    {
+      "directory": "10-04-define-remote-protocol",
+      "status": "planning"
+    },
+    {
+      "directory": "10-04-extract-backend-capabilities",
+      "status": "in_progress"
+    },
+    {
+      "directory": "10-04-implement-remote-tcp-host",
+      "status": "planning"
+    },
+    {
+      "directory": "10-04-ssh-host-bootstrap",
+      "status": "planning"
+    },
+    {
+      "directory": "10-04-workspace-remote-refactor",
+      "status": "planning"
+    }
+  ],
+  "archived": 8,
+  "rawIndexPreserved": true,
+  "noSourceChanges": true,
+  "noTaskMoves": true,
+  "wholeTaskAcceptance": false,
+  "failures": [
+    "protected file changed: crates/minipi-ui/src/ui/app/tests.rs",
+    "protected file changed: crates/minipi-ui/src/ui/sessions/panel.rs"
+  ]
+}

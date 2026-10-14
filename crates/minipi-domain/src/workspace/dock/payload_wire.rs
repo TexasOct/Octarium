@@ -12,10 +12,27 @@ pub enum KnownPanelPayloadWire {
         #[serde(rename = "sessionId", default)]
         session_id: Value,
     },
+    #[serde(rename = "subagents")]
+    Subagents {
+        #[serde(rename = "sessionId", default)]
+        session_id: Value,
+    },
+    #[serde(rename = "agent")]
+    Agent {
+        #[serde(rename = "sessionId", default)]
+        session_id: Value,
+        #[serde(default)]
+        identity: Value,
+    },
     #[serde(rename = "file")]
     File {
         #[serde(default)]
         path: Value,
+    },
+    #[serde(rename = "terminal")]
+    Terminal {
+        #[serde(rename = "id", default)]
+        terminal_id: Value,
     },
 }
 

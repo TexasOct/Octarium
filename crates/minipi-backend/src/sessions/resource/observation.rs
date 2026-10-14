@@ -1,0 +1,201 @@
+//! Presentation adoption after a client validates its Backend cursor and scope.
+use super::{RuntimeSlot, SessionResource};
+use crate::pi::protocol::{AvailableModel, ModelIdentity, SelectionSnapshot, ThinkingLevel};
+use minipi_api::{
+    BackendError, ErrorCode,
+    snapshots::{Selection, SessionSnapshot, SettingsSnapshot},
+};
+
+impl SessionResource {
+    /// Adopt authoritative facts without running a reducer or changing local
+    /// drafts, expansion, activation or close intent. This grants no execution
+    /// authority; commands still require the originating Backend handle.
+    pub fn adopt_observation(&mut self, snapshot: SessionSnapshot) -> Result<(), BackendError> {
+        if snapshot.key.session != self.summary.id
+            || snapshot.summary.id != self.summary.id
+            || snapshot.summary.workspace_root != self.summary.workspace_root
+        {
+            return Err(BackendError::new(
+                ErrorCode::InvalidInput,
+                "observation changed retained session identity",
+            ));
+        }
+        let generation = snapshot.generation;
+        if generation.is_some_and(|generation| generation == 0 || generation < self.runtime.latest)
+        {
+            return Err(BackendError::new(
+                ErrorCode::StaleGeneration,
+                "observed generation regressed",
+            ));
+        }
+        self.summary = snapshot.summary;
+        self.summary.runtime_state = snapshot.runtime;
+        if self.presentation.is_active() {
+            self.summary.unread_activity = false;
+        }
+        self.runtime = RuntimeSlot {
+            generation: generation.unwrap_or(self.runtime.generation),
+            attached: generation.is_some(),
+            parent_settled: generation == Some(self.runtime.generation)
+                && self.runtime.attached
+                && self.runtime.parent_settled,
+            latest: generation
+                .unwrap_or(self.runtime.latest)
+                .max(self.runtime.latest),
+        };
+        self.conversation.replace_observation(snapshot.conversation);
+        self.transcript_revision.sources = snapshot.transcript.sources;
+        self.transcript_revision.stream = snapshot.transcript.stream;
+        self.transcript_revision.active = snapshot.transcript.active;
+        self.transcript_revision.retained = snapshot.transcript.retained;
+        self.transcript_revision.completed = snapshot.transcript.completed;
+        self.settings = observed_settings(&self.summary.id.0, snapshot.settings);
+        Ok(())
+    }
+}
+
+fn model_identity(choice: minipi_api::commands::ModelChoice) -> ModelIdentity {
+    ModelIdentity {
+        provider: choice.provider,
+        id: choice.id,
+    }
+}
+
+fn observed_model(
+    provider: String,
+    id: String,
+    name: String,
+    reasoning: bool,
+    context_window: Option<u64>,
+) -> AvailableModel {
+    let mut metadata = serde_json::Map::new();
+    if let Some(context_window) = context_window {
+        metadata.insert("contextWindow".into(), context_window.into());
+    }
+    AvailableModel {
+        provider,
+        id,
+        name,
+        reasoning,
+        metadata,
+    }
+}
+
+fn observed_selection(
+    id: &str,
+    selection: Selection,
+    models: &[AvailableModel],
+) -> SelectionSnapshot {
+    let model = selection
+        .selected_model
+        .map(|model| {
+            observed_model(
+                model.identity.provider,
+                model.identity.id,
+                model.name,
+                model.reasoning,
+                model.context_window,
+            )
+        })
+        .or_else(|| {
+            selection.model.and_then(|choice| {
+                let identity = model_identity(choice);
+                models
+                    .iter()
+                    .find(|model| model.identity() == identity)
+                    .cloned()
+                    .or_else(|| {
+                        Some(observed_model(
+                            identity.provider,
+                            identity.id.clone(),
+                            identity.id,
+                            false,
+                            None,
+                        ))
+                    })
+            })
+        });
+    SelectionSnapshot {
+        session_id: id.into(),
+        model,
+        thinking_level: selection
+            .thinking
+            .map(|choice| ThinkingLevel::from(choice.0)),
+        is_streaming: None,
+        is_compacting: None,
+        session_name: None,
+        session_file: None,
+    }
+}
+
+fn observed_settings(id: &str, snapshot: SettingsSnapshot) -> super::settings::SessionSettings {
+    use super::settings::{
+        SessionSettings, SettingsFailure, SettingsFailureKind, SettingsOperation, SettingsStage,
+    };
+    let models = snapshot
+        .models
+        .into_iter()
+        .map(|model| {
+            observed_model(
+                model.identity.provider,
+                model.identity.id,
+                model.name,
+                model.reasoning,
+                model.context_window,
+            )
+        })
+        .collect::<Vec<_>>();
+    SessionSettings {
+        context: snapshot.context,
+        confirmed: snapshot
+            .confirmed
+            .map(|selection| observed_selection(id, selection, &models)),
+        runtime_confirmed: snapshot.confirmed_lease.is_some(),
+        local: snapshot
+            .local
+            .map(|selection| observed_selection(id, selection, &models)),
+        local_explicit: snapshot.local_explicit,
+        recorded: snapshot
+            .recorded
+            .map(|selection| crate::pi::history::saved::RecordedSelection {
+                model: selection.model.map(model_identity),
+                thinking: selection
+                    .thinking
+                    .map(|choice| ThinkingLevel::from(choice.0)),
+                ..Default::default()
+            }),
+        models,
+        levels: snapshot
+            .levels
+            .into_iter()
+            .map(|choice| ThinkingLevel::from(choice.0))
+            .collect(),
+        levels_model: snapshot.levels_model.map(model_identity),
+        operation: snapshot.operation.map(|operation| SettingsOperation {
+            stage: match operation.stage {
+                minipi_api::snapshots::SettingsStage::Loading => SettingsStage::Loading,
+                minipi_api::snapshots::SettingsStage::Setting => SettingsStage::Setting,
+                minipi_api::snapshots::SettingsStage::Synchronizing => SettingsStage::Synchronizing,
+            },
+            // Backend owns the deadline. Presentation never expires this value.
+            deadline: std::time::Instant::now(),
+            state_done: operation.state_done,
+            levels_done: operation.levels_done,
+            history_done: operation.history_done,
+        }),
+        failure: snapshot.failure.map(|error| SettingsFailure {
+            kind: match error.code {
+                ErrorCode::SynchronizationFailed => SettingsFailureKind::Sync,
+                ErrorCode::UnknownOutcome => SettingsFailureKind::UnknownOutcome,
+                ErrorCode::Busy => SettingsFailureKind::Busy,
+                ErrorCode::Rejected => SettingsFailureKind::Rejected,
+                _ => SettingsFailureKind::Read,
+            },
+            detail: error.detail,
+        }),
+        catalog_loading: snapshot.catalog_loading,
+        catalog_loaded: snapshot.catalog_loaded,
+        catalog_error: snapshot.catalog_error,
+        ..Default::default()
+    }
+}

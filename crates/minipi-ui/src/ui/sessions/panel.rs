@@ -18,7 +18,6 @@
 //! panel so rendering never reaches into the runtime supervisor.
 
 use std::cell::Cell;
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -29,8 +28,8 @@ use gpui_kit::component::{IconName, StyledExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Subscription, Window, canvas, div, px,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div, px,
 };
 
 use serde_json::{Value, json};
@@ -51,6 +50,8 @@ use crate::ui::workspace::snapshot::encode_panel_state;
 /// so the panel keeps the draft instead of dropping it or replaying an accepted
 /// command.
 pub(in crate::ui) type SubmitSink = Rc<dyn Fn(&SessionId, String, &mut App) -> bool>;
+pub(in crate::ui) type ImageSubmitSink =
+    Rc<dyn Fn(&SessionId, String, Vec<minipi_domain::session::PromptImage>, &mut App) -> bool>;
 
 /// Delivers one extension-dialog reply to the shell's command path.
 ///
@@ -157,11 +158,12 @@ pub(in crate::ui) struct SessionPanel {
     restore_request: Option<transcript::RestoreRequest>,
     verified_anchor: Option<(presentation::DisplayKey, gpui_kit::ListOffset)>,
     composer: Entity<TextareaState>,
+    attachments: attachments::Attachments,
     model_list: Entity<settings::ModelList>,
+    thinking_menu: Option<Entity<gpui_kit::component::menu::PopupMenu>>,
+    thinking_subscription: Option<Subscription>,
     model_open: bool,
     thinking_open: bool,
-    thinking_menu: Option<Entity<gpui_kit::component::menu::PopupMenu>>,
-    thinking_subscription: Option<gpui_kit::Subscription>,
     model_trigger_focus: FocusHandle,
     thinking_trigger_focus: FocusHandle,
     settings_sink: Option<SettingsSink>,
@@ -177,25 +179,14 @@ pub(in crate::ui) struct SessionPanel {
     extension_input: Entity<InputState>,
     /// Per-panel multi-line answer for an `Editor` extension request.
     extension_editor: Entity<TextareaState>,
-    /// Request id the extension widgets currently display.
-    ///
-    /// A reply is only delivered when this still matches the resource's pending
-    /// request, so a re-shown dialog (A to B and back to A) can never submit
-    /// another request's text.
-    bound_extension_request: Option<String>,
-    /// Unsubmitted `Input` text keyed by request id, so re-showing a request
-    /// restores that request's own text instead of the newest one.
-    extension_input_drafts: HashMap<String, String>,
-    /// Unsubmitted `Editor` text keyed by request id.
-    extension_editor_drafts: HashMap<String, String>,
-    /// Slot currently shown in the textarea, independent of the runtime's next slot.
-    bound_draft_slot: DraftSlot,
-    /// Last value synchronized with the resource (also suppresses delayed set_value observers).
-    synchronized_composer_value: String,
-    preserve_composer_on_next_resource_change: bool,
+    /// Request identity and independent unsent answers for the retained widgets.
+    extension_binding: extension_binding::ExtensionBinding,
+    /// Exact editor-to-slot synchronization; resource payloads remain authoritative.
+    draft_binding: draft_binding::DraftBinding,
     focus_handle: FocusHandle,
     active: bool,
     submit_sink: Option<SubmitSink>,
+    image_submit_sink: Option<ImageSubmitSink>,
     extension_sink: Option<ExtensionSink>,
     stop_sink: Option<StopSink>,
     /// Refusal or failure from the last command-path interaction.
@@ -212,6 +203,7 @@ pub(in crate::ui) struct SessionPanel {
 }
 
 mod activity;
+mod attachments;
 mod composer;
 mod content;
 mod draft_binding;
@@ -232,8 +224,6 @@ mod setting_trigger;
 mod settings;
 mod tool_summary;
 mod transcript;
-use super::status::chip;
-use rows::{phase_appearance, runtime_color};
 
 impl SessionPanel {
     /// Focuses this retained session panel after programmatic selection.
@@ -274,29 +264,31 @@ impl SessionPanel {
         let scroller =
             cx.new(|cx| scroller::TranscriptScrollerState::new(projection.rows.len(), cx));
         let presentation = Rc::new(std::cell::RefCell::new(projection));
-        let bound_draft_slot = Self::draft_slot(resource.read(cx));
-        let initial_draft = Self::draft_value(resource.read(cx), bound_draft_slot);
+        let initial_draft_slot = Self::draft_slot(resource.read(cx));
+        let initial_draft = Self::draft_value(resource.read(cx), initial_draft_slot);
         let locale = locale::SessionLocale::new(SupportedLocale::EnUs);
         let composer = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .placeholder(locale.text(MessageId::SessionComposerPlaceholder))
                 .default_value(initial_draft.clone())
         });
-        let model_list = settings::new_model_list(cx.weak_entity(), window, cx);
-        let (initial_extension_request, initial_extension_text) = {
-            let conversation = resource.read(cx).conversation();
-            match &conversation.pending_extension_request {
-                Some(request) => (
-                    Some(request.id.clone()),
-                    request.prefill.clone().unwrap_or_default(),
-                ),
-                None => (None, String::new()),
-            }
-        };
+        let mut extension_binding = extension_binding::ExtensionBinding::default();
+        let initial_extension_values = extension_binding
+            .sync(
+                resource
+                    .read(cx)
+                    .conversation()
+                    .pending_extension_request
+                    .as_ref(),
+                "",
+                "",
+            )
+            .unwrap_or_default();
         let extension_input =
-            cx.new(|cx| InputState::new(window, cx).default_value(initial_extension_text.clone()));
-        let extension_editor = cx
-            .new(|cx| TextareaState::new(window, cx).default_value(initial_extension_text.clone()));
+            cx.new(|cx| InputState::new(window, cx).default_value(initial_extension_values.input));
+        let extension_editor = cx.new(|cx| {
+            TextareaState::new(window, cx).default_value(initial_extension_values.editor)
+        });
         let resource_observer = cx.observe_in(&resource, window, |panel, resource, window, cx| {
             panel.render_inputs_dirty = true;
             panel.sync_model_choices(window, cx);
@@ -346,11 +338,12 @@ impl SessionPanel {
             restore_request: None,
             verified_anchor: None,
             composer,
-            model_list,
-            model_open: false,
-            thinking_open: false,
+            attachments: attachments::Attachments::default(),
+            model_list: settings::new_model_list(cx.weak_entity(), window, cx),
             thinking_menu: None,
             thinking_subscription: None,
+            model_open: false,
+            thinking_open: false,
             model_trigger_focus: cx.focus_handle(),
             thinking_trigger_focus: cx.focus_handle(),
             settings_sink: None,
@@ -358,15 +351,12 @@ impl SessionPanel {
             image_viewer: None,
             extension_input,
             extension_editor,
-            bound_extension_request: initial_extension_request,
-            extension_input_drafts: HashMap::new(),
-            extension_editor_drafts: HashMap::new(),
-            bound_draft_slot,
-            synchronized_composer_value: initial_draft,
-            preserve_composer_on_next_resource_change: false,
+            extension_binding,
+            draft_binding: draft_binding::DraftBinding::new(initial_draft_slot, initial_draft),
             focus_handle: cx.focus_handle(),
             active: false,
             submit_sink: None,
+            image_submit_sink: None,
             extension_sink: None,
             stop_sink: None,
             notice: None,
@@ -416,6 +406,9 @@ impl SessionPanel {
     /// Installs the shell's command path for composer prompts.
     pub(in crate::ui) fn set_submit_sink(&mut self, sink: SubmitSink) {
         self.submit_sink = Some(sink);
+    }
+    pub(in crate::ui) fn set_image_submit_sink(&mut self, sink: ImageSubmitSink) {
+        self.image_submit_sink = Some(sink);
     }
     pub(in crate::ui) fn set_settings_sink(&mut self, sink: SettingsSink) {
         self.settings_sink = Some(sink);
@@ -485,6 +478,11 @@ impl SessionPanel {
             .source_location(source, block)
             .expect("populated source");
         projection.rows[index].key.disclosure()
+    }
+
+    #[cfg(test)]
+    pub(in crate::ui) fn restored_composer_value(&self, cx: &App) -> String {
+        self.composer.read(cx).value().to_string()
     }
 
     #[cfg(test)]
@@ -597,6 +595,7 @@ impl BasePanel for SessionPanel {
         self.active = active;
         if !active {
             self.model_open = false;
+            self.clear_model_search_later(window, cx);
             self.close_thinking_popup(window, cx);
         }
         self.mount_revision += 1;
@@ -630,7 +629,16 @@ impl SessionPanel {
         image: std::sync::Arc<gpui_kit::Image>,
         text: SharedString,
     ) {
-        self.image_viewer = Some(image_viewer::ViewerImage { image, text });
+        // Probe the dimensions here, on the open event, rather than on every
+        // overlay frame: the retained bytes are already in memory and the
+        // header read is cheap once per image.
+        let (meta, aspect) = image_viewer::metadata(&image);
+        self.image_viewer = Some(image_viewer::ViewerImage {
+            image,
+            text,
+            meta,
+            aspect,
+        });
     }
 
     fn session_title(&self, summary: &crate::domain::SessionSummary, unread: bool) -> SharedString {
@@ -676,7 +684,29 @@ impl Panel for SessionPanel {
     }
 
     fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.session_title(self.resource.read(cx).summary(), false)
+        let resource = self.resource.read(cx);
+        let summary = resource.summary();
+        div()
+            .id(("session-tab-title", self.resource.entity_id()))
+            .h_flex()
+            .min_w_0()
+            .items_center()
+            .gap(theme::spacing::SM)
+            .when_some(
+                resource.conversation().extension_title.clone(),
+                |title, text| {
+                    title.tooltip(move |window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(text.clone()).build(window, cx)
+                    })
+                },
+            )
+            .when_some(self.tab_status(cx), |title, status| title.child(status))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .child(self.session_title(summary, summary.unread_activity)),
+            )
     }
 
     fn inner_padding(&self, _: &App) -> bool {
@@ -705,6 +735,8 @@ impl Render for SessionPanel {
                 .set(performance.inactive_renders.get() + 1);
         }
         let tokens = MaterialTokens::current(cx);
+        self.sync_model_choices(window, cx);
+        self.sync_attachment_previews(cx);
         // Descendant list/motion invalidation reaches this shell in GPUI. Only
         // explicit panel/resource changes or geometry changes refresh the
         // retained transcript renderer and its composition inputs. The window
@@ -733,56 +765,7 @@ impl Render for SessionPanel {
         }
 
         let resource = self.resource.clone();
-        let (name, unread, runtime, phase, mounts) = {
-            let state = resource.read(cx);
-            let conversation = state.conversation();
-            (
-                // A `setTitle` extension title names the tab's content while it
-                // is set; the session name remains the tab identity.
-                conversation
-                    .extension_title
-                    .clone()
-                    .map(SharedString::from)
-                    .unwrap_or_else(|| self.session_title(state.summary(), false)),
-                state.summary().unread_activity,
-                state.runtime_state().clone(),
-                conversation.phase.clone(),
-                state.mounts_conversation(),
-            )
-        };
-
-        let header = div()
-            .h_flex()
-            .w_full()
-            .min_w_0()
-            .h(px(36.))
-            .flex_shrink_0()
-            .items_center()
-            .gap(theme::spacing::SM)
-            .px(theme::spacing::LG)
-            .bg(tokens.surface_container_low)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .truncate()
-                    .text_size(theme::typography::LABEL_MEDIUM.size)
-                    .line_height(theme::typography::LABEL_MEDIUM.line_height)
-                    .text_color(tokens.on_surface)
-                    .child(name),
-            )
-            .when(unread, |header| {
-                header.child(chip(
-                    tokens.primary,
-                    tokens.primary_container,
-                    &self.text(MessageId::SessionUnreadActivity),
-                ))
-            })
-            .child(self.runtime_chip(&runtime, &tokens))
-            .when_some(self.phase_chip(&phase, &tokens), |header, phase| {
-                header.child(phase)
-            });
+        let mounts = resource.read(cx).mounts_conversation();
 
         let body = transcript::render_conversation(
             transcript::ConversationRender {
@@ -814,7 +797,6 @@ impl Render for SessionPanel {
             .on_action(cx.listener(Self::copy_details))
             .bg(tokens.surface)
             .text_color(tokens.on_surface)
-            .child(header)
             .when_some(self.notice.clone(), |panel, notice| {
                 let (foreground, background) = match notice.level {
                     NoticeLevel::Warning => (tokens.warning, tokens.warning_container),

@@ -71,6 +71,38 @@ Scrollbar input uses a private handle around the same list. It shares an `Rc<Cel
 
 Read current measured geometry after layout. A queued restoration must reject subsequent wheel, thumb, track or Jump latest navigation, including a nonzero scrollbar movement within the same logical row. Pending grouping can apply when affected sources leave the viewport or tail following resumes. Source, width, disclosure and navigation changes must cancel or rebase stale restoration.
 
+### Independent stream activation in split docks
+
+`AppView::open_session_panel(summary, window, cx)` is the common creation and
+selection path. With a `WorkspaceDock`, it calls
+`SessionController::open_retained` and `focus_docked`. The latter records the
+selected identity without changing resource activation. `bind_session_panel` installs sinks and locale,
+registers the retained panel, and selects it through the dock. Saved-slot
+replacement preserves the saved active index. Each tab group's deferred
+`TabPresentation::set_active` callback owns its session's mount state.
+
+Every displayed session in a split layout stays active even when keyboard focus
+or catalog selection moves to another pane. Selecting a tab pauses only the
+hidden session in that same group. A retained inactive session still applies
+runtime events. Creation and selection must not globally deactivate the
+controller's previous focused resource or manually activate a dock-managed panel.
+The dock caches delivered activation, so an out-of-band resource change can leave
+a visible stream suspended until its tab is switched away and back.
+
+For a host without a dock, the same helper uses `open_or_focus` and explicit
+panel activation to retain the existing exclusive presentation behavior.
+Runtime ownership, command sinks and persisted dock identities keep their
+existing session scope.
+
+`ui::app::tests::multi_stream::split_streams_remain_mounted_through_selection_creation_and_live_updates`
+restores a left pane with a hidden sibling and two vertically split right panes
+inside stock Root. It verifies visible conversation bounds, per-group mounting
+through programmatic selection, actual pointer tab clicks and creation,
+selected-identity bookkeeping, identity/generation-guarded text updates,
+independent active renders, hidden-tab retention, and unchanged panel/scroller
+identities. This is virtual-window presentation evidence; it starts no Pi process
+and makes no native compositor or provider claim.
+
 ### Dock closure
 
 Each session, file and unavailable placeholder exposes the shared close control. Stop click propagation so an inactive tab can be closed without first activating it. Use `PanelStyle::TabBar` to keep the control visible for a single-panel group.
@@ -78,6 +110,39 @@ Each session, file and unavailable placeholder exposes the shared close control.
 Session closure calls the controller entry points above. Dormant resources can release immediately. An attached idle runtime releases after its matching stop acknowledgement. Active work waits for the existing Cancel or Stop and Close decision. Cancellation retains the runtime, draft, queues, scroll state and generation. Only the matching-generation acknowledgement permits final teardown; stale acknowledgements are insufficient.
 
 File closure uses the existing Save, Discard and Cancel coordinator. Cancellation, failed saves and in-flight saves retain the buffer and leaf. Keep overwrite/recreate decisions and failure feedback. Placeholder closure removes its exact entity, clears its pending restoration slot and saves the live layout; late callbacks cannot resurrect it. Dragging and reparenting are visibility changes and do not authorize stopping a resource.
+
+### Session status in Dock tabs
+
+`SessionPanel::title` renders the session name and `tab_status` indicator inside
+the existing resource-aware Dock title. The Stream has no inner title/status
+row. Keep unread activity in the cached title's bullet suffix; an extension's
+`setTitle` value remains available as the title tooltip.
+
+The indicator reads the retained resource's runtime and conversation phase.
+A crashed runtime shows a static error dot. Starting uses a blue pulse and
+Stopping uses a warning pulse. Otherwise the conversation phase supplies the
+status, with runtime as the fallback for settled or aborted phases. Queued and
+running work use the semantic blue `MaterialTokens.tertiary`; waiting uses a
+static warning dot, retrying/compacting use a warning pulse, and failed work
+uses a static error dot. Settled dormant/idle sessions have no indicator.
+
+Give the 7 px dot a localized accessible label and tooltip. Use the pinned
+`AnimationExt::with_animation` with `repeat_synced()` for opacity, so reduced
+motion keeps the dot visible without scheduling animation frames. Keep status
+presentation in the Session feature; the shared Dock retains selection,
+dragging, close controls and snapshot behavior.
+
+`ui::workspace::dock::skin::tests::session_tab_status_tracks_hidden_sessions_and_reduced_motion`
+checks status changes on an inactive production tab, both appearances and narrow/
+wide windows, the Stream's start immediately below the Dock, and animation
+scheduling under reduced motion and after settlement. This is GPUI TestPlatform
+evidence; it does not establish native compositor pixels.
+
+Copy fixtures must click currently visible document content. Removing a header
+changes the viewport center, which may fall outside the Markdown document after
+scrolling. The long Skill regression chooses an observed Markdown block inside
+the current viewport, then keeps the original full-source Copy, reflow, wheel
+navigation and cache-reuse assertions.
 
 ### Expanded information bodies
 

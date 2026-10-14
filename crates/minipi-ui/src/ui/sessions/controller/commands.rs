@@ -19,11 +19,80 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
         CommandFeedback::Deferred
     }
 
+    /// Return an unsent intent to its original draft slot if the panel cleared
+    /// it on deferred admission. Preserve any text edited since admission.
+    pub(super) fn restore_unsent_prompt<C: AppContext>(&mut self, id: &SessionId, cx: &mut C) {
+        let Some(owned) = self.sessions.get_mut(id) else {
+            return;
+        };
+        let Some(pending) = owned.host.pending_prompt.take() else {
+            return;
+        };
+        let DeferredIntent::Prompt {
+            text,
+            images,
+            queue,
+            mode,
+        } = pending.intent;
+        owned.resource.update(cx, |resource, cx| {
+            let drafts = resource.drafts_mut();
+            let slot = match (queue, mode) {
+                (false, _) => minipi_domain::session::DraftMode::Prompt,
+                (true, ComposerMode::Steer) => minipi_domain::session::DraftMode::Steer,
+                (true, ComposerMode::FollowUp) => minipi_domain::session::DraftMode::FollowUp,
+            };
+            if images.is_empty() {
+                if drafts.draft(slot).is_empty() {
+                    drafts.set_draft(slot, text);
+                }
+            } else {
+                drafts.restore_payload(slot, text, images);
+            }
+            cx.notify();
+        });
+    }
+
+    pub(super) fn refuse_uncertain_deferred<C: AppContext>(
+        &mut self,
+        id: &SessionId,
+        cx: &mut C,
+    ) -> bool {
+        let uncertain = self.sessions.get(id).is_some_and(|owned| {
+            owned.host.pending_prompt.is_some()
+                && owned.resource.read_with(cx, |r, _| {
+                    r.settings.failure.as_ref().is_some_and(|failure| {
+                        matches!(
+                            failure.kind,
+                            crate::sessions::SettingsFailureKind::Sync
+                                | crate::sessions::SettingsFailureKind::UnknownOutcome
+                        )
+                    })
+                })
+        });
+        if !uncertain {
+            return false;
+        }
+        self.restore_unsent_prompt(id, cx);
+        let owned = self.sessions.get_mut(id).expect("session open");
+        owned.host.start_retry = None;
+        owned.host.last_feedback = Some(CommandFeedback::Busy);
+        self.diagnostic(
+            id,
+            "Pi refused deferred prompt: settings outcome uncertain; draft kept".into(),
+            cx,
+        );
+        true
+    }
+
     pub(super) fn flush_deferred<C: AppContext>(&mut self, id: &SessionId, cx: &mut C) {
+        if self.refuse_uncertain_deferred(id, cx) {
+            return;
+        }
         let Some(owned) = self.sessions.get(id) else {
             return;
         };
         if owned.host.start_token.is_some()
+            || owned.host.idle_release_generation.is_some()
             || owned.host.quarantined.is_some()
             || self.retiring_starts.contains_key(id)
             || !owned.resource.read_with(cx, |resource, _| {
@@ -42,9 +111,15 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
         {
             let version = pending.version;
             let result = match &pending.intent {
-                DeferredIntent::Prompt { text, queue, mode } => {
+                DeferredIntent::Prompt {
+                    text,
+                    images,
+                    queue,
+                    mode,
+                } => {
                     let text = text.clone();
-                    self.deliver_prompt(id, &text, *queue, *mode, cx)
+                    let images = images.clone();
+                    self.deliver_prompt(id, &text, &images, *queue, *mode, cx)
                 }
             };
             let owned = self.sessions.get_mut(id).expect("session open");
@@ -53,10 +128,16 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
                 Ok(request_id) => {
                     let delivered = slot.take().expect("pending intent");
                     match delivered.intent {
-                        DeferredIntent::Prompt { text, queue, mode } => {
+                        DeferredIntent::Prompt {
+                            text,
+                            images,
+                            queue,
+                            mode,
+                        } => {
                             owned.host.last_prompt_delivery = Some(PromptReceipt {
                                 version,
                                 text,
+                                images,
                                 queue,
                                 mode,
                                 request_id: Some(request_id),
@@ -78,8 +159,8 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
                     owned.host.last_feedback = None;
                 }
                 Err(error) => {
-                    slot.take();
                     failure = Some(error.clone());
+                    self.restore_unsent_prompt(id, cx);
                     self.diagnostic(
                         id,
                         format!("Pi did not accept deferred command: {error:?}; draft kept"),
@@ -176,6 +257,22 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
         id: &SessionId,
         command: Value,
     ) -> Result<String, CommandFeedback> {
+        if self.backend_authority.is_some() {
+            return match command.get("type").and_then(Value::as_str) {
+                Some("clear_queue") => self.backend_queue_command(id, false),
+                Some("abort") => self.backend_queue_command(id, true),
+                _ => Err(CommandFeedback::InvalidCommand),
+            };
+        }
+        self.send_inner(id, command, None)
+    }
+
+    fn send_inner(
+        &mut self,
+        id: &SessionId,
+        command: Value,
+        generation: Option<u64>,
+    ) -> Result<String, CommandFeedback> {
         let quarantined = self
             .sessions
             .get(id)
@@ -202,6 +299,13 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
             .and_then(Value::as_str)
             .unwrap_or("unknown")
             .to_owned();
+        // Composer/extension commands can reload registration. Discovery never survives them.
+        if matches!(
+            kind.as_str(),
+            "prompt" | "reload" | "new_session" | "switch_session"
+        ) {
+            self.invalidate_inspection(id);
+        }
         let cursor = kind == "get_entries" && command.get("since").is_some();
         if kind == "get_entries"
             && let Some(owned) = self.sessions.get_mut(id)
@@ -216,7 +320,16 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
             return Ok(request);
         }
         let result = match self.lock_ui() {
-            Ok(mut runtime) => runtime.send_command(id, command).map_err(Into::into),
+            Ok(mut runtime) => match generation.map(|expected| (expected, runtime.status(id))) {
+                Some((expected, super::RuntimeStatus::Running { generation: live }))
+                    if expected != live =>
+                {
+                    Err(CommandFeedback::Stopping)
+                }
+                Some((_, super::RuntimeStatus::Stopping { .. })) => Err(CommandFeedback::Stopping),
+                Some((_, super::RuntimeStatus::NotRunning)) => Err(CommandFeedback::NotRunning),
+                _ => runtime.send_command(id, command).map_err(Into::into),
+            },
             Err(feedback) => Err(feedback),
         };
         let Some(owned) = self.sessions.get_mut(id) else {
@@ -248,12 +361,63 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
         text: &str,
         cx: &mut C,
     ) -> Result<String, CommandFeedback> {
-        if text.trim().is_empty() {
+        self.submit_prompt_with_images(id, text, Vec::new(), cx)
+    }
+
+    pub(in crate::ui) fn submit_prompt_with_images<C: AppContext>(
+        &mut self,
+        id: &SessionId,
+        text: &str,
+        images: Vec<minipi_domain::session::PromptImage>,
+        cx: &mut C,
+    ) -> Result<String, CommandFeedback> {
+        if self.backend_authority.is_some() {
+            return self.submit_backend_prompt(id, text, images, cx);
+        }
+        let result = self.submit_prompt_inner(id, text, images, cx);
+        if let Err(error) = &result
+            && *error != CommandFeedback::Deferred
+        {
+            if let Some(owned) = self.sessions.get_mut(id) {
+                owned.host.last_feedback = Some(error.clone());
+            }
+            self.diagnostic(id, format!("Pi refused prompt: {error:?}; draft kept"), cx);
+        }
+        result
+    }
+
+    fn submit_prompt_inner<C: AppContext>(
+        &mut self,
+        id: &SessionId,
+        text: &str,
+        images: Vec<minipi_domain::session::PromptImage>,
+        cx: &mut C,
+    ) -> Result<String, CommandFeedback> {
+        if text.trim().is_empty() && images.is_empty() {
             return Err(CommandFeedback::InvalidCommand);
         }
         let resource = self.resource(id).cloned().ok_or(CommandFeedback::NotOpen)?;
-        if resource.read_with(cx, |resource, _| resource.workspace_switch_prepared()) {
+        if resource.read_with(cx, |resource, _| {
+            resource.workspace_switch_prepared()
+                || !matches!(resource.close_phase(), ClosePhase::Open)
+        }) || self
+            .sessions
+            .get(id)
+            .is_some_and(|owned| owned.host.quarantined.is_some())
+            || self.retiring_starts.contains_key(id)
+        {
             return Err(CommandFeedback::Stopping);
+        }
+        if resource.read_with(cx, |r, _| {
+            r.settings.failure.as_ref().is_some_and(|f| {
+                matches!(
+                    f.kind,
+                    crate::sessions::SettingsFailureKind::Sync
+                        | crate::sessions::SettingsFailureKind::UnknownOutcome
+                )
+            })
+        }) {
+            return Err(CommandFeedback::Busy);
         }
         // Route from the state *before* this prompt reaches a working runtime,
         // exactly as the shell does. `SessionResource::uses_queue_drafts` is
@@ -269,7 +433,22 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
             .get(id)
             .is_some_and(|owned| owned.host.idle_release_generation.is_some())
         {
-            return Err(CommandFeedback::Stopping);
+            let feedback = self.defer_intent(
+                id,
+                DeferredIntent::Prompt {
+                    text: text.to_owned(),
+                    images: images.clone(),
+                    queue,
+                    mode,
+                },
+            );
+            self.sessions
+                .get_mut(id)
+                .expect("open")
+                .host
+                .start_retry
+                .get_or_insert(0);
+            return Err(feedback);
         }
         // Replace before checking readiness: an already-running generation
         // discovered by ensure_runtime_inner may attach and flush immediately.
@@ -282,6 +461,7 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
                 id,
                 DeferredIntent::Prompt {
                     text: text.to_owned(),
+                    images: images.clone(),
                     queue,
                     mode,
                 },
@@ -304,6 +484,7 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
                     id,
                     DeferredIntent::Prompt {
                         text: text.to_owned(),
+                        images: images.clone(),
                         queue,
                         mode,
                     },
@@ -336,21 +517,28 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
                 id,
                 DeferredIntent::Prompt {
                     text: text.to_owned(),
+                    images: images.clone(),
                     queue,
                     mode,
                 },
             );
             return Err(result);
         }
-        match self.deliver_prompt(id, text, queue, mode, cx) {
-            Err(CommandFeedback::Busy) => Err(self.defer_intent(
-                id,
-                DeferredIntent::Prompt {
-                    text: text.to_owned(),
-                    queue,
-                    mode,
-                },
-            )),
+        match self.deliver_prompt(id, text, &images, queue, mode, cx) {
+            Err(error)
+                if matches!(error, CommandFeedback::Busy | CommandFeedback::Starting)
+                    || (error == CommandFeedback::Backpressure && !images.is_empty()) =>
+            {
+                Err(self.defer_intent(
+                    id,
+                    DeferredIntent::Prompt {
+                        text: text.to_owned(),
+                        images,
+                        queue,
+                        mode,
+                    },
+                ))
+            }
             other => other,
         }
     }
@@ -359,11 +547,12 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
         &mut self,
         id: &SessionId,
         text: &str,
+        images: &[minipi_domain::session::PromptImage],
         queue: bool,
         mode: ComposerMode,
         cx: &mut C,
     ) -> Result<String, CommandFeedback> {
-        let mut command = json!({"type":"prompt", "message":text.trim()});
+        let mut command = minipi_domain::session::prompt::prompt_command(text, images);
         if queue {
             command["streamingBehavior"] = Value::String(
                 match mode {
@@ -373,19 +562,37 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
                 .to_owned(),
             );
         }
-        let request_id = self.send(id, command)?;
+        let generation = self.resource(id).and_then(|resource| {
+            resource.read_with(cx, |resource, _| resource.runtime_generation())
+        });
+        let request_id = match self.send_inner(id, command, generation) {
+            Err(CommandFeedback::NotRunning) if generation.is_some() => {
+                if self.reconcile_missing_runtime(id, generation.expect("attached"), cx)? {
+                    self.ensure_runtime_inner(id, cx)?;
+                    return Err(CommandFeedback::Starting);
+                }
+                return Err(CommandFeedback::NotRunning);
+            }
+            other => other?,
+        };
+        if let Some(owned) = self.sessions.get_mut(id) {
+            owned.host.retain_prompt(
+                request_id.clone(),
+                text.to_owned(),
+                images.to_vec(),
+                queue,
+                mode,
+            );
+        }
         let resource = self.resource(id).cloned().ok_or(CommandFeedback::NotOpen)?;
         resource.update(cx, |resource, cx| {
             let drafts = resource.drafts_mut();
             let slot = match (queue, mode) {
-                (false, _) => &mut drafts.prompt,
-                (true, ComposerMode::Steer) => &mut drafts.steer,
-                (true, ComposerMode::FollowUp) => &mut drafts.follow_up,
+                (false, _) => minipi_domain::session::DraftMode::Prompt,
+                (true, ComposerMode::Steer) => minipi_domain::session::DraftMode::Steer,
+                (true, ComposerMode::FollowUp) => minipi_domain::session::DraftMode::FollowUp,
             };
-            // Do not erase text typed after the submission was deferred.
-            if slot == text {
-                slot.clear();
-            }
+            drafts.replace_if_matches(slot, text, images, String::new(), Vec::new());
             cx.notify();
         });
         Ok(request_id)
@@ -448,6 +655,9 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
     /// abort then stops the live turn. Duplicate Stop requests cannot race the
     /// same queue, and a leftover abort marker never fires for another session.
     pub(in crate::ui) fn stop_work(&mut self, id: &SessionId) -> Result<(), CommandFeedback> {
+        if self.backend_authority.is_some() {
+            return self.backend_stop_work(id);
+        }
         let Some(owned) = self.sessions.get(id) else {
             return Err(CommandFeedback::NotOpen);
         };
@@ -474,6 +684,9 @@ impl<R: SessionRuntime + 'static> SessionController<R> {
         now: Instant,
         cx: &mut C,
     ) -> Result<(), CommandFeedback> {
+        if self.backend_authority.is_some() {
+            return self.respond_backend_extension(id, value, cx);
+        }
         let resource = self.resource(id).cloned().ok_or(CommandFeedback::NotOpen)?;
         if resource.read_with(cx, |resource, _| resource.workspace_switch_prepared()) {
             return Err(CommandFeedback::Stopping);

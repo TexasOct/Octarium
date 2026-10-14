@@ -15,7 +15,6 @@ use crate::persistence::{
     WorkspaceRestoreLoad, client_view_from_published,
 };
 use crate::pi::history::index::default_session_root;
-use crate::pi::runtime::RuntimeSupervisor;
 
 use gpui_kit::{App, Context, Window};
 
@@ -33,6 +32,17 @@ use crate::workspaces::dock::{
 /// An unselected or unreachable workspace leaves all three empty so the shell
 /// cannot silently promote the process current directory into a workspace.
 pub(in crate::ui) struct StartupMetadataResult {
+    source_store: UiMetadataStore,
+    runtime_dependencies: minipi_backend::app::RuntimeDependencies,
+    recovery_attempted: bool,
+    owner_identity: Option<BackendOwnerIdentity>,
+    pub(in crate::ui) backend_owner:
+        Option<Arc<std::sync::Mutex<minipi_backend::app::LocalBackendOwner>>>,
+    pub(in crate::ui) backend_scope: Option<(
+        minipi_api::BackendHandle,
+        minipi_api::WorkspaceKey,
+        minipi_backend::app::WorkspaceAcquireToken,
+    )>,
     pub(in crate::ui) request_id: u64,
     pub(in crate::ui) workspace_service: Option<WorkspaceService>,
     pub(in crate::ui) restored_tabs: Vec<RestoredTabDescriptor>,
@@ -42,13 +52,9 @@ pub(in crate::ui) struct StartupMetadataResult {
     pub(in crate::ui) session_root_override: Option<PathBuf>,
     pub(in crate::ui) workspace_error: Option<String>,
     pub(in crate::ui) load: WorkspaceMetadataLoad,
-    /// The exact metadata store this resolution read, so the backend host is
-    /// composed against the same split paths the resolver used. This keeps the
-    /// host off any process-derived path and lets a test drive a controlled
-    /// store without touching the user's real metadata.
-    pub(in crate::ui) metadata_store: UiMetadataStore,
     /// The stable local backend identity of the activated pair, if activation
     /// succeeded. `apply_startup_metadata` composes the backend host from it.
+    #[cfg(test)]
     pub(in crate::ui) backend_id: Option<minipi_api::BackendId>,
     /// The activated generation name, when a split pair was adopted. The client
     /// preference writer rewrites this generation's `client-state-v4.json` and
@@ -77,10 +83,29 @@ pub(in crate::ui) struct StartupMetadataResult {
 /// they remain the older-binary rollback snapshot. If activation fails, the
 /// legacy read path is used and the failure is reported as the banner rather
 /// than adopting a partial split.
+#[cfg(test)]
 pub(in crate::ui) fn resolve_startup_metadata(
     request_id: u64,
     metadata_store: &UiMetadataStore,
     session_root_override: Option<PathBuf>,
+) -> StartupMetadataResult {
+    let drafts = DraftStore::for_metadata_path(metadata_store.path());
+    // A corrupt activated pair is an observable startup failure, not a fixture
+    // panic. The resolver below retains its error and rollback input.
+    let _ = minipi_backend::app::activate_for_desktop(metadata_store, &drafts);
+    resolve_startup_metadata_with_dependencies(
+        request_id,
+        metadata_store,
+        session_root_override,
+        minipi_backend::app::RuntimeDependencies::default(),
+    )
+}
+
+pub(in crate::ui) fn resolve_startup_metadata_with_dependencies(
+    request_id: u64,
+    metadata_store: &UiMetadataStore,
+    session_root_override: Option<PathBuf>,
+    runtime_dependencies: minipi_backend::app::RuntimeDependencies,
 ) -> StartupMetadataResult {
     let draft_store = DraftStore::for_metadata_path(metadata_store.path());
     // Activation writes a generation directory plus an activation manifest into
@@ -183,7 +208,73 @@ pub(in crate::ui) fn resolve_startup_metadata(
             .unwrap_or_else(|| root.join(".pi-sessions"))
     });
 
+    // This resolver runs on the background executor. Activation, registry
+    // validation and acquisition never block a window callback.
+    let mut backend_error = backend_error;
+    let mut backend_scope = None;
+    let mut owner_identity = None;
+    let backend_owner = if backend_id.is_some() {
+        match minipi_backend::app::LocalBackendOwner::open(
+            metadata_store,
+            &draft_store,
+            session_root_override.clone(),
+            runtime_dependencies.clone(),
+            std::num::NonZeroUsize::new(64).expect("nonzero slot capacity"),
+        ) {
+            Ok(mut owner) => {
+                owner_identity = Some(BackendOwnerIdentity::capture(&owner));
+                if let Some(workspace) = load.metadata.active_workspace.clone()
+                    && workspace_root.is_some()
+                {
+                    let key = minipi_api::WorkspaceKey {
+                        backend: owner.backend_id().clone(),
+                        workspace,
+                    };
+                    let acquired = owner.acquire_workspace(key.clone()).and_then(|token| {
+                        let deadline =
+                            std::time::Instant::now() + std::time::Duration::from_secs(5);
+                        loop {
+                            match owner.poll_workspace(&token)? {
+                                minipi_backend::app::WorkspaceAcquirePoll::Ready {
+                                    handle, ..
+                                } => break Ok((handle, key, token)),
+                                minipi_backend::app::WorkspaceAcquirePoll::Failed(error) => {
+                                    break Err(error);
+                                }
+                                minipi_backend::app::WorkspaceAcquirePoll::Pending => {
+                                    if std::time::Instant::now() >= deadline {
+                                        break Err(minipi_api::BackendError::new(
+                                            minipi_api::ErrorCode::DeadlineExceeded,
+                                            "workspace acquisition timed out",
+                                        ));
+                                    }
+                                    std::thread::sleep(std::time::Duration::from_millis(2));
+                                }
+                            }
+                        }
+                    });
+                    match acquired {
+                        Ok(scope) => backend_scope = Some(scope),
+                        Err(error) => backend_error = Some(error.to_string()),
+                    }
+                }
+                Some(Arc::new(std::sync::Mutex::new(owner)))
+            }
+            Err(error) => {
+                backend_error = Some(error.to_string());
+                None
+            }
+        }
+    } else {
+        None
+    };
     StartupMetadataResult {
+        source_store: metadata_store.clone(),
+        runtime_dependencies,
+        recovery_attempted: false,
+        owner_identity,
+        backend_owner,
+        backend_scope,
         request_id,
         workspace_service,
         restored_tabs,
@@ -192,7 +283,7 @@ pub(in crate::ui) fn resolve_startup_metadata(
         session_root_override,
         workspace_error,
         load,
-        metadata_store: metadata_store.clone(),
+        #[cfg(test)]
         backend_id,
         split_generation,
         split_paths,
@@ -208,7 +299,9 @@ fn dock_session_ids(dock: &DockSnapshot) -> Vec<crate::domain::SessionId> {
         match &node.info {
             PanelSnapshotInfo::Panel(value) => {
                 if let Ok(crate::domain::workspace::DecodedPanelPayload::Known(
-                    crate::domain::workspace::WorkspacePanelPayload::Session(session_id),
+                    crate::domain::workspace::WorkspacePanelPayload::Session(session_id)
+                    | crate::domain::workspace::WorkspacePanelPayload::Subagents(session_id)
+                    | crate::domain::workspace::WorkspacePanelPayload::Agent { session_id, .. },
                 )) = crate::domain::workspace::decode_panel_payload(value)
                 {
                     out.push(session_id);
@@ -239,7 +332,42 @@ impl AppView {
         {
             return;
         }
+        if result.backend_owner.is_none()
+            && !result.recovery_attempted
+            && minipi_backend::app::read_adopted_split(
+                &result.source_store,
+                &DraftStore::for_metadata_path(result.source_store.path()),
+            )
+            .is_ok()
+        {
+            // The original failed read may precede repair of its published
+            // pair. Recovery must compose the actual owner off the UI thread;
+            // only that owner's paths/generation can recover the writer.
+            let store = result.source_store;
+            let dependencies = result.runtime_dependencies;
+            let policy = result.session_root_override;
+            let request_id = result.request_id;
+            let recovery = cx.background_executor().spawn(async move {
+                let mut result = resolve_startup_metadata_with_dependencies(
+                    request_id,
+                    &store,
+                    policy,
+                    dependencies,
+                );
+                result.recovery_attempted = true;
+                result
+            });
+            cx.spawn_in(window, async move |this, cx| {
+                let result = recovery.await;
+                let _ = this.update_in(cx, |view, window, cx| {
+                    view.apply_startup_metadata(result, window, cx);
+                });
+            })
+            .detach();
+            return;
+        }
         self.saved.startup_metadata_request = None;
+        self.saved.session_root_override = result.session_root_override.clone();
         self.workspace.workspace_switch_generation =
             self.workspace.workspace_switch_generation.wrapping_add(1);
         self.workspace.pending_workspace_switch = None;
@@ -258,34 +386,19 @@ impl AppView {
         // for this lifetime. When activation or the workspace mount fails, the
         // failure becomes the banner and no backend is exposed, so no resource
         // can be driven against the process directory.
-        let backend_key = match (&result.backend_id, &self.saved.metadata.active_workspace) {
-            (Some(backend), Some(workspace)) => Some(minipi_api::WorkspaceKey {
-                backend: backend.clone(),
-                workspace: workspace.clone(),
-            }),
-            _ => None,
-        };
         let mut backend_error = result.backend_error.clone();
-        // Compose the backend host against the exact store this resolution read,
-        // not the window's environment-derived store, so a test-controlled
-        // result composes against its own split paths.
-        self.saved.backend_host = {
-            let store = result.metadata_store.clone();
-            match minipi_backend::app::LocalBackendHost::open_with_session_root_override(
-                &store,
-                &self.saved.draft_store,
-                backend_key,
-                result.session_root_override,
-            ) {
-                Ok(host) => Some(host),
-                Err(error) => {
-                    if backend_error.is_none() {
-                        backend_error = Some(error.to_string());
-                    }
-                    None
-                }
-            }
-        };
+        self.saved.owner_identity = result.owner_identity;
+        self.saved.backend_owner = result.backend_owner;
+        #[cfg(test)]
+        if let (Some(storage), Some(owner)) =
+            (&self.test_fixture_storage, &self.saved.backend_owner)
+        {
+            storage.retain_owner(owner);
+        }
+        let typed_source = result.backend_scope.map(|(handle, key, token)| {
+            self.workspace.acquire_tokens.insert(key.clone(), token);
+            (handle, key)
+        });
         // Build the client-preference writer for the adopted generation. It
         // targets the same `client-state-v4.json` the resolver read and never
         // creates a generation, so appearance/locale writes land in the
@@ -298,9 +411,9 @@ impl AppView {
         let recovered = resolved_store.is_none();
         let store = resolved_store.or_else(|| {
             self.saved
-                .backend_host
+                .owner_identity
                 .as_ref()
-                .map(|host| ClientPreferenceStore::new(host.paths().clone(), host.generation()))
+                .map(|owner| ClientPreferenceStore::new(owner.paths.clone(), &owner.generation))
         });
         self.saved.client_preferences = None;
         self.saved.client_preference_store = None;
@@ -336,59 +449,48 @@ impl AppView {
         // No unselected workspace can start Pi against the process cwd.
         self.session_ui.bound_panels.clear();
         self.workspace.workspace_dock = None;
-        let typed_source = result.workspace_service.as_ref().and_then(|service| {
-            let (handle, key) = self.catalog_source()?;
-            (service.workspace_id().ok().as_ref() == Some(&key.workspace)
-                && self.workspace.workspace_root.as_deref() == Some(service.root()))
-            .then_some((handle, key))
-        });
-        if self
-            .saved
-            .backend_host
-            .as_ref()
-            .and_then(|host| host.handle())
-            .is_some()
-            && typed_source.is_none()
-        {
-            backend_error =
-                Some("Backend catalog registration disagrees with the selected workspace".into());
-        }
         self.session_ui.sessions = self
             .workspace
             .session_root
             .clone()
             .filter(|_| self.workspace.workspace_root.is_some())
-            .map(|root| {
-                #[cfg(test)]
-                let fixture = self.opening_controller_factory.take();
-                #[cfg(test)]
-                let mut controller = if let Some(factory) = fixture {
-                    factory(root)
-                } else {
-                    SessionController::new(
-                        RuntimeSupervisor::new(RuntimeSupervisor::default_pi_path()),
-                        root,
-                    )
-                };
-                #[cfg(not(test))]
-                let mut controller = SessionController::new(
-                    RuntimeSupervisor::new(RuntimeSupervisor::default_pi_path()),
-                    root,
-                );
+            .and_then(|root| {
                 let wake = Arc::clone(&self.background.session_wake);
-                controller.set_worker_wake(Arc::new(move || wake.send()));
-                if let Some((handle, key)) = typed_source {
-                    let wake = Arc::clone(&self.background.session_wake);
-                    if let Err(error) = controller.bind_typed_client(
-                        handle,
-                        key,
-                        Some(Arc::new(move || wake.send())),
-                    ) {
-                        backend_error =
-                            Some(format!("Could not register Backend catalog: {error}"));
+                // Explicit predecessor chronology fixtures own their queued
+                // opening jobs. This hook cannot enter a production build or
+                // substitute for the normal backend-owned startup route.
+                #[cfg(test)]
+                if let Some(factory) = self.opening_controller_factory.take() {
+                    let mut controller = factory(root);
+                    let worker_wake = wake.clone();
+                    controller.set_worker_wake(Arc::new(move || worker_wake.send()));
+                    if let Some((handle, key)) = typed_source {
+                        // This explicit predecessor fixture still discovers
+                        // through the actual, matching workspace producer. The
+                        // catalog binding does not grant backend write authority.
+                        if let Err(error) = controller.bind_typed_client(
+                            handle,
+                            key,
+                            Some(Arc::new(move || wake.send())),
+                        ) {
+                            backend_error = Some(error.to_string());
+                        }
+                    }
+                    return Some(Rc::new(RefCell::new(controller)));
+                }
+                let (handle, key) = typed_source?;
+                match SessionController::from_backend(
+                    handle,
+                    key,
+                    root,
+                    Some(Arc::new(move || wake.send())),
+                ) {
+                    Ok(controller) => Some(Rc::new(RefCell::new(controller))),
+                    Err(error) => {
+                        backend_error = Some(error.to_string());
+                        None
                     }
                 }
-                Rc::new(RefCell::new(controller))
             });
         self.saved.metadata_ready = true;
         if let Some(message) = result
@@ -441,6 +543,7 @@ impl AppView {
         }
 
         self.apply_locale_to_retained(window, cx);
+        self.hydrate_syntax_preferences(window, cx);
 
         // Pending overrides chosen before startup finished (and any recovered
         // legacy document) are written through the client-preference path. The
@@ -529,6 +632,104 @@ impl AppView {
             self.saved.metadata.theme_preset,
             self.saved.metadata.locale_override.clone(),
         ))?;
+        self.schedule_syntax_themes()
+    }
+
+    /// Layout writes must address the same activated pair as the owning host.
+    /// An independent preference writer cannot replace a legacy layout store.
+    pub(in crate::ui) fn workspace_layout_uses_activated_store(&self) -> bool {
+        self.saved.backend_owner.is_some()
+            && self.saved.owner_identity.as_ref().is_some_and(|owner| {
+                self.saved
+                    .client_preference_store
+                    .as_ref()
+                    .is_none_or(|store| {
+                        store.generation() == owner.generation
+                            && store.client_state_path()
+                                == owner.paths.client_state_path(&owner.generation)
+                    })
+            })
+    }
+
+    pub(in crate::ui) fn schedule_client_workspace_snapshot(
+        &mut self,
+        candidate: &UiStateV3,
+    ) -> Result<(), String> {
+        candidate.validate().map_err(|error| error.to_string())?;
+        let Some(snapshot) = candidate
+            .active_workspace
+            .as_ref()
+            .and_then(|id| candidate.snapshots.get(id))
+        else {
+            return Ok(());
+        };
+        let writer = self
+            .saved
+            .client_preferences
+            .as_mut()
+            .ok_or_else(|| "activated client workspace writer is unavailable".to_owned())?;
+        let owned_sessions = candidate
+            .workspaces
+            .get(&snapshot.workspace_id)
+            .ok_or_else(|| "workspace snapshot has no registered owner".to_owned())?
+            .session_ids
+            .clone();
+        writer.schedule_workspace_snapshot(snapshot.clone(), owned_sessions)?;
+        Ok(())
+    }
+
+    pub(in crate::ui) fn schedule_retained_workspace_snapshots(
+        &mut self,
+        candidate: &UiStateV3,
+    ) -> Result<(), String> {
+        if !self.workspace_layout_uses_activated_store() {
+            return Ok(());
+        }
+        let writer = self
+            .saved
+            .client_preferences
+            .as_mut()
+            .ok_or_else(|| "activated client workspace writer is unavailable".to_owned())?;
+        for (id, snapshot) in &candidate.snapshots {
+            let owned = candidate
+                .workspaces
+                .get(id)
+                .ok_or_else(|| "workspace snapshot has no registered owner".to_owned())?
+                .session_ids
+                .clone();
+            writer.schedule_workspace_snapshot(snapshot.clone(), owned)?;
+        }
+        Ok(())
+    }
+
+    pub(in crate::ui) fn schedule_client_workspace_navigation(
+        &mut self,
+        candidate: &UiStateV3,
+    ) -> Result<(), String> {
+        if !self.workspace_layout_uses_activated_store() {
+            return Ok(());
+        }
+        let owner = self
+            .saved
+            .owner_identity
+            .as_ref()
+            .expect("activated layout owner");
+        let backend_id = owner.backend_id.clone();
+        self.saved
+            .client_preferences
+            .as_mut()
+            .ok_or_else(|| "activated client workspace writer is unavailable".to_owned())?
+            .schedule_navigation(crate::persistence::ClientNavigation {
+                backend_id: backend_id.clone(),
+                project_order: candidate.project_order.clone(),
+                workspace_order: candidate.workspace_order.clone(),
+                active_workspace: candidate.active_workspace.clone().map(|workspace| {
+                    minipi_api::WorkspaceKey {
+                        backend: backend_id,
+                        workspace,
+                    }
+                }),
+            })?;
         Ok(())
     }
 
@@ -560,6 +761,7 @@ impl AppView {
             });
         }
         candidate.validate().map_err(|error| error.to_string())?;
+        self.schedule_client_workspace_navigation(&candidate)?;
         let Some(persistence) = self.saved.persistence.as_mut() else {
             return Err("GUI metadata persistence coordinator is unavailable".into());
         };
@@ -644,6 +846,16 @@ impl AppView {
                     .and_then(|selection| selection.thinking_level.clone())
                     .filter(|level| valid_field(level.as_str()));
                 SessionWorkspaceState {
+                    history: match resource.summary().session_file.clone() {
+                        Some(path) => crate::workspaces::dock::SessionHistoryState::Saved(path),
+                        None if sessions
+                            .get(&session_id)
+                            .is_some_and(|record| record.history.is_unknown()) =>
+                        {
+                            crate::workspaces::dock::SessionHistoryState::Unknown
+                        }
+                        None => crate::workspaces::dock::SessionHistoryState::Pathless,
+                    },
                     name,
                     prompt_draft,
                     model,
@@ -667,7 +879,30 @@ impl AppView {
 }
 
 /// Retained saved state owned by this UI feature.
+#[derive(Clone)]
+pub(in crate::ui) struct BackendOwnerIdentity {
+    pub(in crate::ui) backend_id: minipi_api::BackendId,
+    pub(in crate::ui) generation: String,
+    pub(in crate::ui) paths: crate::persistence::SplitStorePaths,
+    pub(in crate::ui) registry: minipi_backend::workspaces::WorkspaceRegistryAdapter,
+}
+
+impl BackendOwnerIdentity {
+    fn capture(owner: &minipi_backend::app::LocalBackendOwner) -> Self {
+        Self {
+            backend_id: owner.backend_id().clone(),
+            generation: owner.generation().to_owned(),
+            paths: owner.paths().clone(),
+            registry: owner.registry(),
+        }
+    }
+}
+
 pub(in crate::ui) struct SavedUiState {
+    pub(in crate::ui) owner_identity: Option<BackendOwnerIdentity>,
+    pub(in crate::ui) session_root_override: Option<PathBuf>,
+    pub(in crate::ui) backend_owner:
+        Option<Arc<std::sync::Mutex<minipi_backend::app::LocalBackendOwner>>>,
     /// Owned by the shell until the close path takes it for the final flush.
     pub(in crate::ui) persistence: Option<crate::persistence::PersistenceCoordinator>,
     pub(in crate::ui) metadata: crate::persistence::UiStateV3,
@@ -683,5 +918,6 @@ pub(in crate::ui) struct SavedUiState {
     pub(in crate::ui) client_preference_store: Option<ClientPreferenceStore>,
     /// The desktop-owned local backend host for this window's lifetime. Its
     /// worker thread is stopped when the host is dropped during teardown.
+    #[cfg(test)]
     pub(in crate::ui) backend_host: Option<minipi_backend::app::LocalBackendHost>,
 }

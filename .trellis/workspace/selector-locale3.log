@@ -1,0 +1,37 @@
+
+running 7 tests
+test ui::app::tests::locale::fresh_appview_restores_persisted_chinese ... ok
+test ui::app::tests::locale::language_menu_switches_locale_and_retains_mounted_state ... ok
+test ui::app::tests::locale::locale_guards_are_per_window_and_release_pending_open_menu ... ok
+test ui::app::tests::locale::locale_keyboard_open_choice_escape_and_cancelled_press ... ok
+test ui::app::tests::locale::locale_pointer_release_cancel_padding_and_outside_focus ... FAILED
+test ui::app::tests::locale::locale_selection_writes_durable_override ... ok
+test ui::app::tests::locale::project_removal_dialog_renders_current_locale ... ok
+
+failures:
+
+---- ui::app::tests::locale::locale_pointer_release_cancel_padding_and_outside_focus stdout ----
+
+thread 'ui::app::tests::locale::locale_pointer_release_cancel_padding_and_outside_focus' (1088802440) panicked at crates/minipi-ui/src/ui/app/tests/locale.rs:922:5:
+assertion `left == right` failed
+  left: ""
+ right: "thought se"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    ui::app::tests::locale::locale_pointer_release_cancel_padding_and_outside_focus
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 866 filtered out; finished in 13.41s
+
+   Compiling minipi-ui v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-ui)
+warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `minipi-ui` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 28.42s
+warning: the following packages contain code that will be rejected by a future version of Rust: block v0.1.6
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 3`
+     Running unittests src/lib.rs (target/debug/deps/minipi_ui-45aede210c7c69f6)
+error: test failed, to rerun pass `-p minipi-ui --lib`

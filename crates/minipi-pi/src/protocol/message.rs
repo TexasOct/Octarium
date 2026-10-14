@@ -92,6 +92,8 @@ pub struct MessageWire {
     pub is_error: bool,
     #[serde(default, deserialize_with = "codec::optional_string")]
     pub stop_reason: Option<String>,
+    #[serde(default, deserialize_with = "codec::optional_string")]
+    pub error_message: Option<String>,
     #[serde(default, deserialize_with = "codec::present_value")]
     pub details: Option<Value>,
 }
@@ -101,6 +103,47 @@ mod tests {
     use super::*;
     use crate::protocol::{ContentBlock, MessageVisibility, normalize_message};
     use serde_json::json;
+
+    #[test]
+    fn message_wire_preserves_error_text_and_tolerates_missing_details() {
+        for error in [
+            json!("\tUpstream HTTP/2 stream failed\n"),
+            json!(""),
+            json!("  "),
+            Value::Null,
+            json!(42),
+            json!({}),
+        ] {
+            let raw =
+                json!({"role":"assistant","content":[],"stopReason":"error","errorMessage":error});
+            let message = normalize_message(raw.clone());
+            assert_eq!(message.error_message.as_deref(), error.as_str());
+            assert_eq!(message.stop_reason.as_deref(), Some("error"));
+            assert!(message.was_failed());
+            assert_eq!(message.raw, raw);
+        }
+        for raw in [
+            json!({"role":"assistant","errorMessage":"failure"}),
+            json!({"role":"assistant","isError":true}),
+        ] {
+            assert!(normalize_message(raw).was_failed());
+        }
+        for raw in [
+            json!({"role":"assistant","errorMessage":"  "}),
+            json!({"role":"assistant","stopReason":"stop"}),
+            json!({"role":"assistant","stopReason":"aborted","errorMessage":"cancelled"}),
+        ] {
+            assert!(!normalize_message(raw).was_failed());
+        }
+        for raw in [
+            json!({"role":"toolResult","content":[],"errorMessage":"failed",
+                "details":{"task":{"id":"task-1","name":"Build","status":"running"}}}),
+            json!({"role":"toolResult","content":[],"isError":true,"stopReason":"aborted",
+                "details":{"task":{"id":"task-1","name":"Build","status":"running"}}}),
+        ] {
+            assert!(normalize_message(raw).detached_tool.is_none());
+        }
+    }
 
     #[test]
     fn message_wire_content_shapes_and_raw() {

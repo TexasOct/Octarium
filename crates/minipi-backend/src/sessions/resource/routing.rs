@@ -18,6 +18,13 @@ impl SessionResource {
 
         match event.kind {
             RuntimeEventKind::Record(DecodedRecord::Event(pi_event)) => {
+                if matches!(pi_event.as_ref(), PiEvent::SessionLiveness { session_id, .. }
+                    if session_id != &self.summary.id.0)
+                    || matches!(pi_event.as_ref(), PiEvent::Subagents(minipi_domain::session::subagents::SubagentEvent::Observation(event))
+                        if event.owner().is_some_and(|owner| owner != self.summary.id.0))
+                {
+                    return RoutedEvent::Rejected(EventRejection::ForeignSession);
+                }
                 self.apply_pi_event(*pi_event);
                 RoutedEvent::Applied
             }
@@ -71,9 +78,27 @@ impl SessionResource {
     }
 
     pub fn apply_pi_event(&mut self, pi_event: PiEvent) {
+        if matches!(&pi_event, PiEvent::SessionLiveness { session_id, .. }
+            if session_id != &self.summary.id.0)
+            || matches!(&pi_event, PiEvent::Subagents(minipi_domain::session::subagents::SubagentEvent::Observation(event))
+                if event.owner().is_some_and(|owner| owner != self.summary.id.0))
+        {
+            return;
+        }
         if let PiEvent::SessionInfoChanged { name } = pi_event {
             self.set_name(name);
             return;
+        }
+        if matches!(pi_event, PiEvent::AgentSettled) {
+            self.runtime.parent_settled = true;
+        } else if matches!(
+            pi_event,
+            PiEvent::AgentStart
+                | PiEvent::TurnStart
+                | PiEvent::RetryStart { .. }
+                | PiEvent::CompactionStart { .. }
+        ) {
+            self.runtime.parent_settled = false;
         }
         if let PiEvent::MessageStart { message } | PiEvent::MessageEnd { message } = &pi_event {
             self.cache_first_message(message);
@@ -132,6 +157,8 @@ impl SessionResource {
             | PiEvent::CompactionStart { .. }
             | PiEvent::CompactionEnd { .. }
             | PiEvent::ExtensionRequest(_)
+            | PiEvent::Subagents(_)
+            | PiEvent::SessionLiveness { .. }
             | PiEvent::ExtensionNotification { .. }
             | PiEvent::ExtensionStatus { .. }
             | PiEvent::ExtensionWidget { .. }
@@ -172,8 +199,15 @@ impl SessionResource {
     }
 
     pub fn note_exit(&mut self, code: Option<i32>) {
+        self.conversation.subagent_observation.disconnect();
+        self.conversation.subagents = None;
+        self.conversation.subagent_inspections.clear();
+        self.conversation.session_liveness = None;
+        self.conversation.subagent_status_uncertain = false;
         self.settings.invalidate_runtime();
-        let settled = matches!(self.conversation.phase, ConversationPhase::Settled);
+        let settled = matches!(self.conversation.phase, ConversationPhase::Settled)
+            || (self.conversation.phase == ConversationPhase::Failed
+                && self.runtime.parent_settled);
         self.summary.runtime_state = if settled {
             RuntimeState::Dormant
         } else {

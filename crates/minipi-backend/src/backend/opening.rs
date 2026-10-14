@@ -954,6 +954,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     let resource = self.state.sessions.get_mut(&key.session).expect("resource");
                     match result {
                         Ok(saved) => {
+                            resource
+                                .conversation_mut()
+                                .subagent_observation
+                                .restore(*saved.observation);
                             for entry in &saved.batch.entries {
                                 if let crate::domain::session::history::SessionEntryKind::Message(
                                     message,

@@ -4,6 +4,116 @@ use super::{
 };
 
 #[gpui_kit::test]
+fn empty_clear_queue_preserves_exact_unsent_drafts(cx: &mut TestAppContext) {
+    let (p, cx) = probe(cx);
+    let id = SessionId::new("stop-draft");
+    open(&p, cx, &id.0);
+    attach(&p, cx, &id);
+    let resource = resource_entity(&p, &id);
+    resource.update(cx, |r, _| {
+        r.drafts_mut().steer = "unsubmitted draft \n\t".into();
+        r.drafts_mut().follow_up = " \n\t".into();
+    });
+    p.controller.borrow_mut().stop_work(&id).unwrap();
+    let clear = p
+        .controller
+        .borrow()
+        .runtime
+        .lock()
+        .unwrap()
+        .request_id_for("clear_queue");
+    push_event(
+        &p,
+        response_event(
+            &id,
+            generation(&p, &id),
+            Some(&clear),
+            "clear_queue",
+            true,
+            Some(json!({"steering":[], "followUp":[]})),
+            None,
+        ),
+    );
+    drain_all(&p, cx);
+    resource.read_with(cx, |r, _| {
+        assert_eq!(r.drafts().steer, "unsubmitted draft \n\t");
+        assert_eq!(r.drafts().follow_up, " \n\t");
+    });
+    assert_eq!(
+        p.controller
+            .borrow()
+            .runtime
+            .lock()
+            .unwrap()
+            .command_types()
+            .last()
+            .map(String::as_str),
+        Some("abort")
+    );
+}
+
+#[gpui_kit::test]
+fn nonempty_text_clear_merges_inflight_edits_with_exact_returned_whitespace(
+    cx: &mut TestAppContext,
+) {
+    let (p, cx) = probe(cx);
+    let id = SessionId::new("merge-text-clear");
+    open(&p, cx, &id.0);
+    attach(&p, cx, &id);
+    let resource = resource_entity(&p, &id);
+    p.controller.borrow_mut().stop_work(&id).unwrap();
+    resource.update(cx, |r, _| {
+        r.drafts_mut().steer = "new steer \n\t".into();
+        r.drafts_mut().follow_up = "new follow \n\t".into();
+    });
+    let clear = p
+        .controller
+        .borrow()
+        .runtime
+        .lock()
+        .unwrap()
+        .request_id_for("clear_queue");
+    let event = response_event(
+        &id,
+        generation(&p, &id),
+        Some(&clear),
+        "clear_queue",
+        true,
+        Some(json!({"steering":["queued \n\t", " \t", "second"], "followUp":["later \n\t"]})),
+        None,
+    );
+    push_event(&p, event.clone());
+    drain_all(&p, cx);
+    resource.read_with(cx, |r, _| {
+        assert_eq!(
+            r.drafts().steer,
+            "new steer \n\t\n\nqueued \n\t\n\n \t\n\nsecond"
+        );
+        assert_eq!(r.drafts().follow_up, "new follow \n\t\n\nlater \n\t");
+    });
+    push_event(&p, event);
+    drain_all(&p, cx);
+    assert_eq!(
+        p.controller
+            .borrow()
+            .runtime
+            .lock()
+            .unwrap()
+            .command_types()
+            .iter()
+            .filter(|s| s.as_str() == "abort")
+            .count(),
+        1
+    );
+    resource.read_with(cx, |r, _| {
+        assert_eq!(
+            r.drafts().steer,
+            "new steer \n\t\n\nqueued \n\t\n\n \t\n\nsecond"
+        )
+    });
+}
+
+#[gpui_kit::test]
 fn stop_clears_the_queue_first_and_then_aborts(cx: &mut TestAppContext) {
     let (probe, cx) = probe(cx);
     let id = SessionId::new("session-1");

@@ -39,6 +39,7 @@ use crate::files::{
 };
 use crate::files::{EditableText, FileFingerprint, FileOperationError};
 use crate::persistence::{DraftSourceState, FileDraft};
+use crate::ui::syntax::{EditorSyntax, ResourceRegistry, SyntaxAppearance};
 
 /// Typed presentation state derived from the resource state machine.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -223,6 +224,11 @@ pub struct FileEditorResource {
     edit_revision: u64,
     draft_revision: Option<u64>,
     pending_draft_save: Option<(u64, u64)>,
+    syntax: Option<EditorSyntax>,
+    syntax_registry: Option<ResourceRegistry>,
+    syntax_appearance: SyntaxAppearance,
+    language_override: Option<String>,
+    syntax_owner: Option<std::path::PathBuf>,
 }
 
 impl FileEditorResource {
@@ -247,11 +253,125 @@ impl FileEditorResource {
             edit_revision: 0,
             draft_revision: None,
             pending_draft_save: None,
+            syntax: None,
+            syntax_registry: None,
+            syntax_appearance: SyntaxAppearance::default(),
+            language_override: None,
+            syntax_owner: None,
         }
     }
 
     pub fn file_id(&self) -> &WorkspaceFileId {
         &self.file_id
+    }
+
+    pub(crate) fn configure_syntax(
+        &mut self,
+        owner: std::path::PathBuf,
+        registry: ResourceRegistry,
+        appearance: SyntaxAppearance,
+        language_override: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.syntax_owner = Some(owner.clone());
+        self.syntax_registry = Some(registry.clone());
+        self.syntax_appearance = appearance.clone();
+        self.language_override = language_override;
+        let Some(editor) = self.editor.clone() else {
+            return;
+        };
+        let language = self.language_override.clone().unwrap_or_else(|| {
+            registry.detect(
+                self.file_id.as_path(),
+                &editor
+                    .read(cx)
+                    .text()
+                    .chars()
+                    .take(4096)
+                    .take_while(|c| *c != '\n')
+                    .collect::<String>(),
+            )
+        });
+        if self.syntax.is_none() {
+            let binding = EditorSyntax::new(registry, owner, language.clone(), appearance.clone());
+            editor.update(cx, |editor, cx| {
+                editor.set_highlighter(language, cx);
+                editor.set_highlighter_factory(binding.factory(), cx);
+            });
+            self.syntax = Some(binding);
+        }
+        let binding = self.syntax.as_ref().unwrap();
+        editor.update(cx, |editor, cx| {
+            binding.set_language(
+                self.language_override.clone().unwrap_or_else(|| {
+                    self.syntax_registry.as_ref().unwrap().detect(
+                        self.file_id.as_path(),
+                        &editor
+                            .text()
+                            .chars()
+                            .take(4096)
+                            .take_while(|c| *c != '\n')
+                            .collect::<String>(),
+                    )
+                }),
+                editor,
+                cx,
+            );
+            binding.refresh(appearance, editor, window, cx);
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn syntax_registry(&self) -> Option<&ResourceRegistry> {
+        self.syntax_registry.as_ref()
+    }
+    pub(crate) fn language_override(&self) -> Option<&str> {
+        self.language_override.as_deref()
+    }
+    pub(crate) fn syntax_diagnostic(&self) -> Option<String> {
+        self.syntax.as_ref().and_then(EditorSyntax::diagnostic)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn syntax_scoped_source(&self) -> Option<(String, Vec<String>)> {
+        self.syntax.as_ref().and_then(EditorSyntax::scoped_source)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn syntax_running(&self) -> bool {
+        self.syntax.as_ref().is_some_and(EditorSyntax::running)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hold_syntax_reply(&self, source: &str) -> crate::ui::syntax::ReplyGate {
+        self.syntax
+            .as_ref()
+            .expect("bound syntax")
+            .hold_reply(source)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn syntax_alive(&self) -> bool {
+        self.syntax.as_ref().is_some_and(EditorSyntax::alive)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn syntax_styles(
+        &self,
+        cx: &App,
+    ) -> Vec<(std::ops::Range<usize>, gpui_kit::HighlightStyle)> {
+        struct Resolver;
+        impl gpui_kit::base::input::HighlightStyleResolver for Resolver {
+            fn style(&self, _: &str) -> Option<gpui_kit::HighlightStyle> {
+                None
+            }
+        }
+        let editor = self.editor.as_ref().expect("loaded editor").read(cx);
+        let highlighter =
+            (self.syntax.as_ref().expect("bound syntax").factory())(&editor.language_name())
+                .expect("highlighter");
+        highlighter.styles(&(0..editor.text().len()), &Resolver)
     }
 
     pub fn state(&self) -> &FileResourceState {
@@ -410,6 +530,9 @@ impl FileEditorResource {
 
     /// Drops every in-flight task handle, cancelling the work it carries.
     pub fn cancel_tasks(&mut self) {
+        if let Some(binding) = &self.syntax {
+            binding.close();
+        }
         self.load_task = None;
         self.save_task = None;
         self.stat_task = None;
@@ -642,19 +765,59 @@ impl FileEditorResource {
                 editor.update(cx, |state, cx| state.set_value(text, window, cx));
             }
             None => {
-                let editor = cx.new(|cx| EditorState::new(window, cx).default_value(text));
-                let subscription =
-                    cx.subscribe(&editor, |this, _editor, event: &InputEvent, cx| {
+                let editor = cx.new(|cx| {
+                    EditorState::new(window, cx)
+                        .searchable(true)
+                        .default_value(text)
+                });
+                let subscription = cx.subscribe_in(
+                    &editor,
+                    window,
+                    |this, editor, event: &InputEvent, window, cx| {
                         if matches!(event, InputEvent::Change) {
                             this.edit_revision = this.edit_revision.saturating_add(1);
                             this.sync_dirty(cx);
+                            if this.language_override.is_none()
+                                && let Some(registry) = this.syntax_registry.clone()
+                            {
+                                let first_line = editor
+                                    .read(cx)
+                                    .text()
+                                    .chars()
+                                    .take(4096)
+                                    .take_while(|c| *c != '\n')
+                                    .collect::<String>();
+                                if registry.detect(this.file_id.as_path(), &first_line)
+                                    != editor.read(cx).language_name().as_ref()
+                                {
+                                    this.configure_syntax(
+                                        this.syntax_owner.clone().expect("configured owner"),
+                                        registry,
+                                        this.syntax_appearance.clone(),
+                                        None,
+                                        window,
+                                        cx,
+                                    );
+                                }
+                            }
                         }
-                    });
+                    },
+                );
                 if self.active && self.visible {
                     editor.update(cx, |state, cx| state.focus(window, cx));
                 }
                 self.editor = Some(editor);
                 self.editor_subscription = Some(subscription);
+                if let Some(registry) = self.syntax_registry.clone() {
+                    self.configure_syntax(
+                        self.syntax_owner.clone().expect("configured owner"),
+                        registry,
+                        self.syntax_appearance.clone(),
+                        self.language_override.clone(),
+                        window,
+                        cx,
+                    );
+                }
             }
         }
         cx.notify();

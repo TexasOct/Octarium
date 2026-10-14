@@ -1,0 +1,4 @@
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Actual renderer/UI acceptance and truthful native/virtual evidence."}
+{"file":".trellis/spec/backend/markdown-rendering-contract.md","reason":"Unchanged original conversation regression and Copy contracts."}
+{"file":".trellis/spec/backend/workspace-dock-snapshot-contract.md","reason":"Restore mode without resetting editor/history or saved dock activity."}
+{"file":".trellis/tasks/10-12-file-preview-git/research/native-mermaid-candidate.md","reason":"Require real images and typed unsupported-input diagnostic behavior."}

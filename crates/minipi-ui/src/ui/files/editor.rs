@@ -20,6 +20,7 @@ mod resource;
 
 pub(crate) use crate::files::CloseRequest;
 pub(crate) use controller::FileEditorController;
+pub(crate) use controller::LanguageCommand;
 pub(super) use resource::{FileEditorResource, FileEditorStatus};
 
 use gpui_kit::{App, KeyBinding};

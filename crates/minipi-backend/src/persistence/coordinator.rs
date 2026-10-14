@@ -3,9 +3,10 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use super::client_store::{ClientPreferenceStore, ClientPreferences};
+use super::client_store::{ClientPreferenceStore, ClientPreferences, ClientStateUpdate};
 use super::schema::UiStateV3;
 use super::store::UiMetadataStore;
+use crate::workspaces::dock::WorkspaceSnapshot;
 
 pub const DEFAULT_PERSISTENCE_DEBOUNCE: Duration = Duration::from_millis(300);
 pub const DEFAULT_PERSISTENCE_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
@@ -51,10 +52,11 @@ pub struct PersistenceCoordinator {
 
 /// Final result of consuming a persistence coordinator during application close.
 ///
-/// `TimedOut` is final for the caller. The coordinator is consumed and its
-/// worker is detached, so no destructor performs another bounded wait or
-/// changes the result later. The detached worker may finish its already-started
-/// atomic write, but that does not change the close result or start a retry.
+/// `begin_finalization` retains the original worker through terminal delivery.
+/// Its successful result requires physical join within the captured deadline;
+/// timeout and failure remain immutable through late cleanup. The legacy
+/// consuming `finalize` API retains its acknowledgement-only behavior and must
+/// not be used for native-close physical retirement.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PersistenceFinalizeOutcome {
     Persisted { revision: u64 },
@@ -63,6 +65,31 @@ pub enum PersistenceFinalizeOutcome {
 }
 
 impl PersistenceCoordinator {
+    /// Transfer the original writer and any already-issued shutdown to one
+    /// nonblocking owner. The caller's absolute deadline is never renewed.
+    pub fn begin_finalization(mut self, deadline: Instant) -> super::PersistenceFinalization {
+        if self.shutdown_reply.is_none()
+            && self.shutdown_result.is_none()
+            && let Some(commands) = self.commands.take()
+        {
+            let (sender, receiver) = mpsc::channel();
+            if commands.send(WorkerCommand::Shutdown(sender)).is_ok() {
+                self.shutdown_reply = Some(receiver);
+            } else {
+                self.shutdown_result = Some(Err("persistence worker is unavailable".into()));
+            }
+        }
+        self.commands = None;
+        super::PersistenceFinalization(super::finalization::WriterRetirement::new(
+            self.worker.take(),
+            self.shutdown_reply.take(),
+            self.shutdown_result.take(),
+            deadline,
+            self.next_revision.saturating_sub(1),
+            "persistence",
+        ))
+    }
+
     pub fn new(store: UiMetadataStore) -> Self {
         Self::with_debounce(store, DEFAULT_PERSISTENCE_DEBOUNCE)
     }
@@ -315,9 +342,35 @@ pub enum ClientPreferenceFinalizeOutcome {
 }
 
 enum ClientPreferenceCommand {
+    CapturedWorkspaceRemoval {
+        revision: u64,
+        removal: super::CapturedClientWorkspaceRemoval,
+        reply: Sender<Result<u64, super::ClientRemovalFailure>>,
+    },
+    ScheduleWorkspaceRemoval {
+        revision: u64,
+        removal: super::ClientWorkspaceRemoval,
+    },
+    ScheduleSyntaxTheme {
+        revision: u64,
+        patch: minipi_domain::settings::syntax::SyntaxThemePatch,
+    },
+    ScheduleFileLanguage {
+        revision: u64,
+        patch: super::FileLanguagePatch,
+    },
     Schedule {
         revision: u64,
         preferences: Box<ClientPreferences>,
+    },
+    ScheduleSnapshot {
+        revision: u64,
+        snapshot: Box<WorkspaceSnapshot>,
+        owned_sessions: Vec<minipi_domain::SessionId>,
+    },
+    ScheduleNavigation {
+        revision: u64,
+        navigation: Box<super::ClientNavigation>,
     },
     Flush(Sender<Result<u64, String>>),
     Shutdown(Sender<Result<u64, String>>),
@@ -340,7 +393,200 @@ pub struct ClientPreferenceCoordinator {
     shutdown_result: Option<Result<u64, String>>,
 }
 
+/// The original FIFO flush observer, bound to the last admitted patch revision.
+pub struct ClientFlushReceipt {
+    revision: u64,
+    receiver: Receiver<Result<u64, String>>,
+    result: Option<Result<u64, String>>,
+}
+
+pub struct ClientRemovalReceipt {
+    revision: u64,
+    deadline: Instant,
+    receiver: Receiver<Result<u64, super::ClientRemovalFailure>>,
+    result: Option<Result<u64, super::ClientRemovalFailure>>,
+}
+
+impl ClientRemovalReceipt {
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+    pub fn effect_uncertain(&self) -> bool {
+        matches!(&self.result, Some(Err(error)) if error.effect_uncertain)
+    }
+    pub fn try_poll(&mut self) -> Option<Result<u64, String>> {
+        if self.result.is_none() {
+            if Instant::now() >= self.deadline {
+                self.result = Some(Err(super::ClientRemovalFailure {
+                    error: "Original client removal deadline exceeded".into(),
+                    effect_uncertain: true,
+                }));
+            } else {
+                self.result = match self.receiver.try_recv() {
+                    Ok(Ok(revision)) if revision == self.revision => Some(Ok(revision)),
+                    Ok(Ok(_)) => Some(Err(super::ClientRemovalFailure {
+                        error: "Original removal receipt revision mismatch".into(),
+                        effect_uncertain: true,
+                    })),
+                    Ok(Err(error)) => Some(Err(error)),
+                    Err(mpsc::TryRecvError::Empty) => None,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        Some(Err(super::ClientRemovalFailure {
+                            error: "Original removal producer disconnected".into(),
+                            effect_uncertain: true,
+                        }))
+                    }
+                };
+            }
+        }
+        self.result
+            .as_ref()
+            .map(|result| result.clone().map_err(|error| error.error))
+    }
+}
+
+impl ClientFlushReceipt {
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+    pub fn try_poll(&mut self) -> Option<Result<u64, String>> {
+        if let Some(result) = &self.result {
+            return Some(result.clone());
+        }
+        let result = match self.receiver.try_recv() {
+            Ok(Ok(revision)) if revision == self.revision => Ok(revision),
+            Ok(Ok(_)) => {
+                Err("client flush receipt revision disagrees with admitted patches".into())
+            }
+            Ok(Err(error)) => Err(error),
+            Err(mpsc::TryRecvError::Empty) => return None,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                Err("client flush worker disconnected without a receipt".into())
+            }
+        };
+        self.result = Some(result.clone());
+        Some(result)
+    }
+}
+
 impl ClientPreferenceCoordinator {
+    /// FIFO, single execution, separate exact outcome. Never joins the retryable
+    /// legacy/coalesced patch; later flushes cannot erase or replay this result.
+    pub fn schedule_captured_workspace_removal(
+        &mut self,
+        removal: super::CapturedClientWorkspaceRemoval,
+    ) -> Result<ClientRemovalReceipt, String> {
+        let revision = self.next_revision;
+        let next = revision
+            .checked_add(1)
+            .ok_or_else(|| "Client removal revision exhausted".to_string())?;
+        let deadline = removal.deadline;
+        let (reply, receiver) = mpsc::channel();
+        self.commands
+            .as_ref()
+            .ok_or_else(|| "Client writer shut down".to_string())?
+            .send(ClientPreferenceCommand::CapturedWorkspaceRemoval {
+                revision,
+                removal,
+                reply,
+            })
+            .map_err(|_| "Client writer unavailable".to_string())?;
+        self.next_revision = next;
+        Ok(ClientRemovalReceipt {
+            revision,
+            deadline,
+            receiver,
+            result: None,
+        })
+    }
+
+    /// Transfer the original writer, including an existing shutdown receipt,
+    /// without resubmission or a destructor wait after terminal delivery.
+    pub fn begin_finalization(mut self, deadline: Instant) -> super::ClientPreferenceFinalization {
+        if self.shutdown_reply.is_none()
+            && self.shutdown_result.is_none()
+            && let Some(commands) = self.commands.take()
+        {
+            let (sender, receiver) = mpsc::channel();
+            if commands
+                .send(ClientPreferenceCommand::Shutdown(sender))
+                .is_ok()
+            {
+                self.shutdown_reply = Some(receiver);
+            } else {
+                self.shutdown_result = Some(Err("client preference worker is unavailable".into()));
+            }
+        }
+        self.commands = None;
+        super::ClientPreferenceFinalization(super::finalization::WriterRetirement::new(
+            self.worker.take(),
+            self.shutdown_reply.take(),
+            self.shutdown_result.take(),
+            deadline,
+            self.next_revision.saturating_sub(1),
+            "client preference",
+        ))
+    }
+
+    pub fn schedule_workspace_removal(
+        &mut self,
+        removal: super::ClientWorkspaceRemoval,
+    ) -> Result<u64, String> {
+        let revision = self.next_revision;
+        self.commands
+            .as_ref()
+            .ok_or_else(|| "client preference worker has already shut down".to_owned())?
+            .send(ClientPreferenceCommand::ScheduleWorkspaceRemoval { revision, removal })
+            .map_err(|_| "client preference worker is unavailable".to_owned())?;
+        self.next_revision = self.next_revision.saturating_add(1);
+        Ok(revision)
+    }
+
+    /// Enqueue on the existing writer; callers poll rather than wait on the UI.
+    pub fn begin_flush(&self) -> Result<ClientFlushReceipt, String> {
+        let (sender, receiver) = mpsc::channel();
+        self.commands
+            .as_ref()
+            .ok_or_else(|| "client preference worker has already shut down".to_owned())?
+            .send(ClientPreferenceCommand::Flush(sender))
+            .map_err(|_| "client preference worker is unavailable".to_owned())?;
+        Ok(ClientFlushReceipt {
+            revision: self.next_revision.saturating_sub(1),
+            receiver,
+            result: None,
+        })
+    }
+    /// Independent appearance patch on the existing coalesced client writer.
+    pub fn schedule_syntax_theme(
+        &mut self,
+        patch: minipi_domain::settings::syntax::SyntaxThemePatch,
+    ) -> Result<u64, String> {
+        let revision = self.next_revision;
+        self.commands
+            .as_ref()
+            .ok_or_else(|| "client preference worker has already shut down".to_owned())?
+            .send(ClientPreferenceCommand::ScheduleSyntaxTheme { revision, patch })
+            .map_err(|_| "client preference worker is unavailable".to_owned())?;
+        self.next_revision = self.next_revision.saturating_add(1);
+        Ok(revision)
+    }
+
+    /// Retain the latest choice per canonical workspace/file independently of
+    /// appearance, locale, navigation, snapshots and other file choices.
+    pub fn schedule_file_language(
+        &mut self,
+        patch: super::FileLanguagePatch,
+    ) -> Result<u64, String> {
+        let revision = self.next_revision;
+        self.commands
+            .as_ref()
+            .ok_or_else(|| "client preference worker has already shut down".to_owned())?
+            .send(ClientPreferenceCommand::ScheduleFileLanguage { revision, patch })
+            .map_err(|_| "client preference worker is unavailable".to_owned())?;
+        self.next_revision = self.next_revision.saturating_add(1);
+        Ok(revision)
+    }
+
     pub fn new(store: ClientPreferenceStore) -> Self {
         Self::with_debounce(store, DEFAULT_PERSISTENCE_DEBOUNCE)
     }
@@ -370,6 +616,46 @@ impl ClientPreferenceCoordinator {
             .send(ClientPreferenceCommand::Schedule {
                 revision,
                 preferences: Box::new(preferences),
+            })
+            .map_err(|_| "client preference worker is unavailable".to_owned())?;
+        self.next_revision = self.next_revision.saturating_add(1);
+        Ok(revision)
+    }
+
+    /// Save backend-scoped ordering and selection alongside pending preferences
+    /// and workspace snapshots.
+    pub fn schedule_navigation(
+        &mut self,
+        navigation: super::ClientNavigation,
+    ) -> Result<u64, String> {
+        let revision = self.next_revision;
+        self.commands
+            .as_ref()
+            .ok_or_else(|| "client preference worker has already shut down".to_owned())?
+            .send(ClientPreferenceCommand::ScheduleNavigation {
+                revision,
+                navigation: Box::new(navigation),
+            })
+            .map_err(|_| "client preference worker is unavailable".to_owned())?;
+        self.next_revision = self.next_revision.saturating_add(1);
+        Ok(revision)
+    }
+
+    /// Save a workspace's neutral dock/navigator snapshot in the activated
+    /// client document, retaining pending preferences and other workspaces.
+    pub fn schedule_workspace_snapshot(
+        &mut self,
+        snapshot: WorkspaceSnapshot,
+        owned_sessions: Vec<minipi_domain::SessionId>,
+    ) -> Result<u64, String> {
+        let revision = self.next_revision;
+        self.commands
+            .as_ref()
+            .ok_or_else(|| "client preference worker has already shut down".to_owned())?
+            .send(ClientPreferenceCommand::ScheduleSnapshot {
+                revision,
+                snapshot: Box::new(snapshot),
+                owned_sessions,
             })
             .map_err(|_| "client preference worker is unavailable".to_owned())?;
         self.next_revision = self.next_revision.saturating_add(1);
@@ -508,13 +794,16 @@ impl Drop for ClientPreferenceCoordinator {
     }
 }
 
+#[cfg(test)]
+mod retirement_tests;
+
 fn client_preference_worker(
     store: ClientPreferenceStore,
     debounce: Duration,
     commands: Receiver<ClientPreferenceCommand>,
     events: Sender<PersistenceEvent>,
 ) {
-    let mut pending: Option<(u64, ClientPreferences)> = None;
+    let mut pending: Option<(u64, ClientStateUpdate)> = None;
     let mut last_persisted = 0;
     let mut deadline: Option<Instant> = None;
     loop {
@@ -530,11 +819,88 @@ fn client_preference_worker(
             },
         };
         match command {
+            Some(ClientPreferenceCommand::CapturedWorkspaceRemoval {
+                revision,
+                removal,
+                reply,
+            }) => {
+                // Preserve earlier ordinary patch ordering. This removal itself
+                // is not retained in pending on any failure and cannot replay.
+                deadline = None;
+                let result =
+                    persist_client_preferences(&store, &events, &mut pending, &mut last_persisted)
+                        .map_err(|error| super::ClientRemovalFailure {
+                            error,
+                            effect_uncertain: false,
+                        })
+                        .and_then(|_| store.apply_captured_removal(&removal))
+                        .map(|()| {
+                            last_persisted = revision;
+                            revision
+                        });
+                let _ = reply.send(result);
+            }
+            Some(ClientPreferenceCommand::ScheduleWorkspaceRemoval { revision, removal }) => {
+                let (pending_revision, update) =
+                    pending.get_or_insert_with(|| (revision, ClientStateUpdate::default()));
+                *pending_revision = revision;
+                update.workspace_removals.push(removal);
+                deadline = Some(Instant::now() + debounce);
+            }
+            Some(ClientPreferenceCommand::ScheduleSyntaxTheme { revision, patch }) => {
+                let (pending_revision, update) =
+                    pending.get_or_insert_with(|| (revision, ClientStateUpdate::default()));
+                *pending_revision = revision;
+                match patch {
+                    minipi_domain::settings::syntax::SyntaxThemePatch::Light(id) => {
+                        update.syntax_light = Some(id)
+                    }
+                    minipi_domain::settings::syntax::SyntaxThemePatch::Dark(id) => {
+                        update.syntax_dark = Some(id)
+                    }
+                }
+                deadline = Some(Instant::now() + debounce);
+            }
+            Some(ClientPreferenceCommand::ScheduleFileLanguage { revision, patch }) => {
+                let (pending_revision, update) =
+                    pending.get_or_insert_with(|| (revision, ClientStateUpdate::default()));
+                *pending_revision = revision;
+                update
+                    .file_languages
+                    .insert((patch.workspace_id.clone(), patch.file_id.clone()), patch);
+                deadline = Some(Instant::now() + debounce);
+            }
             Some(ClientPreferenceCommand::Schedule {
                 revision,
                 preferences,
             }) => {
-                pending = Some((revision, *preferences));
+                let (pending_revision, update) =
+                    pending.get_or_insert_with(|| (revision, ClientStateUpdate::default()));
+                *pending_revision = revision;
+                update.preferences = Some(*preferences);
+                deadline = Some(Instant::now() + debounce);
+            }
+            Some(ClientPreferenceCommand::ScheduleSnapshot {
+                revision,
+                snapshot,
+                owned_sessions,
+            }) => {
+                let (pending_revision, update) =
+                    pending.get_or_insert_with(|| (revision, ClientStateUpdate::default()));
+                *pending_revision = revision;
+                update
+                    .snapshots
+                    .insert(snapshot.workspace_id.clone(), (*snapshot, owned_sessions));
+                deadline = Some(Instant::now() + debounce);
+            }
+            Some(ClientPreferenceCommand::ScheduleNavigation {
+                revision,
+                navigation,
+            }) => {
+                let (pending_revision, update) =
+                    pending.get_or_insert_with(|| (revision, ClientStateUpdate::default()));
+                *pending_revision = revision;
+                update.navigation = Some(*navigation);
                 deadline = Some(Instant::now() + debounce);
             }
             Some(ClientPreferenceCommand::Flush(reply)) => {
@@ -561,7 +927,7 @@ fn client_preference_worker(
 fn persist_client_preferences(
     store: &ClientPreferenceStore,
     events: &Sender<PersistenceEvent>,
-    pending: &mut Option<(u64, ClientPreferences)>,
+    pending: &mut Option<(u64, ClientStateUpdate)>,
     last_persisted: &mut u64,
 ) -> Result<u64, String> {
     let Some((revision, preferences)) = pending.as_ref() else {
@@ -569,7 +935,7 @@ fn persist_client_preferences(
     };
     let revision = *revision;
     let path = store.client_state_path();
-    match store.apply(preferences) {
+    match store.apply_update(preferences) {
         Ok(_) => {
             *pending = None;
             *last_persisted = revision;
@@ -597,6 +963,32 @@ mod client_finalization_tests {
     use std::sync::mpsc;
     use std::thread;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn syntax_scheduling_rejects_missing_and_disconnected_workers() {
+        use minipi_domain::settings::syntax::SyntaxThemePatch;
+        for disconnected in [false, true] {
+            let (sender, receiver) = mpsc::channel();
+            drop(receiver);
+            let (_, events) = mpsc::channel();
+            let mut coordinator = ClientPreferenceCoordinator {
+                commands: disconnected.then_some(sender),
+                events,
+                worker: None,
+                next_revision: 1,
+                shutdown_reply: None,
+                shutdown_result: None,
+            };
+            assert!(
+                coordinator
+                    .schedule_syntax_theme(SyntaxThemePatch::Light(None))
+                    .is_err()
+            );
+            assert_eq!(coordinator.next_revision, 1);
+            // No actual worker exists in this fixture.
+            coordinator.commands = None;
+        }
+    }
 
     #[test]
     fn client_finalize_times_out_without_drop_retry_or_join() {

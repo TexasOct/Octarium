@@ -1,0 +1,347 @@
+//! Producer-assigned observation identities and retained facts; no runtime authority.
+use super::{
+    InspectionError, InspectionMessage, MAX_RETAINED_INSPECTIONS, SubagentActivity,
+    SubagentHostStep, SubagentState,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+
+pub const OBSERVATION_KIND: &str = "minipi.subagents.snapshot";
+pub const OBSERVATION_INSPECTION_KIND: &str = "minipi.subagents.inspect-reply";
+pub const OBSERVATION_CONTROL_KIND: &str = "minipi.subagents.control-reply";
+pub const MAX_STEER_TEXT_BYTES: usize = 8 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ObservationIdentity {
+    pub owner_session_uuid: String,
+    pub provider_id: String,
+    pub run_id: String,
+    pub node_id: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ObservationTarget {
+    #[serde(flatten)]
+    pub identity: ObservationIdentity,
+    pub epoch: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ObservationNodeKind {
+    Run,
+    Agent,
+    HostStep,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ObservationFreshness {
+    Live,
+    LastKnown,
+    Disconnected,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ObservationExecution {
+    Foreground,
+    Async,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ObservationRunner {
+    pub kind: String,
+    pub provider: Option<String>,
+    pub machine: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ObservationControls {
+    pub steer: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ObservationNode {
+    pub identity: ObservationIdentity,
+    pub parent: Option<ObservationIdentity>,
+    pub kind: ObservationNodeKind,
+    pub label: String,
+    pub state: SubagentState,
+    pub mode: Option<String>,
+    pub execution: Option<ObservationExecution>,
+    #[serde(default)]
+    pub detached: bool,
+    pub workflow_key: Option<String>,
+    pub predecessor: Option<ObservationIdentity>,
+    pub context: Option<String>,
+    pub runner: Option<ObservationRunner>,
+    pub freshness: Option<ObservationFreshness>,
+    pub controls: Option<ObservationControls>,
+    pub started_at: Option<f64>,
+    pub updated_at: Option<f64>,
+    pub ended_at: Option<f64>,
+    pub activity: Option<SubagentActivity>,
+    pub host_step: Option<SubagentHostStep>,
+    #[serde(default)]
+    pub children: Vec<ObservationNode>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ObservationCoverage {
+    pub complete: bool,
+    pub modes: Vec<String>,
+    pub limitations: Vec<String>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ObservationOmitted {
+    pub roots: u64,
+    pub nodes: u64,
+    pub history: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ObservationSnapshot {
+    pub kind: String,
+    pub version: u32,
+    pub owner_session_uuid: String,
+    pub epoch: String,
+    pub revision: u64,
+    pub coverage: ObservationCoverage,
+    pub roots: Vec<ObservationNode>,
+    pub active_executions: u64,
+    pub omitted: ObservationOmitted,
+    pub history_error: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ObservationField {
+    Available,
+    Unattributed,
+    Absent,
+    Unsupported,
+    Unavailable,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ObservationFields {
+    pub task: ObservationField,
+    pub transcript: ObservationField,
+    pub output: ObservationField,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ObservationFieldErrors {
+    pub transcript: Option<String>,
+    pub output: Option<String>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ObservationTruncated {
+    pub task: bool,
+    pub messages: u64,
+    pub final_output: bool,
+    pub transcript: bool,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ObservationInspectReply {
+    pub kind: String,
+    pub version: u32,
+    pub request_id: String,
+    pub target: ObservationTarget,
+    pub revision: u64,
+    pub node_kind: Option<ObservationNodeKind>,
+    pub label: Option<String>,
+    pub status: Option<SubagentState>,
+    pub host_step: Option<SubagentHostStep>,
+    pub task: Option<String>,
+    #[serde(default)]
+    pub messages: Vec<InspectionMessage>,
+    pub transcript: Option<String>,
+    pub final_output: Option<String>,
+    pub fields: ObservationFields,
+    pub field_errors: Option<ObservationFieldErrors>,
+    pub truncated: ObservationTruncated,
+    pub error: Option<InspectionError>,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct ObservationInspection {
+    pub reply: ObservationInspectReply,
+    /// Exact received JSON, including compatible future fields.
+    pub source: String,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ObservationInspectRequest {
+    pub request_id: String,
+    pub target: ObservationTarget,
+    pub limit: usize,
+}
+impl ObservationInspectRequest {
+    pub fn matches(&self, reply: &ObservationInspectReply) -> bool {
+        self.request_id == reply.request_id && self.target == reply.target
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ObservationSteerRequest {
+    pub request_id: String,
+    pub target: ObservationTarget,
+    pub message: String,
+    #[serde(default)]
+    pub receipt_only: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ControlDeliveryState {
+    Queued,
+    Delivered,
+    Refused,
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ObservationControlReceipt {
+    pub kind: String,
+    pub version: u32,
+    pub request_id: String,
+    pub target: ObservationTarget,
+    pub state: ControlDeliveryState,
+    pub reason: Option<String>,
+}
+impl ObservationSteerRequest {
+    pub fn matches(&self, receipt: &ObservationControlReceipt) -> bool {
+        self.request_id == receipt.request_id && self.target == receipt.target
+    }
+}
+#[derive(Clone, Debug, PartialEq)]
+pub enum ObservationEvent {
+    Snapshot(Option<Box<ObservationSnapshot>>),
+    Inspection(Option<Box<ObservationInspection>>),
+    Control(Option<Box<ObservationControlReceipt>>),
+}
+impl ObservationEvent {
+    pub fn owner(&self) -> Option<&str> {
+        match self {
+            Self::Snapshot(Some(snapshot)) => Some(&snapshot.owner_session_uuid),
+            Self::Inspection(Some(inspection)) => {
+                Some(&inspection.reply.target.identity.owner_session_uuid)
+            }
+            Self::Control(Some(receipt)) => Some(&receipt.target.identity.owner_session_uuid),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct RetainedObservation {
+    pub snapshot: Option<ObservationSnapshot>,
+    pub inspections: VecDeque<ObservationInspection>,
+    pub control_receipts: VecDeque<ObservationControlReceipt>,
+    pub connected: bool,
+    pub saved_details: Vec<ObservationSavedDetail>,
+    pub history_error: Option<String>,
+    retired_epochs: VecDeque<String>,
+}
+#[derive(Clone, Debug)]
+pub struct ObservationSavedDetail {
+    pub identity: ObservationIdentity,
+    pub task: Option<String>,
+    pub task_truncated: bool,
+    pub final_output: Option<String>,
+    pub output_truncated: bool,
+    /// Serialized saved artifact entry; never a fabricated RPC receipt.
+    pub source: String,
+}
+impl RetainedObservation {
+    pub fn restore(&mut self, history: Self) {
+        // Late local hydration must not replace a live or previously retained feed.
+        if self.snapshot.is_none() && !self.connected {
+            *self = history;
+        }
+    }
+    pub fn apply(&mut self, event: ObservationEvent) {
+        match event {
+            ObservationEvent::Snapshot(Some(snapshot)) => {
+                if self.retired_epochs.contains(&snapshot.epoch) {
+                    return;
+                }
+                if let Some(previous) = &self.snapshot {
+                    if previous.owner_session_uuid != snapshot.owner_session_uuid {
+                        return;
+                    }
+                    if previous.epoch == snapshot.epoch && previous.revision > snapshot.revision {
+                        return;
+                    }
+                    if previous.epoch != snapshot.epoch {
+                        self.retired_epochs.push_back(previous.epoch.clone());
+                        while self.retired_epochs.len() > 16 {
+                            self.retired_epochs.pop_front();
+                        }
+                        self.inspections.clear();
+                        self.control_receipts.clear();
+                    }
+                }
+                self.snapshot = Some(*snapshot);
+                self.connected = true;
+                self.saved_details.clear();
+                self.history_error = None;
+            }
+            ObservationEvent::Snapshot(None) => self.disconnect(),
+            ObservationEvent::Inspection(Some(inspection)) => {
+                let target = &inspection.reply.target;
+                if !self.connected
+                    || !self.snapshot.as_ref().is_some_and(|snapshot| {
+                        snapshot.owner_session_uuid == target.identity.owner_session_uuid
+                            && snapshot.epoch == target.epoch
+                    })
+                {
+                    return;
+                }
+                self.inspections
+                    .retain(|previous| previous.reply.request_id != inspection.reply.request_id);
+                while self.inspections.len() >= MAX_RETAINED_INSPECTIONS {
+                    self.inspections.pop_front();
+                }
+                self.inspections.push_back(*inspection);
+            }
+            ObservationEvent::Inspection(None) => {}
+            ObservationEvent::Control(Some(receipt)) => {
+                if !self.connected
+                    || !self.snapshot.as_ref().is_some_and(|snapshot| {
+                        snapshot.owner_session_uuid == receipt.target.identity.owner_session_uuid
+                            && snapshot.epoch == receipt.target.epoch
+                    })
+                {
+                    return;
+                }
+                self.control_receipts
+                    .retain(|old| old.request_id != receipt.request_id);
+                while self.control_receipts.len() >= MAX_RETAINED_INSPECTIONS {
+                    self.control_receipts.pop_front();
+                }
+                self.control_receipts.push_back(*receipt);
+            }
+            ObservationEvent::Control(None) => {}
+        }
+    }
+    pub fn disconnect(&mut self) {
+        self.connected = false;
+        fn mark(nodes: &mut [ObservationNode]) {
+            for node in nodes {
+                node.freshness = Some(ObservationFreshness::Disconnected);
+                node.controls = None;
+                mark(&mut node.children);
+            }
+        }
+        if let Some(snapshot) = &mut self.snapshot {
+            mark(&mut snapshot.roots);
+        }
+    }
+}

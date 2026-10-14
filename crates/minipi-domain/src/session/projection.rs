@@ -12,6 +12,9 @@ use super::history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind};
 use super::message::{
     ContentBlock, ExtensionRequest, MessageRole, MessageVisibility, NormalizedMessage,
 };
+use super::subagents::{
+    MAX_RETAINED_INSPECTIONS, SessionLiveness, SubagentEvent, SubagentInspection, SubagentSnapshot,
+};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use std::time::{Duration, Instant};
@@ -49,6 +52,12 @@ pub struct ConversationState {
     pub pending_extension_deadline: Option<Instant>,
     pub extension_statuses: BTreeMap<String, String>,
     pub extension_widgets: BTreeMap<String, ExtensionWidgetState>,
+    pub subagents: Option<SubagentSnapshot>,
+    pub subagent_observation: super::subagents::observation::RetainedObservation,
+    pub subagent_inspections: std::collections::VecDeque<SubagentInspection>,
+    pub subagent_protocol_error: Option<String>,
+    pub session_liveness: Option<SessionLiveness>,
+    pub subagent_status_uncertain: bool,
     pub extension_title: Option<String>,
     pub drafts: ConversationDrafts,
     pub phase: ConversationPhase,
@@ -79,6 +88,12 @@ pub struct ConversationSnapshot {
     pub pending_extension_deadline: Option<Instant>,
     pub extension_statuses: BTreeMap<String, String>,
     pub extension_widgets: BTreeMap<String, ExtensionWidgetState>,
+    pub subagents: Option<SubagentSnapshot>,
+    pub subagent_observation: super::subagents::observation::RetainedObservation,
+    pub subagent_inspections: std::collections::VecDeque<SubagentInspection>,
+    pub subagent_protocol_error: Option<String>,
+    pub session_liveness: Option<SessionLiveness>,
+    pub subagent_status_uncertain: bool,
     pub extension_title: Option<String>,
     pub phase: ConversationPhase,
     pub last_entry_id: Option<String>,
@@ -105,6 +120,12 @@ impl From<&ConversationState> for ConversationSnapshot {
             pending_extension_deadline: state.pending_extension_deadline,
             extension_statuses: state.extension_statuses.clone(),
             extension_widgets: state.extension_widgets.clone(),
+            subagents: state.subagents.clone(),
+            subagent_observation: state.subagent_observation.clone(),
+            subagent_inspections: state.subagent_inspections.clone(),
+            subagent_protocol_error: state.subagent_protocol_error.clone(),
+            session_liveness: state.session_liveness,
+            subagent_status_uncertain: state.subagent_status_uncertain,
             extension_title: state.extension_title.clone(),
             phase: state.phase.clone(),
             last_entry_id: state.last_entry_id.clone(),
@@ -142,8 +163,108 @@ fn context_tokens_from_usage(raw: &Value) -> Option<u64> {
 }
 
 impl ConversationState {
+    /// Replace observed facts while preserving drafts owned by this client.
+    pub fn replace_observation(&mut self, snapshot: ConversationSnapshot) {
+        let ConversationSnapshot {
+            timeline,
+            streaming,
+            streaming_hidden,
+            steering_queue,
+            follow_up_queue,
+            activities,
+            pending_extension_request,
+            pending_extension_deadline,
+            extension_statuses,
+            extension_widgets,
+            subagents,
+            subagent_observation,
+            subagent_inspections,
+            subagent_protocol_error,
+            session_liveness,
+            subagent_status_uncertain,
+            extension_title,
+            phase,
+            last_entry_id,
+            leaf_id,
+            current_provider,
+            current_model,
+            current_thinking_level,
+            context_tokens,
+            history_entries,
+            hidden_history_entries,
+            hidden_live_messages,
+        } = snapshot;
+        let applied_history_entry_ids = history_entries
+            .iter()
+            .filter_map(|entry| entry.id.clone())
+            .collect();
+        *self = Self {
+            timeline,
+            streaming,
+            streaming_hidden,
+            steering_queue,
+            follow_up_queue,
+            activities,
+            pending_extension_request,
+            pending_extension_deadline,
+            extension_statuses,
+            extension_widgets,
+            subagents,
+            subagent_observation,
+            subagent_inspections,
+            subagent_protocol_error,
+            session_liveness,
+            subagent_status_uncertain,
+            extension_title,
+            drafts: std::mem::take(&mut self.drafts),
+            phase,
+            last_entry_id,
+            leaf_id,
+            current_provider,
+            current_model,
+            current_thinking_level,
+            context_tokens,
+            history_entries,
+            hidden_history_entries,
+            hidden_live_messages,
+            applied_history_entry_ids,
+        };
+    }
+
+    /// Work retained by extensions independently of the parent's busy state.
+    pub fn has_retained_extension_work(&self) -> bool {
+        if let Some(liveness) = self.session_liveness {
+            if liveness.active {
+                return true;
+            }
+            if liveness.subagents_registered {
+                return false;
+            }
+        }
+        self.subagent_status_uncertain
+            || self
+                .subagents
+                .as_ref()
+                .is_some_and(SubagentSnapshot::blocks_parent_retirement)
+    }
+
+    /// True when an explicit close must ask the user before dropping work.
+    ///
+    /// Provider-observed parent activity and a descendant snapshot that still
+    /// blocks parent retirement both qualify. An uncertain or malformed
+    /// descendant report does not: it only suspends automatic retirement,
+    /// which healthy started runtimes no longer perform.
+    pub fn requires_close_confirmation(&self) -> bool {
+        self.session_liveness
+            .is_some_and(|liveness| liveness.active)
+            || self
+                .subagents
+                .as_ref()
+                .is_some_and(SubagentSnapshot::blocks_parent_retirement)
+    }
+
     pub fn is_idle(&self) -> bool {
-        matches!(self.phase, ConversationPhase::Settled)
+        self.phase.is_finished()
             && self.pending_extension_request.is_none()
             && self.steering_queue.is_empty()
             && self.follow_up_queue.is_empty()
@@ -159,6 +280,7 @@ impl ConversationState {
         !self.steering_queue.is_empty()
             || !self.follow_up_queue.is_empty()
             || self.pending_extension_request.is_some()
+            || self.has_retained_extension_work()
             || self.activities.values().any(|activity| {
                 matches!(
                     activity.state,
@@ -390,7 +512,7 @@ impl ConversationState {
             self.apply_tool_result(
                 &message.raw,
                 message.tool_call_id.as_deref(),
-                message.is_error,
+                message.is_error || message.was_failed(),
                 source,
                 message.detached_tool.clone(),
             );
@@ -592,7 +714,9 @@ impl ConversationState {
             }
             SessionEvent::AgentStart => self.phase = ConversationPhase::Streaming,
             SessionEvent::AgentSettled => {
-                self.phase = ConversationPhase::Settled;
+                if self.phase != ConversationPhase::Failed {
+                    self.phase = ConversationPhase::Settled;
+                }
                 self.pending_extension_request = None;
                 self.pending_extension_deadline = None;
             }
@@ -673,6 +797,8 @@ impl ConversationState {
                 self.streaming_hidden = false;
                 if message.was_aborted() {
                     self.phase = ConversationPhase::Aborted;
+                } else if message.role == MessageRole::Assistant && message.was_failed() {
+                    self.phase = ConversationPhase::Failed;
                 }
                 let marker_id = format!("live-message-{}", self.timeline.len());
                 self.project_message(message, ProjectionSource::Live, &marker_id);
@@ -777,6 +903,10 @@ impl ConversationState {
                 error_message,
                 raw,
             } => {
+                let failure = error_message
+                    .as_deref()
+                    .filter(|message| !message.trim().is_empty())
+                    .filter(|_| !aborted && !will_retry);
                 if let Some(activity) = self.activities.get_mut("compaction") {
                     activity.latest = Some(raw);
                     activity.state = if aborted {
@@ -791,9 +921,17 @@ impl ConversationState {
                 }
                 self.phase = if will_retry {
                     ConversationPhase::Retrying
+                } else if failure.is_some() {
+                    ConversationPhase::Failed
                 } else {
                     ConversationPhase::Streaming
                 };
+                if let Some(message) = failure {
+                    self.timeline.push(TimelineItem::Diagnostic {
+                        message: message.to_owned(),
+                        origin: DiagnosticOrigin::Unspecified,
+                    });
+                }
             }
             SessionEvent::ExtensionRequest(request) => {
                 self.phase = ConversationPhase::WaitingForInput;
@@ -802,6 +940,41 @@ impl ConversationState {
                     .map(|timeout| Instant::now() + Duration::from_millis(timeout));
                 self.pending_extension_request = Some(request);
             }
+            SessionEvent::Subagents(event) => match event {
+                SubagentEvent::Observation(event) => self.subagent_observation.apply(event),
+                SubagentEvent::Snapshot(snapshot) => {
+                    self.subagents = snapshot.map(|snapshot| *snapshot);
+                    self.subagent_status_uncertain = false;
+                    self.subagent_protocol_error = None;
+                }
+                SubagentEvent::Inspection(Some(inspection)) => {
+                    self.subagent_inspections.retain(|previous| {
+                        previous.reply.request_id != inspection.reply.request_id
+                    });
+                    while self.subagent_inspections.len() >= MAX_RETAINED_INSPECTIONS {
+                        self.subagent_inspections.pop_front();
+                    }
+                    self.subagent_inspections.push_back(*inspection);
+                    self.subagent_protocol_error = None;
+                }
+                SubagentEvent::Inspection(None) => {}
+                SubagentEvent::Malformed {
+                    widget_key,
+                    message,
+                } => {
+                    let message = format!("Invalid {widget_key} payload: {message}");
+                    self.subagent_protocol_error = Some(message.clone());
+                    self.timeline.push(TimelineItem::Diagnostic {
+                        message,
+                        origin: DiagnosticOrigin::Unspecified,
+                    });
+                    if widget_key == "subagent-async" {
+                        self.subagents = None;
+                        self.subagent_status_uncertain = true;
+                    }
+                }
+            },
+            SessionEvent::SessionLiveness(liveness) => self.session_liveness = Some(liveness),
             SessionEvent::ExtensionNotification { message, level, .. } => self
                 .timeline
                 .push(TimelineItem::Notification { message, level }),

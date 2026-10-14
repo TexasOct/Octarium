@@ -180,6 +180,7 @@ fn queue_receipts_keep_original_api_identity_and_partial_text_through_observer_d
     let text = QueuedText {
         steering: vec!["".into(), " \t\n".into(), "後で 🦀".into()],
         follow_up: vec!["é".into()],
+        ..Default::default()
     };
     for _ in 0..2 {
         let request = receiver.try_recv().unwrap();

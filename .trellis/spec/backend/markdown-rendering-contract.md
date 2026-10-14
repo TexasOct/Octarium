@@ -50,12 +50,21 @@ Local link fallback does not resolve filesystem paths or authorize files outside
 
 Use `MaterialTokens` for foreground, secondary text, links, selection, borders and code surfaces, with project typography and spacing tokens. Keep assistant prose unboxed and user bubbles aligned and capped through their existing row owner. The shared reading column remains at most `SESSION_CONTENT_MAX_WIDTH`.
 
+`markdown::PARAGRAPH_GAP_REMS` supplies the paragraph gap, chunk-stack gap and
+`chunk_layout::TextMetrics::paragraph_gap_rems`. It is `1.625rem` (26 px at a
+16 px rem), one Markdown body line. `markdown::BODY_TYPOGRAPHY` uses 14 px / 26 px:
+the previous 6 px block gap is folded into the previous 20 px line height.
+Rich tool output retains its secondary font size with the same 26 px line height.
+Code blocks retain their existing typography. Keep these consumers
+together when tuning spacing so chunk boundaries match the document and cached
+heights use the same geometry. Scroll fixtures derive their gap from the metrics.
+
 At 400 and 1200 px in both themes, long URLs and inline/fenced code must wrap or remain inside an intentional local scroll region. Tables may scroll internally below their column floor. Verify the mask and actual horizontal scrolling; measuring only the full-width outer element does not establish containment.
 
 ## Native font containment
 
 `MappedTextView` inherits `theme::typography::MARKDOWN_FONT_FAMILY` together
-with `BODY_MEDIUM` size and line height. On macOS this family is `Helvetica Neue`;
+with the Markdown-specific body size and line height. On macOS this family is `Helvetica Neue`;
 other platforms retain `.SystemUIFont`. The macOS choice compensates for the
 pinned mixed-flow wrapper's isolated-character estimates without changing Base,
 the source, the Markdown AST or code fonts. It is a typography mitigation for

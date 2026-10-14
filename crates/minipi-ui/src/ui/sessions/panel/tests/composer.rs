@@ -6,6 +6,36 @@ use super::{
 use gpui_kit::test::TestWindowExt as _;
 
 #[gpui_kit::test]
+fn accepted_sink_preserves_newer_resource_draft_exact_bytes(cx: &mut TestAppContext) {
+    let (resource, panel, cx) = setup(cx, 0);
+    let sink_resource = resource.clone();
+    panel.update(cx, |panel, _| {
+        panel.set_submit_sink(Rc::new(move |_, prompt, cx| {
+            assert_eq!(prompt, "submitted \n\t");
+            sink_resource.update(cx, |resource, cx| {
+                resource.drafts_mut().prompt = "newer \n\t".into();
+                cx.notify();
+            });
+            true
+        }));
+    });
+    activate(&panel, true, cx);
+    focus_composer(&panel, cx);
+    cx.update(|window, cx| window.input("submitted \n\t", cx));
+    panel.update_in(cx, |panel, window, cx| panel.submit_draft(window, cx));
+    cx.run_until_parked();
+    assert_eq!(visible_draft(&panel, cx), "newer \n\t");
+    assert_eq!(
+        resource.read_with(cx, |resource, _| resource.drafts().prompt.clone()),
+        "newer \n\t"
+    );
+    assert_eq!(
+        panel.read_with(cx, |panel, _| panel.draft_binding.slot()),
+        DraftSlot::Prompt
+    );
+}
+
+#[gpui_kit::test]
 fn composer_draft_is_retained_by_the_resource_across_activation(cx: &mut TestAppContext) {
     let (resource, panel, cx) = setup(cx, 0);
     activate(&panel, true, cx);
@@ -76,7 +106,7 @@ fn running_to_idle_preserves_both_slots_and_next_keystroke(cx: &mut TestAppConte
     focus_composer(&panel, cx);
     cx.update(|window, cx| window.input("steering", cx));
     assert_eq!(
-        panel.read_with(cx, |panel, _| panel.bound_draft_slot),
+        panel.read_with(cx, |panel, _| panel.draft_binding.slot()),
         DraftSlot::Steer
     );
 
@@ -85,15 +115,15 @@ fn running_to_idle_preserves_both_slots_and_next_keystroke(cx: &mut TestAppConte
         cx.notify();
     });
     cx.run_until_parked();
-    assert_eq!(visible_draft(&panel, cx), "saved prompt");
+    assert_eq!(visible_draft(&panel, cx), "steering\n\nsaved prompt");
     assert_eq!(
-        panel.read_with(cx, |panel, _| panel.bound_draft_slot),
+        panel.read_with(cx, |panel, _| panel.draft_binding.slot()),
         DraftSlot::Prompt
     );
     cx.update(|window, cx| window.input("!", cx));
     resource.read_with(cx, |resource, _| {
-        assert_eq!(resource.drafts().steer, "steering");
-        assert_eq!(resource.drafts().prompt, "!saved prompt");
+        assert_eq!(resource.drafts().steer, "");
+        assert_eq!(resource.drafts().prompt, "!steering\n\nsaved prompt");
     });
 }
 
@@ -148,7 +178,7 @@ fn accepted_sink_transition_clears_only_submitted_slot(cx: &mut TestAppContext) 
     activate(&panel, true, cx);
     focus_composer(&panel, cx);
     assert_eq!(
-        panel.read_with(cx, |panel, _| panel.bound_draft_slot),
+        panel.read_with(cx, |panel, _| panel.draft_binding.slot()),
         DraftSlot::Prompt
     );
     cx.update(|window, cx| window.input("send me", cx));
@@ -158,7 +188,7 @@ fn accepted_sink_transition_clears_only_submitted_slot(cx: &mut TestAppContext) 
     // stays on the prompt slot, the accepted text is gone, and the
     // preseeded steering draft is untouched.
     assert_eq!(
-        panel.read_with(cx, |panel, _| panel.bound_draft_slot),
+        panel.read_with(cx, |panel, _| panel.draft_binding.slot()),
         DraftSlot::Prompt
     );
     resource.read_with(cx, |resource, _| {
@@ -176,7 +206,7 @@ fn accepted_sink_transition_clears_only_submitted_slot(cx: &mut TestAppContext) 
     });
     cx.run_until_parked();
     assert_eq!(
-        panel.read_with(cx, |panel, _| panel.bound_draft_slot),
+        panel.read_with(cx, |panel, _| panel.draft_binding.slot()),
         DraftSlot::Steer
     );
     assert_eq!(visible_draft(&panel, cx), "keep this queued draft");
@@ -185,21 +215,20 @@ fn accepted_sink_transition_clears_only_submitted_slot(cx: &mut TestAppContext) 
         assert_eq!(resource.drafts().steer, "keep this queued draft");
     });
 
-    // Settling returns to plain delivery; the accepted prompt stays gone and
-    // never leaks into the steering draft.
+    // Settling transfers the currently visible unsent queue draft to plain delivery.
     resource.update(cx, |resource, cx| {
         resource.set_runtime_state(RuntimeState::Idle);
         cx.notify();
     });
     cx.run_until_parked();
     assert_eq!(
-        panel.read_with(cx, |panel, _| panel.bound_draft_slot),
+        panel.read_with(cx, |panel, _| panel.draft_binding.slot()),
         DraftSlot::Prompt
     );
-    assert_eq!(visible_draft(&panel, cx), "");
+    assert_eq!(visible_draft(&panel, cx), "keep this queued draft");
     resource.read_with(cx, |resource, _| {
-        assert!(resource.drafts().prompt.is_empty());
-        assert_eq!(resource.drafts().steer, "keep this queued draft");
+        assert_eq!(resource.drafts().prompt, "keep this queued draft");
+        assert!(resource.drafts().steer.is_empty());
     });
 }
 

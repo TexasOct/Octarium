@@ -1,0 +1,5 @@
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Affected Cargo and GPUI quality gates"}
+{"file":".trellis/spec/backend/pi-rpc-gui-contract.md","reason":"No model turn or draft mutation during inspection"}
+{"file":".trellis/spec/backend/workspace-dock-snapshot-contract.md","reason":"Restore and migration parity"}
+{"file":".trellis/spec/backend/i18n-key-contract.md","reason":"Shipping catalog parity"}
+{"file":".trellis/tasks/10-12-native-subagent-panels/research/source-map.md","reason":"Protocol source evidence"}

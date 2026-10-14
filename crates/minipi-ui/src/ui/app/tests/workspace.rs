@@ -1,5 +1,5 @@
 use super::{
-    AppView, Duration, Instant, RuntimeState, SessionId, SessionSummary, TestAppContext, UiStateV3,
+    Duration, Instant, RuntimeState, SessionId, SessionSummary, TestAppContext, UiStateV3,
     WorkspaceDock, WorkspaceService, begin_test_workspace_switch, close_fixture, drain_until,
     init_themed_app, open_idle_session, register_test_service, run_ready_tasks, thread,
 };
@@ -10,10 +10,154 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::{TestAppContextExt as _, TestWindowExt as _};
 use gpui_kit::{AppContext as _, VisualContext as _};
 
+/// Declare the file-only fixture's real registry before navigation/removal.
+/// No session observations, readiness flags or runtime leases are manufactured.
+fn adopt_fixture_registry(
+    view: &gpui_kit::Entity<super::AppView>,
+    cx: &mut gpui_kit::VisualTestContext,
+) {
+    let (owner, metadata) = view.read_with(cx, |view, _| {
+        (
+            view.saved
+                .backend_owner
+                .clone()
+                .expect("actual activated fixture owner"),
+            view.saved.metadata.clone(),
+        )
+    });
+    assert!(
+        metadata
+            .workspaces
+            .values()
+            .all(|workspace| workspace.session_ids.is_empty())
+    );
+    assert!(view.read_with(cx, |view, _| {
+        view.session_ui
+            .sessions
+            .as_ref()
+            .is_none_or(|controller| controller.borrow().open_ids().is_empty())
+    }));
+    let registry = owner.lock().unwrap().registry();
+    let mut generated = Vec::new();
+    for project in metadata.projects.values() {
+        if !registry
+            .snapshot()
+            .projects
+            .iter()
+            .any(|stored| stored.id == project.id)
+        {
+            registry
+                .register_project(
+                    std::path::PathBuf::from(project.id.as_str()),
+                    project.display_name.clone(),
+                    project.description.clone(),
+                )
+                .unwrap();
+            generated.extend(
+                registry
+                    .snapshot()
+                    .workspaces
+                    .into_iter()
+                    .filter(|workspace| workspace.project_id == project.id)
+                    .map(|workspace| workspace.id),
+            );
+        }
+    }
+    // RegisterProject creates an empty default. Remove only defaults created
+    // here before declaring worksets which may legitimately use the same name.
+    for id in generated {
+        if !metadata.workspaces.contains_key(&id) {
+            registry.remove_workspace(&id).unwrap();
+        }
+    }
+    for workspace in metadata.workspaces.values() {
+        if registry.registered(&workspace.id).is_none() {
+            registry.register_workspace(workspace.clone()).unwrap();
+        } else {
+            registry.update_workspace(workspace.clone()).unwrap();
+        }
+    }
+    if let Some(id) = metadata.active_workspace {
+        let key = minipi_api::WorkspaceKey {
+            backend: owner.lock().unwrap().backend_id().clone(),
+            workspace: id,
+        };
+        let token = owner.lock().unwrap().acquire_workspace(key).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let handle = loop {
+            match owner.lock().unwrap().poll_workspace(&token).unwrap() {
+                minipi_backend::app::WorkspaceAcquirePoll::Ready { handle, .. } => break handle,
+                minipi_backend::app::WorkspaceAcquirePoll::Failed(error) => {
+                    panic!("actual fixture acquisition failed: {error}")
+                }
+                minipi_backend::app::WorkspaceAcquirePoll::Pending => {}
+            }
+            assert!(
+                Instant::now() < deadline,
+                "actual fixture acquisition did not settle"
+            );
+            run_ready_tasks(cx);
+            thread::yield_now();
+        };
+        view.update(cx, |view, _| {
+            let key = token.workspace().clone();
+            let root = view
+                .saved
+                .session_root_override
+                .clone()
+                .expect("explicit fixture session root");
+            let wake = view.background.session_wake.clone();
+            let controller = super::SessionController::from_backend(
+                handle,
+                key.clone(),
+                root.clone(),
+                Some(std::sync::Arc::new(move || wake.send())),
+            )
+            .unwrap();
+            view.workspace.acquire_tokens.insert(key, token);
+            view.workspace.session_root = Some(root);
+            view.session_ui.sessions = Some(std::rc::Rc::new(std::cell::RefCell::new(controller)));
+        });
+    }
+}
+
+fn join_fixture_owner(
+    view: &gpui_kit::Entity<super::AppView>,
+    cx: &mut gpui_kit::VisualTestContext,
+) {
+    let owner = view.read_with(cx, |view, _| view.saved.backend_owner.clone().unwrap());
+    view.update(cx, |view, _| {
+        if let Some(writer) = view.saved.persistence.as_mut() {
+            writer.shutdown(Duration::from_secs(2)).unwrap();
+        }
+    });
+    owner
+        .lock()
+        .unwrap()
+        .begin_shutdown(Duration::from_secs(2))
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match owner.lock().unwrap().poll_shutdown().unwrap() {
+            minipi_backend::app::OwnerShutdownPoll::Complete => break,
+            minipi_backend::app::OwnerShutdownPoll::Failed(error) => {
+                panic!("fixture shutdown failed: {error}")
+            }
+            minipi_backend::app::OwnerShutdownPoll::Pending => {}
+        }
+        assert!(
+            Instant::now() < deadline,
+            "actual owner must join before fixture storage deletion"
+        );
+        run_ready_tasks(cx);
+        thread::yield_now();
+    }
+}
+
 #[gpui_kit::test]
 fn empty_registry_keeps_project_navigator_and_workspace_placeholder(cx: &mut TestAppContext) {
     init_themed_app(cx);
-    let (view, cx) = cx.add_window_view(AppView::new);
+    let (view, cx) = cx.add_window_view(crate::ui::test_support::app::new_isolated_app);
     view.update_in(cx, |view, _, cx| {
         view.saved.startup_metadata_request = None;
         view.saved.metadata_ready = true;
@@ -42,7 +186,7 @@ fn empty_center_actions_follow_the_live_dock(cx: &mut TestAppContext) {
     let captured = std::rc::Rc::new(std::cell::RefCell::new(None));
     let capture = captured.clone();
     let (_root, cx) = cx.add_window_view(move |window, cx| {
-        let view = cx.new(|cx| AppView::new(window, cx));
+        let view = cx.new(|cx| crate::ui::test_support::app::new_isolated_app(window, cx));
         *capture.borrow_mut() = Some(view.clone());
         gpui_kit::component::Root::new(view, window, cx)
     });
@@ -127,7 +271,7 @@ fn navigator_row_rename_validates_persists_and_cancels(cx: &mut TestAppContext) 
     init_themed_app(cx);
     let directory = tempfile::tempdir().unwrap();
     let service = WorkspaceService::new(directory.path()).unwrap();
-    let (view, cx) = cx.add_window_view(AppView::new);
+    let (view, cx) = cx.add_window_view(crate::ui::test_support::app::new_isolated_app);
     let (project, workspace, second) = view.update_in(cx, |view, _, cx| {
         view.saved.startup_metadata_request = None;
         view.saved.metadata_ready = true;
@@ -343,7 +487,7 @@ async fn project_remove_menu_confirms_and_cascades_workspace_metadata(cx: &mut T
     let capture = captured.clone();
     let (_root, cx) = cx.add_window_view(move |window, cx| {
         let view = cx.new(|cx| {
-            let mut view = AppView::new(window, cx);
+            let mut view = crate::ui::test_support::app::new_isolated_app(window, cx);
             view.saved.startup_metadata_request = None;
             view
         });
@@ -438,7 +582,7 @@ fn project_removal_cascade_preserves_unrelated_data_and_storage(cx: &mut TestApp
     let captured = std::rc::Rc::new(std::cell::RefCell::new(None));
     let capture = captured.clone();
     let (_root, cx) = cx.add_window_view(move |window, cx| {
-        let view = cx.new(|cx| AppView::new(window, cx));
+        let view = cx.new(|cx| crate::ui::test_support::app::new_isolated_app(window, cx));
         *capture.borrow_mut() = Some(view.clone());
         gpui_kit::component::Root::new(view, window, cx)
     });
@@ -518,6 +662,7 @@ fn project_removal_cascade_preserves_unrelated_data_and_storage(cx: &mut TestApp
             history_file,
         )
     });
+    adopt_fixture_registry(&view, cx);
     let owned_workspaces = view.read_with(cx, |view, _| {
         view.saved
             .metadata
@@ -531,6 +676,9 @@ fn project_removal_cascade_preserves_unrelated_data_and_storage(cx: &mut TestApp
     assert_eq!(workspaces.len(), 1);
     view.update_in(cx, |view, window, cx| {
         assert!(view.remove_project(&project, window, cx));
+    });
+    super::close::backend_wait(&view, cx, |view, _| {
+        view.workspace.workspace_teardown.is_none()
     });
     view.read_with(cx, |view, _| {
         assert!(!view.saved.metadata.projects.contains_key(&project));
@@ -586,6 +734,7 @@ fn project_removal_cascade_preserves_unrelated_data_and_storage(cx: &mut TestApp
             .text,
         "preserved draft sentinel"
     );
+    join_fixture_owner(&view, cx);
 }
 
 #[gpui_kit::test]
@@ -593,7 +742,14 @@ fn confirmed_active_project_removal_waits_for_resource_switch(cx: &mut TestAppCo
     init_themed_app(cx);
     let directory = tempfile::tempdir().unwrap();
     let service = WorkspaceService::new(directory.path()).unwrap();
-    let (view, cx) = cx.add_window_view(AppView::new);
+    let capture = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let captured = capture.clone();
+    let (_root, cx) = cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| crate::ui::test_support::app::new_isolated_app(window, cx));
+        *capture.borrow_mut() = Some(view.clone());
+        gpui_kit::component::Root::new(view, window, cx)
+    });
+    let view = captured.borrow_mut().take().unwrap();
     let (project, original, dock_id) = view.update_in(cx, |view, window, cx| {
         view.saved.startup_metadata_request = None;
         view.saved.metadata_ready = true;
@@ -613,11 +769,12 @@ fn confirmed_active_project_removal_waits_for_resource_switch(cx: &mut TestAppCo
                 .entity_id(),
         )
     });
+    adopt_fixture_registry(&view, cx);
     view.update_in(cx, |view, window, cx| {
         assert!(view.remove_project(&project, window, cx));
     });
-    run_ready_tasks(cx);
-    view.read_with(cx, |view, _| {
+    super::close::backend_wait(&view, cx, |view, cx| view.removal_failure(cx).is_some());
+    view.read_with(cx, |view, cx| {
         assert_eq!(view.saved.metadata, original);
         assert_eq!(
             view.workspace
@@ -629,48 +786,70 @@ fn confirmed_active_project_removal_waits_for_resource_switch(cx: &mut TestAppCo
             dock_id
         );
         assert_eq!(
-            view.workspace.pending_project_removal.as_ref(),
-            Some(&project)
+            view.removal_failure(cx).map(|key| key.target),
+            Some(crate::ui::workspace::teardown::RemovalTarget::Project(
+                project.clone()
+            ))
         );
-        assert!(view.workspace.workspace_switch_state.is_some());
+        assert!(view.workspace.workspace_teardown.is_some());
     });
     cx.update(|window, cx| {
         window.render_frame(cx);
-        assert!(window.find("retry-project-removal").visible());
-        assert!(window.find("cancel-project-removal").visible());
+        assert!(window.within("dialog").find("ok").visible());
+        assert!(window.within("dialog").find("cancel").visible());
         assert!(window.try_find("dismiss-banner").is_none());
-        window.click("retry-project-removal", cx);
+        window.within("dialog").click("ok", cx);
     });
-    run_ready_tasks(cx);
+    super::close::backend_wait(&view, cx, |view, cx| view.removal_failure(cx).is_some());
     view.read_with(cx, |view, _| assert_eq!(view.saved.metadata, original));
     cx.update(|window, cx| {
         window.render_frame(cx);
-        window.click("cancel-project-removal", cx);
+        window.within("dialog").click("cancel", cx);
+    });
+    super::close::backend_wait(&view, cx, |view, _| {
+        view.workspace.workspace_teardown.is_none()
     });
     view.read_with(cx, |view, _| {
         assert_eq!(view.saved.metadata, original);
         assert!(view.workspace.pending_project_removal.is_none());
     });
+    join_fixture_owner(&view, cx);
 }
 
 #[gpui_kit::test]
 fn active_project_removal_session_cancel_keeps_dirty_files(cx: &mut TestAppContext) {
-    let (directory, view, surface, alpha, beta, cx) = close_fixture(cx);
-    let id = open_idle_session(&view, cx, directory.path().to_path_buf(), "active");
-    let resource = view.read_with(cx, |view, _| view.session_resource(&id).unwrap());
-    resource.update(cx, |resource, cx| {
-        resource.set_runtime_state(RuntimeState::Running);
-        cx.notify();
+    let (directory, view, surface, alpha, beta, cx) = super::close::backend_files_fixture(cx);
+    surface.update_in(cx, |surface, window, cx| {
+        surface.edit_for_test(&alpha, "changed ", window, cx);
+        surface.edit_for_test(&beta, "changed ", window, cx);
     });
+    let id =
+        super::close::backend_idle_session(&view, cx, directory.path().to_path_buf(), "active");
+    super::close::backend_start_session(&view, cx, &id, false);
+    let resource = view.read_with(cx, |view, _| view.session_resource(&id).unwrap());
     let original = view.read_with(cx, |view, _| view.saved.metadata.clone());
     let selected = original.active_workspace.clone().unwrap();
     let project = original.project_order[0].clone();
     view.update_in(cx, |view, window, cx| {
         assert!(view.remove_project(&project, window, cx));
     });
+    for _ in 0..2 {
+        super::close::backend_wait(&view, cx, |view, cx| {
+            view.removal_file_decision(cx).is_some()
+        });
+        cx.update(|window, cx| {
+            window
+                .within("dialog")
+                .click("workspace-removal-file-discard", cx)
+        });
+    }
+    super::close::backend_wait(&view, cx, |view, _| view.removal_decision().is_some());
     cx.update(|window, cx| {
         window.render_frame(cx);
-        window.click("session-close-cancel", cx);
+        window.within("dialog").click("cancel", cx);
+    });
+    super::close::backend_wait(&view, cx, |view, _| {
+        view.workspace.workspace_teardown.is_none()
     });
     view.read_with(cx, |view, cx| {
         assert_eq!(view.saved.metadata, original);
@@ -698,6 +877,13 @@ fn active_project_removal_session_cancel_keeps_dirty_files(cx: &mut TestAppConte
         std::fs::read_to_string(directory.path().join("beta.rs")).unwrap(),
         "beta\n"
     );
+    assert!(!directory.path().join(format!("stopping-{}", id.0)).exists());
+    std::fs::write(
+        directory.path().join(format!("release-stop-{}", id.0)),
+        "release",
+    )
+    .unwrap();
+    join_fixture_owner(&view, cx);
 }
 
 #[gpui_kit::test]
@@ -705,7 +891,7 @@ fn confirmed_active_project_removal_commits_after_resource_release(cx: &mut Test
     init_themed_app(cx);
     let directory = tempfile::tempdir().unwrap();
     let service = WorkspaceService::new(directory.path()).unwrap();
-    let (view, cx) = cx.add_window_view(AppView::new);
+    let (view, cx) = cx.add_window_view(crate::ui::test_support::app::new_isolated_app);
     let project = view.update_in(cx, |view, window, cx| {
         view.saved.startup_metadata_request = None;
         view.saved.metadata_ready = true;
@@ -721,21 +907,23 @@ fn confirmed_active_project_removal_commits_after_resource_release(cx: &mut Test
             .metadata
             .create_workspace(&project, "Other".into())
             .unwrap();
+        project
+    });
+    adopt_fixture_registry(&view, cx);
+    view.update_in(cx, |view, window, cx| {
         view.saved.startup_metadata_request = Some(42);
         assert!(view.remove_project(&project, window, cx));
         assert!(view.saved.startup_metadata_request.is_none());
-        project
     });
     let deadline = Instant::now() + Duration::from_secs(5);
-    while view.read_with(cx, |view, _| {
-        view.workspace.pending_project_removal.is_some()
-    }) {
+    while view.read_with(cx, |view, _| view.workspace.workspace_teardown.is_some()) {
         assert!(
             Instant::now() < deadline,
             "removal stalled: {:?}",
             view.read_with(cx, |view, _| view.shell.latest_banner().map(str::to_owned))
         );
         run_ready_tasks(cx);
+        view.update_in(cx, |view, window, cx| view.poll_updates(window, cx));
         thread::yield_now();
     }
     view.read_with(cx, |view, _| {
@@ -760,6 +948,7 @@ fn confirmed_active_project_removal_commits_after_resource_release(cx: &mut Test
     assert!(persisted.snapshots.is_empty());
     assert!(persisted.active_workspace.is_none());
     assert!(directory.path().exists());
+    join_fixture_owner(&view, cx);
 }
 
 #[gpui_kit::test]
@@ -767,7 +956,7 @@ fn workspace_switch_cancel_preserves_mount_and_no_runtime_is_stopped(cx: &mut Te
     init_themed_app(cx);
     let directory = tempfile::tempdir().unwrap();
     let service = WorkspaceService::new(directory.path()).unwrap();
-    let (view, cx) = cx.add_window_view(AppView::new);
+    let (view, cx) = cx.add_window_view(crate::ui::test_support::app::new_isolated_app);
     let (first, second, dock_id) = view.update_in(cx, |view, window, cx| {
         view.saved.startup_metadata_request = None;
         view.saved.metadata_ready = true;
@@ -839,6 +1028,7 @@ fn switching_from_dirty_files_persists_drafts_without_a_file_prompt(cx: &mut Tes
             view.file_ui.files_surface.as_ref().unwrap().entity_id(),
         )
     });
+    adopt_fixture_registry(&view, cx);
     view.update_in(cx, |view, window, cx| {
         view.request_workspace_switch(second.clone(), window, cx);
     });
@@ -851,6 +1041,8 @@ fn switching_from_dirty_files_persists_drafts_without_a_file_prompt(cx: &mut Tes
             "workspace validation did not complete: {:?}",
             view.read_with(cx, |view, _| view.shell.latest_banner().map(str::to_owned))
         );
+        cx.background_executor
+            .advance_clock(Duration::from_millis(2));
         run_ready_tasks(cx);
         thread::yield_now();
     }
@@ -869,8 +1061,8 @@ fn switching_from_dirty_files_persists_drafts_without_a_file_prompt(cx: &mut Tes
                 .entity_id(),
             dock_id
         );
-        assert!(!surface.read(cx).is_open(&alpha, cx));
-        assert!(!surface.read(cx).is_open(&beta, cx));
+        assert!(surface.read(cx).is_open(&alpha, cx));
+        assert!(surface.read(cx).is_open(&beta, cx));
         let store = &view.saved.draft_store;
         assert!(
             store
@@ -948,28 +1140,37 @@ fn draft_write_failure_keeps_outgoing_editors_mounted(cx: &mut TestAppContext) {
                 .entity_id(),
         )
     });
+    adopt_fixture_registry(&view, cx);
+    let key = view.read_with(cx, |view, _| view.selected_workspace_key().unwrap());
+    let drafts = surface.read_with(cx, |surface, cx| surface.snapshot_drafts(cx).unwrap());
     view.update_in(cx, |view, window, cx| {
-        view.request_workspace_switch(target, window, cx)
+        view.request_workspace_switch(target.clone(), window, cx)
     });
+    // Destination draft restoration may publish a later notice. The retained
+    // writer's failure must still be visible in the actual shell notice stack.
     drain_until(&view, cx, |view, _| {
-        view.shell
-            .latest_banner()
-            .is_some_and(|text| text.contains("Could not persist workspace drafts"))
+        view.shell.notices.iter().any(|notice| {
+            notice
+                .message
+                .contains("Could not persist retained workspace drafts")
+        })
     });
     view.read_with(cx, |view, cx| {
-        assert_eq!(view.saved.metadata.active_workspace.as_ref(), Some(&first));
-        assert_eq!(
-            view.workspace
-                .workspace_dock
-                .as_ref()
-                .unwrap()
-                .area()
-                .entity_id(),
-            dock_id
-        );
+        // The asynchronous write fails after direct selection. Retain the
+        // original owner and buffers without undoing that newer selection.
+        assert_eq!(view.saved.metadata.active_workspace.as_ref(), Some(&target));
+        assert_eq!(key.workspace, first);
+        let resident = &view.workspace.residents[&key];
+        assert_eq!(resident.dock.as_ref().unwrap().area().entity_id(), dock_id);
+        assert_eq!(resident.files.files_surface.as_ref(), Some(&surface));
         assert!(surface.read(cx).is_open(&alpha, cx));
         assert!(surface.read(cx).is_open(&beta, cx));
+        assert_eq!(
+            serde_json::to_value(surface.read(cx).snapshot_drafts(cx).unwrap()).unwrap(),
+            serde_json::to_value(&drafts).unwrap()
+        );
     });
+    join_fixture_owner(&view, cx);
 }
 
 #[gpui_kit::test]
@@ -1057,6 +1258,7 @@ fn workspace_switch_commits_saved_tabs_and_target_preferences(cx: &mut TestAppCo
         snapshot.files_panel_visible = true;
         target
     });
+    adopt_fixture_registry(&view, cx);
     view.update_in(cx, |view, window, cx| {
         view.request_workspace_switch(target.clone(), window, cx)
     });
@@ -1068,8 +1270,8 @@ fn workspace_switch_commits_saved_tabs_and_target_preferences(cx: &mut TestAppCo
         assert!(view.shell.shell_panels.workspace_visible);
         assert_eq!(view.shell.shell_panels.workspace_width, 256.);
         assert!(view.workspace.workspace_switch_state.is_none());
-        assert!(!surface.read(cx).is_open(&alpha, cx));
-        assert!(!surface.read(cx).is_open(&beta, cx));
+        assert!(surface.read(cx).is_open(&alpha, cx));
+        assert!(surface.read(cx).is_open(&beta, cx));
     });
 }
 
@@ -1126,7 +1328,7 @@ fn navigator_mounts_projects_and_workspaces_without_session_rows(cx: &mut TestAp
     init_themed_app(cx);
     let directory = tempfile::tempdir().unwrap();
     let service = WorkspaceService::new(directory.path()).unwrap();
-    let (view, cx) = cx.add_window_view(AppView::new);
+    let (view, cx) = cx.add_window_view(crate::ui::test_support::app::new_isolated_app);
     view.update_in(cx, |view, _, cx| {
         view.saved.startup_metadata_request = None;
         view.saved.metadata_ready = true;

@@ -2,11 +2,14 @@
 
 mod backend_host;
 mod config;
+pub mod execution_reservations;
 mod services;
 
 pub use backend_host::{
     AdoptedSplit, HostBinding, HostError, HostRebindPhase, HostRebindPoll, HostTransition,
-    LocalBackendHost, activate, desktop_capabilities,
+    LocalBackendHost, LocalBackendOwner, OwnerAdmissionToken, OwnerShutdownPoll,
+    RuntimeDependencies, WorkspaceAcquirePoll, WorkspaceAcquireToken, activate,
+    desktop_capabilities,
 };
 pub use config::StartupConfig;
 pub use services::{AppServices, BACKEND_SHUTDOWN_TIMEOUT};

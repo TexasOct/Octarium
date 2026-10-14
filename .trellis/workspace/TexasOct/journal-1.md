@@ -179,3 +179,42 @@ Next decision: retain the pinned registry boundary while pursuing an upstream fi
 ### Status
 
 [OK] **Completed**
+
+
+## Session 7: Archive workspace segment and accepted backend increments
+<!-- trellis-session: v=2 fp=e1be3b475b57711c -->
+
+**Date**: 2026-10-12
+**Task**: Archive workspace segment and accepted backend increments
+**Branch**: `refactor/backend-capabilities`
+
+### Summary
+
+Recorded completed increments and the new-project Workspace registration repair; sealed this journal segment at user request. Backend extraction remains in progress, with wider acceptance and remote implementation still open.
+
+### Main Changes
+
+- Opening producer refusal repair is signed-committed in 776ae127; its isolated acceptance remains separate from mixed-input and whole-task findings.
+- Workspace registration now persists backend identities before client layouts, coalesces navigation with preferences and preserves dormant session membership; these newer source changes remain uncommitted.
+- Copied 43 original receipts, logs and runner records into archive/2026-10/10-11-accepted-increments with hashes and provenance; retained failed attempts unchanged.
+- Eight existing task archives and six unfinished active tasks retain their metadata and runtime pointers. No new task, task archive move or Git auto-commit.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `776ae127c80d134ac6c8a0503468be22a57d8925` | fix: preserve opening producer ownership on admission refusal |
+
+### Testing
+
+- [OK] Reused independent opening candidate evidence: Backend 438/API 20, strict Clippy and candidate whitespace; no archival rerun.
+- [OK] Reused Workspace repair evidence: Backend 468/UI app 126, strict Clippy, scoped formatting/whitespace and successful release build; virtual GPUI coverage excludes native acceptance.
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- Continue in journal-2.md after the requested manual rollover. Archive overview: archive/2026-10/10-11-accepted-increments/README.md.
+- Keep the Backend parent in_progress and the five remote task records planning; periodic expiry, physical joins, typed UI integration and wider acceptance remain open.

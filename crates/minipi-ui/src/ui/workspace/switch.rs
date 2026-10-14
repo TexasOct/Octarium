@@ -24,7 +24,10 @@ use crate::ui::sessions::controller::{
 use crate::ui::sessions::resource::WorkspaceSwitchPrepare;
 
 use crate::domain::SessionId;
-use crate::i18n::message::{MessageId, UiText, UiValue};
+use crate::i18n::message::UiText;
+#[cfg(test)]
+use crate::i18n::message::{MessageId, UiValue};
+#[cfg(test)]
 use crate::ui::workspace::restore::prepare_workspace_mount;
 use crate::workspaces::mount::WorkspaceMount;
 use crate::workspaces::switch::WorkspaceSwitchPhase;
@@ -32,6 +35,16 @@ use std::time::Instant;
 
 impl AppView {
     pub(in crate::ui) fn request_workspace_switch(
+        &mut self,
+        id: WorkspaceId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.request_retained_workspace(id, window, cx);
+    }
+
+    #[cfg(test)]
+    pub(in crate::ui) fn prepare_test_workspace_teardown(
         &mut self,
         id: WorkspaceId,
         window: &mut Window,
@@ -218,9 +231,14 @@ impl AppView {
 
     pub(in crate::ui) fn workspace_switch_committing(&self) -> bool {
         self.workspace
-            .workspace_switch_state
+            .workspace_teardown
             .as_ref()
-            .is_some_and(|state| state.phase == WorkspaceSwitchPhase::Committing)
+            .is_some_and(|state| state.committed)
+            || self
+                .workspace
+                .workspace_switch_state
+                .as_ref()
+                .is_some_and(|state| state.phase == WorkspaceSwitchPhase::Committing)
     }
 
     pub(in crate::ui) fn cancel_workspace_switch(
@@ -228,6 +246,10 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.workspace.workspace_teardown.is_some() {
+            self.cancel_retained_workspace_removal(cx);
+            return;
+        }
         if self.workspace_switch_committing() {
             return;
         }
@@ -483,7 +505,7 @@ impl AppView {
         }
     }
 
-    fn apply_workspace_panel_preferences(&mut self, id: &WorkspaceId) {
+    pub(in crate::ui) fn apply_workspace_panel_preferences(&mut self, id: &WorkspaceId) {
         if let Some(snapshot) = self.saved.metadata.snapshots.get(id) {
             self.shell.shell_panels.session_visible = snapshot.navigator_visible;
             self.shell.shell_panels.session_width = snapshot.navigator_width;
@@ -724,6 +746,7 @@ impl AppView {
             })
             .and_then(|_| candidate.validate().map_err(|error| error.to_string()))
             .and_then(|_| {
+                self.schedule_client_workspace_navigation(&candidate)?;
                 self.saved
                     .persistence
                     .as_mut()
@@ -794,18 +817,24 @@ impl AppView {
                 .push_banner(format!("Could not restore workspace layout: {error}"));
         }
         self.workspace.workspace_dock = Some(dock);
-        let mut controller = crate::ui::sessions::controller::SessionController::new(
-            crate::pi::runtime::RuntimeSupervisor::new(
-                crate::pi::runtime::RuntimeSupervisor::default_pi_path(),
-            ),
-            self.workspace
-                .session_root
-                .clone()
-                .expect("selected workset root"),
-        );
-        let wake = std::sync::Arc::clone(&self.background.session_wake);
-        controller.set_worker_wake(std::sync::Arc::new(move || wake.send()));
-        self.session_ui.sessions = Some(std::rc::Rc::new(std::cell::RefCell::new(controller)));
+        self.session_ui.sessions = self.catalog_source().and_then(|(handle, key)| {
+            let wake = std::sync::Arc::clone(&self.background.session_wake);
+            match crate::ui::sessions::controller::SessionController::from_backend(
+                handle,
+                key,
+                self.workspace
+                    .session_root
+                    .clone()
+                    .expect("selected workset root"),
+                Some(std::sync::Arc::new(move || wake.send())),
+            ) {
+                Ok(controller) => Some(std::rc::Rc::new(std::cell::RefCell::new(controller))),
+                Err(error) => {
+                    self.shell.push_banner(error.to_string());
+                    None
+                }
+            }
+        });
         self.workspace.pending_workspace_switch = None;
         self.workspace.workspace_switch_state = None;
         self.restore_workspace_drafts(window, cx);
@@ -828,6 +857,18 @@ pub(in crate::ui) struct WorkspaceSwitchState {
 
 /// Retained workspace state owned by this UI feature.
 pub(in crate::ui) struct WorkspaceUiState {
+    pub(in crate::ui) workspace_teardown: Option<super::teardown::WorkspaceTeardown>,
+    pub(in crate::ui) removal_file_dialog: Option<super::teardown::FileRemovalDialog>,
+    pub(in crate::ui) residents:
+        std::collections::HashMap<minipi_api::WorkspaceKey, super::residency::ResidentWorkspace>,
+    pub(in crate::ui) acquire_tokens: std::collections::HashMap<
+        minipi_api::WorkspaceKey,
+        minipi_backend::app::WorkspaceAcquireToken,
+    >,
+    pub(in crate::ui) selection_pending: bool,
+    pub(in crate::ui) selection_cancellation: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    pub(in crate::ui) selection_deadline: Option<Instant>,
+    pub(in crate::ui) catalog_pending: bool,
     /// The selected workspace root, or `None` while nothing is selected. Session
     /// discovery and creation are gated on this being present.
     pub(in crate::ui) workspace_root: Option<std::path::PathBuf>,

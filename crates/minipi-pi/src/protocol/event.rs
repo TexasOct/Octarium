@@ -73,6 +73,12 @@ pub enum PiEvent {
         raw: Value,
     },
     ExtensionRequest(ExtensionRequest),
+    Subagents(crate::domain::session::subagents::SubagentEvent),
+    SessionLiveness {
+        session_id: String,
+        value: crate::domain::session::subagents::SessionLiveness,
+        raw: Value,
+    },
     ExtensionNotification {
         message: String,
         level: ExtensionNotificationLevel,
@@ -109,6 +115,15 @@ pub enum PiEvent {
         origin: DiagnosticOrigin,
     },
     Unknown(Value),
+}
+
+impl PiEvent {
+    /// Admission also requires an observed parent settlement and no semantic work.
+    pub fn establishes_runtime_quiescence(&self) -> bool {
+        matches!(self, Self::AgentSettled)
+            || matches!(self, Self::SessionLiveness { value, .. }
+                if !value.active && value.subagents_registered)
+    }
 }
 
 pub(super) fn prepare_message(message: &mut NormalizedMessage) {
@@ -203,6 +218,8 @@ pub(super) fn into_session_event(event: PiEvent) -> SessionEvent {
             raw,
         },
         PiEvent::ExtensionRequest(request) => SessionEvent::ExtensionRequest(request),
+        PiEvent::Subagents(event) => SessionEvent::Subagents(event),
+        PiEvent::SessionLiveness { value, .. } => SessionEvent::SessionLiveness(value),
         PiEvent::ExtensionNotification {
             message,
             level,
