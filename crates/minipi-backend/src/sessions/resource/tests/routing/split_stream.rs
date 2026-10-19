@@ -1,0 +1,70 @@
+//! Canonical routing half of the original AppView split-stream case.
+//! UI observation waits separately exercise composition; they do not prove Applied.
+use super::{DecodedRecord, PiEvent, RoutedEvent, resource};
+use crate::domain::SessionId;
+use crate::pi::protocol::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage};
+use crate::pi::runtime::{RuntimeEvent, RuntimeEventKind};
+
+#[test]
+fn original_split_stream_sequence_requires_each_canonical_applied_disposition() {
+    let ids = ["left", "right-top", "right-bottom", "hidden"].map(SessionId::new);
+    let mut resources = ids.each_ref().map(|id| {
+        let mut owner = resource(&id.0);
+        owner.attach_runtime(1).unwrap();
+        owner
+    });
+    for (index, resource) in resources.iter_mut().enumerate() {
+        for event in [
+            PiEvent::AgentStart,
+            PiEvent::MessageStart {
+                message: NormalizedMessage::new(
+                    MessageRole::Assistant,
+                    vec![],
+                    serde_json::Value::Null,
+                ),
+            },
+            PiEvent::MessageUpdate {
+                delta: MessageDelta::Text {
+                    index: 0,
+                    delta: format!("stream {index}: first"),
+                },
+            },
+        ] {
+            assert!(matches!(
+                resource.route_runtime_event(RuntimeEvent {
+                    session_id: ids[index].clone(),
+                    generation: 1,
+                    kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(event))),
+                }),
+                RoutedEvent::Applied
+            ));
+        }
+    }
+    for (index, resource) in resources.iter_mut().enumerate() {
+        assert!(matches!(
+            resource.route_runtime_event(RuntimeEvent {
+                session_id: ids[index].clone(),
+                generation: 1,
+                kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(
+                    PiEvent::MessageUpdate {
+                        delta: MessageDelta::Text {
+                            index: 0,
+                            delta: " + next".into()
+                        },
+                    }
+                ))),
+            }),
+            RoutedEvent::Applied
+        ));
+        assert_eq!(
+            resource
+                .conversation()
+                .streaming
+                .as_ref()
+                .unwrap()
+                .blocks
+                .get(&0),
+            Some(&ContentBlock::Text(format!("stream {index}: first + next")))
+        );
+    }
+}

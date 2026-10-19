@@ -89,6 +89,8 @@ impl LocalBackend {
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(crate) fn begin_retirement(&mut self) {
         self.state.runtime.begin_retirement();
+        self.retire_runtime_intents();
+        self.retire_history_previews();
     }
     /// The fence and all original completion phases are checked together.
     /// Pending semantic work keeps the worker alive under the host deadline.
@@ -103,7 +105,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
         // Close the last admission/drain race, including an already-cancelled
         // request still physically in a receiver queue.
+        self.retire_history_previews();
         self.run_once();
+        self.retire_history_previews();
+        self.retire_runtime_intents();
         let opening_running = self.state.opening.retirement_producers_running();
         let runtime_running = self.state.runtime.retirement_producers_running();
         if matches!(opening_running, Ok(true)) || matches!(runtime_running, Ok(true)) {

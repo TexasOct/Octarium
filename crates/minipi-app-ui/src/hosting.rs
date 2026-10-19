@@ -1,0 +1,372 @@
+//! One selected-workspace owner for feature registration and original requests.
+use gpui_kit::{AnyView, App, Window};
+use minipi_domain::SessionId;
+use minipi_ui_framework::{
+    CloseRequest, DockAction, DockActions, DockHost, PanelKey, PanelKind, PanelRegistration,
+    PanelRegistry, RestoreOutcome, RestoreRequest,
+};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
+
+/// Resolve the retained preference, including its pre-load user override.
+///
+/// System follows the live OS preference order through the backend policy rather
+/// than defaulting to English, so this is the one place the application decides
+/// which language every surface paints.
+pub fn preference_locale(
+    preferences: &minipi_settings_ui::SettingsPreferences,
+) -> minipi_domain::settings::locale::SupportedLocale {
+    let preference = minipi_domain::settings::locale::LocalePreference::from_persisted(
+        preferences.locale_override.as_deref(),
+    );
+    minipi_backend::settings::locale::resolve_with_source(
+        preference,
+        &minipi_backend::settings::os_locale::SystemLocales,
+    )
+}
+
+/// The shell header's copy for one language. The host resolves it here so the
+/// shell keeps receiving plain strings and owns no locale authority.
+pub fn shell_labels(
+    locale: minipi_domain::settings::locale::SupportedLocale,
+) -> minipi_shell_ui::ShellLabels {
+    use minipi_i18n::message::MessageId;
+    let mut i18n = minipi_i18n::I18n::new(locale);
+    minipi_shell_ui::ShellLabels {
+        sessions: i18n.tr(MessageId::SessionNavigator, &[]).into(),
+        files: i18n.tr(MessageId::FilePanelHeading, &[]).into(),
+        settings: i18n.tr(MessageId::SettingsTitle, &[]).into(),
+        dismiss: i18n.tr(MessageId::NoticeDismiss, &[]).into(),
+        // The band's create action and the drawer's second segment reuse the
+        // copy the Dock's own actions already carry.
+        new_session: i18n.tr(MessageId::SessionNew, &[]).into(),
+        subagents: i18n.tr(MessageId::SubagentsTitle, &[]).into(),
+    }
+}
+
+pub(crate) struct SessionClose {
+    pub request: CloseRequest,
+    pub intent: minipi_sessions_ui::CloseIntentKey,
+    pub registration: PanelRegistration,
+    pub decision: bool,
+    /// Latch the original owner's accepted completion until exact host removal.
+    pub completed: bool,
+}
+
+/// Retains the actual feature owners. No legacy Dock registry or request facade
+/// participates in this application's registration/restore/close chain.
+mod subagents;
+pub(crate) use subagents::SuspendedPresentations;
+
+pub struct SelectedFeatures {
+    pub(crate) navigation_subscription: Option<gpui_kit::Subscription>,
+    pub sessions: minipi_sessions_ui::SessionsHandle,
+    pub files: minipi_files_ui::FilesSurface,
+    pub dock: DockHost,
+    pub navigator: AnyView,
+    /// Typed route to the real navigator, when the host supplied one, so a
+    /// locale change re-labels the retained rows instead of remounting them.
+    navigator_entity: Option<gpui_kit::Entity<minipi_workspace_ui::navigation::Navigator>>,
+    actions: DockActions,
+    callbacks: crate::client::MaterialCallbacks,
+    locale: Option<minipi_domain::settings::locale::SupportedLocale>,
+    pub(crate) restores: Arc<Mutex<Vec<RestoreRequest>>>,
+    pub(crate) close_requests: Arc<Mutex<Vec<CloseRequest>>>,
+    pub(crate) registrations: HashMap<PanelKey, PanelRegistration>,
+    pub(crate) session_closes: Vec<SessionClose>,
+    pub(crate) subagents: subagents::SubagentsOwner,
+    pub(crate) restore_report: minipi_ui_framework::RestoreReport,
+}
+
+impl SelectedFeatures {
+    /// Additional feature codecs/factories may be registered by composition in
+    /// `registry` before construction. Session/Terminal acquisition stays bound
+    /// to this same selected-workspace owner, including delayed discovery.
+    pub fn new(
+        sessions: minipi_sessions_ui::SessionsHandle,
+        files: minipi_files_ui::FilesSurface,
+        navigator: AnyView,
+        mut registry: PanelRegistry,
+        callbacks: crate::client::MaterialCallbacks,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<Self, String> {
+        let navigator_entity = navigator
+            .clone()
+            .downcast::<minipi_workspace_ui::navigation::Navigator>()
+            .ok();
+        let navigation_subscription = navigator_entity.as_ref().map(|navigator| {
+            let callbacks = callbacks.clone();
+            navigator.update(cx, |_, cx| {
+                cx.subscribe_in(navigator, window, move |_, _, intent, window, cx| {
+                    (callbacks.0)(
+                        crate::client::MaterialIntent::Navigation(intent.clone()),
+                        window,
+                        cx,
+                    );
+                })
+            })
+        });
+        minipi_sessions_ui::register_session_kind(&mut registry)?;
+        minipi_terminal_ui::register_terminal_kind(&mut registry)?;
+        let restores = Arc::new(Mutex::new(Vec::new()));
+        for kind in ["session", "terminal"] {
+            let queue = restores.clone();
+            registry.register_factory(&PanelKind::new(kind)?, move |request, _, _| {
+                queue.lock().expect("restore queue").push(request);
+                RestoreOutcome::Pending
+            })?;
+        }
+        let mut subagents = subagents::SubagentsOwner::new(sessions.clone(), &mut registry)?;
+        let create_session = callbacks.clone();
+        let create_terminal = callbacks.clone();
+        let actions = DockActions::new(
+            Some(DockAction::new(
+                "new-session",
+                "New session",
+                gpui_kit::component::IconName::Plus,
+                move |target, window, cx| {
+                    (create_session.0)(
+                        crate::client::MaterialIntent::NewSession { target },
+                        window,
+                        cx,
+                    )
+                },
+            )),
+            vec![
+                DockAction::new(
+                    "new-terminal",
+                    "New terminal",
+                    gpui_kit::component::IconName::Plus,
+                    move |target, window, cx| {
+                        (create_terminal.0)(
+                            crate::client::MaterialIntent::NewTerminal { target },
+                            window,
+                            cx,
+                        )
+                    },
+                ),
+                subagents.action("Subagents".into()),
+            ],
+        );
+        let dock = DockHost::new("workspace-dock", registry, actions.clone(), window, cx);
+        // Each pane owns its tab row, including the unsplit center pane.
+        // Leave the optional framework-hosted strip uninstalled.
+        let close_requests = Arc::new(Mutex::new(Vec::new()));
+        let queue = close_requests.clone();
+        dock.set_close_sink(
+            Arc::new(move |request, _, _| {
+                queue.lock().expect("close queue").push(request);
+            }),
+            cx,
+        );
+        Ok(Self {
+            navigation_subscription,
+            sessions,
+            files,
+            dock,
+            navigator,
+            navigator_entity,
+            actions,
+            callbacks,
+            locale: None,
+            restores,
+            close_requests,
+            registrations: HashMap::new(),
+            session_closes: Vec::new(),
+            subagents,
+            restore_report: Default::default(),
+        })
+    }
+
+    /// Preserve rejected original outcomes and per-leaf reasons without
+    /// abandoning the successfully restored workspace or its saved placeholders.
+    pub fn retain_restore_report(&mut self, mut report: minipi_ui_framework::RestoreReport) {
+        self.restore_report.rejected.append(&mut report.rejected);
+        self.restore_report
+            .admission_errors
+            .append(&mut report.admission_errors);
+    }
+
+    pub(crate) fn close_label(&self) -> gpui_kit::SharedString {
+        let mut i18n = minipi_i18n::I18n::new(self.locale.unwrap_or_default());
+        i18n.tr(minipi_i18n::message::MessageId::WorkspaceCloseTab, &[])
+            .into()
+    }
+
+    /// Open the workspace browser through the retained placement queue. Session
+    /// selection is only an optional initial source, never opening authority.
+    pub fn request_subagents(&self, cx: &App) {
+        self.subagents
+            .request_placement(minipi_subagents_ui::SubagentPlacement::Dock, cx);
+    }
+
+    pub fn request_subagents_sidebar(&self, cx: &App) {
+        self.subagents
+            .request_placement(minipi_subagents_ui::SubagentPlacement::Sidebar, cx);
+    }
+
+    pub fn chrome_title(&self, cx: &App) -> String {
+        subagents::chrome_session(&self.sessions, cx)
+            .and_then(|id| self.sessions.summary(&id, cx))
+            .map(|summary| summary.display_name_or("MiniPi").to_owned())
+            .unwrap_or_else(|| "MiniPi".into())
+    }
+
+    /// A host-level create action appends at the center region's root group,
+    /// revalidated against the live layout before the owner admits the work.
+    pub fn request_new_session(&self, window: &mut Window, cx: &mut App) {
+        let Some(target) = self.dock.center_target(cx) else {
+            return;
+        };
+        (self.callbacks.0)(
+            crate::client::MaterialIntent::NewSession { target },
+            window,
+            cx,
+        );
+    }
+
+    /// The drawer's subagents content: the retained sidebar browser, when the
+    /// owner placed one there. The shell switches the right drawer to it.
+    pub fn subagents_drawer(&self) -> Option<AnyView> {
+        self.subagents
+            .sidebar
+            .as_ref()
+            .map(|browser| browser.clone().into())
+    }
+
+    /// Compatibility projection for shell hosts: counts may come from the
+    /// focused conversation, while open state belongs to the workspace browser.
+    pub fn subagents_launcher(&self, cx: &App) -> Option<minipi_shell_ui::SubagentsLauncher> {
+        let read = self.sessions.try_read().ok()?;
+        let id = subagents::chrome_session(&self.sessions, cx);
+        let summary = id
+            .as_ref()
+            .and_then(|id| {
+                read.observe_resource(id, cx, |resource| {
+                    resource.conversation().map_or_else(
+                        minipi_subagents_ui::AgentSummary::default,
+                        minipi_subagents_ui::agent_summary,
+                    )
+                })
+            })
+            .unwrap_or_default();
+        Some(minipi_shell_ui::SubagentsLauncher {
+            label: self.subagents.launcher_label(),
+            count: summary.agents,
+            running: summary.running,
+            open: self.subagents_dock_open(cx),
+        })
+    }
+
+    fn subagents_dock_open(&self, cx: &App) -> bool {
+        minipi_subagents_ui::host::browser_key(self.dock.registry().scope())
+            .ok()
+            .and_then(|key| self.registrations.get(&key))
+            .is_some_and(|registration| self.dock.is_mounted(registration, cx))
+    }
+
+    /// Refresh host controls without replacing any retained content or callback.
+    pub fn set_locale(
+        &mut self,
+        locale: minipi_domain::settings::locale::SupportedLocale,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if self.locale == Some(locale) {
+            return;
+        }
+        self.locale = Some(locale);
+        let mut i18n = minipi_i18n::I18n::new(locale);
+        use minipi_i18n::message::MessageId;
+        let session = self.callbacks.clone();
+        let terminal = self.callbacks.clone();
+        self.actions.set_actions(
+            Some(DockAction::new(
+                "new-session",
+                i18n.tr(MessageId::SessionNew, &[]),
+                gpui_kit::component::IconName::Plus,
+                move |target, window, cx| {
+                    (session.0)(
+                        crate::client::MaterialIntent::NewSession { target },
+                        window,
+                        cx,
+                    )
+                },
+            )),
+            vec![
+                DockAction::new(
+                    "new-terminal",
+                    i18n.tr(MessageId::TerminalNew, &[]),
+                    gpui_kit::component::IconName::Plus,
+                    move |target, window, cx| {
+                        (terminal.0)(
+                            crate::client::MaterialIntent::NewTerminal { target },
+                            window,
+                            cx,
+                        )
+                    },
+                ),
+                self.subagents
+                    .action(i18n.tr(MessageId::SubagentsTitle, &[])),
+            ],
+        );
+        self.actions.set_labels(
+            i18n.tr(MessageId::WorkspacePanelOptions, &[]),
+            i18n.tr(MessageId::WorkspaceZoomIn, &[]),
+            i18n.tr(MessageId::WorkspaceZoomOut, &[]),
+        );
+        let label = self.close_label();
+        self.dock
+            .unavailable_presentation()
+            .set_close_label(label.clone());
+        for registration in self.registrations.values() {
+            registration.presentation().set_close_label(label.clone());
+        }
+        self.dock.refresh_presentation(cx);
+        // Content owners re-localize in place: no panel, file tab, navigator row
+        // or subagent surface is rebuilt, so drafts and focus survive.
+        self.sessions.set_locale(locale, window, cx);
+        self.files.set_locale(locale, cx);
+        if let Some(navigator) = &self.navigator_entity {
+            let labels = minipi_workspace_ui::navigation::NavigationLabels::localized(locale);
+            navigator.update(cx, |navigator, cx| {
+                let unavailable = navigator.root_unavailable();
+                navigator.update_presentation(labels, unavailable, cx)
+            });
+        }
+        self.subagents.set_locale(locale, window, cx);
+    }
+
+    /// Register the exact existing panel. Repeated opening selects the original
+    /// registration without allocating a replacement entity or rewriting drafts.
+    pub fn open_session(
+        &mut self,
+        id: &SessionId,
+        target: Option<gpui_kit::component::dock::NodeId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<bool, String> {
+        let key = minipi_sessions_ui::session_key(self.dock.registry().scope(), id)?;
+        let registration = match self.registrations.get(&key) {
+            Some(retained) => retained.clone(),
+            None => minipi_sessions_ui::session_registration(
+                key.scope(),
+                id,
+                self.sessions.panel(id).ok_or("session panel unavailable")?,
+                self.close_label(),
+            )?,
+        };
+        let opened = match target {
+            Some(target) => self
+                .dock
+                .open_at(registration.clone(), target, window, cx)?,
+            None => self.dock.open(registration.clone(), window, cx)?,
+        };
+        self.registrations.entry(key).or_insert(registration);
+        self.sessions.focus(id, cx);
+        Ok(opened)
+    }
+}

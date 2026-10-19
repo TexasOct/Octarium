@@ -15,6 +15,29 @@ use crate::sessions::{SettingsFailureKind, SettingsStage};
 use super::LocalBackendWorker;
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+    pub(super) fn bootstrap_attached_settings(
+        &mut self,
+        key: &SessionKey,
+    ) -> Result<CommandResult, BackendError> {
+        let result = self.refresh_attached_settings(key)?;
+        if let Some(generation) = self.state.runtime.generation(&key.session) {
+            let settings = &mut self
+                .state
+                .sessions
+                .get_mut(&key.session)
+                .expect("retained session")
+                .settings;
+            if let Some(request) = self
+                .state
+                .runtime
+                .pending_settings_read(&key.session, settings.context)
+            {
+                settings.bootstrap_read = Some((generation, settings.context, request));
+            }
+        }
+        Ok(result)
+    }
+
     pub(super) fn refresh_attached_settings(
         &mut self,
         key: &SessionKey,
@@ -133,9 +156,16 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let Some(receipt) = self.state.runtime.correlate(id, request) else {
             return false;
         };
-        if matches!(receipt.kind.as_str(), "clear_queue" | "abort") {
+        if matches!(receipt.kind.as_str(), "clear_queue" | "abort")
+            || (receipt.kind == "prompt"
+                && self
+                    .state
+                    .queue_controls
+                    .get(id)
+                    .is_some_and(|s| s.deadline == receipt.deadline))
+        {
             self.project_queue_response(id, generation, receipt, response);
-            return false;
+            return true;
         }
         if receipt.kind == "get_commands" {
             self.complete_inspection_discovery(id, generation, request, &response);
@@ -151,7 +181,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     .restore_payload(payload.slot, payload.text, payload.images);
                 return true;
             }
-            return false;
+            return true;
         }
         let data = response.data.clone().unwrap_or(Value::Null);
         // Identity checks precede selection-context checks, including stale reads.
@@ -177,6 +207,58 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .sessions
             .get(id)
             .is_some_and(|r| r.settings.context == receipt.context);
+        // The accepted receipt owns the verb. A reply's claimed command must
+        // neither relabel a failure nor select another command's projection.
+        let diagnostic_changed =
+            (current || kind == "bash") && !response.success && kind != "get_entries";
+        if diagnostic_changed {
+            self.state
+                .sessions
+                .get_mut(id)
+                .expect("retained")
+                .apply_pi_event(crate::pi::protocol::PiEvent::Diagnostic {
+                    message: format!(
+                        "Pi command {kind} failed: {}",
+                        response
+                            .error
+                            .as_deref()
+                            .unwrap_or("Pi rejected the request")
+                    ),
+                    origin: crate::domain::DiagnosticOrigin::Unspecified,
+                });
+        }
+        // Bash completion belongs to the accepted runtime request, independent
+        // of a subsequent selection refresh. Selection reads remain fenced below.
+        if kind == "bash" {
+            if let Some(activity) = self
+                .state
+                .sessions
+                .get_mut(id)
+                .expect("retained")
+                .conversation_mut()
+                .activities
+                .get_mut(request)
+            {
+                activity.state = if response.success {
+                    crate::domain::ActivityState::Succeeded
+                } else {
+                    crate::domain::ActivityState::Failed
+                };
+                activity.latest = response.data.clone();
+            }
+            return true;
+        }
+        if current && kind == "get_state" && response.success {
+            let resource = self.state.sessions.get_mut(id).expect("retained");
+            match data.get("sessionName") {
+                None | Some(Value::Null) => resource.set_name(None),
+                Some(Value::String(name)) => resource.set_name(Some(name.clone())),
+                _ => {}
+            }
+            if let Some(path) = data.get("sessionFile").and_then(Value::as_str) {
+                resource.set_session_file(Some(std::path::PathBuf::from(path)));
+            }
+        }
         if kind == "get_entries" {
             if !response.success {
                 if receipt.cursor && self.state.history_recovery.insert(id.clone()) {
@@ -239,7 +321,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 | "get_available_models"
                 | "get_available_thinking_levels"
         ) {
-            return false;
+            return diagnostic_changed;
         }
         if !response.success {
             self.fail_settings_projection(

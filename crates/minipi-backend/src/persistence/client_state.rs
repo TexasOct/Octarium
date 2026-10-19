@@ -77,6 +77,8 @@ pub struct ClientStateV4 {
     pub locale_override: Option<String>,
     #[serde(default)]
     pub syntax_themes: SyntaxThemePreferences,
+    #[serde(default)]
+    pub fonts: minipi_domain::settings::fonts::FontPreferences,
     /// `None` remains unselected; it is never derived from the process dir.
     pub active_workspace: Option<WorkspaceKey>,
     pub backends: Vec<ClientBackendState>,
@@ -92,6 +94,7 @@ impl ClientStateV4 {
             theme_preset: ThemePreset::Teal,
             locale_override: None,
             syntax_themes: SyntaxThemePreferences::default(),
+            fonts: Default::default(),
             active_workspace: None,
             backends: vec![ClientBackendState {
                 backend_id,
@@ -130,6 +133,9 @@ impl ClientStateV4 {
         }
         if !self.syntax_themes.is_valid() {
             return Err(ClientStateError::InvalidSyntaxTheme);
+        }
+        if !self.fonts.is_valid() {
+            return Err(ClientStateError::InvalidFont);
         }
         let mut seen = HashSet::new();
         for entry in &self.backends {
@@ -239,6 +245,7 @@ pub enum ClientStateError {
     InvalidGeneration,
     InvalidLocale,
     InvalidSyntaxTheme,
+    InvalidFont,
     FileLanguageWithoutWorkspace,
     TooManyBackends,
     DuplicateBackend,

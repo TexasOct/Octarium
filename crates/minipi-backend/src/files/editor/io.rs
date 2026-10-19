@@ -82,7 +82,7 @@ impl FileIoOutcome {
     }
 }
 
-/// Runs contained workspace file operations against one workspace root.
+/// Runs workspace-owned editor operations, including explicit external files.
 ///
 /// The executor is cheap to clone and runs no I/O until [`Self::run`] is
 /// called, so it can be moved into a background task per request.
@@ -113,7 +113,7 @@ impl FileIoExecutor {
                 generation: request.generation,
                 result: if self.service.workspace_id().ok().as_ref() == Some(&request.workspace_id)
                 {
-                    self.service.file_id(request.file_id.as_path())
+                    self.service.editor_file_id(&request.file_id)
                 } else {
                     Err(WorkspaceError::Denied)
                 },
@@ -211,6 +211,138 @@ mod tests {
         let file_id = WorkspaceFileId::new("main.rs").unwrap();
         let executor = FileIoExecutor::new(service);
         (directory, executor, workspace_id, file_id)
+    }
+
+    #[test]
+    fn explicit_external_file_opens_saves_and_restores_without_widening_the_tree() {
+        use crate::domain::workspace::WorkspaceRestoreResolver as _;
+
+        let (_directory, executor, workspace, _) = setup();
+        let outside = tempfile::tempdir().unwrap();
+        let path = outside.path().join("main.rs");
+        std::fs::write(&path, "external\n").unwrap();
+        let canonical = path.canonicalize().unwrap();
+        let candidate = WorkspaceFileId::from_absolute_path(&path).unwrap();
+        let FileIoOutcome::OpenResolved {
+            result: Ok(file), ..
+        } = executor.run(FileIoRequest::ResolveOpen(FileOpenRequest {
+            workspace_id: workspace.clone(),
+            file_id: candidate,
+            generation: 1,
+        }))
+        else {
+            panic!("external file should resolve");
+        };
+        assert_eq!(file.as_path(), canonical);
+        assert!(executor.service().file_id(&path).is_err());
+        assert!(executor.service().list_dir(&path).is_err());
+        let loaded = executor
+            .service()
+            .load_editable_text(&workspace, &file)
+            .unwrap();
+        assert_eq!(loaded.file_id, file);
+        assert_eq!(loaded.text, "external\n");
+        let saved = executor.run(save_request(
+            &workspace,
+            &file,
+            2,
+            "saved external\n",
+            LineEnding::Lf,
+            FileSaveTarget::Existing {
+                expected: loaded.fingerprint.clone(),
+            },
+        ));
+        assert!(matches!(saved, FileIoOutcome::Saved { result: Ok(_), .. }));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "saved external\n");
+        assert!(matches!(
+            executor.run(save_request(
+                &workspace,
+                &file,
+                3,
+                "stale overwrite",
+                LineEnding::Lf,
+                FileSaveTarget::Existing {
+                    expected: loaded.fingerprint
+                },
+            )),
+            FileIoOutcome::Saved {
+                result: Err(FileOperationError::Conflict(_)),
+                ..
+            }
+        ));
+        let restored: WorkspaceFileId =
+            serde_json::from_value(serde_json::to_value(&file).unwrap()).unwrap();
+        assert_eq!(
+            executor
+                .service()
+                .canonical_file_identity(&restored)
+                .unwrap(),
+            file
+        );
+        assert_eq!(
+            executor.service().restored_path_status(&restored).unwrap(),
+            crate::domain::workspace::RestoredPathStatus::File
+        );
+        use crate::domain::workspace::{WorkspacePanelPayload, WorkspaceTabKey};
+        use crate::workspaces::dock::{
+            PanelSnapshot, PanelSnapshotInfo, RestoredTabDescriptor, WorkspaceRestoreError,
+            WorkspaceSnapshot, WorkspaceSnapshotAdapter, encode_panel_snapshot,
+        };
+        let mut snapshot = WorkspaceSnapshot::empty(executor.service()).unwrap();
+        snapshot.dock.center.children.push(PanelSnapshot {
+            panel_name: "TabPanel".into(),
+            children: vec![encode_panel_snapshot(&WorkspacePanelPayload::File(
+                file.clone(),
+            ))],
+            info: PanelSnapshotInfo::Tabs { active_index: 0 },
+        });
+        snapshot.dock.center.info = PanelSnapshotInfo::Stack {
+            sizes: vec![400.],
+            axis: 0,
+        };
+        let encoded = serde_json::to_vec(&snapshot).unwrap();
+        let decoded: WorkspaceSnapshot = serde_json::from_slice(&encoded).unwrap();
+        let validated =
+            WorkspaceSnapshotAdapter::validate_for_restore(&decoded, executor.service(), |_| true)
+                .unwrap();
+        assert_eq!(
+            validated.tabs(),
+            &[RestoredTabDescriptor::Available(WorkspaceTabKey::file(
+                file.clone()
+            ))]
+        );
+        snapshot.expanded_paths.push(file.clone());
+        assert!(matches!(
+            WorkspaceSnapshotAdapter::validate_for_restore(&snapshot, executor.service(), |_| true),
+            Err(WorkspaceRestoreError::InvalidExpandedPath(_))
+        ));
+        let foreign = WorkspaceId::new();
+        assert!(matches!(
+            executor.service().load_editable_text(&foreign, &file),
+            Err(FileOperationError::Denied)
+        ));
+        std::fs::remove_file(&path).unwrap();
+        assert!(matches!(
+            executor.service().stat_file(&workspace, &file),
+            Err(FileOperationError::Missing)
+        ));
+        executor
+            .service()
+            .recreate_missing_file_confirmed(&workspace, &file, "recreated")
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "recreated");
+        drop(outside);
+        let unavailable =
+            WorkspaceSnapshotAdapter::validate_for_restore(&decoded, executor.service(), |_| true)
+                .expect("a removed external directory must not block workspace restoration");
+        assert!(matches!(
+            &unavailable.tabs()[0],
+            RestoredTabDescriptor::Unavailable(_)
+        ));
+        assert!(matches!(
+            executor.service().stat_file(&workspace, &file),
+            Err(FileOperationError::Missing)
+        ));
     }
 
     #[test]

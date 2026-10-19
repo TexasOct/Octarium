@@ -269,12 +269,22 @@ impl LocalBackendHost {
             adopted,
             workspace,
             |service_id, root| {
-                RuntimeService::with_runtime(
+                let runtime = RuntimeService::with_runtime(
                     service_id.clone(),
                     runtime_policy.scoped_runtime(service_id),
                     crate::sessions::WorkerSpawner::threaded(),
                     runtime_root_override.unwrap_or_else(|| default_session_root(root)),
-                )
+                );
+                let runtime =
+                    runtime.with_history_preview_policy(runtime_policy.history_preview_policy());
+                let runtime = match runtime_policy.opening_executor() {
+                    Some(executor) => runtime.with_opening_executor(executor),
+                    None => runtime,
+                };
+                match runtime_policy.discovery_executor() {
+                    Some(executor) => runtime.with_discovery_executor(executor),
+                    None => runtime,
+                }
             },
             runtime_dependencies.offline_reader(),
             registry,

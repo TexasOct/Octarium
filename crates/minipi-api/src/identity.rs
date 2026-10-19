@@ -76,6 +76,24 @@ pub struct RuntimeLease {
     pub session: SessionKey,
     pub generation: u64,
 }
+/// Backend-issued identity. The sequence has meaning only within this lease;
+/// it is unrelated to the runtime's transport request identifiers.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct QueueItemId {
+    lease: RuntimeLease,
+    sequence: std::num::NonZeroU64,
+}
+impl QueueItemId {
+    pub fn new(lease: RuntimeLease, sequence: std::num::NonZeroU64) -> Self {
+        Self { lease, sequence }
+    }
+    pub fn lease(&self) -> &RuntimeLease {
+        &self.lease
+    }
+    pub fn sequence(&self) -> std::num::NonZeroU64 {
+        self.sequence
+    }
+}
 /// One Backend-owned blocking dialog incarnation within a service lifetime.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]

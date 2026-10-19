@@ -44,6 +44,7 @@ pub struct SettingsFailure {
 
 #[derive(Clone, Debug, Default)]
 pub struct SessionSettings {
+    pub(crate) bootstrap_read: Option<(u64, u64, String)>,
     pub context: u64,
     pub confirmed: Option<SelectionSnapshot>,
     pub runtime_confirmed: bool,
@@ -111,6 +112,7 @@ impl SessionSettings {
     }
 
     pub fn begin(&mut self, stage: SettingsStage, now: Instant) -> u64 {
+        self.bootstrap_read = None;
         self.context = self.context.wrapping_add(1).max(1);
         self.failure = None;
         self.operation = Some(SettingsOperation {
@@ -123,6 +125,7 @@ impl SessionSettings {
         self.context
     }
     pub fn fail(&mut self, kind: SettingsFailureKind, detail: impl Into<String>) {
+        self.bootstrap_read = None;
         self.operation = None;
         self.catalog_loading = false;
         self.failure = Some(SettingsFailure {
@@ -137,9 +140,11 @@ impl SessionSettings {
             .is_some_and(|op| op.state_done && op.levels_done && op.history_done)
         {
             self.operation = None;
+            self.bootstrap_read = None;
         }
     }
     pub fn invalidate_runtime(&mut self) {
+        self.bootstrap_read = None;
         if self.runtime_confirmed {
             self.local = self.confirmed.clone();
             self.local_explicit = false;

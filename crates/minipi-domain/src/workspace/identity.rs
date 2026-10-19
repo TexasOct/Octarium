@@ -145,6 +145,23 @@ impl WorkspaceFileId {
     pub fn as_path(&self) -> &Path {
         &self.0
     }
+
+    /// An explicitly requested absolute editor target. File services resolve
+    /// its canonical identity off-thread before opening or restoring it.
+    /// Navigator paths must continue to use `new` and remain workspace-relative.
+    pub fn from_absolute_path(path: impl AsRef<Path>) -> Result<Self, IdentityError> {
+        let path = path.as_ref();
+        if !path.is_absolute() || path.file_name().is_none() {
+            return Err(IdentityError::InvalidWorkspaceRelativePath);
+        }
+        let text = path
+            .to_str()
+            .ok_or(IdentityError::WorkspaceRelativePathNotUtf8)?;
+        if text.len() > 4096 || text.chars().any(char::is_control) {
+            return Err(IdentityError::InvalidWorkspaceRelativePath);
+        }
+        Ok(Self(path.to_path_buf()))
+    }
 }
 
 impl fmt::Display for WorkspaceFileId {
@@ -172,13 +189,18 @@ impl<'de> Deserialize<'de> for WorkspaceFileId {
         D: Deserializer<'de>,
     {
         let value = String::deserialize(deserializer)?;
-        Self::new(value).map_err(de::Error::custom)
+        if Path::new(&value).is_absolute() {
+            Self::from_absolute_path(value).map_err(de::Error::custom)
+        } else {
+            Self::new(value).map_err(de::Error::custom)
+        }
     }
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WorkspaceTabKey {
+    SubagentsBrowser,
     Session {
         #[serde(rename = "sessionId")]
         session_id: SessionId,

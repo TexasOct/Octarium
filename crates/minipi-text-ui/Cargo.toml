@@ -1,0 +1,10 @@
+[package]
+name = "minipi-text-ui"
+version.workspace = true
+edition.workspace = true
+[dependencies]
+minipi-ui.workspace = true
+gpui-kit.workspace = true
+markdown.workspace = true
+[dev-dependencies]
+gpui-kit = { version = "=0.7.0", features = ["test-support"] }

@@ -19,6 +19,8 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use std::time::{Duration, Instant};
 
+mod read;
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct StreamingMessage {
     pub blocks: BTreeMap<usize, ContentBlock>,
@@ -233,19 +235,11 @@ impl ConversationState {
 
     /// Work retained by extensions independently of the parent's busy state.
     pub fn has_retained_extension_work(&self) -> bool {
-        if let Some(liveness) = self.session_liveness {
-            if liveness.active {
-                return true;
-            }
-            if liveness.subagents_registered {
-                return false;
-            }
-        }
-        self.subagent_status_uncertain
-            || self
-                .subagents
-                .as_ref()
-                .is_some_and(SubagentSnapshot::blocks_parent_retirement)
+        read::has_retained_extension_work(
+            self.session_liveness,
+            self.subagent_status_uncertain,
+            self.subagents.as_ref(),
+        )
     }
 
     /// True when an explicit close must ask the user before dropping work.
@@ -264,16 +258,13 @@ impl ConversationState {
     }
 
     pub fn is_idle(&self) -> bool {
-        self.phase.is_finished()
-            && self.pending_extension_request.is_none()
-            && self.steering_queue.is_empty()
-            && self.follow_up_queue.is_empty()
-            && self.activities.values().all(|activity| {
-                !matches!(
-                    activity.state,
-                    ActivityState::Queued | ActivityState::Running | ActivityState::WaitingForInput
-                )
-            })
+        read::is_idle(
+            &self.phase,
+            self.pending_extension_request.is_some(),
+            &self.steering_queue,
+            &self.follow_up_queue,
+            &self.activities,
+        )
     }
 
     pub fn blocks_archive(&self) -> bool {

@@ -1,8 +1,0 @@
-{"file":".trellis/spec/backend/pi-rpc-gui-contract.md","reason":"Review extracted UI module boundaries against the project's layer ownership, session lifecycle, projection, persistence, and workspace contracts."}
-{"file":".trellis/spec/backend/gpui-window-chrome.md","reason":"Verify chrome extraction preserves OS-specific window options, drag regions, controls, and platform test requirements."}
-{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Check test moves preserve GPUI test macro isolation, frame scheduling boundaries, scoped shell selectors, and fixture constraints."}
-{"file":".trellis/spec/backend/workspace-switch-contract.md","reason":"Verify extracted workspace/session modules preserve two-phase switch sequencing, dock restore behavior, and stale result rejection."}
-{"file":".trellis/spec/guides/code-reuse-thinking-guide.md","reason":"Review shared components for real multi-consumer reuse and avoid unnecessary abstractions or duplicated helpers."}
-{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"Audit module dependencies for ownership leaks, local protocol decoding, and cross-layer contract duplication."}
-{"file":".trellis/spec/backend/ui-module-guidelines.md","reason":"Verify the final module tree, facade visibility, component ownership and test placement against the new enduring UI architecture spec."}
-{"file":".trellis/tasks/archive/2026-09/09-25-ui-module-hierarchy-refactor/research/baseline-validation.md","reason":"Compare final compiled test results and integration repairs against the recovered, passing pre-refactor baseline."}

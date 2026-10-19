@@ -4190,6 +4190,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "minipi-app-ui"
+version = "0.1.0"
+dependencies = [
+ "alacritty_terminal",
+ "gpui-kit",
+ "minipi-api",
+ "minipi-backend",
+ "minipi-domain",
+ "minipi-files-ui",
+ "minipi-i18n",
+ "minipi-sessions-ui",
+ "minipi-settings-ui",
+ "minipi-shell-ui",
+ "minipi-subagents-ui",
+ "minipi-terminal-ui",
+ "minipi-ui",
+ "minipi-ui-framework",
+ "minipi-workspace-ui",
+]
+
+[[package]]
 name = "minipi-backend"
 version = "0.1.0"
 dependencies = [
@@ -4212,9 +4233,24 @@ dependencies = [
 name = "minipi-desktop"
 version = "0.1.0"
 dependencies = [
+ "alacritty_terminal",
  "gpui-kit",
  "markdown",
+ "minipi-api",
+ "minipi-app-ui",
+ "minipi-backend",
+ "minipi-domain",
+ "minipi-files-ui",
+ "minipi-pi",
+ "minipi-sessions-ui",
+ "minipi-settings-ui",
+ "minipi-shell-ui",
+ "minipi-terminal-ui",
  "minipi-ui",
+ "minipi-ui-framework",
+ "minipi-workspace-ui",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -4223,6 +4259,20 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "minipi-files-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "minipi-backend",
+ "minipi-domain",
+ "minipi-i18n",
+ "minipi-syntax",
+ "minipi-ui",
+ "minipi-ui-framework",
+ "tempfile",
 ]
 
 [[package]]
@@ -4250,24 +4300,143 @@ dependencies = [
 ]
 
 [[package]]
-name = "minipi-ui"
+name = "minipi-sessions-ui"
 version = "0.1.0"
 dependencies = [
- "alacritty_terminal",
  "anyhow",
  "base64 0.22.1",
  "gpui-kit",
  "image",
- "libc",
- "markdown",
  "minipi-api",
  "minipi-backend",
  "minipi-domain",
  "minipi-i18n",
  "minipi-pi",
+ "minipi-test-support",
+ "minipi-text-ui",
+ "minipi-ui",
+ "minipi-ui-framework",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "minipi-settings-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "minipi-domain",
+ "minipi-i18n",
+ "minipi-syntax",
+ "minipi-ui",
+ "tempfile",
+]
+
+[[package]]
+name = "minipi-shell-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "minipi-ui",
+]
+
+[[package]]
+name = "minipi-subagents-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "minipi-api",
+ "minipi-backend",
+ "minipi-domain",
+ "minipi-i18n",
+ "minipi-pi",
+ "minipi-sessions-ui",
+ "minipi-test-support",
+ "minipi-text-ui",
+ "minipi-ui",
+ "minipi-ui-framework",
+ "serde_json",
+]
+
+[[package]]
+name = "minipi-syntax"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "syntect",
+ "tempfile",
+]
+
+[[package]]
+name = "minipi-terminal-ui"
+version = "0.1.0"
+dependencies = [
+ "alacritty_terminal",
+ "gpui-kit",
+ "minipi-domain",
+ "minipi-i18n",
+ "minipi-ui",
+ "minipi-ui-framework",
+ "minipi-workspace-ui",
+]
+
+[[package]]
+name = "minipi-test-support"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "minipi-api",
+ "minipi-backend",
+ "minipi-domain",
+ "minipi-pi",
+ "minipi-ui",
+]
+
+[[package]]
+name = "minipi-text-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "markdown",
+ "minipi-ui",
+]
+
+[[package]]
+name = "minipi-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "minipi-domain",
+ "minipi-syntax",
  "serde",
  "serde_json",
  "syntect",
+ "tempfile",
+]
+
+[[package]]
+name = "minipi-ui-framework"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "minipi-backend",
+ "minipi-domain",
+ "minipi-ui",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "minipi-workspace-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "minipi-backend",
+ "minipi-domain",
+ "minipi-i18n",
+ "minipi-ui",
+ "minipi-ui-framework",
+ "serde_json",
  "tempfile",
 ]
 

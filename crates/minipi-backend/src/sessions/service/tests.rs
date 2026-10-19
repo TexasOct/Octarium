@@ -26,6 +26,9 @@ use minipi_domain::workspace::WorkspaceId;
 
 type JobQueue = Arc<Mutex<VecDeque<WorkerJob>>>;
 
+mod controller_polling;
+mod controller_wake;
+
 fn typed_extension_reply() -> crate::pi::protocol::ExtensionUiResponse {
     crate::pi::protocol::ExtensionUiResponse::new(
         "dialog",
@@ -964,6 +967,37 @@ fn response(id: &SessionId, generation: u64, request: &str) -> RuntimeEvent {
     }
 }
 
+/// The former UI reservation assertion now exercises the canonical host. A
+/// second intent cannot replace its original token or schedule another start.
+#[test]
+fn controller_start_reservation_invariant_has_canonical_owner() {
+    use super::START_TIMEOUT;
+    use std::time::Instant;
+    let mut h = Harness::new();
+    let id = SessionId::new("controller-reservation-owner");
+    h.open(&id.0);
+    let token = 41;
+    let owned = h.service.sessions.get_mut(&id).unwrap();
+    assert!(
+        owned
+            .host
+            .reserve_start(token, Instant::now() + START_TIMEOUT)
+    );
+    assert!(
+        !owned
+            .host
+            .reserve_start(token + 1, Instant::now() + START_TIMEOUT)
+    );
+    assert_eq!(owned.host.start_token, Some(token));
+    assert_eq!(
+        h.service.ensure_runtime(&id, RecordedSelection::default()),
+        Ok(ExecutionReady::Starting)
+    );
+    assert_eq!(h.service.sessions[&id].host.start_token, Some(token));
+    assert!(h.jobs.lock().unwrap().is_empty());
+    assert_eq!(h.service.test_runtime().lock().unwrap().start_calls, 0);
+}
+
 /// A reservation is created before the worker attaches; only its matching
 /// completion may attach the generation.
 #[test]
@@ -1225,6 +1259,36 @@ fn exit_releases_only_its_exact_generation() {
     // A late exit for the released generation is a rejection, not a re-release.
     assert_eq!(
         harness.service.route_event(exited(&id, generation)),
+        RoutedExecutionEvent::Rejected
+    );
+}
+
+#[test]
+fn quarantined_generation_rejects_data_but_preserves_exact_exit_delivery() {
+    let mut h = Harness::new();
+    let id = SessionId::new("quarantined");
+    h.open(&id.0);
+    let generation = h.run_start(&id);
+    h.service.quarantine(&id, generation);
+    assert_eq!(
+        h.service.route_event(response(&id, generation, "blocked")),
+        RoutedExecutionEvent::Rejected
+    );
+    assert_eq!(
+        h.service.route_event(exited(&id, generation + 1)),
+        RoutedExecutionEvent::Rejected
+    );
+    assert_eq!(h.service.generation(&id), Some(generation));
+    assert_eq!(
+        h.service.route_event(exited(&id, generation)),
+        RoutedExecutionEvent::Released {
+            session_id: id.clone(),
+            generation,
+        }
+    );
+    assert_eq!(h.service.generation(&id), None);
+    assert_eq!(
+        h.service.route_event(exited(&id, generation)),
         RoutedExecutionEvent::Rejected
     );
 }

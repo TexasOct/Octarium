@@ -30,7 +30,35 @@ pub struct SavedHistory {
 
 pub fn read_saved_history(path: &Path, expected: &SessionId) -> Result<SavedHistory> {
     let file = File::open(path).with_context(|| format!("Could not read {}", path.display()))?;
-    let mut lines = BufReader::new(file).lines();
+    let mut reader = BufReader::new(file);
+    let (header, mut entries) = read_records(&mut reader, expected)?;
+    if header.version.unwrap_or(1) < 3 {
+        entries =
+            crate::pi::offline::normalize_saved(path, &expected.0).map_err(anyhow::Error::msg)?;
+    }
+    hydrate_records(path, expected, entries)
+}
+
+/// Decodes a captured current-format session file. The bounded saved-observer
+/// index is read separately using its existing ownership and revision rules.
+/// Legacy migration remains available through `read_saved_history`.
+pub fn read_saved_history_snapshot(
+    path: &Path,
+    expected: &SessionId,
+    bytes: &[u8],
+) -> Result<SavedHistory> {
+    let (header, entries) = read_records(BufReader::new(bytes), expected)?;
+    if header.version.unwrap_or(1) < 3 {
+        bail!("Read-only saved-history snapshots require version 3 or later");
+    }
+    hydrate_records(path, expected, entries)
+}
+
+fn read_records(
+    reader: impl BufRead,
+    expected: &SessionId,
+) -> Result<(SessionHeaderWire, Vec<Value>)> {
+    let mut lines = reader.lines();
     let header: Value = serde_json::from_str(&lines.next().context("Empty Pi session file")??)
         .context("Invalid Pi session header")?;
     let header: SessionHeaderWire = if header.is_object() {
@@ -55,10 +83,10 @@ pub fn read_saved_history(path: &Path, expected: &SessionId) -> Result<SavedHist
                 .with_context(|| format!("Invalid Pi session record at line {}", index + 2))?,
         );
     }
-    if header.version.unwrap_or(1) < 3 {
-        entries =
-            crate::pi::offline::normalize_saved(path, &expected.0).map_err(anyhow::Error::msg)?;
-    }
+    Ok((header, entries))
+}
+
+fn hydrate_records(path: &Path, expected: &SessionId, entries: Vec<Value>) -> Result<SavedHistory> {
     let leaf = entries
         .iter()
         .rev()
@@ -219,5 +247,87 @@ mod tests {
         let selection = read(&records);
         assert_eq!(selection.model.unwrap().id, "b");
         assert!(selection.preceding_model_change.is_none());
+    }
+
+    #[test]
+    fn saved_snapshot_uses_captured_records_after_the_source_is_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("session.jsonl");
+        let records = [
+            json!({"type":"session","version":3,"id":"s","cwd":"/workspace"}),
+            json!({"type":"model_change","id":"marker","parentId":null,"provider":"router","modelId":"auto"}),
+            json!({"type":"thinking_level_change","id":"thinking","parentId":"marker","thinkingLevel":"high"}),
+            json!({"type":"message","id":"question","parentId":"thinking","message":{"role":"user","content":"First exact message\nnext line 🦀"}}),
+            json!({"type":"model_change","id":"discarded","parentId":"question","provider":"p","modelId":"discarded"}),
+            json!({"type":"message","id":"answer","parentId":"question","message":{"role":"assistant","api":"physical","provider":"p","model":"a","content":[]}}),
+            json!({"type":"future-kind","id":"tail","parentId":"answer","unknown":{"nested":[true,"原始"]}}),
+        ];
+        let bytes = records
+            .iter()
+            .map(|record| format!("{record}\n"))
+            .collect::<String>()
+            .into_bytes();
+        std::fs::write(&file, &bytes).unwrap();
+        let saved = read_saved_history(&file, &SessionId::new("s")).unwrap();
+        let replacement = b"source replaced after capture\n";
+        std::fs::write(&file, replacement).unwrap();
+        let names_before = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect::<Vec<_>>();
+        let snapshot =
+            super::read_saved_history_snapshot(&file, &SessionId::new("s"), &bytes).unwrap();
+        assert_eq!(snapshot.batch, saved.batch);
+        assert_eq!(snapshot.selection, saved.selection);
+        assert_eq!(snapshot.batch.leaf_id.as_deref(), Some("tail"));
+        assert_eq!(
+            snapshot
+                .batch
+                .entries
+                .iter()
+                .map(|entry| entry.meta.raw.clone())
+                .collect::<Vec<_>>(),
+            records[1..]
+        );
+        assert_eq!(snapshot.selection.model.unwrap().id, "a");
+        assert_eq!(snapshot.selection.preceding_model_change.unwrap().id, "auto");
+        assert_eq!(snapshot.selection.thinking.unwrap().as_str(), "high");
+        assert!(snapshot.selection.has_messages);
+        assert!(snapshot.observation.snapshot.is_none());
+        assert!(!snapshot.observation.connected);
+        assert_eq!(std::fs::read(&file).unwrap(), replacement);
+        assert_eq!(
+            std::fs::read_dir(dir.path())
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .collect::<Vec<_>>(),
+            names_before
+        );
+    }
+
+    #[test]
+    fn saved_snapshot_rejects_legacy_without_opening_the_history_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("missing-session.jsonl");
+        for version in [None, Some(2)] {
+            let mut header = json!({"type":"session","id":"s","cwd":"/workspace"});
+            if let Some(version) = version {
+                header["version"] = json!(version);
+            }
+            let bytes = format!("{header}\n");
+            let error = super::read_saved_history_snapshot(
+                &file,
+                &SessionId::new("s"),
+                bytes.as_bytes(),
+            )
+            .err()
+            .expect("legacy snapshots require a read-only normalizer");
+            assert_eq!(
+                error.to_string(),
+                "Read-only saved-history snapshots require version 3 or later"
+            );
+            assert!(!file.exists());
+            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        }
     }
 }

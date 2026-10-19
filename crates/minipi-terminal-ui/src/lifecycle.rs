@@ -1,0 +1,261 @@
+//! Retains closing views until their runtime reports actual cleanup.
+use crate::{TerminalPanel, runtime::TerminalRuntime};
+use gpui_kit::{App, BackgroundExecutor, Entity, Task};
+use minipi_domain::workspace::{WorkspaceId, WorkspaceTerminalId};
+use std::{
+    collections::HashMap,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+/// The single deadline shared by every terminal in one deferred close.
+pub const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(3);
+
+/// Application-owned registry survives dock replacement and workspace selection.
+pub struct TerminalRegistry<R: TerminalRuntime> {
+    panels: HashMap<(WorkspaceId, WorkspaceTerminalId), Entity<TerminalPanel<R>>>,
+    retiring: RetiringTerminals<R>,
+    shutdown_started: bool,
+    shutdown_ready: bool,
+}
+impl<R: TerminalRuntime> Default for TerminalRegistry<R> {
+    fn default() -> Self {
+        Self {
+            panels: HashMap::new(),
+            retiring: RetiringTerminals::default(),
+            shutdown_started: false,
+            shutdown_ready: false,
+        }
+    }
+}
+
+/// The result of asking the registry to stop every retained terminal.
+pub enum DeferredClose {
+    /// Nothing is retained, or a previous deferred close already succeeded.
+    NotNeeded,
+    /// A deferred close is in flight and already owns every pending start task.
+    InProgress,
+    /// The caller must await `starts` before collecting runtimes.
+    Started { starts: Vec<Task<()>> },
+}
+
+/// What one reconciliation pass retained, polled, or detached.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Reconciliation {
+    /// A runtime in the active workspace reported terminal output.
+    pub changed: bool,
+    /// Detached dock slots the caller must forget in the dock, then persist.
+    pub detached: Vec<WorkspaceTerminalId>,
+}
+
+impl<R: TerminalRuntime> TerminalRegistry<R> {
+    /// Read the original retained panel without admitting another launch.
+    pub fn get(
+        &self,
+        workspace: &WorkspaceId,
+        id: &WorkspaceTerminalId,
+    ) -> Option<&Entity<TerminalPanel<R>>> {
+        self.panels.get(&(workspace.clone(), id.clone()))
+    }
+    pub fn settlements(&self, cx: &App) -> Vec<crate::settlement::StartSettlement<R>> {
+        self.panels()
+            .map(|panel| panel.read(cx).settlement())
+            .collect()
+    }
+    pub fn get_or_insert_with(
+        &mut self,
+        workspace: WorkspaceId,
+        id: WorkspaceTerminalId,
+        create: impl FnOnce() -> Entity<TerminalPanel<R>>,
+    ) -> Entity<TerminalPanel<R>> {
+        self.panels
+            .entry((workspace, id))
+            .or_insert_with(create)
+            .clone()
+    }
+    /// Reuse a retained panel without admitting another launch. Failed admission
+    /// leaves the key vacant, so a later explicit attempt can still succeed.
+    pub fn get_or_try_insert_with<E>(
+        &mut self,
+        workspace: WorkspaceId,
+        id: WorkspaceTerminalId,
+        create: impl FnOnce() -> Result<Entity<TerminalPanel<R>>, E>,
+    ) -> Result<Entity<TerminalPanel<R>>, E> {
+        use std::collections::hash_map::Entry;
+        match self.panels.entry((workspace, id)) {
+            Entry::Occupied(entry) => Ok(entry.get().clone()),
+            Entry::Vacant(entry) => Ok(entry.insert(create()?).clone()),
+        }
+    }
+    /// Launch admission: a closing application, an in-flight deferred close, and
+    /// a committing workspace switch each refuse another terminal.
+    pub fn admits_launch(&self, closing: bool, workspace_switch_committing: bool) -> bool {
+        !(closing || self.shutdown_started || workspace_switch_committing)
+    }
+    pub fn close(&mut self, workspace: &WorkspaceId, id: &WorkspaceTerminalId, cx: &mut App) {
+        if let Some(panel) = self.panels.remove(&(workspace.clone(), id.clone())) {
+            self.retiring.retire(panel, cx);
+        }
+    }
+    pub fn poll(&mut self, active: &WorkspaceId, cx: &mut App) -> bool {
+        self.retiring.poll(cx);
+        self.poll_active(active, cx)
+    }
+    /// Explicit resource closes remove retained panels, including hidden
+    /// workspaces. A panel of the active workspace whose dock slot vanished is a
+    /// detached slot the caller must forget; a panel whose workspace closed is
+    /// not. Retention until cleanup and active-only change polling match `poll`.
+    pub fn reconcile(
+        &mut self,
+        active: &WorkspaceId,
+        is_retained_workspace: impl Fn(&WorkspaceId) -> bool,
+        mounted: Option<&HashMap<WorkspaceTerminalId, bool>>,
+        cx: &mut App,
+    ) -> Reconciliation {
+        let mut outcome = Reconciliation::default();
+        if self.panels.is_empty() {
+            self.retiring.poll(cx);
+            return outcome;
+        }
+        let mut retired = Vec::new();
+        self.panels.retain(|(workspace, id), panel| {
+            let detached =
+                workspace == active && mounted.is_some_and(|slots| !slots.contains_key(id));
+            if is_retained_workspace(workspace) && !detached {
+                return true;
+            }
+            panel.update(cx, |panel, _| panel.request_close());
+            retired.push((panel.clone(), detached.then(|| id.clone())));
+            false
+        });
+        for (panel, detached) in retired {
+            if let Some(id) = detached {
+                outcome.detached.push(id);
+            }
+            self.retiring.retire(panel, cx);
+        }
+        self.retiring.poll(cx);
+        outcome.changed = self.poll_active(active, cx);
+        outcome
+    }
+    /// Includes hidden and already retiring terminals; the caller must await starts
+    /// before collecting runtimes and calling shutdown_until on a worker.
+    pub fn panels(&self) -> impl Iterator<Item = &Entity<TerminalPanel<R>>> {
+        self.panels.values().chain(self.retiring.panels.iter())
+    }
+    /// Retained runtimes, including hidden and already retiring terminals.
+    pub fn runtimes(&self, cx: &App) -> Vec<Arc<R>> {
+        self.panels()
+            .filter_map(|panel| panel.read(cx).runtime().cloned())
+            .collect()
+    }
+    /// Mark every retained terminal closing and hand out its pending start task.
+    /// A start still being composed must also be owned before the process exits.
+    pub fn begin_deferred_close(&mut self, cx: &mut App) -> DeferredClose {
+        if (self.panels.is_empty() && self.retiring.is_empty()) || self.shutdown_ready {
+            return DeferredClose::NotNeeded;
+        }
+        if self.shutdown_started {
+            return DeferredClose::InProgress;
+        }
+        self.shutdown_started = true;
+        let starts = self
+            .panels
+            .values()
+            .chain(self.retiring.panels.iter())
+            .filter_map(|panel| {
+                panel.update(cx, |panel, _| {
+                    panel.request_close();
+                    panel.take_start_task()
+                })
+            })
+            .collect();
+        DeferredClose::Started { starts }
+    }
+    /// Blocking worker step; only call after every pending start was awaited.
+    pub fn shutdown_all(&self, cx: &App, deadline: Instant) -> Result<(), String> {
+        shutdown_runtimes(self.runtimes(cx), deadline)
+    }
+    /// Success becomes readiness; a failure leaves the retained panels for retry
+    /// and the caller to report.
+    pub fn finish_deferred_close(&mut self, result: Result<(), String>) -> Result<(), String> {
+        if result.is_ok() {
+            self.shutdown_ready = true;
+        }
+        result
+    }
+    fn poll_active(&mut self, active: &WorkspaceId, cx: &mut App) -> bool {
+        let mut changed = false;
+        for ((workspace, _), panel) in &self.panels {
+            if workspace == active {
+                changed |= panel.update(cx, |panel, cx| panel.poll(cx));
+            }
+        }
+        changed
+    }
+}
+
+/// `starts` belong to every retained panel, including a shell still being
+/// composed; runtimes are collected only after they completed so nothing is
+/// missed. A worker thread shuts every runtime down under one shared deadline
+/// computed once that point was reached.
+pub async fn deferred_shutdown<R: TerminalRuntime>(
+    starts: Vec<Task<()>>,
+    executor: BackgroundExecutor,
+    runtimes: impl FnOnce() -> Vec<Arc<R>>,
+) -> Result<(), String> {
+    for start in starts {
+        start.await;
+    }
+    let runtimes = runtimes();
+    executor
+        .spawn(async move {
+            let deadline = Instant::now() + SHUTDOWN_DEADLINE;
+            shutdown_runtimes(runtimes, deadline)
+        })
+        .await
+}
+
+/// Every runtime receives the same deadline; failures are aggregated into one
+/// message instead of hiding later ones behind the first.
+pub fn shutdown_runtimes<R: TerminalRuntime>(
+    runtimes: Vec<Arc<R>>,
+    deadline: Instant,
+) -> Result<(), String> {
+    let mut failures = Vec::new();
+    for runtime in runtimes {
+        if let Err(error) = runtime.shutdown_until(deadline) {
+            failures.push(error);
+        }
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(failures.join("; "))
+    }
+}
+
+pub struct RetiringTerminals<R: TerminalRuntime> {
+    panels: Vec<Entity<TerminalPanel<R>>>,
+}
+impl<R: TerminalRuntime> Default for RetiringTerminals<R> {
+    fn default() -> Self {
+        Self { panels: Vec::new() }
+    }
+}
+impl<R: TerminalRuntime> RetiringTerminals<R> {
+    pub fn retire(&mut self, panel: Entity<TerminalPanel<R>>, cx: &mut App) {
+        panel.update(cx, |panel, _| panel.request_close());
+        self.panels.push(panel);
+    }
+    pub fn poll(&mut self, cx: &App) {
+        self.panels
+            .retain(|panel| !panel.read(cx).cleanup_finished());
+    }
+    pub fn is_empty(&self) -> bool {
+        self.panels.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -5,6 +5,7 @@ pub mod commands;
 pub mod error;
 pub mod events;
 pub mod files;
+pub mod history_preview;
 pub mod identity;
 pub mod queries;
 pub mod requests;

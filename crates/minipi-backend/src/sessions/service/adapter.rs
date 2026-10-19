@@ -126,6 +126,10 @@ pub type WorkerJob = Box<dyn FnOnce() + Send + 'static>;
 pub struct WorkerSpawner(Arc<dyn Fn(WorkerJob) + Send + Sync>);
 
 impl WorkerSpawner {
+    /// Selects an executor for owned jobs, such as a thread pool or bounded queue.
+    pub fn new(spawn: impl Fn(WorkerJob) + Send + Sync + 'static) -> Self {
+        Self(Arc::new(spawn))
+    }
     pub fn threaded() -> Self {
         Self(Arc::new(|job| {
             let _ = thread::spawn(job);

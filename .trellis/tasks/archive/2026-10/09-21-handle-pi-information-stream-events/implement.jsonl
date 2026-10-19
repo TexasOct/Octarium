@@ -1,6 +1,0 @@
-{"file":".trellis/spec/backend/pi-rpc-gui-contract.md","reason":"Defines Pi/session ownership, decode-once boundaries, unknown fallback behavior, cursor recovery, and required validation."}
-{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"Requires one typed owner and one replay reducer for append-only event-log projections across protocol, domain, and UI layers."}
-{"file":".trellis/spec/guides/code-reuse-thinking-guide.md","reason":"Prevents repeated raw payload extraction and requires reducer-owned state transitions."}
-{"file":".trellis/tasks/09-20-gpui-kit-pi-agent-gui-prototype/research/pi-rpc.md","reason":"Records the installed Pi RPC, session-entry, custom-message, and extension UI contracts used by the prototype."}
-{"file":".trellis/tasks/archive/2026-10/09-21-handle-pi-information-stream-events/research/async-activity-contracts.md","reason":"Records the installed background-task and subagent structured lifecycle payloads and stable correlation identifiers."}
-{"file":".trellis/tasks/archive/2026-10/09-21-handle-pi-information-stream-events/research/completion-review.md","reason":"Records final reducer test/source linkage and the accepted shelf-presentation amendment for task closure."}

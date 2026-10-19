@@ -1,4 +1,0 @@
-{"file":".trellis/spec/backend/index.md","reason":"Backend implementation spec entry point."}
-{"file":".trellis/spec/backend/pi-rpc-gui-contract.md","reason":"Project/workspace/session identity and persistence boundary contract."}
-{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"The state model spans identity, persistence, resource and UI boundaries."}
-{"file":".trellis/tasks/09-21-workspace-multi-pane-interaction/research/implementation-context.md","reason":"Current architecture and selected DockArea/persistence integration evidence."}

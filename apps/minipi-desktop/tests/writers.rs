@@ -1,0 +1,222 @@
+use minipi_app_ui::{
+    persistence::{CloseFlushOutcome, CloseWriter, WriterFinalization, WriterOutcome},
+    ports::StartupPort,
+};
+use minipi_backend::{
+    app::{AppServices, StartupConfig},
+    persistence::{PersistenceCoordinator, UiMetadataStore, UiStateV3},
+};
+use minipi_desktop::{persistence::LocalClientWriter, startup::LocalStartup};
+use std::time::{Duration, Instant};
+
+#[gpui_kit::test]
+fn actual_paired_writers_retire_through_app(cx: &mut gpui_kit::TestAppContext) {
+    use minipi_app_ui::client::ClientPreferencesWriter;
+    use minipi_app_ui::persistence::PairedCloseWriters;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("metadata.json");
+    let mut resources = LocalStartup(AppServices::from_config(StartupConfig {
+        metadata_path: path.clone(),
+        session_root_override: None,
+    }))
+    .resolve(1);
+    assert!(resources.writer.activated.is_some());
+    let metadata_store = UiMetadataStore::new(path.clone());
+    let drafts = minipi_backend::persistence::DraftStore::for_metadata_path(&path);
+    let adopted = minipi_backend::app::read_adopted_split(&metadata_store, &drafts).unwrap();
+    let client_store = minipi_backend::persistence::ClientPreferenceStore::new(
+        minipi_backend::persistence::paths_for_metadata_store(&metadata_store),
+        adopted.generation.clone(),
+    );
+    let mut preferences = client_store.load().unwrap();
+    preferences.locale_override = Some("zh-CN".into());
+    resources
+        .writer
+        .schedule_preferences(minipi_app_ui::client::Preferences {
+            appearance: preferences.appearance,
+            theme_preset: preferences.theme_preset,
+            locale_override: preferences.locale_override.clone(),
+        })
+        .unwrap();
+    let fonts = minipi_domain::settings::fonts::FontPreferences::default();
+    resources.writer.schedule_fonts(fonts.clone()).unwrap();
+    resources
+        .writer
+        .schedule_syntax_theme(minipi_domain::settings::syntax::SyntaxThemePatch::Light(
+            Some("InspiredGitHub".into()),
+        ))
+        .unwrap();
+    resources
+        .writer
+        .schedule_navigation(minipi_app_ui::client::Navigation {
+            project_order: vec![],
+            workspace_order: vec![],
+            active_workspace: None,
+        })
+        .unwrap();
+    let revision = resources
+        .writer
+        .legacy
+        .0
+        .schedule(UiStateV3::default())
+        .unwrap();
+    let result = resources.writer.retire_until(
+        cx.background_executor.clone(),
+        Instant::now() + Duration::from_secs(2),
+    );
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let outcome = loop {
+        cx.background_executor
+            .advance_clock(Duration::from_millis(2));
+        cx.run_until_parked();
+        if let Ok(outcome) = result.try_recv() {
+            break outcome;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    };
+    assert_eq!(outcome, CloseFlushOutcome::Persisted { revision });
+    assert!(path.exists());
+    assert_eq!(client_store.load().unwrap(), preferences);
+    let published = minipi_backend::app::read_adopted_split(&metadata_store, &drafts).unwrap();
+    assert_eq!(published.generation, adopted.generation);
+    assert_eq!(published.backend_id, adopted.backend_id);
+    assert_eq!(metadata_store.load().unwrap(), UiStateV3::default());
+    let backend = resources.owner.as_ref().unwrap().0.backend_id();
+    let navigation = published
+        .published
+        .client_state
+        .backends
+        .iter()
+        .find(|state| &state.backend_id == backend)
+        .unwrap();
+    assert!(navigation.project_order.is_empty());
+    assert!(navigation.workspace_order.is_empty());
+    assert!(published.published.client_state.active_workspace.is_none());
+    assert_eq!(client_store.load_fonts().unwrap(), fonts);
+    assert_eq!(
+        client_store.load_syntax_themes().unwrap().light.as_deref(),
+        Some("InspiredGitHub")
+    );
+    assert!(result.try_recv().is_err());
+    assert!(matches!(
+        result.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Disconnected)
+    ));
+}
+
+#[test]
+fn real_store_failure_and_expired_deadline_remain_terminal_until_physical_join() {
+    for expired in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let blocked = dir.path().join("blocked");
+        std::fs::write(&blocked, "not a directory").unwrap();
+        let mut writer =
+            PersistenceCoordinator::new(UiMetadataStore::new(blocked.join("metadata.json")));
+        writer.schedule(UiStateV3::default()).unwrap();
+        let deadline = if expired {
+            Instant::now() - Duration::from_millis(1)
+        } else {
+            Instant::now() + Duration::from_secs(2)
+        };
+        let mut finalizer = LocalClientWriter(writer).begin_finalization(deadline);
+        let limit = Instant::now() + Duration::from_secs(3);
+        let mut terminal = None;
+        while !finalizer.retirement_complete() {
+            if let Some(outcome) = finalizer.poll() {
+                if let Some(previous) = &terminal {
+                    assert_eq!(previous, &outcome);
+                }
+                terminal = Some(outcome);
+            }
+            assert!(Instant::now() < limit);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let outcome = finalizer.poll().unwrap();
+        if expired {
+            assert_eq!(outcome, WriterOutcome::TimedOut);
+        } else {
+            assert!(matches!(outcome, WriterOutcome::Failed { .. }));
+        }
+        assert_eq!(finalizer.poll(), Some(outcome));
+    }
+}
+
+#[gpui_kit::test]
+fn paired_capability_preserves_supplied_expired_deadline(cx: &mut gpui_kit::TestAppContext) {
+    use minipi_app_ui::persistence::PairedCloseWriters;
+    let dir = tempfile::tempdir().unwrap();
+    let resources = LocalStartup(AppServices::from_config(StartupConfig {
+        metadata_path: dir.path().join("metadata.json"),
+        session_root_override: None,
+    }))
+    .resolve(2);
+    assert!(resources.writer.activated.is_some());
+    let result = resources.writer.retire_until(
+        cx.background_executor.clone(),
+        Instant::now() - Duration::from_millis(1),
+    );
+    let limit = Instant::now() + Duration::from_secs(3);
+    let outcome = loop {
+        cx.background_executor
+            .advance_clock(Duration::from_millis(2));
+        cx.run_until_parked();
+        if let Ok(outcome) = result.try_recv() {
+            break outcome;
+        }
+        assert!(Instant::now() < limit);
+        std::thread::yield_now();
+    };
+    assert_eq!(outcome, CloseFlushOutcome::Failed { reason: "timed out after 2 seconds waiting for client preference shutdown; timed out after 2 seconds waiting for GUI metadata shutdown".into() });
+    assert!(matches!(
+        result.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Disconnected)
+    ));
+}
+
+#[gpui_kit::test]
+fn app_delivery_reports_actual_store_failure_and_expiry(cx: &mut gpui_kit::TestAppContext) {
+    for expired in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let blocked = dir.path().join("blocked");
+        std::fs::write(&blocked, "not a directory").unwrap();
+        let mut writer =
+            PersistenceCoordinator::new(UiMetadataStore::new(blocked.join("metadata.json")));
+        writer.schedule(UiStateV3::default()).unwrap();
+        let deadline = if expired {
+            Instant::now() - Duration::from_millis(1)
+        } else {
+            Instant::now() + Duration::from_secs(2)
+        };
+        let result = minipi_app_ui::persistence::retire_close_writers(
+            cx.background_executor.clone(),
+            None::<minipi_desktop::persistence::LocalPreferenceWriter>,
+            LocalClientWriter(writer),
+            deadline,
+        );
+        let limit = Instant::now() + Duration::from_secs(3);
+        let outcome = loop {
+            cx.background_executor
+                .advance_clock(Duration::from_millis(2));
+            cx.run_until_parked();
+            if let Ok(outcome) = result.try_recv() {
+                break outcome;
+            }
+            assert!(Instant::now() < limit);
+            std::thread::yield_now();
+        };
+        let CloseFlushOutcome::Failed { reason } = outcome else {
+            panic!("failed native writer reported success");
+        };
+        if expired {
+            assert_eq!(
+                reason,
+                "timed out after 2 seconds waiting for GUI metadata shutdown"
+            );
+        } else {
+            assert!(!reason.is_empty());
+            assert!(!reason.contains("timed out"));
+        }
+        assert!(result.try_recv().is_err());
+    }
+}

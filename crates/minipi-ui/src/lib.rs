@@ -1,9 +1,8 @@
 #![recursion_limit = "512"]
 
-pub mod app;
-use minipi_backend::{files, persistence, sessions, settings, workspaces};
-use minipi_domain as domain;
-use minipi_i18n as i18n;
-use minipi_pi as pi;
+pub mod components;
+pub mod file_editor;
+pub mod panel;
 pub mod theme;
-pub mod ui;
+
+pub mod syntax;

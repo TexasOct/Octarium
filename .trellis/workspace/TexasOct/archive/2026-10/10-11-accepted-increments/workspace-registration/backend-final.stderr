@@ -1,3 +1,0 @@
-   Compiling minipi-backend v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-backend)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.65s
-     Running unittests src/lib.rs (/tmp/mpi-check/target/debug/build/minipi-backend/534efceab50dcb4e/out/minipi_backend-534efceab50dcb4e)

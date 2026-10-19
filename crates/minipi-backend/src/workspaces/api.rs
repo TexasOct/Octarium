@@ -80,6 +80,23 @@ pub struct WorkspaceRegistryKey {
 }
 
 impl WorkspaceRegistryAdapter {
+    /// Nonblocking UI capture of the current registry identity. Final durable
+    /// removal revalidates this complete authority on the background worker.
+    pub fn capture_current_authority(
+        &self,
+    ) -> Result<minipi_api::commands::CapturedRegistryAuthority, BackendError> {
+        let guard = self
+            .state
+            .try_lock()
+            .map_err(|_| BackendError::new(ErrorCode::Busy, "registry capture unavailable"))?;
+        Ok(minipi_api::commands::CapturedRegistryAuthority {
+            backend_id: guard.state.backend_id.clone(),
+            generation: guard.generation.clone(),
+            revision: guard.state.revision,
+            projects: guard.state.projects.clone(),
+            workspaces: guard.state.workspaces.clone(),
+        })
+    }
     /// Nonblocking, in-memory publication fence for the original application
     /// owner's deferred GUI cleanup. The caller must still match its captured
     /// owner/controller/resources. No disk access or split-store waits here.
@@ -276,7 +293,7 @@ impl WorkspaceRegistryAdapter {
     }
 
     /// Backend/background-only durable observation. Never call from GPUI.
-    pub(crate) fn capture_release_authority(
+    pub fn capture_release_authority(
         &self,
     ) -> Result<minipi_api::commands::CapturedRegistryAuthority, BackendError> {
         self.with_release_registry(None, |current| {

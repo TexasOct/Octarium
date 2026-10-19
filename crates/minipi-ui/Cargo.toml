@@ -7,28 +7,23 @@ edition.workspace = true
 name = "minipi_ui"
 
 [dependencies]
-minipi-api.workspace = true
+minipi-syntax.workspace = true
+syntect = { version = "=5.3.0", default-features = false, features = ["default-onig"] }
 minipi-domain.workspace = true
-minipi-pi.workspace = true
-minipi-i18n.workspace = true
-minipi-backend.workspace = true
 gpui-kit.workspace = true
-markdown.workspace = true
-base64.workspace = true
-image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff"] }
-anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-libc.workspace = true
-alacritty_terminal.workspace = true
-syntect = { version = "=5.3.0", default-features = false, features = ["default-onig"] }
 
 [dev-dependencies]
-minipi-backend = { workspace = true, features = ["test-support"] }
-gpui-kit = { version = "=0.7.0", features = ["test-support"] }
 tempfile.workspace = true
+gpui-kit = { version = "=0.7.0", features = ["test-support"] }
 
 [[test]]
 name = "native_markdown_width"
 path = "tests/native_markdown_width.rs"
+harness = false
+
+[[test]]
+name = "native_input_width"
+path = "tests/native_input_width.rs"
 harness = false

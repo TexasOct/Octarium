@@ -23,6 +23,76 @@ fn backend_id() -> BackendId {
     BackendId::parse("local-client-store").unwrap()
 }
 
+#[test]
+fn fonts_default_on_old_documents_and_coalesce_without_erasing_other_preferences() {
+    use crate::persistence::ClientPreferenceCoordinator;
+    use minipi_domain::settings::fonts::{FontPreferences, FontTarget};
+    let dir = tempdir().unwrap();
+    let (store, paths, client_path, legacy) = activated(dir.path());
+    let backend_before = fs::read(paths.backend_state_path("gen-one")).unwrap();
+    let legacy_before = fs::read(&legacy).unwrap();
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&fs::read(&client_path).unwrap()).unwrap();
+    json.as_object_mut().unwrap().remove("fonts");
+    fs::write(&client_path, serde_json::to_vec(&json).unwrap()).unwrap();
+    assert_eq!(store.load_fonts().unwrap(), FontPreferences::default());
+    let mut fonts = FontPreferences {
+        unified: Some("Shared".into()),
+        file: Some("Code".into()),
+        ..Default::default()
+    };
+    let mut writer = ClientPreferenceCoordinator::new(store.clone());
+    writer.schedule_fonts(fonts.clone()).unwrap();
+    writer
+        .schedule(ClientPreferences::new(
+            AppearancePreference::Dark,
+            ThemePreset::Violet,
+            Some("zh-CN".into()),
+        ))
+        .unwrap();
+    writer.flush(Duration::from_secs(2)).unwrap();
+    assert_eq!(store.load_fonts().unwrap(), fonts);
+    assert_eq!(store.load().unwrap().appearance, AppearancePreference::Dark);
+    fonts.set(FontTarget::Terminal, Some("Terminal".into()));
+    writer
+        .schedule(ClientPreferences::new(
+            AppearancePreference::Light,
+            ThemePreset::Blue,
+            None,
+        ))
+        .unwrap();
+    writer.schedule_fonts(fonts.clone()).unwrap();
+    writer.flush(Duration::from_secs(2)).unwrap();
+    assert_eq!(store.load_fonts().unwrap(), fonts);
+    assert_eq!(store.load().unwrap().theme_preset, ThemePreset::Blue);
+    writer.schedule_fonts(FontPreferences::default()).unwrap();
+    writer.shutdown(Duration::from_secs(2)).unwrap();
+    assert_eq!(store.load_fonts().unwrap(), FontPreferences::default());
+    assert_eq!(
+        fs::read(paths.backend_state_path("gen-one")).unwrap(),
+        backend_before
+    );
+    assert_eq!(fs::read(legacy).unwrap(), legacy_before);
+}
+
+#[test]
+fn invalid_font_patch_preserves_the_activated_document() {
+    use minipi_domain::settings::fonts::FontPreferences;
+    let dir = tempdir().unwrap();
+    let (store, _, client_path, _) = activated(dir.path());
+    let before = fs::read(&client_path).unwrap();
+    assert_eq!(
+        store.apply_fonts(FontPreferences {
+            ui: Some("invalid\nfont".into()),
+            ..Default::default()
+        }),
+        Err(ClientPreferenceError::Client(
+            crate::persistence::ClientStateError::InvalidFont
+        ))
+    );
+    assert_eq!(fs::read(&client_path).unwrap(), before);
+}
+
 fn await_client_flush(receipt: &mut crate::persistence::ClientFlushReceipt) -> Result<u64, String> {
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
     loop {
@@ -878,6 +948,39 @@ fn canonical_file_patch_rechecks_alias_scope_and_refuses_stale_targets() {
     assert_eq!(
         fs::read(paths.backend_state_path("gen-one")).unwrap(),
         backend_before
+    );
+}
+
+#[test]
+fn external_editor_language_patch_roundtrips_in_its_owning_workspace() {
+    use crate::files::WorkspaceService;
+    let dir = tempdir().unwrap();
+    let (store, _, _, _) = activated(dir.path());
+    let workspace = WorkspaceId::parse("ws-one").unwrap();
+    let service = WorkspaceService::for_workspace(dir.path(), workspace.clone()).unwrap();
+    let outside = tempdir().unwrap();
+    let path = outside.path().join("external.rs");
+    fs::write(&path, "fn main() {}\n").unwrap();
+    let patch = store
+        .file_language_patch(&workspace, &service, &path, Some("source.rust".into()))
+        .unwrap();
+    assert_eq!(patch.file_id().as_path(), path.canonicalize().unwrap());
+    let file = patch.file_id().clone();
+    store.apply_file_language_patch(patch).unwrap();
+    assert_eq!(
+        store.load_file_languages(&workspace).unwrap().get(&file),
+        Some("source.rust")
+    );
+    store
+        .apply_file_language_patch(
+            store
+                .file_language_patch(&workspace, &service, &path, None)
+                .unwrap(),
+        )
+        .unwrap();
+    assert_eq!(
+        store.load_file_languages(&workspace).unwrap().get(&file),
+        None
     );
 }
 

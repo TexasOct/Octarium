@@ -1,0 +1,240 @@
+//! Typed feature mutations. Original controller receipts/captures remain owned there.
+use super::super::controller::{
+    CloseIntentKey, CommandFeedback, DrainResult, OpenResult, TypedCatalogOutcome,
+};
+use super::super::resource::{CloseRequest, StopDirective};
+use super::SessionsHandle;
+use crate::domain::{SessionId, SessionSummary};
+use gpui_kit::{AppContext, Window};
+use minipi_domain::session::subagents::observation::{ObservationSteerRequest, ObservationTarget};
+use std::time::Instant;
+
+impl SessionsHandle {
+    /// Retain a panel without selecting its session or changing window focus.
+    /// Use the caller's actual Window/App update boundary, as for `open`.
+    /// Existing IDs retain their original resource, drafts and initial choices;
+    /// `OpenResult::Focused` means already retained and performs no activation.
+    pub fn open_retained<C: AppContext>(
+        &self,
+        summary: SessionSummary,
+        initial: Option<minipi_api::commands::SessionInitialState>,
+        window: &mut Window,
+        cx: &mut C,
+    ) -> Result<OpenResult, CommandFeedback> {
+        let id = summary.id.clone();
+        let (result, panel) = {
+            let mut controller = self
+                .controller
+                .try_borrow_mut()
+                .map_err(|_| CommandFeedback::Busy)?;
+            let result = controller.open_retained_initialized(summary, initial, window, cx);
+            (result, controller.panel(&id).cloned())
+        };
+        if result == OpenResult::Opened {
+            self.bind_panel_actions(&panel.expect("new retained panel"), cx);
+        }
+        Ok(result)
+    }
+
+    /// Dispatches through the composer's retained typed settings command owner.
+    /// The resulting selection is adopted from service observations.
+    pub fn settings_intent<C: AppContext>(
+        &self,
+        id: &SessionId,
+        intent: minipi_api::commands::SettingsIntent,
+        cx: &mut C,
+    ) {
+        self.controller.borrow_mut().settings_intent(id, intent, cx);
+    }
+
+    /// Admits a dormant display-title update through the retained service owner.
+    /// Admission is separate from its terminal receipt and observed title.
+    pub fn set_session_title(
+        &self,
+        id: &SessionId,
+        name: Option<String>,
+    ) -> Result<(), CommandFeedback> {
+        self.controller.borrow_mut().set_session_title(id, name)
+    }
+
+    /// Admits post-open process attachment without a prompt or title change.
+    /// The original receipt stays owned until settlement; generation and runtime
+    /// state are adopted from service observations. Admission is not readiness.
+    pub fn ensure_session_runtime(&self, id: &SessionId) -> Result<(), CommandFeedback> {
+        self.controller
+            .try_borrow_mut()
+            .map_err(|_| CommandFeedback::Busy)?
+            .ensure_session_runtime(id)
+    }
+
+    /// Submits composer text through the retained session's typed command path.
+    pub fn submit_prompt<C: AppContext>(
+        &self,
+        id: &SessionId,
+        text: &str,
+        cx: &mut C,
+    ) -> Result<String, CommandFeedback> {
+        self.controller.borrow_mut().submit_prompt(id, text, cx)
+    }
+
+    pub(crate) fn queue_action<C: AppContext>(
+        &self,
+        id: &SessionId,
+        target: super::super::controller::QueueTarget,
+        action: super::super::controller::QueueAction,
+        cx: &mut C,
+    ) -> Result<(), CommandFeedback> {
+        self.controller
+            .borrow_mut()
+            .queue_action(id, target, action, cx)
+    }
+    pub fn open_retained_initialized<C: AppContext>(
+        &self,
+        summary: SessionSummary,
+        initial: Option<minipi_api::commands::SessionInitialState>,
+        window: &mut Window,
+        cx: &mut C,
+    ) -> OpenResult {
+        self.controller
+            .borrow_mut()
+            .open_retained_initialized(summary, initial, window, cx)
+    }
+
+    /// Focuses an existing retained UI session and updates its active presentation.
+    pub fn focus<C: AppContext>(&self, id: &SessionId, cx: &mut C) -> bool {
+        self.controller.borrow_mut().focus(id, cx)
+    }
+
+    pub fn drain<C: AppContext>(&self, cx: &mut C) -> DrainResult {
+        self.controller.borrow_mut().drain(cx)
+    }
+    /// Reconcile the original controller without panicking while another
+    /// retained consumer holds an observation lease. Busy consumes no work.
+    pub fn try_drain<C: AppContext>(&self, cx: &mut C) -> Result<DrainResult, CommandFeedback> {
+        self.controller
+            .try_borrow_mut()
+            .map_err(|_| CommandFeedback::Busy)
+            .map(|mut controller| controller.drain(cx))
+    }
+    pub fn suspend_backend_observations(&self) {
+        self.controller.borrow_mut().suspend_backend_observations();
+    }
+    pub fn discover_typed_catalog(&self, generation: u64) -> Result<(), minipi_api::BackendError> {
+        self.controller
+            .borrow_mut()
+            .discover_typed_catalog(generation)
+    }
+    pub fn poll_typed_catalog(&self) -> Option<TypedCatalogOutcome> {
+        self.controller.borrow_mut().poll_typed_catalog()
+    }
+    pub fn request_close<C: AppContext>(
+        &self,
+        id: &SessionId,
+        now: Instant,
+        cx: &mut C,
+    ) -> Option<CloseRequest> {
+        self.controller.borrow_mut().request_close(id, now, cx)
+    }
+    pub fn request_close_until<C: AppContext>(
+        &self,
+        id: &SessionId,
+        now: Instant,
+        deadline: Option<Instant>,
+        cx: &mut C,
+    ) -> Option<CloseRequest> {
+        self.controller
+            .borrow_mut()
+            .request_close_until(id, now, deadline, cx)
+    }
+    /// Native all-resource preflight never auto-commits an idle session. The
+    /// original preparation must survive capture, cancellation and final commit.
+    pub fn prepare_native_close<C: AppContext>(
+        &self,
+        id: &SessionId,
+        now: Instant,
+        deadline: Instant,
+        cx: &mut C,
+    ) -> Option<CloseRequest> {
+        self.controller
+            .borrow_mut()
+            .prepare_native_close(id, now, deadline, cx)
+    }
+    pub fn cancel_close<C: AppContext>(&self, id: &SessionId, cx: &mut C) -> bool {
+        self.controller.borrow_mut().cancel_close(id, cx)
+    }
+    pub fn confirm_stop_and_close<C: AppContext>(
+        &self,
+        id: &SessionId,
+        now: Instant,
+        cx: &mut C,
+    ) -> Result<StopDirective, CommandFeedback> {
+        self.controller
+            .borrow_mut()
+            .confirm_stop_and_close(id, now, cx)
+    }
+    pub fn cancel_close_intent<C: AppContext>(&self, key: &CloseIntentKey, cx: &mut C) -> bool {
+        self.controller
+            .try_borrow_mut()
+            .is_ok_and(|mut controller| controller.cancel_close_intent(key, cx))
+    }
+    pub fn withdraw_native_preparation<C: AppContext>(&self, id: &SessionId, cx: &mut C) -> bool {
+        self.controller
+            .borrow_mut()
+            .withdraw_native_preparation(id, cx)
+    }
+    pub fn commit_close_intent<C: AppContext>(
+        &self,
+        key: &CloseIntentKey,
+        now: Instant,
+        cx: &mut C,
+    ) -> Result<StopDirective, CommandFeedback> {
+        self.controller
+            .try_borrow_mut()
+            .map_err(|_| CommandFeedback::Busy)?
+            .commit_close_intent(key, now, cx)
+    }
+    pub fn commit_prepared_close<C: AppContext>(
+        &self,
+        key: &CloseIntentKey,
+        token: &minipi_api::identity::PreparationToken,
+        lease: &Option<minipi_api::identity::RuntimeLease>,
+        now: Instant,
+        cx: &mut C,
+    ) -> Result<StopDirective, CommandFeedback> {
+        self.controller
+            .borrow_mut()
+            .commit_prepared_close(key, token, lease, now, cx)
+    }
+    pub fn try_cancel_inspection(
+        &self,
+        id: &SessionId,
+        request: &str,
+    ) -> Result<(), CommandFeedback> {
+        self.controller
+            .try_borrow_mut()
+            .map_err(|_| CommandFeedback::Busy)?
+            .cancel_inspection(id, request);
+        Ok(())
+    }
+    pub fn try_begin_child_steering(
+        &self,
+        id: &SessionId,
+        target: ObservationTarget,
+        text: String,
+    ) -> Result<ObservationSteerRequest, CommandFeedback> {
+        self.controller
+            .try_borrow_mut()
+            .map_err(|_| CommandFeedback::Busy)?
+            .begin_child_steering(id, target, text)
+    }
+    pub fn try_refresh_child_control_receipt(
+        &self,
+        id: &SessionId,
+        request: &ObservationSteerRequest,
+    ) -> Result<(), CommandFeedback> {
+        self.controller
+            .try_borrow_mut()
+            .map_err(|_| CommandFeedback::Busy)?
+            .refresh_child_control_receipt(id, request)
+    }
+}

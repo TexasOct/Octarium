@@ -1,0 +1,605 @@
+//! One retained session surface, transferred between workspace hosts.
+use crate::{
+    domain::SessionId,
+    i18n::{
+        I18n,
+        message::{MessageId, UiValue},
+    },
+    theme,
+};
+use gpui_kit::base::SelectableText;
+use gpui_kit::component::{
+    Disableable as _, Icon, IconName, StyledExt as _,
+    button::{Button, ButtonCustomVariant, ButtonVariants as _},
+};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    Animation, AnimationExt as _, App, Bounds, Context, Entity, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, TestSupportExt as _,
+    Transformation, Window, canvas, div, fill, linear, percentage, point, px, size,
+};
+use minipi_domain::{
+    session::subagents::{
+        SubagentInspection, SubagentInspectionRequest, SubagentInspectionTarget, SubagentSnapshot,
+        SubagentState,
+    },
+    settings::locale::SupportedLocale,
+};
+use minipi_sessions_ui::{
+    InspectionDispatchState, SessionObservation, SubagentInspectionSink, WeakSessionsHandle,
+};
+use minipi_ui::components::controls::icon_action;
+use std::{collections::HashSet, rc::Rc, time::Duration};
+mod control;
+mod details;
+mod model;
+#[cfg(test)]
+mod tests;
+mod tree;
+use minipi_domain::session::subagents::observation::{
+    ObservationFreshness, ObservationIdentity, ObservationInspection, ObservationSnapshot,
+};
+use model::{DetailTab, Row};
+
+// M3 Dock children: 10 px margin + 1 px guide + 8 px padding.
+const TREE_ADVANCE: f32 = 19.;
+// The reference has a 52px minimum; its 50px selector plus 2px
+// top/bottom row padding measures 54px in the browser.
+const ROW_HEIGHT: f32 = 54.;
+
+pub struct SubagentsSurface {
+    id: SessionId,
+    resource: SessionObservation,
+    controller: WeakSessionsHandle,
+    sink: SubagentInspectionSink,
+    snapshot: Option<SubagentSnapshot>,
+    observed: Option<ObservationSnapshot>,
+    observation_connected: bool,
+    protocol_error: Option<String>,
+    collapsed: HashSet<String>,
+    selected: Option<Row>,
+    tab: DetailTab,
+    request: Option<SubagentInspectionRequest>,
+    reply: Option<SubagentInspection>,
+    observed_reply: Option<ObservationInspection>,
+    failure: Option<String>,
+    loading: bool,
+    stale: bool,
+    focus: FocusHandle,
+    scroll: ScrollHandle,
+    detail_scroll: ScrollHandle,
+    i18n: I18n,
+    _observation: Option<Subscription>,
+    timeout: Option<Task<()>>,
+    agent: Option<control::AgentViewState>,
+    open_agent: Option<OpenAgentSink>,
+}
+
+pub type OpenAgentSink =
+    Rc<dyn Fn(&SessionId, &ObservationIdentity, String, &mut Window, &mut App)>;
+
+/// What the top-chrome launcher shows for one conversation: how many root
+/// agents its projection reports and whether any execution is still live.
+///
+/// The docked panel and the launcher read the same conversation snapshot through
+/// this one function, so the header count cannot disagree with the panel body.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AgentSummary {
+    pub agents: usize,
+    pub running: bool,
+}
+
+pub fn agent_summary(
+    conversation: &minipi_domain::session::projection::ConversationSnapshot,
+) -> AgentSummary {
+    if let Some(observed) = conversation.subagent_observation.snapshot.as_ref() {
+        return AgentSummary {
+            agents: observed.roots.len(),
+            running: observed.active_executions > 0,
+        };
+    }
+    conversation
+        .subagents
+        .as_ref()
+        .map_or_else(AgentSummary::default, |snapshot| AgentSummary {
+            agents: snapshot.runs.len(),
+            running: snapshot
+                .runs
+                .iter()
+                .any(|run| matches!(run.state, SubagentState::Queued | SubagentState::Running)),
+        })
+}
+
+impl SubagentsSurface {
+    pub(crate) fn host_session_id(&self) -> &SessionId {
+        &self.id
+    }
+    pub(crate) fn browser_group_height(&self) -> Option<f32> {
+        let rows = self.rows(&self.collapsed).len();
+        (rows > 0).then(|| {
+            ((rows as f32 * ROW_HEIGHT + 40.) + if self.selected.is_some() { 300. } else { 0. })
+                .clamp(100., 620.)
+        })
+    }
+
+    pub fn new(
+        id: SessionId,
+        resource: SessionObservation,
+        controller: WeakSessionsHandle,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let sink = controller.inspection_sink();
+        let observation = resource.observe(cx, |surface, cx| {
+            surface.sync(cx);
+            cx.notify();
+        });
+        let locale = SupportedLocale::from_candidate(&gpui_kit::component::locale())
+            .unwrap_or(SupportedLocale::EnUs);
+        let mut surface = Self {
+            id,
+            resource,
+            controller,
+            sink,
+            snapshot: None,
+            observed: None,
+            observation_connected: false,
+            protocol_error: None,
+            collapsed: HashSet::new(),
+            selected: None,
+            tab: DetailTab::Task,
+            request: None,
+            reply: None,
+            observed_reply: None,
+            failure: None,
+            loading: false,
+            stale: false,
+            focus: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
+            detail_scroll: ScrollHandle::new(),
+            i18n: I18n::new(locale),
+            _observation: Some(observation),
+            timeout: None,
+            agent: None,
+            open_agent: None,
+        };
+        surface.sync(cx);
+        // Session acquisition can publish its first projection in the same App
+        // update that installs this observer. Read again after that update so a
+        // coalesced initial notification cannot leave the new tree empty.
+        let initial = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = initial.update(cx, |surface, cx| {
+                surface.sync(cx);
+                cx.notify();
+            });
+        });
+        surface
+    }
+    /// Read a display label from this exact retained observation, never from a
+    /// different session selected by its host.
+    pub fn agent_label(&self, identity: &ObservationIdentity) -> Option<String> {
+        self.rows(&HashSet::new())
+            .into_iter()
+            .find(|row| {
+                row.observation
+                    .as_ref()
+                    .is_some_and(|target| &target.identity == identity)
+            })
+            .map(|row| row.label)
+    }
+    /// Retire presentation reads, while leaving accepted control/receipt state
+    /// on this original surface until its owner retires it.
+    pub fn retire_presentation(&mut self, cx: &mut Context<Self>) {
+        self.set_agent_active(false, cx);
+        self._observation = None;
+        self.suspend_inspection(cx);
+        self.open_agent = None;
+    }
+    pub fn set_open_agent_sink(&mut self, sink: OpenAgentSink) {
+        self.open_agent = Some(sink);
+    }
+    pub fn set_locale(&mut self, locale: SupportedLocale, cx: &mut Context<Self>) {
+        if self.i18n.locale() == locale {
+            return;
+        }
+        self.i18n = I18n::new(locale);
+        cx.notify();
+    }
+    pub fn available(&self) -> bool {
+        self.observed.as_ref().map_or_else(
+            || self.snapshot.as_ref().is_some_and(|s| !s.runs.is_empty()),
+            |s| !s.roots.is_empty(),
+        ) || self.protocol_error.is_some()
+    }
+    #[cfg(test)]
+    pub fn set_test_inspection_sink(&mut self, sink: SubagentInspectionSink) {
+        self.sink = sink;
+    }
+    pub fn close_inspection(&mut self, cx: &mut Context<Self>) {
+        self.cancel();
+        self.selected = None;
+        self.reply = None;
+        self.observed_reply = None;
+        self.loading = false;
+        self.failure = None;
+        self.stale = false;
+        cx.notify();
+    }
+    pub fn suspend_inspection(&mut self, cx: &mut Context<Self>) {
+        self.cancel();
+        self.loading = false;
+        cx.notify();
+    }
+    fn cancel(&mut self) {
+        self.timeout = None;
+        if let Some(request) = self.request.take()
+            && let Some(controller) = self.controller.upgrade()
+        {
+            let _ = controller.try_cancel_inspection(&self.id, request.request_id());
+        }
+    }
+    fn sync(&mut self, cx: &mut Context<Self>) {
+        let observation = self.resource.clone();
+        observation.read_with(cx, |resource, _| {
+            let Some(conversation) = resource.conversation() else {
+                return;
+            };
+            if self.snapshot != conversation.subagents {
+                self.snapshot.clone_from(&conversation.subagents);
+            }
+            self.observed
+                .clone_from(&conversation.subagent_observation.snapshot);
+            self.observation_connected = conversation.subagent_observation.connected;
+            self.protocol_error
+                .clone_from(&conversation.subagent_protocol_error);
+            if self.protocol_error.is_none()
+                && conversation.subagent_observation.history_error.is_some()
+            {
+                self.protocol_error =
+                    Some(self.i18n.tr(MessageId::SubagentsHistoryUnavailable, &[]));
+            }
+            if let Some(request) = &self.request {
+                let received = match request {
+                    SubagentInspectionRequest::Legacy(request) => conversation
+                        .subagent_inspections
+                        .iter()
+                        .rev()
+                        .find(|reply| request.matches(&reply.reply))
+                        .cloned(),
+                    SubagentInspectionRequest::Observation(request) => {
+                        let reply = conversation
+                            .subagent_observation
+                            .inspections
+                            .iter()
+                            .rev()
+                            .find(|reply| request.matches(&reply.reply));
+                        if let Some(reply) = reply {
+                            self.observed_reply = Some(reply.clone());
+                        }
+                        reply.map(model::adapt_inspection)
+                    }
+                };
+                if let Some(reply) = received {
+                    if self.reply.as_ref() != Some(&reply) {
+                        self.reply = Some(reply);
+                    }
+                    self.loading = false;
+                    self.failure = None;
+                } else if let Some(controller) = self.controller.upgrade()
+                    && let Ok(controller) = controller.try_read()
+                    && let Some(InspectionDispatchState::Unavailable(reason)) =
+                        controller.inspection_dispatch(&self.id, request.request_id())
+                {
+                    self.failure = Some(format!("{reason:?}"));
+                    self.loading = false;
+                }
+            }
+            if let Some(selected) = &self.selected {
+                let live = self
+                    .rows(&HashSet::new())
+                    .into_iter()
+                    .find(|row| row.key == selected.key);
+                self.stale = live.as_ref().is_none_or(|row| {
+                    row.state != selected.state
+                        || row.updated_at != selected.updated_at
+                        || row.activity != selected.activity
+                        || row.host != selected.host
+                        || row.observation != selected.observation
+                        || row.freshness != selected.freshness
+                });
+                if live.is_none()
+                    || (selected.observation.is_some()
+                        && (!self.observation_connected
+                            || live
+                                .as_ref()
+                                .is_some_and(|row| row.observation != selected.observation)))
+                {
+                    if self.loading {
+                        self.failure = Some("NotRunning".into());
+                    }
+                    self.loading = false;
+                    self.cancel();
+                }
+            }
+        });
+    }
+
+    fn inspect(&mut self, row: Row, cx: &mut Context<Self>) {
+        let row = self
+            .rows(&HashSet::new())
+            .into_iter()
+            .find(|live| live.key == row.key)
+            .unwrap_or(row);
+        self.cancel();
+        self.selected = Some(row.clone());
+        self.reply = None;
+        self.observed_reply = None;
+        self.failure = None;
+        self.stale = false;
+        if let Some(target) = row
+            .observation
+            .as_ref()
+            .filter(|_| !self.observation_connected)
+        {
+            let history = self.resource.read_with(cx, |resource, _| {
+                resource.conversation().and_then(|conversation| {
+                    conversation
+                        .subagent_observation
+                        .saved_details
+                        .iter()
+                        .find(|detail| detail.identity == target.identity)
+                        .cloned()
+                })
+            });
+            if let Some(history) = history {
+                let reply = model::saved_inspection(&history, target.clone());
+                self.reply = Some(model::adapt_inspection(&reply));
+                self.observed_reply = Some(reply);
+                self.loading = false;
+                self.stale = true;
+                cx.notify();
+                return;
+            }
+            let retained = self.resource.read_with(cx, |resource, _| {
+                resource.conversation().and_then(|conversation| {
+                    conversation
+                        .subagent_observation
+                        .inspections
+                        .iter()
+                        .rev()
+                        .find(|detail| &detail.reply.target == target)
+                        .cloned()
+                })
+            });
+            if let Some(reply) = retained {
+                self.reply = Some(model::adapt_inspection(&reply));
+                self.observed_reply = Some(reply);
+            } else {
+                self.failure = Some("NotRunning".into());
+            }
+            self.loading = false;
+            self.stale = true;
+            cx.notify();
+            return;
+        }
+        if row.host.is_some() && row.observation.is_none() {
+            self.loading = false;
+            cx.notify();
+            return;
+        }
+        let target = row.observation.as_ref().map_or_else(
+            || SubagentInspectionTarget::Legacy {
+                async_id: row.run.clone(),
+                child_id: row.child.clone(),
+            },
+            |target| SubagentInspectionTarget::Observation(target.clone()),
+        );
+        match (self.sink)(&self.id, &target, 100, cx) {
+            Ok(request) => {
+                self.loading = true;
+                self.request = Some(request.clone());
+                self.timeout = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(Duration::from_secs(12))
+                        .await;
+                    let _ = this.update(cx, |surface, cx| {
+                        if surface.loading
+                            && surface
+                                .request
+                                .as_ref()
+                                .is_some_and(|r| r.request_id() == request.request_id())
+                        {
+                            surface.cancel();
+                            surface.loading = false;
+                            surface.failure = Some("TimedOut".into());
+                            cx.notify();
+                        }
+                    });
+                }));
+            }
+            Err(reason) => {
+                self.loading = false;
+                self.failure = Some(format!("{reason:?}"));
+            }
+        }
+        cx.notify();
+    }
+    fn text(&mut self, id: MessageId) -> SharedString {
+        self.i18n.tr(id, &[]).into()
+    }
+    fn source(&self, tab: DetailTab) -> Option<String> {
+        if let Some(reply) = &self.observed_reply {
+            return model::observation_source(reply, tab);
+        }
+        if let Some(host) = self
+            .selected
+            .as_ref()
+            .filter(|row| row.observation.is_none())
+            .and_then(|row| row.host.as_ref())
+        {
+            return match tab {
+                DetailTab::Task => host.target.clone(),
+                DetailTab::Transcript => host.detail.clone(),
+                DetailTab::Output => host.report.clone(),
+                DetailTab::Raw => serde_json::to_string_pretty(host).ok(),
+            };
+        }
+        self.reply
+            .as_ref()
+            .and_then(|reply| model::source(reply, tab))
+    }
+    fn rows(&self, collapsed: &HashSet<String>) -> Vec<Row> {
+        if let Some(snapshot) = &self.observed {
+            model::observed_rows(snapshot, collapsed)
+        } else {
+            self.snapshot
+                .as_ref()
+                .map(|snapshot| model::rows(snapshot, collapsed))
+                .unwrap_or_default()
+        }
+    }
+}
+fn state_message(state: SubagentState) -> MessageId {
+    match state {
+        SubagentState::Queued => MessageId::SubagentsQueued,
+        SubagentState::Running => MessageId::SubagentsRunning,
+        SubagentState::Complete => MessageId::SubagentsComplete,
+        SubagentState::Failed => MessageId::SubagentsFailed,
+        SubagentState::Partial => MessageId::SubagentsPartial,
+        SubagentState::Paused => MessageId::SubagentsPaused,
+        SubagentState::Stopped => MessageId::SubagentsStopped,
+        SubagentState::Rejected => MessageId::SubagentsRejected,
+    }
+}
+impl Focusable for SubagentsSurface {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+impl Drop for SubagentsSurface {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+impl Render for SubagentsSurface {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.agent.is_some() {
+            self.sync_child_control(window, cx);
+            return self.render_agent(window, cx).into_any_element();
+        }
+        let tokens = theme::MaterialTokens::current(cx);
+        let rows = self.rows(&self.collapsed);
+        let mut tree = div().v_flex().min_w_0();
+        if rows.is_empty() {
+            tree = if self.protocol_error.is_some() {
+                tree.child(self.text(MessageId::SubagentsSnapshotUnavailable))
+            } else {
+                tree.flex_1().min_h_0().child(crate::empty::render(
+                    self.text(MessageId::SubagentsEmpty),
+                    &tokens,
+                ))
+            };
+        }
+        let select_gap = if window.viewport_size().width <= px(1100.) {
+            theme::spacing::XS
+        } else {
+            theme::spacing::SM
+        };
+        for (index, row) in rows.into_iter().enumerate() {
+            let separate_root = index > 0 && row.depth == 0;
+            tree = tree.child(
+                div()
+                    .min_w_0()
+                    .when(separate_root, |wrapper| wrapper.mt(theme::spacing::XS))
+                    .child(self.render_row(row, select_gap, cx)),
+            );
+        }
+        if let Some(snapshot) = &self.observed {
+            let omitted = &snapshot.omitted;
+            if omitted.roots.saturating_add(omitted.history) > 0 || omitted.nodes > 0 {
+                tree = tree.child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(tokens.on_surface_variant)
+                        .child(self.i18n.tr(
+                            MessageId::SubagentsOmitted,
+                            &[
+                                (
+                                    "runs",
+                                    UiValue::Unsigned(
+                                        omitted.roots.saturating_add(omitted.history),
+                                    ),
+                                ),
+                                ("children", UiValue::Unsigned(omitted.nodes)),
+                            ],
+                        )),
+                );
+            }
+            if !snapshot.coverage.complete {
+                tree = tree.child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(tokens.on_surface_variant)
+                        .child(self.i18n.tr(MessageId::SubagentsPartialCoverage, &[])),
+                );
+            }
+            if snapshot.history_error.is_some() {
+                tree = tree.child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(tokens.warning)
+                        .child(self.i18n.tr(MessageId::SubagentsHistoryUnavailable, &[])),
+                );
+            }
+        } else if let Some(snapshot) = &self.snapshot {
+            let omitted = &snapshot.omitted;
+            if omitted.runs > 0 || omitted.children > 0 || omitted.byte_limit_exceeded {
+                tree = tree.child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(tokens.on_surface_variant)
+                        .child(self.i18n.tr(
+                            MessageId::SubagentsOmitted,
+                            &[
+                                ("runs", UiValue::Unsigned(omitted.runs)),
+                                ("children", UiValue::Unsigned(omitted.children)),
+                            ],
+                        )),
+                );
+            }
+        }
+        if let Some(error) = &self.protocol_error {
+            tree = tree.child(error.clone());
+        }
+        let inspector = self
+            .selected
+            .is_some()
+            .then(|| self.inspector(cx).into_any_element());
+        div()
+            .id("subagents-surface")
+            .test_support()
+            .v_flex()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .track_focus(&self.focus)
+            .text_color(tokens.on_surface)
+            .text_size(px(13.))
+            .child(
+                div()
+                    .id("sa-tree-scroll")
+                    .test_support()
+                    .v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .p(theme::spacing::MD)
+                    .child(tree),
+            )
+            .when_some(inspector, |root, inspector| root.child(inspector))
+            .into_any_element()
+    }
+}

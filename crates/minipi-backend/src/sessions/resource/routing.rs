@@ -234,7 +234,14 @@ impl SessionResource {
 /// runtime state.
 pub(super) fn runtime_state_after(event: &PiEvent, current: &RuntimeState) -> RuntimeState {
     match event {
-        PiEvent::AgentStart | PiEvent::TurnStart | PiEvent::MessageStart { .. } => {
+        PiEvent::AgentStart | PiEvent::TurnStart => RuntimeState::Running,
+        // Custom/subagent, system and echoed user messages can arrive outside
+        // a parent turn. Their transcript streaming phase is not delivery
+        // authority: promoting them would bind an idle composer to a queue
+        // draft until the next settlement, hiding the visible Prompt.
+        PiEvent::MessageStart { message }
+            if message.role == crate::pi::protocol::MessageRole::Assistant =>
+        {
             RuntimeState::Running
         }
         PiEvent::AgentSettled => RuntimeState::Idle,

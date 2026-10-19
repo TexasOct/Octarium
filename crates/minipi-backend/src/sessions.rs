@@ -15,7 +15,8 @@ pub use resource::{
     TranscriptRevision, WorkspaceSwitchCommit, WorkspaceSwitchError, WorkspaceSwitchPrepare,
 };
 pub use runtime::host::{
-    DeferredIntent, PendingCommand, PendingIntent, PromptReceipt, SessionRuntimeHost,
+    AcceptedPrompt, DeferredIntent, PendingCommand, PendingIntent, PromptReceipt,
+    SessionRuntimeHost,
 };
 pub use service::{
     DrainResult, ExecutionFeedback, ExecutionReady, IdleRelease, RetiringStart,

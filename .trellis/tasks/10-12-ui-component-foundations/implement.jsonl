@@ -1,6 +1,0 @@
-{"file":".trellis/spec/backend/directory-structure.md","reason":"Cargo owners, module layout, package dependencies and test boundaries"}
-{"file":".trellis/spec/backend/ui-module-guidelines.md","reason":"UI ownership, shared components, image geometry, settings focus and source-preserving behavior"}
-{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Rust virtual-window fixtures, explicit imports, actual input and isolated Cargo verification"}
-{"file":".trellis/spec/backend/ui-component-foundations-contract.md","reason":"Exact staged interfaces, preserved authority, focused acceptance and fixture pitfalls"}
-{"file":".trellis/spec/guides/code-reuse-thinking-guide.md","reason":"Reuse existing GPUI helpers and avoid broad configuration wrappers"}
-{"file":".trellis/tasks/10-12-ui-component-foundations/research/locked-gpui-source.md","reason":"Exact installed GPUI Kit sources and fixture entry points"}

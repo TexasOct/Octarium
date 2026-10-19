@@ -355,6 +355,10 @@ enum ClientPreferenceCommand {
         revision: u64,
         patch: minipi_domain::settings::syntax::SyntaxThemePatch,
     },
+    ScheduleFonts {
+        revision: u64,
+        fonts: minipi_domain::settings::fonts::FontPreferences,
+    },
     ScheduleFileLanguage {
         revision: u64,
         patch: super::FileLanguagePatch,
@@ -622,6 +626,26 @@ impl ClientPreferenceCoordinator {
         Ok(revision)
     }
 
+    pub fn schedule_fonts(
+        &mut self,
+        fonts: minipi_domain::settings::fonts::FontPreferences,
+    ) -> Result<u64, String> {
+        if !fonts.is_valid() {
+            return Err("Invalid font preferences".into());
+        }
+        let revision = self.next_revision;
+        let next = revision
+            .checked_add(1)
+            .ok_or("Client font revision exhausted")?;
+        self.commands
+            .as_ref()
+            .ok_or("Client preference worker has shut down")?
+            .send(ClientPreferenceCommand::ScheduleFonts { revision, fonts })
+            .map_err(|_| "Client preference worker is unavailable")?;
+        self.next_revision = next;
+        Ok(revision)
+    }
+
     /// Save backend-scoped ordering and selection alongside pending preferences
     /// and workspace snapshots.
     pub fn schedule_navigation(
@@ -859,6 +883,13 @@ fn client_preference_worker(
                         update.syntax_dark = Some(id)
                     }
                 }
+                deadline = Some(Instant::now() + debounce);
+            }
+            Some(ClientPreferenceCommand::ScheduleFonts { revision, fonts }) => {
+                let (pending_revision, update) =
+                    pending.get_or_insert_with(|| (revision, ClientStateUpdate::default()));
+                *pending_revision = revision;
+                update.fonts = Some(fonts);
                 deadline = Some(Instant::now() + debounce);
             }
             Some(ClientPreferenceCommand::ScheduleFileLanguage { revision, patch }) => {

@@ -16,6 +16,7 @@ pub const MAX_OPEN_TABS: usize = 256;
 pub const MAX_EXPANDED_PATHS: usize = 4096;
 pub const MAX_PANEL_PAYLOAD_BYTES: usize = 16 * 1024;
 pub const SESSION_PANEL_NAME: &str = "MiniPiSessionPanel";
+pub const SUBAGENTS_BROWSER_PANEL_NAME: &str = "MiniPiSubagentsBrowserPanel";
 pub const SUBAGENTS_PANEL_NAME: &str = "MiniPiSubagentsPanel";
 pub const AGENT_PANEL_NAME: &str = "MiniPiAgentPanel";
 pub const FILE_PANEL_NAME: &str = "MiniPiFilePanel";
@@ -25,6 +26,8 @@ pub const TERMINAL_PANEL_NAME: &str = "MiniPiTerminalPanel";
 pub enum WorkspacePanelPayload {
     Session(SessionId),
     Subagents(SessionId),
+    /// One browser in the containing workspace, independent of session membership.
+    SubagentsBrowser,
     Agent {
         session_id: SessionId,
         identity: crate::session::subagents::observation::ObservationIdentity,
@@ -38,6 +41,7 @@ impl WorkspacePanelPayload {
         match self {
             Self::Session(session_id) => WorkspaceTabKey::session(session_id.clone()),
             Self::Subagents(session_id) => WorkspaceTabKey::subagents(session_id.clone()),
+            Self::SubagentsBrowser => WorkspaceTabKey::SubagentsBrowser,
             Self::Agent {
                 session_id,
                 identity,
@@ -51,6 +55,7 @@ impl WorkspacePanelPayload {
         match self {
             Self::Session(_) => SESSION_PANEL_NAME,
             Self::Subagents(_) => SUBAGENTS_PANEL_NAME,
+            Self::SubagentsBrowser => SUBAGENTS_BROWSER_PANEL_NAME,
             Self::Agent { .. } => AGENT_PANEL_NAME,
             Self::File(_) => FILE_PANEL_NAME,
             Self::Terminal(_) => TERMINAL_PANEL_NAME,
@@ -109,6 +114,7 @@ impl std::error::Error for PanelPayloadError {}
 
 pub fn encode_panel_payload(payload: &WorkspacePanelPayload) -> Value {
     let wire = match payload {
+        WorkspacePanelPayload::SubagentsBrowser => KnownPanelPayloadWire::SubagentsBrowser,
         WorkspacePanelPayload::Session(session_id) => KnownPanelPayloadWire::Session {
             session_id: serde_json::to_value(session_id).expect("session id serializes"),
         },
@@ -146,6 +152,12 @@ pub fn decode_panel_payload(value: &Value) -> Result<DecodedPanelPayload, PanelP
     let wire: PanelPayloadWire = serde_json::from_value(value.clone())
         .expect("unknown panel payloads retain any JSON value");
     match wire {
+        PanelPayloadWire::Known(KnownPanelPayloadWire::SubagentsBrowser) => {
+            reject_unexpected_fields(object.keys(), &["kind"])?;
+            Ok(DecodedPanelPayload::Known(
+                WorkspacePanelPayload::SubagentsBrowser,
+            ))
+        }
         PanelPayloadWire::Known(KnownPanelPayloadWire::Agent {
             session_id,
             identity,
@@ -209,10 +221,12 @@ pub fn decode_panel_payload(value: &Value) -> Result<DecodedPanelPayload, PanelP
         }
         PanelPayloadWire::Known(KnownPanelPayloadWire::File { path }) => {
             reject_unexpected_fields(object.keys(), &["kind", "path"])?;
-            let path = path
-                .as_str()
-                .ok_or_else(|| PanelPayloadError::InvalidFilePath("path is not a string".into()))?;
-            let path = WorkspaceFileId::new(path)
+            if !path.is_string() {
+                return Err(PanelPayloadError::InvalidFilePath(
+                    "path is not a string".into(),
+                ));
+            }
+            let path = serde_json::from_value::<WorkspaceFileId>(path)
                 .map_err(|error| PanelPayloadError::InvalidFilePath(error.to_string()))?;
             Ok(DecodedPanelPayload::Known(WorkspacePanelPayload::File(
                 path,
@@ -294,6 +308,13 @@ mod tests {
             (
                 WorkspacePanelPayload::File(WorkspaceFileId::new("./src/main.rs").unwrap()),
                 json!({"kind": "file", "path": "src/main.rs"}),
+            ),
+            (
+                WorkspacePanelPayload::File(
+                    WorkspaceFileId::from_absolute_path(std::env::temp_dir().join("outside.log"))
+                        .unwrap(),
+                ),
+                json!({"kind": "file", "path": std::env::temp_dir().join("outside.log")}),
             ),
             (
                 WorkspacePanelPayload::Terminal(

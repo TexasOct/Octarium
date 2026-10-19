@@ -48,6 +48,20 @@ impl RuntimeAdapter for ObservedRuntime {
 
 #[test]
 fn services_keep_lazy_dependencies_and_forward_them_to_actual_scoped_host() {
+    exercise_services_dependencies(false, false);
+}
+
+#[test]
+fn services_clone_opening_executor_is_lazy_and_controls_public_discovery() {
+    exercise_services_dependencies(true, false);
+}
+
+#[test]
+fn services_clone_discovery_executor_controls_public_discovery() {
+    exercise_services_dependencies(true, true);
+}
+
+fn exercise_services_dependencies(controlled: bool, separate_discovery: bool) {
     use crate::domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
     use crate::persistence::UiStateV3;
     let directory = tempfile::tempdir().unwrap();
@@ -85,23 +99,44 @@ fn services_keep_lazy_dependencies_and_forward_them_to_actual_scoped_host() {
     let reader = Arc::new(AtomicUsize::new(0));
     let read = Arc::clone(&reader);
     let sessions = directory.path().join("captured/../sessions");
+    let jobs = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::<
+        crate::sessions::service::WorkerJob,
+    >::new()));
+    let queue = jobs.clone();
+    let executor =
+        crate::sessions::WorkerSpawner::new(move |job| queue.lock().unwrap().push_back(job));
     let mut services = AppServices::from_config_with_runtime_dependencies(
         StartupConfig {
             session_root_override: Some(sessions.clone()),
             metadata_path: directory.path().join("metadata.json"),
         },
-        RuntimeDependencies::new(
-            move || {
-                called.fetch_add(1, Ordering::SeqCst);
-                Box::new(ObservedRuntime)
-            },
-            Arc::new(move |_| {
-                read.fetch_add(1, Ordering::SeqCst);
-                Err("isolated reader".into())
-            }),
-        ),
+        {
+            let dependencies = RuntimeDependencies::new(
+                move || {
+                    called.fetch_add(1, Ordering::SeqCst);
+                    Box::new(ObservedRuntime)
+                },
+                Arc::new(move |_| {
+                    read.fetch_add(1, Ordering::SeqCst);
+                    Err("isolated reader".into())
+                }),
+            );
+            if separate_discovery {
+                dependencies
+                    .with_opening_executor(crate::sessions::WorkerSpawner::new(|_| {
+                        panic!("discovery entered opening executor")
+                    }))
+                    .with_discovery_executor(executor)
+                    .clone()
+            } else if controlled {
+                dependencies.with_opening_executor(executor).clone()
+            } else {
+                dependencies
+            }
+        },
     );
     assert_eq!(count.load(Ordering::SeqCst), 0);
+    assert!(jobs.lock().unwrap().is_empty());
     services.metadata_store.save(&state).unwrap();
     let rollback = std::fs::read(services.metadata_store.path()).unwrap();
     let mut none = services.open_backend(None).unwrap();
@@ -124,6 +159,24 @@ fn services_keep_lazy_dependencies_and_forward_them_to_actual_scoped_host() {
         .unwrap()
         .query(minipi_api::Query::DiscoverSessions { workspace: key })
         .unwrap();
+    if controlled {
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        let job = loop {
+            if let Some(job) = jobs.lock().unwrap().pop_front() {
+                break job;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "actual host discovery dispatch"
+            );
+            std::thread::yield_now();
+        };
+        assert!(matches!(
+            request.try_poll().unwrap(),
+            minipi_api::RequestPoll::Pending
+        ));
+        std::thread::spawn(job).join().unwrap();
+    }
     assert!(
         matches!(request.wait_timeout(Duration::from_secs(2)).unwrap(), minipi_api::RequestPoll::Ready(Ok(minipi_api::QueryResult::Sessions(records))) if records.is_empty())
     );

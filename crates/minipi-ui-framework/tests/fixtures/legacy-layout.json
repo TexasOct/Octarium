@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "center": {
+    "panel_name": "StackPanel",
+    "children": [{
+      "panel_name": "TabPanel",
+      "children": [
+        {"panel_name":"MiniPiSessionPanel","children":[],"info":{"panel":{"kind":"session","sessionId":"legacy-session"}}},
+        {"panel_name":"MiniPiFilePanel","children":[],"info":{"panel":{"kind":"file","path":"src/main.rs"}}}
+      ],
+      "info": {"tabs":{"active_index":0}}
+    }],
+    "info": {"stack":{"sizes":[400.0],"axis":0}}
+  }
+}

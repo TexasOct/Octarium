@@ -21,11 +21,185 @@ fn bounded(h: &Harness, key: &SessionKey, workspace: bool, deadline: Instant) ->
     }
 }
 
+#[test]
+fn close_commit_waits_for_original_runtime_capture_without_refusal_or_replay() {
+    for attached in [false, true] {
+        for outcome in ["ready", "cancel", "stale"] {
+            let mut h = harness();
+            let poll_owner = open_and_attach(&mut h, "close-commit-poll-owner");
+            let key = if attached {
+                poll_owner
+            } else {
+                let key = h.session_key("close-commit-dormant");
+                h.worker.open_session(key.clone()).unwrap();
+                key
+            };
+            h.drain_runtime();
+            let prepare = h
+                .backend
+                .command(Command::PrepareSessionClose {
+                    session: key.clone(),
+                })
+                .unwrap();
+            h.worker.inner.run_once();
+            let RequestPoll::Ready(Ok(CommandResult::SessionClosePrepared { token, .. })) =
+                prepare.try_poll().unwrap()
+            else {
+                panic!("original preparation must succeed before contention");
+            };
+            let held = hold_poll(&mut h);
+            let commit = h
+                .backend
+                .command(Command::CommitSessionClose {
+                    token: token.clone(),
+                })
+                .unwrap();
+            let original = commit.id().clone();
+            h.worker.inner.run_once();
+            assert!(
+                matches!(commit.try_poll().unwrap(), RequestPoll::Pending),
+                "an idle close must wait for its original capture, not refuse Busy"
+            );
+            assert_eq!(
+                h.backend.inner.command_completions.lock().unwrap()[&original]
+                    .phase()
+                    .unwrap(),
+                RequestPhase::Queued
+            );
+            assert!(h.worker.state.session_closes.contains_key(&token.sequence));
+            let duplicate = if attached && outcome == "ready" {
+                let duplicate = h
+                    .backend
+                    .command(Command::CommitSessionClose {
+                        token: token.clone(),
+                    })
+                    .unwrap();
+                h.worker.inner.run_once();
+                assert!(matches!(
+                    duplicate.try_poll().unwrap(),
+                    RequestPoll::Pending
+                ));
+                Some(duplicate)
+            } else {
+                None
+            };
+            if outcome == "cancel" {
+                assert_eq!(
+                    h.backend.cancel(&original).unwrap(),
+                    Cancellation::CancelledBeforeExecution
+                );
+            } else if outcome == "stale" {
+                h.worker
+                    .state
+                    .sessions
+                    .get_mut(&key.session)
+                    .unwrap()
+                    .conversation_mut();
+            }
+            drop(held);
+            std::thread::sleep(Duration::from_millis(6));
+            h.worker.inner.run_once();
+            h.drain_runtime();
+            h.worker.inner.pump();
+            assert_eq!(commit.id(), &original);
+            if let Some(duplicate) = duplicate {
+                assert!(matches!(
+                    duplicate.try_poll().unwrap(),
+                    RequestPoll::Ready(Ok(CommandResult::Released { .. }))
+                ));
+            }
+            match outcome {
+                "ready" => {
+                    assert!(matches!(
+                        commit.try_poll().unwrap(),
+                        RequestPoll::Ready(Ok(_))
+                    ));
+                    assert!(!h.worker.state.sessions.contains_key(&key.session));
+                }
+                "cancel" | "stale" => {
+                    let code = if outcome == "cancel" {
+                        ErrorCode::Cancelled
+                    } else {
+                        ErrorCode::StaleRevision
+                    };
+                    assert!(
+                        matches!(commit.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == code)
+                    );
+                    assert!(h.worker.state.sessions.contains_key(&key.session));
+                    assert!(h.worker.state.session_closes.contains_key(&token.sequence));
+                }
+                _ => unreachable!(),
+            }
+            let stops = h
+                .worker
+                .state
+                .runtime
+                .test_runtime()
+                .lock()
+                .unwrap()
+                .stop_calls
+                .clone();
+            assert_eq!(stops.len(), usize::from(attached && outcome == "ready"));
+        }
+    }
+}
+
 fn no_effects(h: &Harness, key: &SessionKey, epoch: u64, sequence: u64) {
     assert_eq!(h.worker.state.opening.open_epochs[&key.session], epoch);
     assert_eq!(h.worker.state.next_preparation, sequence);
     assert!(h.worker.state.session_closes.is_empty());
     assert!(h.worker.state.workspace_releases.is_empty());
+}
+
+#[test]
+fn contended_close_commit_expires_without_stopping_and_late_unlock_cannot_revive_it() {
+    let mut h = harness();
+    let key = open_and_attach(&mut h, "close-commit-expiry");
+    h.drain_runtime();
+    let prepare = h
+        .backend
+        .command(Command::PrepareSessionClose {
+            session: key.clone(),
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    let RequestPoll::Ready(Ok(CommandResult::SessionClosePrepared { token, .. })) =
+        prepare.try_poll().unwrap()
+    else {
+        panic!("close token");
+    };
+    let held = hold_poll(&mut h);
+    let commit = h
+        .backend
+        .command(Command::CommitSessionClose {
+            token: token.clone(),
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    assert!(matches!(commit.try_poll().unwrap(), RequestPoll::Pending));
+    h.worker
+        .inner
+        .advance_preparation_admission(Instant::now() + PREPARATION_ADMISSION_BUDGET);
+    assert!(
+        matches!(commit.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::DeadlineExceeded)
+    );
+    drop(held);
+    h.worker.inner.pump();
+    assert!(
+        matches!(commit.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::DeadlineExceeded)
+    );
+    assert!(h.worker.state.session_closes.contains_key(&token.sequence));
+    assert!(h.worker.state.sessions.contains_key(&key.session));
+    assert!(
+        h.worker
+            .state
+            .runtime
+            .test_runtime()
+            .lock()
+            .unwrap()
+            .stop_calls
+            .is_empty()
+    );
 }
 
 #[test]

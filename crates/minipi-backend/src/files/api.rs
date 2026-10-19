@@ -245,7 +245,7 @@ fn map_workspace_error(workspace: &WorkspaceKey, error: WorkspaceError) -> Backe
     error
 }
 
-fn map_file_error(workspace: &WorkspaceKey, error: FileOperationError) -> BackendError {
+pub(crate) fn map_file_error(workspace: &WorkspaceKey, error: FileOperationError) -> BackendError {
     use minipi_api::error::{FileConflict, LimitExceeded, LimitUnit};
     let mut mapped = match error {
         FileOperationError::Denied => BackendError::new(ErrorCode::Denied, "workspace file denied"),

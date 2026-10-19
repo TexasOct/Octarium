@@ -37,10 +37,20 @@ use minipi_domain::workspace::{WorkspaceDefinition, WorkspaceFileId, WorkspaceId
 type JobQueue = Arc<Mutex<VecDeque<WorkerJob>>>;
 
 mod attached_initialization;
+mod controller_settings;
+mod history_preview;
+mod initialization;
 mod inspection;
 mod preparation;
 mod preparation_admission;
+mod presentation;
+mod projection_history;
+mod queue_items;
+mod rename;
+mod request_producer;
+mod runtime_intent;
 mod source_opening;
+mod startup_projection;
 
 #[test]
 fn retained_bootstrap_after_publication_preserves_atomic_cursor_and_event_order() {
@@ -4915,6 +4925,149 @@ impl FixtureWorker {
 }
 
 fn harness() -> Harness {
+    harness_with_opening_executor(None)
+}
+
+#[test]
+fn opening_executor_is_independent_and_accepts_both_completion_orders() {
+    for reverse in [false, true] {
+        let opening: JobQueue = Arc::new(Mutex::new(VecDeque::new()));
+        let queue = opening.clone();
+        let mut h = harness_with_opening_executor(Some(WorkerSpawner::new(move |job| {
+            queue.lock().unwrap().push_back(job);
+        })));
+        let key = h.session_key("independent-opening");
+        h.saved_fixture("independent-opening");
+        let request = h
+            .backend
+            .command(Command::OpenSession {
+                session: key.clone(),
+            })
+            .unwrap();
+        h.worker.inner.run_once();
+        assert!(matches!(request.try_poll().unwrap(), RequestPoll::Pending));
+        let discovery = opening.lock().unwrap().pop_front().unwrap();
+        std::thread::spawn(discovery).join().unwrap();
+        h.worker.inner.pump();
+        assert_eq!(opening.lock().unwrap().len(), 2);
+        for _ in 0..2 {
+            let job = if reverse {
+                opening.lock().unwrap().pop_back()
+            } else {
+                opening.lock().unwrap().pop_front()
+            }
+            .unwrap();
+            std::thread::spawn(job).join().unwrap();
+            h.worker.inner.pump();
+        }
+        assert!(opening.lock().unwrap().is_empty());
+        assert!(matches!(
+            request.try_poll().unwrap(),
+            RequestPoll::Ready(Ok(_))
+        ));
+        let query = h
+            .backend
+            .query(Query::Session {
+                session: key.clone(),
+            })
+            .unwrap();
+        h.worker.inner.run_once();
+        let RequestPoll::Ready(Ok(QueryResult::Session(snapshot))) = query.try_poll().unwrap()
+        else {
+            panic!("actual session observation")
+        };
+        assert!(!snapshot.settings.catalog_loading);
+        assert!(snapshot.settings.models.is_empty());
+        assert!(
+            h.worker.state.sessions[&key.session]
+                .settings
+                .catalog_loaded
+        );
+        assert!(
+            !h.worker.state.sessions[&key.session]
+                .conversation()
+                .timeline
+                .is_empty()
+        );
+        assert!(snapshot.generation.is_none());
+        h.worker
+            .state
+            .runtime
+            .ensure_runtime(&key.session, Default::default())
+            .unwrap();
+        assert!(opening.lock().unwrap().is_empty());
+        assert!(!h.jobs.lock().unwrap().is_empty());
+        h.run_jobs();
+        h.worker.inner.pump();
+        assert!(h.worker.state.sessions[&key.session].has_runtime());
+        assert!(opening.lock().unwrap().is_empty());
+    }
+}
+
+fn harness_with_opening_executor(opening: Option<WorkerSpawner>) -> Harness {
+    harness_with_executors(opening, None)
+}
+
+#[test]
+fn discovery_executor_separates_saved_history_and_catalog_jobs() {
+    let opening: JobQueue = Arc::new(Mutex::new(VecDeque::new()));
+    let discovery: JobQueue = Arc::new(Mutex::new(VecDeque::new()));
+    let o = opening.clone();
+    let d = discovery.clone();
+    let mut h = harness_with_executors(
+        Some(WorkerSpawner::new(move |job| {
+            o.lock().unwrap().push_back(job)
+        })),
+        Some(WorkerSpawner::new(move |job| {
+            d.lock().unwrap().push_back(job)
+        })),
+    );
+    h.saved_fixture("discovered-a");
+    let key = h.session_key("discovered-a");
+    let request = h
+        .backend
+        .command(Command::OpenSession {
+            session: key.clone(),
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    assert_eq!(discovery.lock().unwrap().len(), 1);
+    assert!(opening.lock().unwrap().is_empty());
+    assert!(matches!(request.try_poll().unwrap(), RequestPoll::Pending));
+    std::thread::spawn(discovery.lock().unwrap().pop_front().unwrap())
+        .join()
+        .unwrap();
+    h.worker.inner.pump();
+    assert!(discovery.lock().unwrap().is_empty());
+    assert_eq!(opening.lock().unwrap().len(), 2);
+    while let Some(job) = opening.lock().unwrap().pop_back() {
+        std::thread::spawn(job).join().unwrap();
+        h.worker.inner.pump();
+    }
+    assert!(matches!(
+        request.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(_))
+    ));
+    let snapshot = public_snapshot(&mut h, &key);
+    assert!(snapshot.generation.is_none());
+    assert!(snapshot.settings.catalog_loaded);
+    assert!(!snapshot.conversation.timeline.is_empty());
+    assert_eq!(h.trace.lock().unwrap().start_calls, 0);
+    assert!(h.trace.lock().unwrap().commands.is_empty());
+}
+
+fn harness_with_executors(
+    opening: Option<WorkerSpawner>,
+    discovery: Option<WorkerSpawner>,
+) -> Harness {
+    harness_with_preview_policy(opening, discovery, None)
+}
+
+fn harness_with_preview_policy(
+    opening: Option<WorkerSpawner>,
+    discovery: Option<WorkerSpawner>,
+    preview: Option<crate::sessions::service::HistoryPreviewPolicy>,
+) -> Harness {
     let dir = tempdir().unwrap();
     let project_root = dir.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
@@ -4967,6 +5120,18 @@ fn harness() -> Harness {
         WorkerSpawner::queued(Arc::clone(&jobs)),
         session_root.clone(),
     );
+    let runtime = match opening {
+        Some(executor) => runtime.with_opening_executor(executor),
+        None => runtime,
+    };
+    let runtime = match discovery {
+        Some(executor) => runtime.with_discovery_executor(executor),
+        None => runtime,
+    };
+    let runtime = match preview {
+        Some(policy) => runtime.with_history_preview_policy(policy),
+        None => runtime,
+    };
 
     let files = FileServiceAdapter::new(
         WorkspaceService::for_workspace(project.id.as_path(), workspace.workspace.clone())
@@ -5008,6 +5173,178 @@ fn harness() -> Harness {
         jobs,
         trace,
     }
+}
+
+#[test]
+fn discovery_executor_two_saved_sessions_own_four_opening_jobs_without_effects() {
+    let opening: JobQueue = Arc::new(Mutex::new(VecDeque::new()));
+    let discovery: JobQueue = Arc::new(Mutex::new(VecDeque::new()));
+    let o = opening.clone();
+    let d = discovery.clone();
+    let mut h = harness_with_executors(
+        Some(WorkerSpawner::new(move |job| {
+            o.lock().unwrap().push_back(job)
+        })),
+        Some(WorkerSpawner::new(move |job| {
+            d.lock().unwrap().push_back(job)
+        })),
+    );
+    let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = reads.clone();
+    h.worker.state.offline_reader = Arc::new(move |_| {
+        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(local_catalog("a"))
+    });
+    let fixtures = [h.saved_fixture("four-a"), h.saved_fixture("four-b")];
+    let keys = [h.session_key("four-a"), h.session_key("four-b")];
+    let directory = h._dir.path().join("sessions");
+    let fixture_root = h._dir.path().to_path_buf();
+    assert!(directory.is_dir());
+    let mut before: Vec<_> = fs::read_dir(&directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    before.sort();
+    let discover = h
+        .backend
+        .query(Query::DiscoverSessions {
+            workspace: h.workspace.clone(),
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    assert_eq!(discovery.lock().unwrap().len(), 1);
+    let mut requests = Vec::new();
+    for (key, (path, _)) in keys.iter().zip(&fixtures) {
+        requests.push(
+            h.backend
+                .command(Command::OpenSessionAt {
+                    session: key.clone(),
+                    source: minipi_api::commands::SessionOpenSource::SavedFile(path.clone()),
+                    workspace_root: h.project_root.clone(),
+                })
+                .unwrap(),
+        );
+    }
+    let ids: Vec<_> = requests
+        .iter()
+        .map(|request| request.id().clone())
+        .collect();
+    assert_ne!(ids[0], ids[1]);
+    h.worker.inner.run_once();
+    assert_eq!(opening.lock().unwrap().len(), 4);
+    assert_eq!(discovery.lock().unwrap().len(), 1);
+    assert!(matches!(discover.try_poll().unwrap(), RequestPoll::Pending));
+    assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 0);
+    for index in [3, 1, 1, 0] {
+        let job = opening.lock().unwrap().remove(index).unwrap();
+        std::thread::spawn(job).join().unwrap();
+        h.worker.inner.pump();
+    }
+    assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 2);
+    assert!(opening.lock().unwrap().is_empty());
+    std::thread::spawn(discovery.lock().unwrap().pop_front().unwrap())
+        .join()
+        .unwrap();
+    h.worker.inner.pump();
+    let RequestPoll::Ready(Ok(QueryResult::Sessions(records))) = discover.try_poll().unwrap()
+    else {
+        panic!("actual discovery result")
+    };
+    assert_eq!(records.len(), 2);
+    for ((request, id), (key, (path, bytes))) in
+        requests.iter().zip(ids).zip(keys.iter().zip(&fixtures))
+    {
+        assert_eq!(request.id(), &id);
+        assert!(matches!(
+            request.try_poll().unwrap(),
+            RequestPoll::Ready(Ok(_))
+        ));
+        let snapshot = public_snapshot(&mut h, key);
+        assert_eq!(snapshot.key, *key);
+        assert_eq!(snapshot.summary.session_file.as_ref(), Some(path));
+        assert!(snapshot.generation.is_none());
+        assert!(snapshot.settings.catalog_loaded);
+        assert_eq!(snapshot.settings.models.len(), 2);
+        assert!(!snapshot.conversation.timeline.is_empty());
+        let raw: Vec<serde_json::Value> = std::str::from_utf8(bytes)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        use minipi_domain::session::conversation::{
+            MarkerKind, TimelineItem, TimelineMarker, TimelineSource, UnknownTimelineItem,
+        };
+        let expected = vec![
+            TimelineItem::Marker(TimelineMarker {
+                id: "model:model".into(),
+                kind: MarkerKind::ModelChange,
+                title: "Model changed".into(),
+                detail: Some("p / a".into()),
+                state: None,
+                raw: Some(raw[1].clone()),
+                source: TimelineSource::History,
+            }),
+            TimelineItem::Marker(TimelineMarker {
+                id: "thinking:thinking".into(),
+                kind: MarkerKind::ThinkingLevelChange,
+                title: "Thinking level changed".into(),
+                detail: Some("low".into()),
+                state: None,
+                raw: Some(raw[2].clone()),
+                source: TimelineSource::History,
+            }),
+            TimelineItem::HistoryMessage(crate::pi::protocol::normalize_message(
+                serde_json::json!({"role":"user","content":"First exact message\nnext line"}),
+            )),
+            TimelineItem::Marker(TimelineMarker {
+                id: "discarded:model".into(),
+                kind: MarkerKind::ModelChange,
+                title: "Model changed".into(),
+                detail: Some("p / b".into()),
+                state: None,
+                raw: Some(raw[4].clone()),
+                source: TimelineSource::History,
+            }),
+            TimelineItem::Unknown(UnknownTimelineItem {
+                label: "Unknown Pi entry: future-kind".into(),
+                raw: raw[7].clone(),
+                source: TimelineSource::History,
+            }),
+            TimelineItem::Marker(TimelineMarker {
+                id: "tail:thinking".into(),
+                kind: MarkerKind::ThinkingLevelChange,
+                title: "Thinking level changed".into(),
+                detail: Some("high".into()),
+                state: None,
+                raw: Some(raw[8].clone()),
+                source: TimelineSource::History,
+            }),
+        ];
+        assert_eq!(snapshot.conversation.timeline, expected);
+        assert_eq!(fs::read(path).unwrap(), *bytes);
+    }
+    let mut after: Vec<_> = fs::read_dir(&directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    after.sort();
+    assert_eq!(before, after);
+    assert!(discovery.lock().unwrap().is_empty());
+    let adapter = h.worker.state.runtime.test_runtime();
+    let runtime = adapter.lock().unwrap();
+    assert_eq!(runtime.start_calls, 0);
+    assert!(runtime.stop_calls.is_empty());
+    assert!(runtime.running.is_empty());
+    assert!(h.trace.lock().unwrap().commands.is_empty());
+    drop(runtime);
+    drop(adapter);
+    drop(requests);
+    drop(discover);
+    drop(h);
+    drop(opening);
+    drop(discovery);
+    assert!(!directory.exists());
+    assert!(!fixture_root.exists());
 }
 
 impl Harness {
@@ -9363,7 +9700,8 @@ fn snapshot_projection_prepare_cancel_stale_workers_and_reopen_identity() {
     else {
         panic!("prepared");
     };
-    let interrupted = projection_equivalence(&mut h, &key, &observation.subscription);
+    let mut interrupted = projection_equivalence(&mut h, &key, &observation.subscription);
+    assert!(interrupted.transition_prepared);
     let opening = interrupted.opening.as_ref().unwrap();
     assert_ne!(opening.incarnation, before.opening.unwrap().incarnation);
     assert!(!opening.history_loading);
@@ -9382,6 +9720,9 @@ fn snapshot_projection_prepare_cancel_stale_workers_and_reopen_identity() {
         cancel.try_poll().unwrap(),
         RequestPoll::Ready(Ok(_))
     ));
+    // Only the new capture observation changes after actual cancellation. Keep
+    // the original complete-snapshot assertion below for every prior field.
+    interrupted.transition_prepared = false;
     history();
     catalog();
     h.worker.inner.pump();

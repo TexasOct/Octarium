@@ -23,6 +23,7 @@ impl SessionResource {
             .as_deref()
             .map(|s| std::sync::Arc::from(crate::domain::session::catalog::display_title(s)));
         Self {
+            retained_owner: super::RetainedOwner(std::sync::Arc::new(())),
             settings: Default::default(),
             summary,
             runtime: RuntimeSlot::default(),
@@ -41,6 +42,11 @@ impl SessionResource {
     pub(crate) fn with_stop_grace(mut self, grace: Duration) -> Self {
         self.stop_grace = grace;
         self
+    }
+
+    /// Captures identity that survives this owner's in-place state transitions.
+    pub(crate) fn retained_owner(&self) -> super::RetainedOwner {
+        self.retained_owner.clone()
     }
 
     /// Owner identity of this resource. Events for another identity are rejected.

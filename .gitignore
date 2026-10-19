@@ -1,23 +1,5 @@
 /target
 
-# Trellis-generated local tooling
-# Regenerate integration files in a fresh clone with: trellis init --pi
-.trellis/*
-!.trellis/tasks/
-!.trellis/spec/
-!.trellis/workspace/
-!.trellis/.gitignore
+# Local agent settings and session artifacts
 .agents/
 .pi/
-
-# Trellis task residue (evidence, research, snapshots, logs) is not tracked.
-# Only task metadata stays under version control: task.json, prd.md, design.md,
-# implement.md, implement.jsonl, check.jsonl, acceptance*.md, verification*.md
-.trellis/tasks/**/research/
-.trellis/tasks/**/evidence/
-.trellis/tasks/**/evidence-successor/
-.trellis/tasks/**/verification/
-.trellis/tasks/**/snapshot/
-.trellis/tasks/**/.runtime/
-.trellis/tasks/**/*.log
-.trellis/tasks/**/*.jsonl.bak

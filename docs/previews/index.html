@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="MiniPi，为本地 Pi 会话设计的桌面工作区。浏览会话、工具调用、图片和子代理的交互设计。">
+  <title>MiniPi · 你的 Pi 工作区</title>
+  <link rel="stylesheet" href="showcase.css">
+  <script src="preview-appearance.js"></script>
+  <script src="showcase.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到正文</a>
+  <header class="site-header wrap">
+    <a class="wordmark" href="index.html" aria-label="MiniPi 首页">MiniPi<span aria-hidden="true">↗</span></a>
+    <nav aria-label="主导航">
+      <a href="#workspace">工作区</a>
+      <a href="#agents">子代理</a>
+      <a href="#details">设计细节</a>
+    </nav>
+    <span class="preview-label">交互设计预览</span>
+    <details class="appearance-menu" id="showcase-appearance" hidden>
+      <summary aria-controls="showcase-theme-panel"><span class="appearance-dot" aria-hidden="true"></span>外观</summary>
+      <div class="appearance-panel" id="showcase-theme-panel">
+        <p class="appearance-heading" id="showcase-mode-heading">显示模式</p>
+        <div class="appearance-modes" role="group" aria-labelledby="showcase-mode-heading"><button type="button" data-home-mode="light" aria-pressed="false">浅色</button><button type="button" data-home-mode="dark" aria-pressed="false">深色</button><button type="button" data-home-mode="system" aria-pressed="true">跟随系统</button></div>
+        <p class="appearance-heading" id="showcase-preset-heading">主题配色</p>
+        <div class="appearance-presets" id="showcase-presets" role="group" aria-labelledby="showcase-preset-heading"></div>
+        <p class="appearance-status" id="showcase-theme-status" role="status">更改即时生效</p>
+      </div>
+    </details>
+  </header>
+  <main id="main" class="wrap">
+    <section class="hero" aria-labelledby="hero-title">
+      <h1 id="hero-title">把 Pi 会话，<br>放进一个工作区。</h1>
+      <div class="hero-intro">
+        <p>并排推进会话，在旁边查看终端输出，跟进每个子代理的任务与结果。</p>
+        <a class="button" href="workspace-m3-prototype.html?scene=workspace&theme=dark&accent=Rose&locale=zh-CN">打开工作区演示 <span aria-hidden="true">↗</span></a>
+      </div>
+    </section>
+    <figure class="workspace-shot" id="workspace">
+      <div class="live-preview" aria-busy="true"><iframe data-live-preview data-preview-src="workspace-m3-prototype.html?embed=1&scene=workspace&subagents=workflow&locale=zh-CN" width="1752" height="916" title="可交互的 MiniPi 工作区：双会话、终端与子代理"></iframe></div>
+      <figcaption><span>会话、终端与子代理，各在其位。</span><span>实时 HTML 演示 · 可操作，配色随首页外观切换。</span></figcaption>
+    </figure>
+    <section class="agent-feature" id="agents" aria-labelledby="agents-title">
+      <div class="feature-copy">
+        <h2 id="agents-title">让委派的工作<br>也看得清楚。</h2>
+        <p>展开任务层级，查看代理的执行状态。需要细节时，再打开任务、执行记录和输出。</p>
+        <a class="text-link" href="workspace-m3-prototype.html?scene=workspace&subagents=workflow&theme=dark&accent=Rose&locale=zh-CN">查看子代理演示 <span aria-hidden="true">↗</span></a>
+      </div>
+      <div class="live-preview" aria-busy="true"><iframe data-live-preview data-preview-src="workspace-m3-prototype.html?embed=1&scene=workspace&subagents=workflow&inspect=output&locale=zh-CN" width="1752" height="916" loading="lazy" title="可交互的子代理演示：任务树与输出详情"></iframe></div>
+    </section>
+    <section class="details-section" id="details" aria-labelledby="details-title">
+      <h2 id="details-title">留住上下文，<br>按自己的习惯工作。</h2>
+      <div class="detail-grid">
+        <article class="image-feature">
+          <div class="live-preview image-preview" aria-busy="true"><iframe data-live-preview data-preview-src="workspace-m3-prototype.html?embed=1&scene=images&locale=zh-CN" width="1752" height="876" loading="lazy" title="可交互的图片消息演示：参考图、附件与输入区"></iframe></div>
+          <h3>把参考图放进对话</h3>
+          <p>预览待发送图片，点击消息中的缩略图看原图。文字与参考保持在一起。</p>
+          <a class="text-link" href="workspace-m3-prototype.html?scene=images&theme=light&accent=Rose&locale=zh-CN">查看图片演示 <span aria-hidden="true">↗</span></a>
+        </article>
+        <div class="detail-notes">
+          <article>
+            <h3>过程收起来，结果留下来</h3>
+            <p>工具与思考过程按需展开，输入、输出分别复制。错误保留在对应调用中，便于回看。</p>
+            <a class="text-link" href="workspace-m3-prototype.html?scene=tools&accent=Rose&locale=zh-CN">查看工具样式 <span aria-hidden="true">↗</span></a>
+          </article>
+          <article>
+            <h3>换一种舒服的外观</h3>
+            <p>明暗、主题配色、代码高亮与界面语言，集中在同一个设置窗口。</p>
+            <a class="text-link" href="workspace-m3-prototype.html?scene=workspace&accent=Rose&settings=appearance&locale=zh-CN">查看外观设置 <span aria-hidden="true">↗</span></a>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer class="site-footer wrap">
+    <span class="wordmark">MiniPi</span>
+    <p>为本地 Pi 会话设计的桌面工作区。演示项目与内容均为虚构。</p>
+    <a href="README.md">设计说明</a>
+  </footer>
+</body>
+</html>

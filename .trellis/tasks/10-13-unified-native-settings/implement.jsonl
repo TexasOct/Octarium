@@ -1,6 +1,0 @@
-{"file": ".trellis/spec/backend/ui-module-guidelines.md", "reason": "Native settings ownership and Material UI contracts"}
-{"file": ".trellis/spec/backend/ui-component-foundations-contract.md", "reason": "Reuse shared controls and caller-owned policy"}
-{"file": ".trellis/spec/backend/client-preference-persistence-contract.md", "reason": "Retain activated preferences and save-error behavior"}
-{"file": ".trellis/spec/backend/syntax-resource-binding-contract.md", "reason": "Reuse actual registry/import/reload and retained editors"}
-{"file": ".trellis/spec/backend/i18n-key-contract.md", "reason": "Typed localized copy and catalog parity"}
-{"file": ".trellis/previews/workspace-m3-settings-notes.md", "reason": "Approved appearance, syntax and locale design"}

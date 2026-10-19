@@ -1,0 +1,292 @@
+{
+  "state": "P1-source-rework-awaiting-review-and-dynamic-validation",
+  "createdAtUtc": "2026-10-18T15:52:49.592554+00:00",
+  "cwd": "/Users/texas/Workspace/.minipi-host-dispatch-8qbmhsa8/c1",
+  "baseline": "/Users/texas/Workspace/.minipi-host-dispatch-8qbmhsa8/baseline",
+  "target": "/Users/texas/Workspace/.minipi-host-dispatch-8qbmhsa8/c1-target",
+  "cargoOrActiveLspRun": false,
+  "resourcePolicy": "C3 exclusive Cargo owner; C4 next. This run has no Cargo/build/active-LSP authorization.",
+  "currentDeltaVsReviewed03Files": [
+    "crates/minipi-app-ui/src/hosting.rs",
+    "crates/minipi-app-ui/src/hosting/close.rs",
+    "crates/minipi-app-ui/src/selected_controls.rs",
+    "crates/minipi-ui-framework/src/dock.rs"
+  ],
+  "currentBaselineProductFiles": 14,
+  "baselineAdditions": 2250,
+  "baselineDeletions": 218,
+  "deltaVsReviewed03Additions": 414,
+  "deltaVsReviewed03Deletions": 2,
+  "baselineDeltaPatchSha256": "b1c169f45c8ffcbfb88370ebc3c931f9097a00c01595ed13fcb4591b05412bcc",
+  "reviewed03ToRework04PatchSha256": "56de4613a8c61ccded3b902d8ba51d162e93b1560b5425711fd05f3407ef195c",
+  "manifestDefinition": "Sort full relative POSIX paths by ascending UTF-8 bytes; concatenate UTF-8(path) + NUL byte + lowercase ASCII SHA256 hex + LF for each of the 14 product files; SHA256 the resulting bytes. No absolute paths, headers, JSON punctuation or doc artifacts.",
+  "sourceManifestCanonicalSha256": "6588014ecfbce438d16d75cb401bde13cf2a60e68aafe584768daf16f46f9b70",
+  "previousManifestCanonicalSha256": "966dfc005ba0bb85f2474e52e55ce6aade67133c5a7b43b3210179f6e37e5701",
+  "previousManifestReceiptOrderSha256": "aa109872be3c8cd5ddbc04590f84caeb4b1ec6ad8bfe5b081e80cedf6ffab092",
+  "previousManifestCorrection": "Previous Markdown wrongly said sorted; aa109... was receipt list order. Preserve old receipt and documentation unchanged; canonical path order was 966df... for prior frozen source.",
+  "newIntegrationTests": [
+    "session_commit_settlement_retires_exact_registration_after_omit_and_remount",
+    "session_commit_settlement_preserves_different_registration_with_same_key",
+    "session_commit_settlement_keeps_tracking_until_exact_host_removal_succeeds"
+  ],
+  "previousSelectedControlsBytePrefixUnchanged": true,
+  "previousSelectedControlsTestNames": [
+    "selected_material_uses_closed_catalog_and_admission_error_is_inert",
+    "painted_session_close_keeps_exact_intent_through_cancel_refuse_pending_and_accept",
+    "painted_terminal_close_waits_for_cleanup_reuses_entity_and_rejects_stale_completion",
+    "retired_targets_are_inert_and_same_key_restore_requires_original_current_slot",
+    "saved_terminal_adopts_original_request_without_moving_active_tab_or_focus"
+  ],
+  "originalAppTestNames": {
+    "crates/minipi-app-ui/src/selected_controls.rs": [
+      "selected_material_uses_closed_catalog_and_admission_error_is_inert"
+    ],
+    "crates/minipi-app-ui/src/startup_controls.rs": [
+      "root_held_startup_replacement_mismatch_and_drop"
+    ]
+  },
+  "unchangedOriginalTestFiles": [
+    "crates/minipi-sessions-ui/src/controller/tests.rs",
+    "crates/minipi-sessions-ui/src/controller/tests/close.rs",
+    "crates/minipi-sessions-ui/src/controller/tests/commands.rs",
+    "crates/minipi-sessions-ui/src/controller/tests/deferred.rs",
+    "crates/minipi-sessions-ui/src/controller/tests/driver.rs",
+    "crates/minipi-sessions-ui/src/controller/tests/idle.rs",
+    "crates/minipi-sessions-ui/src/controller/tests/inspection.rs",
+    "crates/minipi-sessions-ui/src/controller/tests/inspection/observation.rs",
+    "crates/minipi-sessions-ui/src/controller/tests/no_prompt_fixture.rs",
+    "crates/minipi-sessions-ui/src/controller/tests/opening.rs",
+    "crates/minipi-sessions-ui/src/controller/tests/owner.rs",
+    "crates/minipi-sessions-ui/src/controller/tests/polling.rs",
+    "crates/minipi-sessions-ui/src/controller/tests/projection.rs",
+    "crates/minipi-sessions-ui/src/controller/tests/queue_items.rs",
+    "crates/minipi-sessions-ui/src/controller/tests/runtime.rs",
+    "crates/minipi-sessions-ui/src/controller/tests/settings.rs",
+    "crates/minipi-sessions-ui/src/controller/tests/startup.rs",
+    "crates/minipi-sessions-ui/src/controller/tests/stop.rs",
+    "crates/minipi-sessions-ui/src/controller/tests/typed_client.rs",
+    "crates/minipi-sessions-ui/src/controller/tests/workspace.rs",
+    "crates/minipi-sessions-ui/src/controller/typed_client/tests.rs",
+    "crates/minipi-sessions-ui/src/host/tests.rs",
+    "crates/minipi-sessions-ui/src/panel/attachments/tests.rs",
+    "crates/minipi-sessions-ui/src/panel/attachments/tests/draft_event_continuity.rs",
+    "crates/minipi-sessions-ui/src/panel/composer/draft_binding/tests.rs",
+    "crates/minipi-sessions-ui/src/panel/extensions/binding/tests.rs",
+    "crates/minipi-sessions-ui/src/panel/image_tile/tests.rs",
+    "crates/minipi-sessions-ui/src/panel/messages/content/tests.rs",
+    "crates/minipi-sessions-ui/src/panel/setting_trigger/tests.rs",
+    "crates/minipi-sessions-ui/src/panel/stream/projection/tests.rs",
+    "crates/minipi-sessions-ui/src/panel/tests.rs",
+    "crates/minipi-sessions-ui/src/panel/tests/composer.rs",
+    "crates/minipi-sessions-ui/src/panel/tests/composer_layout.rs",
+    "crates/minipi-sessions-ui/src/panel/tests/composer_transitions.rs",
+    "crates/minipi-sessions-ui/src/panel/tests/draft_event_continuity.rs",
+    "crates/minipi-sessions-ui/src/panel/tests/extensions.rs",
+    "crates/minipi-sessions-ui/src/panel/tests/images.rs",
+    "crates/minipi-sessions-ui/src/panel/tests/lifecycle.rs",
+    "crates/minipi-sessions-ui/src/panel/tests/locale.rs",
+    "crates/minipi-sessions-ui/src/panel/tests/markdown_rendering.rs",
+    "crates/minipi-sessions-ui/src/panel/tests/opening.rs",
+    "crates/minipi-sessions-ui/src/panel/tests/queue_items.rs",
+    "crates/minipi-sessions-ui/src/panel/tests/reading_layout.rs",
+    "crates/minipi-sessions-ui/src/panel/tests/retained_commands.rs",
+    "crates/minipi-sessions-ui/src/panel/tests/retry.rs",
+    "crates/minipi-sessions-ui/src/panel/tests/row_layout.rs",
+    "crates/minipi-sessions-ui/src/panel/tests/scroll_layout.rs",
+    "crates/minipi-sessions-ui/src/panel/tests/settings.rs",
+    "crates/minipi-sessions-ui/src/panel/tests/text_layout.rs",
+    "crates/minipi-sessions-ui/src/panel/tests/transcript.rs",
+    "crates/minipi-sessions-ui/src/panel/tests/typed_read.rs",
+    "crates/minipi-sessions-ui/src/panel/tests/typed_read/client_presentation.rs",
+    "crates/minipi-sessions-ui/src/panel/tests/typed_read/typed_queue.rs",
+    "crates/minipi-sessions-ui/src/panel/tests/vertical_layout.rs",
+    "crates/minipi-sessions-ui/src/resource/observation/tests.rs",
+    "crates/minipi-sessions-ui/tests/fixtures/humanizer-skill.md",
+    "crates/minipi-sessions-ui/tests/fixtures/session_performance_fixture.rs",
+    "crates/minipi-sessions-ui/tests/retained_sessions.rs",
+    "crates/minipi-sessions-ui/tests/retained_sessions/boundary.rs",
+    "crates/minipi-sessions-ui/tests/retained_sessions/open.rs",
+    "crates/minipi-sessions-ui/tests/retained_sessions/owner.rs",
+    "crates/minipi-terminal-ui/src/host/tests.rs",
+    "crates/minipi-terminal-ui/src/lifecycle/tests.rs",
+    "crates/minipi-terminal-ui/src/panel/tests.rs",
+    "crates/minipi-ui-framework/src/snapshot/tests.rs",
+    "crates/minipi-ui-framework/tests/architecture.rs",
+    "crates/minipi-ui-framework/tests/fixtures/legacy-layout.json",
+    "crates/minipi-ui-framework/tests/fixtures/registered-page-layout.json",
+    "crates/minipi-ui-framework/tests/host_lifecycle.rs",
+    "crates/minipi-ui-framework/tests/material_actions.rs",
+    "crates/minipi-ui-framework/tests/presentation_lifecycle.rs",
+    "crates/minipi-ui-framework/tests/public_registration.rs",
+    "crates/minipi-ui-framework/tests/restore_compatibility.rs"
+  ],
+  "unchangedOriginalTestsCount": 73,
+  "noStagedFiles": true,
+  "commandsRun": [
+    {
+      "command": "rustfmt --edition 2024 --check --config skip_children=true crates/minipi-app-ui/src/hosting.rs crates/minipi-app-ui/src/hosting/close.rs crates/minipi-app-ui/src/selected_controls.rs crates/minipi-ui-framework/src/dock.rs",
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "command": "git diff --no-index --check -- /tmp/minipi-c1-rework-04/before/crates/minipi-app-ui/src/hosting.rs /Users/texas/Workspace/.minipi-host-dispatch-8qbmhsa8/c1/crates/minipi-app-ui/src/hosting.rs",
+      "exit": 1,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "command": "git diff --no-index --check -- /tmp/minipi-c1-rework-04/before/crates/minipi-app-ui/src/hosting/close.rs /Users/texas/Workspace/.minipi-host-dispatch-8qbmhsa8/c1/crates/minipi-app-ui/src/hosting/close.rs",
+      "exit": 1,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "command": "git diff --no-index --check -- /tmp/minipi-c1-rework-04/before/crates/minipi-app-ui/src/selected_controls.rs /Users/texas/Workspace/.minipi-host-dispatch-8qbmhsa8/c1/crates/minipi-app-ui/src/selected_controls.rs",
+      "exit": 1,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "command": "git diff --no-index --check -- /tmp/minipi-c1-rework-04/before/crates/minipi-ui-framework/src/dock.rs /Users/texas/Workspace/.minipi-host-dispatch-8qbmhsa8/c1/crates/minipi-ui-framework/src/dock.rs",
+      "exit": 1,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "command": "git diff --cached --quiet",
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    }
+  ],
+  "sourceFiles": [
+    {
+      "path": "Cargo.lock",
+      "baselineSha256": "bea70150a8206c94f61e0a0f80dbbf2f71c49587f0e7082e8fd782188f94c8c4",
+      "sha256": "3c10cb1e296092d3f2d02d75f9d23b9962556765b60020e8252fd42b0f96177f",
+      "addedLines": 2,
+      "removedLines": 1
+    },
+    {
+      "path": "crates/minipi-app-ui/Cargo.toml",
+      "baselineSha256": "1af93878726378bca5c3da769498e2d0756a6280e6692b147ef3245362a62c54",
+      "sha256": "10f2a365351a56d21625cfd4f2445f8c6a48c50d3981faf483fbb518a332d605",
+      "addedLines": 3,
+      "removedLines": 2
+    },
+    {
+      "path": "crates/minipi-app-ui/src/app.rs",
+      "baselineSha256": "daf992e1cc9c5028877b3dac1b7729971113dcca40993c628307fe3812fb87f8",
+      "sha256": "266aaeee972a1f47261f390aab66e3f9ffd0a86b8be18d4025b88662e42c7cc1",
+      "addedLines": 191,
+      "removedLines": 104
+    },
+    {
+      "path": "crates/minipi-app-ui/src/app/terminals.rs",
+      "baselineSha256": "d3b416656c3a9fb8ebd974e99e8f0a10bed9f3acb9ad0cc24ef905cc6211d298",
+      "sha256": "0aaf35cb967307f5c83c2979839525d1f2b5f7d93d27548d43c1d846f4b0b2b2",
+      "addedLines": 110,
+      "removedLines": 32
+    },
+    {
+      "path": "crates/minipi-app-ui/src/client.rs",
+      "baselineSha256": "a470dde635df03de8543b8dedd4b2a7866f9ad139ce4487c67721e2548eaafe8",
+      "sha256": "83bea6c80e8341ca2141a64266055036d3d9a2bef787e36a413de249c44c23dd",
+      "addedLines": 17,
+      "removedLines": 6
+    },
+    {
+      "path": "crates/minipi-app-ui/src/hosting.rs",
+      "baselineSha256": null,
+      "sha256": "5282a58ca409a48f9eca30b3c78d961cb3802954e9b9054d437a13451b269226",
+      "addedLines": 216,
+      "removedLines": 0
+    },
+    {
+      "path": "crates/minipi-app-ui/src/hosting/close.rs",
+      "baselineSha256": null,
+      "sha256": "64f98c3c8061677f62f9684f6bbac0fc8180ff20bc55e991ef8b7dec898ebc85",
+      "addedLines": 278,
+      "removedLines": 0
+    },
+    {
+      "path": "crates/minipi-app-ui/src/lib.rs",
+      "baselineSha256": "83cf34d6f52e1cc5b5b205c71aea6a3bd060775e86ba5f45ad2e33d7e5bc075b",
+      "sha256": "e629becbf3391c7138843b8b0bb96f28c068db624060210bbc3de633fc8da2e5",
+      "addedLines": 1,
+      "removedLines": 0
+    },
+    {
+      "path": "crates/minipi-app-ui/src/selected_controls.rs",
+      "baselineSha256": "424f8ab97e9d272e375183ef65522d3a7f05a48966c295bfd8a87c66b8eb16b4",
+      "sha256": "c39dde6f18b57f935fd061b2a106381d0743e33778de74a5574032e89e156acd",
+      "addedLines": 1362,
+      "removedLines": 68
+    },
+    {
+      "path": "crates/minipi-app-ui/src/startup_controls.rs",
+      "baselineSha256": "a4503c784c5f67d387ddc9c28cd7c90cf24a69bf3ace076403f54620414fe386",
+      "sha256": "e1584004c8977fda92a33def59739eafec496b763871ae54f5c443a81dd544c0",
+      "addedLines": 1,
+      "removedLines": 1
+    },
+    {
+      "path": "crates/minipi-sessions-ui/src/handle/operations.rs",
+      "baselineSha256": "692cbba3310337e282ae598204304b5a59eb6c2df16ae303e6a28ed3d4f9f471",
+      "sha256": "1eaf036bc6af68c071e48ba7cae54ac812d2a72ddb160763ca43ae82c4b6ffdd",
+      "addedLines": 13,
+      "removedLines": 2
+    },
+    {
+      "path": "crates/minipi-terminal-ui/src/lifecycle.rs",
+      "baselineSha256": "b1140bdf56b6fe3c5a22bf4a9c0a0b45ec8dcfaa4d0cde2f21d90f1b8736a344",
+      "sha256": "562ce5c692b6fe9f550a951a2d0d532b68863773c78c20bd586967340d68cd99",
+      "addedLines": 8,
+      "removedLines": 0
+    },
+    {
+      "path": "crates/minipi-ui-framework/src/dock.rs",
+      "baselineSha256": "ab437d69fa2c49cf168303a934a46baca3a3f2b7de402ae4445e97dcfd58fd85",
+      "sha256": "b01a5540e5e12cd498bbdab4711977c438de2916b3095e11d3fef284323a1bad",
+      "addedLines": 32,
+      "removedLines": 0
+    },
+    {
+      "path": "crates/minipi-ui-framework/src/panel.rs",
+      "baselineSha256": "632ebc2bd04e039a7a146f12985ea6ed0518e9eaa1ae800c8714678cb3d68d92",
+      "sha256": "3836cbf6b8bc3bd0a3250b5bfebf6095cd72e6edb306293f6bbbb290dc271bf7",
+      "addedLines": 16,
+      "removedLines": 2
+    }
+  ],
+  "oldReceiptsPreserved": {
+    "/tmp/minipi-c1-recovery/parallel-03-source-hashes.json": "858d8c9af1638da5941debe0bfa7b318f0b32635736ea1e3c85392161e7f2639",
+    "/tmp/minipi-c1-recovery/parallel-03-ownership.json": "62a209bbb190f7d5f6a2563b1b911cf9586dc96636f9a746951a16abf4886d52",
+    "/tmp/minipi-c1-recovery/parallel-03-static-checks.json": "76624d0a27577a32c9953cb1e27ae8570b87e31e9c67c6ee45096af56a04f44b",
+    "/tmp/minipi-c1-recovery/parallel-03-baseline-delta.patch": "1448c19e15a79805636ea873077b876424deea5f152ba3b3590cf91877a20ee5",
+    "/tmp/minipi-c1-recovery/check-01.receipt.json": "64be9a356a20b6158e12be4106acdb6d08cfb67f2167dc47760a9be69c2c603b",
+    "/tmp/minipi-c1-recovery/check-02.receipt.json": "a24847736d77ccfe6d6935bc90305b2f59440647af08830555ea8710e2407521",
+    "/tmp/minipi-c1-recovery/app-tests-01.receipt.json": "e7b5b3a23358e0294632add9632deded14e6b8ade64cc64eb57f89e63fd2ceed",
+    "/tmp/minipi-c1-recovery/app-tests-02.receipt.json": "c7c5c888282424e9d4c090ac1b63cf9d1ef9e9a4c254b1099bc677320447d6dd",
+    "/tmp/minipi-c1-recovery/check-01.log": "c5da7afc55d42a1550ff2c912a357c0f63e130608d9577dd18cbab860e3c8e4c",
+    "/tmp/minipi-c1-recovery/check-02.log": "affb2375599bdeecd824d962406b482aa57bdf647f80132a960764ad2a509d5a",
+    "/tmp/minipi-c1-recovery/app-tests-01.log": "6c263956e0daf579deaa0ac78e81e9b691e27f870e8bc512c838eeebd69d4e06",
+    "/tmp/minipi-c1-recovery/app-tests-02.log": "8436a7188f06b3a302760cdfe54bf771e615eb2cf8e99296c7ed4e301a2e2bae"
+  },
+  "dynamicValidation": "Not run. Standalone rustfmt success is not Rust type checking or dynamic behavior evidence.",
+  "residualRisks": [
+    "Current source has no Cargo compilation/test/Clippy PASS.",
+    "Three new P1 integration controls and previous four added App tests all await execution.",
+    "Independent source-review recheck required; previous REWORK is not superseded by developer self-review.",
+    "Existing C2/C3 native/composition dependencies and historical Sessions failures remain open."
+  ],
+  "reviewed03ToRework04Patch": "--- reviewed-03/crates/minipi-app-ui/src/hosting.rs\n+++ c1/crates/minipi-app-ui/src/hosting.rs\n@@ -28,6 +28,8 @@\n     pub intent: minipi_sessions_ui::CloseIntentKey,\n     pub registration: PanelRegistration,\n     pub decision: bool,\n+    /// Latch the original owner's accepted completion until exact host removal.\n+    pub completed: bool,\n }\n \n /// Retains the actual feature owners. No legacy Dock registry or request facade\n--- reviewed-03/crates/minipi-app-ui/src/hosting/close.rs\n+++ c1/crates/minipi-app-ui/src/hosting/close.rs\n@@ -68,6 +68,7 @@\n                             intent,\n                             registration,\n                             decision: result == minipi_sessions_ui::CloseRequest::AwaitDecision,\n+                            completed: false,\n                         });\n                     } else {\n                         features\n@@ -117,7 +118,8 @@\n                 close.decision = false;\n             }\n             let read = features.sessions.read();\n-            let completed = read.backend_close_completed(&close.intent);\n+            close.completed |= read.backend_close_completed(&close.intent);\n+            let completed = close.completed;\n             let status = read.backend_close_status(&close.intent);\n             drop(read);\n             let resolution = if completed {\n@@ -135,11 +137,34 @@\n                 }\n             };\n             if let Some(resolution) = resolution {\n-                features\n+                let resolved = features\n                     .dock\n                     .resolve_close(&close.request, resolution, window, cx);\n                 if completed {\n+                    // Layout replacement can prune the original request and\n+                    // later remount this exact registration. The completed\n+                    // original owner still authorizes retiring only that view.\n+                    if !resolved\n+                        && features.dock.is_mounted(&close.registration, cx)\n+                        && let Some(current) = features.dock.request_close(&close.registration, cx)\n+                    {\n+                        features.dock.resolve_close(\n+                            &current,\n+                            CloseResolution::Accepted,\n+                            window,\n+                            cx,\n+                        );\n+                    }\n                     features.dock.retire_detached(&close.registration, cx);\n+                    if features.dock.is_retained(&close.registration)\n+                        || features.dock.is_mounted(&close.registration, cx)\n+                    {\n+                        // Another exact close request may still fence removal.\n+                        // Retain the completed owner's correlation and retry;\n+                        // never turn a failed removal into forgotten cleanup.\n+                        pending.push(close);\n+                        continue;\n+                    }\n                     if features\n                         .registrations\n                         .get(close.registration.key())\n--- reviewed-03/crates/minipi-app-ui/src/selected_controls.rs\n+++ c1/crates/minipi-app-ui/src/selected_controls.rs\n@@ -1731,3 +1731,379 @@\n     });\n     runtime.reaped.store(true, SeqCst);\n }\n+\n+struct PendingSessionCommit {\n+    command: minipi_api::requests::AdmittedRequest<Command, CommandResult>,\n+    intent: minipi_sessions_ui::CloseIntentKey,\n+    host_request: minipi_ui_framework::CloseRequest,\n+    registration: minipi_ui_framework::PanelRegistration,\n+}\n+\n+/// Enter the production painted Close/Confirm path and hold the original\n+/// service receipt. Tests below vary placement only after commit admission.\n+fn pending_session_commit(\n+    root: &Entity<AppView<Resources, TerminalFixture>>,\n+    backend: &ClosingBackend,\n+    cx: &mut gpui_kit::VisualTestContext,\n+) -> PendingSessionCommit {\n+    let id = minipi_domain::SessionId::new(\"anchor\");\n+    let panel = root.read_with(cx, |root, _| {\n+        root.selected.as_ref().unwrap().sessions.panel(&id).unwrap()\n+    });\n+    cx.update(|window, cx| {\n+        window.render_frame(cx);\n+        window.click((\"framework-tab-close\", panel.entity_id()), cx);\n+    });\n+    poll_app(root, cx);\n+    let token = backend.prepare();\n+    poll_app(root, cx);\n+    cx.update(|window, cx| window.click(\"session-close-confirm\", cx));\n+    poll_app(root, cx);\n+    let command = backend.next();\n+    assert!(\n+        matches!(&command.payload, Command::CommitSessionClose { token: original } if original == &token)\n+    );\n+    let (intent, host_request, registration) = root.read_with(cx, |root, cx| {\n+        let features = root.selected.as_ref().unwrap();\n+        assert_eq!(features.session_closes.len(), 1);\n+        let close = &features.session_closes[0];\n+        assert!(!close.decision);\n+        assert!(\n+            !features\n+                .sessions\n+                .read()\n+                .backend_close_completed(&close.intent)\n+        );\n+        assert!(features.dock.is_close_current(&close.request, cx));\n+        assert!(features.dock.is_mounted(&close.registration, cx));\n+        (\n+            close.intent.clone(),\n+            close.request.clone(),\n+            close.registration.clone(),\n+        )\n+    });\n+    PendingSessionCommit {\n+        command,\n+        intent,\n+        host_request,\n+        registration,\n+    }\n+}\n+\n+fn omit_session(state: &mut gpui_kit::component::dock::PanelState, id: &minipi_domain::SessionId) {\n+    state.children.retain(|child| {\n+        let gpui_kit::component::dock::PanelInfo::Panel(value) = &child.info else {\n+            return true;\n+        };\n+        !matches!(minipi_domain::workspace::decode_panel_payload(value),\n+            Ok(minipi_domain::workspace::DecodedPanelPayload::Known(\n+                minipi_domain::workspace::WorkspacePanelPayload::Session(actual))) if &actual == id)\n+    });\n+    if let gpui_kit::component::dock::PanelInfo::Tabs { active_index } = &mut state.info {\n+        *active_index = (*active_index).min(state.children.len().saturating_sub(1));\n+    }\n+    for child in &mut state.children {\n+        omit_session(child, id);\n+    }\n+}\n+\n+fn omit_committing_session(\n+    root: &Entity<AppView<Resources, TerminalFixture>>,\n+    pending: &PendingSessionCommit,\n+    cx: &mut gpui_kit::VisualTestContext,\n+) -> gpui_kit::component::dock::DockAreaState {\n+    root.update_in(cx, |root, window, cx| {\n+        let features = root.selected.as_mut().unwrap();\n+        let saved = features.dock.capture(cx);\n+        let mut omitted = saved.clone();\n+        omit_session(\n+            &mut omitted.center,\n+            &minipi_domain::SessionId::new(\"anchor\"),\n+        );\n+        let report = features\n+            .dock\n+            .restore(&omitted, |_| Ok(()), window, cx)\n+            .unwrap();\n+        assert!(report.rejected.is_empty());\n+        assert!(report.admission_errors.is_empty());\n+        assert!(\n+            !features.dock.is_close_current(&pending.host_request, cx),\n+            \"omitting the page prunes its original HostCloseRequest\"\n+        );\n+        assert!(!features.dock.is_mounted(&pending.registration, cx));\n+        assert!(features.dock.is_retained(&pending.registration));\n+        assert!(\n+            features\n+                .sessions\n+                .read()\n+                .resource(&minipi_domain::SessionId::new(\"anchor\"))\n+                .is_some()\n+        );\n+        saved\n+    })\n+}\n+\n+fn assert_committed_session_retired(\n+    root: &Entity<AppView<Resources, TerminalFixture>>,\n+    registration: &minipi_ui_framework::PanelRegistration,\n+    cx: &mut gpui_kit::VisualTestContext,\n+) {\n+    root.read_with(cx, |root, cx| {\n+        let features = root.selected.as_ref().unwrap();\n+        let id = minipi_domain::SessionId::new(\"anchor\");\n+        assert!(features.sessions.read().resource(&id).is_none());\n+        assert!(features.sessions.panel(&id).is_none());\n+        assert!(!features.dock.is_mounted(registration, cx));\n+        assert!(!features.dock.is_retained(registration));\n+        assert!(features.dock.registry().get(registration.key()).is_none());\n+        assert!(!contains_slot(\n+            &features.dock,\n+            &minipi_domain::workspace::WorkspaceTabKey::session(id),\n+            cx\n+        ));\n+        assert!(!features.registrations.contains_key(registration.key()));\n+        assert!(features.session_closes.is_empty());\n+        assert!(features.close_requests.lock().unwrap().is_empty());\n+    });\n+}\n+\n+#[gpui_kit::test]\n+fn session_commit_settlement_retires_exact_registration_after_omit_and_remount(\n+    cx: &mut TestAppContext,\n+) {\n+    let backend = ClosingBackend::new(true);\n+    let (root, _, cx) = mounted_app(cx, backend.clone(), None);\n+    let pending = pending_session_commit(&root, &backend, cx);\n+    let saved = omit_committing_session(&root, &pending, cx);\n+    root.update_in(cx, |root, window, cx| {\n+        let features = root.selected.as_mut().unwrap();\n+        let report = features\n+            .dock\n+            .restore(&saved, |_| Ok(()), window, cx)\n+            .unwrap();\n+        assert!(report.rejected.is_empty());\n+        assert!(report.admission_errors.is_empty());\n+        assert!(\n+            !features\n+                .open_session(&minipi_domain::SessionId::new(\"anchor\"), None, window, cx)\n+                .unwrap(),\n+            \"opening after restore reuses the exact original registration\"\n+        );\n+        assert!(\n+            features\n+                .registrations\n+                .get(pending.registration.key())\n+                .unwrap()\n+                .same_instance(&pending.registration)\n+        );\n+        assert!(features.dock.is_mounted(&pending.registration, cx));\n+        assert!(!features.dock.is_close_current(&pending.host_request, cx));\n+        assert!(\n+            !features\n+                .sessions\n+                .read()\n+                .backend_close_completed(&pending.intent)\n+        );\n+    });\n+    pending\n+        .command\n+        .completion\n+        .complete(Ok(CommandResult::Applied { revision: 4 }))\n+        .unwrap();\n+    poll_app(&root, cx);\n+    assert_committed_session_retired(&root, &pending.registration, cx);\n+}\n+\n+#[gpui_kit::test]\n+fn session_commit_settlement_preserves_different_registration_with_same_key(\n+    cx: &mut TestAppContext,\n+) {\n+    let backend = ClosingBackend::new(true);\n+    let (root, _, cx) = mounted_app(cx, backend.clone(), None);\n+    let pending = pending_session_commit(&root, &backend, cx);\n+    let original_resource = root.read_with(cx, |root, _| {\n+        root.selected\n+            .as_ref()\n+            .unwrap()\n+            .sessions\n+            .read()\n+            .resource(&minipi_domain::SessionId::new(\"anchor\"))\n+            .unwrap()\n+            .entity_id()\n+    });\n+    omit_committing_session(&root, &pending, cx);\n+    pending\n+        .command\n+        .completion\n+        .complete(Ok(CommandResult::Applied { revision: 5 }))\n+        .unwrap();\n+    // Settle through the real Session owner before retiring its detached view.\n+    // Install an actual new resource/panel before App sees the old completion;\n+    // the old SessionClose must not target this same-key replacement.\n+    let (replacement, panel, resource) = root.update_in(cx, |root, window, cx| {\n+        let features = root.selected.as_mut().unwrap();\n+        features.sessions.try_drain(cx).unwrap();\n+        assert!(\n+            features\n+                .sessions\n+                .read()\n+                .backend_close_completed(&pending.intent)\n+        );\n+        assert!(\n+            features\n+                .sessions\n+                .read()\n+                .resource(&minipi_domain::SessionId::new(\"anchor\"))\n+                .is_none()\n+        );\n+        assert!(features.dock.retire_detached(&pending.registration, cx));\n+        assert_eq!(\n+            features\n+                .sessions\n+                .open_retained(summary(\"anchor\"), None, window, cx)\n+                .unwrap(),\n+            minipi_sessions_ui::OpenResult::Opened\n+        );\n+        let id = minipi_domain::SessionId::new(\"anchor\");\n+        features\n+            .sessions\n+            .set_draft(\n+                &id,\n+                minipi_domain::session::DraftMode::Prompt,\n+                \"replacement survives\".into(),\n+                cx,\n+            )\n+            .unwrap();\n+        let panel = features.sessions.panel(&id).unwrap();\n+        let resource = features.sessions.read().resource(&id).unwrap().clone();\n+        assert_ne!(resource.entity_id(), original_resource);\n+        let replacement = minipi_sessions_ui::session_registration(\n+            pending.registration.key().scope(),\n+            &id,\n+            panel.clone(),\n+            \"Close\".into(),\n+        )\n+        .unwrap();\n+        assert_eq!(replacement.key(), pending.registration.key());\n+        assert!(!replacement.same_instance(&pending.registration));\n+        assert!(features.dock.open(replacement.clone(), window, cx).unwrap());\n+        features\n+            .registrations\n+            .insert(replacement.key().clone(), replacement.clone());\n+        (replacement, panel, resource)\n+    });\n+    poll_app(&root, cx);\n+    root.read_with(cx, |root, cx| {\n+        let features = root.selected.as_ref().unwrap();\n+        let id = minipi_domain::SessionId::new(\"anchor\");\n+        assert!(\n+            features\n+                .sessions\n+                .read()\n+                .backend_close_completed(&pending.intent)\n+        );\n+        assert_eq!(\n+            features.sessions.read().resource(&id).unwrap().entity_id(),\n+            resource.entity_id()\n+        );\n+        assert_eq!(\n+            features.sessions.panel(&id).unwrap().entity_id(),\n+            panel.entity_id()\n+        );\n+        assert_eq!(\n+            resource.read_with(cx, |resource, _| resource.drafts().prompt.clone()),\n+            \"replacement survives\"\n+        );\n+        assert!(features.dock.is_mounted(&replacement, cx));\n+        assert!(features.dock.is_retained(&replacement));\n+        assert!(!features.dock.is_retained(&pending.registration));\n+        assert_eq!(\n+            features\n+                .dock\n+                .registry()\n+                .get(replacement.key())\n+                .unwrap()\n+                .view()\n+                .entity_id(),\n+            panel.entity_id()\n+        );\n+        assert!(contains_slot(\n+            &features.dock,\n+            &minipi_domain::workspace::WorkspaceTabKey::session(id),\n+            cx\n+        ));\n+        assert!(\n+            features\n+                .registrations\n+                .get(replacement.key())\n+                .unwrap()\n+                .same_instance(&replacement)\n+        );\n+        assert!(features.session_closes.is_empty());\n+        assert!(features.close_requests.lock().unwrap().is_empty());\n+    });\n+}\n+\n+#[gpui_kit::test]\n+fn session_commit_settlement_keeps_tracking_until_exact_host_removal_succeeds(\n+    cx: &mut TestAppContext,\n+) {\n+    let backend = ClosingBackend::new(true);\n+    let (root, _, cx) = mounted_app(cx, backend.clone(), None);\n+    let pending = pending_session_commit(&root, &backend, cx);\n+    omit_committing_session(&root, &pending, cx);\n+    let fence = root.update_in(cx, |root, window, cx| {\n+        let features = root.selected.as_mut().unwrap();\n+        assert!(\n+            features\n+                .open_session(&minipi_domain::SessionId::new(\"anchor\"), None, window, cx)\n+                .unwrap()\n+        );\n+        features\n+            .dock\n+            .request_close(&pending.registration, cx)\n+            .unwrap()\n+    });\n+    pending\n+        .command\n+        .completion\n+        .complete(Ok(CommandResult::Applied { revision: 6 }))\n+        .unwrap();\n+    poll_app(&root, cx);\n+    root.read_with(cx, |root, cx| {\n+        let features = root.selected.as_ref().unwrap();\n+        assert!(\n+            features\n+                .sessions\n+                .read()\n+                .resource(&minipi_domain::SessionId::new(\"anchor\"))\n+                .is_none()\n+        );\n+        assert!(features.dock.is_mounted(&pending.registration, cx));\n+        assert!(features.dock.is_retained(&pending.registration));\n+        assert!(\n+            features\n+                .registrations\n+                .get(pending.registration.key())\n+                .unwrap()\n+                .same_instance(&pending.registration)\n+        );\n+        assert_eq!(\n+            features.session_closes.len(),\n+            1,\n+            \"failed exact host removal cannot discard the original owner's completion record\"\n+        );\n+        assert_eq!(features.session_closes[0].intent, pending.intent);\n+        assert!(features.session_closes[0].completed);\n+    });\n+    root.update_in(cx, |root, window, cx| {\n+        assert!(root.selected.as_mut().unwrap().dock.resolve_close(\n+            &fence,\n+            minipi_ui_framework::CloseResolution::Cancelled,\n+            window,\n+            cx\n+        ));\n+    });\n+    poll_app(&root, cx);\n+    assert_committed_session_retired(&root, &pending.registration, cx);\n+}\n--- reviewed-03/crates/minipi-ui-framework/src/dock.rs\n+++ c1/crates/minipi-ui-framework/src/dock.rs\n@@ -249,6 +249,15 @@\n         Ok(true)\n     }\n \n+    /// Exact retained registration identity, independent of live placement.\n+    /// An owner may forget its settlement record only after this registration\n+    /// is gone; a different registration with the same key remains unrelated.\n+    pub fn is_retained(&self, registration: &PanelRegistration) -> bool {\n+        self.registry\n+            .get(&registration.key)\n+            .is_some_and(|view| Arc::ptr_eq(view, &registration.view))\n+    }\n+\n     /// Exact registration liveness; absence permits owner-directed retirement,\n     /// never implicit resource release.\n     pub fn is_mounted(&self, registration: &PanelRegistration, cx: &App) -> bool {\n",
+  "pendingCommandsRequireNewGrant": [
+    "CARGO_TARGET_DIR=/Users/texas/Workspace/.minipi-host-dispatch-8qbmhsa8/c1-target cargo test -p minipi-app-ui --lib --locked --offline -j1 session_commit_settlement_ -- --test-threads=1",
+    "CARGO_TARGET_DIR=/Users/texas/Workspace/.minipi-host-dispatch-8qbmhsa8/c1-target cargo test -p minipi-app-ui --lib --locked --offline -j1 -- --test-threads=1",
+    "CARGO_TARGET_DIR=/Users/texas/Workspace/.minipi-host-dispatch-8qbmhsa8/c1-target cargo test -p minipi-ui-framework -p minipi-terminal-ui --all-targets --locked --offline -j1 -- --test-threads=1",
+    "CARGO_TARGET_DIR=/Users/texas/Workspace/.minipi-host-dispatch-8qbmhsa8/c1-target cargo test -p minipi-sessions-ui --lib host:: --locked --offline -j1 -- --test-threads=1",
+    "CARGO_TARGET_DIR=/Users/texas/Workspace/.minipi-host-dispatch-8qbmhsa8/c1-target cargo clippy -p minipi-app-ui -p minipi-ui-framework -p minipi-terminal-ui -p minipi-sessions-ui --all-targets --all-features --locked --offline -j1 -- -D warnings"
+  ]
+}

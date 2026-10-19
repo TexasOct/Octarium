@@ -1,0 +1,612 @@
+//! Original rename request identity remains independent of later accepted work.
+use super::*;
+
+fn title_files(root: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+    let mut entries = Vec::new();
+    if root.exists() {
+        entries.push((root.to_path_buf(), None));
+        for entry in fs::read_dir(root).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                entries.extend(title_files(&path));
+            } else {
+                entries.push((path.clone(), Some(fs::read(path).unwrap())));
+            }
+        }
+    }
+    entries.sort();
+    entries
+}
+
+#[test]
+fn title_rejects_a_genuinely_registered_foreign_workspace_without_effects() {
+    let mut h = harness();
+    let foreign_root = h._dir.path().join("foreign-project");
+    fs::create_dir(&foreign_root).unwrap();
+    fs::write(foreign_root.join("source.txt"), b"foreign exact source\n").unwrap();
+    fs::write(h.project_root.join("source.txt"), b"local exact source\n").unwrap();
+    let minipi_api::CommandResult::ProjectRegistered(project) = h
+        .worker
+        .state
+        .registry
+        .register_project(foreign_root.clone(), "Foreign".into(), None)
+        .unwrap()
+    else {
+        panic!("real project registration")
+    };
+    let workspace = WorkspaceId::parse("registered-title-foreign").unwrap();
+    h.worker
+        .state
+        .registry
+        .register_workspace(crate::domain::workspace::WorkspaceDefinition {
+            id: workspace.clone(),
+            project_id: project.id,
+            name: "Foreign".into(),
+            session_ids: vec![],
+        })
+        .unwrap();
+    let query = h.backend.query(Query::Registry).unwrap();
+    h.worker.inner.run_once();
+    let RequestPoll::Ready(Ok(QueryResult::Registry(registry))) = query.try_poll().unwrap() else {
+        panic!("actual registry query")
+    };
+    assert!(
+        registry
+            .workspaces
+            .iter()
+            .any(|value| value.id == workspace)
+    );
+    let key = h.session_key("registered-scope-title");
+    h.worker.open_session(key.clone()).unwrap();
+    let baseline_query = h.backend.query(Query::Registry).unwrap();
+    h.worker.inner.run_once();
+    let RequestPoll::Ready(Ok(QueryResult::Registry(baseline_registry))) =
+        baseline_query.try_poll().unwrap()
+    else {
+        panic!("post-open registry baseline")
+    };
+    let complete_root_before = title_files(h._dir.path());
+    let root_before = title_files(&h.project_root);
+    let foreign_before = title_files(&foreign_root);
+    let mut foreign = key.clone();
+    foreign.workspace.workspace = workspace;
+    refused_title(&mut h, foreign.clone(), &key, ErrorCode::WrongBackend);
+    let request = h
+        .backend
+        .command(Command::SetSessionTitle {
+            session: foreign,
+            name: Some("scope detail".into()),
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    assert!(
+        matches!(request.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::WrongBackend && error.detail == "session belongs to another workspace scope")
+    );
+    assert_eq!(title_files(&h.project_root), root_before);
+    assert_eq!(title_files(&foreign_root), foreign_before);
+    assert_eq!(
+        h.worker.state.registry.snapshot().workspaces.len(),
+        registry.workspaces.len()
+    );
+    let after_query = h.backend.query(Query::Registry).unwrap();
+    h.worker.inner.run_once();
+    let RequestPoll::Ready(Ok(QueryResult::Registry(after_registry))) =
+        after_query.try_poll().unwrap()
+    else {
+        panic!("post-refusal registry observation")
+    };
+    assert_eq!(after_registry.projects, baseline_registry.projects);
+    assert_eq!(after_registry.workspaces, baseline_registry.workspaces);
+    assert_eq!(title_files(h._dir.path()), complete_root_before);
+}
+
+#[test]
+fn title_refuses_real_starting_attached_and_closed_without_execution_effects() {
+    let mut h = harness();
+    let temp = h._dir.path().to_path_buf();
+    let key = h.session_key("title-runtime");
+    h.worker.open_session(key.clone()).unwrap();
+    let prompt = admit_test_prompt(&mut h, &key, "new negative setup only");
+    assert!(h.worker.state.runtime.is_starting(&key.session));
+    assert!(h.worker.state.runtime.generation(&key.session).is_none());
+    refused_title(&mut h, key.clone(), &key, ErrorCode::Busy);
+    while let Some(job) = h.jobs.lock().unwrap().pop_front() {
+        std::thread::spawn(job).join().unwrap();
+    }
+    h.worker.inner.pump();
+    let receipt = delivered_test_prompt(&prompt);
+    let generation = receipt.lease.generation;
+    assert_eq!(
+        h.worker
+            .state
+            .runtime
+            .test_runtime()
+            .lock()
+            .unwrap()
+            .running
+            .get(&key.session),
+        Some(&generation)
+    );
+    refused_title(&mut h, key.clone(), &key, ErrorCode::Busy);
+    let prepare = h
+        .backend
+        .command(Command::PrepareSessionClose {
+            session: key.clone(),
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    let RequestPoll::Ready(Ok(minipi_api::CommandResult::SessionClosePrepared { token, .. })) =
+        prepare.try_poll().unwrap()
+    else {
+        panic!("real close preparation")
+    };
+    let close = h
+        .backend
+        .command(Command::CommitSessionClose { token })
+        .unwrap();
+    h.worker.inner.run_once();
+    for _ in 0..10 {
+        while let Some(job) = h.jobs.lock().unwrap().pop_front() {
+            std::thread::spawn(job).join().unwrap();
+        }
+        h.worker.inner.pump();
+        if matches!(close.try_poll().unwrap(), RequestPoll::Ready(_)) {
+            break;
+        }
+    }
+    assert!(matches!(
+        close.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(_))
+    ));
+    assert!(!h.worker.state.sessions.contains_key(&key.session));
+    assert_eq!(
+        h.worker
+            .state
+            .runtime
+            .test_runtime()
+            .lock()
+            .unwrap()
+            .stop_calls,
+        vec![(key.session.clone(), generation)]
+    );
+    let commands = h.trace.lock().unwrap().commands.clone();
+    let starts = h.trace.lock().unwrap().start_calls;
+    let stops = h
+        .worker
+        .state
+        .runtime
+        .test_runtime()
+        .lock()
+        .unwrap()
+        .stop_calls
+        .clone();
+    let files = title_files(&h._dir.path().join("sessions"));
+    let request = h
+        .backend
+        .command(Command::SetSessionTitle {
+            session: key.clone(),
+            name: Some("closed".into()),
+        })
+        .unwrap();
+    let id = request.id().clone();
+    h.worker.inner.run_once();
+    assert!(
+        matches!(request.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::NotOpen)
+    );
+    let outcome = h
+        .backend
+        .query(Query::RequestOutcome { request: id })
+        .unwrap();
+    h.worker.inner.run_once();
+    assert!(
+        matches!(outcome.try_poll().unwrap(), RequestPoll::Ready(Ok(QueryResult::RequestOutcome(minipi_api::requests::RetainedOutcome::Command(Err(error))))) if error.code == ErrorCode::NotOpen)
+    );
+    assert!(!h.worker.state.sessions.contains_key(&key.session));
+    assert_eq!(h.trace.lock().unwrap().commands, commands);
+    assert_eq!(h.trace.lock().unwrap().start_calls, starts);
+    assert_eq!(
+        h.worker
+            .state
+            .runtime
+            .test_runtime()
+            .lock()
+            .unwrap()
+            .stop_calls,
+        stops
+    );
+    assert!(!h.worker.state.runtime.is_open(&key.session));
+    assert_eq!(title_files(&h._dir.path().join("sessions")), files);
+    drop(h);
+    assert!(!temp.exists());
+}
+
+fn refused_title(
+    h: &mut Harness,
+    target: minipi_api::SessionKey,
+    retained: &minipi_api::SessionKey,
+    code: ErrorCode,
+) {
+    let before = public_snapshot(h, retained);
+    let commands = h.trace.lock().unwrap().commands.clone();
+    let starts = h.trace.lock().unwrap().start_calls;
+    let stops = h
+        .worker
+        .state
+        .runtime
+        .test_runtime()
+        .lock()
+        .unwrap()
+        .stop_calls
+        .clone();
+    let files = title_files(&h._dir.path().join("sessions"));
+    let request = h
+        .backend
+        .command(Command::SetSessionTitle {
+            session: target,
+            name: Some("must not apply".into()),
+        })
+        .unwrap();
+    let id = request.id().clone();
+    assert!(matches!(request.try_poll().unwrap(), RequestPoll::Pending));
+    h.worker.inner.run_once();
+    assert!(
+        matches!(request.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == code)
+    );
+    let outcome = h
+        .backend
+        .query(Query::RequestOutcome {
+            request: id.clone(),
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    assert!(
+        matches!(outcome.try_poll().unwrap(), RequestPoll::Ready(Ok(QueryResult::RequestOutcome(minipi_api::requests::RetainedOutcome::Command(Err(error))))) if error.code == code)
+    );
+    assert_eq!(request.id(), &id);
+    let after = public_snapshot(h, retained);
+    assert_eq!(after.summary.name, before.summary.name);
+    assert_eq!(after.settings.local, before.settings.local);
+    assert_eq!(after.settings.recorded, before.settings.recorded);
+    assert_eq!(after.settings.confirmed, before.settings.confirmed);
+    assert_eq!(after.settings.models, before.settings.models);
+    assert_eq!(after.settings.context, before.settings.context);
+    assert_eq!(
+        after.opening.as_ref().map(|o| (
+            o.incarnation,
+            o.history_loading,
+            &o.history_error,
+            o.source_revision
+        )),
+        before.opening.as_ref().map(|o| (
+            o.incarnation,
+            o.history_loading,
+            &o.history_error,
+            o.source_revision
+        ))
+    );
+    assert_eq!(h.trace.lock().unwrap().commands, commands);
+    assert_eq!(h.trace.lock().unwrap().start_calls, starts);
+    assert_eq!(
+        h.worker
+            .state
+            .runtime
+            .test_runtime()
+            .lock()
+            .unwrap()
+            .stop_calls,
+        stops
+    );
+    assert_eq!(title_files(&h._dir.path().join("sessions")), files);
+}
+
+#[test]
+fn title_scope_and_real_preparations_refuse_without_mutation() {
+    let mut h = harness();
+    let key = h.session_key("title-negative");
+    h.worker.open_session(key.clone()).unwrap();
+    let missing = h.session_key("title-missing");
+    refused_title(&mut h, missing.clone(), &key, ErrorCode::NotOpen);
+    let mut foreign = missing.clone();
+    foreign.workspace.workspace = WorkspaceId::parse("foreign-title").unwrap();
+    refused_title(&mut h, foreign, &key, ErrorCode::WrongBackend);
+    let mut foreign = missing;
+    foreign.workspace.backend = BackendId::parse("foreign-title-backend").unwrap();
+    refused_title(&mut h, foreign, &key, ErrorCode::WrongBackend);
+    let prepare = h
+        .backend
+        .command(Command::PrepareSessionClose {
+            session: key.clone(),
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    let RequestPoll::Ready(Ok(minipi_api::CommandResult::SessionClosePrepared { token, .. })) =
+        prepare.try_poll().unwrap()
+    else {
+        panic!("real session preparation")
+    };
+    refused_title(&mut h, key.clone(), &key, ErrorCode::Busy);
+    let cancel = h
+        .backend
+        .command(Command::CancelSessionClose { token })
+        .unwrap();
+    h.worker.inner.run_once();
+    assert!(matches!(
+        cancel.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(_))
+    ));
+    let preparation = exact_preparation(&mut h);
+    refused_title(&mut h, key.clone(), &key, ErrorCode::Busy);
+    let cancel = h
+        .backend
+        .command(Command::CancelWorkspaceRelease {
+            token: preparation.token,
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    assert!(matches!(
+        cancel.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(_))
+    ));
+}
+
+#[test]
+fn dormant_title_metadata_is_scoped_normalized_and_never_starts_runtime() {
+    let mut h = harness();
+    h.worker.state.offline_reader = Arc::new(|_| {
+        let mut catalog = local_catalog("a");
+        catalog.models[0]
+            .metadata
+            .insert("contextWindow".into(), serde_json::json!(100000));
+        Ok(catalog)
+    });
+    let key = h.session_key("cached-title");
+    let open = h
+        .backend
+        .command(Command::OpenSessionAt {
+            session: key.clone(),
+            source: minipi_api::commands::SessionOpenSource::Pathless,
+            workspace_root: h.project_root.clone(),
+        })
+        .unwrap();
+    h.worker.run_once();
+    assert!(matches!(
+        open.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(_))
+    ));
+    let initial = public_snapshot(&mut h, &key);
+    assert_eq!(
+        initial
+            .settings
+            .local
+            .as_ref()
+            .unwrap()
+            .model
+            .as_ref()
+            .unwrap()
+            .id,
+        "a"
+    );
+    assert_eq!(
+        initial.settings.local.as_ref().unwrap().thinking,
+        Some(minipi_api::commands::ThinkingChoice("high".into()))
+    );
+    assert_eq!(
+        initial
+            .settings
+            .local
+            .as_ref()
+            .unwrap()
+            .selected_model
+            .as_ref()
+            .unwrap()
+            .context_window,
+        Some(100000)
+    );
+    let bootstrap = h.backend.snapshot_subscribe(vec![], None).unwrap();
+    let mut cursor = bootstrap.snapshot.cursor.clone();
+    let commands = h.trace.lock().unwrap().commands.clone();
+    for (name, expected) in [
+        (Some("  Dock created  ".to_owned()), Some("Dock created")),
+        (Some("  ".to_owned()), None),
+        (None, None),
+    ] {
+        let handle = h
+            .backend
+            .command(Command::SetSessionTitle {
+                session: key.clone(),
+                name,
+            })
+            .unwrap();
+        let id = handle.id().clone();
+        assert!(matches!(handle.try_poll().unwrap(), RequestPoll::Pending));
+        h.worker.run_once();
+        assert!(matches!(
+            handle.try_poll().unwrap(),
+            RequestPoll::Ready(Ok(minipi_api::CommandResult::Applied { .. }))
+        ));
+        assert_eq!(handle.id(), &id);
+        let snapshot = public_snapshot(&mut h, &key);
+        assert_eq!(snapshot.summary.name.as_deref(), expected);
+        assert_eq!(snapshot.generation, None);
+        assert_eq!(snapshot.summary.session_file, None);
+        assert_eq!(snapshot.settings.local, initial.settings.local);
+        assert_eq!(snapshot.settings.recorded, initial.settings.recorded);
+        assert_eq!(snapshot.settings.confirmed, initial.settings.confirmed);
+        assert_eq!(snapshot.settings.models, initial.settings.models);
+        assert_eq!(snapshot.settings.levels, initial.settings.levels);
+        assert_eq!(snapshot.settings.context, initial.settings.context);
+        let mut observed = false;
+        while let minipi_api::events::SubscriptionPoll::Event(event) =
+            bootstrap.subscription.try_poll().unwrap()
+        {
+            assert_eq!(event.cursor.service, cursor.service);
+            assert_eq!(event.cursor.revision, cursor.revision + 1);
+            cursor = event.cursor;
+            if let minipi_api::events::BackendEvent::SessionChanged(value) = event.value {
+                assert_eq!(value.key, key);
+                assert_eq!(value.summary.name.as_deref(), expected);
+                observed = true;
+            }
+        }
+        assert!(observed);
+        let outcome = h
+            .backend
+            .query(Query::RequestOutcome { request: id })
+            .unwrap();
+        h.worker.run_once();
+        assert!(matches!(
+            outcome.try_poll().unwrap(),
+            RequestPoll::Ready(Ok(QueryResult::RequestOutcome(
+                minipi_api::requests::RetainedOutcome::Command(Ok(_))
+            )))
+        ));
+        assert_eq!(h.trace.lock().unwrap().commands, commands);
+        assert_eq!(h.trace.lock().unwrap().start_calls, 0);
+    }
+    let missing = h.session_key("unopened-title");
+    let request = h
+        .backend
+        .command(Command::SetSessionTitle {
+            session: missing.clone(),
+            name: Some("no".into()),
+        })
+        .unwrap();
+    h.worker.run_once();
+    assert!(
+        matches!(request.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::NotOpen)
+    );
+    assert!(!h.worker.state.sessions.contains_key(&missing.session));
+}
+
+#[test]
+fn dormant_title_refuses_real_held_offline_history_then_accepts_new_request() {
+    let mut h = harness();
+    let key = h.session_key("held-title");
+    h.saved_fixture(&key.session.0);
+    h.held_saved_open(&key);
+    h.run_held_job(0);
+    h.worker.inner.pump();
+    assert!(
+        h.worker
+            .state
+            .opening
+            .snapshot(&key.session)
+            .unwrap()
+            .history_loading
+    );
+    let before = h.worker.state.sessions[&key.session].summary().clone();
+    let refused = h
+        .backend
+        .command(Command::SetSessionTitle {
+            session: key.clone(),
+            name: Some("new title".into()),
+        })
+        .unwrap();
+    let id = refused.id().clone();
+    h.worker.inner.run_once();
+    assert!(
+        matches!(refused.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Busy)
+    );
+    assert_eq!(
+        h.worker.state.sessions[&key.session].summary().name,
+        before.name
+    );
+    h.run_jobs();
+    h.worker.inner.pump();
+    let accepted = h
+        .backend
+        .command(Command::SetSessionTitle {
+            session: key.clone(),
+            name: Some("new title".into()),
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    assert!(matches!(
+        accepted.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(_))
+    ));
+    assert_eq!(
+        public_snapshot(&mut h, &key).summary.name.as_deref(),
+        Some("new title")
+    );
+    assert_eq!(refused.id(), &id);
+    assert!(
+        matches!(refused.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Busy)
+    );
+    assert_eq!(h.trace.lock().unwrap().start_calls, 0);
+    let outcome = h
+        .backend
+        .query(Query::RequestOutcome { request: id })
+        .unwrap();
+    h.worker.run_once();
+    assert!(
+        matches!(outcome.try_poll().unwrap(), RequestPoll::Ready(Ok(QueryResult::RequestOutcome(minipi_api::requests::RetainedOutcome::Command(Err(error))))) if error.code == ErrorCode::Busy)
+    );
+    assert!(h.trace.lock().unwrap().commands.is_empty());
+}
+
+#[test]
+fn controller_rename_version_invariant_has_canonical_request_owner() {
+    let mut h = harness();
+    let key = h.session_key("controller-rename-owner");
+    let open = h
+        .backend
+        .command(Command::OpenSessionAt {
+            session: key.clone(),
+            source: minipi_api::commands::SessionOpenSource::Pathless,
+            workspace_root: h.project_root.clone(),
+        })
+        .unwrap();
+    h.worker.run_once();
+    assert!(matches!(
+        open.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(_))
+    ));
+    let pending = h
+        .backend
+        .command(Command::RenameSession {
+            session: key.clone(),
+            name: "old unsent name".into(),
+        })
+        .unwrap();
+    let version = pending.id().clone();
+    let slot = Some(pending);
+    h.worker.run_once();
+    assert!(
+        matches!(slot.as_ref().unwrap().try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Starting)
+    );
+    assert_eq!(h.command_count("set_session_name"), 0);
+    h.settle_start(&key.session);
+    let newer = h
+        .backend
+        .command(Command::RenameSession {
+            session: key.clone(),
+            name: "new accepted name".into(),
+        })
+        .unwrap();
+    h.worker.run_once();
+    assert!(matches!(
+        newer.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(_))
+    ));
+    debug_assert_eq!(slot.as_ref().expect("pending rename").id(), &version);
+    assert_ne!(newer.id(), &version);
+    assert!(
+        matches!(slot.as_ref().unwrap().try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Starting)
+    );
+    assert_eq!(
+        public_snapshot(&mut h, &key).summary.name.as_deref(),
+        Some("new accepted name")
+    );
+    assert_eq!(h.command_count("set_session_name"), 1);
+    let trace = h.trace.lock().unwrap();
+    assert_eq!(
+        trace
+            .commands
+            .iter()
+            .find(|(_, _, command)| command["type"] == "set_session_name")
+            .unwrap()
+            .2["name"],
+        "new accepted name"
+    );
+}

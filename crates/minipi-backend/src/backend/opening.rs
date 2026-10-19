@@ -19,6 +19,11 @@ pub(super) struct OpeningState {
     rx: Receiver<OpeningResult>,
     producers: Arc<Mutex<OpeningProducers>>,
     pending: HashMap<u64, Pending>,
+    previews: HashMap<u64, PreviewPending>,
+    preview_finished: std::collections::VecDeque<PreviewPending>,
+    preview_retired: bool,
+    preview_fatal: Option<BackendError>,
+    preview_ids: std::collections::HashSet<minipi_api::RequestId>,
     discovery: u64,
     pub(super) sessions: HashMap<SessionId, RetainedOpening>,
     pub(super) open_epochs: HashMap<SessionId, u64>,
@@ -44,9 +49,18 @@ enum Pending {
 }
 
 enum Outcome {
+    Preview(u64, Result<QueryResult, BackendError>),
     Discovery(u64, Result<Vec<SessionSummary>, String>),
     History(SessionKey, u64, u64, Result<SavedHistory, String>),
     Catalog(SessionKey, u64, u64, Result<OfflineSettings, String>),
+}
+
+struct PreviewPending {
+    key: SessionKey,
+    completion: QueryCompletion,
+    // An original terminal request can be observed without proposing any new
+    // result. Active readers instead fill this when their accounted job returns.
+    result: Option<Result<QueryResult, BackendError>>,
 }
 
 #[derive(Default)]
@@ -64,6 +78,7 @@ struct OpeningProducer {
     id: u64,
     state: Arc<Mutex<OpeningProducers>>,
     submitted: bool,
+    preview_failure: Option<Sender<OpeningResult>>,
 }
 fn opening_producer_lock_error<T>(error: std::sync::TryLockError<T>) -> BackendError {
     match error {
@@ -78,6 +93,18 @@ fn opening_producer_lock_error<T>(error: std::sync::TryLockError<T>) -> BackendE
 }
 impl Drop for OpeningProducer {
     fn drop(&mut self) {
+        if (!self.submitted || std::thread::panicking())
+            && let Some(tx) = &self.preview_failure
+        {
+            let error = BackendError::new(
+                ErrorCode::WorkerFailed,
+                "history preview producer did not deliver a result",
+            );
+            let _ = tx.send(OpeningResult {
+                id: self.id,
+                outcome: Outcome::Preview(self.id, Err(error)),
+            });
+        }
         if let Ok(mut state) = self.state.lock()
             && (!state.running.remove(&self.id) || !self.submitted || std::thread::panicking())
         {
@@ -108,6 +135,9 @@ impl OpeningState {
             .map_err(|_| BackendError::new(ErrorCode::Closed, "opening result receiver closed"))
     }
     pub(super) fn retirement_ready(&self) -> Result<bool, BackendError> {
+        if let Some(error) = &self.preview_fatal {
+            return Err(error.clone());
+        }
         let state = self
             .producers
             .try_lock()
@@ -122,6 +152,8 @@ impl OpeningState {
             ));
         }
         Ok(state.unclaimed.is_empty()
+            && self.previews.is_empty()
+            && self.preview_finished.is_empty()
             && self.pending.is_empty()
             && self.history_queries.is_empty()
             && self
@@ -161,6 +193,7 @@ impl OpeningState {
             id,
             state: Arc::clone(&self.producers),
             submitted: false,
+            preview_failure: None,
         })
     }
     fn claim_producer(&self, id: u64) -> bool {
@@ -190,6 +223,11 @@ impl OpeningState {
             tx,
             rx,
             pending: HashMap::new(),
+            previews: HashMap::new(),
+            preview_finished: std::collections::VecDeque::new(),
+            preview_retired: false,
+            preview_fatal: None,
+            preview_ids: Default::default(),
             discovery: 0,
             sessions: HashMap::new(),
             open_epochs: HashMap::new(),
@@ -274,6 +312,22 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             ));
         }
         Ok(true)
+    }
+
+    pub(super) fn runtime_intent_reads_ready(
+        &self,
+        key: &SessionKey,
+    ) -> Result<bool, BackendError> {
+        let opening = self
+            .state
+            .opening
+            .sessions
+            .get(&key.session)
+            .ok_or_else(|| session_error(key, ErrorCode::NotOpen, "opening is not retained"))?;
+        if let Some(error) = &opening.history_error {
+            return Err(error.clone());
+        }
+        Ok(!opening.history_loading && !self.state.sessions[&key.session].settings.catalog_loading)
     }
 
     pub(super) fn opening_workspace_prepared(&self, workspace: &WorkspaceKey) -> bool {
@@ -407,7 +461,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         self.state.opening.pending.insert(token, pending);
         self.state
             .runtime
-            .opening_workers()
+            .discovery_workers()
             .spawn(Box::new(move || {
                 let result = crate::pi::history::index::discover_sessions(&root, &session_root)
                     .map_err(|e| e.to_string());
@@ -482,12 +536,345 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             _ => false,
         }
     }
+    fn admit_history_preview(
+        &mut self,
+        key: SessionKey,
+        source: std::path::PathBuf,
+        completion: QueryCompletion,
+    ) -> Result<(), BackendError> {
+        self.validate_session(&key)?;
+        if self.state.runtime.retirement_started()
+            || self
+                .inner
+                .admission
+                .try_lock()
+                .map_err(super::retirement::lock_error)?
+                .retiring
+        {
+            return Err(super::retirement::closed());
+        }
+        if !self.inner.identity.capabilities.sessions {
+            return Err(BackendError::new(
+                ErrorCode::Unsupported,
+                "sessions capability is unavailable",
+            ));
+        }
+        self.ensure_opening_workspace(&key.workspace)?;
+        if self.state.opening.previews.len() >= super::REQUEST_CAPACITY {
+            return Err(BackendError::new(
+                ErrorCode::QueueFull,
+                "history preview capacity exhausted",
+            ));
+        }
+        let root = self.workspace_root(&key.workspace)?;
+        let session_root = self.state.runtime.session_root().to_path_buf();
+        let policy = self.state.runtime.history_preview_policy();
+        let mut producer = self.state.opening.producer()?;
+        let token = producer.id;
+        producer.preview_failure = Some(self.state.opening.tx.clone());
+        self.state.retain(
+            completion.id().clone(),
+            RetainedOutcome::Pending(RequestPhase::Executing),
+        );
+        self.state.opening.previews.insert(
+            token,
+            PreviewPending {
+                key: key.clone(),
+                completion,
+                result: None,
+            },
+        );
+        let tx = self.state.opening.tx.clone();
+        self.state
+            .runtime
+            .opening_workers()
+            .spawn(Box::new(move || {
+                let result =
+                    super::history_preview::read_preview(key, source, session_root, root, policy);
+                producer.submitted = tx
+                    .send(OpeningResult {
+                        id: producer.id,
+                        outcome: Outcome::Preview(token, result),
+                    })
+                    .is_ok();
+                drop(producer);
+            }));
+        Ok(())
+    }
+
+    pub(super) fn retire_history_previews(&mut self) {
+        self.state.opening.preview_retired = true;
+        for pending in self.state.opening.previews.values_mut() {
+            pending.result = Some(Err(super::retirement::closed()));
+        }
+        self.settle_history_previews();
+    }
+
+    fn settle_history_previews(&mut self) {
+        if let Err(std::sync::TryLockError::Poisoned(_)) = self.state.opening.producers.try_lock() {
+            for pending in self.state.opening.previews.values_mut() {
+                if pending.result.is_none() {
+                    pending.result = Some(Err(BackendError::new(
+                        ErrorCode::WorkerFailed,
+                        "history preview producer did not deliver a result",
+                    )));
+                }
+            }
+        }
+        if self.state.runtime.retirement_started() || self.state.opening.preview_retired {
+            for pending in self.state.opening.previews.values_mut() {
+                pending.result = Some(Err(super::retirement::closed()));
+            }
+        }
+        let ids: Vec<_> = self.state.opening.previews.keys().copied().collect();
+        for token in ids {
+            let pending = &self.state.opening.previews[&token];
+            let Some(result) = pending.result.clone() else {
+                continue;
+            };
+            let result = self.validate_session(&pending.key).and(result);
+            let completion = pending.completion.clone();
+            let actual = match self.complete_preview_fenced(&completion, result.clone()) {
+                Ok((true, written)) => written,
+                Ok((false, _)) => {
+                    let Ok(minipi_api::RequestPoll::Ready(actual)) =
+                        self.observe_preview(&completion)
+                    else {
+                        let pending = self
+                            .state
+                            .opening
+                            .previews
+                            .remove(&token)
+                            .expect("retained preview");
+                        self.state.opening.preview_finished.push_back(pending);
+                        continue;
+                    };
+                    actual
+                }
+                Err(_) => {
+                    let pending = self
+                        .state
+                        .opening
+                        .previews
+                        .remove(&token)
+                        .expect("retained preview");
+                    self.state.opening.preview_finished.push_back(pending);
+                    continue;
+                }
+            };
+            let id = completion.id().clone();
+            self.state.opening.previews.remove(&token);
+            self.state.outcomes.remove(&id);
+            self.state.order.retain(|entry| entry != &id);
+            self.state
+                .retain(id, RetainedOutcome::Query(actual.map(Box::new)));
+        }
+        let finished = std::mem::take(&mut self.state.opening.preview_finished);
+        for pending in finished {
+            let actual = if let Some(candidate) = pending.result.clone() {
+                match self.complete_preview_fenced(&pending.completion, candidate) {
+                    Ok((true, written)) => Some(written),
+                    Ok((false, _)) => match self.observe_preview(&pending.completion) {
+                        Ok(minipi_api::RequestPoll::Ready(actual)) => Some(actual),
+                        _ => None,
+                    },
+                    Err(_) => None,
+                }
+            } else {
+                match self.observe_preview(&pending.completion) {
+                    Ok(minipi_api::RequestPoll::Ready(actual)) => Some(actual),
+                    _ => None,
+                }
+            };
+            if let Some(actual) = actual {
+                self.state.outcomes.remove(pending.completion.id());
+                self.state.order.retain(|id| id != pending.completion.id());
+                self.state.retain(
+                    pending.completion.id().clone(),
+                    RetainedOutcome::Query(actual.map(Box::new)),
+                );
+            } else {
+                self.state.opening.preview_finished.push_back(pending);
+            }
+        }
+        while self.state.opening.preview_finished.len() > super::OUTCOME_CAPACITY {
+            if let Some(expired) = self.state.opening.preview_finished.pop_front() {
+                self.state
+                    .outcomes
+                    .insert(expired.completion.id().clone(), RetainedOutcome::Expired);
+            }
+        }
+        if let Ok(mut registry) = self.inner.query_completions.try_lock() {
+            let expired: Vec<_> = self
+                .state
+                .opening
+                .preview_ids
+                .iter()
+                .filter(|id| {
+                    !self
+                        .state
+                        .opening
+                        .previews
+                        .values()
+                        .any(|p| p.completion.id() == *id)
+                        && !self
+                            .state
+                            .opening
+                            .preview_finished
+                            .iter()
+                            .any(|p| p.completion.id() == *id)
+                        && matches!(
+                            self.state.outcomes.get(*id),
+                            None | Some(RetainedOutcome::Expired)
+                        )
+                })
+                .cloned()
+                .collect();
+            for id in expired {
+                registry.remove(&id);
+                self.state.opening.preview_ids.remove(&id);
+            }
+        }
+    }
+
+    fn complete_preview_fenced(
+        &mut self,
+        completion: &QueryCompletion,
+        candidate: Result<QueryResult, BackendError>,
+    ) -> Result<(bool, Result<QueryResult, BackendError>), BackendError> {
+        if self.state.opening.preview_retired || self.state.runtime.retirement_started() {
+            let written = Err(super::retirement::closed());
+            return self.write_preview(completion, written);
+        }
+        let inner = Arc::clone(&self.inner);
+        let guard = match inner.admission.try_lock() {
+            Ok(guard) => guard,
+            Err(error) => {
+                let error = super::retirement::lock_error(error);
+                if error.code == ErrorCode::Busy {
+                    return Err(error);
+                }
+                self.state
+                    .opening
+                    .preview_fatal
+                    .get_or_insert(error.clone());
+                return self.write_preview(completion, Err(error));
+            }
+        };
+        if guard.retiring {
+            self.state.opening.preview_retired = true;
+        }
+        let written = if guard.retiring {
+            Err(super::retirement::closed())
+        } else {
+            candidate
+        };
+        self.write_preview(completion, written)
+    }
+
+    fn write_preview(
+        &mut self,
+        completion: &QueryCompletion,
+        written: Result<QueryResult, BackendError>,
+    ) -> Result<(bool, Result<QueryResult, BackendError>), BackendError> {
+        match completion.complete(written.clone()) {
+            Ok(changed) => Ok((changed, written)),
+            Err(error) => {
+                if error.code != ErrorCode::Busy {
+                    self.state
+                        .opening
+                        .preview_fatal
+                        .get_or_insert(error.clone());
+                }
+                Err(error)
+            }
+        }
+    }
+
+    fn observe_preview(
+        &mut self,
+        completion: &QueryCompletion,
+    ) -> Result<minipi_api::RequestPoll<QueryResult>, BackendError> {
+        let observed = completion.handle().try_poll();
+        if let Err(error) = &observed
+            && error.code != ErrorCode::Busy
+        {
+            self.state
+                .opening
+                .preview_fatal
+                .get_or_insert(error.clone());
+        }
+        observed
+    }
+
+    pub(super) fn preview_request_outcome(
+        &self,
+        request: &minipi_api::RequestId,
+    ) -> Result<Option<RetainedOutcome>, BackendError> {
+        let pending = self
+            .state
+            .opening
+            .previews
+            .values()
+            .chain(self.state.opening.preview_finished.iter())
+            .find(|pending| pending.completion.id() == request);
+        let Some(pending) = pending else {
+            return Ok(None);
+        };
+        Ok(Some(match pending.completion.handle().try_poll()? {
+            minipi_api::RequestPoll::Ready(actual) => RetainedOutcome::Query(actual.map(Box::new)),
+            minipi_api::RequestPoll::Pending => RetainedOutcome::Pending(RequestPhase::Executing),
+        }))
+    }
+
+    /// Preserve a winning original terminal (normally queued cancellation)
+    /// without admitting execution, producing a candidate or replaying IO.
+    pub(super) fn observe_unexecuted_preview(
+        &mut self,
+        key: SessionKey,
+        completion: QueryCompletion,
+    ) {
+        self.state
+            .opening
+            .preview_ids
+            .insert(completion.id().clone());
+        self.state
+            .opening
+            .preview_finished
+            .push_back(PreviewPending {
+                key,
+                completion,
+                result: None,
+            });
+        self.settle_history_previews();
+    }
+
     pub(super) fn defer_opening_query(
         &mut self,
         query: &Query,
         completion: QueryCompletion,
     ) -> bool {
         match query {
+            Query::PreviewSessionHistory { session, source } => {
+                self.state
+                    .opening
+                    .preview_ids
+                    .insert(completion.id().clone());
+                if let Err(error) =
+                    self.admit_history_preview(session.clone(), source.clone(), completion.clone())
+                {
+                    self.state
+                        .opening
+                        .preview_finished
+                        .push_back(PreviewPending {
+                            key: session.clone(),
+                            completion,
+                            result: Some(Err(error)),
+                        });
+                }
+                self.settle_history_previews();
+                true
+            }
             Query::DiscoverSessions { workspace } => {
                 if let Err(error) = self.discover_opening(
                     workspace,
@@ -835,6 +1222,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
     }
     pub(super) fn receive_opening(&mut self, changed: &mut Vec<SessionId>) {
+        self.settle_history_previews();
         for _ in 0..crate::sessions::service::EVENT_QUOTA {
             let Ok(outcome) = self.state.opening.rx.try_recv() else {
                 break;
@@ -843,6 +1231,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 continue;
             }
             match outcome.outcome {
+                Outcome::Preview(token, result) => {
+                    if let Some(pending) = self.state.opening.previews.get_mut(&token)
+                        && pending.result.is_none()
+                    {
+                        pending.result = Some(result);
+                    }
+                    self.settle_history_previews();
+                }
                 Outcome::Discovery(token, result) => {
                     let Some(pending) = self.state.opening.pending.remove(&token) else {
                         continue;

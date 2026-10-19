@@ -95,6 +95,7 @@ struct BackendState<A: RuntimeAdapter + 'static> {
     history_recovery: std::collections::HashSet<SessionId>,
     opening: opening::OpeningState,
     prompts: HashMap<SessionId, prompt::PendingPrompt>,
+    runtime_intents: HashMap<SessionId, runtime_intent::PendingRuntimeIntent>,
     releases: release::ReleaseState,
     queue_controls: HashMap<SessionId, queue_control::PendingQueueControl>,
     queue_terminal_order: VecDeque<RequestId>,
@@ -240,6 +241,7 @@ impl LocalBackend {
             history_recovery: Default::default(),
             opening: opening::OpeningState::new(),
             prompts: HashMap::new(),
+            runtime_intents: HashMap::new(),
             releases: release::ReleaseState::default(),
             queue_controls: HashMap::new(),
             queue_terminal_order: VecDeque::new(),
@@ -287,6 +289,37 @@ impl LocalBackend {
 }
 
 impl Backend for LocalBackend {
+    fn new_subagent_inspection(
+        &self,
+        target: minipi_domain::session::subagents::SubagentInspectionTarget,
+        lines: usize,
+    ) -> Result<minipi_domain::session::subagents::SubagentInspectionRequest, BackendError> {
+        use minipi_domain::session::subagents::{
+            SubagentInspectionRequest, SubagentInspectionTarget,
+        };
+        let request = match target {
+            SubagentInspectionTarget::Legacy { async_id, child_id } => {
+                crate::pi::protocol::subagents::new_inspection_request(async_id, child_id, lines)
+                    .map(SubagentInspectionRequest::Legacy)
+            }
+            SubagentInspectionTarget::Observation(target) => {
+                crate::pi::protocol::subagents::observation::new_inspection_request(target, lines)
+                    .map(SubagentInspectionRequest::Observation)
+            }
+        };
+        request.map_err(|message| BackendError::new(ErrorCode::InvalidInput, message))
+    }
+
+    fn new_subagent_steering(
+        &self,
+        target: minipi_domain::session::subagents::observation::ObservationTarget,
+        text: String,
+    ) -> Result<minipi_domain::session::subagents::observation::ObservationSteerRequest, BackendError>
+    {
+        crate::pi::protocol::subagents::observation::new_steer_request(target, text)
+            .map_err(|message| BackendError::new(ErrorCode::InvalidInput, message))
+    }
+
     fn identity(&self) -> ServiceId {
         self.inner.identity.service.clone()
     }
@@ -416,6 +449,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         let extension_arrived = matches!(&event.kind,
                             crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::DecodedRecord::Event(pi_event))
                                 if matches!(pi_event.as_ref(), crate::pi::protocol::PiEvent::ExtensionRequest(_)));
+                        let selection_feedback = matches!(&event.kind,
+                            crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::DecodedRecord::Event(pi_event))
+                                if matches!(pi_event.as_ref(), crate::pi::protocol::PiEvent::ThinkingLevelChanged { .. }))
+                            && resource.settings.operation.as_ref().is_some_and(|op| {
+                                op.stage == crate::sessions::SettingsStage::Synchronizing
+                                    && op.state_done
+                            });
                         let settled = matches!(&event.kind,
                             crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::DecodedRecord::Event(pi_event))
                                 if pi_event.establishes_runtime_quiescence());
@@ -469,6 +509,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             crate::sessions::resource::RoutedEvent::Rejected(_) => false,
                             _ => editor_updated.unwrap_or(true),
                         };
+                        if selection_feedback && updated {
+                            let key = SessionKey {
+                                workspace: self.state.workspace.clone(),
+                                session: id.clone(),
+                            };
+                            let _ = self.refresh_attached_settings(&key);
+                        }
                         if updated && !changed.contains(&id) {
                             changed.push(id);
                         }
@@ -506,6 +553,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         self.tick_settings(std::time::Instant::now(), &mut changed);
         self.invalidate_opening_transitions(&mut changed);
         self.receive_opening(&mut changed);
+        self.advance_runtime_intents();
         self.check_prompt_ownership();
         self.state.runtime.pause_prompt_delivery(false);
         self.advance_prompts(std::time::Instant::now());
@@ -578,7 +626,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             // Attachment invalidates offline/previous-generation capabilities.
             // Begin and stamp the current context before issuing any read; the
             // existing projection owns state -> levels -> coalesced history.
-            let _ = self.refresh_attached_settings(&key);
+            let _ = self.bootstrap_attached_settings(&key);
         }
         changed
     }
@@ -666,6 +714,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             self.admit_child_steering(lease, request, completion);
             return;
         }
+        if let Command::EnsureSessionRuntime { session } = payload {
+            self.admit_runtime_intent(session, completion);
+            return;
+        }
         if let Command::Prompt {
             session,
             text,
@@ -708,7 +760,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         match completion.begin_execution() {
             Ok(true) => {}
             Ok(false) => {
-                self.state.retain(id, RetainedOutcome::Expired);
+                if let Query::PreviewSessionHistory { session, .. } = payload {
+                    self.observe_unexecuted_preview(session, completion);
+                } else {
+                    self.state.retain(id, RetainedOutcome::Expired);
+                }
                 return;
             }
             Err(error) => {
@@ -753,15 +809,30 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 source,
                 workspace_root,
             } => self.open_session_at(session, source, workspace_root),
+            Command::OpenSessionInitialized {
+                session,
+                source,
+                workspace_root,
+                initial,
+            } => self.open_session_initialized(session, source, workspace_root, initial),
             Command::CreateSession { workspace } => self.create_session(workspace),
             Command::Prompt { .. } | Command::PromptWithImages { .. } => Err(BackendError::new(
                 ErrorCode::InvalidInput,
                 "prompt requires its admitted completion",
             )),
             Command::RenameSession { session, name } => self.rename_session(session, name),
+            Command::SetSessionTitle { session, name } => self.set_session_title(session, name),
+            Command::EnsureSessionRuntime { .. } => Err(BackendError::new(
+                ErrorCode::InvalidInput,
+                "runtime intent requires its admitted completion",
+            )),
             Command::Settings { session, intent } => self.settings(session, intent),
             Command::ClearQueue { lease } => self.clear_queue(lease),
             Command::StopWork { lease } => self.stop_work(lease),
+            Command::ChangeQueueItem { .. } => Err(BackendError::new(
+                ErrorCode::InvalidInput,
+                "item mutation requires its original completion",
+            )),
             Command::ReleaseSession { lease } => self.release_session(lease),
             Command::PrepareSessionClose { session } => self.prepare_session_close(session),
             Command::PrepareSessionCloseAt {
@@ -913,7 +984,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 })
             }
             Query::RequestOutcome { request } => Ok(QueryResult::RequestOutcome(
-                self.pending_prompt_outcome(&request)
+                self.preview_request_outcome(&request)?
+                    .or_else(|| self.pending_prompt_outcome(&request))
+                    .or_else(|| self.pending_runtime_intent_outcome(&request))
                     .or_else(|| self.pending_inspection_outcome(&request))
                     .or_else(|| self.pending_release_outcome(&request))
                     .or_else(|| self.pending_queue_outcome(&request))
@@ -922,6 +995,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             )),
             Query::DiscoverSessions { workspace } => self.discover_sessions(workspace),
             Query::History { session, since } => self.session_history(session, since),
+            Query::PreviewSessionHistory { .. } => Err(BackendError::new(
+                ErrorCode::InvalidInput,
+                "preview requires its original admitted completion",
+            )),
             Query::Settings { session } => self.session_settings(session),
             Query::ValidateWorkspaceRelease { token } => self.validate_workspace_release(token),
             Query::WorkspaceReleaseProgress { token } => self.workspace_release_progress(token),
@@ -947,14 +1024,17 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .sessions
             .get(&key.session)
             .ok_or_else(|| BackendError::new(ErrorCode::NotOpen, "session is not open"))?;
-        Ok(session_snapshot(
+        let mut snapshot = session_snapshot(
             resource,
             key,
             &self.inner.identity.service,
             self.state.opening.snapshot(&key.session),
             self.extension_version(&key.session),
             self.state.editor_text.snapshot(&key.session),
-        ))
+            !self.session_preparations(key).is_empty(),
+        );
+        snapshot.queue = self.projected_queue(key);
+        Ok(snapshot)
     }
 
     /// Whether the composed runtime service retained this identity.
@@ -999,19 +1079,25 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
 /// Build the observer projection of one authoritative session resource. The
 /// projection excludes unsubmitted client drafts; the transcript stamps are the
 /// production revision's own snapshot.
-fn session_snapshot(
+///
+/// The caller supplies the observation scope and the separately owned opening,
+/// extension, editor and preparation facts. This immutable projection grants no
+/// execution authority and never exposes the resource's mutable state.
+pub fn session_snapshot(
     resource: &SessionResource,
     key: &SessionKey,
     service: &ServiceId,
     opening: Option<minipi_api::snapshots::OpeningSnapshot>,
     extension_request_version: Option<minipi_api::identity::ExtensionRequestVersion>,
     editor_text: Option<minipi_api::snapshots::EditorTextObservation>,
+    transition_prepared: bool,
 ) -> SessionSnapshot {
     SessionSnapshot {
         key: key.clone(),
         summary: resource.summary().clone(),
         opening,
         generation: resource.runtime_generation(),
+        transition_prepared,
         extension_request_version,
         editor_text,
         revision: resource.transcript_revision().sources,
@@ -1019,6 +1105,7 @@ fn session_snapshot(
         conversation: resource.conversation().into(),
         settings: settings_snapshot(resource, key, service),
         runtime: resource.runtime_state().clone(),
+        queue: Vec::new(),
     }
 }
 
@@ -1030,6 +1117,7 @@ fn settings_snapshot(
     let settings = &resource.settings;
     minipi_api::snapshots::SettingsSnapshot {
         local: settings.local.as_ref().map(selection_from_snapshot),
+        recorded_model: settings.recorded_model().map(model_choice),
         recorded: settings
             .recorded
             .as_ref()
@@ -1219,6 +1307,7 @@ pub(crate) mod settled_idle_tests;
 
 mod editor_text;
 mod extension;
+mod history_preview;
 mod idle;
 mod inspection;
 mod opening;
@@ -1227,6 +1316,7 @@ mod prompt;
 mod queue_control;
 mod release;
 mod retirement;
+mod runtime_intent;
 mod session;
 mod session_projection;
 

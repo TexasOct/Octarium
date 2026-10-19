@@ -41,7 +41,7 @@ impl SyntaxThemePatch {
     }
 }
 
-/// Canonical workspace-relative keys, scoped by the enclosing workspace map.
+/// Canonical relative or external absolute keys, scoped by the workspace map.
 /// Deserialization rejects normalization and duplicates rather than repairing
 /// corrupt identities. Live callers must resolve through WorkspaceService.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
@@ -71,6 +71,11 @@ impl FileLanguageOverrides {
 }
 
 fn valid_file_key(file: &WorkspaceFileId) -> bool {
+    if file.as_path().is_absolute()
+        && crate::workspace::ProjectId::from_persisted_path(file.as_path()).is_err()
+    {
+        return false;
+    }
     file.as_path().to_str().is_some_and(|path| {
         !path.is_empty() && path.len() <= 4096 && !path.chars().any(char::is_control)
     })
@@ -82,12 +87,14 @@ impl<'de> Deserialize<'de> for FileLanguageOverrides {
         impl<'de> de::Visitor<'de> for Visitor {
             type Value = FileLanguageOverrides;
             fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                formatter.write_str("unique canonical relative file keys and language IDs")
+                formatter.write_str("unique canonical editor file keys and language IDs")
             }
             fn visit_map<M: de::MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
                 let mut result = FileLanguageOverrides::default();
                 while let Some((path, language)) = map.next_entry::<String, String>()? {
-                    let file = WorkspaceFileId::new(&path).map_err(de::Error::custom)?;
+                    let file: WorkspaceFileId =
+                        serde_json::from_value(serde_json::Value::String(path.clone()))
+                            .map_err(de::Error::custom)?;
                     if file.as_path().as_os_str() != std::ffi::OsStr::new(&path)
                         || result.0.contains_key(&file)
                     {
@@ -128,6 +135,15 @@ mod tests {
             .unwrap(),
             decoded
         );
+        let external =
+            WorkspaceFileId::from_absolute_path(std::env::temp_dir().join("external.rs")).unwrap();
+        let mut overrides = FileLanguageOverrides::default();
+        overrides
+            .set(external.clone(), Some("source.rust".into()))
+            .unwrap();
+        let restored: FileLanguageOverrides =
+            serde_json::from_str(&serde_json::to_string(&overrides).unwrap()).unwrap();
+        assert_eq!(restored.get(&external), Some("source.rust"));
     }
 
     #[test]

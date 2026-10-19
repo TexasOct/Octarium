@@ -1,0 +1,37 @@
+[
+  {
+    "old": "crates/minipi-workspace-ui/src/registration.rs",
+    "destination": "crates/minipi-ui-framework/src/registry.rs",
+    "oldExists": true,
+    "destinationExists": true,
+    "verdict": "open: byte presence is not adoption/retirement proof"
+  },
+  {
+    "old": "crates/minipi-workspace-ui/src/registration/placeholder.rs",
+    "destination": "crates/minipi-ui-framework/src/dock/placeholder.rs",
+    "oldExists": true,
+    "destinationExists": true,
+    "verdict": "open: byte presence is not adoption/retirement proof"
+  },
+  {
+    "old": "crates/minipi-workspace-ui/src/dock/presentation.rs",
+    "destination": "crates/minipi-ui-framework/src/panel/presentation.rs",
+    "oldExists": true,
+    "destinationExists": true,
+    "verdict": "open: byte presence is not adoption/retirement proof"
+  },
+  {
+    "old": "crates/minipi-workspace-ui/src/dock/material.rs",
+    "destination": "crates/minipi-ui-framework/src/dock/skin.rs",
+    "oldExists": true,
+    "destinationExists": true,
+    "verdict": "open: byte presence is not adoption/retirement proof"
+  },
+  {
+    "old": "crates/minipi-workspace-ui/src/snapshot.rs",
+    "destination": "crates/minipi-ui-framework/src/snapshot.rs",
+    "oldExists": true,
+    "destinationExists": true,
+    "verdict": "open: byte presence is not adoption/retirement proof"
+  }
+]

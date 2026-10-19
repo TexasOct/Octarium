@@ -1,0 +1,28 @@
+warning: unused workspace dependency `minipi-subagents-ui`
+  --> Cargo.toml:26:1
+   |
+26 | minipi-subagents-ui = { path = "crates/minipi-subagents-ui" }
+   | ^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `minipi-subagents-ui`
+warning: workspace (manifest) generated 1 warning
+    Checking minipi-domain v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-domain)
+    Checking minipi-ui v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-ui)
+    Checking minipi-ui-framework v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-ui-framework)
+    Checking minipi-api v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-api)
+    Checking minipi-pi v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-pi)
+    Checking minipi-backend v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-backend)
+    Checking minipi-i18n v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-i18n)
+    Checking minipi-text-ui v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-text-ui)
+    Checking minipi-sessions-ui v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-sessions-ui)
+    Checking minipi-workspace-ui v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-workspace-ui)
+    Checking minipi-settings-ui v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-settings-ui)
+    Checking minipi-terminal-ui v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-terminal-ui)
+    Checking minipi-files-ui v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-files-ui)
+    Checking minipi-test-support v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-test-support)
+    Checking minipi-shell-ui v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-shell-ui)
+    Checking minipi-app-ui v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-app-ui)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 14.05s
+warning: the following packages contain code that will be rejected by a future version of Rust: block v0.1.6, nix v0.28.0
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`

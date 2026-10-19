@@ -3,6 +3,150 @@ use crate::domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, 
 use crate::persistence::{DraftStore, UiMetadataStore, UiStateV3};
 use tempfile::TempDir;
 
+#[test]
+fn controlled_attachment_settings_initialization_requires_runtime_availability() {
+    for hold_runtime in [true, false] {
+        let (mut f, step, runtime, trace, release) = stepped_fixture();
+        drop(release);
+        let key = minipi_api::SessionKey {
+            workspace: f.a.clone(),
+            session: crate::domain::SessionId::new("attachment-coordination"),
+        };
+        let handle = f.host.handle().unwrap();
+        let open = handle
+            .command(Command::OpenSession {
+                session: key.clone(),
+            })
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let before = loop {
+            step.run_jobs();
+            let request = handle
+                .query(Query::Session {
+                    session: key.clone(),
+                })
+                .unwrap();
+            step.pump();
+            if let RequestPoll::Ready(Ok(QueryResult::Session(snapshot))) =
+                request.try_poll().unwrap()
+                && snapshot.settings.catalog_loaded
+                && !snapshot.settings.pending
+            {
+                break snapshot;
+            }
+            assert!(Instant::now() < deadline, "opening did not settle");
+            thread::yield_now();
+        };
+        assert!(matches!(
+            open.try_poll().unwrap(),
+            RequestPoll::Ready(Ok(_))
+        ));
+        assert!(before.generation.is_none());
+        assert!(before.settings.failure.is_none());
+        let rename = handle
+            .command(Command::RenameSession {
+                session: key.clone(),
+                name: "controlled".into(),
+            })
+            .unwrap();
+        step.pump();
+        assert!(
+            matches!(rename.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::Starting)
+        );
+        // Physically finish the original start before its completion is adopted.
+        step.run_jobs();
+        let guard = hold_runtime.then(|| runtime.lock().unwrap());
+        step.pump();
+        let first = handle
+            .query(Query::Session {
+                session: key.clone(),
+            })
+            .unwrap();
+        step.pump();
+        let first = match first.try_poll().unwrap() {
+            RequestPoll::Ready(Ok(QueryResult::Session(snapshot))) => snapshot,
+            other => panic!("attachment observation missing: {other:?}"),
+        };
+        drop(guard);
+        let settled = if hold_runtime {
+            first.clone()
+        } else {
+            loop {
+                step.run_jobs();
+                let request = handle
+                    .query(Query::Session {
+                        session: key.clone(),
+                    })
+                    .unwrap();
+                step.pump();
+                if let RequestPoll::Ready(Ok(QueryResult::Session(snapshot))) =
+                    request.try_poll().unwrap()
+                    && !snapshot.settings.pending
+                {
+                    break snapshot;
+                }
+                assert!(Instant::now() < deadline, "attachment reads did not settle");
+            }
+        };
+        let commands = trace.lock().unwrap().commands.clone();
+        // Keep the actual queued runtime owner alive through bounded retirement
+        // and physically return every scheduled producer before reporting red.
+        let jobs = Arc::clone(&step.jobs);
+        let finished = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let driver_finished = Arc::clone(&finished);
+        let driver = thread::spawn(move || {
+            while !driver_finished.load(Ordering::Acquire) {
+                let batch = std::mem::take(&mut *jobs.lock().unwrap());
+                for job in batch {
+                    job();
+                }
+                thread::yield_now();
+            }
+        });
+        let shutdown = f.host.shutdown(Duration::from_secs(2));
+        finished.store(true, Ordering::Release);
+        driver.join().unwrap();
+        shutdown.unwrap();
+        assert_eq!(first.generation, Some(1));
+        assert!(!first.transition_prepared);
+        assert!(before.settings.context < first.settings.context);
+        if hold_runtime {
+            assert!(matches!(
+                first.runtime,
+                crate::domain::RuntimeState::Starting
+            ));
+            assert!(!first.settings.pending);
+            assert!(
+                matches!(&first.settings.failure, Some(error) if error.code == minipi_api::ErrorCode::Busy && error.detail == "Could not read Pi settings: Busy")
+            );
+            assert!(first.settings.confirmed.is_none());
+            assert!(first.settings.confirmed_lease.is_none());
+            assert!(commands.is_empty());
+        } else {
+            assert!(
+                settled.settings.failure.is_none(),
+                "hold_runtime={hold_runtime}; before={before:?}; first={first:?}; settled={settled:?}; commands={commands:?}"
+            );
+            assert!(settled.settings.confirmed.is_some());
+            assert_eq!(
+                settled
+                    .settings
+                    .confirmed_lease
+                    .as_ref()
+                    .map(|lease| lease.generation),
+                Some(1)
+            );
+            assert_eq!(
+                commands
+                    .iter()
+                    .map(|(_, _, command)| command["type"].as_str().unwrap())
+                    .collect::<Vec<_>>(),
+                ["get_state", "get_available_thinking_levels", "get_entries"]
+            );
+        }
+    }
+}
+
 fn actual_busy_candidate_refusal(f: &mut Fixture) -> HostError {
     let source = f.host.binding();
     let backend = f.host.backend.take().unwrap();
@@ -1720,6 +1864,28 @@ fn attach(
             && snapshot.generation.is_some()
             && !snapshot.settings.pending
         {
+            if snapshot.settings.failure.as_ref().is_some_and(|error| {
+                error.code == minipi_api::ErrorCode::Busy
+                    && error.detail == "Could not read Pi settings: Busy"
+            }) {
+                // A real threaded poll may hold the adapter during attachment.
+                // Recover through the same public read-only protocol before
+                // entering the cancellation/retirement control under test.
+                let retry = handle
+                    .command(Command::Settings {
+                        session: key.clone(),
+                        intent: minipi_api::commands::SettingsIntent::Retry,
+                    })
+                    .unwrap();
+                match retry.wait_timeout(Duration::from_secs(2)).unwrap() {
+                    RequestPoll::Ready(Ok(_)) => {}
+                    RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::Busy => {
+                    }
+                    outcome => panic!("actual startup read-only recovery: {outcome:?}"),
+                }
+                assert!(Instant::now() < deadline);
+                continue;
+            }
             assert!(
                 snapshot.settings.failure.is_none(),
                 "actual startup failure before cancellation control: key={:?} generation={:?} revision={} settings={:?} opening={:?} runtime={:?}",

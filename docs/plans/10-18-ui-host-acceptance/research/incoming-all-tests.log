@@ -1,0 +1,950 @@
+warning: unused workspace dependency `minipi-subagents-ui`
+  --> Cargo.toml:26:1
+   |
+26 | minipi-subagents-ui = { path = "crates/minipi-subagents-ui" }
+   | ^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `minipi-subagents-ui`
+warning: workspace (manifest) generated 1 warning
+   Compiling minipi-ui-framework v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-ui-framework)
+   Compiling minipi-sessions-ui v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-sessions-ui)
+   Compiling minipi-workspace-ui v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-workspace-ui)
+   Compiling minipi-files-ui v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-files-ui)
+   Compiling minipi-terminal-ui v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-terminal-ui)
+   Compiling minipi-settings-ui v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-settings-ui)
+   Compiling minipi-shell-ui v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-shell-ui)
+   Compiling minipi-app-ui v0.1.0 (/Users/texas/Workspace/minipi-ui/crates/minipi-app-ui)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 32.23s
+warning: the following packages contain code that will be rejected by a future version of Rust: block v0.1.6, nix v0.28.0
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running unittests src/lib.rs (target/debug/build/minipi-app-ui/efa018bf63945cd7/out/minipi_app_ui-efa018bf63945cd7)
+
+running 8 tests
+test app::selected_controls::selected_material_uses_closed_catalog_and_admission_error_is_inert ... ok
+test app::startup_controls::root_held_startup_replacement_mismatch_and_drop ... ok
+test app::tests::published_owner_and_rejected_owner_retire_exact_resources_once ... ok
+test app::tests::shell_pointer_opens_retained_settings_and_close_fence_reopens ... ok
+test background::tests::channel_tokens_collapse_even_without_a_waiting_view ... ok
+test persistence::persistence_deadline_tests::detached_cleanup_joins_both_real_threads_after_window_and_delivery_disappear ... ok
+test persistence::persistence_deadline_tests::two_blocked_writers_share_one_total_deadline_and_report_both_failures ... ok
+test startup::tests::stale_startup_returns_original_resources_without_replacing_current ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.40s
+
+     Running unittests src/lib.rs (target/debug/build/minipi-sessions-ui/b2a79c57f155caf5/out/minipi_sessions_ui-b2a79c57f155caf5)
+
+running 452 tests
+test controller::tests::close::a_stale_stop_result_never_releases_a_replacement_generation ... FAILED
+test controller::tests::close::a_stop_completion_for_another_generation_leaves_a_pending_close_open ... ignored, B5: staged stop acknowledgement and retry moved to minipi_backend::sessions::service; needs authority-owner port
+test controller::tests::close::a_timed_out_stop_keeps_the_reservation_and_resource_then_retries ... ignored, B5: bounded stop retry moved to minipi_backend::sessions::service; needs authority-owner port
+test controller::tests::close::canceling_an_active_close_changes_nothing ... FAILED
+test controller::tests::close::confirm_stop_and_close_stops_the_live_generation ... FAILED
+test controller::tests::close::end_is_idempotent ... FAILED
+test controller::tests::close::product_close_of_idle_attached_runtime_waits_for_matching_stop_ack ... FAILED
+test controller::tests::commands::a_busy_runtime_mutex_reports_feedback_instead_of_blocking ... ignored, B5: raw runtime sends and the busy-mutex feedback path moved to minipi_backend::sessions::service::RuntimeService::send_command; needs authority-owner port
+test controller::tests::commands::a_contended_supervisor_lock_defers_a_prompt_and_retries_it_once ... ok
+test controller::tests::commands::a_refused_send_keeps_the_draft_and_registers_no_pending_request ... ignored, B5: prompt admission refusal and its in-flight request table moved to minipi_backend::backend::prompt; needs authority-owner port
+test controller::tests::commands::an_accepted_prompt_is_never_replayed_after_the_runtime_exits ... ok
+test controller::tests::commands::an_accepted_prompt_is_not_settled_and_is_never_replayed ... ok
+test controller::tests::commands::composer_send_routes_to_the_draft_slot_owned_by_its_delivery_mode ... ok
+test controller::tests::commands::continue_prompt_deferred_uncertain_settings_restore_without_delivery ... ignored, B5: prompt intent retention and uncertain-setter injection moved to minipi_backend::backend::prompt; needs authority-owner port
+test controller::tests::commands::continue_prompt_failure_restores_cleared_draft_but_preserves_later_edit ... FAILED
+test controller::tests::commands::continue_prompt_recovers_a_missing_attached_transport ... FAILED
+test controller::tests::commands::continue_prompt_recovers_disappearance_between_readiness_and_send ... FAILED
+test controller::tests::commands::continue_prompt_recovery_refuses_terminal_owners_and_keeps_feedback ... ignored, B5: prompt intent retention, generation quarantine and workspace preparation moved to minipi_backend::backend::prompt; needs authority-owner port
+test controller::tests::commands::continue_prompt_repeated_transport_loss_is_bounded_and_restores_unsent_text ... ignored, B5: prompt intent retention and its bounded retry moved to minipi_backend::backend::prompt; needs authority-owner port
+test controller::tests::commands::continue_prompt_reuses_healthy_runtime_after_assistant_error ... ok
+test controller::tests::commands::continue_prompt_uncertainty_cancels_idle_retry_and_preserves_later_edits ... ignored, B5: prompt intent retention, settings-failure injection and idle-release ownership moved to minipi_backend::sessions::service::RuntimeService; needs authority-owner port
+test controller::tests::commands::controller_open_ids_include_sessions_not_present_in_any_catalog ... ok
+test controller::tests::commands::extension_responses_are_delivered_once_and_expired_dialogs_are_rejected ... FAILED
+test controller::tests::commands::image_backpressure_retries_without_erasing_replacement_attachments ... ok
+test controller::tests::commands::image_only_refusal_restores_the_payload_beside_new_edits ... ok
+test controller::tests::commands::image_only_startup_retains_bytes_and_sends_once ... ok
+test controller::tests::commands::image_queue_clear_restores_attachments_beside_new_draft ... ok
+test controller::tests::commands::queue_clear_merges_returned_image_multiplicity_with_local_edits ... ok
+test controller::tests::commands::rename_sends_set_session_name_and_applies_the_new_name ... ok
+test controller::tests::commands::reopening_a_session_focuses_the_retained_tab_without_a_second_runtime ... FAILED
+test controller::tests::deferred::a_prompt_submitted_during_a_slow_start_is_deferred_and_delivered_exactly_once ... FAILED
+test controller::tests::deferred::a_rename_during_startup_is_deferred_and_only_applied_after_delivery ... ignored, B5: dormantly deferred renames are gone; the Backend refuses a title while a start or generation is live — owned by minipi-backend/src/backend/tests/rename.rs::title_refuses_real_starting_attached_and_closed_without_execution_effects
+test controller::tests::deferred::busy_dormant_start_is_bounded_and_cannot_revive_a_closed_tab ... ignored, B5: start-retry state moved to minipi-backend::backend::runtime_intent and EnsureSessionRuntime admission is Backend-owned; bounded contention is owned by minipi-backend/src/backend/tests.rs::first_prompt_start_contention_and_attached_delivery_contention_are_bounded
+test controller::tests::deferred::changed_deferred_submission_replaces_unsent_prompt_and_dedupes_same_text ... ignored, B5: unsent-prompt receipt versions moved to minipi-backend::backend::prompt; draft-supersede identity is owned by minipi-backend/src/backend/tests.rs::first_prompt_changed_intent_cancels_old_observers_and_preserves_captured_selection
+test controller::tests::deferred::changed_submission_after_lock_release_replaces_pending_before_attaching ... ignored, B5: unsent-prompt replacement and its delivery request id moved to minipi-backend::backend::prompt; owned by minipi-backend/src/backend/tests.rs::first_prompt_changed_intent_cancels_old_observers_and_preserves_captured_selection
+test controller::tests::deferred::deferred_backpressure_exhaustion_keeps_draft_and_requires_explicit_retry ... FAILED
+test controller::tests::deferred::deferred_delivery_does_not_clear_later_unsubmitted_edits ... FAILED
+test controller::tests::deferred::deferred_prompt_and_rename_retry_backpressure_then_deliver_once ... ignored, B5: unsent-prompt receipt versions moved to minipi-backend::backend::prompt and dormant/starting rename deferral is gone; owned by minipi-backend/src/backend/tests.rs::first_prompt_attached_busy_later_drains_and_never_replays_after_acceptance
+test controller::tests::deferred::deferred_submissions_with_same_trimmed_wire_message_are_distinct_drafts ... ignored, B5: draft-version identity moved to minipi-backend::backend::prompt; distinct-draft supersede is owned by minipi-backend/src/backend/tests.rs::image_changes_supersede_same_text_while_opening_delivery_is_held
+test controller::tests::deferred::deferred_terminal_failures_are_visible_keep_drafts_and_do_not_retry ... ignored, B5: terminal prompt and rename failures are owned by minipi-backend::backend::prompt; the UI no longer defers a rename — owned by minipi-backend/src/backend/tests.rs::first_prompt_transport_failures_are_terminal_and_retained_without_replay
+test controller::tests::deferred::dormant_prompt_retries_start_then_sends_only_the_latest_intent ... FAILED
+test controller::tests::deferred::explicit_rename_is_delivered ... ok
+test controller::tests::deferred::first_prompt_is_delivered_once_without_automatic_rename ... FAILED
+test controller::tests::deferred::rejected_prompt_preserves_drafts_and_other_session ... ok
+test controller::tests::deferred::start_worker_is_deferred_deduplicated_and_seeds_once ... FAILED
+test controller::tests::deferred::unnamed_creation_does_not_start_or_name_pi ... FAILED
+test controller::tests::idle::async_queued_after_settlement_clears_timer ... FAILED
+test controller::tests::idle::async_queued_before_settlement_retains_parent ... FAILED
+test controller::tests::idle::async_running_after_settlement_clears_timer ... FAILED
+test controller::tests::idle::async_running_before_settlement_retains_parent ... FAILED
+test controller::tests::idle::async_snapshot_work_keeps_a_settled_ui_parent_runtime_alive ... FAILED
+test controller::tests::idle::async_terminal_root_with_nested_work_retains_parent ... FAILED
+test controller::tests::idle::continue_prompt_close_during_retirement_cannot_restart_from_late_ack ... FAILED
+test controller::tests::idle::continue_prompt_retirement_keeps_latest_intent_and_waits_past_projected_exit ... ignored, B5: retained prompt intent versions moved to minipi_backend::sessions::runtime::host PromptReceipt.version; no UI-observable intent identity remains; authority-owner port required
+test controller::tests::idle::continue_prompt_waits_for_exact_idle_retirement ... FAILED
+test controller::tests::idle::idle_stop_recovery_busy_ack_rechecks_absence_off_frame ... ignored, B5: the off-frame absence re-check lived in the UI controller; its owner is minipi_backend::backend::idle (idle_release_generation/jobs bookkeeping); authority-owner port required
+test controller::tests::idle::idle_stop_recovery_failed_restart_restores_original_slot ... ignored, B5: the failed-restart slot restoration is owned by minipi_backend::backend::prompt (PromptFailure + reject_prompt); it depends on the removed idle NotRunning repair; authority-owner port required
+test controller::tests::idle::idle_stop_recovery_not_running_ack_delivers_retained_prompt ... ignored, B5: idle NotRunning repair moved to minipi_backend::backend::idle; see backend::idle::tests::repair_actual_not_running_at_due_preserves_origin_and_authority; authority-owner port required
+test controller::tests::idle::idle_stop_recovery_not_running_respects_owner_guards ... ignored, B5: idle release guards moved to minipi_backend::backend::idle and sessions::service::apply_stop_outcome (host quarantine, workspace-switch, idle_release_generation are private); authority-owner port required
+test controller::tests::idle::idle_stop_recovery_timeout_after_projected_exit_retries_exact_stop ... ignored, B5: a timed-out exact stop is no longer retried; that authority moved to minipi_backend::backend::idle; see backend::idle::tests::foreign_undrained_and_timed_out_real_stop_results_never_detach_or_retry; authority-owner port required
+test controller::tests::idle::idle_tick_defers_busy_runtime_lock_and_retries_without_losing_timer ... FAILED
+test controller::tests::idle::idle_tick_expires_extension_deadline_without_releasing_live_work ... ignored, B5: extension deadline expiry now happens at response time in minipi_backend::backend::extension (DeadlineExceeded); no periodic sweeper owner
+test controller::tests::idle::late_active_event_cannot_clear_an_idle_stop_reservation ... ignored, B5: idle reservation holds are owned by minipi_backend::backend::idle; see backend::idle::tests::late_applied_activity_cannot_reopen_admission_after_idle_reservation; a prompt is no longer refused synchronously by the UI; authority-owner port required
+test controller::tests::idle::native_notification_and_wake_ownership_survives_parent_settlement ... FAILED
+test controller::tests::idle::native_quiescence_cannot_replace_the_parents_original_settlement ... ok
+test controller::tests::idle::queue_dialog_and_running_activity_prevent_idle_release ... ok
+test controller::tests::idle::settled_runtime_releases_after_grace_but_retains_session_state ... FAILED
+test controller::tests::idle::settled_timer_waits_for_grace_and_new_work_cancels_it ... FAILED
+test controller::tests::idle::two_sessions_have_independent_settlement_timers ... FAILED
+test controller::tests::inspection::backend_inspection_uses_typed_dispatch_and_original_completion_without_legacy_jobs ... ok
+test controller::tests::inspection::close_cancel_selection_reload_and_timeout_retire_discovery ... ignored, B5: discovery deadline (tick_inspections) moved to minipi_backend::backend::session_projection; needs authority-owner port
+test controller::tests::inspection::dormant_host_step_and_invalid_identifier_inspection_are_observational ... ok
+test controller::tests::inspection::earlier_registration_commands_block_discovery_until_confirmed_completion ... ok
+test controller::tests::inspection::final_dispatch_rechecks_registration_barrier ... ok
+test controller::tests::inspection::inspection_requires_fresh_positive_extension_registration ... ok
+test controller::tests::inspection::inspection_sink_is_weak_and_exit_retirement_discards_discovery ... ignored, B5: inspection sink needs a Weak<RefCell<SessionController>> the shared probe cannot expose; needs harness weak-controller surface
+test controller::tests::inspection::missing_malformed_failed_and_wrong_source_discovery_never_send_prompt ... ok
+test controller::tests::inspection::observation::child_control_and_receipt_query_keep_the_original_id_and_never_use_parent_delivery ... ok
+test controller::tests::inspection::observation::new_inspection_rechecks_epoch_and_extension_command_preserving_drafts ... ok
+test controller::tests::inspection::observation::observation_inspection_uses_typed_backend_completion_without_legacy_runtime_work ... ok
+test controller::tests::inspection::observation::observation_query_cannot_start_dormant_runtime_or_query_foreign_target ... ok
+test controller::tests::inspection::observation::simultaneous_typed_readers_keep_independent_completions_and_cancel_only_the_selected_request ... ok
+test controller::tests::inspection::stale_foreign_duplicate_and_replaced_generation_discovery_are_ignored ... ok
+test controller::tests::inspection::transport_backpressure_and_workspace_preparation_send_no_inspection ... ok
+test controller::tests::inspection::uncertain_reload_remains_a_barrier_and_failed_reload_requires_fresh_discovery ... ok
+test controller::tests::no_prompt_fixture::registered_no_prompt_start_adopts_real_completion_without_replacing_view_or_draft ... ok
+test controller::tests::opening::catalog_finishing_before_saved_history_never_displays_workspace_defaults ... FAILED
+test controller::tests::opening::catalog_supersession_explicit_choices_and_runtime_confirmation_reject_old_results ... FAILED
+test controller::tests::opening::close_reopen_does_not_accept_the_previous_open_catalog ... FAILED
+test controller::tests::opening::delayed_new_catalog_keeps_the_first_prompt_and_uses_new_session_defaults ... FAILED
+test controller::tests::opening::delayed_saved_virtual_selection_resolves_in_both_worker_orders_before_one_prompt ... FAILED
+test controller::tests::opening::dormant_tabs_select_independently_and_first_prompt_captures_parameters_once ... FAILED
+test controller::tests::opening::held_saved_history_cannot_overwrite_attached_confirmation ... ignored, B5: a second disk hydration is unreachable from the read-only resource (no public history refresh) and attach_started_runtime is gone; the opening identity/result guard is owned by minipi-backend/src/backend/tests/initialization.rs::saved_history_name_wins_while_explicit_dormant_choice_survives_both_read_orders
+test controller::tests::opening::held_saved_history_keeps_explicit_choice_and_exact_source ... ignored, B5: a second disk hydration is unreachable from the read-only resource (no public history refresh) and attach_started_runtime is gone; the opening identity/result guard is owned by minipi-backend/src/backend/tests/initialization.rs::saved_history_name_wins_while_explicit_dormant_choice_survives_both_read_orders
+test controller::tests::opening::history_failure_does_not_finish_a_pending_catalog_or_start_with_missing_defaults ... FAILED
+test controller::tests::opening::late_catalog_cannot_replace_attached_runtime_state ... FAILED
+test controller::tests::opening::offline_catalog_failure_emits_a_retryable_stream_diagnostic ... FAILED
+test controller::tests::opening::saved_completion_rejects_reopened_identity_and_advanced_history ... ignored, B5: a reopened incarnation cannot be reached while holding the reader result (closing pumps it) and the read-only resource exposes no history mutator; the identity/advanced-history guard is owned by minipi-backend/src/backend/tests/initialization.rs::saved_history_name_wins_while_explicit_dormant_choice_survives_both_read_orders
+test controller::tests::opening::saved_generated_and_legacy_unnamed_sessions_open_without_naming_commands ... FAILED
+test controller::tests::opening::saved_history_arrives_before_catalog_and_restored_settings_override_defaults ... FAILED
+test controller::tests::opening::saved_reopen_titles_match_shared_sdk_fixtures_without_writing_files ... FAILED
+test controller::tests::performance::session_performance_fixture ... FAILED
+test controller::tests::polling::drain_defers_the_remainder_of_its_budget_and_reports_the_follow_up ... ignored, B5: event intake budget/quota and poll_scheduled moved to minipi_backend::sessions::service::RuntimeService::drain; needs authority-owner port
+test controller::tests::polling::large_poll_retains_order_and_bounds_intake_and_projection ... ignored, B5: event intake quota and poll_batch retention moved to minipi_backend::sessions::service::RuntimeService::drain; needs authority-owner port
+test controller::tests::polling::lifecycle_ack_is_serviced_while_poll_batch_is_deferred ... FAILED
+test controller::tests::projection::a_history_fallback_cannot_loop_when_the_full_replay_also_fails ... ok
+test controller::tests::projection::a_mismatched_get_state_identity_quarantines_and_stops_the_generation ... FAILED
+test controller::tests::projection::a_rejected_cursor_request_recovers_through_exactly_one_full_replay ... ok
+test controller::tests::projection::busy_or_disconnected_full_retry_preserves_cursor ... ok
+test controller::tests::projection::events_for_one_session_never_mutate_another ... ok
+test controller::tests::projection::identity_mismatch_ignores_already_queued_history_response ... FAILED
+test controller::tests::projection::idless_claimed_responses_cannot_mutate_session_state ... ok
+test controller::tests::projection::recorded_name_updates_title_without_touching_draft ... ok
+test controller::tests::projection::refused_full_history_retry_preserves_projection_and_drafts ... ok
+test controller::tests::queue_items::consumed_equal_caption_cannot_transfer_delete_to_the_next_request ... FAILED
+test controller::tests::queue_items::delete_duplicate_targets_only_request_and_rebuilds_other_attachment ... FAILED
+test controller::tests::queue_items::edit_equal_unsent_caption_preserves_distinct_image_multiplicity ... FAILED
+test controller::tests::queue_items::edit_merges_exact_payload_into_new_unsent_draft ... FAILED
+test controller::tests::queue_items::explicit_stop_takeover_restores_exact_whitespace_and_image_payload ... FAILED
+test controller::tests::queue_items::explicit_stop_takes_over_clear_without_replaying_or_sending_second_clear ... FAILED
+test controller::tests::queue_items::foreign_duplicate_clear_text_recovers_each_occurrence_without_replay ... FAILED
+test controller::tests::queue_items::legacy_stop_preserves_unknown_replay_and_original_deadline ... ignored, B5: queue-control deadline moved to minipi_backend::backend::queue_control; needs authority-owner port
+test controller::tests::queue_items::priority_replays_selected_first_as_steering_without_abort ... FAILED
+test controller::tests::queue_items::refused_rebuild_restores_only_unsent_remainder_and_rejected_flight ... FAILED
+test controller::tests::queue_items::stale_generation_and_foreign_inventory_refuse_before_clear ... FAILED
+test controller::tests::queue_items::timed_out_clear_stays_fenced_and_late_reply_recovers_without_replay ... ignored, B5: queue-edit deadline (expire_queue_edits) moved to minipi_backend::backend::queue_control; needs authority-owner port
+test controller::tests::queue_items::unknown_rebuild_ack_never_replays_accepted_prefix_and_restores_unsent_tail ... ignored, B5: queue-edit deadline (expire_queue_edits) moved to minipi_backend::backend::queue_control; needs authority-owner port
+test controller::tests::queue_items::wrong_clear_command_preserves_receipt_and_send_refusal_preserves_payload ... FAILED
+test controller::tests::settings::provider_error_allows_model_choice_only_after_runtime_settlement ... FAILED
+test controller::tests::settings::unsent_startup_busy_delivery_timeout_exit_and_idle_protection ... FAILED
+test controller::tests::startup::a_failed_start_preserves_the_unsent_draft_and_delivers_nothing ... FAILED
+test controller::tests::startup::busy_start_retry_respects_close_decision_and_stopping_generation ... ignored, B5: start retry and close-decision holds moved to minipi_backend::sessions::service::tick_startups; the UI resource can no longer present a synthetic Running state; authority-owner port required
+test controller::tests::startup::close_and_reopen_during_start_retires_old_generation_before_restart ... FAILED
+test controller::tests::startup::dormant_start_retries_a_busy_supervisor_and_seeds_one_worker ... FAILED
+test controller::tests::startup::failed_directory_or_runtime_start_reports_owner_error_without_pending_commands ... ignored, B5: session_root moved to minipi_backend::sessions::service (captured at composition) and the fixture has no unusable-root seam; see backend::tests::first_prompt_start_failure_and_timeout_settle_original_handle_and_retire_late_start; authority-owner port required
+test controller::tests::startup::matching_attached_runtime_is_not_failed_or_stopped_by_an_old_start_deadline ... ignored, B5: start token and deadline bookkeeping moved to minipi_backend::sessions::service (attach_started_runtime, tick_startups); see backend::tests::first_prompt_start_failure_and_timeout_settle_original_handle_and_retire_late_start; authority-owner port required
+test controller::tests::startup::timed_out_prompt_keeps_its_draft_and_a_new_submit_starts_after_retirement ... ignored, B5: start deadline owned by minipi_backend::sessions::service::START_TIMEOUT / backend::tests::first_prompt_delivery_deadline_and_replaced_runtime_report_typed_terminal_outcomes; authority-owner port required
+test controller::tests::stop::clear_queue_for_another_request_sends_no_abort ... FAILED
+test controller::tests::stop::empty_clear_queue_preserves_exact_unsent_drafts ... FAILED
+test controller::tests::stop::failed_queue_clear_sends_one_abort_when_delivery_is_available ... FAILED
+test controller::tests::stop::failed_queue_clear_still_aborts_once_and_preserves_drafts ... FAILED
+test controller::tests::stop::nonempty_text_clear_merges_inflight_edits_with_exact_returned_whitespace ... FAILED
+test controller::tests::stop::stop_clears_the_queue_first_and_then_aborts ... FAILED
+test controller::tests::stop::stop_is_ignored_while_a_clear_is_already_pending ... FAILED
+test controller::tests::typed_client::actual_busy_bootstrap_pending_and_empty_observation_never_spin_frames ... ok
+test controller::tests::typed_client::backend_authority_opens_and_delivers_through_original_handles_without_legacy_jobs ... ok
+test controller::tests::typed_client::backend_authority_refuses_adoption_over_an_existing_legacy_resource ... ok
+test controller::tests::typed_client::backend_command_adapters_keep_images_exact_drafts_settings_queue_and_editor_ownership ... ok
+test controller::tests::typed_client::backend_refusal_restores_original_payload_beside_edits_and_preserves_settings_uncertainty ... ok
+test controller::tests::typed_client::catalog_completion_wakes_initial_restore_without_events_and_keeps_original_request ... ok
+test controller::tests::typed_client::closed_and_dropped_observation_preserve_original_work_and_late_wakes_are_harmless ... ok
+test controller::tests::typed_client::construction_and_atomic_bootstrap_preserve_exact_identity_and_before_after_events ... ok
+test controller::tests::typed_client::discovery_refuses_wrong_scope_summary_or_variant_and_preserves_original_errors ... ok
+test controller::tests::typed_client::drain_is_bounded_fair_and_keeps_resources_panels_drafts_and_focus ... ok
+test controller::tests::typed_client::global_cursors_filter_scope_and_refuse_foreign_duplicate_or_regressing_events ... ok
+test controller::tests::typed_client::original_discovery_survives_overflow_actual_busy_resync_and_one_completion ... ok
+test controller::tests::typed_client::overflow_atomic_resync_and_zero_budget_leave_retained_client_state_in_place ... ok
+test controller::tests::typed_client::typed_backend_opening_keeps_explicit_history_provenance ... ok
+test controller::tests::typed_client::typed_close_cancellation_waits_for_the_original_preparation ... ok
+test controller::tests::typed_client::typed_close_commit_survives_on_close_and_removes_only_after_receipt ... ok
+test controller::tests::typed_client::typed_close_preserves_uncertain_effects_and_recovers_only_from_original_refusal ... ok
+test controller::tests::typed_client::typed_queue_canonical_recovery_survives_both_stop_receipt_orders ... ok
+test controller::tests::typed_client::typed_queue_rejects_another_sessions_target_before_admission ... ok
+test controller::tests::typed_client::zero_epoch_and_atomic_foreign_service_bootstrap_are_refused_without_adoption ... ok
+test controller::tests::workspace::workspace_switch_approval_is_reversible_and_all_preflight_precedes_release ... ok
+test controller::tests::workspace::workspace_switch_commit_reports_only_exact_acked_resources ... ignored, B5: workspace release scheduling and the released/live distinction across bounded steps are owned by minipi-backend::backend::release; authority-owner port required
+test controller::tests::workspace::workspace_switch_mismatched_stop_is_reported_as_failure ... ok
+test controller::tests::workspace::workspace_switch_preflight_and_cancel_leave_both_runtimes_intact ... ignored, B5: startup settings settlement (get_state/get_available_thinking_levels/get_entries) is owned by minipi-backend::backend::session_projection; the UI fixture cannot settle it deterministically
+test controller::tests::workspace::workspace_switch_rejects_startup_and_waits_for_retiring_start ... ignored, B5: a start intent that outlives one bounded step is owned by minipi-backend::backend::preparation_admission; authority-owner port required
+test controller::tests::workspace::workspace_switch_timeout_does_not_undo_a_preceding_dormant_release ... ok
+test controller::typed_client::tests::a_delivery_for_another_request_or_session_cannot_clear_the_original_draft ... ok
+test controller::typed_client::tests::close_results_must_match_the_original_preparation_and_exact_generation ... ok
+test controller::typed_client::tests::fresh_opening_discards_old_lookahead_and_retains_the_original_command ... ok
+test controller::typed_client::tests::original_prompt_completion_survives_busy_resync_and_is_observed_once ... ok
+test controller::typed_client::tests::pending_open_does_not_starve_later_failure_or_replay_after_subscription_close ... ok
+test controller::typed_client::tests::runtime_attachment_rejects_foreign_zero_and_non_attachment_results ... ok
+test controller::typed_client::tests::runtime_attachment_retains_its_original_handle_and_wake_across_busy_resync ... ok
+test controller::typed_client::tests::typed_command_completion_wakes_without_a_session_event ... ok
+test controller::typed_client::tests::wrong_scope_and_full_receipt_capacity_refuse_before_backend_admission ... ok
+test handle::read::notification_tests::retained_observation_notifications_sync_only_live_consumer_subscription ... ok
+test handle::read::notification_tests::weak_observation_tracks_actual_resource_owner_lifetime ... ok
+test host::tests::invalid_session_identity_cannot_become_a_host_key ... ok
+test host::tests::retained_session_uses_legacy_wire_and_rejects_mismatched_admission ... ok
+test panel::attachments::tests::a_four_k_tiff_clipboard_capture_converts_below_the_encoded_file_limit ... ok
+test panel::attachments::tests::a_huge_png_header_is_rejected_before_decoding_pixels ... ok
+test panel::attachments::tests::attachment_limit_keeps_the_first_twelve_selections ... ok
+test panel::attachments::tests::clipboard_rasters_convert_to_png_with_the_same_pixels ... ok
+test panel::attachments::tests::draft_event_continuity::background_message_interleaving_keeps_pending_image_job_and_exact_payload_owner ... ok
+test panel::attachments::tests::explicit_queue_switch_does_not_retarget_a_held_import ... ok
+test panel::attachments::tests::external_file_drop_reaches_the_production_composer ... ok
+test panel::attachments::tests::focused_enter_image_only_respects_loading_and_refusal ... ok
+test panel::attachments::tests::image_only_send_and_refusal_preserve_the_complete_draft ... ok
+test panel::attachments::tests::imports_keep_selection_order_and_removed_jobs_never_revive ... ok
+test panel::attachments::tests::invalid_and_oversized_inputs_are_refused ... ok
+test panel::attachments::tests::native_file_selection_keeps_the_mode_captured_when_the_picker_opened ... ok
+test panel::attachments::tests::native_paste_imports_an_image_and_plain_text_once ... ok
+test panel::attachments::tests::pending_queue_imports_follow_settlement_but_keep_sibling_and_cancelled_owners ... ok
+test panel::attachments::tests::reverse_completions_append_in_order_to_the_original_mode ... ok
+test panel::attachments::tests::supported_files_keep_the_original_bytes_and_actual_mime ... ok
+test panel::attachments::tests::user_gallery_shares_one_bubble_and_opens_the_selected_original ... ok
+test panel::content::tests::additional_block_metadata_preserves_positions_and_does_not_repeat_text ... ok
+test panel::content::tests::conflicting_envelope_and_normalized_details_both_survive ... ok
+test panel::content::tests::distinct_envelope_metadata_survives_without_a_second_payload ... ok
+test panel::content::tests::equal_plain_text_details_are_not_repeated ... ok
+test panel::content::tests::equal_structured_details_are_omitted_but_distinct_values_remain ... ok
+test panel::content::tests::image_content_correspondence_stays_conservative_on_any_mismatch ... ok
+test panel::content::tests::image_payload_prepares_bytes_and_keeps_the_placeholder_when_unusable ... ok
+test panel::content::tests::incomplete_arguments_and_terminal_text_preserve_original_bytes ... ok
+test panel::content::tests::marker_values_are_complete_plain_text_and_other_markers_keep_raw ... ok
+test panel::content::tests::model_and_level_fallbacks_use_only_nonempty_explicit_strings ... ok
+test panel::content::tests::only_identified_source_read_output_becomes_code_and_thinking_stays_unfilled ... ok
+test panel::content::tests::raw_role_mismatches_and_custom_roles_remain_available ... ok
+test panel::content::tests::unmatched_marker_details_remain_complete_and_independent ... ok
+test panel::content::tests::unproven_envelope_keeps_complete_raw_representation ... ok
+test panel::draft_binding::tests::exact_whitespace_is_saved_and_acceptance_requires_slot_and_text ... ok
+test panel::draft_binding::tests::independent_slots_round_trip_without_copying_images ... ok
+test panel::draft_binding::tests::ineligible_notification_consumes_refusal_without_rebinding_or_saving ... ok
+test panel::draft_binding::tests::refusal_preserves_submitted_slot_for_one_resource_notification ... ok
+test panel::draft_binding::tests::running_to_settled_rebinds_before_next_keystroke ... ok
+test panel::draft_binding::tests::same_slot_new_input_wins_over_late_resource_update ... ok
+test panel::draft_binding::tests::settlement_rebases_dirty_editor_over_late_restored_queue_without_old_prefix ... ok
+test panel::extension_binding::tests::accepted_answer_is_not_archived_when_next_request_arrives_directly ... ok
+test panel::extension_binding::tests::eligibility_requires_bound_and_current_pending_identity ... ok
+test panel::extension_binding::tests::observed_expiry_clears_widgets_and_drops_the_completed_request ... ok
+test panel::extension_binding::tests::refusal_preserves_drafts_and_acceptance_removes_only_matched_drafts ... ok
+test panel::extension_binding::tests::same_identity_preserves_live_widgets_and_bindings_are_independent ... ok
+test panel::extension_binding::tests::switches_restore_independent_input_and_editor_source_bytes ... ok
+test panel::image_tile::tests::actual_tile_click_delivers_the_original_arc_and_supplied_description ... ok
+test panel::image_tile::tests::corrupt_cached_image_paints_readable_fallback_in_each_mode ... ok
+test panel::image_tile::tests::presentations_choose_the_source_object_fit ... ok
+test panel::image_tile::tests::thumbnail_and_gallery_keep_independent_bounds_and_labels ... ok
+test panel::image_tile::tests::tile_without_callback_stays_inert ... ok
+test panel::presentation::tests::boundary_role_duplicate_calls_invalidate_existing_pairs ... ok
+test panel::presentation::tests::custom_unknown_and_tool_metadata_stay_primary_only ... ok
+test panel::presentation::tests::deferred_pairing_keeps_all_content_and_revalidates_at_latest ... ok
+test panel::presentation::tests::duplicates_anywhere_in_visible_projection_invalidate_immediately ... ok
+test panel::presentation::tests::empty_committed_thinking_keeps_original_blocks_and_only_visible_source_positions ... ok
+test panel::presentation::tests::empty_thinking_inside_a_message_keeps_call_and_result_unpaired ... ok
+test panel::presentation::tests::empty_tool_result_displays_its_error_message_and_failed_state ... ok
+test panel::presentation::tests::every_nonoperation_kind_is_a_boundary_even_inside_a_message ... ok
+test panel::presentation::tests::exact_id_pairs_recover_full_input_output_and_source_locations ... ok
+test panel::presentation::tests::image_payload_is_decoded_once_per_source_revision ... ok
+test panel::presentation::tests::metadata_only_messages_omit_rows_but_keep_pairing_boundaries ... ok
+test panel::presentation::tests::missing_empty_whitespace_duplicate_and_preceding_ids_never_associate ... ok
+test panel::presentation::tests::mixed_message_metadata_does_not_create_an_operation_boundary_or_hide_prose ... ok
+test panel::presentation::tests::mixed_stream_thinking_visibility_rebuilds_rows_without_placeholder_changes ... ok
+test panel::presentation::tests::ordinary_mixed_messages_hide_envelopes_and_preserve_authored_blocks ... ok
+test panel::presentation::tests::paired_stream_output_tokens_do_not_rematch_committed_operations ... ok
+test panel::presentation::tests::projection_cost_tracks_the_session_shape ... ok
+test panel::presentation::tests::provider_error_is_visible_after_empty_thinking_and_history_reconciliation ... ok
+test panel::presentation::tests::provider_error_retains_partial_output_and_never_pairs_an_unexecuted_tool ... ok
+test panel::presentation::tests::provider_error_without_reason_stays_visible_and_abort_remains_separate ... ok
+test panel::presentation::tests::repeated_replacement_candidates_get_fresh_collapsed_identities ... ok
+test panel::presentation::tests::restored_tool_results_supply_success_failure_and_terminal_input ... ok
+test panel::presentation::tests::retained_partial_output_keeps_its_presentation_but_cannot_handoff_after_exit ... ok
+test panel::presentation::tests::sparse_stream_indexes_id_changes_and_batched_settlement_preserve_only_verified_keys ... ok
+test panel::presentation::tests::standalone_terminal_status_uses_exit_code_and_cancellation_without_changing_source ... ok
+test panel::presentation::tests::streamed_boundary_duplicate_invalidates_pair_on_sparse_content_update ... ok
+test panel::presentation::tests::streamed_result_pairs_with_committed_input_and_hands_off_its_source ... ok
+test panel::presentation::tests::streaming_tokens_do_not_visit_or_format_committed_history ... ok
+test panel::presentation::tests::thinking_placeholder_tracks_visible_content_phase_and_hidden_streams ... ok
+test panel::presentation::tests::tool_activity_updates_headers_without_reformatting_history ... ok
+test panel::presentation::tests::tool_result_image_correspondence_keeps_the_typed_payload ... ok
+test panel::presentation::tests::unique_history_correspondence_survives_insertion_and_live_history_origin ... ok
+test panel::presentation::tests::unknown_message_without_typed_blocks_preserves_primary_raw_once ... ok
+test panel::presentation::tests::unproven_envelope_renders_primary_once_and_suppresses_secondary_details ... ok
+test panel::setting_trigger::tests::retained_focus_confirm_is_consumed_once_and_reports_expanded ... ok
+test panel::setting_trigger::tests::stock_pointer_trigger_and_caller_cancel_restore_retained_focus ... ok
+test panel::settings::tests::token_counts_are_grouped_in_threes ... ok
+test panel::tests::composer::accepted_sink_preserves_newer_resource_draft_exact_bytes ... ok
+test panel::tests::composer::accepted_sink_transition_clears_only_submitted_slot ... ok
+test panel::tests::composer::composer_draft_is_retained_by_the_resource_across_activation ... ok
+test panel::tests::composer::focused_composer_restores_resource_draft_without_writing_it_back ... ok
+test panel::tests::composer::focused_enter_queue_and_multiline_paste_use_existing_sink ... ok
+test panel::tests::composer::focused_enter_sends_once_and_guards_refusal_busy_empty_and_ime ... ok
+test panel::tests::composer::idle_send_stays_visible_but_blank_drafts_cannot_submit ... ok
+test panel::tests::composer::queued_send_remains_compact_and_accessible ... ok
+test panel::tests::composer::rejected_sink_transition_keeps_submitted_slot_and_visible_input ... ok
+test panel::tests::composer::running_to_idle_preserves_both_slots_and_next_keystroke ... ok
+test panel::tests::composer::send_hover_shortcuts_keep_accessible_labels_in_both_locales_and_queue_modes ... ok
+test panel::tests::composer::steer_and_follow_up_switches_preserve_independent_drafts ... ok
+test panel::tests::composer::submit_routes_through_the_shell_and_a_refusal_keeps_the_draft ... ok
+test panel::tests::composer_layout::long_tokens_reflow_at_real_pane_width_without_mutating_source ... ok
+test panel::tests::composer_layout::newline_growth_caps_scrolls_and_shrinks_without_replacing_editor ... ok
+test panel::tests::composer_layout::visible_frame_padding_acquires_the_retained_content_sized_editor ... ok
+test panel::tests::composer_transitions::dirty_queue_editor_and_late_restoration_settle_into_prompt_without_loss ... ok
+test panel::tests::composer_transitions::refused_delivery_keeps_newer_payload_visible_alongside_submitted_payload ... ok
+test panel::tests::composer_transitions::settled_refusal_and_late_queue_reply_preserve_new_edits_and_slot_ownership ... ok
+test panel::tests::composer_transitions::stop_and_settlement_keep_both_queue_modes_visible_and_send_once ... ok
+test panel::tests::composer_transitions::text_only_stop_retains_exact_text_and_ordinary_prompt_delivery ... ok
+test panel::tests::draft_event_continuity::idle_background_presentation_keeps_send_and_hides_stop ... ok
+test panel::tests::draft_event_continuity::normalized_background_messages_keep_dirty_editor_identity_focus_and_selection ... ok
+test panel::tests::extensions::extension_dialog_controls_route_replies_through_the_injected_sink ... ok
+test panel::tests::extensions::rejected_extension_reply_keeps_the_typed_text_and_the_request ... ok
+test panel::tests::extensions::status_widgets_model_and_thinking_render_on_the_panel ... ok
+test panel::tests::extensions::two_panels_keep_independent_extension_dialogs_and_drafts ... ok
+test panel::tests::images::ordinary_wheel_frames_reuse_the_prepared_image_payload ... ok
+test panel::tests::images::pi_image_block_renders_a_bounded_thumbnail_and_a_dismissible_viewer ... ok
+test panel::tests::images::unusable_image_data_keeps_the_text_placeholder_and_no_thumbnail ... ok
+test panel::tests::images::viewer_backdrop_click_dismisses_and_the_thumbnail_reopens ... ok
+test panel::tests::images::viewer_copy_follows_the_panel_locale ... ok
+test panel::tests::images::viewer_takes_the_picture_shape_and_stays_inside_the_overlay ... ok
+test panel::tests::large_first_prompt_remains_shared_across_summary_clones_and_title_paints ... ok
+test panel::tests::lifecycle::moving_the_panel_between_panes_never_stops_the_runtime ... ok
+test panel::tests::lifecycle::panel_identity_dump_and_activation_retain_the_resource ... ok
+test panel::tests::lifecycle::resource_close_directives_require_controller_cleanup ... ok
+test panel::tests::lifecycle::retrying_and_compacting_offer_send_alongside_runtime_stop ... ok
+test panel::tests::lifecycle::stop_reaches_the_injected_sink ... ok
+test panel::tests::locale::locale_switch_keeps_panel_widgets_and_updates_app_placeholder ... ok
+test panel::tests::markdown_rendering::authored_json_prose_remains_literal_and_selectable ... ok
+test panel::tests::markdown_rendering::ordinary_output_routes_inline_references_setext_and_optional_pipe_tables ... ok
+test panel::tests::opening::asynchronous_saved_history_first_paints_tail_and_refresh_preserves_paused_reader ... ok
+test panel::tests::opening::composer_omits_last_known_for_recorded_and_detached_settings_in_both_locales ... ok
+test panel::tests::queue_items::many_cards_scroll_without_displacing_editor_send_or_stop ... ok
+test panel::tests::queue_items::painted_queue_controls_dispatch_exact_identity_and_keep_visible_unsent_input ... ok
+test panel::tests::queue_items::running_composer_submits_queue_input_and_preserves_stop_control ... ok
+test panel::tests::reading_layout::collapsed_column_origin_matches_the_rendered_frame ... ok
+test panel::tests::reading_layout::column_arithmetic_clamps_and_caps ... ok
+test panel::tests::reading_layout::column_caps_at_the_maximum_and_shrinks_below_it ... ok
+test panel::tests::reading_layout::composer_draft_start_uses_the_committed_editor_layout ... ok
+test panel::tests::reading_layout::composer_inner_content_stops_at_the_shared_text_boundary ... ok
+test panel::tests::reading_layout::composer_insets_reach_the_shared_text_boundary ... ok
+test panel::tests::reading_layout::rendered_column_and_composer_track_the_resolved_column ... ok
+test panel::tests::reading_layout::small_panes_keep_a_nonnegative_column ... ok
+test panel::tests::retained_commands::composer_desktop_select_all_copies_draft_without_body_selection ... ok
+test panel::tests::retained_commands::desktop_full_selection_survives_outer_scroll_and_reflow_then_returns_to_range_copy ... ok
+test panel::tests::retained_commands::expanded_plain_read_desktop_select_all_copies_exact_offscreen_source ... ok
+test panel::tests::retained_commands::expanded_plain_read_range_drag_copies_selected_bytes ... ok
+test panel::tests::retained_commands::markdown_document_select_all_precedes_retained_code_leaf_commands ... ok
+test panel::tests::retained_commands::prepared_provider_documents_render_exact_plain_and_skill_sources_through_wheels ... ok
+test panel::tests::retained_commands::retained_markdown_file_link_routes_exact_target_to_original_session_sink ... ok
+test panel::tests::retained_commands::unrelated_background_refresh_retains_the_mounted_output_request ... ok
+test panel::tests::retry::diagnostic_retry_aligns_with_reading_column_and_keeps_a_compact_action ... ok
+test panel::tests::retry::pending_diagnostic_retry_is_disabled_without_new_errors ... ok
+test panel::tests::retry::provider_error_keeps_model_picker_usable_after_settlement ... ok
+test panel::tests::retry::provider_error_without_details_has_a_localized_visible_fallback ... ok
+test panel::tests::retry::provider_errors_are_directly_visible_and_copy_exactly_in_live_and_saved_streams ... ok
+test panel::tests::retry::retry_uses_the_originating_settings_intent_without_submitting_or_losing_draft ... ok
+test panel::tests::row_layout::expanded_tool_controls_sit_above_payload_and_thinking_reserves_copy_slot ... ok
+test panel::tests::row_layout::payload_copy_and_disclosure_controls_use_the_production_fixture ... ok
+test panel::tests::row_layout::streaming_placeholder_keeps_the_unboxed_text_inset ... ok
+test panel::tests::row_layout::unboxed_information_rows_use_the_shared_text_frame ... ok
+test panel::tests::row_layout::user_bubble_inner_text_matches_the_unboxed_right_edge ... ok
+test panel::tests::scroll_layout::available_viewport_height_change_keeps_the_paused_anchor ... ok
+test panel::tests::scroll_layout::expanded_section_anchor_survives_width_reflow ... ok
+test panel::tests::scroll_layout::jump_latest_after_a_resize_resumes_tail ... ok
+test panel::tests::scroll_layout::pane_resize_clamps_an_out_of_range_offset_to_the_surviving_row ... ok
+test panel::tests::scroll_layout::paused_reader_keeps_its_source_row_across_a_fixed_window_pane_resize ... ok
+test panel::tests::scroll_layout::pending_restore_remeasures_after_a_fixed_window_pane_resize ... ok
+test panel::tests::scroll_layout::reading_column_arithmetic_matches_the_scroller_derivation ... ok
+test panel::tests::scroll_layout::repeated_pane_width_changes_keep_the_same_source_row ... ok
+test panel::tests::scroll_layout::scroll_viewport_spans_the_pane_while_the_column_stays_bounded ... ok
+test panel::tests::scroll_layout::tail_mode_keeps_following_across_pane_resizes ... ok
+test panel::tests::settings::browsing_while_running_preserves_prompt_steer_and_follow_up_slots ... ok
+test panel::tests::settings::checked_thinking_menu_pointer_and_keyboard_keep_input_focus ... ok
+test panel::tests::settings::context_ring_needs_tokens_and_a_model_context_window ... ok
+test panel::tests::settings::context_ring_restores_from_saved_history_usage ... ok
+test panel::tests::settings::outside_click_preserves_destination_focus_and_locale_keeps_list_and_draft ... ok
+test panel::tests::settings::pointer_confirmation_rechecks_busy_and_targets_originating_panel ... ok
+test panel::tests::settings::pointer_search_keyboard_confirm_escape_preserve_draft ... ok
+test panel::tests::settings::unknown_thinking_label_preserves_value_and_identifies_unknown_state ... ok
+test panel::tests::text_layout::panel_prose_text_roots_use_the_reading_column_text_width ... ok
+test panel::tests::title_consumers_follow_first_prompt_explicit_name_and_clear ... ok
+test panel::tests::transcript::a_scrollable_stream_keeps_the_composer_column ... ok
+test panel::tests::transcript::actual_geometry_probes_share_row_frame_and_respect_top_padding ... ok
+test panel::tests::transcript::assistant_prose_and_tool_result_keep_accessible_role_labels ... ok
+test panel::tests::transcript::diagnostic_retry_dispatches_the_settings_refresh_intent ... ok
+test panel::tests::transcript::diagnostic_retry_is_disabled_while_a_settings_operation_is_pending ... ok
+test panel::tests::transcript::diagnostic_retry_is_only_rendered_for_a_retryable_origin ... ok
+test panel::tests::transcript::empty_history_thinking_has_no_controls_rows_or_extra_gaps ... ok
+test panel::tests::transcript::event_markers_show_complete_details_without_repeating_the_header_summary ... ok
+test panel::tests::transcript::expanded_long_plain_read_output_reuses_retained_selectable_text_through_wheels ... ok
+test panel::tests::transcript::expanded_long_skill_read_output_reuses_retained_markdown_state_through_wheels ... ok
+test panel::tests::transcript::expanded_payload_copy_controls_write_their_own_source ... ok
+test panel::tests::transcript::expanded_skill_measures_remaining_full_document_traversal ... ok
+test panel::tests::transcript::expansion_click_remains_available_in_bounded_reading_column ... ok
+test panel::tests::transcript::expansion_state_lives_in_the_resource_and_outlives_row_reprojection ... ok
+test panel::tests::transcript::full_markers_keep_localized_activity_states_visible_and_accessible ... ok
+test panel::tests::transcript::inactive_panel_suspends_row_projection_but_keeps_model_state ... ok
+test panel::tests::transcript::informational_rows_have_inline_content_without_standalone_title_lines ... ok
+test panel::tests::transcript::jump_navigation_overlays_stable_viewport_and_disappears_at_tail ... ok
+test panel::tests::transcript::labelled_sections_name_their_payload_format ... ok
+test panel::tests::transcript::late_duplicate_splits_pair_while_paused_and_restores_known_output_header ... ok
+test panel::tests::transcript::long_tools_expand_while_long_diagnostics_are_always_complete ... ok
+test panel::tests::transcript::long_transcripts_paint_only_the_rows_the_viewport_needs ... ok
+test panel::tests::transcript::marker_rows_render_from_the_retained_timeline ... ok
+test panel::tests::transcript::matched_tool_call_and_result_align_while_unmatched_result_stays_standalone ... ok
+test panel::tests::transcript::measured_output_with_metadata_splits_to_its_header_without_explicit_navigation ... ok
+test panel::tests::transcript::mixed_message_keeps_prose_visible_while_thinking_and_tools_expand ... ok
+test panel::tests::transcript::mixed_stream_empty_thinking_transitions_and_waiting_progress_render ... ok
+test panel::tests::transcript::mixed_stream_rows_have_compact_rendered_gaps ... ok
+test panel::tests::transcript::multiple_markdown_code_blocks_copy_independently_through_wheels_and_mutation ... ok
+test panel::tests::transcript::no_painted_transcript_content_crosses_the_shared_right_boundary ... ok
+test panel::tests::transcript::no_stream_content_crosses_the_user_bubble_right_boundary ... ok
+test panel::tests::transcript::nonzero_survivor_offset_splice_same_count_growth_and_dormant_resize ... ok
+test panel::tests::transcript::observed_stream_disclosure_survives_batched_completion_and_next_epoch ... ok
+test panel::tests::transcript::operational_rows_use_the_preview_header_height_and_start_collapsed ... ok
+test panel::tests::transcript::paused_reader_defers_new_pair_and_jump_latest_applies_it ... ok
+test panel::tests::transcript::prose_and_plain_output_render_markdown_structure ... ok
+test panel::tests::transcript::raw_unknown_and_long_diagnostics_are_complete_without_disclosure ... ok
+test panel::tests::transcript::readable_markers_preserve_literal_markdown_selection_and_copy ... ok
+test panel::tests::transcript::real_tool_events_repaint_status_without_body_changes_or_disclosure_loss ... ok
+test panel::tests::transcript::restore_is_verified_after_layout_and_user_navigation_cancels_old_request ... ok
+test panel::tests::transcript::retained_terminal_leaf_copies_current_source_after_mutation ... ok
+test panel::tests::transcript::rich_tool_output_stays_secondary_to_prose_and_copies_its_source ... ok
+test panel::tests::transcript::row_roots_and_nested_details_have_no_persistent_card_style ... ok
+test panel::tests::transcript::scrollbar_applies_pending_pair_after_its_visible_span_leaves ... ok
+test panel::tests::transcript::scrollbar_thumb_cancels_same_row_pending_restore ... ok
+test panel::tests::transcript::scrollbar_track_cancels_same_row_pending_restore ... ok
+test panel::tests::transcript::scroller_position_survives_pane_switch_and_append ... ok
+test panel::tests::transcript::scroller_rejects_invalid_indexes_sanitizes_offsets_and_clamps_collapse ... ok
+test panel::tests::transcript::semantic_icons_swap_to_disclosure_arrows_only_on_the_hovered_row ... ok
+test panel::tests::transcript::short_and_multiline_tool_and_bash_results_start_collapsed_and_toggle ... ok
+test panel::tests::transcript::short_panel_keeps_single_frame_composer_visible_below_shrinking_transcript ... ok
+test panel::tests::transcript::single_disclosure_stable_header_full_payload_and_detail_selection ... ok
+test panel::tests::transcript::streaming_placeholder_appears_until_visible_text_and_respects_hidden ... ok
+test panel::tests::transcript::terminal_selection_recovers_whitespace_and_does_not_toggle ... ok
+test panel::tests::transcript::thinking_selection_recovers_whitespace_and_does_not_toggle ... ok
+test panel::tests::transcript::thinking_stream_updates_completion_and_remount_preserve_disclosure ... ok
+test panel::tests::transcript::tool_headers_keep_icon_only_status_inside_the_right_slot ... ok
+test panel::tests::transcript::tool_only_stream_replaces_thinking_placeholder_when_action_arrives ... ok
+test panel::tests::transcript::tools_and_thinking_collapse_and_direct_information_has_no_arrow_inset ... ok
+test panel::tests::transcript::transcript_and_input_share_a_centered_bounded_column ... ok
+test panel::tests::transcript::unmatched_marker_details_have_one_plain_body_and_retain_distinct_raw_data ... ok
+test panel::tests::transcript::user_bubble_has_tonal_surface_but_no_leading_icon ... ok
+test panel::tests::transcript::user_bubbles_size_align_and_wrap_for_live_and_history_messages ... ok
+test panel::tests::transcript::valid_legacy_source_expansion_migrates_to_grouped_operation_and_stream_children ... ok
+test panel::tests::transcript::wheel_applies_pending_pair_after_its_visible_span_leaves ... ok
+test panel::tests::transcript::wheel_motion_keeps_virtualized_work_bounded ... ok
+test panel::tests::transcript::wide_markdown_table_stays_inside_the_reading_column ... ok
+test panel::tests::transcript::working_dots_bounce_in_sequence_only_while_visible_and_motion_is_allowed ... ok
+test panel::tests::typed_read::client_presentation::client_presentation_editor_versions_and_rejected_fences_preserve_local_edits ... ok
+test panel::tests::typed_read::client_presentation::client_presentation_initial_ready_uses_actual_held_history_and_catalog ... ok
+test panel::tests::typed_read::client_presentation::client_presentation_owns_observation_buffers_and_independent_draft_images ... ok
+test panel::tests::typed_read::client_presentation::client_presentation_preserves_sparse_stream_cache_and_completion_source_keys ... ok
+test panel::tests::typed_read::public_runtime_snapshots_match_legacy_sparse_tokens_and_completion_keys ... ok
+test panel::tests::typed_read::public_saved_snapshot_borrows_exact_history_and_reuses_cached_projection ... ok
+test panel::tests::typed_read::root_read_route_keeps_entities_keys_and_exact_virtual_copy ... ok
+test panel::tests::typed_read::root_read_route_preserves_disclosure_and_wheel_pause_across_theme ... ok
+test panel::tests::typed_read::typed_queue::from_backend_stock_root_queue_actions_preserve_exact_drafts ... ok
+test panel::tests::typed_read::typed_queue::ordinary_stop_after_settled_root_appends_independent_payloads_once ... ok
+test panel::tests::vertical_layout::composer_growth_in_a_short_pane_shrinks_the_stream ... ok
+test panel::tests::vertical_layout::geometry_only_change_does_not_reparse_or_reconcile_the_projection ... ok
+test panel::tests::vertical_layout::pane_resize_recomposes_the_stream_while_the_window_stays_fixed ... ok
+test panel::tests::vertical_layout::short_pane_notice_shrinks_the_stream_and_keeps_the_composer_inside ... ok
+test panel::tests::vertical_layout::stable_wheel_frames_reuse_the_retained_composition ... ok
+test panel::tool_summary::tests::summaries_preserve_punctuation_and_unicode ... ok
+test panel::tool_summary::tests::targets_are_explicit_and_not_repeated_in_preview ... ok
+test resource::observation::tests::editor_intent_is_consumed_once_even_after_edits_and_observed_clear_is_exact ... ok
+test resource::observation::tests::foreign_lifetime_and_replacement_editor_lease_cannot_mutate_retained_state ... ok
+test resource::observation::tests::initial_loading_waits_for_history_and_catalog_then_stays_settled_during_later_work ... ok
+test resource::observation::tests::observation_preserves_all_client_drafts_and_presentation_with_exact_transcript_stamps ... ok
+
+failures:
+
+---- controller::tests::close::a_stale_stop_result_never_releases_a_replacement_generation stdout ----
+
+thread 'controller::tests::close::a_stale_stop_result_never_releases_a_replacement_generation' (1297743740) panicked at crates/minipi-sessions-ui/src/controller/tests.rs:306:10:
+the session owns a live generation
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- controller::tests::close::canceling_an_active_close_changes_nothing stdout ----
+
+thread 'controller::tests::close::canceling_an_active_close_changes_nothing' (1297743759) panicked at crates/minipi-sessions-ui/src/controller/tests.rs:254:5:
+the startup settings reads settled
+
+---- controller::tests::close::confirm_stop_and_close_stops_the_live_generation stdout ----
+
+thread 'controller::tests::close::confirm_stop_and_close_stops_the_live_generation' (1297743763) panicked at crates/minipi-sessions-ui/src/controller/tests.rs:254:5:
+the startup settings reads settled
+
+---- controller::tests::close::end_is_idempotent stdout ----
+
+thread 'controller::tests::close::end_is_idempotent' (1297743765) panicked at crates/minipi-sessions-ui/src/controller/tests.rs:254:5:
+the startup settings reads settled
+
+---- controller::tests::close::product_close_of_idle_attached_runtime_waits_for_matching_stop_ack stdout ----
+
+thread 'controller::tests::close::product_close_of_idle_attached_runtime_waits_for_matching_stop_ack' (1297743769) panicked at crates/minipi-sessions-ui/src/controller/tests.rs:254:5:
+the startup settings reads settled
+
+---- controller::tests::commands::continue_prompt_failure_restores_cleared_draft_but_preserves_later_edit stdout ----
+
+thread 'controller::tests::commands::continue_prompt_failure_restores_cleared_draft_but_preserves_later_edit' (1297743809) panicked at crates/minipi-sessions-ui/src/controller/tests/commands.rs:774:9:
+assertion failed: diagnostics(&resource,
+            cx).iter().any(|message| message.contains("spawn denied"))
+
+---- controller::tests::commands::continue_prompt_recovers_a_missing_attached_transport stdout ----
+
+thread 'controller::tests::commands::continue_prompt_recovers_a_missing_attached_transport' (1297743811) panicked at crates/minipi-sessions-ui/src/controller/tests/commands.rs:619:5:
+assertion `left == right` failed
+  left: 1
+ right: 2
+
+---- controller::tests::commands::continue_prompt_recovers_disappearance_between_readiness_and_send stdout ----
+
+thread 'controller::tests::commands::continue_prompt_recovers_disappearance_between_readiness_and_send' (1297743812) panicked at crates/minipi-sessions-ui/src/controller/tests.rs:306:10:
+the session owns a live generation
+
+---- controller::tests::commands::extension_responses_are_delivered_once_and_expired_dialogs_are_rejected stdout ----
+
+thread 'controller::tests::commands::extension_responses_are_delivered_once_and_expired_dialogs_are_rejected' (1297743834) panicked at crates/minipi-sessions-ui/src/controller/tests/commands.rs:1495:5:
+an elapsed dialog is refused with its backend deadline: Err(InvalidCommand)
+
+---- controller::tests::commands::reopening_a_session_focuses_the_retained_tab_without_a_second_runtime stdout ----
+
+thread 'controller::tests::commands::reopening_a_session_focuses_the_retained_tab_without_a_second_runtime' (1297743919) panicked at crates/minipi-sessions-ui/src/controller/tests/commands.rs:1135:5:
+assertion `left == right` failed
+  left: ["get_state", "get_available_thinking_levels", "get_entries"]
+ right: ["get_state", "get_entries"]
+
+---- controller::tests::deferred::a_prompt_submitted_during_a_slow_start_is_deferred_and_delivered_exactly_once stdout ----
+
+thread 'controller::tests::deferred::a_prompt_submitted_during_a_slow_start_is_deferred_and_delivered_exactly_once' (1297743924) panicked at crates/minipi-sessions-ui/src/controller/tests/deferred.rs:259:9:
+assertion `left == right` failed: a second Enter before attach is not a second submission
+  left: Err(Busy)
+ right: Err(Deferred)
+
+---- controller::tests::deferred::deferred_backpressure_exhaustion_keeps_draft_and_requires_explicit_retry stdout ----
+
+thread 'controller::tests::deferred::deferred_backpressure_exhaustion_keeps_draft_and_requires_explicit_retry' (1297743927) panicked at crates/minipi-sessions-ui/src/controller/tests/deferred.rs:547:5:
+assertion `left == right` failed
+  left: 0
+ right: 1
+
+---- controller::tests::deferred::deferred_delivery_does_not_clear_later_unsubmitted_edits stdout ----
+
+thread 'controller::tests::deferred::deferred_delivery_does_not_clear_later_unsubmitted_edits' (1297743930) panicked at crates/minipi-sessions-ui/src/controller/tests/deferred.rs:793:5:
+assertion `left == right` failed
+  left: Err(Busy)
+ right: Err(Deferred)
+
+---- controller::tests::deferred::dormant_prompt_retries_start_then_sends_only_the_latest_intent stdout ----
+
+thread 'controller::tests::deferred::dormant_prompt_retries_start_then_sends_only_the_latest_intent' (1297743931) panicked at crates/minipi-sessions-ui/src/controller/tests/deferred.rs:569:9:
+assertion `left == right` failed
+  left: Err(Busy)
+ right: Err(Deferred)
+
+---- controller::tests::deferred::first_prompt_is_delivered_once_without_automatic_rename stdout ----
+
+thread 'controller::tests::deferred::first_prompt_is_delivered_once_without_automatic_rename' (1297743940) panicked at crates/minipi-sessions-ui/src/controller/tests/deferred.rs:106:5:
+assertion `left == right` failed
+  left: Err(Busy)
+ right: Err(Deferred)
+
+---- controller::tests::deferred::start_worker_is_deferred_deduplicated_and_seeds_once stdout ----
+
+thread 'controller::tests::deferred::start_worker_is_deferred_deduplicated_and_seeds_once' (1297743948) panicked at crates/minipi-sessions-ui/src/controller/tests/deferred.rs:180:5:
+assertion `left == right` failed
+  left: 0
+ right: 1
+
+---- controller::tests::deferred::unnamed_creation_does_not_start_or_name_pi stdout ----
+
+thread 'controller::tests::deferred::unnamed_creation_does_not_start_or_name_pi' (1297743950) panicked at crates/minipi-sessions-ui/src/controller/tests/deferred.rs:21:5:
+a dormant close releases the tab without a decision
+
+---- controller::tests::idle::async_queued_after_settlement_clears_timer stdout ----
+
+thread 'controller::tests::idle::async_queued_after_settlement_clears_timer' (1297743963) panicked at crates/minipi-sessions-ui/src/controller/tests/idle.rs:629:5:
+snapshot-only work
+
+---- controller::tests::idle::async_queued_before_settlement_retains_parent stdout ----
+
+thread 'controller::tests::idle::async_queued_before_settlement_retains_parent' (1297743965) panicked at crates/minipi-sessions-ui/src/controller/tests/idle.rs:629:5:
+snapshot-only work
+
+---- controller::tests::idle::async_running_after_settlement_clears_timer stdout ----
+
+thread 'controller::tests::idle::async_running_after_settlement_clears_timer' (1297743967) panicked at crates/minipi-sessions-ui/src/controller/tests/idle.rs:629:5:
+snapshot-only work
+
+---- controller::tests::idle::async_running_before_settlement_retains_parent stdout ----
+
+thread 'controller::tests::idle::async_running_before_settlement_retains_parent' (1297743971) panicked at crates/minipi-sessions-ui/src/controller/tests/idle.rs:629:5:
+snapshot-only work
+
+---- controller::tests::idle::async_snapshot_work_keeps_a_settled_ui_parent_runtime_alive stdout ----
+
+thread 'controller::tests::idle::async_snapshot_work_keeps_a_settled_ui_parent_runtime_alive' (1297743973) panicked at crates/minipi-sessions-ui/src/controller/tests/idle.rs:1040:13:
+assertion `left == right` failed
+  left: Some(AwaitDecision)
+ right: Some(ReleaseRuntime { generation: 1 })
+
+---- controller::tests::idle::async_terminal_root_with_nested_work_retains_parent stdout ----
+
+thread 'controller::tests::idle::async_terminal_root_with_nested_work_retains_parent' (1297743991) panicked at crates/minipi-sessions-ui/src/controller/tests/idle.rs:629:5:
+snapshot-only work
+
+---- controller::tests::idle::continue_prompt_close_during_retirement_cannot_restart_from_late_ack stdout ----
+
+thread 'controller::tests::idle::continue_prompt_close_during_retirement_cannot_restart_from_late_ack' (1297744044) panicked at crates/minipi-sessions-ui/src/controller/tests/idle.rs:470:5:
+assertion `left == right` failed
+  left: Some(AwaitDecision)
+ right: Some(ReleaseRuntime { generation: 1 })
+
+---- controller::tests::idle::continue_prompt_waits_for_exact_idle_retirement stdout ----
+
+thread 'controller::tests::idle::continue_prompt_waits_for_exact_idle_retirement' (1297744107) panicked at crates/minipi-sessions-ui/src/controller/tests/idle.rs:57:5:
+the reserved idle stop never detached the generation
+
+---- controller::tests::idle::idle_tick_defers_busy_runtime_lock_and_retries_without_losing_timer stdout ----
+
+thread 'controller::tests::idle::idle_tick_defers_busy_runtime_lock_and_retries_without_losing_timer' (1297744227) panicked at crates/minipi-sessions-ui/src/controller/tests/idle.rs:889:5:
+assertion `left == right` failed: a contended runtime schedules nothing
+  left: 1
+ right: 0
+
+---- controller::tests::idle::native_notification_and_wake_ownership_survives_parent_settlement stdout ----
+
+thread 'controller::tests::idle::native_notification_and_wake_ownership_survives_parent_settlement' (1297744467) panicked at crates/minipi-sessions-ui/src/controller/tests/idle.rs:57:5:
+the reserved idle stop never detached the generation
+
+---- controller::tests::idle::settled_runtime_releases_after_grace_but_retains_session_state stdout ----
+
+thread 'controller::tests::idle::settled_runtime_releases_after_grace_but_retains_session_state' (1297744737) panicked at crates/minipi-sessions-ui/src/controller/tests/idle.rs:57:5:
+the reserved idle stop never detached the generation
+
+---- controller::tests::idle::settled_timer_waits_for_grace_and_new_work_cancels_it stdout ----
+
+thread 'controller::tests::idle::settled_timer_waits_for_grace_and_new_work_cancels_it' (1297744739) panicked at crates/minipi-sessions-ui/src/controller/tests/idle.rs:571:5:
+assertion `left == right` failed: a fresh settlement releases after the grace
+  left: []
+ right: [(SessionId("work-cancels"), 1)]
+
+---- controller::tests::idle::two_sessions_have_independent_settlement_timers stdout ----
+
+thread 'controller::tests::idle::two_sessions_have_independent_settlement_timers' (1297744790) panicked at crates/minipi-sessions-ui/src/controller/tests/idle.rs:57:5:
+the reserved idle stop never detached the generation
+
+---- controller::tests::opening::catalog_finishing_before_saved_history_never_displays_workspace_defaults stdout ----
+
+thread 'controller::tests::opening::catalog_finishing_before_saved_history_never_displays_workspace_defaults' (1297744856) panicked at crates/minipi-sessions-ui/src/controller/tests/opening.rs:748:63:
+called `Option::unwrap()` on a `None` value
+
+---- controller::tests::opening::catalog_supersession_explicit_choices_and_runtime_confirmation_reject_old_results stdout ----
+
+thread 'controller::tests::opening::catalog_supersession_explicit_choices_and_runtime_confirmation_reject_old_results' (1297744858) panicked at crates/minipi-sessions-ui/src/controller/tests/opening.rs:532:5:
+the superseding catalog read is the one the Backend adopts
+
+---- controller::tests::opening::close_reopen_does_not_accept_the_previous_open_catalog stdout ----
+
+thread 'controller::tests::opening::close_reopen_does_not_accept_the_previous_open_catalog' (1297744862) panicked at crates/minipi-sessions-ui/src/controller/tests/opening.rs:64:5:
+the dormant tab was released
+
+---- controller::tests::opening::delayed_new_catalog_keeps_the_first_prompt_and_uses_new_session_defaults stdout ----
+
+thread 'controller::tests::opening::delayed_new_catalog_keeps_the_first_prompt_and_uses_new_session_defaults' (1297744864) panicked at crates/minipi-sessions-ui/src/controller/tests/opening.rs:918:5:
+assertion failed: matches!(p.controller.borrow_mut().submit_prompt(& id, "first", cx),
+    Err(super :: CommandFeedback :: Deferred))
+
+---- controller::tests::opening::delayed_saved_virtual_selection_resolves_in_both_worker_orders_before_one_prompt stdout ----
+
+thread 'controller::tests::opening::delayed_saved_virtual_selection_resolves_in_both_worker_orders_before_one_prompt' (1297744866) panicked at crates/minipi-sessions-ui/src/controller/tests/opening.rs:829:13:
+assertion failed: matches!(p.controller.borrow_mut().submit_prompt(& id, "continue", cx),
+    Err(super :: CommandFeedback :: Deferred))
+
+---- controller::tests::opening::dormant_tabs_select_independently_and_first_prompt_captures_parameters_once stdout ----
+
+thread 'controller::tests::opening::dormant_tabs_select_independently_and_first_prompt_captures_parameters_once' (1297744869) panicked at crates/minipi-sessions-ui/src/controller/tests/opening.rs:344:14:
+called `Option::unwrap()` on a `None` value
+
+---- controller::tests::opening::history_failure_does_not_finish_a_pending_catalog_or_start_with_missing_defaults stdout ----
+
+thread 'controller::tests::opening::history_failure_does_not_finish_a_pending_catalog_or_start_with_missing_defaults' (1297744882) panicked at crates/minipi-sessions-ui/src/controller/tests/opening.rs:707:37:
+called `Option::unwrap()` on a `None` value
+
+---- controller::tests::opening::late_catalog_cannot_replace_attached_runtime_state stdout ----
+
+thread 'controller::tests::opening::late_catalog_cannot_replace_attached_runtime_state' (1297744907) panicked at crates/minipi-sessions-ui/src/controller/tests/opening.rs:625:63:
+called `Option::unwrap()` on a `None` value
+
+---- controller::tests::opening::offline_catalog_failure_emits_a_retryable_stream_diagnostic stdout ----
+
+thread 'controller::tests::opening::offline_catalog_failure_emits_a_retryable_stream_diagnostic' (1297744930) panicked at crates/minipi-sessions-ui/src/controller/tests/opening.rs:994:14:
+adopted history snapshot
+
+---- controller::tests::opening::saved_generated_and_legacy_unnamed_sessions_open_without_naming_commands stdout ----
+
+thread 'controller::tests::opening::saved_generated_and_legacy_unnamed_sessions_open_without_naming_commands' (1297744934) panicked at crates/minipi-sessions-ui/src/controller/tests/opening.rs:293:9:
+assertion `left == right` failed
+  left: None
+ right: Some("New session 12")
+
+---- controller::tests::opening::saved_history_arrives_before_catalog_and_restored_settings_override_defaults stdout ----
+
+thread 'controller::tests::opening::saved_history_arrives_before_catalog_and_restored_settings_override_defaults' (1297744939) panicked at crates/minipi-sessions-ui/src/controller/tests/opening.rs:444:5:
+assertion failed: run_next_job(&p)
+
+---- controller::tests::opening::saved_reopen_titles_match_shared_sdk_fixtures_without_writing_files stdout ----
+
+thread 'controller::tests::opening::saved_reopen_titles_match_shared_sdk_fixtures_without_writing_files' (1297744941) panicked at crates/minipi-sessions-ui/src/controller/tests/opening.rs:261:13:
+assertion failed: !p.controller.borrow().is_open(&id)
+
+---- controller::tests::performance::session_performance_fixture stdout ----
+
+thread 'controller::tests::performance::session_performance_fixture' (1297744946) panicked at /Users/texas/Workspace/minipi-ui/crates/minipi-sessions-ui/tests/fixtures/session_performance_fixture.rs:43:5:
+assertion failed: probe.controller.borrow_mut().request_poll()
+
+---- controller::tests::polling::lifecycle_ack_is_serviced_while_poll_batch_is_deferred stdout ----
+
+thread 'controller::tests::polling::lifecycle_ack_is_serviced_while_poll_batch_is_deferred' (1297744952) panicked at crates/minipi-sessions-ui/src/controller/tests/polling.rs:170:5:
+assertion failed: probe.controller.borrow_mut().request_poll()
+
+---- controller::tests::projection::a_mismatched_get_state_identity_quarantines_and_stops_the_generation stdout ----
+
+thread 'controller::tests::projection::a_mismatched_get_state_identity_quarantines_and_stops_the_generation' (1297744966) panicked at crates/minipi-sessions-ui/src/controller/tests/projection.rs:713:5:
+canonical runtime Crashed { reason: "Pi returned a different session identity" }, canonical timeline []
+
+---- controller::tests::projection::identity_mismatch_ignores_already_queued_history_response stdout ----
+
+thread 'controller::tests::projection::identity_mismatch_ignores_already_queued_history_response' (1297745056) panicked at crates/minipi-sessions-ui/src/controller/tests/projection.rs:798:5:
+assertion `left != right` failed: identity mismatch needs an actually pending fresh state receipt, not a replay of completed bootstrap
+  left: "fake-4"
+ right: "fake-4"
+
+---- controller::tests::queue_items::consumed_equal_caption_cannot_transfer_delete_to_the_next_request stdout ----
+
+thread 'controller::tests::queue_items::consumed_equal_caption_cannot_transfer_delete_to_the_next_request' (1297745068) panicked at crates/minipi-sessions-ui/src/controller/tests/queue_items.rs:122:10:
+the Backend projects the queued item
+
+---- controller::tests::queue_items::delete_duplicate_targets_only_request_and_rebuilds_other_attachment stdout ----
+
+thread 'controller::tests::queue_items::delete_duplicate_targets_only_request_and_rebuilds_other_attachment' (1297745071) panicked at crates/minipi-sessions-ui/src/controller/tests/queue_items.rs:122:10:
+the Backend projects the queued item
+
+---- controller::tests::queue_items::edit_equal_unsent_caption_preserves_distinct_image_multiplicity stdout ----
+
+thread 'controller::tests::queue_items::edit_equal_unsent_caption_preserves_distinct_image_multiplicity' (1297745073) panicked at crates/minipi-sessions-ui/src/controller/tests/queue_items.rs:122:10:
+the Backend projects the queued item
+
+---- controller::tests::queue_items::edit_merges_exact_payload_into_new_unsent_draft stdout ----
+
+thread 'controller::tests::queue_items::edit_merges_exact_payload_into_new_unsent_draft' (1297745078) panicked at crates/minipi-sessions-ui/src/controller/tests/queue_items.rs:122:10:
+the Backend projects the queued item
+
+---- controller::tests::queue_items::explicit_stop_takeover_restores_exact_whitespace_and_image_payload stdout ----
+
+thread 'controller::tests::queue_items::explicit_stop_takeover_restores_exact_whitespace_and_image_payload' (1297745080) panicked at crates/minipi-sessions-ui/src/controller/tests/queue_items.rs:122:10:
+the Backend projects the queued item
+
+---- controller::tests::queue_items::explicit_stop_takes_over_clear_without_replaying_or_sending_second_clear stdout ----
+
+thread 'controller::tests::queue_items::explicit_stop_takes_over_clear_without_replaying_or_sending_second_clear' (1297745082) panicked at crates/minipi-sessions-ui/src/controller/tests/queue_items.rs:122:10:
+the Backend projects the queued item
+
+---- controller::tests::queue_items::foreign_duplicate_clear_text_recovers_each_occurrence_without_replay stdout ----
+
+thread 'controller::tests::queue_items::foreign_duplicate_clear_text_recovers_each_occurrence_without_replay' (1297745085) panicked at crates/minipi-sessions-ui/src/controller/tests/queue_items.rs:122:10:
+the Backend projects the queued item
+
+---- controller::tests::queue_items::priority_replays_selected_first_as_steering_without_abort stdout ----
+
+thread 'controller::tests::queue_items::priority_replays_selected_first_as_steering_without_abort' (1297745086) panicked at crates/minipi-sessions-ui/src/controller/tests/queue_items.rs:122:10:
+the Backend projects the queued item
+
+---- controller::tests::queue_items::refused_rebuild_restores_only_unsent_remainder_and_rejected_flight stdout ----
+
+thread 'controller::tests::queue_items::refused_rebuild_restores_only_unsent_remainder_and_rejected_flight' (1297745088) panicked at crates/minipi-sessions-ui/src/controller/tests/queue_items.rs:122:10:
+the Backend projects the queued item
+
+---- controller::tests::queue_items::stale_generation_and_foreign_inventory_refuse_before_clear stdout ----
+
+thread 'controller::tests::queue_items::stale_generation_and_foreign_inventory_refuse_before_clear' (1297745093) panicked at crates/minipi-sessions-ui/src/controller/tests/queue_items.rs:122:10:
+the Backend projects the queued item
+
+---- controller::tests::queue_items::wrong_clear_command_preserves_receipt_and_send_refusal_preserves_payload stdout ----
+
+thread 'controller::tests::queue_items::wrong_clear_command_preserves_receipt_and_send_refusal_preserves_payload' (1297745098) panicked at crates/minipi-sessions-ui/src/controller/tests/queue_items.rs:122:10:
+the Backend projects the queued item
+
+---- controller::tests::settings::provider_error_allows_model_choice_only_after_runtime_settlement stdout ----
+
+thread 'controller::tests::settings::provider_error_allows_model_choice_only_after_runtime_settlement' (1297745101) panicked at crates/minipi-sessions-ui/src/controller/tests/settings.rs:61:9:
+actual registered start completion
+
+---- controller::tests::settings::unsent_startup_busy_delivery_timeout_exit_and_idle_protection stdout ----
+
+thread 'controller::tests::settings::unsent_startup_busy_delivery_timeout_exit_and_idle_protection' (1297746460) panicked at crates/minipi-sessions-ui/src/controller/tests/runtime.rs:58:14:
+a command of that kind was delivered
+
+---- controller::tests::startup::a_failed_start_preserves_the_unsent_draft_and_delivers_nothing stdout ----
+
+thread 'controller::tests::startup::a_failed_start_preserves_the_unsent_draft_and_delivers_nothing' (1297746465) panicked at crates/minipi-sessions-ui/src/controller/tests/startup.rs:36:5:
+the Backend never published the startup reservation
+
+---- controller::tests::startup::close_and_reopen_during_start_retires_old_generation_before_restart stdout ----
+
+thread 'controller::tests::startup::close_and_reopen_during_start_retires_old_generation_before_restart' (1297746468) panicked at crates/minipi-sessions-ui/src/controller/tests/startup.rs:36:5:
+the Backend never published the startup reservation
+
+---- controller::tests::startup::dormant_start_retries_a_busy_supervisor_and_seeds_one_worker stdout ----
+
+thread 'controller::tests::startup::dormant_start_retries_a_busy_supervisor_and_seeds_one_worker' (1297746469) panicked at crates/minipi-sessions-ui/src/controller/tests/startup.rs:275:9:
+assertion `left == right` failed
+  left: Ok(())
+ right: Err(Busy)
+
+---- controller::tests::stop::clear_queue_for_another_request_sends_no_abort stdout ----
+
+thread 'controller::tests::stop::clear_queue_for_another_request_sends_no_abort' (1297746470) panicked at crates/minipi-sessions-ui/src/controller/tests/runtime.rs:58:14:
+a command of that kind was delivered
+
+---- controller::tests::stop::empty_clear_queue_preserves_exact_unsent_drafts stdout ----
+
+thread 'controller::tests::stop::empty_clear_queue_preserves_exact_unsent_drafts' (1297746475) panicked at crates/minipi-sessions-ui/src/controller/tests/runtime.rs:58:14:
+a command of that kind was delivered
+
+---- controller::tests::stop::failed_queue_clear_sends_one_abort_when_delivery_is_available stdout ----
+
+thread 'controller::tests::stop::failed_queue_clear_sends_one_abort_when_delivery_is_available' (1297746485) panicked at crates/minipi-sessions-ui/src/controller/tests/runtime.rs:58:14:
+a command of that kind was delivered
+
+---- controller::tests::stop::failed_queue_clear_still_aborts_once_and_preserves_drafts stdout ----
+
+thread 'controller::tests::stop::failed_queue_clear_still_aborts_once_and_preserves_drafts' (1297746496) panicked at crates/minipi-sessions-ui/src/controller/tests/runtime.rs:58:14:
+a command of that kind was delivered
+
+---- controller::tests::stop::nonempty_text_clear_merges_inflight_edits_with_exact_returned_whitespace stdout ----
+
+thread 'controller::tests::stop::nonempty_text_clear_merges_inflight_edits_with_exact_returned_whitespace' (1297746503) panicked at crates/minipi-sessions-ui/src/controller/tests/runtime.rs:58:14:
+a command of that kind was delivered
+
+---- controller::tests::stop::stop_clears_the_queue_first_and_then_aborts stdout ----
+
+thread 'controller::tests::stop::stop_clears_the_queue_first_and_then_aborts' (1297746506) panicked at crates/minipi-sessions-ui/src/controller/tests/stop.rs:159:5:
+assertion `left == right` failed
+  left: Some("get_state")
+ right: Some("clear_queue")
+
+---- controller::tests::stop::stop_is_ignored_while_a_clear_is_already_pending stdout ----
+
+thread 'controller::tests::stop::stop_is_ignored_while_a_clear_is_already_pending' (1297746508) panicked at crates/minipi-sessions-ui/src/controller/tests/stop.rs:331:5:
+assertion `left == right` failed
+  left: 0
+ right: 1
+
+
+failures:
+    controller::tests::close::a_stale_stop_result_never_releases_a_replacement_generation
+    controller::tests::close::canceling_an_active_close_changes_nothing
+    controller::tests::close::confirm_stop_and_close_stops_the_live_generation
+    controller::tests::close::end_is_idempotent
+    controller::tests::close::product_close_of_idle_attached_runtime_waits_for_matching_stop_ack
+    controller::tests::commands::continue_prompt_failure_restores_cleared_draft_but_preserves_later_edit
+    controller::tests::commands::continue_prompt_recovers_a_missing_attached_transport
+    controller::tests::commands::continue_prompt_recovers_disappearance_between_readiness_and_send
+    controller::tests::commands::extension_responses_are_delivered_once_and_expired_dialogs_are_rejected
+    controller::tests::commands::reopening_a_session_focuses_the_retained_tab_without_a_second_runtime
+    controller::tests::deferred::a_prompt_submitted_during_a_slow_start_is_deferred_and_delivered_exactly_once
+    controller::tests::deferred::deferred_backpressure_exhaustion_keeps_draft_and_requires_explicit_retry
+    controller::tests::deferred::deferred_delivery_does_not_clear_later_unsubmitted_edits
+    controller::tests::deferred::dormant_prompt_retries_start_then_sends_only_the_latest_intent
+    controller::tests::deferred::first_prompt_is_delivered_once_without_automatic_rename
+    controller::tests::deferred::start_worker_is_deferred_deduplicated_and_seeds_once
+    controller::tests::deferred::unnamed_creation_does_not_start_or_name_pi
+    controller::tests::idle::async_queued_after_settlement_clears_timer
+    controller::tests::idle::async_queued_before_settlement_retains_parent
+    controller::tests::idle::async_running_after_settlement_clears_timer
+    controller::tests::idle::async_running_before_settlement_retains_parent
+    controller::tests::idle::async_snapshot_work_keeps_a_settled_ui_parent_runtime_alive
+    controller::tests::idle::async_terminal_root_with_nested_work_retains_parent
+    controller::tests::idle::continue_prompt_close_during_retirement_cannot_restart_from_late_ack
+    controller::tests::idle::continue_prompt_waits_for_exact_idle_retirement
+    controller::tests::idle::idle_tick_defers_busy_runtime_lock_and_retries_without_losing_timer
+    controller::tests::idle::native_notification_and_wake_ownership_survives_parent_settlement
+    controller::tests::idle::settled_runtime_releases_after_grace_but_retains_session_state
+    controller::tests::idle::settled_timer_waits_for_grace_and_new_work_cancels_it
+    controller::tests::idle::two_sessions_have_independent_settlement_timers
+    controller::tests::opening::catalog_finishing_before_saved_history_never_displays_workspace_defaults
+    controller::tests::opening::catalog_supersession_explicit_choices_and_runtime_confirmation_reject_old_results
+    controller::tests::opening::close_reopen_does_not_accept_the_previous_open_catalog
+    controller::tests::opening::delayed_new_catalog_keeps_the_first_prompt_and_uses_new_session_defaults
+    controller::tests::opening::delayed_saved_virtual_selection_resolves_in_both_worker_orders_before_one_prompt
+    controller::tests::opening::dormant_tabs_select_independently_and_first_prompt_captures_parameters_once
+    controller::tests::opening::history_failure_does_not_finish_a_pending_catalog_or_start_with_missing_defaults
+    controller::tests::opening::late_catalog_cannot_replace_attached_runtime_state
+    controller::tests::opening::offline_catalog_failure_emits_a_retryable_stream_diagnostic
+    controller::tests::opening::saved_generated_and_legacy_unnamed_sessions_open_without_naming_commands
+    controller::tests::opening::saved_history_arrives_before_catalog_and_restored_settings_override_defaults
+    controller::tests::opening::saved_reopen_titles_match_shared_sdk_fixtures_without_writing_files
+    controller::tests::performance::session_performance_fixture
+    controller::tests::polling::lifecycle_ack_is_serviced_while_poll_batch_is_deferred
+    controller::tests::projection::a_mismatched_get_state_identity_quarantines_and_stops_the_generation
+    controller::tests::projection::identity_mismatch_ignores_already_queued_history_response
+    controller::tests::queue_items::consumed_equal_caption_cannot_transfer_delete_to_the_next_request
+    controller::tests::queue_items::delete_duplicate_targets_only_request_and_rebuilds_other_attachment
+    controller::tests::queue_items::edit_equal_unsent_caption_preserves_distinct_image_multiplicity
+    controller::tests::queue_items::edit_merges_exact_payload_into_new_unsent_draft
+    controller::tests::queue_items::explicit_stop_takeover_restores_exact_whitespace_and_image_payload
+    controller::tests::queue_items::explicit_stop_takes_over_clear_without_replaying_or_sending_second_clear
+    controller::tests::queue_items::foreign_duplicate_clear_text_recovers_each_occurrence_without_replay
+    controller::tests::queue_items::priority_replays_selected_first_as_steering_without_abort
+    controller::tests::queue_items::refused_rebuild_restores_only_unsent_remainder_and_rejected_flight
+    controller::tests::queue_items::stale_generation_and_foreign_inventory_refuse_before_clear
+    controller::tests::queue_items::wrong_clear_command_preserves_receipt_and_send_refusal_preserves_payload
+    controller::tests::settings::provider_error_allows_model_choice_only_after_runtime_settlement
+    controller::tests::settings::unsent_startup_busy_delivery_timeout_exit_and_idle_protection
+    controller::tests::startup::a_failed_start_preserves_the_unsent_draft_and_delivers_nothing
+    controller::tests::startup::close_and_reopen_during_start_retires_old_generation_before_restart
+    controller::tests::startup::dormant_start_retries_a_busy_supervisor_and_seeds_one_worker
+    controller::tests::stop::clear_queue_for_another_request_sends_no_abort
+    controller::tests::stop::empty_clear_queue_preserves_exact_unsent_drafts
+    controller::tests::stop::failed_queue_clear_sends_one_abort_when_delivery_is_available
+    controller::tests::stop::failed_queue_clear_still_aborts_once_and_preserves_drafts
+    controller::tests::stop::nonempty_text_clear_merges_inflight_edits_with_exact_returned_whitespace
+    controller::tests::stop::stop_clears_the_queue_first_and_then_aborts
+    controller::tests::stop::stop_is_ignored_while_a_clear_is_already_pending
+
+test result: FAILED. 343 passed; 69 failed; 40 ignored; 0 measured; 0 filtered out; finished in 150.95s
+
+error: test failed, to rerun pass `-p minipi-sessions-ui --lib`

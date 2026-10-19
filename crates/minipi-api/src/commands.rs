@@ -25,7 +25,7 @@ pub enum ExtensionAnswer {
     Confirm(bool),
     Cancel,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SettingsIntent {
     Refresh,
     Retry,
@@ -39,6 +39,25 @@ pub enum SessionOpenSource {
     Pathless,
     SavedFile(PathBuf),
 }
+
+/// Cached dormant display identity. Capacity is always learned from Backend's
+/// actual model sources, independently of client restoration.
+#[derive(Clone, Debug)]
+pub struct InitialModel {
+    pub identity: ModelChoice,
+    pub name: String,
+    pub reasoning: bool,
+}
+
+/// Initialization supplied on a fresh opening, before offline reads begin.
+/// An already retained Session keeps its current state.
+#[derive(Clone, Debug, Default)]
+pub struct SessionInitialState {
+    pub name: Option<String>,
+    pub model: Option<InitialModel>,
+    pub thinking: Option<ThinkingChoice>,
+}
+
 #[derive(Clone, Debug)]
 pub enum Command {
     /// Registers/loads history and catalogs without starting Pi.
@@ -51,8 +70,22 @@ pub enum Command {
         source: SessionOpenSource,
         workspace_root: PathBuf,
     },
+    OpenSessionInitialized {
+        session: SessionKey,
+        source: SessionOpenSource,
+        workspace_root: PathBuf,
+        initial: SessionInitialState,
+    },
     CreateSession {
         workspace: WorkspaceKey,
+    },
+    /// Explicitly starts or joins the runtime of an already open session,
+    /// without submitting a prompt or changing its native name. Admission does
+    /// not establish attachment: the original request remains pending until
+    /// `RuntimeAttached` or a terminal refusal. Opening selection is settled
+    /// before a start is reserved; native settings confirmation is separate.
+    EnsureSessionRuntime {
+        session: SessionKey,
     },
     Prompt {
         session: SessionKey,
@@ -69,12 +102,25 @@ pub enum Command {
         session: SessionKey,
         name: String,
     },
+    /// Updates retained dormant display metadata without Pi or history-file IO.
+    /// History must be settled and runtime/start/close/preparation ownership absent.
+    /// None or blank uses the existing implicit-title fallback. Later native or
+    /// history observations may refresh this cache; client persistence is separate.
+    SetSessionTitle {
+        session: SessionKey,
+        name: Option<String>,
+    },
     Settings {
         session: SessionKey,
         intent: SettingsIntent,
     },
     ClearQueue {
         lease: RuntimeLease,
+    },
+    ChangeQueueItem {
+        lease: RuntimeLease,
+        item: QueueItemId,
+        action: QueueItemAction,
     },
     /// Clear queue acknowledgement precedes abort; does not release the process.
     StopWork {
@@ -228,6 +274,44 @@ pub enum QueueControlKind {
     ClearQueue,
     StopWork,
 }
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum QueueItemAction {
+    Edit,
+    Delete,
+    Priority,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum QueueItemDisposition {
+    Applied,
+    Recovered,
+    Stopped,
+}
+/// An exact original, including whitespace and duplicate image multiplicity.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct QueuePayload {
+    pub text: String,
+    pub images: Vec<minipi_domain::session::PromptImage>,
+    pub mode: PromptMode,
+}
+/// Terminal item-operation evidence, retained nondestructively by RequestOutcome.
+/// Apply `recovery` once per operation/lease, independently of observer reads.
+/// A StopWork takeover shares the operation with its QueueControlReceipt. In
+/// that case this item receipt is the canonical recovery batch; do not also
+/// restore the Stop receipt's clear payload. A stopped disposition describes
+/// takeover, not successful abort: inspect `error` as well.
+#[derive(Clone, Debug)]
+pub struct QueueItemReceipt {
+    pub request: RequestId,
+    pub operation: RequestId,
+    pub lease: RuntimeLease,
+    pub item: QueueItemId,
+    pub action: QueueItemAction,
+    pub disposition: QueueItemDisposition,
+    pub recovery: Vec<QueuePayload>,
+    /// Clear/rebuild/lifecycle/abort failure, if any. Refusal before admission
+    /// instead completes the command with an ordinary outer BackendError.
+    pub error: Option<crate::BackendError>,
+}
 /// Original queued strings in Pi order; clients own draft restoration.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct QueuedText {
@@ -255,8 +339,14 @@ pub enum CommandResult {
     },
     SessionOpened(SessionKey),
     SessionCreated(SessionKey),
+    /// The exact runtime generation owned at completion. This is an attachment
+    /// receipt, not semantic Running, settings confirmation or agent completion.
+    RuntimeAttached {
+        lease: RuntimeLease,
+    },
     Delivered(DeliveryReceipt),
     QueueControlled(QueueControlReceipt),
+    QueueItemChanged(QueueItemReceipt),
     InspectionDispatched {
         lease: RuntimeLease,
         request: minipi_domain::session::subagents::SubagentInspectRequest,

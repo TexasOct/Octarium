@@ -1,8 +1,0 @@
-{"file":".trellis/spec/backend/session-settings-contract.md","reason":"Current-generation confirmation, supported thinking choices, recovery and dormant/runtime boundary"}
-{"file":".trellis/spec/backend/first-prompt-delivery-contract.md","reason":"Preserve original first-prompt ownership and delivery ordering during automatic initialization"}
-{"file":".trellis/spec/backend/queue-control-contract.md","reason":"Retain clear-before-abort ordering, returned payload identity and original completions"}
-{"file":".trellis/spec/backend/ui-module-guidelines.md","reason":"Panel/controller ownership, exact draft and image restoration"}
-{"file":".trellis/spec/backend/quality-guidelines.md","reason":"GPUI painted input, entity/notification boundaries and source-bound checks"}
-{"file":".trellis/spec/backend/directory-structure.md","reason":"Cargo owners and required affected-package validation"}
-{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"Trace Backend snapshots, panel binding and command delivery without duplicating owners"}
-{"file":".trellis/spec/guides/code-reuse-thinking-guide.md","reason":"Reuse settings projection and ConversationDrafts restoration"}

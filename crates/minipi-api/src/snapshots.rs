@@ -18,7 +18,7 @@ pub struct SessionRecord {
     pub key: SessionKey,
     pub summary: SessionSummary,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModelOption {
     pub identity: ModelChoice,
     pub name: String,
@@ -27,7 +27,7 @@ pub struct ModelOption {
     pub context_window: Option<u64>,
     pub levels: Vec<ThinkingChoice>,
 }
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Selection {
     pub model: Option<ModelChoice>,
     /// Metadata from this selection, independently of the current catalog.
@@ -59,6 +59,9 @@ pub struct SettingsProgress {
 pub struct SettingsSnapshot {
     pub local: Option<Selection>,
     pub recorded: Option<Selection>,
+    /// Backend-resolved display identity, including a registered virtual marker.
+    /// The original recorded selection remains separate and unchanged.
+    pub recorded_model: Option<ModelChoice>,
     pub confirmed: Option<Selection>,
     pub confirmed_lease: Option<RuntimeLease>,
     pub context: u64,
@@ -72,6 +75,18 @@ pub struct SettingsSnapshot {
     pub catalog_error: Option<String>,
     pub pending: bool,
     pub failure: Option<crate::BackendError>,
+}
+
+impl SettingsSnapshot {
+    /// Runtime confirmation is eligible only with its observed lease. Dormant
+    /// presentation uses the independent local selection instead.
+    pub fn displayed(&self) -> Option<&Selection> {
+        if self.confirmed_lease.is_some() {
+            self.confirmed.as_ref()
+        } else {
+            self.local.as_ref()
+        }
+    }
 }
 #[derive(Clone, Debug)]
 pub struct OpeningSnapshot {
@@ -92,6 +107,9 @@ pub struct SessionSnapshot {
     pub summary: SessionSummary,
     pub opening: Option<OpeningSnapshot>,
     pub generation: Option<u64>,
+    /// A canonical session-close or nonterminal workspace-release capture is
+    /// retained. This is an observation; mutations still validate authority.
+    pub transition_prepared: bool,
     /// Eligibility token for the conversation's current blocking dialog.
     pub extension_request_version: Option<ExtensionRequestVersion>,
     /// Latest accepted editor intent; Some(empty) is an observed clear.
@@ -102,6 +120,16 @@ pub struct SessionSnapshot {
     pub conversation: ConversationSnapshot,
     pub settings: SettingsSnapshot,
     pub runtime: minipi_domain::RuntimeState,
+    pub queue: Vec<QueueItemSnapshot>,
+}
+#[derive(Clone, Debug)]
+pub struct QueueItemSnapshot {
+    pub item: QueueItemId,
+    pub mode: crate::commands::PromptMode,
+    pub text: String,
+    pub image_count: usize,
+    /// Observed full-inventory/lifecycle eligibility; commands revalidate it.
+    pub mutable: bool,
 }
 #[derive(Clone, Debug)]
 pub struct BackendSnapshot {

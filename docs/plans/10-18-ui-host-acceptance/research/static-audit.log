@@ -1,0 +1,10 @@
+{
+  "files": 107,
+  "originalTestIdentities": 622,
+  "preservation": {
+    "exact-file": 105,
+    "exact-original-test-after-import-additions": 1,
+    "exact-prefix": 1
+  },
+  "incomingLogs": 8
+}

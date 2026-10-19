@@ -1,6 +1,0 @@
-{"file":".trellis/spec/backend/index.md","reason":"Package ownership and pre-development checklist"}
-{"file":".trellis/spec/backend/ui-module-guidelines.md","reason":"Retained GPUI view and composition boundaries"}
-{"file":".trellis/spec/backend/pi-rpc-gui-contract.md","reason":"Pi event normalization and observational command admission"}
-{"file":".trellis/spec/backend/workspace-dock-snapshot-contract.md","reason":"Logical panel wire identity and restore compatibility"}
-{"file":".trellis/spec/backend/i18n-key-contract.md","reason":"Typed shipping labels"}
-{"file":".trellis/tasks/10-12-native-subagent-panels/research/source-map.md","reason":"Verified installed extension protocol and native seams"}

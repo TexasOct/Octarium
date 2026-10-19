@@ -1,1 +1,0 @@
-{"pid":87758,"start":"2026-10-11T15:00:20.613Z","args":["test","-p","minipi-ui","--lib","new_project_workspace_saves_session_layout_in_the_activated_pair","--locked","--offline","-j1","--","--test-threads=1"],"cwd":"/Users/texas/Workspace/minipi-ui","target":"/tmp/mpi-check/target"}

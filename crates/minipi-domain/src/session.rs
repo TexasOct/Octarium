@@ -6,6 +6,7 @@ pub mod event;
 pub mod history;
 pub mod identity;
 pub mod message;
+pub mod presentation;
 pub mod projection;
 pub mod prompt;
 pub mod provenance;

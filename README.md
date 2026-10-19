@@ -15,7 +15,9 @@ The other libraries own the capabilities used by the UI:
 - `minipi-backend`: local file services, retained session state, persistence, workspace policy, and service construction.
 - `minipi-i18n`: typed messages and embedded Fluent catalogs.
 
-Run checks across all six packages explicitly:
+Project contracts and design references are indexed in [docs/README.md](docs/README.md).
+
+Run checks across the workspace explicitly:
 
 ```sh
 cargo fmt --all -- --check

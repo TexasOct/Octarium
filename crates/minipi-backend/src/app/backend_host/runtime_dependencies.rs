@@ -24,6 +24,9 @@ pub struct RuntimeDependencies {
     offline_reader: OfflineReader,
     execution_reservations: ExecutionReservations,
     reservations: Option<ScopedExecutionReservations>,
+    opening_executor: Option<crate::sessions::WorkerSpawner>,
+    discovery_executor: Option<crate::sessions::WorkerSpawner>,
+    history_preview_policy: crate::sessions::service::HistoryPreviewPolicy,
 }
 
 impl RuntimeDependencies {
@@ -36,6 +39,9 @@ impl RuntimeDependencies {
             offline_reader,
             execution_reservations: ExecutionReservations::default(),
             reservations: None,
+            opening_executor: None,
+            discovery_executor: None,
+            history_preview_policy: Default::default(),
         }
     }
 
@@ -43,6 +49,39 @@ impl RuntimeDependencies {
     /// RuntimeService's historical start/send paths do not yet use this seam.
     pub fn execution_reservations(&self) -> ExecutionReservations {
         self.execution_reservations.clone()
+    }
+
+    /// Lazy policy shared by normal initial, candidate and recovery hosts.
+    pub fn with_history_preview_policy(
+        mut self,
+        policy: crate::sessions::service::HistoryPreviewPolicy,
+    ) -> Self {
+        self.history_preview_policy = policy;
+        self
+    }
+
+    pub(super) fn history_preview_policy(&self) -> crate::sessions::service::HistoryPreviewPolicy {
+        self.history_preview_policy.clone()
+    }
+
+    /// Selects opening job execution for subsequently composed hosts.
+    pub fn with_opening_executor(mut self, executor: crate::sessions::WorkerSpawner) -> Self {
+        self.opening_executor = Some(executor);
+        self
+    }
+
+    pub(super) fn opening_executor(&self) -> Option<crate::sessions::WorkerSpawner> {
+        self.opening_executor.clone()
+    }
+
+    /// Selects discovery execution independently from history and catalog work.
+    pub fn with_discovery_executor(mut self, executor: crate::sessions::WorkerSpawner) -> Self {
+        self.discovery_executor = Some(executor);
+        self
+    }
+
+    pub(super) fn discovery_executor(&self) -> Option<crate::sessions::WorkerSpawner> {
+        self.discovery_executor.clone()
     }
 
     /// Execute one reserved startup after preflight and ownership revalidation.

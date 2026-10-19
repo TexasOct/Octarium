@@ -19,6 +19,7 @@ pub fn apply_theme(
     window: &mut Window,
     cx: &mut App,
 ) {
+    super::fonts::init(cx);
     let light = ThemeRegistry::global(cx)
         .themes()
         .get(preset.light_theme_name().as_str())
@@ -45,6 +46,7 @@ pub fn apply_theme(
     std::sync::Arc::make_mut(&mut theme.highlight_theme)
         .style
         .editor_gutter_background = Some(gutter);
+    super::fonts::reapply(cx);
     window.refresh();
 }
 

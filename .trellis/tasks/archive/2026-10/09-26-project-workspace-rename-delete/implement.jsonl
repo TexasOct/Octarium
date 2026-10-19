@@ -1,4 +1,0 @@
-{"file":".trellis/spec/backend/ui-module-guidelines.md","reason":"Keep navigator UI behavior and app integration tests at the established UI feature boundary."}
-{"file":".trellis/tasks/09-25-workspace-project-registry/design.md","reason":"Source of truth for Project/Workspace identity, metadata mutation and cascade constraints."}
-{"file":".trellis/tasks/09-26-workspace-empty-native-drag/prd.md","reason":"Documents existing Project/Workspace rename and deletion behavior in this shared checkout; this task narrows work to those interactions."}
-{"file":".trellis/tasks/archive/2026-10/09-26-project-workspace-rename-delete/research/rename-interaction.md","reason":"Source-traced popup callback failure and focus/selection behavior; use to repair the real menu path without speculative focus work."}

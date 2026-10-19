@@ -12,6 +12,14 @@ use minipi_api::identity::{PreparationToken, RequestId, RuntimeLease, SessionKey
 use minipi_api::requests::RequestPhase;
 use minipi_api::{BackendError, Command, CommandResult, ErrorCode};
 
+pub(super) enum CloseReleaseDraft {
+    Committed(RuntimeLease),
+    Prepared {
+        capture: Box<SessionCapture>,
+        generation: Option<u64>,
+    },
+}
+
 #[derive(Clone)]
 pub(super) struct SessionCapture {
     pub(super) key: SessionKey,
@@ -58,17 +66,14 @@ pub(super) struct ReleaseState {
     closes: HashMap<u64, (PreparationToken, RuntimeLease)>,
 }
 
+impl ReleaseState {
+    pub(super) fn close_committed(&self, token: &PreparationToken) -> bool {
+        self.closes.contains_key(&token.sequence)
+    }
+}
+
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
-    pub(super) fn preparation_witness(
-        &self,
-        key: &SessionKey,
-    ) -> Result<SessionWitness, BackendError> {
-        self.validate_session(key)?;
-        let resource = self
-            .state
-            .sessions
-            .get(&key.session)
-            .ok_or_else(|| release_error(key, ErrorCode::NotOpen, "session is not retained"))?;
+    pub(super) fn session_preparations(&self, key: &SessionKey) -> Vec<u64> {
         let mut preparations: Vec<_> = self
             .state
             .session_closes
@@ -84,6 +89,19 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .map(|(id, _)| *id),
         );
         preparations.sort_unstable();
+        preparations
+    }
+
+    pub(super) fn preparation_witness(
+        &self,
+        key: &SessionKey,
+    ) -> Result<SessionWitness, BackendError> {
+        self.validate_session(key)?;
+        let resource = self
+            .state
+            .sessions
+            .get(&key.session)
+            .ok_or_else(|| release_error(key, ErrorCode::NotOpen, "session is not retained"))?;
         Ok(SessionWitness {
             key: key.clone(),
             epoch: self.state.opening.open_epochs.get(&key.session).copied(),
@@ -97,7 +115,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .operation
                 .as_ref()
                 .map(|op| (op.stage, op.deadline)),
-            preparations,
+            preparations: self.session_preparations(key),
             prompt: self.preparation_prompt_version(&key.session),
             retained_work: resource.has_retained_work(),
         })
@@ -108,11 +126,6 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         key: &SessionKey,
     ) -> Result<SessionCapture, CaptureAttemptError> {
         self.validate_session(key)?;
-        let resource = self
-            .state
-            .sessions
-            .get(&key.session)
-            .ok_or_else(|| release_error(key, ErrorCode::NotOpen, "session is not retained"))?;
         if self.state.runtime.is_starting(&key.session) {
             return Err(release_error(
                 key,
@@ -121,6 +134,19 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             )
             .into());
         }
+        self.try_recapture_release_session(key)
+    }
+
+    fn try_recapture_release_session(
+        &self,
+        key: &SessionKey,
+    ) -> Result<SessionCapture, CaptureAttemptError> {
+        self.validate_session(key)?;
+        let resource = self
+            .state
+            .sessions
+            .get(&key.session)
+            .ok_or_else(|| release_error(key, ErrorCode::NotOpen, "session is not retained"))?;
         let runtime = self
             .state
             .runtime
@@ -211,7 +237,24 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         &self,
         capture: &SessionCapture,
     ) -> Result<(), BackendError> {
-        let current = self.capture_release_session(&capture.key)?;
+        self.try_validate_release_capture(capture)
+            .map_err(|error| match error {
+                CaptureAttemptError::MutexWouldBlock => release_error(
+                    &capture.key,
+                    ErrorCode::Busy,
+                    "runtime ownership is contended",
+                ),
+                CaptureAttemptError::Refused(error) => error,
+            })
+    }
+
+    fn try_validate_release_capture(
+        &self,
+        capture: &SessionCapture,
+    ) -> Result<(), CaptureAttemptError> {
+        // Existing close proofs must report changed startup ownership as stale,
+        // rather than applying fresh preparation's Starting admission guard.
+        let current = self.try_recapture_release_session(&capture.key)?;
         if current.epoch != capture.epoch
             || current.summary != capture.summary
             || current.phase != capture.phase
@@ -220,7 +263,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 &capture.key,
                 ErrorCode::StaleRevision,
                 "retained session identity or opening changed",
-            ));
+            )
+            .into());
         }
         if current.source_revision != capture.source_revision || current.context != capture.context
         {
@@ -228,14 +272,16 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 &capture.key,
                 ErrorCode::StaleRevision,
                 "session source or revision changed",
-            ));
+            )
+            .into());
         }
         if current.runtime != capture.runtime {
             return Err(release_error(
                 &capture.key,
                 ErrorCode::StaleGeneration,
                 "runtime or startup ownership changed",
-            ));
+            )
+            .into());
         }
         Ok(())
     }
@@ -430,15 +476,31 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         token: PreparationToken,
         completion: CommandCompletion,
     ) -> Result<(), BackendError> {
-        self.validate_release_token(&token)?;
+        let draft = self
+            .close_release_draft(&token)
+            .map_err(|error| match error {
+                CaptureAttemptError::MutexWouldBlock => {
+                    BackendError::new(ErrorCode::Busy, "runtime ownership is contended")
+                }
+                CaptureAttemptError::Refused(error) => error,
+            })?;
+        self.apply_close_release_draft(token, draft, completion)
+    }
+
+    pub(super) fn close_release_draft(
+        &self,
+        token: &PreparationToken,
+    ) -> Result<CloseReleaseDraft, CaptureAttemptError> {
+        self.validate_release_token(token)?;
         if let Some((original, lease)) = self.state.releases.closes.get(&token.sequence).cloned() {
-            if original != token {
+            if &original != token {
                 return Err(BackendError::new(
                     ErrorCode::StaleRevision,
                     "committed close token changed",
-                ));
+                )
+                .into());
             }
-            return self.begin_session_release(lease, None, completion);
+            return Ok(CloseReleaseDraft::Committed(lease));
         }
         let preparation = self
             .state
@@ -450,15 +512,34 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     "no session-close preparation for this token",
                 )
             })?;
-        if preparation.token != token {
-            return Err(BackendError::new(
-                ErrorCode::StaleRevision,
-                "close token changed",
-            ));
+        if &preparation.token != token {
+            return Err(BackendError::new(ErrorCode::StaleRevision, "close token changed").into());
         }
         let capture = preparation.capture.clone();
         let generation = preparation.generation;
-        self.validate_release_capture(&capture)?;
+        self.try_validate_release_capture(&capture)?;
+        Ok(CloseReleaseDraft::Prepared {
+            capture: Box::new(capture),
+            generation,
+        })
+    }
+
+    pub(super) fn apply_close_release_draft(
+        &mut self,
+        token: PreparationToken,
+        draft: CloseReleaseDraft,
+        completion: CommandCompletion,
+    ) -> Result<(), BackendError> {
+        let (capture, generation) = match draft {
+            CloseReleaseDraft::Committed(lease) => {
+                return self.begin_session_release(lease, None, completion);
+            }
+            CloseReleaseDraft::Prepared {
+                capture,
+                generation,
+            } => (capture, generation),
+        };
+        let capture = *capture;
         if let Some(generation) = generation {
             let lease = RuntimeLease {
                 service: self.inner.identity.service.clone(),
@@ -469,8 +550,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             self.state
                 .releases
                 .closes
-                .insert(token.sequence, (token.clone(), lease));
+                .insert(token.sequence, (token.clone(), lease.clone()));
             self.state.session_closes.remove(&token.sequence);
+            // Publication cannot turn an admitted release into a refusal.
+            let _ = self.publish_session(&lease.session.session);
         } else {
             self.state.runtime.close_session(&capture.key.session, None);
             self.remove_session(&capture.key.session)?;
@@ -729,6 +812,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 preparation.terminal = Some(result.clone());
                 let workspace = preparation.workspace.clone();
                 let observers = std::mem::take(&mut preparation.observers);
+                // Remaining resources after a partial failure no longer have
+                // a live workspace preparation. Publish that actual transition.
+                let ids: Vec<_> = self.state.sessions.keys().cloned().collect();
+                for id in ids {
+                    let _ = self.publish_session(&id);
+                }
                 if result.is_ok() {
                     let _ = self.inner.hub.publish(|_| {
                         minipi_api::events::BackendEvent::WorkspaceReleased(workspace)

@@ -280,7 +280,7 @@ pub(super) const PRESET_PALETTES: [PresetPalette; 8] = [
         seed: 0x8C4A60,
         light: ["#8C4A60", "#7D3F54", "#703448", "#FFD9E2", "#3A071D"],
         dark: [
-            "#FFB1C8", "#FFC1D2", "#FFD0DD", "#541D32", "#703448", "#FFD9E2",
+            "#FFB0CB", "#FFC1D2", "#FFD0DD", "#541D32", "#713447", "#FFD9E2",
         ],
     },
     PresetPalette {
@@ -350,10 +350,10 @@ fn theme_config_wire(preset: ThemePreset, mode: ThemeMode) -> ThemeConfigWire {
         };
     let roles = if dark {
         [
-            "#090B0B",
+            "#080C0A",
             "#E4E8E5",
-            "#121615",
-            "#191D1B",
+            "#101512",
+            "#171E1B",
             "#232825",
             "#2B312E",
             "#BAC3BE",
@@ -445,7 +445,7 @@ fn theme_config_wire(preset: ThemePreset, mode: ThemeMode) -> ThemeConfigWire {
         font_size: 14.0,
         mono_font_size: 12.0,
         radius: 8,
-        radius_lg: 16,
+        radius_lg: 8,
         shadow: true,
         colors: ThemeColorsWire {
             background,
@@ -625,10 +625,9 @@ mod tests {
     }
 
     #[test]
-    fn wire_matches_prior_sixteen_theme_output() {
-        // FNV-1a snapshots of the complete Value JSON captured before removing
-        // literal schema keys. Separate per-theme snapshots identify a failing
-        // configuration; the set snapshot also covers metadata and ordering.
+    fn wire_matches_sixteen_theme_output() {
+        // FNV-1a snapshots of the complete Value JSON. Per-theme snapshots cover
+        // the palettes; the set snapshot also covers metadata and ordering.
         fn fingerprint(value: &serde_json::Value) -> u64 {
             serde_json::to_string(value)
                 .unwrap()
@@ -638,30 +637,33 @@ mod tests {
                 })
         }
         let expected = [
-            0xc7567695cb67b0dd, // Teal Light
-            0x68e100889df15713, // Teal Dark
-            0x5e9a8de5ee062bd9, // Cyan Light
-            0x55bdabbe0e9c73df, // Cyan Dark
-            0xfd1fe54e382563b0, // Blue Light
-            0xc518e64de5457aff, // Blue Dark
-            0x6310c167b19d289b, // Indigo Light
-            0x7d7aa1234b1ee947, // Indigo Dark
-            0x1f258c7791da7dda, // Violet Light
-            0xf88ca6eb28e3458e, // Violet Dark
-            0x6c965dccf4a0c51f, // Rose Light
-            0x61764033b89b627b, // Rose Dark
-            0x5fb4c5f5e0a4dca0, // Amber Light
-            0x800f3f009da0da59, // Amber Dark
-            0x2d55a183a2ac06f9, // Green Light
-            0x796aeed129fa85bf, // Green Dark
+            0x420a0cb9e5babfe0, // Teal Light
+            0x045af32fc88bf3e1, // Teal Dark
+            0xa0327a080f56d5ba, // Cyan Light
+            0x9a14b7949875abef, // Cyan Dark
+            0x2ed0a7006489547d, // Blue Light
+            0x3b1afb3037d3b24d, // Blue Dark
+            0xcc61122057025c4a, // Indigo Light
+            0x51566be12314a061, // Indigo Dark
+            0x2d63ba5488eb20bd, // Violet Light
+            0xe1826b27763adefa, // Violet Dark
+            0xd712902d598b5e30, // Rose Light
+            0xc87157b41b1ed69b, // Rose Dark
+            0x1d9c8619cd0ca167, // Amber Light
+            0xe1e329538dc178e9, // Amber Dark
+            0x0e9d3019be401d12, // Green Light
+            0x473e296feffef43b, // Green Dark
         ];
         let raw = theme_set_value();
         let themes = raw["themes"].as_array().unwrap();
         assert_eq!(themes.len(), expected.len());
-        for (theme, expected) in themes.iter().zip(expected) {
-            assert_eq!(fingerprint(theme), expected, "{}", theme["name"]);
-        }
-        assert_eq!(fingerprint(&raw), 0xc75c104f8fc18bc7);
+        assert_eq!(
+            (
+                themes.iter().map(fingerprint).collect::<Vec<_>>(),
+                fingerprint(&raw)
+            ),
+            (expected.to_vec(), 0x888542e796d6016d)
+        );
     }
 
     #[test]
@@ -690,7 +692,7 @@ mod tests {
                 assert_eq!(value["font.size"].as_f64(), Some(14.0));
                 assert_eq!(value["mono_font.size"].as_f64(), Some(12.0));
                 assert_eq!(value["radius"].as_u64(), Some(8));
-                assert_eq!(value["radius.lg"].as_u64(), Some(16));
+                assert_eq!(value["radius.lg"].as_u64(), Some(8));
                 assert_eq!(value["shadow"].as_bool(), Some(true));
                 assert!(value.get("font").is_none());
                 assert!(value.get("font.family").is_none());
@@ -715,7 +717,7 @@ mod tests {
                 assert_eq!(config.font_size, Some(14.0));
                 assert_eq!(config.mono_font_size, Some(12.0));
                 assert_eq!(config.radius, Some(8));
-                assert_eq!(config.radius_lg, Some(16));
+                assert_eq!(config.radius_lg, Some(8));
                 assert_eq!(config.shadow, Some(true));
                 assert!(config.font_family.is_none());
                 assert!(config.mono_font_family.is_none());

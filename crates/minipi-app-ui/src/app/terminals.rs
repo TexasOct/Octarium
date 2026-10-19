@@ -1,0 +1,185 @@
+//! Terminal admission and settlement stay with the original resource owners.
+use super::{AppView, RootStartupResources};
+use crate::client::SelectedBinding as _;
+use gpui_kit::{AppContext as _, Context, Window};
+use minipi_domain::workspace::WorkspaceTerminalId;
+use minipi_terminal_ui::{TerminalPanel, runtime::TerminalRuntime};
+use minipi_ui_framework::{CloseRequest, PanelRegistration, RestoreRequest};
+
+pub(super) enum Placement {
+    New(gpui_kit::component::dock::NodeId),
+    Saved(Box<RestoreRequest>),
+}
+
+pub(crate) struct TerminalClose<T: TerminalRuntime> {
+    pub request: Option<CloseRequest>,
+    pub registration: PanelRegistration,
+    pub settlement: minipi_terminal_ui::settlement::StartSettlement<T>,
+}
+
+impl<R: RootStartupResources, T: TerminalRuntime> AppView<R, T>
+where
+    <R::Binding as crate::client::SelectedBinding<R>>::TerminalFactory:
+        minipi_terminal_ui::runtime::TerminalFactory<Runtime = T>,
+{
+    pub(super) fn mount_terminal(
+        &mut self,
+        id: WorkspaceTerminalId,
+        placement: Placement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        if !self.terminals.admits_launch(self.closing, self.switching) {
+            return Err("terminal launch unavailable during close or switch".into());
+        }
+        let features = self
+            .selected
+            .as_mut()
+            .ok_or("workspace views unavailable")?;
+        match &placement {
+            Placement::New(target) if !features.dock.has_target(*target, cx) => {
+                return Err("dock insertion target is retired".into());
+            }
+            Placement::Saved(request) if !features.dock.can_complete_restore(request, cx) => {
+                return Ok(());
+            }
+            _ => {}
+        }
+        let key = minipi_terminal_ui::terminal_key(features.dock.registry().scope(), &id)?;
+        if self
+            .terminal_closes
+            .iter()
+            .any(|close| close.registration.key() == &key)
+        {
+            return Err("terminal is still settling its original close".into());
+        }
+        let owner = self
+            .startup
+            .as_mut()
+            .and_then(|publication| publication.resources_mut())
+            .ok_or("workspace resources unavailable")?;
+        let resources = owner
+            .resources
+            .as_ref()
+            .ok_or("workspace resources unavailable")?;
+        let (workspace, binding) = resources
+            .selected_binding()
+            .ok_or("workspace binding unavailable")?;
+        let workspace = workspace.clone();
+        if !features
+            .sessions
+            .read()
+            .typed_client_scope()
+            .is_some_and(|(key, _)| key.workspace == workspace)
+        {
+            return Err("workspace presentation disagrees with the current acquisition".into());
+        }
+        let guards = &mut owner.terminals;
+        let mut admitted_new = false;
+        let panel = self
+            .terminals
+            .get_or_try_insert_with(workspace.clone(), id.clone(), || {
+                let factory = binding.terminal_factory(resources, &id)?;
+                let root = binding.workspace_root().to_path_buf();
+                let panel = cx.new(|cx| TerminalPanel::new(id.clone(), root, factory, window, cx));
+                // The startup owner retains this admitted obligation even if the UI
+                // continuation or subsequent exact-slot adoption is lost.
+                guards.push(panel.read(cx).settlement());
+                admitted_new = true;
+                Ok::<_, String>(panel)
+            })?;
+        self.terminal_active = Some(workspace.clone());
+        let registration = match features.registrations.get(&key) {
+            Some(registration) => registration.clone(),
+            None => minipi_terminal_ui::terminal_registration(
+                key.scope(),
+                &id,
+                panel.clone(),
+                features.close_label(),
+            )?,
+        };
+        let result = match placement {
+            Placement::New(target) => features
+                .dock
+                .open_at(registration.clone(), target, window, cx)
+                .map(|_| ()),
+            Placement::Saved(request) => features
+                .dock
+                .complete_restore(&request, registration.clone(), window, cx)
+                .map_err(|_| "terminal restoration target was retired".into()),
+        };
+        if let Err(error) = result {
+            // A failed duplicate open owns no new launch and cannot close the
+            // retained resource. Only settle work admitted by this attempt.
+            if admitted_new {
+                let settlement = panel.read(cx).settlement();
+                self.terminals.close(&workspace, &id, cx);
+                self.terminal_closes.push(TerminalClose {
+                    request: None,
+                    registration,
+                    settlement,
+                });
+            }
+            return Err(error);
+        }
+        features.registrations.entry(key).or_insert(registration);
+        cx.notify();
+        Ok(())
+    }
+
+    pub(super) fn restore_terminals(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.closing || self.switching {
+            return;
+        }
+        let Some(features) = self.selected.as_mut() else {
+            return;
+        };
+        let requests = std::mem::take(&mut *features.restores.lock().expect("restore queue"));
+        let mut pending = Vec::new();
+        for request in requests {
+            if request.key().kind().as_str() != "terminal" {
+                pending.push(request);
+                continue;
+            }
+            let Some(features) = self.selected.as_ref() else {
+                break;
+            };
+            if !features.dock.is_restore_current(&request, cx) {
+                continue;
+            }
+            if !features.dock.can_complete_restore(&request, cx) {
+                pending.push(request);
+                continue;
+            }
+            match WorkspaceTerminalId::parse(request.key().id()) {
+                Ok(id) => {
+                    if let Err(error) = self.mount_terminal(
+                        id,
+                        Placement::Saved(Box::new(request.clone())),
+                        window,
+                        cx,
+                    ) {
+                        if let Some(features) = self.selected.as_mut() {
+                            features.dock.fail_restore(&request, error.clone(), cx);
+                        }
+                        self.shell.update(cx, |shell, cx| {
+                            shell.show_notice(minipi_shell_ui::NoticeKind::Error, error, cx)
+                        });
+                    }
+                }
+                Err(error) => {
+                    if let Some(features) = self.selected.as_mut() {
+                        features.dock.fail_restore(&request, error.to_string(), cx);
+                    }
+                }
+            }
+        }
+        if let Some(features) = &self.selected {
+            features
+                .restores
+                .lock()
+                .expect("restore queue")
+                .extend(pending);
+        }
+    }
+}

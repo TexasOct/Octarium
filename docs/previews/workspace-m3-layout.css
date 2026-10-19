@@ -1,0 +1,112 @@
+/* Reference-aligned native workspace shell. Shapes: panels 8 px, controls 8 px.
+   Overlay layers: mobile navigator 3, modeless right drawer 4, native dialogs above. */
+.workspace-secondary, .workspace-divider, .workspace-view-tabs, .drawer-chrome, .workspace-extra { display: none; }
+.window { border-radius: 12px; box-shadow: none; }
+.traffic { visibility: hidden; }
+.nav-chrome, .main-chrome { height: 44px; }
+.nav-heading { padding-top: 16px; padding-bottom: 12px; }
+.project { padding: 14px 12px; margin-bottom: 0; }
+.workspace-row { padding: 16px; }
+.workspace-inactive { margin: 0 4px; padding: 16px; color: var(--muted); }
+.pane { border-radius: 8px; }
+.dock-bar { min-height: 48px; background: var(--low); gap: 4px; }
+.tabs { flex: 0 1 auto; }
+.tab { max-width: 260px; min-width: 0; padding: 8px 10px; }
+.tab > span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.tab-close { flex-shrink: 0; }
+.new-session { border-radius: 8px; }
+.composer-spacing { padding: 12px 16px 16px; }
+.composer { border-color: var(--outline); }
+.composer textarea { height: 108px; }
+.composer-settings { gap: 8px; }
+.workspace-file-view { min-height: 0; flex: 1; display: flex; flex-direction: column; }
+.workspace-file-view .file-content { min-width: 0; }
+.file-content pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.workspace-composition { height: calc(100dvh - 184px); min-height: 620px; }
+.workspace-composition .navigator { width: clamp(200px, 14vw, 260px); min-width: 200px; }
+.workspace-composition .workspace-extra { display: flex; }
+.workspace-composition .main-chrome { padding-right: 12px; }
+.workspace-composition .panes { display: grid; grid-template-columns: minmax(0, var(--workspace-left, 51%)) 6px minmax(0, 1fr); gap: 0; padding: 4px 8px 8px 0; }
+.window.workspace-composition .panes .pane-secondary { display: none; }
+.workspace-composition .workspace-secondary { display: grid; grid-template-rows: minmax(0, var(--workspace-top, 61%)) 6px minmax(0, 1fr); min-width: 0; min-height: 0; }
+.workspace-composition .workspace-divider { display: block; background: transparent; border-radius: 4px; touch-action: none; }
+.workspace-column-divider { cursor: col-resize; }
+.workspace-row-divider { cursor: row-resize; }
+.workspace-divider:hover, .workspace-divider:focus-visible, .workspace-divider.is-dragging { background: var(--primary); outline: none; }
+.workspace-composition .conversation { padding: 20px 20px 24px; }
+.workspace-composition .reading-column { width: 100%; }
+.workspace-composition .composer-spacing { padding-inline: 16px; }
+.workspace-composition .review-form { margin: 0; }
+.workspace-composition .review-form textarea { height: 76px; }
+.review-model { font-size: 12px; }
+.review-form .subtle { font-size: 11px; color: var(--muted); }
+.review-form .send { opacity: .45; color: var(--primary); border: 1px solid var(--primary); background: color-mix(in srgb, var(--primary) 8%, transparent); }
+.review-form .send:not(:disabled) { opacity: 1; }
+.review-form .send:disabled { cursor: default; }
+.terminal-tab { background: var(--container); color: var(--on-container); }
+.terminal-tab svg { width: 14px; height: 14px; flex-shrink: 0; }
+.terminal-output { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 20px; font: 12px/1.85 var(--mono); color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; scrollbar-width: thin; }
+.terminal-output:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.terminal-command { color: var(--text); }
+.terminal-prompt { color: var(--primary); }
+.terminal-success { color: var(--success); }
+.terminal-muted { color: var(--muted); }
+.workspace-composition .files { display: none; width: clamp(260px, 20vw, 340px); padding: 0 8px 8px; min-height: 0; }
+.workspace-composition.is-drawer-open .files { display: flex; }
+.workspace-composition .drawer-chrome { display: flex; align-items: center; flex-shrink: 0; height: 48px; gap: 4px; padding: 4px 0 8px; }
+.drawer-tab { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 8px; color: var(--muted); font-size: 12px; }
+.drawer-tab svg { width: 16px; height: 16px; }
+.drawer-tab[aria-selected="true"] { color: var(--on-container); background: var(--container); }
+#drawer-close { margin-left: auto; width: 24px; height: 24px; }
+.workspace-composition .files-inner, .drawer-agents { flex: 1; min-height: 0; border-radius: 8px; background: var(--surface); }
+.files-inner .tree-item { width: calc(100% - 20px); text-align: left; }
+.files-inner button.tree-item:hover { background: var(--hover); }
+.drawer-agents { display: flex; flex-direction: column; }
+.drawer-context { display: flex; align-items: center; gap: 8px; padding: 16px 12px; border-bottom: 1px solid var(--outline); font-size: 12px; flex-shrink: 0; }
+.drawer-context span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.drawer-context svg { color: var(--primary); flex-shrink: 0; width: 16px; height: 16px; }
+#drawer-agent-host { display: flex; min-height: 0; flex: 1; }
+.workspace-composition #drawer-agent-host .sa-pane { flex: 1; background: transparent; }
+.workspace-composition #drawer-agent-host .sa-pane-header, .workspace-composition #drawer-agent-host .sa-panel-context { display: none; }
+.workspace-composition .sa-viewport { padding: 12px; }
+.workspace-composition .sa-node-meta { font-size: 10px; }
+.workspace-composition .sa-launcher { background: transparent; }
+.workspace-composition.terminal-hidden .workspace-secondary { grid-template-rows: minmax(0, 1fr); }
+.workspace-composition.terminal-hidden .workspace-row-divider, .workspace-composition.terminal-hidden .terminal-pane { display: none; }
+.workspace-composition.secondary-hidden .panes, .workspace-composition.is-empty .panes { grid-template-columns: minmax(0, 1fr); }
+.workspace-composition.secondary-hidden .workspace-secondary, .workspace-composition.secondary-hidden .workspace-column-divider,
+.workspace-composition.is-empty .workspace-secondary, .workspace-composition.is-empty .workspace-column-divider { display: none; }
+@media (max-width: 1439px) {
+  .workspace-composition .files { position: absolute; z-index: 4; inset: 0 0 0 auto; width: min(340px, 88%); background: var(--canvas); border-left: 1px solid var(--outline); box-shadow: -12px 0 32px #090b0b33; }
+}
+@media (max-width: 1100px) {
+  .workspace-composition .navigator { width: 180px; min-width: 180px; }
+  .workspace-composition .conversation { padding-inline: 16px; }
+  .workspace-composition .composer-settings { gap: 4px; }
+}
+@media (max-width: 900px) {
+  .workspace-composition { min-height: 620px; height: calc(100dvh - 230px); }
+  .workspace-composition .navigator { display: none; }
+  .workspace-composition.mobile-rail-open .navigator { display: flex; position: absolute; z-index: 3; inset: 0 auto 0 0; width: 220px; background: var(--canvas); box-shadow: 8px 0 24px #090b0b33; }
+  .workspace-composition .panes { display: flex; padding-left: 8px; }
+  .workspace-composition .workspace-column-divider { display: none; }
+  .workspace-composition .workspace-secondary { display: none; flex: 1; }
+  .workspace-composition[data-mobile-view="review"] .pane-session { display: none; }
+  .workspace-composition[data-mobile-view="review"] .workspace-secondary { display: grid; }
+  .workspace-composition .workspace-view-tabs { display: flex; gap: 4px; min-width: 0; }
+  .workspace-view-tabs button { padding: 6px 8px; border-radius: 8px; font-size: 11px; white-space: nowrap; }
+  .workspace-view-tabs [aria-selected="true"] { background: var(--container); color: var(--on-container); }
+  .workspace-composition .main-chrome-spacer { display: none; }
+  .workspace-composition .sa-launcher { margin-left: auto; padding: 4px; gap: 4px; }
+  .workspace-composition .sa-launcher > span:not(.sa-launcher-count) { display: none; }
+  .workspace-composition .settings-fallback { display: inline-flex; }
+  .workspace-composition .review-pane { min-height: 260px; }
+  .workspace-composition .tab { max-width: 240px; }
+  .workspace-composition .composer-settings .context-ring { display: none; }
+}
+@media (max-width: 420px) {
+  .workspace-composition .main-chrome { gap: 2px; padding-inline: 6px; }
+  .workspace-view-tabs button { padding-inline: 6px; }
+  .workspace-composition .tab { max-width: 200px; }
+  .workspace-composition .composer-settings button[aria-label="Steer"], .workspace-composition .composer-settings button[aria-label="Follow up"] { display: none; }
+}

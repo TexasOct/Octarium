@@ -1,0 +1,238 @@
+Diff in /Users/texas/Workspace/minipi-ui/crates/minipi-backend/src/files/service.rs:415:
+         relative: &Path,
+         limit: u64,
+     ) -> Result<(PathBuf, Vec<u8>, FileFingerprint), FileOperationError> {
+[31m-        let (path, mut file) = self.verified_read_handle(relative, false, || {})
+(B[m[32m+        let (path, mut file) = self
+(B[m[32m+            .verified_read_handle(relative, false, || {})
+(B[m             .map_err(FileOperationError::from)?;
+         let before = file.metadata().map_err(map_file_read_error)?;
+[31m-        if !before.is_file() { return Err(FileOperationError::NotRegularFile); }
+(B[m[32m+        if !before.is_file() {
+(B[m[32m+            return Err(FileOperationError::NotRegularFile);
+(B[m[32m+        }
+(B[m         if before.len() > limit {
+[31m-            return Err(FileOperationError::Oversized { size: before.len(), limit });
+(B[m[32m+            return Err(FileOperationError::Oversized {
+(B[m[32m+                size: before.len(),
+(B[m[32m+                limit,
+(B[m[32m+            });
+(B[m         }
+[31m-        let sentinel = limit.checked_add(1).ok_or_else(|| FileOperationError::ReadFailed("history preview budget is exhausted".into()))?;
+(B[m[32m+        let sentinel = limit.checked_add(1).ok_or_else(|| {
+(B[m[32m+            FileOperationError::ReadFailed("history preview budget is exhausted".into())
+(B[m[32m+        })?;
+(B[m         let mut bytes = Vec::new();
+[31m-        Read::by_ref(&mut file).take(sentinel).read_to_end(&mut bytes).map_err(map_file_read_error)?;
+(B[m[32m+        Read::by_ref(&mut file)
+(B[m[32m+            .take(sentinel)
+(B[m[32m+            .read_to_end(&mut bytes)
+(B[m[32m+            .map_err(map_file_read_error)?;
+(B[m         let after = file.metadata().map_err(map_file_read_error)?;
+[31m-        self.revalidate_read_handle(relative, &path, &file).map_err(FileOperationError::from)?;
+(B[m[32m+        self.revalidate_read_handle(relative, &path, &file)
+(B[m[32m+            .map_err(FileOperationError::from)?;
+(B[m         if !same_snapshot(&before, &after) || !same_file(&before, &after) {
+             return Err(FileOperationError::ChangedDuringOperation);
+         }
+Diff in /Users/texas/Workspace/minipi-ui/crates/minipi-backend/src/files/service.rs:433:
+         if bytes.len() as u64 > limit || after.len() > limit {
+[31m-            return Err(FileOperationError::Oversized { size: after.len().max(bytes.len() as u64), limit });
+(B[m[32m+            return Err(FileOperationError::Oversized {
+(B[m[32m+                size: after.len().max(bytes.len() as u64),
+(B[m[32m+                limit,
+(B[m[32m+            });
+(B[m         }
+         let identity = fingerprint(&after, &bytes);
+         Ok((path, bytes, identity))
+Diff in /Users/texas/Workspace/minipi-ui/crates/minipi-pi/src/history/saved.rs:290:
+             records[1..]
+         );
+         assert_eq!(snapshot.selection.model.unwrap().id, "a");
+[31m-        assert_eq!(snapshot.selection.preceding_model_change.unwrap().id, "auto");
+(B[m[32m+        assert_eq!(
+(B[m[32m+            snapshot.selection.preceding_model_change.unwrap().id,
+(B[m[32m+            "auto"
+(B[m[32m+        );
+(B[m         assert_eq!(snapshot.selection.thinking.unwrap().as_str(), "high");
+         assert!(snapshot.selection.has_messages);
+         assert!(snapshot.observation.snapshot.is_none());
+Diff in /Users/texas/Workspace/minipi-ui/crates/minipi-pi/src/history/saved.rs:315:
+                 header["version"] = json!(version);
+             }
+             let bytes = format!("{header}\n");
+[31m-            let error = super::read_saved_history_snapshot(
+(B[m[31m-                &file,
+(B[m[31m-                &SessionId::new("s"),
+(B[m[31m-                bytes.as_bytes(),
+(B[m[31m-            )
+(B[m[31m-            .err()
+(B[m[31m-            .expect("legacy snapshots require a read-only normalizer");
+(B[m[32m+            let error =
+(B[m[32m+                super::read_saved_history_snapshot(&file, &SessionId::new("s"), bytes.as_bytes())
+(B[m[32m+                    .err()
+(B[m[32m+                    .expect("legacy snapshots require a read-only normalizer");
+(B[m             assert_eq!(
+                 error.to_string(),
+                 "Read-only saved-history snapshots require version 3 or later"
+Diff in /Users/texas/Workspace/minipi-ui/crates/minipi-sessions-ui/src/lib.rs:10:
+ };
+ mod handle;
+ mod host;
+[31m-pub use host::{register_session_kind, session_key, session_registration};
+(B[m pub use handle::{
+     SessionMount, SessionObservation, SessionsHandle, SessionsOwnerId, SessionsRead,
+     WeakSessionObservation, WeakSessionsHandle,
+Diff in /Users/texas/Workspace/minipi-ui/crates/minipi-sessions-ui/src/lib.rs:17:
+ };
+[32m+pub use host::{register_session_kind, session_key, session_registration};
+(B[m mod panel;
+ mod resource;
+ pub use minipi_domain::session::presentation::{
+Diff in /Users/texas/Workspace/minipi-ui/crates/minipi-syntax/src/lib.rs:1:
+ //! Shared syntax resources and worker-local incremental parsing.
+ mod bundled;
+[31m-pub mod registry;
+(B[m pub mod parsing;
+[31m-pub use registry::{LanguageInfo, ResourceDiagnostic, ResourceKind, ResourceRegistry, ResourceStatus, ThemeInfo};
+(B[m[32m+pub mod registry;
+(B[m[32m+pub use registry::{
+(B[m[32m+    LanguageInfo, ResourceDiagnostic, ResourceKind, ResourceRegistry, ResourceStatus, ThemeInfo,
+(B[m[32m+};
+(B[m #[cfg(test)]
+ mod tests;
+ 
+Diff in /Users/texas/Workspace/minipi-ui/crates/minipi-syntax/src/tests.rs:414:
+     reload(&registry, directory.path());
+     assert!(registry.status().diagnostics.is_empty());
+ }
+[31m-
+(B[m 
+Diff in /Users/texas/Workspace/minipi-ui/crates/minipi-terminal-ui/src/lib.rs:1:
+ use minipi_domain as domain;
+ use minipi_i18n as i18n;
+[31m-mod panel;
+(B[m mod host;
+[32m+mod panel;
+(B[m pub use host::{register_terminal_kind, terminal_key, terminal_registration};
+ pub mod runtime;
+ pub use panel::TerminalPanel;
+Diff in /Users/texas/Workspace/minipi-ui/crates/minipi-text-ui/src/controls/markdown_retention.rs:30:
+             .v_flex()
+             .w(px(self.width))
+             .min_w_0()
+[31m-            .child(crate::TextDocument::new(
+(B[m[31m-                "retention-probe",
+(B[m[31m-                self.source.clone(),
+(B[m[31m-            ).render_markdown(
+(B[m[31m-                &tokens,
+(B[m[31m-                mono,
+(B[m[31m-                None,
+(B[m[31m-                crate::theme::typography::BODY_MEDIUM,
+(B[m[31m-            ))
+(B[m[32m+            .child(
+(B[m[32m+                crate::TextDocument::new("retention-probe", self.source.clone()).render_markdown(
+(B[m[32m+                    &tokens,
+(B[m[32m+                    mono,
+(B[m[32m+                    None,
+(B[m[32m+                    crate::theme::typography::BODY_MEDIUM,
+(B[m[32m+                ),
+(B[m[32m+            )
+(B[m     }
+ }
+ 
+Diff in /Users/texas/Workspace/minipi-ui/crates/minipi-text-ui/src/controls/markdown_retention.rs:139:
+     let replacements = crate::markdown::document_state_replacements();
+     let comparisons = crate::markdown::source_comparisons();
+     replace(&host, &source, cx);
+[31m-    assert_eq!(
+(B[m[31m-        crate::markdown::document_state_replacements(),
+(B[m[31m-        replacements
+(B[m[31m-    );
+(B[m[31m-    assert_eq!(
+(B[m[31m-        crate::markdown::source_comparisons(),
+(B[m[31m-        comparisons + 1
+(B[m[31m-    );
+(B[m[32m+    assert_eq!(crate::markdown::document_state_replacements(), replacements);
+(B[m[32m+    assert_eq!(crate::markdown::source_comparisons(), comparisons + 1);
+(B[m     for _ in 0..8 {
+         draw(cx);
+     }
+Diff in /Users/texas/Workspace/minipi-ui/crates/minipi-text-ui/src/controls/markdown_retention.rs:153:
+[31m-    assert_eq!(
+(B[m[31m-        crate::markdown::source_comparisons(),
+(B[m[31m-        comparisons + 1
+(B[m[31m-    );
+(B[m[32m+    assert_eq!(crate::markdown::source_comparisons(), comparisons + 1);
+(B[m }
+ 
+ fn copy_code(index: usize, cx: &mut VisualTestContext) -> String {
+Diff in /Users/texas/Workspace/minipi-ui/crates/minipi-text-ui/src/controls/retained_text.rs:42:
+             .w(px(self.width))
+             .min_w_0()
+             .when(self.mono, |body| body.font_family("Menlo"))
+[31m-            .child(crate::TextDocument::new(
+(B[m[31m-                key,
+(B[m[31m-                self.source.clone(),
+(B[m[31m-            ).render_plain())
+(B[m[32m+            .child(crate::TextDocument::new(key, self.source.clone()).render_plain())
+(B[m     }
+ }
+ 
+Diff in /Users/texas/Workspace/minipi-ui/crates/minipi-text-ui/src/controls/retained_text.rs:347:
+     });
+     draw(cx);
+     assert_eq!(crate::retained_text::constructions(), constructions);
+[31m-    assert_eq!(
+(B[m[31m-        crate::retained_text::source_comparisons(),
+(B[m[31m-        comparisons + 1
+(B[m[31m-    );
+(B[m[32m+    assert_eq!(crate::retained_text::source_comparisons(), comparisons + 1);
+(B[m     for _ in 0..8 {
+         draw(cx);
+     }
+Diff in /Users/texas/Workspace/minipi-ui/crates/minipi-text-ui/src/controls/retained_text.rs:357:
+[31m-    assert_eq!(
+(B[m[31m-        crate::retained_text::source_comparisons(),
+(B[m[31m-        comparisons + 1
+(B[m[31m-    );
+(B[m[32m+    assert_eq!(crate::retained_text::source_comparisons(), comparisons + 1);
+(B[m }
+ 
+ #[gpui_kit::test]
+Diff in /Users/texas/Workspace/minipi-ui/crates/minipi-text-ui/src/lib.rs:5:
+ mod retained_text;
+ pub use retained_text::render as render_plain;
+ #[cfg(test)]
+[31m-fn init_themed_app(cx: &mut gpui_kit::TestAppContext) { cx.update(|cx| { gpui_kit::init(cx); minipi_ui::components::settings::init(cx); theme::register_themes(cx); minipi_ui::components::selection::register(cx); }); }
+(B[m[32m+fn init_themed_app(cx: &mut gpui_kit::TestAppContext) {
+(B[m[32m+    cx.update(|cx| {
+(B[m[32m+        gpui_kit::init(cx);
+(B[m[32m+        minipi_ui::components::settings::init(cx);
+(B[m[32m+        theme::register_themes(cx);
+(B[m[32m+        minipi_ui::components::selection::register(cx);
+(B[m[32m+    });
+(B[m[32m+}
+(B[m 
+ #[cfg(test)]
+[31m-#[path="controls/markdown_chunk_layout.rs"] mod chunk_controls;
+(B[m[32m+#[path = "controls/markdown_chunk_layout.rs"]
+(B[m[32m+mod chunk_controls;
+(B[m #[cfg(test)]
+[31m-#[path="controls/retained_text.rs"] mod retained_controls;
+(B[m[32m+#[path = "controls/retained_text.rs"]
+(B[m[32m+mod retained_controls;
+(B[m #[cfg(test)]
+[31m-#[path="controls/markdown_retention.rs"] mod retention_controls;
+(B[m[32m+#[path = "controls/markdown_retention.rs"]
+(B[m[32m+mod retention_controls;
+(B[m 
+ #[cfg(test)]
+[31m-#[path="controls/text_layout.rs"] mod layout_controls;
+(B[m[32m+#[path = "controls/text_layout.rs"]
+(B[m[32m+mod layout_controls;
+(B[m #[cfg(test)]
+[31m-#[path="controls/viewport_text.rs"] mod viewport_controls;
+(B[m[32m+#[path = "controls/viewport_text.rs"]
+(B[m[32m+mod viewport_controls;
+(B[m 

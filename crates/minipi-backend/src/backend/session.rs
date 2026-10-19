@@ -151,12 +151,43 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         key: &SessionKey,
         summary: SessionSummary,
     ) -> Result<bool, BackendError> {
+        self.retain_session_initialized(key, summary, Default::default())
+    }
+
+    fn retain_session_initialized(
+        &mut self,
+        key: &SessionKey,
+        mut summary: SessionSummary,
+        initial: minipi_api::commands::SessionInitialState,
+    ) -> Result<bool, BackendError> {
+        if summary.name.is_none() {
+            summary.name = initial.name;
+        }
+        let mut resource = SessionResource::new(summary.clone());
+        if initial.model.is_some() || initial.thinking.is_some() {
+            resource.settings.local = Some(crate::pi::protocol::SelectionSnapshot {
+                session_id: key.session.0.clone(),
+                model: initial
+                    .model
+                    .map(|model| crate::pi::protocol::AvailableModel {
+                        provider: model.identity.provider,
+                        id: model.identity.id,
+                        name: model.name,
+                        reasoning: model.reasoning,
+                        metadata: Default::default(),
+                    }),
+                thinking_level: initial.thinking.map(|level| level.0.into()),
+                is_streaming: None,
+                is_compacting: None,
+                session_name: None,
+                session_file: None,
+            });
+            resource.settings.local_explicit = true;
+        }
         self.state
             .runtime
             .open(key.workspace.clone(), summary.clone());
-        self.state
-            .sessions
-            .insert(key.session.clone(), SessionResource::new(summary.clone()));
+        self.state.sessions.insert(key.session.clone(), resource);
         self.state.extensions.pending.remove(&key.session);
         self.state.editor_text.invalidate(&key.session);
         self.state.catalog.merge_discovered([summary]);
@@ -175,14 +206,16 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let Some(resource) = self.state.sessions.get(id) else {
             return Ok(());
         };
-        let snapshot = super::session_snapshot(
+        let mut snapshot = super::session_snapshot(
             resource,
             &key,
             &self.inner.identity.service,
             self.state.opening.snapshot(id),
             self.extension_version(id),
             self.state.editor_text.snapshot(id),
+            !self.session_preparations(&key).is_empty(),
         );
+        snapshot.queue = self.projected_queue(&key);
         self.inner.hub.publish(|state| {
             match state
                 .sessions
@@ -234,6 +267,16 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         key: SessionKey,
         source: minipi_api::commands::SessionOpenSource,
         workspace_root: PathBuf,
+    ) -> Result<CommandResult, BackendError> {
+        self.open_session_initialized(key, source, workspace_root, Default::default())
+    }
+
+    pub(super) fn open_session_initialized(
+        &mut self,
+        key: SessionKey,
+        source: minipi_api::commands::SessionOpenSource,
+        workspace_root: PathBuf,
+        initial: minipi_api::commands::SessionInitialState,
     ) -> Result<CommandResult, BackendError> {
         self.validate_session(&key)?;
         if self.is_open(&key.session) {
@@ -287,7 +330,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             runtime_state: crate::domain::RuntimeState::Dormant,
             unread_activity: false,
         };
-        self.retain_session_summary(&key, summary)?;
+        self.retain_session_initialized(&key, summary, initial)?;
         Ok(CommandResult::SessionOpened(key))
     }
 
@@ -336,12 +379,94 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         Ok(CommandResult::Applied { revision: 0 })
     }
 
+    pub(super) fn set_session_title(
+        &mut self,
+        session: SessionKey,
+        name: Option<String>,
+    ) -> Result<CommandResult, BackendError> {
+        self.validate_session(&session)?;
+        let resource = self
+            .state
+            .sessions
+            .get(&session.session)
+            .ok_or_else(|| BackendError::new(ErrorCode::NotOpen, "session is not open"))?;
+        if !matches!(
+            resource.runtime_state(),
+            crate::domain::RuntimeState::Dormant
+        ) || resource.runtime_generation().is_some()
+            || self.state.runtime.generation(&session.session).is_some()
+            || self.state.runtime.is_starting(&session.session)
+            || !matches!(
+                resource.close_phase(),
+                crate::sessions::resource::ClosePhase::Open
+            )
+            || resource.workspace_switch_prepared()
+            || !self.session_preparations(&session).is_empty()
+            || self.state.runtime.history_pending(&session.session)
+            || self
+                .state
+                .opening
+                .snapshot(&session.session)
+                .is_some_and(|opening| opening.history_loading)
+        {
+            return Err(BackendError::new(
+                ErrorCode::Busy,
+                "session title requires an unprepared dormant session without pending history",
+            ));
+        }
+        let resource = self
+            .state
+            .sessions
+            .get_mut(&session.session)
+            .expect("validated retained session");
+        resource.set_name(name);
+        let summary = resource.summary().clone();
+        if let Some(existing) = self.state.catalog.sessions.get_mut(&session.session) {
+            *existing = summary;
+        }
+        self.publish_session(&session.session)?;
+        Ok(CommandResult::Applied { revision: 0 })
+    }
+
     pub(super) fn settings(
         &mut self,
         session: SessionKey,
         intent: SettingsIntent,
     ) -> Result<CommandResult, BackendError> {
         self.validate_session(&session)?;
+        let bootstrap_model = {
+            let resource = self
+                .state
+                .sessions
+                .get(&session.session)
+                .ok_or_else(|| BackendError::new(ErrorCode::NotOpen, "session is not open"))?;
+            matches!(intent, SettingsIntent::Model(_))
+                && resource.settings.bootstrap_read.as_ref().is_some_and(
+                    |(generation, context, request)| {
+                        self.state.runtime.generation(&session.session) == Some(*generation)
+                            && resource.settings.context == *context
+                            && self.state.runtime.has_settings_read(
+                                &session.session,
+                                request,
+                                *context,
+                            )
+                    },
+                )
+                && resource.settings.confirmed.is_none()
+                && resource.settings.failure.is_none()
+                && !resource.settings.catalog_loading
+                && matches!(
+                    resource.close_phase(),
+                    crate::sessions::resource::ClosePhase::Open
+                )
+                && !resource.workspace_switch_prepared()
+                && resource.settings.operation.as_ref().is_some_and(|op| {
+                    op.stage == SettingsStage::Synchronizing
+                        && !op.state_done
+                        && !op.levels_done
+                        && !op.history_done
+                })
+        };
         {
             let resource = self
                 .state
@@ -350,6 +475,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .ok_or_else(|| BackendError::new(ErrorCode::NotOpen, "session is not open"))?;
             // Validate lifecycle: a settled settings operation is single-flight.
             if resource.settings.operation.is_some()
+                && !bootstrap_model
                 && !(resource.settings.catalog_loading
                     && matches!(intent, SettingsIntent::Refresh | SettingsIntent::Retry))
             {
@@ -426,6 +552,15 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 self.refresh_settings_catalog(&session)
             }
             SettingsIntent::Model(choice) => {
+                // Model switches wait for the owned turn to finish, including
+                // provider failures whose runtime has not settled yet.
+                // Thinking changes retain their separate mid-turn path.
+                if !self.state.sessions[&session.session].has_finished_turn() {
+                    return Err(BackendError::new(
+                        ErrorCode::Busy,
+                        "Wait until the session settles",
+                    ));
+                }
                 let identity = crate::pi::protocol::ModelIdentity {
                     provider: choice.provider.clone(),
                     id: choice.id.clone(),
@@ -743,9 +878,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             session: session.clone(),
             generation,
         });
-        if self.state.editor_text.invalidate(&session.session)
-            && let Err(error) = self.publish_session(&session.session)
-        {
+        self.state.editor_text.invalidate(&session.session);
+        if let Err(error) = self.publish_session(&session.session) {
             self.state.session_closes.remove(&token.sequence);
             return Err(error);
         }
@@ -766,6 +900,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         if let Some(resource) = self.state.sessions.get_mut(&preparation.session.session) {
             resource.cancel_close();
         }
+        // Cancellation is already applied; a closed observation channel cannot
+        // change its authoritative completion into a refusal.
+        let _ = self.publish_session(&preparation.session.session);
         Ok(CommandResult::Applied { revision: 0 })
     }
 
@@ -1082,8 +1219,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .captures = captures;
         let ids: Vec<_> = self.state.sessions.keys().cloned().collect();
         for id in ids {
-            if self.state.editor_text.invalidate(&id) {
-                self.publish_session(&id)?;
+            self.state.editor_text.invalidate(&id);
+            if let Err(error) = self.publish_session(&id) {
+                self.state.workspace_releases.remove(&token.sequence);
+                return Err(error);
             }
         }
         Ok(CommandResult::Prepared(ReleasePreparation {
@@ -1170,6 +1309,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 ErrorCode::NotFound,
                 "no workspace release for this token",
             ));
+        }
+        let ids: Vec<_> = self.state.sessions.keys().cloned().collect();
+        for id in ids {
+            let _ = self.publish_session(&id);
         }
         Ok(CommandResult::Applied { revision: 0 })
     }

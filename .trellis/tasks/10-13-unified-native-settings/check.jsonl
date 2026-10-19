@@ -1,5 +1,0 @@
-{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Painted controls and source-bound GPUI evidence"}
-{"file": ".trellis/spec/backend/ui-module-guidelines.md", "reason": "UI ownership and native lifecycle review"}
-{"file": ".trellis/spec/backend/client-preference-persistence-contract.md", "reason": "Preference/save and live updates review"}
-{"file": ".trellis/spec/backend/syntax-resource-binding-contract.md", "reason": "Retained syntax and registry validation review"}
-{"file": ".trellis/spec/backend/i18n-key-contract.md", "reason": "Localized key coverage"}

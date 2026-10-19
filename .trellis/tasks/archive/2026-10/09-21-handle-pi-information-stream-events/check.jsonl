@@ -1,5 +1,0 @@
-{"file":".trellis/spec/backend/pi-rpc-gui-contract.md","reason":"Check protocol ownership, replay behavior, fallback preservation, and the mandated Rust validation commands."}
-{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"Check that history and live paths share typed projections and that UI code does not parse raw payload fields."}
-{"file":".trellis/spec/guides/code-reuse-thinking-guide.md","reason":"Check that detached activity status mapping and payload recognition are centralized rather than duplicated."}
-{"file":".trellis/tasks/archive/2026-10/09-21-handle-pi-information-stream-events/research/async-activity-contracts.md","reason":"Check stable ID correlation, terminal notification handling, grouped subagent updates, and the prohibition on prose parsing."}
-{"file":".trellis/tasks/archive/2026-10/09-21-handle-pi-information-stream-events/research/completion-review.md","reason":"Verify closure against exact passing regressions, unchanged protocol/domain inputs and the explicit accepted shelf decision."}

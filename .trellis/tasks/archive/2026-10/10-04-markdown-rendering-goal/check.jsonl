@@ -1,8 +1,0 @@
-{"file":".trellis/tasks/10-04-markdown-rendering-goal/prd.md","reason":"Existing ordinary-task acceptance and ownership; preserve missing-brief provenance without Goal activation"}
-{"file":".trellis/spec/backend/ui-module-guidelines.md","reason":"M3 transcript, identity and scroll compatibility"}
-{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Real rendered regression evidence"}
-{"file":".trellis/spec/backend/markdown-rendering-contract.md","reason":"Scoped executable rich-text and selection contracts"}
-{"file":".trellis/tasks/10-04-markdown-rendering-goal/research/acceptance-review-2026-10-06.md","reason":"Historical REWORK and exact failed assertions; current source is bound to the later independent combined PASS"}
-{"file":".trellis/tasks/10-04-markdown-rendering-goal/research/registry-boundary-diagnosis-2026-10-07.md","reason":"Historical bounded diagnosis, unchanged original assertions and preserved raw metadata/index exceptions"}
-{"file":".trellis/tasks/10-04-markdown-rendering-goal/research/acceptance-reconciliation-2026-10-08/p3-final-review.md","reason":"Final independent PASS for the20-path combined source and complete v4 gates"}
-{"file":".trellis/tasks/10-04-markdown-rendering-goal/archive-note.md","reason":"Verified completion, retained limitations and no-commit administrative closure"}

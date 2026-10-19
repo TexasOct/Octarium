@@ -5,15 +5,19 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-fn ui_path(relative: &str) -> PathBuf {
-    if let Some(relative) = relative.strip_prefix("../sessions/") {
-        return member_source("minipi-backend", &format!("sessions/{relative}"));
-    }
-    Path::new(option_env!("CARGO_MANIFEST_DIR").unwrap_or("."))
-        .join("src")
-        .join("ui")
-        .join(relative)
-}
+const UI_CRATES: &[&str] = &[
+    "minipi-ui",
+    "minipi-text-ui",
+    "minipi-terminal-ui",
+    "minipi-shell-ui",
+    "minipi-sessions-ui",
+    "minipi-workspace-ui",
+    "minipi-files-ui",
+    "minipi-settings-ui",
+    "minipi-subagents-ui",
+    "minipi-app-ui",
+    "minipi-syntax",
+];
 
 fn member_source(member: &str, relative: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -167,7 +171,11 @@ fn service_dependencies_are_ui_neutral(input: &str) -> bool {
 }
 
 fn exposes_open_app(words: &[String]) -> bool {
-    if has_sequence(words, &["pub", "fn", "open_app"]) {
+    exposes_public_entry(words, "open_app")
+}
+
+fn exposes_public_entry(words: &[String], name: &str) -> bool {
+    if has_sequence(words, &["pub", "fn", name]) {
         return true;
     }
     words.windows(2).enumerate().any(|(index, window)| {
@@ -179,7 +187,7 @@ fn exposes_open_app(words: &[String]) -> bool {
             return false;
         };
         statement[..end].iter().enumerate().any(|(index, word)| {
-            word == "open_app" && [";", ",", "}"].contains(&statement[index + 1].as_str())
+            word == name && [";", ",", "}"].contains(&statement[index + 1].as_str())
         })
     })
 }
@@ -402,17 +410,17 @@ fn public_open_app_guard_requires_a_public_entry() {
 
 #[test]
 fn root_is_a_real_thin_facade() {
-    let path = ui_path("../ui.rs");
+    let path = member_source("minipi-app-ui", "lib.rs");
     let text = source(&path);
     let words = tokens(&text);
     for name in [
         "app",
-        "launch",
-        "shell",
-        "workspace",
-        "sessions",
-        "settings",
-        "components",
+        "background",
+        "client",
+        "lifecycle",
+        "persistence",
+        "ports",
+        "startup",
     ] {
         assert!(
             has_sequence(&words, &["mod", name, ";"]),
@@ -422,7 +430,7 @@ fn root_is_a_real_thin_facade() {
     }
     assert!(
         !has_sequence(&words, &["struct", "AppView"]),
-        "AppView belongs in ui/app.rs"
+        "AppView belongs in minipi-app-ui/src/app.rs"
     );
     assert!(
         !words
@@ -431,11 +439,19 @@ fn root_is_a_real_thin_facade() {
             .any(|(a, b)| a == "impl" && b == "AppView"),
         "AppView impls belong below the facade"
     );
-    assert!(
-        exposes_open_app(&words),
-        "{} must publicly declare or re-export open_app",
-        path.display()
-    );
+    // The decomposed root is constructed by Desktop using these typed exports.
+    // This checks the App UI boundary, not the deferred native launcher wiring.
+    for entry in ["AppView", "RootStartupResources"] {
+        assert!(
+            exposes_public_entry(&words, entry),
+            "{} must publicly re-export {entry}",
+            path.display()
+        );
+    }
+    assert!(has_sequence(
+        &tokens(&source(&member_source("minipi-app-ui", "app.rs"))),
+        &["pub", "fn", "new"]
+    ));
     let meaningful_lines = code_only(&text)
         .lines()
         .filter(|line| !line.trim().is_empty())
@@ -449,7 +465,10 @@ fn root_is_a_real_thin_facade() {
 
 #[test]
 fn ui_uses_modules_without_implementation_includes() {
-    for file in std::iter::once(ui_path("../ui.rs")).chain(rust_files(&ui_path(""))) {
+    for file in UI_CRATES
+        .iter()
+        .flat_map(|owner| rust_files(&member_source(owner, "")))
+    {
         assert!(
             production_include_free(&source(&file)),
             "{} must use Rust modules, not include! implementation shards",
@@ -460,18 +479,36 @@ fn ui_uses_modules_without_implementation_includes() {
 
 #[test]
 fn old_flat_ui_owners_are_gone() {
+    for owner in UI_CRATES {
+        for name in [
+            "session_controller.rs",
+            "session_panel.rs",
+            "session_resource.rs",
+            "workspace_dock.rs",
+            "workspace_navigator.rs",
+            "appearance.rs",
+            "ui.rs",
+            "ui",
+        ] {
+            let path = member_source(owner, name);
+            assert!(
+                !path.exists(),
+                "move the obsolete owner or wrapper out of {}",
+                path.display()
+            );
+        }
+    }
     for name in [
-        "session_controller",
-        "session_panel",
-        "session_resource",
-        "workspace_dock",
-        "workspace_navigator",
-        "appearance",
+        "panel/markdown.rs",
+        "panel/markdown",
+        "panel/retained_text.rs",
+        "panel/retained_text",
+        "panel/observed_stream.rs",
     ] {
-        let path = ui_path(&format!("{name}.rs"));
+        let path = member_source("minipi-sessions-ui", name);
         assert!(
             !path.exists(),
-            "move the flat owner out of {}",
+            "{} belongs to the Text or Subagents owner",
             path.display()
         );
     }
@@ -480,47 +517,54 @@ fn old_flat_ui_owners_are_gone() {
 #[test]
 fn reviewed_feature_hierarchy_exists() {
     let required = [
-        "app.rs",
-        "launch.rs",
-        "shell.rs",
-        "shell/layout.rs",
-        "shell/chrome.rs",
-        "shell/background.rs",
-        "shell/close.rs",
-        "shell/persistence.rs",
-        "shell/notices.rs",
-        "workspace.rs",
-        "workspace/navigator.rs",
-        "workspace/switch.rs",
-        "workspace/dock.rs",
-        "workspace/files.rs",
-        "sessions.rs",
-        "sessions/catalog.rs",
-        "sessions/sidebar.rs",
-        "sessions/controller.rs",
-        "sessions/resource.rs",
-        "sessions/panel.rs",
-        "sessions/controller/commands.rs",
-        "sessions/controller/runtime.rs",
-        "sessions/controller/lifecycle.rs",
-        "sessions/controller/projection.rs",
-        "../sessions/resource.rs",
-        "../sessions/resource/state.rs",
-        "../sessions/resource/routing.rs",
-        "../sessions/resource/workspace.rs",
-        "sessions/panel/transcript.rs",
-        "sessions/panel/rows.rs",
-        "sessions/panel/composer.rs",
-        "sessions/panel/activity.rs",
-        "sessions/panel/extensions.rs",
-        "settings.rs",
-        "settings/appearance.rs",
-        "components.rs",
+        ("minipi-app-ui", "app.rs"),
+        ("minipi-app-ui", "startup.rs"),
+        ("minipi-app-ui", "background.rs"),
+        ("minipi-app-ui", "lifecycle.rs"),
+        ("minipi-app-ui", "persistence.rs"),
+        ("minipi-shell-ui", "view.rs"),
+        ("minipi-shell-ui", "geometry.rs"),
+        ("minipi-shell-ui", "chrome.rs"),
+        ("minipi-shell-ui", "notices.rs"),
+        ("minipi-workspace-ui", "navigation.rs"),
+        ("minipi-workspace-ui", "dock.rs"),
+        ("minipi-workspace-ui", "registration.rs"),
+        ("minipi-workspace-ui", "snapshot.rs"),
+        ("minipi-sessions-ui", "controller.rs"),
+        ("minipi-sessions-ui", "resource.rs"),
+        ("minipi-sessions-ui", "panel.rs"),
+        ("minipi-sessions-ui", "controller/commands.rs"),
+        ("minipi-sessions-ui", "controller/runtime.rs"),
+        ("minipi-sessions-ui", "controller/lifecycle.rs"),
+        ("minipi-sessions-ui", "controller/projection.rs"),
+        ("minipi-subagents-ui", "stream.rs"),
+        ("minipi-sessions-ui", "panel/composer.rs"),
+        ("minipi-sessions-ui", "panel/activity.rs"),
+        ("minipi-sessions-ui", "panel/extensions.rs"),
+        ("minipi-backend", "sessions/resource.rs"),
+        ("minipi-backend", "sessions/resource/state.rs"),
+        ("minipi-backend", "sessions/resource/routing.rs"),
+        ("minipi-backend", "sessions/resource/workspace.rs"),
+        ("minipi-files-ui", "editor.rs"),
+        ("minipi-files-ui", "navigator.rs"),
+        ("minipi-files-ui", "surface.rs"),
+        ("minipi-settings-ui", "state.rs"),
+        ("minipi-settings-ui", "view.rs"),
+        ("minipi-text-ui", "document.rs"),
+        ("minipi-text-ui", "markdown.rs"),
+        ("minipi-text-ui", "retained_text.rs"),
+        ("minipi-terminal-ui", "panel.rs"),
+        ("minipi-terminal-ui", "lifecycle.rs"),
+        ("minipi-terminal-ui", "settlement.rs"),
+        ("minipi-subagents-ui", "subagents.rs"),
+        ("minipi-subagents-ui", "browser.rs"),
+        ("minipi-syntax", "registry.rs"),
+        ("minipi-ui", "components.rs"),
     ];
     let missing: Vec<_> = required
         .iter()
-        .filter(|name| !ui_path(name).is_file())
-        .copied()
+        .filter(|(owner, name)| !member_source(owner, name).is_file())
+        .map(|(owner, name)| format!("{owner}/src/{name}"))
         .collect();
     assert!(
         missing.is_empty(),
@@ -531,7 +575,7 @@ fn reviewed_feature_hierarchy_exists() {
 
 #[test]
 fn shared_components_have_feature_consumers_without_reverse_dependencies() {
-    let component_files = rust_files(&ui_path("components"));
+    let component_files = rust_files(&member_source("minipi-ui", "components"));
     assert!(
         component_files
             .iter()
@@ -539,14 +583,21 @@ fn shared_components_have_feature_consumers_without_reverse_dependencies() {
         "components needs an extracted, reusable implementation"
     );
     let mut consumers: HashMap<String, HashSet<String>> = HashMap::new();
-    for branch in ["app.rs", "shell", "workspace", "sessions", "settings"] {
-        let branch_path = ui_path(branch);
-        let files = if branch_path.is_file() {
-            vec![branch_path]
-        } else {
-            rust_files(&branch_path)
-        };
-        for file in files {
+    for branch in UI_CRATES
+        .iter()
+        .copied()
+        .filter(|owner| !["minipi-ui", "minipi-syntax"].contains(owner))
+    {
+        for file in rust_files(&member_source(branch, ""))
+            .into_iter()
+            .filter(|file| {
+                !file
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("original_")
+            })
+        {
             let words = tokens(&source(&file));
             for (index, window) in words.windows(4).enumerate() {
                 if window[0] != "components" || window[1] != ":" || window[2] != ":" {
@@ -579,7 +630,7 @@ fn shared_components_have_feature_consumers_without_reverse_dependencies() {
     }
     assert!(
         consumers.values().any(|branches| branches.len() >= 2),
-        "a shared component path must be used by at least two UI feature branches (app, shell, workspace, sessions, settings)"
+        "a shared component path must be used by at least two UI feature crates"
     );
     for file in component_files {
         let words = tokens(&source(&file));
@@ -587,6 +638,17 @@ fn shared_components_have_feature_consumers_without_reverse_dependencies() {
             assert!(
                 !words.iter().any(|word| word == forbidden),
                 "{} must not depend on {forbidden}",
+                file.display()
+            );
+        }
+        for owner in UI_CRATES
+            .iter()
+            .filter(|owner| **owner != "minipi-ui" && **owner != "minipi-syntax")
+        {
+            let name = owner.replace('-', "_");
+            assert!(
+                !words.contains(&name),
+                "{} must not depend on feature crate {owner}",
                 file.display()
             );
         }
@@ -614,4 +676,97 @@ fn shared_components_have_feature_consumers_without_reverse_dependencies() {
             file.display()
         );
     }
+}
+
+#[test]
+fn shared_panel_codec_has_no_host_dependency_and_serves_feature_panels() {
+    let facade = source(&member_source("minipi-ui", "panel.rs"));
+    assert!(has_sequence(
+        &tokens(&facade),
+        &["pub", "fn", "encode_panel_state"]
+    ));
+    for file in [member_source("minipi-ui", "panel.rs")] {
+        let words = tokens(&source(&file));
+        for forbidden in [
+            "minipi_backend",
+            "minipi_pi",
+            "minipi_workspace_ui",
+            "AppView",
+        ] {
+            assert!(
+                !words.iter().any(|word| word == forbidden),
+                "{} must not depend on {forbidden}",
+                file.display()
+            );
+        }
+    }
+    // Check actual mounted callers. Files exposes FilesSurface, not a Dock
+    // panel; its former original_panel.rs preservation source is absent.
+    for (owner, panel) in [
+        ("minipi-sessions-ui", "panel.rs"),
+        ("minipi-subagents-ui", "panel.rs"),
+        ("minipi-terminal-ui", "panel.rs"),
+    ] {
+        let text = source(&member_source(owner, panel));
+        let words = tokens(&text);
+        assert!(
+            has_sequence(
+                &words,
+                &[
+                    "minipi_ui",
+                    ":",
+                    ":",
+                    "panel",
+                    ":",
+                    ":",
+                    "encode_panel_state"
+                ]
+            ),
+            "{owner} must reference the shared panel codec"
+        );
+        assert!(
+            has_sequence(&words, &["encode_panel_state", "("]),
+            "{owner} must call the shared panel codec"
+        );
+        assert!(
+            !has_sequence(&words, &["fn", "encode_panel_state"]),
+            "{owner} must not duplicate the shared panel codec"
+        );
+        assert!(!text.contains("crate::ui::workspace::snapshot::encode_panel_state"));
+    }
+    let workspace = source(&member_source("minipi-workspace-ui", "snapshot.rs"));
+    assert!(!has_sequence(
+        &tokens(&workspace),
+        &["fn", "encode_panel_state"]
+    ));
+}
+
+#[test]
+fn client_session_presentation_stores_observations_without_execution_authority() {
+    let text = source(&member_source("minipi-sessions-ui", "resource/client.rs"));
+    let words = tokens(&text);
+    for forbidden in [
+        "minipi_backend",
+        "minipi_pi",
+        "SessionResource",
+        "RuntimeSupervisor",
+        "ConversationState",
+        "RpcResponse",
+        "apply_pi_event",
+        "route_runtime_event",
+        "apply_history_batch",
+    ] {
+        assert!(
+            !words.iter().any(|word| word == forbidden),
+            "client presentation must not own {forbidden}"
+        );
+    }
+    assert!(has_sequence(
+        &words,
+        &["snapshot", ":", "Option", "<", "SessionSnapshot", ">"]
+    ));
+    assert!(has_sequence(
+        &words,
+        &["TranscriptRead", ":", ":", "from_snapshot"]
+    ));
 }

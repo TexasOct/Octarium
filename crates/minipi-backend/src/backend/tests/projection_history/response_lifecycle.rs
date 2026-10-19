@@ -1,0 +1,445 @@
+//! Genuine accepted-response lifecycle and public projection regressions.
+use super::*;
+use minipi_api::{SessionKey, SubscriptionPoll};
+
+fn refresh(h: &mut Harness, key: &SessionKey) -> u64 {
+    let before = public_snapshot(h, key).settings.context;
+    let handle = h
+        .backend
+        .command(Command::Settings {
+            session: key.clone(),
+            intent: minipi_api::commands::SettingsIntent::Refresh,
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    assert!(matches!(
+        handle.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(_))
+    ));
+    let context = public_snapshot(h, key).settings.context;
+    assert!(
+        context > before,
+        "the real refresh owns a new selection context"
+    );
+    context
+}
+
+fn bash_after_refresh(success: bool) {
+    let (mut h, key, generation) = started_for_projection();
+    h.settle_attached_settings(&key);
+    let request = h
+        .worker
+        .state
+        .runtime
+        .send_command(&key.session, json!({"type":"bash","command":"ls"}))
+        .unwrap();
+    deliver(
+        &mut h,
+        vec![event(
+            &key,
+            generation,
+            PiEvent::BashUpdate {
+                raw: json!({"id":request.clone()}),
+            },
+        )],
+    );
+    let before_context = public_snapshot(&mut h, &key).settings.context;
+    let context = refresh(&mut h, &key);
+    assert_ne!(context, before_context);
+    let before = public_snapshot(&mut h, &key);
+    assert_eq!(
+        before.conversation.activities[&request].state,
+        ActivityState::Running
+    );
+    let observation = h.backend.snapshot_subscribe(vec![], None).unwrap();
+    let output = json!({"output":"exact output\n中文","exitCode":if success {0} else {1}});
+    deliver(
+        &mut h,
+        vec![response(
+            &key,
+            generation,
+            &request,
+            "bash",
+            success,
+            Some(output.clone()),
+            if success { None } else { Some("bash denied") },
+        )],
+    );
+    // Query, retained bootstrap and the actual SessionChanged subscription must
+    // all carry the same real completion, not merely an internal mutation.
+    let after = projection_equivalence(&mut h, &key, &observation.subscription);
+    assert_eq!(after.generation, Some(generation));
+    assert_eq!(
+        after.conversation.activities[&request].state,
+        if success {
+            ActivityState::Succeeded
+        } else {
+            ActivityState::Failed
+        }
+    );
+    assert_eq!(after.conversation.activities[&request].latest, Some(output));
+    assert!(after.revision > before.revision);
+    assert_eq!(
+        format!("{:?}", after.settings),
+        format!("{:?}", before.settings)
+    );
+    if !success {
+        assert!(after.conversation.timeline.iter().any(|item| matches!(item,
+            crate::domain::TimelineItem::Diagnostic { message, .. }
+                if message == "Pi command bash failed: bash denied")));
+    }
+    deliver(
+        &mut h,
+        vec![response(
+            &key,
+            generation,
+            &request,
+            "get_state",
+            !success,
+            Some(json!({"output":"duplicate wrong output"})),
+            Some("duplicate"),
+        )],
+    );
+    let duplicate = public_snapshot(&mut h, &key);
+    assert_eq!(format!("{duplicate:?}"), format!("{after:?}"));
+    assert!(matches!(
+        observation.subscription.try_poll().unwrap(),
+        SubscriptionPoll::Empty
+    ));
+}
+
+#[test]
+fn successful_bash_after_selection_refresh_publishes_once() {
+    bash_after_refresh(true);
+}
+
+#[test]
+fn failed_bash_after_selection_refresh_publishes_exact_output_once() {
+    bash_after_refresh(false);
+}
+
+#[test]
+fn accepted_rename_failure_publishes_receipt_verb_and_fallback_once() {
+    for error in [Some("rename denied"), None] {
+        let (mut h, key, generation) = started_for_projection();
+        h.settle_attached_settings(&key);
+        let rename = h
+            .backend
+            .command(Command::RenameSession {
+                session: key.clone(),
+                name: "Retained rename".into(),
+            })
+            .unwrap();
+        h.worker.inner.run_once();
+        assert!(matches!(
+            rename.try_poll().unwrap(),
+            RequestPoll::Ready(Ok(_))
+        ));
+        let request = h.issued("set_session_name");
+        let before = public_snapshot(&mut h, &key);
+        let observation = h.backend.snapshot_subscribe(vec![], None).unwrap();
+        let entries = h.command_count("get_entries");
+        deliver(
+            &mut h,
+            vec![response(
+                &key,
+                generation,
+                &request,
+                "get_entries",
+                false,
+                None,
+                error,
+            )],
+        );
+        let after = projection_equivalence(&mut h, &key, &observation.subscription);
+        let expected = format!(
+            "Pi command set_session_name failed: {}",
+            error.unwrap_or("Pi rejected the request")
+        );
+        assert!(after.conversation.timeline.iter().any(|item| matches!(item,
+            crate::domain::TimelineItem::Diagnostic { message, .. } if message == &expected)));
+        assert_eq!(after.summary.name, before.summary.name);
+        assert_eq!(
+            format!("{:?}", after.settings),
+            format!("{:?}", before.settings)
+        );
+        assert_eq!(h.command_count("get_entries"), entries);
+        assert!(after.revision > before.revision);
+        deliver(
+            &mut h,
+            vec![response(
+                &key,
+                generation,
+                &request,
+                "set_session_name",
+                false,
+                None,
+                Some("duplicate"),
+            )],
+        );
+        assert_eq!(
+            format!("{:?}", public_snapshot(&mut h, &key)),
+            format!("{after:?}")
+        );
+        assert!(matches!(
+            observation.subscription.try_poll().unwrap(),
+            SubscriptionPoll::Empty
+        ));
+    }
+}
+
+#[test]
+fn stale_selection_responses_cannot_change_the_new_refresh_or_send_followup_reads() {
+    for kind in [
+        "get_state",
+        "set_model",
+        "set_thinking_level",
+        "get_available_models",
+        "get_available_thinking_levels",
+    ] {
+        let (mut h, key, generation) = started_for_projection();
+        h.settle_attached_settings(&key);
+        let mut command = json!({"type":kind});
+        if kind == "set_model" {
+            command["provider"] = json!("p");
+            command["modelId"] = json!("stale");
+        } else if kind == "set_thinking_level" {
+            command["level"] = json!("low");
+        }
+        let request = h
+            .worker
+            .state
+            .runtime
+            .send_command(&key.session, command)
+            .unwrap();
+        refresh(&mut h, &key);
+        let before = public_snapshot(&mut h, &key);
+        let observation = h.backend.snapshot_subscribe(vec![], None).unwrap();
+        let states = h.command_count("get_state");
+        let data = match kind {
+            "get_state" => Some(
+                json!({"sessionId":key.session.0,"sessionName":"stale title",
+                "model":{"provider":"p","id":"stale","name":"Stale","reasoning":false},"thinkingLevel":"low"}),
+            ),
+            "set_model" => {
+                Some(json!({"provider":"p","id":"stale","name":"Stale","reasoning":false}))
+            }
+            "get_available_models" => Some(
+                json!({"models":[{"provider":"p","id":"stale","name":"Stale","reasoning":false}]}),
+            ),
+            "get_available_thinking_levels" => Some(json!({"levels":["off"]})),
+            _ => None,
+        };
+        deliver(
+            &mut h,
+            vec![response(&key, generation, &request, kind, true, data, None)],
+        );
+        assert_eq!(
+            format!("{:?}", public_snapshot(&mut h, &key)),
+            format!("{before:?}")
+        );
+        assert_eq!(h.command_count("get_state"), states);
+        assert!(matches!(
+            observation.subscription.try_poll().unwrap(),
+            SubscriptionPoll::Empty
+        ));
+    }
+}
+
+#[test]
+fn accepted_history_survives_refresh_context_without_confirming_new_selection() {
+    let (mut h, key, generation) = started_for_projection();
+    h.settle_attached_settings(&key);
+    let request = h
+        .worker
+        .state
+        .runtime
+        .send_command(&key.session, json!({"type":"get_entries"}))
+        .unwrap();
+    refresh(&mut h, &key);
+    let before = public_snapshot(&mut h, &key);
+    let observation = h.backend.snapshot_subscribe(vec![], None).unwrap();
+    deliver(
+        &mut h,
+        vec![response(
+            &key,
+            generation,
+            &request,
+            "get_entries",
+            true,
+            Some(history(
+                json!([{"type":"message","id":"e1","message":{
+            "role":"user","content":"late exact history\n中文"}}]),
+                "e1",
+            )),
+            None,
+        )],
+    );
+    let after = projection_equivalence(&mut h, &key, &observation.subscription);
+    assert_eq!(after.conversation.last_entry_id.as_deref(), Some("e1"));
+    assert_eq!(
+        after.conversation.timeline.len(),
+        before.conversation.timeline.len() + 1
+    );
+    assert_eq!(after.settings.context, before.settings.context);
+    assert_eq!(
+        format!("{:?}", after.settings.confirmed),
+        format!("{:?}", before.settings.confirmed)
+    );
+    assert!(!after.settings.operation.as_ref().unwrap().history_done);
+}
+
+#[test]
+fn foreign_stale_and_quarantined_replies_never_complete_another_owned_activity() {
+    let (mut h, key, generation) = started_for_projection();
+    h.settle_attached_settings(&key);
+    let other = h.session_key("session-2");
+    h.worker.open_session(other.clone()).unwrap();
+    h.worker
+        .state
+        .runtime
+        .ensure_runtime(&other.session, RecordedSelection::default())
+        .unwrap();
+    h.run_jobs();
+    h.worker.inner.pump();
+    let other_generation = h.worker.state.runtime.generation(&other.session).unwrap();
+    h.settle_attached_settings(&other);
+    assert_ne!(generation, other_generation);
+    let request = h
+        .worker
+        .state
+        .runtime
+        .send_command(&key.session, json!({"type":"bash","command":"ls"}))
+        .unwrap();
+    deliver(
+        &mut h,
+        vec![event(
+            &key,
+            generation,
+            PiEvent::BashUpdate {
+                raw: json!({"id":request.clone()}),
+            },
+        )],
+    );
+    let before = public_snapshot(&mut h, &key);
+    let other_before = public_snapshot(&mut h, &other);
+    let observation = h.backend.snapshot_subscribe(vec![], None).unwrap();
+    deliver(
+        &mut h,
+        vec![
+            response(
+                &other,
+                other_generation,
+                &request,
+                "bash",
+                true,
+                Some(json!({"output":"foreign"})),
+                None,
+            ),
+            response(
+                &key,
+                other_generation,
+                &request,
+                "bash",
+                true,
+                Some(json!({"output":"stale"})),
+                None,
+            ),
+        ],
+    );
+    assert_eq!(
+        format!("{:?}", public_snapshot(&mut h, &key)),
+        format!("{before:?}")
+    );
+    assert_eq!(
+        format!("{:?}", public_snapshot(&mut h, &other)),
+        format!("{other_before:?}")
+    );
+    assert!(matches!(
+        observation.subscription.try_poll().unwrap(),
+        SubscriptionPoll::Empty
+    ));
+    deliver(
+        &mut h,
+        vec![response(
+            &key,
+            generation,
+            &request,
+            "bash",
+            true,
+            Some(json!({"output":"accepted"})),
+            None,
+        )],
+    );
+    let accepted = projection_equivalence(&mut h, &key, &observation.subscription);
+    assert_eq!(
+        accepted.conversation.activities[&request].state,
+        ActivityState::Succeeded
+    );
+    assert_eq!(
+        accepted.conversation.activities[&request].latest,
+        Some(json!({"output":"accepted"}))
+    );
+
+    let blocked = h
+        .worker
+        .state
+        .runtime
+        .send_command(&key.session, json!({"type":"bash","command":"ls"}))
+        .unwrap();
+    deliver(
+        &mut h,
+        vec![event(
+            &key,
+            generation,
+            PiEvent::BashUpdate {
+                raw: json!({"id":blocked.clone()}),
+            },
+        )],
+    );
+    let state = h
+        .worker
+        .state
+        .runtime
+        .send_command(&key.session, json!({"type":"get_state"}))
+        .unwrap();
+    deliver(
+        &mut h,
+        vec![
+            response(
+                &key,
+                generation,
+                &state,
+                "get_state",
+                true,
+                Some(json!({"sessionId":other.session.0})),
+                None,
+            ),
+            response(
+                &key,
+                generation,
+                &blocked,
+                "bash",
+                true,
+                Some(json!({"output":"quarantined"})),
+                None,
+            ),
+        ],
+    );
+    let quarantined = projection_equivalence(&mut h, &key, &observation.subscription);
+    assert!(matches!(
+        quarantined.runtime,
+        crate::domain::RuntimeState::Crashed { .. }
+    ));
+    assert_eq!(
+        quarantined.conversation.activities[&blocked].state,
+        ActivityState::Running
+    );
+    assert_eq!(
+        quarantined.conversation.activities[&blocked].latest,
+        Some(json!({"id":blocked}))
+    );
+    // Complete the actual already-scheduled stop; no synthetic release or ack.
+    h.run_jobs();
+    h.worker.inner.pump();
+}

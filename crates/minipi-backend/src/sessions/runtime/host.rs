@@ -7,7 +7,7 @@ use std::time::Instant;
 use crate::sessions::resource::ComposerMode;
 use minipi_domain::session::{DraftMode, PromptImage};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AcceptedPrompt {
     pub request_id: String,
     pub text: String,
@@ -75,6 +75,8 @@ pub struct SessionRuntimeHost<F> {
     pub pending_prompt: Option<PendingIntent>,
     /// Retained until refusal, immediate acceptance, consumption, or correlated clear.
     pub accepted_prompts: Vec<AcceptedPrompt>,
+    pub(crate) queue_ids: HashMap<String, std::num::NonZeroU64>,
+    next_queue_id: u64,
 }
 
 impl<F> Default for SessionRuntimeHost<F> {
@@ -99,6 +101,8 @@ impl<F> Default for SessionRuntimeHost<F> {
             last_prompt_delivery: None,
             pending_prompt: None,
             accepted_prompts: Vec::new(),
+            queue_ids: HashMap::new(),
+            next_queue_id: 0,
         }
     }
 }
@@ -112,9 +116,17 @@ impl<F> SessionRuntimeHost<F> {
         queue: bool,
         mode: ComposerMode,
     ) {
-        if images.is_empty() {
+        if images.is_empty() && !queue {
             return;
         }
+        self.next_queue_id = self
+            .next_queue_id
+            .checked_add(1)
+            .expect("queue identity exhausted");
+        self.queue_ids.insert(
+            request_id.clone(),
+            std::num::NonZeroU64::new(self.next_queue_id).expect("nonzero sequence"),
+        );
         self.accepted_prompts.push(AcceptedPrompt {
             request_id,
             text,
@@ -144,6 +156,7 @@ impl<F> SessionRuntimeHost<F> {
             None
         } else {
             let payload = self.accepted_prompts.remove(index);
+            self.queue_ids.remove(request);
             (!success).then_some(payload)
         }
     }
@@ -190,6 +203,7 @@ impl<F> SessionRuntimeHost<F> {
 
     pub fn consume_prompt_request(&mut self, request: &str) {
         self.accepted_prompts.retain(|p| p.request_id != request);
+        self.queue_ids.remove(request);
     }
 
     pub fn cleared_images(
@@ -209,11 +223,97 @@ impl<F> SessionRuntimeHost<F> {
                     .iter()
                     .position(|p| p.queued && p.slot == slot && p.text.trim() == text)
                 {
-                    images.extend(self.accepted_prompts.remove(index).images);
+                    let p = self.accepted_prompts.remove(index);
+                    self.queue_ids.remove(&p.request_id);
+                    images.extend(p.images);
                 }
             }
         }
         (steer, follow)
+    }
+
+    /// Exact sources are authoritative only after a complete ordered proof in
+    /// both slots. Partial caption matches cannot identify duplicate payloads.
+    pub fn cleared_payload(
+        &mut self,
+        steering: Vec<String>,
+        follow_up: Vec<String>,
+    ) -> minipi_api::QueuedText {
+        let proven = [
+            (DraftMode::Steer, &steering),
+            (DraftMode::FollowUp, &follow_up),
+        ]
+        .iter()
+        .all(|(slot, texts)| {
+            let owned: Vec<_> = self
+                .accepted_prompts
+                .iter()
+                .filter(|p| p.queued && p.slot == *slot)
+                .collect();
+            owned.len() == texts.len()
+                && owned
+                    .iter()
+                    .zip(texts.iter())
+                    .all(|(p, t)| p.text.trim() == t)
+        });
+        if !proven {
+            let mut result = minipi_api::QueuedText::default();
+            for (slot, returned, texts, images) in [
+                (
+                    DraftMode::Steer,
+                    steering,
+                    &mut result.steering,
+                    &mut result.steering_images,
+                ),
+                (
+                    DraftMode::FollowUp,
+                    follow_up,
+                    &mut result.follow_up,
+                    &mut result.follow_up_images,
+                ),
+            ] {
+                let mut recovered = Vec::new();
+                for text in returned {
+                    let mut matched = false;
+                    while let Some(index) = self
+                        .accepted_prompts
+                        .iter()
+                        .position(|p| p.queued && p.slot == slot && p.text.trim() == text)
+                    {
+                        let p = self.accepted_prompts.remove(index);
+                        self.queue_ids.remove(&p.request_id);
+                        recovered.push(p.text.trim().to_owned());
+                        texts.push(p.text);
+                        images.extend(p.images);
+                        matched = true;
+                    }
+                    if !matched && !recovered.contains(&text) {
+                        texts.push(text);
+                    }
+                }
+            }
+            return result;
+        }
+        let mut result = minipi_api::QueuedText::default();
+        self.accepted_prompts.retain(|p| {
+            if !p.queued {
+                return true;
+            }
+            let (texts, images) = match p.slot {
+                DraftMode::Steer => (&mut result.steering, &mut result.steering_images),
+                DraftMode::FollowUp => (&mut result.follow_up, &mut result.follow_up_images),
+                DraftMode::Prompt => return true,
+            };
+            texts.push(p.text.clone());
+            images.extend(p.images.iter().cloned());
+            false
+        });
+        self.queue_ids.retain(|request, _| {
+            self.accepted_prompts
+                .iter()
+                .any(|p| &p.request_id == request)
+        });
+        result
     }
 
     /// Reserve a start once. Only its matching outcome may clear the slot.
@@ -267,6 +367,7 @@ impl<F> SessionRuntimeHost<F> {
 
     pub fn clear_after_exit(&mut self) {
         self.accepted_prompts.clear();
+        self.queue_ids.clear();
         self.pending_settings = None;
         self.pending_settings_deadline = None;
         self.history_refresh = false;
@@ -308,6 +409,9 @@ impl<F> SessionRuntimeHost<F> {
         self.last_feedback = None;
     }
 }
+
+#[cfg(test)]
+mod queue_items;
 
 #[cfg(test)]
 mod tests {

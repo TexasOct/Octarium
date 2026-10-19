@@ -14,6 +14,12 @@ pub enum Query {
         session: SessionKey,
         since: Option<String>,
     },
+    /// Reads scoped saved history while leaving retained-session membership
+    /// unchanged. The Backend validates the source and owns the read lifecycle.
+    PreviewSessionHistory {
+        session: SessionKey,
+        source: std::path::PathBuf,
+    },
     Settings {
         session: SessionKey,
     },
@@ -52,6 +58,8 @@ pub enum QueryResult {
     Sessions(Vec<SessionRecord>),
     Session(Box<SessionSnapshot>),
     History(minipi_domain::session::history::HistoryBatch),
+    /// Polls and retained receipts share the worker-projected immutable history.
+    SessionHistoryPreview(std::sync::Arc<crate::history_preview::SessionHistoryPreview>),
     Settings(Box<SettingsSnapshot>),
     FileResolved(FileKey),
     Directory(Vec<DirectoryEntry>),

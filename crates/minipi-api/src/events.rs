@@ -158,6 +158,51 @@ impl<S: Clone + Send + 'static, T: Clone + Send + 'static> EventHub<S, T> {
         }
         Ok(cursor)
     }
+    /// Worker-only full replacement after the previous event stream lost state.
+    ///
+    /// The replacement and invalidation of existing listeners commit under one
+    /// lock, without fabricating an event. `replace` receives the next committed
+    /// cursor so snapshots that embed a cursor can keep it consistent. Like a
+    /// publish closure, it must not re-enter this hub.
+    ///
+    /// Existing subscriptions remain `ResyncRequired` until replaced by a fresh
+    /// snapshot/subscription. Wakes run after the hub and listener locks release.
+    pub fn replace_snapshot_and_require_resync(
+        &self,
+        replace: impl FnOnce(&EventCursor) -> S,
+    ) -> Result<EventCursor, BackendError> {
+        let mut hub = self.inner.lock().map_err(|_| failed())?;
+        if hub.closed {
+            return Err(BackendError::new(
+                ErrorCode::Closed,
+                "event service is closed",
+            ));
+        }
+        let revision = hub
+            .cursor
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| BackendError::new(ErrorCode::Closed, "event revision exhausted"))?;
+        let mut cursor = hub.cursor.clone();
+        cursor.revision = revision;
+        let snapshot = replace(&cursor);
+        hub.snapshot = snapshot;
+        hub.cursor = cursor.clone();
+        let mut wakes = Vec::new();
+        for listener in hub.listeners.values() {
+            let mut listener = listener.lock().map_err(|_| failed())?;
+            listener.queue.clear();
+            listener.lagged = true;
+            if let Some(wake) = &listener.wake {
+                wakes.push(wake.clone());
+            }
+        }
+        drop(hub);
+        for wake in wakes {
+            wake();
+        }
+        Ok(cursor)
+    }
     pub fn close(&self) -> Result<(), BackendError> {
         let mut hub = self.inner.lock().map_err(|_| failed())?;
         hub.closed = true;
@@ -205,3 +250,6 @@ impl<T> Drop for Subscription<T> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

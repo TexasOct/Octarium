@@ -17,6 +17,7 @@ use crate::domain::workspace::{
 pub const MAX_PREVIEW_BYTES: u64 = 1024 * 1024;
 pub const MAX_EDITABLE_BYTES: u64 = 1024 * 1024;
 pub const MAX_EDITABLE_LOGICAL_LINES: usize = 50_000;
+pub(crate) const DEFAULT_HISTORY_PREVIEW_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq)]
 enum PreviewRead {
@@ -225,6 +226,55 @@ impl WorkspaceService {
         }
     }
 
+    /// Resolves an explicit editor target. Absolute targets can belong outside
+    /// the workspace; navigator resolution through `file_id` stays contained.
+    pub fn editor_file_id(
+        &self,
+        target: &WorkspaceFileId,
+    ) -> Result<WorkspaceFileId, WorkspaceError> {
+        let path = target.as_path();
+        if !path.is_absolute() {
+            return self.file_id(path);
+        }
+        let canonical = canonical_or_missing(path)?;
+        if let Ok(relative) = canonical.strip_prefix(&self.root) {
+            return self.file_id(relative);
+        }
+        let external =
+            WorkspaceFileId::from_absolute_path(canonical).map_err(|_| WorkspaceError::Denied)?;
+        match self.external_file_service(&external) {
+            Ok((service, relative)) => {
+                service.file_id(relative.as_path())?;
+            }
+            Err(WorkspaceError::Missing) => {}
+            Err(error) => return Err(error),
+        }
+        Ok(external)
+    }
+
+    /// Reuse the contained file operations against the explicit file's parent.
+    /// Reject parent substitution rather than following a later symlink to a
+    /// different directory. This does not add an external tree to the workspace.
+    fn external_file_service(
+        &self,
+        file: &WorkspaceFileId,
+    ) -> Result<(Self, WorkspaceFileId), WorkspaceError> {
+        let path = file.as_path();
+        if !path.is_absolute() {
+            return Err(WorkspaceError::Denied);
+        }
+        let parent = path.parent().ok_or(WorkspaceError::Denied)?;
+        let name = path.file_name().ok_or(WorkspaceError::Denied)?;
+        fs::metadata(parent).map_err(map_io_error)?;
+        let service = Self::for_workspace(parent, self.workspace_id.clone())
+            .map_err(|error| WorkspaceError::Unreadable(error.to_string()))?;
+        if service.root() != parent {
+            return Err(WorkspaceError::Denied);
+        }
+        let relative = WorkspaceFileId::new(Path::new(name)).map_err(|_| WorkspaceError::Denied)?;
+        Ok((service, relative))
+    }
+
     /// Classifies a workspace-relative path against the live filesystem.
     ///
     /// [`WorkspaceRestoreResolver::restored_path_status`] is the trait view of
@@ -356,6 +406,35 @@ impl WorkspaceService {
         #[cfg(not(unix))]
         self.portable_validate_read_path(relative, &directory, &original)?;
         Ok(nodes)
+    }
+
+    /// Captures opaque history bytes through the verified root/handle policy.
+    /// Decoding must consume these bytes, never reopen the returned path.
+    pub(crate) fn capture_history_preview(
+        &self,
+        relative: &Path,
+        limit: u64,
+    ) -> Result<(PathBuf, Vec<u8>, FileFingerprint), FileOperationError> {
+        let (path, mut file) = self.verified_read_handle(relative, false, || {})
+            .map_err(FileOperationError::from)?;
+        let before = file.metadata().map_err(map_file_read_error)?;
+        if !before.is_file() { return Err(FileOperationError::NotRegularFile); }
+        if before.len() > limit {
+            return Err(FileOperationError::Oversized { size: before.len(), limit });
+        }
+        let sentinel = limit.checked_add(1).ok_or_else(|| FileOperationError::ReadFailed("history preview budget is exhausted".into()))?;
+        let mut bytes = Vec::new();
+        Read::by_ref(&mut file).take(sentinel).read_to_end(&mut bytes).map_err(map_file_read_error)?;
+        let after = file.metadata().map_err(map_file_read_error)?;
+        self.revalidate_read_handle(relative, &path, &file).map_err(FileOperationError::from)?;
+        if !same_snapshot(&before, &after) || !same_file(&before, &after) {
+            return Err(FileOperationError::ChangedDuringOperation);
+        }
+        if bytes.len() as u64 > limit || after.len() > limit {
+            return Err(FileOperationError::Oversized { size: after.len().max(bytes.len() as u64), limit });
+        }
+        let identity = fingerprint(&after, &bytes);
+        Ok((path, bytes, identity))
     }
 
     pub fn preview(&self, relative: impl AsRef<Path>) -> PreviewState {
@@ -558,6 +637,13 @@ impl WorkspaceService {
         workspace_id: &WorkspaceId,
         file_id: &WorkspaceFileId,
     ) -> Result<EditableText, FileOperationError> {
+        self.validate_workspace(workspace_id)?;
+        if file_id.as_path().is_absolute() {
+            let (service, relative) = self.external_file_service(file_id)?;
+            let mut loaded = service.load_editable_text(workspace_id, &relative)?;
+            loaded.file_id = file_id.clone();
+            return Ok(loaded);
+        }
         self.load_editable_text_with_pre_open(workspace_id, file_id, || {})
     }
 
@@ -614,6 +700,11 @@ impl WorkspaceService {
         workspace_id: &WorkspaceId,
         file_id: &WorkspaceFileId,
     ) -> Result<FileFingerprint, FileOperationError> {
+        self.validate_workspace(workspace_id)?;
+        if file_id.as_path().is_absolute() {
+            let (service, relative) = self.external_file_service(file_id)?;
+            return service.stat_file(workspace_id, &relative);
+        }
         self.stat_file_with_pre_open(workspace_id, file_id, || {})
     }
 
@@ -656,6 +747,11 @@ impl WorkspaceService {
         expected: &FileFingerprint,
         text: &str,
     ) -> Result<FileFingerprint, FileOperationError> {
+        self.validate_workspace(workspace_id)?;
+        if file_id.as_path().is_absolute() {
+            let (service, relative) = self.external_file_service(file_id)?;
+            return service.save_existing_file(workspace_id, &relative, expected, text);
+        }
         self.save_with_pre_replace(workspace_id, file_id, expected, text, || Ok(()))
     }
 
@@ -686,6 +782,11 @@ impl WorkspaceService {
         file_id: &WorkspaceFileId,
         text: &str,
     ) -> Result<FileFingerprint, FileOperationError> {
+        self.validate_workspace(workspace_id)?;
+        if file_id.as_path().is_absolute() {
+            let (service, relative) = self.external_file_service(file_id)?;
+            return service.recreate_missing_file_confirmed(workspace_id, &relative, text);
+        }
         self.recreate_with_pre_write(workspace_id, file_id, text, || Ok(()))
     }
 
@@ -1099,32 +1200,36 @@ impl WorkspaceService {
     }
 
     fn resolve_contained_or_missing(&self, relative: &Path) -> Result<PathBuf, WorkspaceError> {
-        let joined = self.root.join(relative);
-        let mut ancestor = Some(joined.as_path());
-        let mut suffix = Vec::new();
-        while let Some(candidate) = ancestor {
-            match candidate.canonicalize() {
-                Ok(canonical) => {
-                    return if canonical.starts_with(&self.root) {
-                        Ok(suffix
-                            .iter()
-                            .rev()
-                            .fold(canonical, |path, component| path.join(component)))
-                    } else {
-                        Err(WorkspaceError::Denied)
-                    };
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    if let Some(name) = candidate.file_name() {
-                        suffix.push(name.to_os_string());
-                    }
-                    ancestor = candidate.parent();
-                }
-                Err(error) => return Err(map_io_error(error)),
-            }
+        let canonical = canonical_or_missing(&self.root.join(relative))?;
+        if canonical.starts_with(&self.root) {
+            Ok(canonical)
+        } else {
+            Err(WorkspaceError::Denied)
         }
-        Err(WorkspaceError::Denied)
     }
+}
+
+fn canonical_or_missing(path: &Path) -> Result<PathBuf, WorkspaceError> {
+    let mut ancestor = Some(path);
+    let mut suffix = Vec::new();
+    while let Some(candidate) = ancestor {
+        match candidate.canonicalize() {
+            Ok(canonical) => {
+                return Ok(suffix
+                    .iter()
+                    .rev()
+                    .fold(canonical, |path, part| path.join(part)));
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                if let Some(name) = candidate.file_name() {
+                    suffix.push(name.to_os_string());
+                }
+                ancestor = candidate.parent();
+            }
+            Err(error) => return Err(map_io_error(error)),
+        }
+    }
+    Err(WorkspaceError::Denied)
 }
 
 impl From<WorkspaceError> for FileOperationError {
@@ -1154,13 +1259,22 @@ impl WorkspaceRestoreResolver for WorkspaceService {
         &self,
         path: &WorkspaceFileId,
     ) -> Result<WorkspaceFileId, RestorePathError> {
-        WorkspaceService::file_id(self, path.as_path()).map_err(restore_path_error)
+        self.editor_file_id(path).map_err(restore_path_error)
     }
 
     fn restored_path_status(
         &self,
         path: &WorkspaceFileId,
     ) -> Result<RestoredPathStatus, RestorePathError> {
+        if path.as_path().is_absolute() {
+            return match self.external_file_service(path) {
+                Ok((service, relative)) => {
+                    service.classify_path(&relative).map_err(restore_path_error)
+                }
+                Err(WorkspaceError::Missing) => Ok(RestoredPathStatus::Missing),
+                Err(error) => Err(restore_path_error(error)),
+            };
+        }
         WorkspaceService::classify_path(self, path).map_err(restore_path_error)
     }
 }

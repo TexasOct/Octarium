@@ -16,69 +16,16 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-pub const DOCK_STATE_VERSION: usize = 1;
+pub use minipi_domain::workspace::DOCK_STATE_VERSION;
 pub(crate) const STACK_PANEL_NAME: &str = "StackPanel";
 pub const TAB_PANEL_NAME: &str = "TabPanel";
 pub const MAX_SESSION_NAME_BYTES: usize = 256;
 pub const MAX_SESSION_DRAFT_BYTES: usize = 64 * 1024;
 pub const MAX_SESSION_MODEL_FIELD_BYTES: usize = 256;
 
-#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
-pub struct DockSnapshot {
-    #[serde(default)]
-    pub version: Option<usize>,
-    pub center: PanelSnapshot,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub left_dock: Option<SideDockSnapshot>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub right_dock: Option<SideDockSnapshot>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub bottom_dock: Option<SideDockSnapshot>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct PanelSnapshot {
-    pub panel_name: String,
-    pub children: Vec<PanelSnapshot>,
-    pub info: PanelSnapshotInfo,
-}
-
-impl Default for PanelSnapshot {
-    fn default() -> Self {
-        Self {
-            panel_name: String::new(),
-            children: Vec::new(),
-            info: PanelSnapshotInfo::Panel(Value::Null),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub enum PanelSnapshotInfo {
-    #[serde(rename = "stack")]
-    Stack { sizes: Vec<f32>, axis: usize },
-    #[serde(rename = "tabs")]
-    Tabs { active_index: usize },
-    #[serde(rename = "panel")]
-    Panel(Value),
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct SideDockSnapshot {
-    pub panel: PanelSnapshot,
-    pub placement: DockSidePlacement,
-    pub size: f32,
-    pub open: bool,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
-#[serde(rename_all = "lowercase")]
-pub enum DockSidePlacement {
-    Center,
-    Left,
-    Bottom,
-    Right,
-}
+pub use minipi_domain::workspace::{
+    DockSidePlacement, DockSnapshot, PanelSnapshot, PanelSnapshotInfo, SideDockSnapshot,
+};
 
 pub fn encode_panel_snapshot(payload: &WorkspacePanelPayload) -> PanelSnapshot {
     PanelSnapshot {
@@ -437,6 +384,9 @@ fn validate_snapshot(
     }
     let mut expanded = HashSet::new();
     for path in &snapshot.expanded_paths {
+        if path.as_path().is_absolute() {
+            return Err(WorkspaceRestoreError::InvalidExpandedPath(path.clone()));
+        }
         if !expanded.insert(path.clone()) {
             return Err(WorkspaceRestoreError::DuplicateExpandedPath(path.clone()));
         }
@@ -1364,5 +1314,38 @@ mod tests {
                 WorkspaceTabKey::subagents(owner)
             )]
         );
+    }
+    #[test]
+    fn workspace_browser_restores_without_any_session_and_is_never_pruned() {
+        let directory = tempdir().unwrap();
+        let resolver = resolver(&directory);
+        let panel = encode_panel_snapshot(&WorkspacePanelPayload::SubagentsBrowser);
+        let state = snapshot(&resolver, vec![panel.clone()]);
+        let wire = serde_json::to_value(&state).unwrap();
+        assert_eq!(
+            wire["dock"]["center"]["children"][0]["children"][0]["info"]["panel"],
+            json!({"kind":"subagents_browser"})
+        );
+        let decoded: WorkspaceSnapshot = serde_json::from_value(wire).unwrap();
+        let validated =
+            WorkspaceSnapshotAdapter::validate_for_restore(&decoded, &resolver, |_| false).unwrap();
+        assert_eq!(
+            validated.tabs(),
+            &[RestoredTabDescriptor::Available(
+                WorkspaceTabKey::SubagentsBrowser
+            )]
+        );
+        assert_eq!(validated.snapshot(), &state);
+        assert!(validated.snapshot().sessions.is_empty());
+        let mut pruned = state.dock.clone();
+        prune_subagent_panels(&mut pruned, |_| false);
+        assert_eq!(pruned, state.dock);
+        let duplicate = snapshot(&resolver, vec![panel.clone(), panel]);
+        assert!(matches!(
+            WorkspaceSnapshotAdapter::validate_structure(&duplicate),
+            Err(WorkspaceRestoreError::DuplicateLogicalTab(
+                WorkspaceTabKey::SubagentsBrowser
+            ))
+        ));
     }
 }

@@ -44,6 +44,43 @@ mod tests;
 
 pub use adapter::{RuntimeAdapter, WorkerJob, WorkerSpawner};
 
+/// Captured-byte decoder policy. Construction never invokes this callback.
+pub type HistoryPreviewReader = Arc<
+    dyn Fn(&Path, &SessionId, &[u8]) -> Result<crate::pi::history::saved::SavedHistory, String>
+        + Send
+        + Sync,
+>;
+
+#[derive(Clone)]
+pub struct HistoryPreviewPolicy {
+    pub(crate) max_bytes: u64,
+    pub(crate) reader: HistoryPreviewReader,
+}
+
+impl Default for HistoryPreviewPolicy {
+    fn default() -> Self {
+        Self {
+            max_bytes: crate::files::service::DEFAULT_HISTORY_PREVIEW_BYTES,
+            reader: Arc::new(|path, session, bytes| {
+                crate::pi::history::saved::read_saved_history_snapshot(path, session, bytes)
+                    .map_err(|error| error.to_string())
+            }),
+        }
+    }
+}
+
+impl HistoryPreviewPolicy {
+    pub fn with_max_bytes(mut self, max_bytes: u64) -> Self {
+        self.max_bytes = max_bytes;
+        self
+    }
+
+    /// The decoder receives only captured source data and expected identity.
+    pub fn new(max_bytes: u64, reader: HistoryPreviewReader) -> Self {
+        Self { max_bytes, reader }
+    }
+}
+
 /// Upper bound for one off-thread graceful stop before the runtime forces a kill.
 pub const STOP_TIMEOUT: Duration = Duration::from_millis(750);
 /// A start worker may be delayed by filesystem I/O or another session's stop.
@@ -117,6 +154,21 @@ pub struct StartOutcome {
     pub result: Result<u64, String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum StartAttemptFailure {
+    Failed(String),
+    Refused(ExecutionFeedback),
+    Retired,
+}
+
+/// Startup intent identity is distinct from a worker reservation token.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct StartAttemptObservation {
+    pub identity: u64,
+    pub worker_token: Option<u64>,
+    pub terminal: Option<Result<u64, StartAttemptFailure>>,
+}
+
 /// A closed session's start may still create a process on its worker. Keep the
 /// identity reserved across close/reopen until that exact generation is reaped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -166,6 +218,7 @@ pub enum RoutedExecutionEvent {
 /// Retained execution state for one open session identity.
 struct OwnedSession {
     host: SessionRuntimeHost<ExecutionFeedback>,
+    start_attempt: Option<StartAttemptObservation>,
     prompt_ready: Option<u64>,
     startup_selection: Option<RecordedSelection>,
     delivered_prompt_lease: Option<RuntimeLease>,
@@ -292,8 +345,12 @@ pub struct RuntimeService<A = RuntimeSupervisor> {
     deferred_starts: VecDeque<StartOutcome>,
     /// Monotonically increasing start-request token, matched by identity.
     next_start_token: u64,
+    next_start_attempt: u64,
     retiring_starts: HashMap<SessionId, RetiringStart>,
     workers: WorkerSpawner,
+    opening_executor: WorkerSpawner,
+    history_preview_policy: HistoryPreviewPolicy,
+    discovery_executor: Option<WorkerSpawner>,
     worker_wake: Option<Arc<dyn Fn() + Send + Sync>>,
     event_ready_wake: Arc<Mutex<Option<EventReadyWake>>>,
     producers: Arc<Mutex<ProducerState>>,
@@ -446,7 +503,11 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             start_rx,
             deferred_starts: VecDeque::new(),
             next_start_token: 0,
+            next_start_attempt: 0,
             retiring_starts: HashMap::new(),
+            opening_executor: workers.clone(),
+            history_preview_policy: HistoryPreviewPolicy::default(),
+            discovery_executor: None,
             workers,
             worker_wake: None,
             event_ready_wake: Arc::new(Mutex::new(None)),
@@ -543,6 +604,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             startup_selection: None,
             delivered_prompt_lease: None,
             prompt_failure: None,
+            start_attempt: None,
             workspace,
             generation: None,
             workspace_root: summary.workspace_root.clone(),
@@ -561,8 +623,36 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         &self.session_root
     }
 
+    /// Selects filesystem/catalog job execution before handing this service to
+    /// LocalBackend. Runtime start, poll and stop retain their original executor.
+    pub fn with_opening_executor(mut self, workers: WorkerSpawner) -> Self {
+        self.opening_executor = workers;
+        self
+    }
+
     pub(crate) fn opening_workers(&self) -> WorkerSpawner {
-        self.workers.clone()
+        self.opening_executor.clone()
+    }
+
+    pub fn with_history_preview_policy(mut self, policy: HistoryPreviewPolicy) -> Self {
+        self.history_preview_policy = policy;
+        self
+    }
+
+    pub(crate) fn history_preview_policy(&self) -> HistoryPreviewPolicy {
+        self.history_preview_policy.clone()
+    }
+
+    /// Overrides discovery execution; by default discovery uses the opening executor.
+    pub fn with_discovery_executor(mut self, workers: WorkerSpawner) -> Self {
+        self.discovery_executor = Some(workers);
+        self
+    }
+
+    pub(crate) fn discovery_workers(&self) -> WorkerSpawner {
+        self.discovery_executor
+            .clone()
+            .unwrap_or_else(|| self.opening_workers())
     }
 
     /// Exact generation receipt for this session, scoped by backend/service and
@@ -763,7 +853,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .get(id)
             .and_then(|owned| owned.host.pending.get(request))
             .is_none_or(|receipt| {
-                !matches!(receipt.kind.as_str(), "clear_queue" | "abort")
+                !matches!(receipt.kind.as_str(), "clear_queue" | "abort" | "prompt")
                     || command.is_none_or(|command| command == receipt.kind)
             })
     }
@@ -788,6 +878,23 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 .values()
                 .any(|receipt| receipt.kind == "get_entries")
         })
+    }
+
+    pub(crate) fn pending_settings_read(&self, id: &SessionId, context: u64) -> Option<String> {
+        self.sessions
+            .get(id)?
+            .host
+            .pending
+            .iter()
+            .find(|(_, receipt)| receipt.kind == "get_state" && receipt.context == context)
+            .map(|(request, _)| request.clone())
+    }
+
+    pub(crate) fn has_settings_read(&self, id: &SessionId, request: &str, context: u64) -> bool {
+        self.sessions
+            .get(id)
+            .and_then(|owned| owned.host.pending.get(request))
+            .is_some_and(|receipt| receipt.kind == "get_state" && receipt.context == context)
     }
 
     #[cfg(test)]
@@ -1090,16 +1197,26 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         &self,
         lease: &RuntimeLease,
     ) -> Result<(), BackendError> {
+        self.try_validate_queue_lifecycle(lease)
+            .map_err(|error| match error {
+                CaptureAttemptError::MutexWouldBlock => {
+                    BackendError::new(ErrorCode::Busy, "runtime ownership is contended")
+                }
+                CaptureAttemptError::Refused(error) => error,
+            })
+    }
+
+    pub(crate) fn try_validate_queue_lifecycle(
+        &self,
+        lease: &RuntimeLease,
+    ) -> Result<(), CaptureAttemptError> {
         self.validate_lease(lease)?;
         let id = &lease.session.session;
         let owned = &self.sessions[id];
         if !owned.close_open || owned.host.quarantined.is_some() || self.release_in_flight(id) {
-            return Err(BackendError::new(
-                ErrorCode::Stopping,
-                "runtime lifecycle changed",
-            ));
+            return Err(BackendError::new(ErrorCode::Stopping, "runtime lifecycle changed").into());
         }
-        self.release_capture(id)?;
+        self.try_release_capture(id)?;
         Ok(())
     }
 
@@ -1218,10 +1335,141 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             && owned.host.queue_control_deadline == Some(deadline)
         {
             owned.host.pending.retain(|_, p| {
-                p.deadline != deadline || !matches!(p.kind.as_str(), "clear_queue" | "abort")
+                p.deadline != deadline
+                    || !matches!(p.kind.as_str(), "clear_queue" | "abort" | "prompt")
             });
             owned.host.queue_control_deadline = None;
         }
+    }
+
+    pub(crate) fn queue_projection(
+        &self,
+        key: &minipi_api::identity::SessionKey,
+        busy: bool,
+    ) -> Vec<minipi_api::snapshots::QueueItemSnapshot> {
+        let Some(lease) = self.lease(&key.session) else {
+            return Vec::new();
+        };
+        let Some(owned) = self.sessions.get(&key.session) else {
+            return Vec::new();
+        };
+        owned
+            .host
+            .accepted_prompts
+            .iter()
+            .filter(|p| p.queued)
+            .filter_map(|p| {
+                Some(minipi_api::snapshots::QueueItemSnapshot {
+                    item: minipi_api::identity::QueueItemId::new(
+                        lease.clone(),
+                        *owned.host.queue_ids.get(&p.request_id)?,
+                    ),
+                    mode: match p.slot {
+                        minipi_domain::session::DraftMode::Steer => {
+                            minipi_api::commands::PromptMode::Steer
+                        }
+                        _ => minipi_api::commands::PromptMode::FollowUp,
+                    },
+                    text: p.text.clone(),
+                    image_count: p.images.len(),
+                    mutable: !busy,
+                })
+            })
+            .collect()
+    }
+
+    pub(crate) fn queue_item_ready(&self, id: &SessionId) -> bool {
+        self.sessions
+            .get(id)
+            .is_some_and(|o| !o.host.pending.values().any(|p| p.kind == "prompt"))
+    }
+
+    pub(crate) fn queue_inventory(
+        &self,
+        lease: &RuntimeLease,
+    ) -> Vec<(
+        minipi_api::identity::QueueItemId,
+        super::runtime::host::AcceptedPrompt,
+    )> {
+        let Some(owned) = self.sessions.get(&lease.session.session) else {
+            return Vec::new();
+        };
+        owned
+            .host
+            .accepted_prompts
+            .iter()
+            .filter(|p| p.queued)
+            .filter_map(|p| {
+                Some((
+                    minipi_api::identity::QueueItemId::new(
+                        lease.clone(),
+                        *owned.host.queue_ids.get(&p.request_id)?,
+                    ),
+                    p.clone(),
+                ))
+            })
+            .collect()
+    }
+
+    /// The queue owner bypasses only its own exclusion marker, never lifecycle
+    /// validation. Each replay still has one host-owned transport receipt.
+    pub(crate) fn replay_queue_payload(
+        &mut self,
+        lease: &RuntimeLease,
+        payload: &super::runtime::host::AcceptedPrompt,
+        deadline: Instant,
+    ) -> Result<(), BackendError> {
+        self.validate_queue_lifecycle(lease)?;
+        if Instant::now() >= deadline {
+            return Err(BackendError::new(
+                ErrorCode::DeadlineExceeded,
+                "queue replay deadline exceeded",
+            ));
+        }
+        let id = &lease.session.session;
+        let mut command =
+            minipi_domain::session::prompt::prompt_command(&payload.text, &payload.images);
+        command["streamingBehavior"] = serde_json::Value::String(
+            if payload.slot == minipi_domain::session::DraftMode::Steer {
+                "steer"
+            } else {
+                "followUp"
+            }
+            .into(),
+        );
+        let request = {
+            let mut runtime = self.runtime.try_lock().map_err(|_| {
+                BackendError::new(ErrorCode::Busy, "runtime supervisor unavailable")
+            })?;
+            if !matches!(runtime.status(id), RuntimeStatus::Running { generation } if generation == lease.generation)
+            {
+                return Err(BackendError::new(
+                    ErrorCode::StaleGeneration,
+                    "runtime changed",
+                ));
+            }
+            runtime
+                .send_command(id, command)
+                .map_err(|e| BackendError::new(ErrorCode::Rejected, format!("{e:?}")))?
+        };
+        let host = &mut self.sessions.get_mut(id).expect("validated session").host;
+        host.accepted(request.clone(), "prompt".into(), false);
+        host.pending
+            .get_mut(&request)
+            .expect("accepted receipt")
+            .deadline = deadline;
+        host.retain_prompt(
+            request,
+            payload.text.clone(),
+            payload.images.clone(),
+            true,
+            if payload.slot == minipi_domain::session::DraftMode::Steer {
+                ComposerMode::Steer
+            } else {
+                ComposerMode::FollowUp
+            },
+        );
+        Ok(())
     }
 
     /// Deferred prompt intent, if the session holds one.
@@ -1393,6 +1641,22 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         let token = self.next_start_token.checked_add(1).ok_or_else(|| {
             ExecutionFeedback::StartFailed("runtime startup identity exhausted".into())
         })?;
+        let needs_attempt = self.sessions[id]
+            .start_attempt
+            .as_ref()
+            .is_none_or(|attempt| attempt.terminal.is_some());
+        if needs_attempt {
+            let identity = self.next_start_attempt.checked_add(1).ok_or_else(|| {
+                ExecutionFeedback::StartFailed("runtime startup attempt identity exhausted".into())
+            })?;
+            self.next_start_attempt = identity;
+            let owned = self.sessions.get_mut(id).expect("open session");
+            owned.start_attempt = Some(StartAttemptObservation {
+                identity,
+                worker_token: None,
+                terminal: None,
+            });
+        }
         let selection = self
             .sessions
             .get_mut(id)
@@ -1413,11 +1677,31 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 }
                 return Err(ExecutionFeedback::Busy);
             }
-            Err(error) => return Err(error),
+            Err(error) => {
+                if let Some(attempt) = self
+                    .sessions
+                    .get_mut(id)
+                    .and_then(|owned| owned.start_attempt.as_mut())
+                {
+                    attempt.terminal = Some(Err(StartAttemptFailure::Refused(error.clone())));
+                }
+                return Err(error);
+            }
         };
         let generation = match generation {
             RuntimeStatus::Running { generation } => Some(generation),
-            RuntimeStatus::Stopping { .. } => return Err(ExecutionFeedback::Stopping),
+            RuntimeStatus::Stopping { .. } => {
+                if let Some(attempt) = self
+                    .sessions
+                    .get_mut(id)
+                    .and_then(|owned| owned.start_attempt.as_mut())
+                {
+                    attempt.terminal = Some(Err(StartAttemptFailure::Refused(
+                        ExecutionFeedback::Stopping,
+                    )));
+                }
+                return Err(ExecutionFeedback::Stopping);
+            }
             RuntimeStatus::NotRunning => None,
         };
         if let Some(generation) = generation {
@@ -1440,7 +1724,15 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .host
             .reserve_start(token, Instant::now() + START_TIMEOUT)
         {
+            if let Some(attempt) = &mut owned.start_attempt {
+                attempt.terminal = Some(Err(StartAttemptFailure::Refused(
+                    ExecutionFeedback::Stopping,
+                )));
+            }
             return Err(ExecutionFeedback::Stopping);
+        }
+        if let Some(attempt) = &mut owned.start_attempt {
+            attempt.worker_token = Some(token);
         }
         // A fresh start clears the previous retry count; only a contended
         // supervisor re-arms it.
@@ -1452,6 +1744,10 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 // producer failure and all real obligations remain retained.
                 if let Some(owned) = self.sessions.get_mut(id) {
                     owned.host.finish_start(token);
+                    if let Some(attempt) = &mut owned.start_attempt {
+                        attempt.terminal =
+                            Some(Err(StartAttemptFailure::Failed(error.to_string())));
+                    }
                 }
                 return Err(ExecutionFeedback::StartFailed(error.to_string()));
             }
@@ -1521,6 +1817,11 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         owned.host.idle_since = None;
         owned.host.idle_release_generation = None;
         owned.generation = Some(generation);
+        if let Some(attempt) = &mut owned.start_attempt
+            && attempt.terminal.is_none()
+        {
+            attempt.terminal = Some(Ok(generation));
+        }
         // A first prompt (or rename intent) held while the start was in flight is
         // delivered exactly once now that a generation is attached. Delivery is
         // best-effort: a refusal leaves the intent in place and records feedback
@@ -1719,18 +2020,15 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         None
     }
 
-    pub(crate) fn cleared_prompt_images(
+    pub(crate) fn cleared_prompt_payload(
         &mut self,
         id: &SessionId,
-        steering: &[String],
-        follow_up: &[String],
-    ) -> (
-        Vec<minipi_domain::session::PromptImage>,
-        Vec<minipi_domain::session::PromptImage>,
-    ) {
+        steering: Vec<String>,
+        follow_up: Vec<String>,
+    ) -> minipi_api::QueuedText {
         self.sessions
             .get_mut(id)
-            .map(|o| o.host.cleared_images(steering, follow_up))
+            .map(|o| o.host.cleared_payload(steering, follow_up))
             .unwrap_or_default()
     }
 
@@ -1958,7 +2256,9 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         let Some(owned) = self.sessions.get(&event.session_id) else {
             return RoutedExecutionEvent::Rejected;
         };
-        if owned.generation != Some(event.generation) {
+        if owned.generation != Some(event.generation)
+            || owned.host.quarantined == Some(event.generation)
+        {
             return RoutedExecutionEvent::Rejected;
         }
         RoutedExecutionEvent::Delivered(Box::new(event))
@@ -2266,6 +2566,13 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         if let Some(owned) = self.sessions.get_mut(&id)
             && matches_request
         {
+            if !eligible
+                && let Some(attempt) = &mut owned.start_attempt
+                && attempt.worker_token == Some(outcome.token)
+                && attempt.terminal.is_none()
+            {
+                attempt.terminal = Some(Err(StartAttemptFailure::Retired));
+            }
             owned.host.finish_start(outcome.token);
         }
         match outcome.result {
@@ -2308,6 +2615,11 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
 
     fn fail_start(&mut self, id: &SessionId, message: String) {
         if let Some(owned) = self.sessions.get_mut(id) {
+            if let Some(attempt) = &mut owned.start_attempt
+                && attempt.terminal.is_none()
+            {
+                attempt.terminal = Some(Err(StartAttemptFailure::Failed(message.clone())));
+            }
             if let Some(pending) = &owned.host.pending_prompt {
                 owned.prompt_failure = Some((
                     pending.version,
@@ -2327,6 +2639,51 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// Last refusal recorded for this session, cleared by a successful send.
     pub fn last_feedback(&self, id: &SessionId) -> Option<&ExecutionFeedback> {
         self.sessions.get(id)?.host.last_feedback.as_ref()
+    }
+
+    /// Actual outstanding reservation; a retry without a worker is not a token.
+    pub(crate) fn start_reservation(&self, id: &SessionId) -> Option<u64> {
+        self.sessions.get(id)?.host.start_token
+    }
+
+    pub(crate) fn start_attempt(&self, id: &SessionId) -> Option<&StartAttemptObservation> {
+        self.sessions.get(id)?.start_attempt.as_ref()
+    }
+
+    /// Read-only admission revalidation for an observer of startup ownership.
+    /// Does not capture selection, retry, flush a prompt, or access the driver.
+    pub(crate) fn runtime_intent_guard(&self, id: &SessionId) -> Result<(), ExecutionFeedback> {
+        if self.retiring {
+            return Err(ExecutionFeedback::Stopping);
+        }
+        if self.release_in_flight(id) {
+            return Err(ExecutionFeedback::Stopping);
+        }
+        if self.queue_control_pending(id) {
+            return Err(ExecutionFeedback::Busy);
+        }
+        let owned = self.sessions.get(id).ok_or(ExecutionFeedback::NotOpen)?;
+        let matching_terminal_failure = owned.start_attempt.as_ref().is_some_and(|attempt| {
+            matches!(attempt.terminal, Some(Err(StartAttemptFailure::Failed(_))))
+                && attempt.worker_token.is_some_and(|token| {
+                    self.retiring_starts.get(id) == Some(&RetiringStart::Pending(token))
+                })
+        });
+        if !owned.close_open
+            || owned.host.quarantined.is_some()
+            || (self.retiring_starts.contains_key(id) && !matching_terminal_failure)
+        {
+            return Err(ExecutionFeedback::Stopping);
+        }
+        if owned
+            .host
+            .pending_prompt
+            .as_ref()
+            .is_some_and(|p| owned.prompt_ready != Some(p.version))
+        {
+            return Err(ExecutionFeedback::Starting);
+        }
+        Ok(())
     }
 
     /// Expires stalled starts, then retries unsent user intents that were not
@@ -2441,6 +2798,11 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// Retire unsent work synchronously; cancellation cannot re-arm its worker.
     pub(crate) fn retire_prompt(&mut self, id: &SessionId) {
         if let Some(owned) = self.sessions.get_mut(id) {
+            if let Some(attempt) = &mut owned.start_attempt
+                && attempt.terminal.is_none()
+            {
+                attempt.terminal = Some(Err(StartAttemptFailure::Retired));
+            }
             owned.host.pending_prompt = None;
             owned.prompt_ready = None;
             owned.host.start_retry = None;

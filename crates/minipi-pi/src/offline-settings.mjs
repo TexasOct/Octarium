@@ -117,14 +117,13 @@ function checkSettingsErrors(manager, settingsPaths) {
 }
 
 try {
-  // A catalog read has no reason to contact a provider, including OAuth refresh.
-  globalThis.fetch = async () => {
-    throw new Error("Network requests are disabled for session-free settings");
-  };
   const root = resolveSdk();
   const load = (relative) =>
     import(pathToFileURL(path.join(root, relative)).href);
   if (process.argv[1] === "--history") {
+    globalThis.fetch = async () => {
+      throw new Error("Network requests are disabled for history normalization");
+    };
     const records = fs
       .readFileSync(process.argv[2], "utf8")
       .trim()
@@ -141,9 +140,19 @@ try {
     process.stdout.write(JSON.stringify({ entries: records.slice(1) }));
     process.exit(0);
   }
+  // Extension factories may log while discovering models. Reserve stdout for
+  // the typed result, including when an extension writes to stdout directly.
+  const writeResult = process.stdout.write.bind(process.stdout);
+  process.stdout.write = process.stderr.write.bind(process.stderr);
+  const { createAgentSessionServices } = await load(
+    "dist/core/agent-session-services.js",
+  );
+  const { builtInExtensions } = await load("dist/extensions/index.js");
   const { ModelRuntime } = await load("dist/core/model-runtime.js");
   const { SettingsManager } = await load("dist/core/settings-manager.js");
-  const { AuthStorage } = await load("dist/core/auth-storage.js");
+  const { AuthStorage, ReadOnlyAuthStorage } = await load(
+    "dist/core/auth-storage.js",
+  );
   const { InMemoryCodingAgentModelsStore } = await load(
     "dist/core/models-store.js",
   );
@@ -214,10 +223,29 @@ try {
   });
   manager.setProjectTrusted(projectTrusted);
   checkSettingsErrors(manager, settingsPaths);
-  const settings = manager.getSettings();
-  const credentials = AuthStorage.inMemory(
-    snapshot(path.join(agent, "auth.json")),
-  );
+  const authPath = path.join(agent, "auth.json");
+  const readOnlyCredentials = new ReadOnlyAuthStorage(authPath);
+  let refreshedCredentials;
+  const credentials = {
+    read: (provider, options) =>
+      (refreshedCredentials ?? readOnlyCredentials).read(provider, options),
+    list: (options) =>
+      (refreshedCredentials ?? readOnlyCredentials).list(options),
+    // A network catalog refresh can rotate OAuth tokens. Let Pi lock, reload
+    // and persist those credentials rather than discarding a rotated token in
+    // an in-memory snapshot. Ordinary catalog reads remain lock-free.
+    modify: (provider, fn, options) =>
+      (refreshedCredentials ??= AuthStorage.create(authPath)).modify(
+        provider,
+        fn,
+        options,
+      ),
+    delete: (provider, options) =>
+      (refreshedCredentials ??= AuthStorage.create(authPath)).delete(
+        provider,
+        options,
+      ),
+  };
   const modelsStore = new InMemoryCodingAgentModelsStore();
   for (const [provider, entry] of Object.entries(
     snapshot(path.join(agent, "models-store.json")),
@@ -231,6 +259,55 @@ try {
     allowModelNetwork: false,
   });
   if (runtime.getError()) throw new Error(runtime.getError());
+  // Use the same resource discovery and provider/virtual-model registration as
+  // Pi startup. Services do not construct an AgentSession or emit session_start.
+  const services = await createAgentSessionServices({
+    cwd: process.cwd(),
+    agentDir: agent,
+    settingsManager: manager,
+    modelRuntime: runtime,
+    resourceLoaderOptions: {
+      extensionFactories: builtInExtensions,
+      noSkills: true,
+      noPromptTemplates: true,
+      noThemes: true,
+      noContextFiles: true,
+    },
+  });
+  checkSettingsErrors(manager, settingsPaths);
+  const errors = [
+    ...services.diagnostics
+      .filter(({ type }) => type === "error")
+      .map(({ message }) => message),
+    ...services.resourceLoader
+      .getExtensions()
+      .errors.map(({ path: file, error }) =>
+        `Failed to load Pi extension "${file}": ${error}`,
+      ),
+  ];
+  if (errors.length) throw new Error(errors.join("\n"));
+  // Registered providers can own a live catalog. Refresh only these providers;
+  // the built-in catalog continues to use its installed/cached model data.
+  const signal = AbortSignal.timeout(15_000);
+  const providers = runtime.getRegisteredProviderIds();
+  if (providers.length) {
+    const refreshed = await runtime.refresh({
+      providers,
+      allowNetwork: true,
+      signal,
+    });
+    if (refreshed.aborted) throw new Error("Pi extension model discovery timed out");
+    // A provider can retain registered/cached fallback models when its live
+    // refresh fails. Keep the SDK's catalog usable for every other provider.
+    for (const [provider, error] of refreshed.errors) {
+      console.warn(
+        `Could not discover Pi models for "${provider}": ${error.message}`,
+      );
+    }
+  }
+  const models = [...(await runtime.getAvailable(undefined, { signal }))];
+  if (runtime.getError()) throw new Error(runtime.getError());
+  const settings = manager.getSettings();
   const initial = await findInitialModel({
     scopedModels: [],
     isContinuing: false,
@@ -240,7 +317,6 @@ try {
     modelThinkingLevels: settings.modelThinkingLevels,
     modelRuntime: runtime,
   });
-  const models = [...runtime.getAvailableSnapshot()];
   const identity = (model) =>
     model ? { provider: model.provider, modelId: model.id } : null;
   const capabilities = runtime
@@ -261,7 +337,7 @@ try {
       ),
     }));
   // Only display-safe fields cross the boundary; credentials/base URLs/headers stay in Node.
-  process.stdout.write(
+  writeResult(
     JSON.stringify({
       models: models.map(({ provider, id, name, reasoning }) => ({
         provider,
@@ -277,8 +353,11 @@ try {
           : null,
       },
     }),
+    // Factories may retain timers/listeners. Flush the complete result before
+    // exiting this one-shot helper instead of waiting for extension lifetimes.
+    () => process.exit(0),
   );
 } catch (error) {
   process.stderr.write(String(error?.message ?? error));
-  process.exitCode = 1;
+  process.stderr.write("\n", () => process.exit(1));
 }

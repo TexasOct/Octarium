@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["apps/minipi-desktop", "crates/minipi-api", "crates/minipi-domain", "crates/minipi-pi", "crates/minipi-i18n", "crates/minipi-backend", "crates/minipi-ui"]
+members = ["apps/minipi-desktop", "crates/minipi-api", "crates/minipi-domain", "crates/minipi-pi", "crates/minipi-i18n", "crates/minipi-backend", "crates/minipi-syntax", "crates/minipi-ui", "crates/minipi-ui-framework", "crates/minipi-text-ui", "crates/minipi-terminal-ui", "crates/minipi-shell-ui", "crates/minipi-sessions-ui", "crates/minipi-workspace-ui", "crates/minipi-files-ui", "crates/minipi-settings-ui", "crates/minipi-subagents-ui", "crates/minipi-app-ui", "crates/minipi-test-support"]
 default-members = ["apps/minipi-desktop"]
 
 [workspace.package]
@@ -8,12 +8,25 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace.dependencies]
+minipi-ui-framework = { path = "crates/minipi-ui-framework" }
 minipi-domain = { path = "crates/minipi-domain" }
 minipi-api = { path = "crates/minipi-api" }
 minipi-pi = { path = "crates/minipi-pi" }
 minipi-i18n = { path = "crates/minipi-i18n" }
 minipi-backend = { path = "crates/minipi-backend" }
 minipi-ui = { path = "crates/minipi-ui" }
+minipi-workspace-ui = { path = "crates/minipi-workspace-ui" }
+minipi-sessions-ui = { path = "crates/minipi-sessions-ui" }
+minipi-syntax = { path = "crates/minipi-syntax" }
+minipi-text-ui = { path = "crates/minipi-text-ui" }
+minipi-terminal-ui = { path = "crates/minipi-terminal-ui" }
+minipi-shell-ui = { path = "crates/minipi-shell-ui" }
+minipi-files-ui = { path = "crates/minipi-files-ui" }
+minipi-settings-ui = { path = "crates/minipi-settings-ui" }
+minipi-subagents-ui = { path = "crates/minipi-subagents-ui" }
+minipi-app-ui = { path = "crates/minipi-app-ui" }
+minipi-test-support = { path = "crates/minipi-test-support" }
+
 gpui-kit = "0.7.0"
 markdown = "=1.0.0"
 anyhow = "1.0"
@@ -29,6 +42,5 @@ jiff = "=0.2.35"
 base64 = "=0.22.1"
 alacritty_terminal = "=0.25.1"
 portable-pty = "=0.9.0"
-
 fluent-syntax = "=0.12.0"
 tempfile = "3.15"

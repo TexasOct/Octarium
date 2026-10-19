@@ -2,7 +2,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use super::release::{SessionCapture, SessionWitness};
+use super::release::{CloseReleaseDraft, SessionCapture, SessionWitness};
 use super::{CommandCompletion, LocalBackendWorker, REQUEST_CAPACITY, RetainedOutcome};
 use crate::domain::SessionId;
 use crate::sessions::service::{CaptureAttemptError, RuntimeAdapter};
@@ -30,13 +30,14 @@ struct Pending {
     command: Command,
     completion: CommandCompletion,
     witness: Vec<SessionWitness>,
-    registry: (WorkspaceDefinition, ProjectMetadata),
+    registry: Option<(WorkspaceDefinition, ProjectMetadata)>,
     authority: RegistryWitness,
     deadline: Instant,
     next_probe: Instant,
 }
 
 enum Draft {
+    CloseCommit(CloseReleaseDraft),
     Session {
         capture: Box<SessionCapture>,
         generation: Option<u64>,
@@ -63,6 +64,26 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
 
     fn logical_preparation(&self, command: &Command) -> Result<Vec<SessionWitness>, BackendError> {
         match command {
+            Command::CommitSessionClose { token } => {
+                self.validate_release_token(token)?;
+                let preparation =
+                    self.state
+                        .session_closes
+                        .get(&token.sequence)
+                        .ok_or_else(|| {
+                            BackendError::new(
+                                ErrorCode::NotFound,
+                                "no session-close preparation for this token",
+                            )
+                        })?;
+                if &preparation.token != token {
+                    return Err(BackendError::new(
+                        ErrorCode::StaleRevision,
+                        "close token changed",
+                    ));
+                }
+                Ok(vec![self.preparation_witness(&preparation.session)?])
+            }
             Command::PrepareSessionCloseAtBy {
                 session,
                 incarnation,
@@ -120,14 +141,24 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .into());
         }
         self.queue_mutation_guard(&entry.command)?;
-        self.preparation_capacity_ready()?;
+        if let Command::CommitSessionClose { token } = &entry.command
+            && self.state.releases.close_committed(token)
+        {
+            // Another observer of this exact token may have admitted the stop
+            // while both originals were waiting for the same runtime lock.
+            return self.close_release_draft(token).map(Draft::CloseCommit);
+        }
+        if !matches!(entry.command, Command::CommitSessionClose { .. }) {
+            self.preparation_capacity_ready()?;
+        }
         if let RegistryWitness::Workspace(authority) = &entry.authority {
             self.state
                 .registry
                 .with_release_authority(authority, || Ok(()))?;
         }
-        let registry = self.preparation_registry(&entry.command)?;
-        if registry != entry.registry {
+        if let Some(registry) = &entry.registry
+            && &self.preparation_registry(&entry.command)? != registry
+        {
             return Err(BackendError::new(
                 ErrorCode::StaleRevision,
                 "preparation registry identity changed",
@@ -141,6 +172,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 "original preparation identity or membership changed",
             )
             .into());
+        }
+        if let Command::CommitSessionClose { token } = &entry.command {
+            return self.close_release_draft(token).map(Draft::CloseCommit);
         }
         let captures = entry
             .witness
@@ -186,6 +220,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         now: Instant,
     ) -> bool {
         let supplied = match command {
+            Command::CommitSessionClose { token } => {
+                // Observers of an already admitted release use its existing owner.
+                if self.state.releases.close_committed(token) {
+                    return false;
+                }
+                now + PREPARATION_ADMISSION_BUDGET
+            }
             Command::PrepareSessionCloseAtBy {
                 admission_deadline, ..
             }
@@ -208,14 +249,23 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
         let logical = (|| {
             self.queue_mutation_guard(command)?;
-            self.preparation_capacity_ready()?;
+            let commit = matches!(command, Command::CommitSessionClose { .. });
+            if !commit {
+                self.preparation_capacity_ready()?;
+            }
             let witness = self.logical_preparation(command)?;
-            let registry = self.preparation_registry(command)?;
+            let registry = if commit {
+                None
+            } else {
+                Some(self.preparation_registry(command)?)
+            };
             let authority = match command {
                 Command::PrepareWorkspaceReleaseBy { .. } => {
                     RegistryWitness::Workspace(self.state.registry.capture_release_authority()?)
                 }
-                Command::PrepareSessionCloseAtBy { .. } => RegistryWitness::Session,
+                Command::PrepareSessionCloseAtBy { .. } | Command::CommitSessionClose { .. } => {
+                    RegistryWitness::Session
+                }
                 _ => unreachable!(),
             };
             Ok::<_, BackendError>((witness, registry, authority))
@@ -284,6 +334,26 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     }
                 }
                 let result = match (entry.command, draft, entry.authority) {
+                    (
+                        Command::CommitSessionClose { token },
+                        Draft::CloseCommit(draft),
+                        RegistryWitness::Session,
+                    ) => {
+                        if let Err(error) =
+                            self.apply_close_release_draft(token, draft, entry.completion.clone())
+                        {
+                            let _ = entry.completion.complete(Err(error));
+                        }
+                        // Physical release may still be pending. Its original
+                        // completion belongs to ReleaseState after admission.
+                        if matches!(
+                            entry.completion.handle().try_poll(),
+                            Ok(RequestPoll::Ready(_))
+                        ) {
+                            self.retain_preparation_completion(&entry.completion);
+                        }
+                        return;
+                    }
                     (
                         Command::PrepareSessionCloseAtBy { session, .. },
                         Draft::Session {

@@ -153,7 +153,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         self.advance_prompts(Instant::now());
     }
 
-    fn prompt_prepared(&self, key: &SessionKey) -> bool {
+    pub(super) fn prompt_prepared(&self, key: &SessionKey) -> bool {
         self.opening_workspace_prepared(&key.workspace)
             || self
                 .state
@@ -318,7 +318,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
     }
 
-    fn finish_prompt_observer(
+    pub(super) fn finish_prompt_observer(
         &mut self,
         completion: CommandCompletion,
         result: Result<CommandResult, BackendError>,

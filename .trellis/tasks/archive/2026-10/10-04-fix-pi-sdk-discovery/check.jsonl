@@ -1,4 +1,0 @@
-{"file":".trellis/spec/backend/pi-rpc-gui-contract.md","reason":"Check SDK and subprocess boundaries"}
-{"file":".trellis/spec/backend/session-settings-contract.md","reason":"Check dormant read-only settings behavior"}
-{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Check fixture isolation and required validation"}
-{"file":".trellis/tasks/archive/2026-10/10-04-fix-pi-sdk-discovery/research/managed-install.md","reason":"Review active-version discovery and override compatibility"}

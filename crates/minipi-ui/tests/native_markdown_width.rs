@@ -24,7 +24,7 @@ mod native {
 
     const TEXT_MARKER: u32 = 0x20f0b0;
     const CODE_MARKER: u32 = 0xf020b0;
-    const ORIGINAL: &str = include_str!("fixtures/stream_original_overflow.md");
+    const ORIGINAL: &str = include_str!("fixtures/markdown_width_source.md");
     const MINIMAL: &str = "`x` 、mrworker、mrsequential、diskvd、lockd、lockc、pbc、pbd、viewd，以及已经编译出来的 mrcoordinator、mrsequential、mrworker、wc.so";
 
     struct Fixture {

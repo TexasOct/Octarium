@@ -1,0 +1,728 @@
+//! Background startup retains rollback input and the activated writer pair.
+use crate::{persistence::LocalClientWriter, workspaces::LocalWorkspaces};
+use minipi_app_ui::ports::{StartupPort, StartupResources, StartupScope};
+use minipi_backend::{
+    app::{AppServices, LocalBackendOwner},
+    persistence::*,
+};
+use std::{
+    num::NonZeroUsize,
+    time::{Duration, Instant},
+};
+
+pub struct LocalStartup(pub AppServices);
+fn available_session_id(
+    metadata: &UiStateV3,
+    occupied: &std::collections::HashSet<minipi_domain::SessionId>,
+    mut allocate: impl FnMut() -> minipi_domain::SessionId,
+) -> minipi_domain::SessionId {
+    loop {
+        let id = allocate();
+        if !occupied.contains(&id) && metadata.session_owner(&id).is_none() {
+            return id;
+        }
+    }
+}
+/// Memory-only one-shot resolver input; stores and policy are captured before
+/// foreground publication, without constructing another persistence worker.
+pub struct LocalStartupRecovery {
+    metadata_store: UiMetadataStore,
+    session_root_override: Option<std::path::PathBuf>,
+    runtime_dependencies: minipi_backend::app::RuntimeDependencies,
+}
+impl LocalStartupRecovery {
+    pub fn from_services(services: &AppServices) -> Self {
+        Self {
+            metadata_store: services.metadata_store.clone(),
+            session_root_override: services.session_root_override.clone(),
+            runtime_dependencies: services.runtime_dependencies.clone(),
+        }
+    }
+}
+struct ResolverState {
+    metadata_store: UiMetadataStore,
+    draft_store: DraftStore,
+    persistence: PersistenceCoordinator,
+    session_root_override: Option<std::path::PathBuf>,
+    runtime_dependencies: minipi_backend::app::RuntimeDependencies,
+}
+impl minipi_app_ui::ports::StartupRecovery for LocalStartupRecovery {
+    type Resources = LocalStartupResources;
+    fn resolve_repaired(self, resources: Self::Resources) -> Self::Resources {
+        if resources.owner.is_some()
+            || minipi_backend::app::read_adopted_split(&self.metadata_store, &resources.drafts)
+                .is_err()
+        {
+            return resources;
+        }
+        let StartupResources {
+            request_id,
+            writer,
+            drafts,
+            ..
+        } = resources;
+        let state = ResolverState {
+            metadata_store: self.metadata_store,
+            draft_store: drafts,
+            persistence: writer.legacy.0,
+            session_root_override: self.session_root_override,
+            runtime_dependencies: self.runtime_dependencies,
+        };
+        resolve_native(state, request_id, writer.activated, writer.activated_store)
+    }
+}
+pub struct StartupWriters {
+    activated_store: Option<(SplitStorePaths, String)>,
+    pub(crate) metadata: UiStateV3,
+    layout_authority: Option<(SplitStorePaths, String)>,
+    backend_id: Option<minipi_api::BackendId>,
+    pub legacy: LocalClientWriter,
+    pub activated: Option<ClientPreferenceCoordinator>,
+}
+impl minipi_app_ui::persistence::PairedCloseWriters for StartupWriters {
+    fn retire_until(
+        self,
+        executor: gpui_kit::BackgroundExecutor,
+        deadline: Instant,
+    ) -> std::sync::mpsc::Receiver<minipi_app_ui::persistence::CloseFlushOutcome> {
+        self.retire_close_writers(executor, deadline)
+    }
+}
+impl StartupWriters {
+    /// Admit the original candidate workflow before the application inserts or
+    /// opens a catalog resource. This schedules writes; it is not a disk receipt.
+    pub fn register_new_session(
+        &mut self,
+        owner: &LocalWorkspaces,
+        token: &minipi_backend::app::WorkspaceAcquireToken,
+        occupied_catalog_ids: &std::collections::HashSet<minipi_domain::SessionId>,
+    ) -> Result<minipi_domain::SessionSummary, String> {
+        let key = token.workspace();
+        if !owner.0.workspace_tokens().contains(token)
+            || self.backend_id.as_ref() != Some(&key.backend)
+        {
+            return Err("workspace acquisition is no longer current".into());
+        }
+        owner
+            .0
+            .workspace_handle(key)
+            .map_err(|error| error.to_string())?;
+        if self
+            .layout_authority
+            .as_ref()
+            .is_none_or(|(paths, generation)| {
+                generation != owner.0.generation()
+                    || paths.client_state_path(generation)
+                        != owner.0.paths().client_state_path(owner.0.generation())
+            })
+        {
+            return Err("activated workspace layout owner is unavailable".into());
+        }
+        let root = self
+            .metadata
+            .snapshots
+            .get(&key.workspace)
+            .ok_or("workspace snapshot is unavailable")?
+            .workspace_root
+            .clone();
+        let id = available_session_id(
+            &self.metadata,
+            occupied_catalog_ids,
+            minipi_domain::SessionId::new_provisional,
+        );
+        let mut candidate = self.metadata.clone();
+        candidate
+            .assign_session(&key.workspace, id.clone())
+            .map_err(|error| error.to_string())?;
+        candidate.validate().map_err(|error| error.to_string())?;
+        self.activated
+            .as_mut()
+            .ok_or("activated client workspace writer is unavailable")?
+            .schedule_navigation(ClientNavigation {
+                backend_id: key.backend.clone(),
+                project_order: candidate.project_order.clone(),
+                workspace_order: candidate.workspace_order.clone(),
+                active_workspace: candidate.active_workspace.clone().map(|workspace| {
+                    minipi_api::WorkspaceKey {
+                        backend: key.backend.clone(),
+                        workspace,
+                    }
+                }),
+            })?;
+        self.legacy.0.schedule(candidate.clone())?;
+        self.metadata = candidate;
+        Ok(minipi_domain::SessionSummary {
+            id,
+            session_file: None,
+            workspace_root: root,
+            name: None,
+            name_display: None,
+            first_message: None,
+            last_activity: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs(),
+            runtime_state: Default::default(),
+            unread_activity: false,
+        })
+    }
+    pub fn retire_close_writers(
+        self,
+        executor: gpui_kit::BackgroundExecutor,
+        deadline: Instant,
+    ) -> std::sync::mpsc::Receiver<minipi_app_ui::persistence::CloseFlushOutcome> {
+        minipi_app_ui::persistence::retire_close_writers(
+            executor,
+            self.activated
+                .map(crate::persistence::LocalPreferenceWriter),
+            self.legacy,
+            deadline,
+        )
+    }
+    /// Transfer both original workers once, using the same absolute deadline.
+    pub fn begin_finalization(
+        self,
+        deadline: Instant,
+    ) -> (
+        PersistenceFinalization,
+        Option<ClientPreferenceFinalization>,
+    ) {
+        use minipi_app_ui::ports::ClientWriterPort;
+        let legacy = self.legacy.begin_finalization(deadline);
+        let activated = self
+            .activated
+            .map(|writer| writer.begin_finalization(deadline));
+        (legacy, activated)
+    }
+}
+
+pub type LocalStartupResources =
+    StartupResources<LocalStartupView, LocalWorkspaces, StartupWriters, DraftStore>;
+/// Owns the original resource bundle without exposing mutable inner authority.
+pub struct NativeStartupResources(
+    pub(crate) LocalStartupResources,
+    pub(crate) Option<NativeSelectedDescriptor>,
+    pub(crate) Option<minipi_backend::app::OwnerAdmissionToken>,
+);
+#[path = "startup/navigation.rs"]
+mod navigation;
+#[path = "startup/removal.rs"]
+mod removal;
+/// Captured identity only. Every operation revalidates against original resources.
+#[derive(Clone)]
+pub struct NativeSelectedDescriptor {
+    workspace: minipi_api::WorkspaceKey,
+    token: minipi_backend::app::WorkspaceAcquireToken,
+    root: std::path::PathBuf,
+}
+impl NativeStartupResources {
+    pub fn selected_descriptor(&self) -> Result<Option<NativeSelectedDescriptor>, String> {
+        let Some(scope) = &self.0.selected else {
+            return Ok(None);
+        };
+        self.file_factory(&scope.workspace)?;
+        Ok(Some(NativeSelectedDescriptor {
+            workspace: scope.workspace.clone(),
+            token: scope.token.clone(),
+            root: scope.workspace_root.clone(),
+        }))
+    }
+}
+impl NativeSelectedDescriptor {
+    pub fn workspace_root(&self) -> &std::path::Path {
+        &self.root
+    }
+    pub fn workspace(&self) -> &minipi_api::WorkspaceKey {
+        &self.workspace
+    }
+    pub(crate) fn validate(&self, resources: &NativeStartupResources) -> Result<(), String> {
+        if !resources.0.selected.as_ref().is_some_and(|scope| {
+            scope.workspace == self.workspace
+                && scope.token == self.token
+                && scope.workspace_root == self.root
+        }) {
+            return Err("selected descriptor disagrees with current acquisition".into());
+        }
+        resources.file_factory(&self.workspace)?;
+        Ok(())
+    }
+    pub fn file_factory(
+        &self,
+        resources: &NativeStartupResources,
+    ) -> Result<crate::files::LocalFileFactory, String> {
+        self.validate(resources)?;
+        resources.file_factory(&self.workspace)
+    }
+    pub fn directory_service(
+        &self,
+        resources: &NativeStartupResources,
+    ) -> Result<minipi_files_ui::WorkspaceService, String> {
+        self.validate(resources)?;
+        resources.directory_service(&self.workspace)
+    }
+    pub fn terminal_factory(
+        &self,
+        resources: &NativeStartupResources,
+        terminal: &minipi_domain::workspace::WorkspaceTerminalId,
+    ) -> Result<crate::terminal::ScopedTerminalFactory, String> {
+        self.validate(resources)?;
+        resources.terminal_factory(&self.workspace, terminal.clone())
+    }
+}
+impl minipi_app_ui::client::SessionRegistration for NativeStartupResources {
+    fn register_new_session(
+        &mut self,
+        workspace: &minipi_api::WorkspaceKey,
+        occupied: &[minipi_domain::SessionId],
+    ) -> Result<minipi_domain::SessionSummary, String> {
+        NativeStartupResources::register_new_session(self, workspace, occupied)
+    }
+}
+impl NativeStartupResources {
+    pub fn new(resources: LocalStartupResources) -> Self {
+        let mut native = Self(resources, None, None);
+        match native.selected_descriptor() {
+            Ok(descriptor) => native.1 = descriptor,
+            Err(error) => native.0.metadata.preferences.diagnostic = Some(error),
+        }
+        native
+    }
+    pub fn into_resources(self) -> LocalStartupResources {
+        self.0
+    }
+    pub fn register_new_session(
+        &mut self,
+        workspace: &minipi_api::WorkspaceKey,
+        occupied: &[minipi_domain::SessionId],
+    ) -> Result<minipi_domain::SessionSummary, String> {
+        let scope = self
+            .0
+            .selected
+            .as_ref()
+            .ok_or("No selected workspace acquisition")?;
+        if &scope.workspace != workspace {
+            return Err("workspace acquisition is no longer current".into());
+        }
+        let owner = self
+            .0
+            .owner
+            .as_ref()
+            .ok_or("Backend owner is unavailable")?;
+        self.0
+            .writer
+            .register_new_session(owner, &scope.token, &occupied.iter().cloned().collect())
+    }
+    pub fn workspace_root(&self) -> Option<&std::path::Path> {
+        self.0
+            .selected
+            .as_ref()
+            .map(|scope| scope.workspace_root.as_path())
+    }
+}
+pub struct LocalStartupView {
+    session_root_override: Option<std::path::PathBuf>,
+    pub(crate) file_service: Option<minipi_backend::files::WorkspaceService>,
+    pub(crate) file_delivery: crate::draft_delivery::DraftDelivery,
+    restored: std::collections::HashMap<
+        minipi_domain::workspace::WorkspaceId,
+        minipi_app_ui::client::RestoredWorkspace,
+    >,
+    preferences: minipi_app_ui::client::StartupPreferences,
+    workspaces: minipi_app_ui::client::StartupWorkspaces,
+}
+impl minipi_app_ui::client::StartupView for LocalStartupView {
+    fn restored_workspace(
+        &self,
+        workspace: &minipi_domain::workspace::WorkspaceId,
+    ) -> Option<&minipi_app_ui::client::RestoredWorkspace> {
+        self.restored.get(workspace)
+    }
+    fn preferences(&self) -> &minipi_app_ui::client::StartupPreferences {
+        &self.preferences
+    }
+    fn workspaces(&self) -> &minipi_app_ui::client::StartupWorkspaces {
+        &self.workspaces
+    }
+}
+
+impl minipi_app_ui::client::ClientWriteEvents for StartupWriters {
+    fn drain_client_events(&mut self) -> Vec<minipi_app_ui::client::ClientWriteEvent> {
+        use minipi_app_ui::client::ClientWriteEvent;
+        let mut events = Vec::new();
+        if let Some(writer) = &self.activated {
+            while let Some(event) = writer.try_recv() {
+                events.push(match event {
+                    PersistenceEvent::Persisted { revision, .. } => {
+                        ClientWriteEvent::Persisted { revision }
+                    }
+                    PersistenceEvent::Failed {
+                        revision, error, ..
+                    } => ClientWriteEvent::Failed { revision, error },
+                });
+            }
+        }
+        events
+    }
+}
+impl StartupPort for LocalStartup {
+    type Resources = LocalStartupResources;
+    fn resolve(self, request_id: u64) -> Self::Resources {
+        let services = self.0;
+        resolve_native(
+            ResolverState {
+                metadata_store: services.metadata_store,
+                draft_store: services.draft_store,
+                persistence: services.persistence,
+                session_root_override: services.session_root_override,
+                runtime_dependencies: services.runtime_dependencies,
+            },
+            request_id,
+            None,
+            None,
+        )
+    }
+}
+fn resolve_native(
+    services: ResolverState,
+    request_id: u64,
+    retained_activated: Option<ClientPreferenceCoordinator>,
+    retained_store: Option<(SplitStorePaths, String)>,
+) -> LocalStartupResources {
+    let activated =
+        minipi_backend::app::activate_for_desktop(&services.metadata_store, &services.draft_store);
+    let mut backend_error = activated.as_ref().err().map(ToString::to_string);
+    let startup_fonts = activated
+        .as_ref()
+        .map(|adopted| adopted.published.client_state.fonts.clone())
+        .unwrap_or_default();
+    let startup_syntax = activated
+        .as_ref()
+        .map(|adopted| adopted.published.client_state.syntax_themes.clone())
+        .unwrap_or_default();
+    let restore = |workset: &minipi_domain::workspace::WorkspaceDefinition,
+                   project: &minipi_domain::workspace::ProjectMetadata| {
+        minipi_backend::files::WorkspaceService::for_workspace(
+            project.id.as_path(),
+            workset.id.clone(),
+        )
+    };
+    let restored = match &activated {
+        Ok(adopted) => services.metadata_store.load_workspace_from(
+            client_view_from_published(&adopted.published),
+            false,
+            None,
+            restore,
+        ),
+        Err(_) => services.metadata_store.load_workspace_with(restore),
+    };
+    let mut workspace_error = None;
+    let mut file_service = None;
+    let root = match restored.selected {
+        SelectedWorkspaceRestore::Restored { resolver, .. } => {
+            let root = resolver.root().to_path_buf();
+            file_service = Some(resolver);
+            Some(root)
+        }
+        SelectedWorkspaceRestore::Unavailable {
+            workspace_id,
+            error,
+        } => {
+            workspace_error = Some(format!("Workspace {workspace_id} is unavailable: {error}"));
+            None
+        }
+        SelectedWorkspaceRestore::ResolverMismatch {
+            selected_workspace,
+            resolver_workspace,
+        } => {
+            workspace_error = Some(format!(
+                "Workspace {selected_workspace} was not restored because the available service belongs to {resolver_workspace}"
+            ));
+            None
+        }
+        _ => None,
+    };
+    let restored_readback = root
+        .as_ref()
+        .and(restored.load.metadata.active_workspace.as_ref())
+        .and_then(|id| restored.load.metadata.snapshots.get(id))
+        .map(|snapshot| {
+            (
+                snapshot.workspace_id.clone(),
+                crate::capture::restored_saved(snapshot, &restored.load.metadata),
+            )
+        })
+        .into_iter()
+        .collect();
+    let writer_authority = retained_store.or_else(|| {
+        activated.as_ref().ok().map(|adopted| {
+            (
+                paths_for_metadata_store(&services.metadata_store),
+                adopted.generation.clone(),
+            )
+        })
+    });
+    let mut writer = StartupWriters {
+        activated_store: writer_authority.clone(),
+        metadata: restored.load.metadata.clone(),
+        layout_authority: None,
+        backend_id: None,
+        legacy: LocalClientWriter(services.persistence),
+        activated: retained_activated.or_else(|| {
+            activated.as_ref().ok().map(|adopted| {
+                ClientPreferenceCoordinator::new(ClientPreferenceStore::new(
+                    paths_for_metadata_store(&services.metadata_store),
+                    &adopted.generation,
+                ))
+            })
+        }),
+    };
+    let mut owner = activated.ok().and_then(|_| {
+        match LocalBackendOwner::open(
+            &services.metadata_store,
+            &services.draft_store,
+            services.session_root_override.clone(),
+            services.runtime_dependencies,
+            NonZeroUsize::new(64).unwrap(),
+        ) {
+            Ok(owner) => Some(LocalWorkspaces(owner)),
+            Err(error) => {
+                backend_error = Some(error.to_string());
+                None
+            }
+        }
+    });
+    let mut selected = None;
+    writer.backend_id = owner.as_ref().map(|owner| owner.0.backend_id().clone());
+    writer.layout_authority = owner.as_ref().and_then(|owner| {
+        writer_authority.filter(|(paths, generation)| {
+            generation == owner.0.generation()
+                && paths.client_state_path(generation)
+                    == owner.0.paths().client_state_path(owner.0.generation())
+        })
+    });
+    if let (Some(owner), Some(root), Some(workspace)) = (
+        &mut owner,
+        root,
+        restored.load.metadata.active_workspace.clone(),
+    ) {
+        let workspace = minipi_api::WorkspaceKey {
+            backend: owner.0.backend_id().clone(),
+            workspace,
+        };
+        let result = owner
+            .0
+            .acquire_workspace(workspace.clone())
+            .and_then(|token| {
+                let deadline = Instant::now() + Duration::from_secs(5);
+                loop {
+                    match owner.0.poll_workspace(&token)? {
+                        minipi_backend::app::WorkspaceAcquirePoll::Ready { binding, handle } => {
+                            break Ok((token, binding, handle));
+                        }
+                        minipi_backend::app::WorkspaceAcquirePoll::Failed(error) => {
+                            break Err(error);
+                        }
+                        _ if Instant::now() >= deadline => {
+                            break Err(minipi_api::BackendError::new(
+                                minipi_api::ErrorCode::DeadlineExceeded,
+                                "workspace acquisition timed out",
+                            ));
+                        }
+                        _ => std::thread::sleep(Duration::from_millis(2)),
+                    }
+                }
+            });
+        match result {
+            Ok((token, binding, handle)) => {
+                let session_root = services
+                    .session_root_override
+                    .clone()
+                    .or_else(|| minipi_pi::history::index::default_session_root(&root))
+                    .unwrap_or_else(|| root.join(".pi-sessions"));
+                selected = Some(StartupScope {
+                    workspace,
+                    token,
+                    binding,
+                    handle,
+                    workspace_root: root,
+                    session_root,
+                });
+            }
+            Err(error) => backend_error = Some(error.to_string()),
+        }
+    }
+    StartupResources {
+        request_id,
+        metadata: LocalStartupView {
+            session_root_override: services.session_root_override,
+            file_service,
+            file_delivery: Default::default(),
+            restored: restored_readback,
+            preferences: minipi_app_ui::client::StartupPreferences {
+                preferences: minipi_app_ui::client::Preferences {
+                    appearance: restored.load.metadata.appearance,
+                    theme_preset: restored.load.metadata.theme_preset,
+                    locale_override: restored.load.metadata.locale_override.clone(),
+                },
+                fonts: startup_fonts,
+                syntax: startup_syntax,
+                diagnostic: restored
+                    .load
+                    .diagnostic
+                    .as_ref()
+                    .map(|diagnostic| diagnostic.message.clone()),
+                metadata_changed: restored.load.metadata_changed,
+            },
+            workspaces: minipi_app_ui::client::StartupWorkspaces {
+                projects: restored.load.metadata.projects.values().cloned().collect(),
+                workspaces: restored
+                    .load
+                    .metadata
+                    .workspaces
+                    .values()
+                    .cloned()
+                    .collect(),
+                navigation: minipi_app_ui::client::Navigation {
+                    project_order: restored.load.metadata.project_order.clone(),
+                    workspace_order: restored.load.metadata.workspace_order.clone(),
+                    active_workspace: restored.load.metadata.active_workspace.clone(),
+                },
+            },
+        },
+        owner,
+        writer,
+        drafts: services.draft_store,
+        selected,
+        workspace_error,
+        backend_error,
+    }
+}
+
+impl minipi_app_ui::client::WorkspaceCaptureWriter for StartupWriters {
+    fn schedule_workspace_capture(
+        &mut self,
+        capture: minipi_app_ui::client::WorkspaceCapture,
+    ) -> Result<u64, String> {
+        if self.layout_authority.is_none() || self.backend_id.is_none() {
+            return Err("activated workspace layout owner is unavailable".into());
+        }
+        let snapshot = crate::capture::capture(&self.metadata, capture)?;
+        let owned = self
+            .metadata
+            .workspaces
+            .get(&snapshot.workspace_id)
+            .ok_or("workspace snapshot has no registered owner")?
+            .session_ids
+            .clone();
+        let mut candidate = self.metadata.clone();
+        candidate
+            .update_snapshot(snapshot.clone())
+            .map_err(|error| error.to_string())?;
+        candidate.validate().map_err(|error| error.to_string())?;
+        let revision = self
+            .activated
+            .as_mut()
+            .ok_or("activated client workspace writer is unavailable")?
+            .schedule_workspace_snapshot(snapshot, owned)?;
+        self.metadata = candidate;
+        Ok(revision)
+    }
+}
+
+impl minipi_app_ui::client::ClientPreferencesWriter for StartupWriters {
+    fn schedule_preferences(
+        &mut self,
+        preferences: minipi_app_ui::client::Preferences,
+    ) -> Result<u64, String> {
+        self.activated
+            .as_mut()
+            .ok_or("Client preference writer is unavailable")?
+            .schedule(ClientPreferences::new(
+                preferences.appearance,
+                preferences.theme_preset,
+                preferences.locale_override,
+            ))
+    }
+    fn schedule_fonts(
+        &mut self,
+        fonts: minipi_domain::settings::fonts::FontPreferences,
+    ) -> Result<u64, String> {
+        self.activated
+            .as_mut()
+            .ok_or("Activated font writer is unavailable")?
+            .schedule_fonts(fonts)
+    }
+    fn schedule_syntax_theme(
+        &mut self,
+        patch: minipi_domain::settings::syntax::SyntaxThemePatch,
+    ) -> Result<u64, String> {
+        self.activated
+            .as_mut()
+            .ok_or("Client preference writer is unavailable")?
+            .schedule_syntax_theme(patch)
+    }
+    fn schedule_navigation(
+        &mut self,
+        navigation: minipi_app_ui::client::Navigation,
+    ) -> Result<u64, String> {
+        let backend_id = self
+            .backend_id
+            .clone()
+            .ok_or("Backend owner is unavailable")?;
+        let mut candidate = self.metadata.clone();
+        candidate.project_order = navigation.project_order.clone();
+        candidate.workspace_order = navigation.workspace_order.clone();
+        candidate
+            .select_workspace(navigation.active_workspace.clone())
+            .map_err(|e| e.to_string())?;
+        let revision = self
+            .activated
+            .as_mut()
+            .ok_or("Client preference writer is unavailable")?
+            .schedule_navigation(ClientNavigation {
+                active_workspace: navigation.active_workspace.map(|workspace| {
+                    minipi_api::WorkspaceKey {
+                        backend: backend_id.clone(),
+                        workspace,
+                    }
+                }),
+                backend_id,
+                project_order: navigation.project_order,
+                workspace_order: navigation.workspace_order,
+            })?;
+        self.legacy.0.schedule(candidate.clone())?;
+        self.metadata = candidate;
+        Ok(revision)
+    }
+}
+
+#[cfg(test)]
+mod registration_tests {
+    use super::*;
+    #[test]
+    fn original_id_loop_rejects_both_live_catalog_and_canonical_ownership_collisions() {
+        use minipi_domain::{SessionId, workspace::*};
+        let catalog = SessionId("catalog".into());
+        let owned = SessionId("owned".into());
+        let fresh = SessionId("fresh".into());
+        let mut metadata = UiStateV3::default();
+        let workspace = WorkspaceId::parse("owner").unwrap();
+        metadata.workspaces.insert(
+            workspace.clone(),
+            WorkspaceDefinition {
+                id: workspace,
+                project_id: ProjectId::from_persisted_path(&std::env::current_dir().unwrap())
+                    .unwrap(),
+                name: "owner".into(),
+                session_ids: vec![owned.clone()],
+            },
+        );
+        let occupied = std::collections::HashSet::from([catalog.clone()]);
+        let mut candidates = vec![catalog, owned, fresh.clone()].into_iter();
+        assert_eq!(
+            available_session_id(&metadata, &occupied, || candidates.next().unwrap()),
+            fresh
+        );
+        assert!(candidates.next().is_none());
+    }
+}

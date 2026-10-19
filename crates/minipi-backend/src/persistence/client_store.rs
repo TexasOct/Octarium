@@ -129,6 +129,7 @@ pub(super) struct ClientStateUpdate {
     pub snapshots: HashMap<WorkspaceId, (WorkspaceSnapshot, Vec<SessionId>)>,
     pub syntax_light: Option<Option<String>>,
     pub syntax_dark: Option<Option<String>>,
+    pub fonts: Option<minipi_domain::settings::fonts::FontPreferences>,
     pub file_languages: HashMap<(WorkspaceId, WorkspaceFileId), FileLanguagePatch>,
     pub workspace_removals: Vec<ClientWorkspaceRemoval>,
 }
@@ -346,6 +347,22 @@ impl ClientPreferenceStore {
         Ok(self.read_validated_client()?.syntax_themes)
     }
 
+    pub fn load_fonts(
+        &self,
+    ) -> Result<minipi_domain::settings::fonts::FontPreferences, ClientPreferenceError> {
+        Ok(self.read_validated_client()?.fonts)
+    }
+
+    pub fn apply_fonts(
+        &self,
+        fonts: minipi_domain::settings::fonts::FontPreferences,
+    ) -> Result<(), ClientPreferenceError> {
+        self.apply_update(&ClientStateUpdate {
+            fonts: Some(fonts),
+            ..Default::default()
+        })
+    }
+
     /// Missing/removed files retain overrides. No filesystem reads or repair
     /// occur during hydration; live file identity is resolved before lookup.
     pub fn load_file_languages(
@@ -388,8 +405,15 @@ impl ClientPreferenceStore {
     ) -> Result<FileLanguagePatch, ClientPreferenceError> {
         let (_, backend) = self.read_validated_pair()?;
         validate_file_root(&backend, workspace, service)?;
+        let path = path.as_ref();
+        let candidate = if path.is_absolute() {
+            WorkspaceFileId::from_absolute_path(path)
+        } else {
+            WorkspaceFileId::new(path)
+        }
+        .map_err(|error| ClientPreferenceError::Encoding(error.to_string()))?;
         let file_id = service
-            .file_id(path)
+            .editor_file_id(&candidate)
             .map_err(|error| ClientPreferenceError::Encoding(format!("{error:?}")))?;
         let mut checked = FileLanguageOverrides::default();
         checked
@@ -453,6 +477,9 @@ impl ClientPreferenceStore {
         if let Some(id) = &update.syntax_dark {
             client.syntax_themes.dark = id.clone();
         }
+        if let Some(fonts) = &update.fonts {
+            client.fonts = fonts.clone();
+        }
         // Revalidate the candidate against the backend registry before the
         // write, so a caller cannot durably publish an invalid locale.
         let mut backend = self.read_backend()?;
@@ -492,7 +519,7 @@ impl ClientPreferenceStore {
             .map_err(|error| ClientPreferenceError::Encoding(error.to_string()))?;
             validate_file_root(&backend, &patch.workspace_id, &service)?;
             let resolved = service
-                .file_id(patch.file_id.as_path())
+                .editor_file_id(&patch.file_id)
                 .map_err(|error| ClientPreferenceError::Encoding(format!("{error:?}")))?;
             if resolved != patch.file_id {
                 return Err(ClientStateError::WorkspaceKeyMismatch.into());

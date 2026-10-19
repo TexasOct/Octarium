@@ -184,6 +184,7 @@ fn fixture(name: &str, number: i64) -> Option<UiValue> {
         "expiry" => Some(UiValue::Text("expiry".into())),
         "name" => Some(UiValue::Text("name".into())),
         "project" => Some(UiValue::Text("project".into())),
+        "workspace" => Some(UiValue::Text("workspace".into())),
         "panel" => Some(UiValue::Text("panel".into())),
         "type" => Some(UiValue::Text("image/png".into())),
         _ => None,

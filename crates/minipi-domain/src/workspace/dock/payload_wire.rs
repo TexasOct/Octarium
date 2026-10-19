@@ -7,6 +7,8 @@ use serde_json::Value;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind")]
 pub enum KnownPanelPayloadWire {
+    #[serde(rename = "subagents_browser")]
+    SubagentsBrowser,
     #[serde(rename = "session")]
     Session {
         #[serde(rename = "sessionId", default)]

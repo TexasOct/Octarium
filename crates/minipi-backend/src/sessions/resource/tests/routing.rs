@@ -4,7 +4,9 @@ use super::{
     pi_event, resource,
 };
 use crate::domain::DiagnosticOrigin;
+mod draft_continuity;
 mod observation;
+mod split_stream;
 
 #[test]
 fn settled_runtime_release_retains_the_logical_scroll_anchor() {
