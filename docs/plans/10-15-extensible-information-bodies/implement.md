@@ -9,7 +9,7 @@ One coherent task with serial stages: the adapter and neutral contract must land
 ## S0. Refresh evidence and coordinate shared ownership
 
 - [ ] Re-read PRD/design, current manifests and applicable specs. Confirm current task, branch, dirty source and retained index without changing them.
-- [ ] Compare `research/source-audit.md` with the live tree. Stream is currently under `crates/minipi-workspace-ui`; follow any subsequently accepted extraction.
+- [ ] Compare `research/source-audit.md` with the live tree. Stream is currently under `crates/workspace-ui`; follow any subsequently accepted extraction.
 - [ ] Coordinate overlapping domain/API/backend/Stream files with `10-04-extract-backend-capabilities`. Do not restart, replace or mark that task complete.
 - [ ] Pin actual installed Pi source/producer fixtures and version for entries, appended delivery and lifecycle; distinguish these from the earlier 1.1.0 inventory and constructed fixtures. No model/provider request is required.
 - [ ] Capture baseline functional failures before modifications. Preserve them separately from later scoped results. Use an isolated worktree and distinct Cargo target when implementation isolation is needed.
@@ -20,9 +20,9 @@ Gate: a refreshed owner/consumer inventory and compatible producer fixtures exis
 
 Expected owners:
 
-- `crates/minipi-domain/src/session/{message,event,history,conversation,projection,catalog}.rs`, and focused `information.rs`/children if needed.
-- `crates/minipi-pi/src/protocol/{message,decode,delta,event,content}.rs`, `protocol/event/schema.rs`, `history/{wire,entry}.rs`, `activity.rs` and focused adapter children.
-- Existing Pi/domain integration tests in `crates/minipi-pi/tests/domain_projection.rs`.
+- `crates/domain/src/session/{message,event,history,conversation,projection,catalog}.rs`, and focused `information.rs`/children if needed.
+- `crates/pi/src/protocol/{message,decode,delta,event,content}.rs`, `protocol/event/schema.rs`, `history/{wire,entry}.rs`, `activity.rs` and focused adapter children.
+- Existing Pi/domain integration tests in `crates/pi/tests/domain_projection.rs`.
 
 Checklist:
 
@@ -39,10 +39,10 @@ Gate: AC1's domain-side items and source-level neutral model tests pass; Pi inte
 
 Expected owners:
 
-- `crates/minipi-backend/src/sessions/runtime/host.rs` and affected retained resource/service consumers.
-- `crates/minipi-backend/src/backend/session_projection.rs` and corresponding legacy `crates/minipi-workspace-ui/src/ui/sessions/controller/` ingestion paths.
-- `crates/minipi-api/src/snapshots.rs` only where necessary to expose existing domain facts/capability observations.
-- `crates/minipi-workspace-ui/src/ui/sessions/{resource/read.rs,panel/presentation.rs,panel/content.rs,panel/tool_summary.rs,panel/information.rs,panel/information/sections.rs,panel/rows.rs}`.
+- `crates/backend/src/sessions/runtime/host.rs` and affected retained resource/service consumers.
+- `crates/backend/src/backend/session_projection.rs` and corresponding legacy `crates/workspace-ui/src/ui/sessions/controller/` ingestion paths.
+- `crates/api/src/snapshots.rs` only where necessary to expose existing domain facts/capability observations.
+- `crates/workspace-ui/src/ui/sessions/{resource/read.rs,panel/presentation.rs,panel/content.rs,panel/tool_summary.rs,panel/information.rs,panel/information/sections.rs,panel/rows.rs}`.
 
 Checklist:
 

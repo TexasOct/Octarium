@@ -1,4 +1,4 @@
-/* Accent roles copied from crates/minipi-ui/src/theme/palette.rs.
+/* Accent roles copied from crates/ui/src/theme/palette.rs.
    Keep these explicit values in sync; do not approximate native presets. */
 (() => {
   'use strict';

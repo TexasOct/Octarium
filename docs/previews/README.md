@@ -25,12 +25,12 @@ python3 -m http.server 4186 --bind 127.0.0.1 --directory docs/previews
 
 | 项目 | 原生来源 | 预览表达 |
 | --- | --- | --- |
-| 颜色 | `crates/minipi-ui/src/theme/palette.rs` | 八套强调色使用原生预计算值，深浅表面和语义色按源码设置 |
-| Dock | `crates/minipi-workspace-ui/src/dock/material.rs` | 各组的选中标签均为主题容器色，不随焦点改变选中配色 |
-| Shell | `crates/minipi-shell-ui/src/view.rs`、`geometry.rs` | 导航初始 280 px（符合声明的最小宽度），抽屉 320 px、初始关闭；导航 280–600、抽屉 180–480 px 可调整 |
-| Composer | `crates/minipi-sessions-ui/src/panel/composer.rs` | 92 px 输入区、8 px 圆角、无填充边框；附件、模型、思考、上下文；生成时 Stop 与有草稿的 Send 可同时出现 |
-| 子代理 | `crates/minipi-subagents-ui/src/subagents/tree.rs`、`details.rs`、`browser.rs` | 根任务计数；类型、工具、轮数、工具次数和关注提示留在行内；会话选择与 Dock／侧栏操作 |
-| 设置 | `crates/minipi-settings-ui/src/view.rs`、`view/fonts.rs` | 四类设置；统一／界面／终端／文件字体及继承规则 |
+| 颜色 | `crates/ui/src/theme/palette.rs` | 八套强调色使用原生预计算值，深浅表面和语义色按源码设置 |
+| Dock | `crates/workspace-ui/src/dock/material.rs` | 各组的选中标签均为主题容器色，不随焦点改变选中配色 |
+| Shell | `crates/shell-ui/src/view.rs`、`geometry.rs` | 导航初始 280 px（符合声明的最小宽度），抽屉 320 px、初始关闭；导航 280–600、抽屉 180–480 px 可调整 |
+| Composer | `crates/sessions-ui/src/panel/composer.rs` | 92 px 输入区、8 px 圆角、无填充边框；附件、模型、思考、上下文；生成时 Stop 与有草稿的 Send 可同时出现 |
+| 子代理 | `crates/subagents-ui/src/subagents/tree.rs`、`details.rs`、`browser.rs` | 根任务计数；类型、工具、轮数、工具次数和关注提示留在行内；会话选择与 Dock／侧栏操作 |
+| 设置 | `crates/settings-ui/src/view.rs`、`view/fonts.rs` | 四类设置；统一／界面／终端／文件字体及继承规则 |
 
 两列各半的会话是示例已配置布局，不宣称是原生新工作区默认值。
 不再保留上一轮尚未实现的主辅面板底色、焦点圆点、顶部待处理卡片、代理指标条、密度按钮或移动端抽屉方案。

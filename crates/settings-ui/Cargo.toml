@@ -1,0 +1,15 @@
+[package]
+name = "minipi-settings-ui"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+minipi-domain.workspace = true
+gpui-kit.workspace = true
+minipi-ui.workspace = true
+minipi-i18n.workspace = true
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
+minipi-syntax.workspace = true
+tempfile.workspace = true

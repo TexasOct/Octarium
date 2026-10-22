@@ -4,17 +4,17 @@
 
 Use this guide when adding or reorganizing GPUI application UI code. The UI
 module renders typed state and dispatches commands. Pi process/protocol work
-belongs to `crates/minipi-pi/src/`; replayable projections and workspace identities
-belong to `crates/minipi-domain/src/`; file policy, retained sessions, persistence
-and neutral workspace contracts belong to `crates/minipi-backend/src/`. Theme
-tokens and retained GPUI editor/controller code stay in `crates/minipi-ui/src/`.
+belongs to `crates/pi/src/`; replayable projections and workspace identities
+belong to `crates/domain/src/`; file policy, retained sessions, persistence
+and neutral workspace contracts belong to `crates/backend/src/`. Theme
+tokens and retained GPUI editor/controller code stay in `crates/ui/src/`.
 See [Directory Structure](./directory-structure.md) for the six package owners.
 GPUI dock conversions and panel construction live in
-`crates/minipi-ui/src/ui/workspace/snapshot.rs`; follow
+`crates/ui/src/ui/workspace/snapshot.rs`; follow
 [Workspace Dock Snapshot](./workspace-dock-snapshot-contract.md) for that boundary.
 
 Keep `minipi_ui::app::open_app(cx)` and its delegated `crate::ui::open_app(cx)`
-entry point. `crates/minipi-ui/src/ui.rs` is the facade and should contain module
+entry point. `crates/ui/src/ui.rs` is the facade and should contain module
 declarations and narrowly selected exports, not implementation. Keep child
 modules private by default. Add `pub(super)` or `pub(crate)` only when a real
 sibling or crate-level caller requires it. Do not expose nested UI paths as
@@ -23,7 +23,7 @@ public API.
 ## Target hierarchy
 
 ```text
-crates/minipi-ui/src/
+crates/ui/src/
 ├── ui.rs                         # facade and public open_app boundary
 └── ui/
     ├── app.rs                    # AppView state and composition
@@ -97,7 +97,7 @@ crates/minipi-ui/src/
 
 This tree shows the main production boundaries and reused test support. App,
 controller and panel tests stay with the UI implementation. Pure retained-session
-resource tests live under `crates/minipi-backend/src/sessions/resource/tests/`.
+resource tests live under `crates/backend/src/sessions/resource/tests/`.
 File fixtures remain in UI's `app/tests.rs` because only the app integration tests
 consume them. Use `foo.rs` module roots with `foo/` children throughout owned
 source. Create a submodule when it isolates a cohesive concern, has meaningful
@@ -416,7 +416,7 @@ Empty/whitespace Thinking uses cached `Atom.visible = false`. Preserve the atom 
 
 `presentation.rs` produces one virtual row per prose block or information body. Pair original, non-empty exact tool IDs only when one visible call and one visible result exist and the call precedes the result within an uninterrupted operation segment. Duplicate calls on User/System/Custom/ToolResult boundary records also invalidate a pair. Prose, Thinking, images/raw blocks, markers, notices, diagnostics and standalone Bash executions are boundaries. A paired operation has Input then Output sections at the call position; its result source remains mapped to Output. Unmatched/ambiguous sources stay visible in source order. Every operation keeps independent disclosure and virtualization. Matching occurs in the cached projection, never in row paint.
 
-The panel retains independent SourceKeys, DisplayKeys and source references. Store namespaced DisplayKey disclosure through the existing resource `set_expanded`; source indexes are navigation locations. Migrate valid legacy `session-row-{index}` keys once, prune retired tracked keys, and collapse unverifiable replacements. Actual sparse stream block indexes, generation/epoch and verified role/kind/tool-ID correspondence govern completion transfers. `crates/minipi-backend/src/sessions/resource/provenance.rs` supplies transient source/stream revisions and bounded completion stamps; it does not change decoding, the reducer, lifecycle or persistence. Phase/activity/no-op events preserve append-backed handoffs, while conservative mutable history access invalidates unverifiable provenance. Streaming token updates must not revisit/reformat committed history.
+The panel retains independent SourceKeys, DisplayKeys and source references. Store namespaced DisplayKey disclosure through the existing resource `set_expanded`; source indexes are navigation locations. Migrate valid legacy `session-row-{index}` keys once, prune retired tracked keys, and collapse unverifiable replacements. Actual sparse stream block indexes, generation/epoch and verified role/kind/tool-ID correspondence govern completion transfers. `crates/backend/src/sessions/resource/provenance.rs` supplies transient source/stream revisions and bounded completion stamps; it does not change decoding, the reducer, lifecycle or persistence. Phase/activity/no-op events preserve append-backed handoffs, while conservative mutable history access invalidates unverifiable provenance. Streaming token updates must not revisit/reformat committed history.
 
 The locked stock MessageScroller hides precise list/viewport access. `scroller.rs` therefore owns a session-private compatibility adapter over the same public GPUI ListState, retaining the used mask/bar, overdraw, notifications, row gaps, localized Jump latest and tail-follow behavior. Keep a zero final-row gap and preserve the entity/list/cache across pane switching. Reconcile DisplayKeys with targeted splices and remeasure same-key content/disclosure changes. A paused reader retains a surviving source row's logical offset subject to shrink/reflow clamping. Do not reset or resume tail following to repair a paused anchor.
 
@@ -503,13 +503,13 @@ Use `snake_case` Rust module names that describe the responsibility, such as `ch
 
 Place focused model and rendering tests with the implementation they verify. Keep app lifecycle, persistence ordering, workspace switching, native close, and cross-feature interaction tests at the shell/app integration boundary. Put shared fixtures in `test_support` only when multiple test modules genuinely reuse them.
 
-Tests use normal Rust submodules. The sole `include!` exception is the member-relative `/tests/fixtures/session_performance_fixture.rs`, now owned by `crates/minipi-ui/tests/fixtures/`, included under an explicit `#[cfg(test)]` performance module in `sessions/controller/tests.rs`. This shares a pre-existing measurement fixture with its controller harness; it is not a production module or arbitrary test shard. `crates/minipi-ui/tests/ui_architecture.rs` scans all UI source files and permits only that exact expression and test scope. Its lexical checks do not substitute for Rust name resolution or native interaction tests. Cross-package test configuration and deferred rename compatibility follow [Directory Structure](./directory-structure.md).
+Tests use normal Rust submodules. The sole `include!` exception is the member-relative `/tests/fixtures/session_performance_fixture.rs`, now owned by `crates/ui/tests/fixtures/`, included under an explicit `#[cfg(test)]` performance module in `sessions/controller/tests.rs`. This shares a pre-existing measurement fixture with its controller harness; it is not a production module or arbitrary test shard. `crates/ui/tests/ui_architecture.rs` scans all UI source files and permits only that exact expression and test scope. Its lexical checks do not substitute for Rust name resolution or native interaction tests. Cross-package test configuration and deferred rename compatibility follow [Directory Structure](./directory-structure.md).
 
 Follow the GPUI testing rules in `quality-guidelines.md`: avoid `use super::*` under `gpui_kit::*` wildcard imports when Rust's `#[test]` could be shadowed; honor render/paint frame boundaries; scope workspace-shell selectors by named product region; drive background tasks to an observable result with bounded waits. Preserve assertions when moving tests.
 
 ## Forbidden patterns
 
-- Growing `crates/minipi-ui/src/ui.rs` with feature implementation. Keep it as facade.
+- Growing `crates/ui/src/ui.rs` with feature implementation. Keep it as facade.
 - Making broad fields or nested modules public to bypass an unclear boundary.
 - Importing raw Pi protocol or JSON decoding into presentation modules.
 - Moving file containment, workspace identity, persistence schema, or theme ownership into UI modules.

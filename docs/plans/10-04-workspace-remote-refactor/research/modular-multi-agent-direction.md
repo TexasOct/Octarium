@@ -15,15 +15,15 @@ AC-W1/AC-W6. Backend extraction is still in progress.
 
 Concrete boundary evidence from the architecture investigation:
 
-- `minipi-backend/src/sessions/service/adapter.rs` still exposes Pi-specific
+- `backend/src/sessions/service/adapter.rs` still exposes Pi-specific
   selection, extension response and event types through `RuntimeAdapter`.
 - `app/backend_host.rs` and `app/backend_host/runtime_dependencies.rs` already
   compose the Backend runtime owner. A new driver seam must preserve that owner,
   its injected policy, exact release and shared-adapter lifetime.
-- `minipi-api/src/commands.rs` exposes Pi-style steering/follow-up semantics;
-  `minipi-domain/src/session/message.rs` contains a Pi assistant label.
-- `minipi-pi/src/process/supervisor.rs` owns Pi RPC launch and
-  `minipi-pi/src/history/saved.rs` reads Pi JSONL history.
+- `api/src/commands.rs` exposes Pi-style steering/follow-up semantics;
+  `domain/src/session/message.rs` contains a Pi assistant label.
+- `pi/src/process/supervisor.rs` owns Pi RPC launch and
+  `pi/src/history/saved.rs` reads Pi JSONL history.
 - Session UI still consumes Pi types; Files UI consumes concrete WorkspaceService
   and DraftStore. Cross-directory inherent `impl AppView` blocks cannot simply
   become implementations of a foreign crate's type after extraction.

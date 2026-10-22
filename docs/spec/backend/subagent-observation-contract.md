@@ -12,12 +12,12 @@ capabilities to the unchanged published package.
 - The maintained producer owns execution facts, exact identities, routes and
   canonical artifacts. Public `observe`/`inspect` and invalidation do not enter
   execution, controls, model turns or registry reconciliation.
-- `minipi-pi/src/process/subagents_bridge.ts` transports the public contract.
+- `pi/src/process/subagents_bridge.ts` transports the public contract.
   The existing process lease owns a private app entry and both liveness and
   observation modules; the supervisor retains the complete lease for each worker.
-- `minipi-pi/src/protocol/subagents/observation.rs` validates incoming widgets
+- `pi/src/protocol/subagents/observation.rs` validates incoming widgets
   and command encoding. Bounds/JSON/path handling stay outside domain/UI.
-- `minipi-domain/src/session/subagents/observation.rs` retains neutral facts.
+- `domain/src/session/subagents/observation.rs` retains neutral facts.
   `ConversationSnapshot` carries these facts through the existing service bus
   and typed client; no separate subfield cursor or runtime owner is introduced.
 - Backend resource routing admits owner/session/runtime generation before
@@ -315,7 +315,7 @@ SessionPanel or start a replacement runtime to make a child view look active.
 
 ### 6. Tests required
 
-`minipi-sessions-ui/tests/subagent_stream.rs` uses normal-library production
+`sessions-ui/tests/subagent_stream.rs` uses normal-library production
 rendering under stock Root: pointer/keyboard source Copy, tool attribution and
 history-to-message refresh. Workspace tests cover the actual Open conversation
 button and exact Dock reuse. Existing close/steering tests remain required;

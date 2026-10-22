@@ -13,7 +13,7 @@ owners below; completed migration receipts are separate from foundation fixtures
 
 ## 2. Signatures and owners
 
-Paths below are relative to `crates/minipi-ui/src/ui/`.
+Paths below are relative to `crates/ui/src/ui/`.
 
 | Owner | Interface |
 | --- | --- |

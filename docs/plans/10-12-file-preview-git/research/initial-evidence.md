@@ -4,16 +4,16 @@ Date: 2026-10-12. Status: planning research; no implementation or runtime accept
 
 ## Existing file editor ownership
 
-- `crates/minipi-ui/src/ui/files/editor/resource.rs`: `FileEditorResource` retains one `Entity<EditorState>` for a canonical file. `install_text` creates the state; `edit_revision()` identifies buffer changes and `draft_revision()` identifies draft changes.
-- `crates/minipi-ui/src/ui/files/editor/controller.rs`: `FileEditorController` keeps canonical resources and owns asynchronous load / stat / save completion adoption.
-- `crates/minipi-ui/src/ui/files/surface.rs`: `FilesSurface` binds the navigator to retained editor panels and exposes an adjacent sidebar tab seam.
-- `crates/minipi-ui/src/ui/files/panel.rs`: current file presentation renders the retained editor.
+- `crates/ui/src/ui/files/editor/resource.rs`: `FileEditorResource` retains one `Entity<EditorState>` for a canonical file. `install_text` creates the state; `edit_revision()` identifies buffer changes and `draft_revision()` identifies draft changes.
+- `crates/ui/src/ui/files/editor/controller.rs`: `FileEditorController` keeps canonical resources and owns asynchronous load / stat / save completion adoption.
+- `crates/ui/src/ui/files/surface.rs`: `FilesSurface` binds the navigator to retained editor panels and exposes an adjacent sidebar tab seam.
+- `crates/ui/src/ui/files/panel.rs`: current file presentation renders the retained editor.
 - Source / Preview should switch presentation around the retained resource. Calling `EditorState::set_value` during a mode toggle would reset editor history, selection and scroll; it is not a toggle mechanism.
 - A preview job must carry file identity, buffer revision, renderer generation and relevant resource revisions. A completion for an older source or retired resource must not replace the current preview.
 
 ## Current file limits and external changes
 
-- `crates/minipi-backend/src/files/service.rs`: editable input is UTF-8, at most 1 MiB and 50,000 logical lines; binary / unsupported / oversized admission remains typed.
+- `crates/backend/src/files/service.rs`: editable input is UTF-8, at most 1 MiB and 50,000 logical lines; binary / unsupported / oversized admission remains typed.
 - Current external-change checks use a two-second interval in the editor controller. Clean buffers can reload; dirty buffers become conflicts; missing files become deleted.
 - `WorkspaceService::list_dir` lists contained filesystem entries directly. It does not currently apply Git ignore rules.
 - Repository root and selected workspace root are currently different concepts only in this proposed feature; the file service itself owns a selected contained workspace root.
@@ -39,7 +39,7 @@ No Tree-sitter dependency was found in the inspected workspace manifests / lockf
 
 ## Markdown and Mermaid
 
-- `crates/minipi-ui/src/ui/sessions/panel/markdown.rs` contains the existing application Markdown adapter, source-preserving selection and link policy. Its entry points currently live under the sessions module.
+- `crates/ui/src/ui/sessions/panel/markdown.rs` contains the existing application Markdown adapter, source-preserving selection and link policy. Its entry points currently live under the sessions module.
 - `.trellis/spec/backend/markdown-rendering-contract.md` applies to conversational Markdown and requires literal Mermaid source. Files preview is a separately opted presentation policy and must not silently change conversational rendering.
 - A shared UI Markdown document adapter may expose explicit policy / renderer capabilities to each owner. Files owns editable-draft preview; sessions owns streamed source and literal fallbacks.
 - A real Mermaid render path is required to satisfy the accepted requirement. Displaying source alone is not acceptance for Files preview.

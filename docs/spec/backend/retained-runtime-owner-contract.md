@@ -177,9 +177,9 @@ Correct: Capture the actual resource's private marker, compare with
 captured attempt/token and exact attached lease. Keep normal opening counters
 unchanged.
 
-Sources: [resource marker](../../../crates/minipi-backend/src/sessions/resource.rs),
-[normal constructor](../../../crates/minipi-backend/src/sessions/resource/state.rs),
-[canonical retain/remove](../../../crates/minipi-backend/src/backend/session.rs),
-[opening transitions](../../../crates/minipi-backend/src/backend/opening.rs),
-[pending runtime intent](../../../crates/minipi-backend/src/backend/runtime_intent.rs),
-and [public controls](../../../crates/minipi-backend/src/backend/tests/runtime_intent.rs).
+Sources: [resource marker](../../../crates/backend/src/sessions/resource.rs),
+[normal constructor](../../../crates/backend/src/sessions/resource/state.rs),
+[canonical retain/remove](../../../crates/backend/src/backend/session.rs),
+[opening transitions](../../../crates/backend/src/backend/opening.rs),
+[pending runtime intent](../../../crates/backend/src/backend/runtime_intent.rs),
+and [public controls](../../../crates/backend/src/backend/tests/runtime_intent.rs).

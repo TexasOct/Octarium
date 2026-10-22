@@ -27,7 +27,7 @@ Read `.trellis/spec/backend/ui-module-guidelines.md`:
 - `Accepted borrowed transcript reader`, sections 1-6: actual owner references, snapshot/legacy parity, no additional reducer, source identity/counters and the five production controls.
 - Window-bearing callback rules where a changed action opens a dialog or viewer.
 
-The current source owner is `crates/minipi-workspace-ui/src/ui/sessions/`. Historical `minipi-ui/src/ui/sessions/` paths do not authorize recreating old modules. Protocol-extraction descriptions become migration inputs, not reasons to retain Pi parsing in UI.
+The current source owner is `crates/workspace-ui/src/ui/sessions/`. Historical `ui/src/ui/sessions/` paths do not authorize recreating old modules. Protocol-extraction descriptions become migration inputs, not reasons to retain Pi parsing in UI.
 
 ## Titles, navigation and metadata policy: S1-S5 as affected
 

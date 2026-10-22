@@ -6,7 +6,7 @@ MiniPi is a desktop UI for local Pi sessions. Run it from the workspace root:
 cargo run --locked --bin minipi-ui
 ```
 
-The workspace defaults to `apps/minipi-desktop`, which owns the launch binary and the `markdown-native-fixture` example. The `minipi_ui` library lives in `crates/minipi-ui` and owns GPUI views, application composition, theme tokens, and UI tests.
+The workspace defaults to `apps/minipi-desktop`, which owns the launch binary and the `markdown-native-fixture` example. The `minipi_ui` library lives in `crates/ui` and owns GPUI views, application composition, theme tokens, and UI tests.
 
 The other libraries own the capabilities used by the UI:
 

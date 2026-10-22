@@ -9,8 +9,8 @@ The user explicitly requires concrete Pi protocol parsing and adaptation to be c
 ## Background and evidence
 
 - The original preview cataloged 11 entry types and 11 observed custom types, with source inspection, presentation choices and simulated lifecycle states. The maintained [design reference](../../previews/README.md) now uses fictional samples for that same design coverage; original research counts and browser receipts are not current protocol acceptance.
-- The current workspace has eight Cargo members. The retained Stream now lives in `minipi-workspace-ui`, while API snapshots already carry domain conversation/provenance: `Cargo.toml:3`, `crates/minipi-api/src/snapshots.rs:90`.
-- Pi already owns history decoding and live adaptation: `crates/minipi-pi/src/history/entry.rs:30`, `crates/minipi-pi/src/protocol/event.rs:142`. However, some downstream code still interprets source fields and protocol-specific strings. The bounded inventory is in `research/source-audit.md`.
+- The current workspace has eight Cargo members. The retained Stream now lives in `minipi-workspace-ui`, while API snapshots already carry domain conversation/provenance: `Cargo.toml:3`, `crates/api/src/snapshots.rs:90`.
+- Pi already owns history decoding and live adaptation: `crates/pi/src/history/entry.rs:30`, `crates/pi/src/protocol/event.rs:142`. However, some downstream code still interprets source fields and protocol-specific strings. The bounded inventory is in `research/source-audit.md`.
 - The existing backend/API extraction task is in progress. This task must coordinate shared contracts and files instead of introducing a competing session authority: `.trellis/tasks/10-04-extract-backend-capabilities/prd.md:28`.
 
 ## Requirements

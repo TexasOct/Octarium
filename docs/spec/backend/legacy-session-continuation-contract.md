@@ -33,7 +33,7 @@ semantics from demonstrated coverage.
 ## 2. Signatures
 
 Historical signatures; the former controller methods lived under
-`crates/minipi-ui/src/ui/sessions/controller/`:
+`crates/ui/src/ui/sessions/controller/`:
 
 ```rust
 SessionController::submit_prompt<C: AppContext>(
@@ -219,8 +219,8 @@ detached runner. Merely selecting another tab is not the idle-stop trigger.
 
 Relevant sources: `ui/shell/background.rs::poll_updates`,
 `controller/runtime.rs::tick_extension_deadlines`, `controller/projection.rs`,
-`minipi-domain/src/session/projection.rs::ConversationState::is_idle`,
-`minipi-pi/src/process/supervisor.rs::RuntimeSupervisor::stop`, and the installed
+`domain/src/session/projection.rs::ConversationState::is_idle`,
+`pi/src/process/supervisor.rs::RuntimeSupervisor::stop`, and the installed
 `pi-subagents/docs/extension-api.md` lifecycle guidance. Controlled maintenance
 receipts establish no automatic idle disposal, same-generation later delivery
 and explicit user-close cleanup. Native cascade and notifier delivery have not

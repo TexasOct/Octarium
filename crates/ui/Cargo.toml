@@ -1,0 +1,29 @@
+[package]
+name = "minipi-ui"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "minipi_ui"
+
+[dependencies]
+minipi-syntax.workspace = true
+syntect = { version = "=5.3.0", default-features = false, features = ["default-onig"] }
+minipi-domain.workspace = true
+gpui-kit.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+gpui-kit = { workspace = true, features = ["test-support"] }
+
+[[test]]
+name = "native_markdown_width"
+path = "tests/native_markdown_width.rs"
+harness = false
+
+[[test]]
+name = "native_input_width"
+path = "tests/native_input_width.rs"
+harness = false

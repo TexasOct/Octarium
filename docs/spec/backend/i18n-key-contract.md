@@ -3,11 +3,11 @@
 ## Scope and trigger
 
 Apply this contract when adding or removing application-owned message keys,
-editing `crates/minipi-i18n/locales/en-US.ftl` or
-`crates/minipi-i18n/locales/zh-CN.ftl`, changing message variables,
+editing `crates/i18n/locales/en-US.ftl` or
+`crates/i18n/locales/zh-CN.ftl`, changing message variables,
 or maintaining catalog validation. The key registry lives in
-`crates/minipi-i18n/src/message.rs`; Fluent loading and fallback live in
-`crates/minipi-i18n/src/catalog.rs`.
+`crates/i18n/src/message.rs`; Fluent loading and fallback live in
+`crates/i18n/src/catalog.rs`.
 
 Keep UI, Pi, extension, file, and protocol ownership boundaries unchanged.
 External content is a verbatim value, never a translation lookup key.
@@ -99,7 +99,7 @@ falls back to English. That test cannot establish Chinese catalog coverage.
 
 Registry unit tests belong next to the macro. Strict resource checks and
 their in-memory negative fixtures belong in the normal test child module
-`crates/minipi-i18n/src/catalog/contract_tests.rs`. They run through ordinary
+`crates/i18n/src/catalog/contract_tests.rs`. They run through ordinary
 `cargo test -p minipi-i18n`
 without GUI startup, ignored tests, or a custom test feature.
 

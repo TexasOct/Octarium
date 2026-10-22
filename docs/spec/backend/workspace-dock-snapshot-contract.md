@@ -2,9 +2,9 @@
 
 ## 1. Scope and trigger
 
-Use this contract when changing workspace layout persistence, dock state types, panel encoding, or the boundary between `crates/minipi-backend/src/workspaces/`, `crates/minipi-backend/src/persistence/`, and `crates/minipi-ui/src/ui/workspace/`.
+Use this contract when changing workspace layout persistence, dock state types, panel encoding, or the boundary between `crates/backend/src/workspaces/`, `crates/backend/src/persistence/`, and `crates/ui/src/ui/workspace/`.
 
-Workspace and persistence code own data and validation. GPUI Kit adapters belong in `crates/minipi-ui/src/ui/workspace/snapshot.rs`; mounted layout and retained panels belong in `crates/minipi-ui/src/ui/workspace/dock.rs`.
+Workspace and persistence code own data and validation. GPUI Kit adapters belong in `crates/ui/src/ui/workspace/snapshot.rs`; mounted layout and retained panels belong in `crates/ui/src/ui/workspace/dock.rs`.
 
 ## 2. Signatures
 
@@ -93,7 +93,7 @@ Compatibility tests belong under the UI snapshot adapter so neutral workspace te
 
 Retain workspace/persistence validation tests and recursive UI restore tests for unavailable placeholders, active indexes, asynchronous saved-slot replacement, live snapshot capture, and unchanged mounted layout after invalid input.
 
-`crates/minipi-ui/tests/ui_architecture.rs` scans backend workspace and persistence sources, including tests, for GPUI and UI dependencies. It also tests the scanner against ordinary, grouped, aliased, and qualified imports. The lexical check complements compilation and behavior tests.
+`crates/ui/tests/ui_architecture.rs` scans backend workspace and persistence sources, including tests, for GPUI and UI dependencies. It also tests the scanner against ordinary, grouped, aliased, and qualified imports. The lexical check complements compilation and behavior tests.
 
 Run the workspace formatting, all-target compilation, strict Clippy and all-target tests in [Directory Structure](./directory-structure.md) after changing this boundary.
 
@@ -228,7 +228,7 @@ their own owners. See [the evidence record](../../../.archive/10-04-extract-back
 
 ### 2. Signatures
 
-Current private constructors in minipi-backend/src/backend.rs are:
+Current private constructors in backend/src/backend.rs are:
 
 ```rust
 fn session_snapshot(resource: &SessionResource, key: &SessionKey,
@@ -241,7 +241,7 @@ fn settings_snapshot(resource: &SessionResource, key: &SessionKey,
 pub(super) fn snapshot(&self, id: &SessionId) -> Option<OpeningSnapshot>
 ```
 
-API-owned DTOs live in minipi-api/src/snapshots.rs. SessionSnapshot carries
+API-owned DTOs live in api/src/snapshots.rs. SessionSnapshot carries
 key/summary/opening/generation/revision/transcript/conversation/settings/runtime.
 OpeningSnapshot contains incarnation:u64, history_loading:bool,
 history_error:Option<BackendError>, source_revision:u64. SettingsProgress carries

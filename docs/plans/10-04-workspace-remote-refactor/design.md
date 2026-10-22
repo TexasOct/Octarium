@@ -43,7 +43,7 @@ minipi-ui/
 │       └── src/
 │           └── main.rs
 └── crates/
-    ├── minipi-domain/
+    ├── domain/
     │   ├── Cargo.toml
     │   └── src/
     │       ├── lib.rs
@@ -56,7 +56,7 @@ minipi-ui/
     │           ├── locale.rs
     │           ├── appearance.rs
     │           └── theme_preset.rs
-    ├── minipi-pi/
+    ├── pi/
     │   ├── Cargo.toml
     │   ├── src/
     │   │   ├── lib.rs
@@ -75,7 +75,7 @@ minipi-ui/
     │       ├── domain_protocol.rs
     │       └── fixtures/
     │           └── pi_get_entries.json
-    ├── minipi-backend/
+    ├── backend/
     │   ├── Cargo.toml
     │   └── src/
     │       ├── lib.rs
@@ -93,7 +93,7 @@ minipi-ui/
     │       ├── persistence/
     │       ├── settings.rs
     │       └── settings/
-    ├── minipi-i18n/
+    ├── i18n/
     │   ├── Cargo.toml
     │   ├── locales/
     │   │   ├── en-US.ftl
@@ -105,7 +105,7 @@ minipi-ui/
     │       ├── diagnostics.rs
     │       ├── message.rs
     │       └── format.rs
-    └── minipi-ui/
+    └── ui/
         ├── Cargo.toml
         ├── src/
         │   ├── lib.rs
@@ -188,10 +188,10 @@ minipi-ui/
 │           ├── subscriptions.rs
 │           └── shutdown.rs
 └── crates/
-    ├── minipi-domain/
-    ├── minipi-pi/
-    ├── minipi-i18n/
-    ├── minipi-backend/
+    ├── domain/
+    ├── pi/
+    ├── i18n/
+    ├── backend/
     │   └── src/
     │       ├── lib.rs
     │       ├── backend.rs
@@ -203,7 +203,7 @@ minipi-ui/
     │       ├── workspaces/
     │       ├── persistence.rs
     │       └── persistence/
-    ├── minipi-api/
+    ├── api/
     │   └── src/
     │       ├── lib.rs
     │       ├── backend.rs
@@ -251,7 +251,7 @@ minipi-ui/
     │       ├── credentials.rs
     │       ├── tunnel.rs
     │       └── diagnostics.rs
-    ├── minipi-sessions-ui/
+    ├── sessions-ui/
     │   └── src/
     │       ├── lib.rs
     │       ├── controller.rs
@@ -261,7 +261,7 @@ minipi-ui/
     │       ├── commands.rs
     │       ├── dialogs.rs
     │       └── dialogs/
-    ├── minipi-files-ui/
+    ├── files-ui/
     │   └── src/
     │       ├── lib.rs
     │       ├── controller.rs
@@ -269,7 +269,7 @@ minipi-ui/
     │       ├── drafts_store.rs
     │       ├── views.rs
     │       └── views/
-    ├── minipi-workspace-ui/
+    ├── workspace-ui/
     │   └── src/
     │       ├── lib.rs
     │       ├── workspace_view.rs
@@ -277,7 +277,7 @@ minipi-ui/
     │       ├── dock.rs
     │       ├── dock/
     │       └── switch.rs
-    └── minipi-ui/
+    └── ui/
         └── src/
             ├── lib.rs
             ├── components.rs

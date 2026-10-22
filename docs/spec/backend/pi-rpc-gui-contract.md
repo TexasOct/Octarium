@@ -7,10 +7,10 @@ Use this contract whenever code starts Pi, parses Pi RPC or session JSONL, proje
 The contract keeps these owners separate:
 
 - Pi owns session JSONL and conversation history.
-- `crates/minipi-pi/src/` owns subprocess I/O and raw protocol decoding.
-- `crates/minipi-domain/src/session/` owns replayable GUI projections and state transitions.
-- `crates/minipi-backend/src/files/` owns containment, the tree model, file resource policy and background I/O. The retained GPUI editor lives in `crates/minipi-ui/src/ui/files/editor/`.
-- `crates/minipi-ui/src/ui/` renders typed state and dispatches commands through its `app`, `shell`, `workspace`, and `sessions` modules; `crates/minipi-ui/src/ui.rs` remains the UI facade. Desktop uses `minipi_ui::app::open_app`, delegating to this UI entry point.
+- `crates/pi/src/` owns subprocess I/O and raw protocol decoding.
+- `crates/domain/src/session/` owns replayable GUI projections and state transitions.
+- `crates/backend/src/files/` owns containment, the tree model, file resource policy and background I/O. The retained GPUI editor lives in `crates/ui/src/ui/files/editor/`.
+- `crates/ui/src/ui/` renders typed state and dispatches commands through its `app`, `shell`, `workspace`, and `sessions` modules; `crates/ui/src/ui.rs` remains the UI facade. Desktop uses `minipi_ui::app::open_app`, delegating to this UI entry point.
 
 ## 2. Signatures
 
@@ -69,14 +69,14 @@ UiMetadataStore::load_workspace_with<R, E>(resolver_for: impl FnOnce(&WorkspaceI
   where R: WorkspaceRestoreResolver, E: Display
 ```
 
-File operations sit behind `crates/minipi-backend/src/files.rs`. This facade
+File operations sit behind `crates/backend/src/files.rs`. This facade
 exports selected service, tree, resource and background-I/O types to UI; child
 implementation modules stay crate-internal. `WorkspaceService` and its
 containment/platform-write internals live in `files/service.rs`, the path-indexed
 tree model in `files/tree.rs`, the neutral resource state machine in
 `files/resource.rs`, and background I/O in `files/editor/io.rs`, all within
 backend's `src/`. Retained GPUI input, save-action routing and editor close
-coordination stay in `crates/minipi-ui/src/ui/files/editor/`. Do not widen nested
+coordination stay in `crates/ui/src/ui/files/editor/`. Do not widen nested
 implementation paths instead of adding a selected facade export.
 
 ## 3. Contracts
@@ -186,7 +186,7 @@ Follow [Composer Model and Thinking](./session-settings-contract.md) for typed s
 
 ### Session history projection
 
-- `crates/minipi-pi/src/history/saved.rs::read_saved_history` validates the header identity and hydrates saved history off GPUI, independently of runtime/catalog loading. Current files decode once through `decode_history_batch`; legacy normalization uses the installed SDK's in-memory migration function, never `SessionManager.open` or a JSONL write. The SDK's saved leaf is the last non-header entry; follow its parent chain for active settings, including assistant model metadata, instead of taking the last appended model marker. Preserve all append-order entries for projection/cursor semantics.
+- `crates/pi/src/history/saved.rs::read_saved_history` validates the header identity and hydrates saved history off GPUI, independently of runtime/catalog loading. Current files decode once through `decode_history_batch`; legacy normalization uses the installed SDK's in-memory migration function, never `SessionManager.open` or a JSONL write. The SDK's saved leaf is the last non-header entry; follow its parent chain for active settings, including assistant model metadata, instead of taking the last appended model marker. Preserve all append-order entries for projection/cursor semantics.
 
 - Decode every `get_entries` payload through `decode_history_batch`; UI code must not switch on raw entry `type` values.
 - Preserve entry `id`, `parentId`, timestamp, append order, and raw payload at the Pi boundary.
@@ -275,12 +275,12 @@ Session draft Arc/data remains client-host-owned. This accepts no production
 typed controller, composer, close/switch callback or native Pi/provider flow.
 
 - Canonicalize the workspace root.
-- `crates/minipi-domain/src/workspace/restore.rs` owns `WorkspaceRestoreResolver`; `WorkspaceService`
-  implements it in `crates/minipi-backend/src/files/service.rs`. Restore and persistence code depend
+- `crates/domain/src/workspace/restore.rs` owns `WorkspaceRestoreResolver`; `WorkspaceService`
+  implements it in `crates/backend/src/files/service.rs`. Restore and persistence code depend
   on the trait, not on the file implementation. Dock wire validation belongs to
-  `crates/minipi-backend/src/workspaces/dock.rs`.
+  `crates/backend/src/workspaces/dock.rs`.
 - Reject absolute paths, parent traversal, and canonical targets outside the root.
-- Resolve live file-tab identities through `WorkspaceService::file_id` (`crates/minipi-backend/src/files/service.rs`) before registry lookup, registration, focus, or removal. The retained editor controller resolves through the same call in `open_or_focus`, so a symlink alias and its target share one resource. Symlink aliases inside the workspace must converge on one logical tab; symlink escapes are denied.
+- Resolve live file-tab identities through `WorkspaceService::file_id` (`crates/backend/src/files/service.rs`) before registry lookup, registration, focus, or removal. The retained editor controller resolves through the same call in `open_or_focus`, so a symlink alias and its target share one resource. Symlink aliases inside the workspace must converge on one logical tab; symlink escapes are denied.
 - Validate persisted panel payloads, duplicate logical tabs, layout depth/count, dock version, navigator bounds, and restored paths before `DockArea::load`.
 - Missing but contained file/session resources become unavailable descriptors for later Retry/Remove panels. Invalid or escaping paths invalidate the snapshot.
 - Preview only regular UTF-8 text files up to 1 MiB. Open one file handle, derive metadata from it, and read at most `MAX_PREVIEW_BYTES + 1`; the sentinel byte classifies a growth race as oversized.
@@ -350,7 +350,7 @@ typed controller, composer, close/switch callback or native Pi/provider flow.
 - Base: `active_workspace = None` stays unselected and mounts no workspace service or dock, even if the process directory is valid.
 - Base: an empty session returns `get_state` and `get_entries` with no user messages; the UI stays settled and usable.
 - Base: no version 3 metadata exists; startup renders defaults immediately and applies the background load result when available.
-- Bad: one UI component casts raw JSON fields itself. Move that extraction into `crates/minipi-pi/src/protocol.rs` and consume a typed variant.
+- Bad: one UI component casts raw JSON fields itself. Move that extraction into `crates/pi/src/protocol.rs` and consume a typed variant.
 - Bad: mark a detached task completed because `bg_run` or `Agent` returned successfully. The result confirms launch, not terminal work state.
 - Bad: parse `<task-id>` or `Status:` from text. Use the structured `details` payload and fall back without inference when it is absent.
 - Bad: a session switch drops another session's runtime. Keep runtimes keyed by session until settled and releasable.
@@ -490,7 +490,7 @@ let preview = workspace.preview(input); // worker/background executor
 let revision = persistence.schedule(metadata.clone())?;
 ```
 
-The file service in `crates/minipi-backend/src/files/service.rs` owns containment and canonical file
+The file service in `crates/backend/src/files/service.rs` owns containment and canonical file
 identity. Preview uses one bounded file handle, and the persistence worker owns
 encoding, flush, and atomic replacement.
 

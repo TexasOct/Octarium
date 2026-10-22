@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["apps/minipi-desktop", "crates/minipi-api", "crates/minipi-domain", "crates/minipi-pi", "crates/minipi-i18n", "crates/minipi-backend", "crates/minipi-syntax", "crates/minipi-ui", "crates/minipi-ui-framework", "crates/minipi-text-ui", "crates/minipi-terminal-ui", "crates/minipi-shell-ui", "crates/minipi-sessions-ui", "crates/minipi-workspace-ui", "crates/minipi-files-ui", "crates/minipi-settings-ui", "crates/minipi-subagents-ui", "crates/minipi-app-ui", "crates/minipi-test-support"]
+members = ["apps/minipi-desktop", "crates/api", "crates/domain", "crates/pi", "crates/i18n", "crates/backend", "crates/syntax", "crates/ui", "crates/ui-framework", "crates/text-ui", "crates/terminal-ui", "crates/shell-ui", "crates/sessions-ui", "crates/workspace-ui", "crates/files-ui", "crates/settings-ui", "crates/subagents-ui", "crates/app-ui", "crates/test-support"]
 default-members = ["apps/minipi-desktop"]
 
 [workspace.package]
@@ -8,24 +8,24 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace.dependencies]
-minipi-ui-framework = { path = "crates/minipi-ui-framework" }
-minipi-domain = { path = "crates/minipi-domain" }
-minipi-api = { path = "crates/minipi-api" }
-minipi-pi = { path = "crates/minipi-pi" }
-minipi-i18n = { path = "crates/minipi-i18n" }
-minipi-backend = { path = "crates/minipi-backend" }
-minipi-ui = { path = "crates/minipi-ui" }
-minipi-workspace-ui = { path = "crates/minipi-workspace-ui" }
-minipi-sessions-ui = { path = "crates/minipi-sessions-ui" }
-minipi-syntax = { path = "crates/minipi-syntax" }
-minipi-text-ui = { path = "crates/minipi-text-ui" }
-minipi-terminal-ui = { path = "crates/minipi-terminal-ui" }
-minipi-shell-ui = { path = "crates/minipi-shell-ui" }
-minipi-files-ui = { path = "crates/minipi-files-ui" }
-minipi-settings-ui = { path = "crates/minipi-settings-ui" }
-minipi-subagents-ui = { path = "crates/minipi-subagents-ui" }
-minipi-app-ui = { path = "crates/minipi-app-ui" }
-minipi-test-support = { path = "crates/minipi-test-support" }
+minipi-ui-framework = { path = "crates/ui-framework" }
+minipi-domain = { path = "crates/domain" }
+minipi-api = { path = "crates/api" }
+minipi-pi = { path = "crates/pi" }
+minipi-i18n = { path = "crates/i18n" }
+minipi-backend = { path = "crates/backend" }
+minipi-ui = { path = "crates/ui" }
+minipi-workspace-ui = { path = "crates/workspace-ui" }
+minipi-sessions-ui = { path = "crates/sessions-ui" }
+minipi-syntax = { path = "crates/syntax" }
+minipi-text-ui = { path = "crates/text-ui" }
+minipi-terminal-ui = { path = "crates/terminal-ui" }
+minipi-shell-ui = { path = "crates/shell-ui" }
+minipi-files-ui = { path = "crates/files-ui" }
+minipi-settings-ui = { path = "crates/settings-ui" }
+minipi-subagents-ui = { path = "crates/subagents-ui" }
+minipi-app-ui = { path = "crates/app-ui" }
+minipi-test-support = { path = "crates/test-support" }
 
 gpui-kit = "0.7.0"
 markdown = "=1.0.0"

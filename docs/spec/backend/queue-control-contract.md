@@ -36,7 +36,12 @@ Their executable definitions live in backend/queue_control.rs and sessions/servi
 
 Backend retains each original completion, exact lease/open epoch, kind, first
 original operation RequestId, observers, typed phases and one absolute 30-second
-deadline. Same-kind pending callers may coalesce with distinct original request
+deadline. Runtime mutex contention before transport acceptance retains a bounded
+admission request in Executing and retries under that same deadline. Each retry
+rechecks lease, lifecycle and (for item changes) exact inventory/target identity;
+waiting admission owns no physical queue operation. Genuine unresolved prompts,
+settings mutations and foreign inventory retain their existing refusal rules.
+Same-kind pending callers may coalesce with distinct original request
 IDs; mixed kinds return Busy. RuntimeService/host alone own issued transport
 receipts. Projection consumes correlation once after session/generation routing
 and command-kind matching. Backend stores no Pi IDs or duplicate receipts.

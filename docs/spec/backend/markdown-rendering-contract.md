@@ -2,7 +2,7 @@
 
 ## Scope and entry points
 
-Apply this contract to `crates/minipi-ui/src/ui/sessions/panel/markdown.rs` and conversational text routing. `rows.rs::message_row` renders ordinary user/assistant prose through the Markdown adapter. Strictly valid authored JSON uses literal selectable text. `information/sections.rs` admits only `ContentKind::Text` with Markdown syntax; JSON, incomplete JSON, terminal, source code and actual Thinking keep their literal selection paths.
+Apply this contract to `crates/ui/src/ui/sessions/panel/markdown.rs` and conversational text routing. `rows.rs::message_row` renders ordinary user/assistant prose through the Markdown adapter. Strictly valid authored JSON uses literal selectable text. `information/sections.rs` admits only `ContentKind::Text` with Markdown syntax; JSON, incomplete JSON, terminal, source code and actual Thinking keep their literal selection paths.
 
 The presentation, provenance, source navigation and scroller owners retain their existing contracts. Markdown does not decode protocol records or mutate normalized source data.
 

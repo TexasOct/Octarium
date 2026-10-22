@@ -8,7 +8,7 @@ Documentation is organized by topic and can be read as needed.
 | Unfinished requirements, designs, and implementation plans | [Plans](plans/README.md) |
 | Code reuse and changes spanning layers | [Engineering guides](spec/guides/index.md) |
 | Unified workspace preview aligned with current native UI | [Workspace](previews/index.html) · [Preview guide](previews/README.md) |
-| Adding a framework page | [Page development](../crates/minipi-ui-framework/docs/adding-a-page.md) |
+| Adding a framework page | [Page development](../crates/ui-framework/docs/adding-a-page.md) |
 
 The contracts retain documented behavior and the scope of earlier verification.
 Historical test counts and acceptance statements describe their original source

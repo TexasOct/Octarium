@@ -20,11 +20,11 @@ UI facades below to repair intentionally deferred production Desktop assembly.
 | Package | Location | Responsibility |
 | --- | --- | --- |
 | `minipi-desktop` | `apps/minipi-desktop` | `minipi-ui` binary, GPUI initialization, native Markdown example |
-| `minipi-domain` | `crates/minipi-domain` | Session projections, workspace identities/restore traits, persisted appearance identities |
-| `minipi-pi` | `crates/minipi-pi` | Protocol decoding, subprocess I/O, saved history, embedded SDK helper |
-| `minipi-backend` | `crates/minipi-backend` | File I/O and resource policy, retained sessions/runtime receipts, persistence, workspaces, startup config/services |
-| `minipi-i18n` | `crates/minipi-i18n` | Typed messages, formatting, embedded Fluent catalogs |
-| `minipi-ui` | `crates/minipi-ui` | `minipi_ui` library, GPUI composition, retained views/controllers, theme helpers, UI tests |
+| `minipi-domain` | `crates/domain` | Session projections, workspace identities/restore traits, persisted appearance identities |
+| `minipi-pi` | `crates/pi` | Protocol decoding, subprocess I/O, saved history, embedded SDK helper |
+| `minipi-backend` | `crates/backend` | File I/O and resource policy, retained sessions/runtime receipts, persistence, workspaces, startup config/services |
+| `minipi-i18n` | `crates/i18n` | Typed messages, formatting, embedded Fluent catalogs |
+| `minipi-ui` | `crates/ui` | `minipi_ui` library, GPUI composition, retained views/controllers, theme helpers, UI tests |
 
 The desktop is the sole default member. Preserve these commands and entry points:
 
@@ -54,22 +54,22 @@ facades; private implementation paths are not a cross-package API.
   build and dev dependency graphs.
 - Files, drafts, persistence and workspace validation remain together in
   backend. The retained GPUI editor/controller lives in
-  `crates/minipi-ui/src/ui/files/editor/`; backend owns file resource policy
-  and `crates/minipi-backend/src/files/editor/io.rs`.
+  `crates/ui/src/ui/files/editor/`; backend owns file resource policy
+  and `crates/backend/src/files/editor/io.rs`.
 - Persisted `AppearancePreference` and `ThemePreset` identities live in
-  `crates/minipi-domain/src/settings/appearance.rs`. UI traits supply palette
+  `crates/domain/src/settings/appearance.rs`. UI traits supply palette
   and presentation helpers. Preserve their serde values, defaults and
   backend `UiStateV3` (`METADATA_VERSION = 3`). Dock wire types remain in
   backend and GPUI conversion remains in UI.
 - Declare owned modules with `foo.rs` and optional `foo/` children, including
   test modules. Do not introduce `src/**/mod.rs`, duplicate source copies,
   empty forwarding crates, or production `include!` fragments.
-- Catalogs live in `crates/minipi-i18n/locales/`. The paired SDK `.mjs` files
-  live in `crates/minipi-pi/src/`; the Rust regression driver addresses
+- Catalogs live in `crates/i18n/locales/`. The paired SDK `.mjs` files
+  live in `crates/pi/src/`; the Rust regression driver addresses
   `/src/offline-settings.test.mjs` relative to that member's manifest.
-- Pi/domain integration tests live in `crates/minipi-pi/tests/`, including
+- Pi/domain integration tests live in `crates/pi/tests/`, including
   the saved-entry and session-title fixtures. UI architecture, humanizer and
-  performance fixtures live in `crates/minipi-ui/tests/`.
+  performance fixtures live in `crates/ui/tests/`.
 - The sole performance `include!` exception remains the exact
   `CARGO_MANIFEST_DIR` plus `/tests/fixtures/session_performance_fixture.rs`
   expression under the UI controller's test-only performance module.
@@ -141,7 +141,7 @@ cargo tree -p minipi-i18n -e normal,build,dev --locked --offline
 cargo test -p minipi-ui --test ui_architecture --locked --offline -j1 -- --test-threads=1
 cargo test -p minipi-ui --lib ui::sessions::controller::tests::deferred --locked --offline -j1 -- --test-threads=1
 cargo test -p minipi-pi --lib installed_sdk_discovery_regressions --locked --offline -j1 -- --test-threads=1
-node --test crates/minipi-pi/src/offline-settings.test.mjs
+node --test crates/pi/src/offline-settings.test.mjs
 ```
 
 Offline checks require cached locked dependencies; SDK discovery requires Node

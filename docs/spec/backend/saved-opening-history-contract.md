@@ -2,7 +2,7 @@
 
 ## 1. Scope and trigger
 
-Apply this contract to private `crates/minipi-backend/src/backend/opening.rs`,
+Apply this contract to private `crates/backend/src/backend/opening.rs`,
 session dispatch in `backend/session.rs`, and admission/pump in `backend.rs`.
 Independent `recheck-opening-workspace-preparation.json` records PASS for this
 bounded opening/history increment after the preserved workspace-guard REWORK.

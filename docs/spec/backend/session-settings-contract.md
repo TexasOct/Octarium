@@ -5,14 +5,14 @@
 Use this contract when changing session model or thinking controls, selection RPC decoding, retained selection state, or request recovery. It supplements [Pi RPC GUI Contract](./pi-rpc-gui-contract.md) and [UI Module Guidelines](./ui-module-guidelines.md).
 
 Pi owns effective selection, supported levels, defaults, and session JSONL.
-`crates/minipi-pi/src/protocol/settings.rs` decodes typed payloads;
-`crates/minipi-pi/src/offline.rs` runs the embedded session-free SDK helper with
+`crates/pi/src/protocol/settings.rs` decodes typed payloads;
+`crates/pi/src/offline.rs` runs the embedded session-free SDK helper with
 read-only settings/model snapshots, memory-backed catalogs, native credential
 storage and Pi extension/provider discovery.
-`crates/minipi-backend/src/sessions/resource/settings.rs` owns transient local
+`crates/backend/src/sessions/resource/settings.rs` owns transient local
 choices, recorded ancestry settings and runtime confirmation separately;
-`crates/minipi-backend/src/sessions/runtime/host.rs` owns accepted receipts and
-unsent work. Under `crates/minipi-ui/src/ui/sessions/`, `controller/opening.rs`
+`crates/backend/src/sessions/runtime/host.rs` owns accepted receipts and
+unsent work. Under `crates/ui/src/ui/sessions/`, `controller/opening.rs`
 loads history and catalogs independently, `controller/settings.rs` coordinates
 local intents and attached-runtime requests, `panel/settings.rs` renders the
 retained controls, and `resource.rs` remains a compatibility facade.
@@ -90,7 +90,7 @@ Do not add settings to `UiMetadata`, change global defaults, or patch Pi JSONL. 
 
 ### Installed SDK discovery
 
-`crates/minipi-pi/src/offline-settings.mjs` owns SDK discovery for both dormant catalogs and legacy history normalization. Explicit `MINIPI_PI_SDK_PATH` and `PI_PACKAGE_DIR` overrides remain authoritative: a bad explicit SDK directory fails rather than selecting another installation.
+`crates/pi/src/offline-settings.mjs` owns SDK discovery for both dormant catalogs and legacy history normalization. Explicit `MINIPI_PI_SDK_PATH` and `PI_PACKAGE_DIR` overrides remain authoritative: a bad explicit SDK directory fails rather than selecting another installation.
 
 A selected `MINIPI_PI_PATH` or PATH executable may be a package-owned binary or a managed shell launcher. Follow the launcher's real path and read its sibling `../install/current-version`; the SDK package is `install/releases/<version>/node_modules/@earendil-works/pi-coding-agent`. Walking executable parents alone cannot discover managed releases. Also support `PI_MANAGED_INSTALL_ROOT`. Preserve workspace Node package resolution ahead of the default `~/.pi/agent/install` fallback so an unrelated home installation cannot replace a working local package.
 
@@ -155,11 +155,11 @@ Bad: use display names or filtered row indices as selection identity, infer leve
 - Backend (`backend/tests/attached_initialization.rs`): usable dormant reasoning catalog, actual first Prompt startup/delivery, automatic current-generation state/model-bound levels/history reads, stale/duplicate replies, thinking setter, and timeout/retry behind the original outstanding history receipt. Controlled host fixtures must answer the new initialization reads while preserving their original stop/join deadlines.
 - Rendered panel (`panel/tests/settings.rs`): actual pointer opening/search/click and arrow/Enter paths, originating session, busy recheck, unchanged drafts, confirmation focus, Escape, outside-click destination, locale/entity retention, checked thinking interaction, explicit unknown label, and all three draft slots.
 - Native review: final binary with isolated metadata/session roots; searchable provider groups, checked levels, accessible options, long/narrow/short layouts, both locales/themes, pointer/keyboard and focus behavior. Compare UI results with fixture RPC logs. Actual bundled Pi contract checks use dummy local providers and record zero provider requests.
-- SDK discovery (`crates/minipi-pi/src/offline-settings.test.mjs`, also run by `minipi_pi::offline` Cargo tests): invoke the complete embedded helper with isolated SDK/history fixtures. Cover default home and custom managed roots, direct/symlinked launchers, explicit override precedence, legacy package executables, workspace package resolution, active-version changes, malformed/missing metadata, and failure/fallback behavior. Assert the imported fixture identity and that no launcher ran. A real installed-SDK catalog smoke test must preserve configuration file contents and modification times.
+- SDK discovery (`crates/pi/src/offline-settings.test.mjs`, also run by `minipi_pi::offline` Cargo tests): invoke the complete embedded helper with isolated SDK/history fixtures. Cover default home and custom managed roots, direct/symlinked launchers, explicit override precedence, legacy package executables, workspace package resolution, active-version changes, malformed/missing metadata, and failure/fallback behavior. Assert the imported fixture identity and that no launcher ran. A real installed-SDK catalog smoke test must preserve configuration file contents and modification times.
 
 Run formatter, locked all-target check/test, strict Clippy, exact Fluent catalog tests, and UI architecture tests. Source/test evidence does not substitute for native popup behavior or actual Pi persistence evidence.
 
-Run the focused discovery suite with `node --test crates/minipi-pi/src/offline-settings.test.mjs` and the locked workspace gates in [Directory Structure](./directory-structure.md).
+Run the focused discovery suite with `node --test crates/pi/src/offline-settings.test.mjs` and the locked workspace gates in [Directory Structure](./directory-structure.md).
 
 ## 7. Wrong versus correct
 
@@ -311,7 +311,7 @@ The original interrupted control remains exit 101 with 29 passed, 4 failed,
 ### 1. Scope and trigger
 
 Only dormant-local-selection is accepted by the independent recheck. Apply this
-contract to `crates/minipi-backend/src/backend/session.rs` and `backend/tests.rs`.
+contract to `crates/backend/src/backend/session.rs` and `backend/tests.rs`.
 Saved opening/history has a subsequent independent PASS under
 [its backend contract](./saved-opening-history-contract.md). First-prompt/deferred
 receipts are subsequently accepted under [their delivery contract](./first-prompt-delivery-contract.md).
@@ -574,7 +574,7 @@ provider registrations, or throw away the entire catalog for one refresh error.
 ### 6. Tests required
 
 Run `MINIPI_PI_SDK_PATH=/absolute/sdk/package node --test
-crates/minipi-pi/src/offline-settings.test.mjs`. The twelve installed-SDK controls
+crates/pi/src/offline-settings.test.mjs`. The twelve installed-SDK controls
 cover async ordinary/virtual registration and default/capability projection,
 local package loading, native CLI provider discovery, trusted/untrusted
 projects, stdout/timer isolation,
