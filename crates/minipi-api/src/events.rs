@@ -10,6 +10,7 @@ use std::{
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 #[derive(Clone, Debug)]
 pub enum BackendEvent {
+    QueueRecoveriesChanged,
     RegistryChanged(RegistrySnapshot),
     SessionChanged(Box<SessionSnapshot>),
     SessionReleased(RuntimeLease),

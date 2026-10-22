@@ -51,6 +51,7 @@ impl DockAction {
     }
 }
 struct Actions {
+    empty_title: SharedString,
     primary: Option<DockAction>,
     menu: Vec<DockAction>,
     options: SharedString,
@@ -60,6 +61,7 @@ struct Actions {
 impl Default for Actions {
     fn default() -> Self {
         Self {
+            empty_title: "Start in this workspace".into(),
             primary: None,
             menu: vec![],
             options: "Panel options".into(),
@@ -73,6 +75,57 @@ impl Default for Actions {
 #[derive(Clone, Default)]
 pub struct DockActions(Rc<RefCell<Actions>>);
 impl DockActions {
+    pub fn set_empty_title(&self, title: impl Into<SharedString>) {
+        self.0.borrow_mut().empty_title = title.into();
+    }
+    pub(super) fn render_empty(&self, target: NodeId, cx: &App) -> Div {
+        let (title, actions) = {
+            let actions = self.0.borrow();
+            (
+                actions.empty_title.clone(),
+                actions
+                    .primary
+                    .iter()
+                    .chain(actions.menu.iter())
+                    .cloned()
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let tokens = MaterialTokens::current(cx);
+        super::center_placeholder_card(
+            title,
+            div()
+                .v_flex()
+                .gap(theme::spacing::XS)
+                .children(actions.into_iter().map(|action| {
+                    gpui_kit::base::Button::new(format!("workspace-empty-{}", action.id))
+                        .accessibility_label(action.label.clone())
+                        .w_full()
+                        .h(px(48.))
+                        .px(theme::spacing::SM)
+                        .rounded(theme::shape::CONTROL)
+                        .bg(tokens.surface_container_low)
+                        .text_color(tokens.on_surface)
+                        .hover(move |style| style.bg(tokens.hover))
+                        .on_click(move |_, window, cx| (action.invoke)(target, window, cx))
+                        .child(
+                            div()
+                                .h_flex()
+                                .w_full()
+                                .items_center()
+                                .gap(theme::spacing::SM)
+                                .child(gpui_kit::component::Icon::new(action.icon).size(px(16.)))
+                                .child(div().flex_1().child(action.label))
+                                .child(
+                                    gpui_kit::component::Icon::new(IconName::ChevronRight)
+                                        .size(px(14.))
+                                        .text_color(tokens.on_surface_variant),
+                                ),
+                        )
+                })),
+            cx,
+        )
+    }
     pub fn new(primary: Option<DockAction>, menu: Vec<DockAction>) -> Self {
         Self(Rc::new(RefCell::new(Actions {
             primary,

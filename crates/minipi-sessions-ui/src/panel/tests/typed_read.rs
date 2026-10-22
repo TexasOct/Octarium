@@ -1,4 +1,5 @@
 //! Borrowed read compatibility through public Backend observations and Root.
+use super::paint_revealed as paint;
 use super::*;
 use crate::panel::presentation::{DisplayBody, Presentation};
 use crate::resource::{StoredRevision, TranscriptRead};
@@ -27,6 +28,11 @@ struct Trace {
 struct FakeRuntime(Arc<Mutex<Trace>>);
 
 impl RuntimeAdapter for FakeRuntime {
+    fn reserve_queue_response_custody(&mut self, _: &SessionId, generation: u64) -> bool {
+        // Trace owns all original events until mem::take in poll. This fixture
+        // has one generation and never stops/replaces its event source.
+        generation == 1 && self.0.lock().unwrap().running
+    }
     fn status(&self, _: &SessionId) -> crate::pi::runtime::RuntimeStatus {
         if self.0.lock().unwrap().running {
             crate::pi::runtime::RuntimeStatus::Running { generation: 1 }
@@ -87,6 +93,7 @@ impl Drop for Release {
 }
 
 struct Fixture {
+    inline_jobs: bool,
     backend: LocalBackend,
     worker: LocalBackendWorker<FakeRuntime>,
     key: minipi_api::SessionKey,
@@ -126,6 +133,16 @@ impl Fixture {
     }
 
     fn new() -> Self {
+        Self::with_inline_jobs(false)
+    }
+
+    // Root queue tests assert public admission, payloads and controls. They do
+    // not assert thread scheduling; held-reader cases retain the threaded path.
+    fn new_queue() -> Self {
+        Self::with_inline_jobs(true)
+    }
+
+    fn with_inline_jobs(inline_jobs: bool) -> Self {
         use crate::domain::workspace::{WorkspaceDefinition, WorkspaceId};
         let dir = tempfile::tempdir().unwrap();
         let project_root = dir.path().join("project");
@@ -182,7 +199,7 @@ impl Fixture {
         let (entered_tx, entered) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();
         let release_rx = Mutex::new(Some(release_rx));
-        let (backend, worker) = crate::test_support::backend::compose(
+        let (backend, worker) = crate::test_support::backend::compose_with_spawner(
             LocalBackendConfig {
                 backend_id,
                 workspace,
@@ -198,7 +215,7 @@ impl Fixture {
                     lifetime: minipi_api::LocalLifetimePolicy::desktop(),
                 },
                 offline_reader: Arc::new(move |_| {
-                    if let Some(receiver) = release_rx.lock().unwrap().take() {
+                    if !inline_jobs && let Some(receiver) = release_rx.lock().unwrap().take() {
                         entered_tx.send(()).unwrap();
                         receiver.recv_timeout(BOUND).map_err(|e| e.to_string())?;
                     }
@@ -210,11 +227,18 @@ impl Fixture {
                 }),
             },
             FakeRuntime(trace.clone()),
+            if inline_jobs {
+                minipi_backend::sessions::service::WorkerSpawner::new(|job| job())
+            } else {
+                minipi_backend::sessions::service::WorkerSpawner::threaded()
+            },
             session_root,
             &project.id,
             registry,
+            None,
         );
         Self {
+            inline_jobs,
             backend,
             worker,
             key,
@@ -227,12 +251,19 @@ impl Fixture {
         }
     }
 
+    #[track_caller]
     fn complete<T: Clone>(&mut self, handle: &RequestHandle<T>) -> T {
+        let caller = std::panic::Location::caller();
         let deadline = Instant::now() + BOUND;
         loop {
             self.worker.pump();
             if let RequestPoll::Ready(result) = handle.try_poll().unwrap() {
-                return result.unwrap();
+                return result.unwrap_or_else(|error| {
+                    panic!(
+                        "original request {:?} from {caller} failed: {error:?}",
+                        handle.id()
+                    )
+                });
             }
             assert!(
                 Instant::now() < deadline,
@@ -273,11 +304,13 @@ impl Fixture {
             })
             .unwrap();
         self.complete(&open);
-        self.entered
-            .recv_timeout(BOUND)
-            .expect("catalog worker entered");
-        let held = self.snapshot();
-        assert!(held.settings.catalog_loading);
+        if !self.inline_jobs {
+            self.entered
+                .recv_timeout(BOUND)
+                .expect("catalog worker entered");
+            let held = self.snapshot();
+            assert!(held.settings.catalog_loading);
+        }
         assert_eq!(self.trace.lock().unwrap().starts, 0);
         drop(self.release.0.take().map(|sender| Release(Some(sender))));
         let refresh = self
@@ -595,6 +628,13 @@ fn public_runtime_snapshots_match_legacy_sparse_tokens_and_completion_keys() {
             assert!(typed.rows.iter().any(|row| matches!(&row.body, DisplayBody::Information(info) if info.sections.len() == 2)));
         }
     }
+    let work_start = fixture
+        .snapshot()
+        .conversation
+        .work_started_at
+        .unwrap()
+        .min(legacy.conversation().work_started_at.unwrap());
+    let original_content = legacy.conversation().timeline.clone();
     legacy.note_exit(None);
     {
         let mut trace = fixture.trace.lock().unwrap();
@@ -616,9 +656,70 @@ fn public_runtime_snapshots_match_legacy_sparse_tokens_and_completion_keys() {
     };
     assert_borrows(&retired);
     assert!(retired.transcript.active.is_none());
+    assert_eq!(
+        retired.conversation.timeline.len(),
+        original_content.len() + 1
+    );
+    assert_eq!(
+        legacy.conversation().timeline.len(),
+        original_content.len() + 1
+    );
+    assert_eq!(
+        &retired.conversation.timeline[..original_content.len()],
+        original_content.as_slice()
+    );
+    assert_eq!(
+        &legacy.conversation().timeline[..original_content.len()],
+        original_content.as_slice()
+    );
+    assert!(retired.conversation.work_started_at.is_none());
+    assert!(legacy.conversation().work_started_at.is_none());
     typed.update_read(TranscriptRead::from_snapshot(&retired), |_, _| true);
     retained.update_read(TranscriptRead::from_legacy(&legacy), |_, _| true);
-    assert_eq!(typed.rows, retained.rows);
+    // Separate reducers observe start/exit at different real instants. Keep
+    assert_eq!(typed.rows.len(), 8);
+    assert_eq!(retained.rows.len(), 8);
+    for (rows, timeline) in [
+        (&typed.rows, &retired.conversation.timeline[..]),
+        (&retained.rows, &legacy.conversation().timeline[..]),
+    ] {
+        assert!(
+            matches!(&rows[6].body, DisplayBody::Prose { blocks, .. } if blocks.len() == 1 && blocks[0].text.as_deref() == Some("retained partial"))
+        );
+        assert_eq!(rows[6].sources.len(), 1);
+        assert!(rows[6].sources[0].timeline_index.is_none());
+        assert!(rows[6].sources[0].epoch.is_some());
+        assert_eq!(rows[7].sources.len(), 1);
+        assert_eq!(
+            rows[7].sources[0].timeline_index,
+            Some(original_content.len())
+        );
+        assert!(rows[7].sources[0].epoch.is_none());
+        let DisplayBody::WorkDuration(elapsed) = rows[7].body else {
+            unreachable!()
+        };
+        assert_eq!(
+            timeline[original_content.len()],
+            TimelineItem::WorkDuration(elapsed)
+        );
+    }
+    // exact content/key/source parity and compare the measured rows' shape,
+    // bounding both durations by the observed lifetime of these fixture runs.
+    let elapsed = Instant::now().saturating_duration_since(work_start);
+    let mut expected = retained.rows.clone();
+    let mut measured = 0;
+    for (actual, expected) in typed.rows.iter().zip(&mut expected) {
+        if let (DisplayBody::WorkDuration(actual), DisplayBody::WorkDuration(expected)) =
+            (&actual.body, &mut expected.body)
+        {
+            assert!(*actual <= elapsed);
+            assert!(*expected <= elapsed);
+            *expected = *actual;
+            measured += 1;
+        }
+    }
+    assert_eq!(measured, 1);
+    assert_eq!(typed.rows, expected);
     assert_eq!(std::fs::read(&fixture.saved).unwrap(), fixture.bytes);
 }
 

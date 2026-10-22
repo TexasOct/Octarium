@@ -1,8 +1,30 @@
 use super::{
-    PiEvent, RuntimeCommandError, RuntimeState, SessionId, TestAppContext, attach, diagnostics,
-    drain_all, generation, json, open, pi_event, probe, push_event, resource_entity,
-    response_event,
+    PiEvent, RuntimeCommandError, RuntimeState, SessionId, TestAppContext, diagnostics, generation,
+    json, open, pi_event, probe, push_event, resource_entity, response_event,
+    settle_backend as drain_all,
 };
+
+fn attach(probe: &super::Probe, cx: &mut gpui_kit::VisualTestContext, id: &SessionId) {
+    super::attach(probe, cx, id);
+    super::settle_settings(probe, id, cx);
+}
+
+fn acknowledge_abort(probe: &super::Probe, cx: &mut gpui_kit::VisualTestContext, id: &SessionId) {
+    let request = probe.owner.runtime.lock().unwrap().request_id_for("abort");
+    push_event(
+        probe,
+        response_event(
+            id,
+            generation(probe, id),
+            Some(&request),
+            "abort",
+            true,
+            None,
+            None,
+        ),
+    );
+    drain_all(probe, cx);
+}
 
 /// The start intent publishes `Starting` before the routed turn event lands, so
 /// the adopted lifecycle state needs bounded Backend steps of its own.
@@ -108,6 +130,7 @@ fn nonempty_text_clear_merges_inflight_edits_with_exact_returned_whitespace(
     );
     push_event(&p, event.clone());
     drain_all(&p, cx);
+    acknowledge_abort(&p, cx, &id);
     resource.read_with(cx, |r, _| {
         assert_eq!(
             r.drafts().steer,
@@ -188,7 +211,8 @@ fn stop_clears_the_queue_first_and_then_aborts(cx: &mut TestAppContext) {
     );
     drain_all(&probe, cx);
 
-    // Queued prompts come back as drafts, then abort stops the live turn.
+    // Recovery is returned by the terminal receipt after clear and abort.
+    acknowledge_abort(&probe, cx, &id);
     assert_eq!(
         resource.read_with(cx, |r, _| r.drafts().steer.clone()),
         "queued steer"

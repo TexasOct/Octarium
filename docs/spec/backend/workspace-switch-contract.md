@@ -3,7 +3,7 @@
 ## Pending selection policy revision
 
 The user now requires running agents to survive ordinary workspace selection.
-The proposed [backend retention design](../../evidence/10-04-extract-backend-capabilities/research/workspace-agent-retention-design.md)
+The proposed [backend retention design](../../../.archive/10-04-extract-backend-capabilities/research/workspace-agent-retention-design.md)
 defines application-owned workspace slots and a foreground-only selection route.
 It is design-only pending implementation review. Ordinary selection must not be
 migrated to the delivered release/rebind protocol described below.
@@ -114,7 +114,7 @@ commitment, workspace-release preparation/approval/validation/cancellation/
 commitment and `WorkspaceReleaseProgress`. The independent review passed 175
 scoped tests and strict checks on recorded headless inputs. StopWork/ClearQueue,
 production typed UI, native checks and full-task acceptance remain separate.
-See [the verified release record](../../evidence/10-04-extract-backend-capabilities/research/verified-exact-release-and-next-stop.md)
+See [the verified release record](../../../.archive/10-04-extract-backend-capabilities/research/verified-exact-release-and-next-stop.md)
 for receipts, preserved failures, assertion inventory and continuation proposals.
 
 ### 2. Signatures
@@ -168,7 +168,7 @@ terminal outcome. Observer drop cannot cancel effects or erase results;
 request cancellation after commitment returns `TooLate`.
 
 RuntimeService alone owns generation correlation and terminal drain evidence.
-One stop operation retains one absolute deadline using the existing 750 ms
+One stop operation retains one absolute deadline using the 10-second
 `STOP_TIMEOUT`. Workspace leases share the commitment deadline. Duplicates do
 not renew it; the worker receives only the remaining time. Pump ticks settle
 silent workers. Deadline failure is terminal even if physical stop finishes
@@ -273,7 +273,7 @@ Only producer-allocation WouldBlock before dispatch leaves an exact stop pending
 for bounded registration under its original owner/deadline. Submitted work never
 replays; expiry before registration and after status prevents late effects.
 Pending semantic obligations continue to block retirement readiness. Follow
-[the callable contract and evidence](../../evidence/10-04-extract-backend-capabilities/research/typed-observer-discovery-contract.md).
+[the callable contract and evidence](../../../.archive/10-04-extract-backend-capabilities/research/typed-observer-discovery-contract.md).
 Existing release authority remains retained; production close/switch and broader
 task/native acceptance remain open.
 
@@ -285,7 +285,7 @@ PASS with no findings after all three predecessor host REWORK repairs. Its
 Backend401/API18/Pi1 gates cover 420 distinct tests. This accepts the bounded
 headless host lifecycle; production controller, composer, close/switch routing
 and full B2-L3/B3/B4/B5 remain open. Complete receipts, hashes and separate failed
-runs are in [the host record](../../evidence/10-04-extract-backend-capabilities/research/workspace-host-binding-contract.md#independent-http2-recovery-acceptance).
+runs are in [the host record](../../../.archive/10-04-extract-backend-capabilities/research/workspace-host-binding-contract.md#independent-http2-recovery-acceptance).
 
 ### 2. Callable signatures
 
@@ -447,7 +447,7 @@ unchanged. These are test sequencing controls, with no production host repair.
 Historical lock holder and zero-stop nested reason remain unknown. Original
 Backend413/1 and412/2 and earlier HTTP2/rejected/missing report stay failed;
 initial414/0 predates the final context assertion. See
-[the composed contract and chronology](../../evidence/10-04-extract-backend-capabilities/research/context-window-projection-contract.md#independent-composed-capacity-and-fixture-acceptance)
+[the composed contract and chronology](../../../.archive/10-04-extract-backend-capabilities/research/context-window-projection-contract.md#independent-composed-capacity-and-fixture-acceptance)
 for exact hashes/receipts. Production close/switch/UI/native and task stay open.
 
 Preserve actual full/Busy admission controls, healthy and sticky candidate cleanup,

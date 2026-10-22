@@ -147,6 +147,13 @@ impl SessionController {
         }
     }
 
+    /// Snapshot adoption retires presentation for a released/replaced runtime.
+    /// The Backend settles the original operation; this does not cancel work.
+    pub(super) fn retain_inspection_generation(&mut self, id: &SessionId, generation: Option<u64>) {
+        self.inspections
+            .retain(|(owner, _), pending| owner != id || Some(pending.generation) == generation);
+    }
+
     fn invalidate_inspection_request(&mut self, id: &SessionId, request_id: &str) {
         if let Some(pending) = self
             .inspections

@@ -3,6 +3,87 @@ use super::*;
 use minipi_api::commands::{
     InitialModel, ModelChoice, SessionInitialState, SessionOpenSource, ThinkingChoice,
 };
+use serde_json::json;
+
+#[test]
+fn late_catalog_cannot_replace_attached_runtime_state() {
+    let mut h = harness();
+    h.set_offline_reader(Arc::new(|_| Ok(local_catalog("b"))));
+    let key = h.session_key("late-catalog-attached");
+    let (path, bytes) = h.saved_fixture(&key.session.0);
+    h.held_saved_open(&key);
+    assert_eq!(h.jobs.lock().unwrap().len(), 3);
+    let history = h.jobs.lock().unwrap().remove(1).unwrap();
+    let old_catalog = h.jobs.lock().unwrap().remove(1).unwrap();
+    history();
+    h.worker.inner.pump();
+    assert!(h.settings_snapshot(&key).catalog_loading);
+    assert_eq!(h.trace.lock().unwrap().start_calls, 0);
+    // Owner-level guard: bypass the public readiness gate through the genuine
+    // service start, retaining the original catalog closure until attached.
+    h.worker
+        .state
+        .runtime
+        .ensure_runtime(&key.session, RecordedSelection::default())
+        .unwrap();
+    h.worker.inner.pump();
+    h.settle_start(&key.session);
+    let generation = h.worker.attached_generation(&key).unwrap();
+    let state = h.issued("get_state");
+    h.reply(
+        &key,
+        generation,
+        &state,
+        true,
+        Some(json!({
+            "sessionId":key.session.0,
+            "model":{"provider":"p","id":"a","name":"A","reasoning":true},
+            "thinkingLevel":"max"
+        })),
+    );
+    let levels = h.issued("get_available_thinking_levels");
+    h.reply(
+        &key,
+        generation,
+        &levels,
+        true,
+        Some(json!({"levels":["low","high","max"]})),
+    );
+    let entries = h.issued("get_entries");
+    h.reply(
+        &key,
+        generation,
+        &entries,
+        true,
+        Some(json!({"entries":[],"leafId":null})),
+    );
+    let before = h.settings_snapshot(&key);
+    assert_eq!(
+        before.confirmed_lease.as_ref().unwrap().generation,
+        generation
+    );
+    assert!(before.models.is_empty());
+    assert!(!before.pending);
+    old_catalog();
+    h.worker.inner.pump();
+    let after = h.settings_snapshot(&key);
+    assert_eq!(h.worker.attached_generation(&key), Some(generation));
+    assert_eq!(after.confirmed_lease, before.confirmed_lease);
+    assert_eq!(
+        format!("{:?}", after.confirmed),
+        format!("{:?}", before.confirmed)
+    );
+    assert!(
+        after.models.is_empty(),
+        "the stale offline model catalog was rejected"
+    );
+    let displayed = after.displayed().unwrap();
+    assert_eq!(displayed.model.as_ref().unwrap().id, "a");
+    assert_eq!(displayed.thinking.as_ref().unwrap().0, "max");
+    assert_eq!(h.command_count("set_model"), 0);
+    assert_eq!(h.command_count("set_thinking_level"), 0);
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+}
 
 fn initial(model: &str, thinking: &str) -> SessionInitialState {
     SessionInitialState {

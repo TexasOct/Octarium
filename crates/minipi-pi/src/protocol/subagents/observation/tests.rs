@@ -4,21 +4,56 @@ use minipi_domain::ConversationState;
 use minipi_domain::session::event::SessionEvent;
 use serde_json::json;
 
+// A receipt alone is not native provenance. Bind its exact bytes and the audited
+// producer, SDK, bridge and scripted fixture before decoding. The script/trace
+// still need independent review; self-reported consumed/liveness JSON is not
+// proof of native execution.
+fn native_evidence(variable: &str, scenario: &str) -> Value {
+    let file = std::env::var_os(variable).expect("source-bound native capture receipt");
+    let verifier =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/process/native_evidence.mjs");
+    let result = std::process::Command::new(
+        std::env::var_os("MINIPI_NODE_PATH").unwrap_or_else(|| "node".into()),
+    )
+    .arg(verifier)
+    .arg("verify")
+    .arg(&file)
+    .arg(scenario)
+    .output()
+    .expect("run native capture provenance verifier");
+    assert!(
+        result.status.success(),
+        "native capture provenance failed: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap()
+}
+
 #[test]
 #[ignore = "requires a source-bound native producer and bridge frame receipt"]
 fn actual_native_producer_bridge_frames_decode_with_exact_six_inspections() {
-    let file = std::env::var_os("MINIPI_OBSERVER_NATIVE_WIRE_EVIDENCE")
-        .expect("native producer/bridge frame receipt");
-    let value: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    let value = native_evidence("MINIPI_OBSERVER_NATIVE_WIRE_EVIDENCE", "wire");
     let mut state = ConversationState::default();
+    let mut inspection_emits = 0;
+    let mut inspection_retractions = 0;
     for raw in value["frames"].as_array().unwrap() {
+        if raw["widgetKey"] == OBSERVATION_INSPECT_WIDGET_KEY {
+            if raw["widgetLines"].is_array() {
+                inspection_emits += 1;
+            } else {
+                inspection_retractions += 1;
+            }
+        }
         let event = decode_widget(raw).expect("dedicated app-owned observation frame");
         assert!(
             !matches!(event, SubagentEvent::Malformed { .. }),
             "{event:?}"
         );
         state.apply(SessionEvent::Subagents(event));
+        assert!(!state.has_retained_extension_work());
     }
+    assert_eq!(inspection_emits, 6);
+    assert_eq!(inspection_retractions, 6);
     let snapshot = state.subagent_observation.snapshot.as_ref().unwrap();
     assert_eq!(
         snapshot.owner_session_uuid,
@@ -36,6 +71,26 @@ fn actual_native_producer_bridge_frames_decode_with_exact_six_inspections() {
         count(&snapshot.roots),
         value["expectedExecutions"].as_u64().unwrap() as usize
     );
+    assert_eq!(count(&snapshot.roots), 6, "six native executions required");
+    assert_eq!(snapshot.active_executions, 0);
+    fn contains(nodes: &[ObservationNode], identity: &ObservationIdentity) -> bool {
+        nodes.iter().any(|node| {
+            (node.kind == ObservationNodeKind::Agent && &node.identity == identity)
+                || contains(&node.children, identity)
+        })
+    }
+    let mut request_ids = std::collections::HashSet::new();
+    let mut targets = std::collections::HashSet::new();
+    for detail in &state.subagent_observation.inspections {
+        assert!(request_ids.insert(detail.reply.request_id.clone()));
+        assert!(targets.insert(serde_json::to_string(&detail.reply.target).unwrap()));
+        assert!(contains(&snapshot.roots, &detail.reply.target.identity));
+        assert_eq!(detail.reply.target.epoch, snapshot.epoch);
+        assert_eq!(
+            detail.reply.target.identity.owner_session_uuid,
+            snapshot.owner_session_uuid
+        );
+    }
     let mut outputs = state
         .subagent_observation
         .inspections
@@ -67,9 +122,7 @@ fn actual_native_producer_bridge_frames_decode_with_exact_six_inspections() {
 #[test]
 #[ignore = "requires a source-bound native child control and bridge receipt"]
 fn actual_native_child_control_frames_keep_exact_receipt_and_grant_no_liveness() {
-    let file = std::env::var_os("MINIPI_NATIVE_CONTROL_EVIDENCE")
-        .expect("source-bound native control receipt");
-    let value: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    let value = native_evidence("MINIPI_NATIVE_CONTROL_EVIDENCE", "control");
     let mut state = ConversationState::default();
     let mut controls = 0;
     for raw in value["frames"].as_array().unwrap() {
@@ -83,8 +136,18 @@ fn actual_native_child_control_frames_keep_exact_receipt_and_grant_no_liveness()
             SubagentEvent::Observation(ObservationEvent::Control(Some(_)))
         ) {
             controls += 1;
+            let SubagentEvent::Observation(ObservationEvent::Control(Some(receipt))) = &event
+            else {
+                unreachable!()
+            };
+            assert_eq!(receipt.request_id, "native-explicit-steer");
+            assert_eq!(
+                serde_json::to_value(&receipt.target).unwrap(),
+                value["target"]
+            );
         }
         state.apply(SessionEvent::Subagents(event));
+        assert!(!state.has_retained_extension_work());
     }
     assert_eq!(controls, 2);
     let receipt = state.subagent_observation.control_receipts.back().unwrap();
@@ -111,9 +174,7 @@ fn actual_native_child_control_frames_keep_exact_receipt_and_grant_no_liveness()
 #[test]
 #[ignore = "requires a source-bound native RPC outliving receipt"]
 fn actual_native_rpc_parent_settles_while_child_activity_and_output_decode() {
-    let file = std::env::var_os("MINIPI_NATIVE_OUTLIVE_EVIDENCE")
-        .expect("source-bound native RPC outliving receipt");
-    let value: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    let value = native_evidence("MINIPI_NATIVE_OUTLIVE_EVIDENCE", "outlive");
     assert_eq!(value["parentState"]["isStreaming"], false);
     assert_eq!(value["liveness"]["active"], true);
     assert_eq!(value["liveness"]["subagentsRegistered"], true);
@@ -152,10 +213,9 @@ fn actual_native_rpc_parent_settles_while_child_activity_and_output_decode() {
         ("detail", "OUTLIVING_NATIVE_DESCENDANT_OUTPUT"),
         ("nestedDetail", "EXACT_NATIVE_GRANDCHILD_OUTPUT"),
     ] {
-        let Some(request_id) = value[key]["requestId"].as_str() else {
-            assert_eq!(key, "nestedDetail", "direct execution detail is required");
-            continue;
-        };
+        let request_id = value[key]["requestId"]
+            .as_str()
+            .expect("direct and nested execution details are required");
         let detail = state
             .subagent_observation
             .inspections

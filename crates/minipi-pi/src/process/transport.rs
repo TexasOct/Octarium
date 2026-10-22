@@ -35,7 +35,7 @@ pub(super) fn send_until_reaped(
                 TrySendError::Disconnected(_) => return false,
                 TrySendError::Full(unsent) => {
                     event = unsent;
-                    if reaped.load(Ordering::Acquire) {
+                    if reaped.load(Ordering::Acquire) && !sender.protects_response(&event) {
                         return false;
                     }
                     thread::sleep(super::supervisor::WORKER_POLL_INTERVAL);

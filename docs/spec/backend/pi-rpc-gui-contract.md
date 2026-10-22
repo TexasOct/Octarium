@@ -218,7 +218,7 @@ Follow [Composer Model and Thinking](./session-settings-contract.md) for typed s
   genuine retirement invalidates once using the existing RuntimeService retiring
   owner. Successful preparation clears, failed capture preserves and cancellation
   does not resurrect. Lifetime/identity/exhaustion and nonmutating observation
-  rules are in [the composed editor record](../../evidence/10-04-extract-backend-capabilities/research/editor-text-observation-contract.md#independent-composed-editor-observation-and-retirement-acceptance).
+  rules are in [the composed editor record](../../../.archive/10-04-extract-backend-capabilities/research/editor-text-observation-contract.md#independent-composed-editor-observation-and-retirement-acceptance).
   This adds no client draft owner and accepts no production editor/composer flow.
 - Bounded Backend reply/version/expiry ordering has independent PASS under
   [Backend Extension Replies](./extension-reply-contract.md). RespondToExtension
@@ -244,7 +244,7 @@ Busy; typed errors after admission never start legacy discovery. Raw captured
 MINIPI_SESSION_DIR reaches configured host opening: Some is the exact directory,
 None retains per-target defaults through candidates/publication/recovery. No
 transition rereads environment or persists a resolved default. See
-[the observer/discovery contract](../../evidence/10-04-extract-backend-capabilities/research/typed-observer-discovery-contract.md)
+[the observer/discovery contract](../../../.archive/10-04-extract-backend-capabilities/research/typed-observer-discovery-contract.md)
 for source-bound signatures, guards, frame behavior and limits. Full typed panel,
 settings, typed context-window/editor-text consumption and native/Pi/provider
 behavior remain separate open gates. The headless editor DTO/retirement contract

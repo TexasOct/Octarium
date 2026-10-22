@@ -20,6 +20,7 @@ pub(in crate::controller) enum CommandOwner {
     Settings(SessionKey),
     ClearQueue(RuntimeLease),
     StopWork(RuntimeLease),
+    RecoveryAck(minipi_api::commands::QueueRecoveryKey),
     QueueItem {
         lease: RuntimeLease,
         item: minipi_api::identity::QueueItemId,
@@ -71,6 +72,43 @@ struct Pending {
 
 #[cfg(test)]
 impl super::TypedSessionClient {
+    /// Observe the exact admitted preparation without issuing another request.
+    pub(in crate::controller) fn original_prepare_close_handle(
+        &self,
+        session: &crate::domain::SessionId,
+    ) -> RequestHandle<CommandResult> {
+        let mut pending = self.commands.pending.iter().filter(|pending| {
+            matches!(&pending.owner, CommandOwner::PrepareCloseAt { session: key, .. } if &key.session == session)
+        });
+        let original = pending.next().expect("original admitted close preparation");
+        assert!(pending.next().is_none(), "one original close preparation");
+        original.handle.clone()
+    }
+
+    pub(in crate::controller) fn hold_request_poll(&mut self, request: RequestId, held: bool) {
+        if held {
+            assert!(
+                self.commands
+                    .pending
+                    .iter()
+                    .any(|pending| pending.handle.id() == &request)
+            );
+            self.commands.held_polls.insert(request);
+        } else {
+            self.commands.held_polls.remove(&request);
+        }
+    }
+    /// Select the exact newest admitted observer before any polling can rotate
+    /// the pending queue. Used only by multi-observer admission fixtures.
+    pub(in crate::controller) fn latest_prompt_handle(
+        &self,
+        session: &crate::domain::SessionId,
+    ) -> RequestHandle<CommandResult> {
+        self.commands.pending.iter().rev().find(|pending| {
+            matches!(&pending.owner, CommandOwner::Prompt(key) if &key.session == session)
+        }).expect("newly admitted prompt observer").handle.clone()
+    }
+
     /// Private fixture access to the original immutable receipt, without resubmission.
     pub(in crate::controller) fn original_prompt_handle(
         &self,
@@ -87,6 +125,8 @@ impl super::TypedSessionClient {
 
 #[derive(Default)]
 pub(super) struct CommandRequests {
+    #[cfg(test)]
+    held_polls: std::collections::HashSet<RequestId>,
     pending: VecDeque<Pending>,
     outcomes: VecDeque<CommandOutcome>,
     preparations: HashMap<u64, CloseOwner>,
@@ -151,6 +191,11 @@ impl CommandRequests {
         let mut changed = false;
         for _ in 0..quota.min(self.pending.len()) {
             let mut pending = self.pending.pop_front().expect("bounded by queue length");
+            #[cfg(test)]
+            if self.held_polls.contains(pending.handle.id()) {
+                self.pending.push_back(pending);
+                continue;
+            }
             if !pending.notified
                 && let Some(wake) = wake
             {
@@ -276,6 +321,10 @@ impl CommandOwner {
             Command::Settings { session, .. } => Self::Settings(session.clone()),
             Command::ClearQueue { lease } => Self::ClearQueue(lease.clone()),
             Command::StopWork { lease } => Self::StopWork(lease.clone()),
+            Command::AcknowledgeQueueRecovery { key } => {
+                validate_request(service, &key.operation)?;
+                Self::RecoveryAck(key.clone())
+            }
             Command::ChangeQueueItem {
                 lease,
                 item,
@@ -376,6 +425,10 @@ impl CommandOwner {
             | Self::Archive(key)
             | Self::Restore(key) => &key.workspace,
             Self::Create(key) => key,
+            Self::RecoveryAck(key) => {
+                validate_lease(service, &key.lease)?;
+                &key.lease.session.workspace
+            }
             Self::ClearQueue(lease)
             | Self::StopWork(lease)
             | Self::Release(lease)
@@ -412,6 +465,28 @@ impl CommandOwner {
         result: &CommandResult,
     ) -> Result<(), BackendError> {
         match (self, result) {
+            (
+                Self::RecoveryAck(expected),
+                CommandResult::QueueRecoveryAcknowledged {
+                    request: actual,
+                    key,
+                },
+            ) if request == actual && expected == key => {}
+            (
+                Self::StopWork(expected),
+                CommandResult::StopAfterQueueReconciliation {
+                    request: actual,
+                    operation,
+                    lease,
+                    observed,
+                    ..
+                },
+            ) if request == actual => {
+                expected.validate_current(lease)?;
+                expected.validate_current(&observed.lease)?;
+                validate_request(service, operation)?;
+                validate_request(service, &observed.operation)?;
+            }
             (
                 Self::QueueItem {
                     lease,

@@ -22,6 +22,7 @@ fn choice(id: &str) -> ModelChoice {
     }
 }
 fn request(p: &Probe, kind: &str) -> String {
+    super::pump_backend(p);
     p.owner.runtime.lock().unwrap().request_id_for(kind)
 }
 fn route(p: &Probe, event: crate::pi::runtime::RuntimeEvent, cx: &mut VisualTestContext) {
@@ -43,20 +44,26 @@ fn reply(p: &Probe, id: &SessionId, kind: &str, data: Option<Value>, cx: &mut Vi
 
 #[gpui_kit::test]
 fn provider_error_allows_model_choice_only_after_runtime_settlement(cx: &mut TestAppContext) {
-    let (p, cx) = super::no_prompt_fixture::started_probe_catalog(
+    let (p, cx) = super::probe_with_reader(
         cx,
-        "failed-settings",
-        Some(json!({
+        std::sync::Arc::new(|_| {
+            serde_json::from_value(json!({
             "models":[model("a"),model("b")],
-            "capabilities":[],
+            "capabilities":[
+                {"model":{"provider":"p","modelId":"a"},"levels":["off","high","max"],"defaultThinking":"high","continuationThinking":"high","isVirtual":false},
+                {"model":{"provider":"p","modelId":"b"},"levels":["off","high","max"],"defaultThinking":"high","continuationThinking":"high","isVirtual":false}
+            ],
             "default":{"model":{"provider":"p","modelId":"a"},"thinking":"high"}
-        })),
+        })).map_err(|error| error.to_string())
+        }),
     );
     let id = SessionId::new("failed-settings");
     open(&p, cx, &id.0);
+    super::settle_opening(&p, &id, cx);
+    attach(&p, cx, &id);
     let deadline = Instant::now() + Duration::from_secs(10);
     while !p.owner.runtime.lock().unwrap().running.contains_key(&id) {
-        p.owner.worker.borrow_mut().run_once();
+        super::pump_backend(&p);
         p.controller.borrow_mut().drain(cx);
         assert!(
             Instant::now() < deadline,
@@ -64,11 +71,6 @@ fn provider_error_allows_model_choice_only_after_runtime_settlement(cx: &mut Tes
         );
         std::thread::yield_now();
     }
-    let route = |p: &Probe, event, cx: &mut VisualTestContext| {
-        super::push_event(p, event);
-        p.owner.worker.borrow_mut().run_once();
-        super::drain_all(p, cx);
-    };
     for (kind, data) in [
         ("get_state", state(&id, "a", "high")),
         (

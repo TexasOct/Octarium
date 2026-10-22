@@ -78,6 +78,10 @@ impl SessionResource {
     }
 
     pub fn apply_pi_event(&mut self, pi_event: PiEvent) {
+        self.apply_pi_event_at(pi_event, std::time::Instant::now());
+    }
+
+    pub(super) fn apply_pi_event_at(&mut self, pi_event: PiEvent, now: std::time::Instant) {
         if matches!(&pi_event, PiEvent::SessionLiveness { session_id, .. }
             if session_id != &self.summary.id.0)
             || matches!(&pi_event, PiEvent::Subagents(minipi_domain::session::subagents::SubagentEvent::Observation(event))
@@ -196,6 +200,7 @@ impl SessionResource {
                 generation,
             );
         }
+        self.observe_work_clock(now);
     }
 
     pub fn note_exit(&mut self, code: Option<i32>) {
@@ -208,13 +213,16 @@ impl SessionResource {
         let settled = matches!(self.conversation.phase, ConversationPhase::Settled)
             || (self.conversation.phase == ConversationPhase::Failed
                 && self.runtime.parent_settled);
-        self.summary.runtime_state = if settled {
-            RuntimeState::Dormant
-        } else {
-            RuntimeState::Crashed {
-                reason: format!("Pi RPC exited with status {code:?}"),
-            }
-        };
+        self.summary.runtime_state =
+            if matches!(self.summary.runtime_state, RuntimeState::Crashed { .. }) {
+                self.summary.runtime_state.clone()
+            } else if settled {
+                RuntimeState::Dormant
+            } else {
+                RuntimeState::Crashed {
+                    reason: format!("Pi RPC exited with status {code:?}"),
+                }
+            };
         if !settled {
             for activity in self.conversation.activities.values_mut() {
                 if activity.state == ActivityState::Running {
@@ -224,6 +232,23 @@ impl SessionResource {
         }
         self.runtime.attached = false;
         self.transcript_revision.retire();
+        if self.conversation.finish_work(std::time::Instant::now()) {
+            self.transcript_revision.sources += 1;
+        }
+    }
+
+    pub(super) fn observe_work_clock(&mut self, now: std::time::Instant) {
+        match self.summary.runtime_state {
+            RuntimeState::Running | RuntimeState::Retrying | RuntimeState::Compacting => {
+                self.conversation.start_work(now);
+            }
+            RuntimeState::Starting | RuntimeState::Stopping => {}
+            _ => {
+                if self.conversation.finish_work(now) {
+                    self.transcript_revision.sources += 1;
+                }
+            }
+        }
     }
 }
 

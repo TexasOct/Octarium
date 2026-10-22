@@ -193,7 +193,22 @@ impl Default for RuntimeDependencies {
 
 pub(super) struct BoxedRuntimeAdapter(Box<dyn RuntimeAdapter>);
 
+#[cfg(test)]
+mod custody_tests;
+
 impl RuntimeAdapter for BoxedRuntimeAdapter {
+    fn reserve_queue_response_custody(&mut self, id: &SessionId, generation: u64) -> bool {
+        self.0.reserve_queue_response_custody(id, generation)
+    }
+
+    fn queue_responses_drained(&self, id: &SessionId, generation: u64) -> bool {
+        self.0.queue_responses_drained(id, generation)
+    }
+
+    fn release_queue_response_custody(&mut self, id: &SessionId, generation: u64) {
+        self.0.release_queue_response_custody(id, generation);
+    }
+
     fn set_event_ready_wake(&mut self, wake: Option<EventReadyWake>) {
         self.0.set_event_ready_wake(wake);
     }

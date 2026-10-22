@@ -64,7 +64,13 @@ where
     <R::Binding as crate::client::SelectedBinding<R>>::TerminalFactory:
         minipi_terminal_ui::runtime::TerminalFactory<Runtime = T>,
 {
-    pub fn enable_native(&mut self, _: &mut Window, _: &mut Context<Self>) {
+    pub fn enable_native(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self._subscriptions
+            .push(cx.observe_window_appearance(window, |view, window, cx| {
+                let p = view.settings.read(cx).preferences().clone();
+                minipi_ui::theme::apply_theme(p.theme_preset, p.appearance, window, cx);
+                view.refresh_files_syntax(window, cx);
+            }));
         self.native_tick = Some(Self::poll_native);
         self.navigation_request = Some(Self::request_navigation);
     }
@@ -130,7 +136,8 @@ where
                 cx,
             );
             minipi_ui::theme::fonts::apply(preferences.fonts.clone(), cx);
-            let locale = crate::hosting::preference_locale(&preferences);
+            let locale =
+                crate::hosting::preference_locale(&preferences, self.system_locale.as_ref());
             self.apply_locale(locale, window, cx);
             self.native_presented = Some(preferences);
         }
@@ -278,6 +285,9 @@ where
                     {
                         let ids = features.sessions.read().open_ids();
                         for id in ids {
+                            if features.background_closes.contains_key(&id) {
+                                continue;
+                            }
                             features.sessions.withdraw_native_preparation(&id, cx);
                         }
                     }
@@ -339,8 +349,10 @@ where
             .any(|f| {
                 let read = f.sessions.read();
                 read.open_ids().iter().any(|id| {
-                    read.observe_resource(id, cx, |r| r.has_active_work())
-                        .unwrap_or(false)
+                    !f.background_closes.contains_key(id)
+                        && read
+                            .observe_resource(id, cx, |r| r.has_active_work())
+                            .unwrap_or(false)
                 })
             });
         self.set_closing(true, cx);
@@ -428,6 +440,11 @@ where
             work.drafts = Some(receive);
             let ids = features.sessions.read().open_ids();
             for id in ids {
+                // Original background cleanup belongs to final resource
+                // retirement, not this fresh native preparation barrier.
+                if features.background_closes.contains_key(&id) {
+                    continue;
+                }
                 if features
                     .sessions
                     .prepare_native_close(&id, Instant::now(), deadline, cx)
@@ -467,6 +484,9 @@ where
             // A for-loop temporary otherwise holds the Ref through its body.
             let ids = features.sessions.read().open_ids();
             for id in ids {
+                if features.background_closes.contains_key(&id) {
+                    continue;
+                }
                 if features
                     .sessions
                     .prepare_native_close(&id, Instant::now(), deadline, cx)

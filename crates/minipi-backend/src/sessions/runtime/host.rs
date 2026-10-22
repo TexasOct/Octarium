@@ -272,9 +272,15 @@ impl<F> SessionRuntimeHost<F> {
                     &mut result.follow_up_images,
                 ),
             ] {
-                let mut recovered = Vec::new();
+                let mut recovered = HashMap::new();
                 for text in returned {
-                    let mut matched = false;
+                    if let Some(credit) = recovered.get_mut(&text)
+                        && *credit > 0
+                    {
+                        *credit -= 1;
+                        continue;
+                    }
+                    let mut matches = 0;
                     while let Some(index) = self
                         .accepted_prompts
                         .iter()
@@ -282,12 +288,15 @@ impl<F> SessionRuntimeHost<F> {
                     {
                         let p = self.accepted_prompts.remove(index);
                         self.queue_ids.remove(&p.request_id);
-                        recovered.push(p.text.trim().to_owned());
                         texts.push(p.text);
                         images.extend(p.images);
-                        matched = true;
+                        matches += 1;
                     }
-                    if !matched && !recovered.contains(&text) {
+                    if matches > 0 {
+                        // Ambiguous originals may all be eligible, but each
+                        // accounts for only one returned caption occurrence.
+                        recovered.insert(text, matches - 1);
+                    } else {
                         texts.push(text);
                     }
                 }

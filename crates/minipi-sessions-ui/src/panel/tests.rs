@@ -48,6 +48,7 @@ mod settings;
 mod text_layout;
 mod transcript;
 mod vertical_layout;
+mod work_time;
 
 struct Harness {
     resource: Entity<SessionResource>,
@@ -284,6 +285,39 @@ pub(super) fn paint(panel: &Entity<SessionPanel>, cx: &mut VisualTestContext) ->
     panel.update(cx, |panel, _| panel.rendered_rows.borrow_mut().clear());
     cx.update(|window, cx| window.render_frame(cx));
     panel.read_with(cx, |panel, _| panel.rendered_rows.borrow().clone())
+}
+
+/// Child-renderer regressions explicitly open the new outer disclosure. Keep
+/// `paint` itself at production defaults for the action-group interaction tests.
+pub(super) fn reveal_activity_groups(panel: &Entity<SessionPanel>, cx: &mut VisualTestContext) {
+    panel.update(cx, |panel, cx| {
+        let following = panel.scroller.read(cx).is_following_tail();
+        let keys = panel
+            .activity_groups
+            .borrow()
+            .headers
+            .keys()
+            .copied()
+            .collect::<Vec<_>>();
+        for key in keys {
+            if !panel.resource.read(cx).is_expanded(&key.disclosure()) {
+                panel.toggle_activity_group(key, cx);
+            }
+        }
+        if following {
+            panel
+                .scroller
+                .update(cx, |state, _| state.list.scroll_to_end());
+        }
+    });
+}
+
+pub(super) fn paint_revealed(
+    panel: &Entity<SessionPanel>,
+    cx: &mut VisualTestContext,
+) -> Vec<usize> {
+    reveal_activity_groups(panel, cx);
+    paint(panel, cx)
 }
 
 pub(super) fn activate(panel: &Entity<SessionPanel>, active: bool, cx: &mut VisualTestContext) {

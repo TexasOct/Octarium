@@ -31,13 +31,15 @@ mod inventory_tests;
 pub(super) struct PendingQueueControl {
     lease: RuntimeLease,
     kind: QueueControlKind,
-    operation: RequestId,
+    pub(super) operation: RequestId,
     pub(super) deadline: Instant,
     epoch: Option<u64>,
     clear: Option<Result<QueuedText, BackendError>>,
     abort: Option<Result<(), BackendError>>,
     observers: Vec<CommandCompletion>,
     item: Option<ItemMutation>,
+    observed: Option<super::queue_reconciliation::RecoveryOwner>,
+    abort_started: bool,
 }
 
 struct ItemMutation {
@@ -48,8 +50,10 @@ struct ItemMutation {
     flight: Option<AcceptedPrompt>,
     recovery: Vec<QueuePayload>,
     error: Option<BackendError>,
-    stopped_unsent: Vec<QueuePayload>,
+    stopped_unsent: Vec<(QueueItemId, QueuePayload)>,
+    returned_ids: Vec<QueueItemId>,
     originals: Vec<(QueueItemId, AcceptedPrompt)>,
+    replayed_ids: Vec<QueueItemId>,
 }
 
 fn payload(p: AcceptedPrompt) -> QueuePayload {
@@ -94,6 +98,231 @@ fn queue_error(key: &SessionKey, code: ErrorCode, detail: impl Into<String>) -> 
 }
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+    fn begin_reconciliation_stop(
+        &mut self,
+        lease: RuntimeLease,
+        completion: CommandCompletion,
+    ) -> Result<(), BackendError> {
+        let observed = self
+            .state
+            .queue_reconciliation
+            .physical_owner(&lease)
+            .ok_or_else(|| {
+                queue_error(
+                    &lease.session,
+                    ErrorCode::StaleGeneration,
+                    "physical owner has a different lease",
+                )
+            })?;
+        let epoch = self
+            .state
+            .opening
+            .open_epochs
+            .get(&lease.session.session)
+            .copied();
+        self.queue_lifecycle(&lease, epoch)?;
+        let deadline = Instant::now() + QUEUE_TIMEOUT;
+        let operation = completion.id().clone();
+        self.state.queue_reconciliation.reserve(
+            super::queue_reconciliation::RecoveryOwner {
+                operation: operation.clone(),
+                lease: lease.clone(),
+            },
+            Vec::new(),
+            deadline,
+        )?;
+        self.state.queue_controls.insert(
+            lease.session.session.clone(),
+            PendingQueueControl {
+                lease,
+                kind: QueueControlKind::StopWork,
+                operation,
+                deadline,
+                epoch,
+                clear: None,
+                abort: None,
+                observers: vec![completion],
+                item: None,
+                observed: Some(observed),
+                abort_started: false,
+            },
+        );
+        Ok(())
+    }
+
+    fn advance_reconciliation_stops(&mut self, now: Instant) {
+        let ready: Vec<_> = self
+            .state
+            .queue_controls
+            .iter()
+            .filter(|(_, slot)| {
+                !slot.abort_started
+                    && slot.observed.as_ref().is_some_and(|owner| {
+                        !self.state.queue_reconciliation.physical_pending(owner)
+                    })
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ready {
+            let mut slot = self
+                .state
+                .queue_controls
+                .remove(&id)
+                .expect("retained fresh Stop");
+            if now >= slot.deadline
+                || slot.observers.iter().all(|observer| {
+                    !matches!(
+                        observer.phase(),
+                        Ok(RequestPhase::Queued
+                            | RequestPhase::Executing
+                            | RequestPhase::DownstreamAccepted)
+                    )
+                })
+            {
+                self.fail_queue_control(
+                    slot,
+                    ErrorCode::DeadlineExceeded,
+                    "fresh Stop expired before old physical proof",
+                );
+                continue;
+            }
+            if let Err(error) = self.queue_lifecycle(&slot.lease, slot.epoch) {
+                self.fail_queue_with_error(slot, error);
+                continue;
+            }
+            self.state.runtime.own_queue_control(
+                slot.operation.clone(),
+                slot.lease.clone(),
+                slot.deadline,
+            );
+            match self
+                .state
+                .runtime
+                .send_reconciliation_abort(&slot.lease, slot.deadline)
+            {
+                Ok(()) => {
+                    slot.abort_started = true;
+                    for observer in &slot.observers {
+                        let _ = observer.downstream_accepted();
+                    }
+                    self.state.queue_controls.insert(id, slot);
+                }
+                Err(error) => {
+                    self.state
+                        .runtime
+                        .release_queue_owner(&slot.lease, slot.deadline);
+                    self.fail_queue_with_error(slot, error);
+                }
+            }
+        }
+    }
+    pub(super) fn finish_queue_response_drains(&mut self) {
+        self.state.runtime.retry_queue_custody_releases();
+        for (operation, lease) in self.state.runtime.completed_queue_drains() {
+            if self
+                .state
+                .queue_controls
+                .get(&lease.session.session)
+                .is_some_and(|slot| slot.operation == operation && slot.lease == lease)
+            {
+                let slot = self
+                    .state
+                    .queue_controls
+                    .remove(&lease.session.session)
+                    .expect("original semantic owner");
+                let code = if Instant::now() >= slot.deadline {
+                    ErrorCode::DeadlineExceeded
+                } else {
+                    ErrorCode::Stopping
+                };
+                self.fail_queue_control(
+                    slot,
+                    code,
+                    "original response producers joined and drained",
+                );
+            }
+            let owner = super::queue_reconciliation::RecoveryOwner {
+                operation: operation.clone(),
+                lease: lease.clone(),
+            };
+            self.state.queue_reconciliation.resolve_drained(&owner);
+            self.state.runtime.finish_queue_drain(&operation, &lease);
+        }
+    }
+
+    pub(super) fn publish_queue_recoveries(&mut self) -> Result<(), BackendError> {
+        let records = self.state.queue_reconciliation.snapshots();
+        let result = self.inner.hub.publish(|state| {
+            state.queue_recoveries = records;
+            minipi_api::events::BackendEvent::QueueRecoveriesChanged
+        });
+        match result {
+            Ok(_) => {
+                self.state.queue_recovery_publication_error = None;
+                Ok(())
+            }
+            Err(error) => {
+                self.state.queue_recovery_publication_error = Some(error.clone());
+                Err(error)
+            }
+        }
+    }
+
+    pub(super) fn project_detached_queue_response(
+        &mut self,
+        id: &SessionId,
+        generation: u64,
+        response: &RpcResponse,
+    ) -> bool {
+        let Some((operation, lease, receipt)) = self
+            .state
+            .runtime
+            .take_detached_queue_response(id, generation, response)
+        else {
+            return false;
+        };
+        if self
+            .state
+            .queue_controls
+            .get(id)
+            .is_some_and(|slot| slot.operation == operation && slot.lease == lease)
+        {
+            let slot = self
+                .state
+                .queue_controls
+                .remove(id)
+                .expect("original semantic owner");
+            let code = if Instant::now() >= slot.deadline {
+                ErrorCode::DeadlineExceeded
+            } else {
+                ErrorCode::Stopping
+            };
+            self.fail_queue_control(
+                slot,
+                code,
+                "original queue receipts detached for host retirement",
+            );
+        }
+        let owner = super::queue_reconciliation::RecoveryOwner {
+            operation: operation.clone(),
+            lease: lease.clone(),
+        };
+        if self
+            .state
+            .queue_reconciliation
+            .reconcile(&owner, &receipt.kind, response)
+            .is_ok()
+        {
+            self.state
+                .runtime
+                .finish_detached_queue_response(&operation, &lease, response);
+            if let Err(error) = self.publish_queue_recoveries() {
+                self.state.queue_recovery_publication_error = Some(error);
+            }
+            let _ = self.publish_session(id);
+        }
+        true
+    }
     pub(super) fn projected_queue(
         &self,
         key: &SessionKey,
@@ -128,6 +357,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 }
             }
         }
+        if let Some(lease) = self.state.runtime.lease(&key.session) {
+            cards.extend(self.state.queue_reconciliation.flight_projection(&lease));
+        }
         cards
     }
     pub(super) fn queue_items_mutable(&self, key: &SessionKey) -> bool {
@@ -138,7 +370,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             return false;
         };
         let c = resource.conversation();
-        !self.state.queue_controls.contains_key(&key.session)
+        !self.state.queue_reconciliation.owns_session(&key.session)
+            && !self.state.queue_controls.contains_key(&key.session)
             && !self.state.prompts.contains_key(&key.session)
             && resource.settings.operation.is_none()
             && self.state.runtime.queue_item_ready(&key.session)
@@ -222,11 +455,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             _ => None,
         };
         if let Some(key) = key
-            && self
-                .state
-                .queue_controls
-                .get(&key.session)
-                .is_some_and(|s| s.lease.session == *key)
+            && (self.state.queue_reconciliation.owns_session(&key.session)
+                || self
+                    .state
+                    .queue_controls
+                    .get(&key.session)
+                    .is_some_and(|s| s.lease.session == *key))
         {
             return Err(queue_error(
                 key,
@@ -325,8 +559,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             waiting: VecDeque::new(),
             flight: None,
             recovery: Vec::new(),
+            replayed_ids: Vec::new(),
             error: None,
             stopped_unsent: Vec::new(),
+            returned_ids: Vec::new(),
             originals: owned,
         });
         let _ = self.publish_session(&lease.session.session);
@@ -340,6 +576,25 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         completion: CommandCompletion,
     ) -> Result<(), BackendError> {
         self.validate_lease(&lease)?;
+        if self
+            .state
+            .queue_reconciliation
+            .owns_session(&lease.session.session)
+        {
+            if kind == QueueControlKind::StopWork
+                && !self
+                    .state
+                    .queue_controls
+                    .contains_key(&lease.session.session)
+            {
+                return self.begin_reconciliation_stop(lease, completion);
+            }
+            return Err(queue_error(
+                &lease.session,
+                ErrorCode::Busy,
+                "original physical queue operation remains unresolved",
+            ));
+        }
         let key = &lease.session;
         if self
             .state
@@ -361,9 +616,24 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 && let Some(item) = slot.item.as_mut()
             {
                 slot.kind = QueueControlKind::StopWork;
-                item.stopped_unsent
-                    .extend(item.waiting.drain(..).map(payload));
-                item.stopped_unsent.append(&mut item.recovery);
+                for p in item.waiting.drain(..) {
+                    let id = item
+                        .originals
+                        .iter()
+                        .find(|(_, original)| original.request_id == p.request_id)
+                        .expect("original waiting occurrence")
+                        .0
+                        .clone();
+                    item.stopped_unsent.push((id, payload(p)));
+                }
+                if item.returned_ids.len() == item.recovery.len() {
+                    item.stopped_unsent.extend(
+                        item.returned_ids
+                            .iter()
+                            .cloned()
+                            .zip(item.recovery.drain(..)),
+                    );
+                }
                 let _ = completion.downstream_accepted();
                 slot.observers.push(completion);
                 return Ok(());
@@ -403,7 +673,28 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             ));
         }
         let deadline = Instant::now() + QUEUE_TIMEOUT;
+        let recovery_owner = super::queue_reconciliation::RecoveryOwner {
+            operation: completion.id().clone(),
+            lease: lease.clone(),
+        };
+        let sources = self
+            .state
+            .runtime
+            .queue_inventory(&lease)
+            .into_iter()
+            .map(|(id, p)| super::queue_reconciliation::SourceOccurrence {
+                id,
+                payload: payload(p),
+            })
+            .collect();
         self.state
+            .queue_reconciliation
+            .reserve(recovery_owner.clone(), sources, deadline)?;
+        self.state
+            .runtime
+            .own_queue_control(completion.id().clone(), lease.clone(), deadline);
+        let send = self
+            .state
             .runtime
             .send_queue_phase(&lease, false, deadline)
             .map_err(|mut error| {
@@ -411,7 +702,15 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     key.clone(),
                 )));
                 error
-            })?;
+            });
+        if let Err(error) = send {
+            self.state.runtime.finish_queue_control(&lease, deadline);
+            self.state.runtime.release_queue_owner(&lease, deadline);
+            self.state
+                .queue_reconciliation
+                .release_without_late_effect(&recovery_owner);
+            return Err(error);
+        }
         let _ = completion.downstream_accepted();
         self.state.queue_controls.insert(
             key.session.clone(),
@@ -425,6 +724,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 abort: None,
                 observers: vec![completion],
                 item: None,
+                observed: None,
+                abort_started: false,
             },
         );
         Ok(())
@@ -507,11 +808,18 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
         let now = Instant::now();
         if now >= slot.deadline {
+            self.state.runtime.retain_correlated_queue_response(
+                slot.operation.clone(),
+                slot.lease.clone(),
+                receipt,
+                &response,
+            );
             self.fail_queue_control(
                 slot,
                 ErrorCode::DeadlineExceeded,
                 "queue operation deadline exceeded",
             );
+            self.project_detached_queue_response(id, generation, &response);
             return;
         }
         let rejection = || {
@@ -581,17 +889,39 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     .and_then(serde_json::Value::as_str)
                     == Some("queued");
                 self.state.runtime.prompt_image_response(id, &response);
+                if response.success && queued {
+                    let item = slot.item.as_mut().expect("item");
+                    item.replayed_ids.push(
+                        item.originals
+                            .iter()
+                            .find(|(_, original)| original.request_id == flight.request_id)
+                            .expect("original queued replay occurrence")
+                            .0
+                            .clone(),
+                    );
+                }
                 if slot.kind == QueueControlKind::StopWork {
                     if !response.success {
-                        slot.item
-                            .as_mut()
-                            .expect("item")
-                            .stopped_unsent
-                            .push(payload(flight));
+                        let item = slot.item.as_mut().expect("item");
+                        let id = item
+                            .originals
+                            .iter()
+                            .find(|(_, original)| original.request_id == flight.request_id)
+                            .expect("original flight occurrence")
+                            .0
+                            .clone();
+                        item.stopped_unsent.push((id, payload(flight)));
                     }
                     // The first clear is acknowledged and this replay is now
                     // resolved. Clear the newly rebuilt queue, never an unknown
                     // in-flight operation, before aborting.
+                    self.state.queue_reconciliation.set_clear_sources(
+                        &super::queue_reconciliation::RecoveryOwner {
+                            operation: slot.operation.clone(),
+                            lease: slot.lease.clone(),
+                        },
+                        &slot.item.as_ref().expect("item").replayed_ids,
+                    );
                     self.state
                         .runtime
                         .finish_queue_control(&slot.lease, slot.deadline);
@@ -610,6 +940,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 }
                 if !response.success {
                     let item = slot.item.as_mut().expect("item");
+                    item.returned_ids.push(
+                        item.originals
+                            .iter()
+                            .find(|(_, original)| original.request_id == flight.request_id)
+                            .expect("original refused flight")
+                            .0
+                            .clone(),
+                    );
                     item.recovery.push(payload(flight));
                     item.error = Some(rejection());
                     self.finish_queue_control(slot);
@@ -620,7 +958,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     self.advance_item_replay(slot);
                 }
             }
-            "abort" if slot.clear.is_some() && slot.kind == QueueControlKind::StopWork => {
+            "abort"
+                if (slot.clear.is_some() || slot.observed.is_some())
+                    && slot.kind == QueueControlKind::StopWork =>
+            {
                 if let Err(error) = self.queue_lifecycle(&slot.lease, slot.epoch) {
                     self.fail_queue_with_error(slot, error);
                     return;
@@ -681,7 +1022,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         if let Some(index) = ordered.iter().position(|(id, _)| id == &item.item) {
             let (_, mut target) = ordered.remove(index);
             match item.action {
-                QueueItemAction::Edit => item.recovery.push(payload(target)),
+                QueueItemAction::Edit => {
+                    item.returned_ids.push(item.item.clone());
+                    item.recovery.push(payload(target));
+                }
                 QueueItemAction::Delete => {}
                 QueueItemAction::Priority => {
                     target.slot = DraftMode::Steer;
@@ -713,6 +1057,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     .replay_queue_payload(&slot.lease, &next, slot.deadline)
             })
         {
+            item.returned_ids.push(
+                item.originals
+                    .iter()
+                    .find(|(_, original)| original.request_id == next.request_id)
+                    .expect("original never-sent occurrence")
+                    .0
+                    .clone(),
+            );
             item.recovery.push(payload(next));
             item.error = Some(error);
             self.finish_queue_control(slot);
@@ -725,6 +1077,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     }
 
     pub(super) fn advance_queue_controls(&mut self, now: Instant) {
+        self.advance_reconciliation_stops(now);
         let ids: Vec<_> = self.state.queue_controls.keys().cloned().collect();
         for id in ids {
             let slot = &self.state.queue_controls[&id];
@@ -760,6 +1113,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     }
 
     fn fail_queue_with_error(&mut self, mut slot: PendingQueueControl, error: BackendError) {
+        if slot.observed.is_some() && slot.abort_started && slot.abort.is_none() {
+            slot.abort = Some(Err(error.clone()));
+        }
         if slot.kind == QueueControlKind::StopWork
             && slot.item.as_ref().is_some_and(|i| i.flight.is_some())
         {
@@ -777,11 +1133,95 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     }
 
     fn finish_queue_control(&mut self, mut slot: PendingQueueControl) {
+        let owner = super::queue_reconciliation::RecoveryOwner {
+            operation: slot.operation.clone(),
+            lease: slot.lease.clone(),
+        };
+        debug_assert_eq!(
+            self.state.queue_reconciliation.original_deadline(&owner),
+            Some(slot.deadline),
+            "terminal custody retains the original reservation deadline"
+        );
+        let detached = self.state.runtime.detach_queue_receipts(
+            &slot.lease,
+            slot.operation.clone(),
+            slot.deadline,
+        );
+        if detached {
+            use super::queue_reconciliation::PhysicalPhase;
+            let phase = if let Some(item) = slot.item.as_ref() {
+                if let Some(flight) = item.flight.as_ref() {
+                    let id = item
+                        .originals
+                        .iter()
+                        .find(|(_, p)| p.request_id == flight.request_id)
+                        .expect("original flight identity")
+                        .0
+                        .clone();
+                    PhysicalPhase::Flight(id)
+                } else if slot.abort.is_some() {
+                    PhysicalPhase::Abort
+                } else {
+                    PhysicalPhase::Clear
+                }
+            } else if slot.abort_started || slot.clear.as_ref().is_some_and(Result::is_ok) {
+                PhysicalPhase::Abort
+            } else {
+                PhysicalPhase::Clear
+            };
+            if let Some(item) = slot.item.as_ref() {
+                let mut ids: Vec<_> = item
+                    .waiting
+                    .iter()
+                    .filter_map(|p| {
+                        item.originals
+                            .iter()
+                            .find(|(_, original)| original.request_id == p.request_id)
+                            .map(|(id, _)| id.clone())
+                    })
+                    .collect();
+                ids.extend(item.stopped_unsent.iter().map(|(id, _)| id.clone()));
+                ids.extend(item.returned_ids.iter().cloned());
+                if item.action == QueueItemAction::Edit
+                    && slot.clear.as_ref().is_some_and(Result::is_ok)
+                {
+                    ids.push(item.item.clone());
+                }
+                self.state
+                    .queue_reconciliation
+                    .mark_returned(&owner, &ids)
+                    .expect("reserved original tail");
+            }
+            self.state
+                .queue_reconciliation
+                .retain_physical(&owner, phase);
+        }
+        // A failed clear must not hide a separate failed abort. Publish each
+        // phase once, when the original operation becomes terminal.
+        if let Some(resource) = self.state.sessions.get_mut(&slot.lease.session.session) {
+            for (phase, error) in [
+                (
+                    "clear Pi queue",
+                    slot.clear.as_ref().and_then(|r| r.as_ref().err()),
+                ),
+                (
+                    "abort Pi",
+                    slot.abort.as_ref().and_then(|r| r.as_ref().err()),
+                ),
+            ] {
+                if let Some(error) = error {
+                    resource.apply_pi_event(crate::pi::protocol::PiEvent::Diagnostic {
+                        message: format!("Could not {phase}: {}", error.detail),
+                        origin: crate::domain::DiagnosticOrigin::Unspecified,
+                    });
+                }
+            }
+        }
         if slot.kind == QueueControlKind::StopWork
             && let Some(item) = slot.item.as_mut()
         {
             if let Some(Ok(clear)) = slot.clear.as_mut() {
-                for p in item.stopped_unsent.drain(..) {
+                for (_, p) in item.stopped_unsent.drain(..) {
                     let (texts, images) = if p.mode == PromptMode::Steer {
                         (&mut clear.steering, &mut clear.steering_images)
                     } else {
@@ -790,7 +1230,6 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     texts.push(p.text);
                     images.extend(p.images);
                 }
-                item.recovery.clear();
                 for (mode, texts, images) in [
                     (PromptMode::Steer, &clear.steering, &clear.steering_images),
                     (
@@ -808,13 +1247,47 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     }
                 }
             } else {
-                item.recovery.append(&mut item.stopped_unsent);
+                item.recovery
+                    .extend(item.stopped_unsent.drain(..).map(|(_, p)| p));
             }
         }
         self.state
             .runtime
             .finish_queue_control(&slot.lease, slot.deadline);
+        if !detached {
+            self.state
+                .runtime
+                .release_queue_owner(&slot.lease, slot.deadline);
+            self.state
+                .queue_reconciliation
+                .release_without_late_effect(&owner);
+        }
         for observer in slot.observers {
+            if let Some(observed) = slot.observed.as_ref() {
+                self.finish_queue_observer(
+                    observer.clone(),
+                    Ok(CommandResult::StopAfterQueueReconciliation {
+                        request: observer.id().clone(),
+                        operation: slot.operation.clone(),
+                        lease: slot.lease.clone(),
+                        observed: minipi_api::QueueRecoveryKey {
+                            operation: observed.operation.clone(),
+                            lease: observed.lease.clone(),
+                        },
+                        abort: if slot.abort_started {
+                            slot.abort.clone()
+                        } else {
+                            None
+                        },
+                        error: slot
+                            .clear
+                            .as_ref()
+                            .and_then(|clear| clear.as_ref().err())
+                            .cloned(),
+                    }),
+                );
+                continue;
+            }
             if let Some(item) = slot.item.as_mut()
                 && observer.id() == &item.request
             {

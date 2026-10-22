@@ -60,6 +60,10 @@ pub struct SessionInitialState {
 
 #[derive(Clone, Debug)]
 pub enum Command {
+    /// Acknowledges only the immutable batch belonging to this original owner.
+    AcknowledgeQueueRecovery {
+        key: QueueRecoveryKey,
+    },
     /// Registers/loads history and catalogs without starting Pi.
     OpenSession {
         session: SessionKey,
@@ -228,6 +232,18 @@ pub enum Command {
     },
     FlushPersistence,
 }
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct QueueRecoveryKey {
+    pub operation: RequestId,
+    pub lease: RuntimeLease,
+}
+
+#[derive(Clone, Debug)]
+pub struct QueueRecoverySnapshot {
+    pub key: QueueRecoveryKey,
+    pub payloads: Vec<QueuePayload>,
+}
 #[derive(Clone, Debug)]
 pub struct DeliveryReceipt {
     pub lease: RuntimeLease,
@@ -334,6 +350,20 @@ pub struct QueueControlReceipt {
 }
 #[derive(Clone, Debug)]
 pub enum CommandResult {
+    /// A fresh Stop observed an existing physical owner without issuing a
+    /// second clear. Returned work remains with that original recovery key.
+    StopAfterQueueReconciliation {
+        request: RequestId,
+        operation: RequestId,
+        lease: RuntimeLease,
+        observed: QueueRecoveryKey,
+        abort: Option<Result<(), crate::BackendError>>,
+        error: Option<crate::BackendError>,
+    },
+    QueueRecoveryAcknowledged {
+        request: RequestId,
+        key: QueueRecoveryKey,
+    },
     Applied {
         revision: u64,
     },

@@ -69,6 +69,7 @@ pub(crate) struct TranscriptRead<'a> {
     pub(crate) active: Option<&'a StreamEpoch>,
     pub(crate) retained: Option<&'a StreamEpoch>,
     pub(crate) completed: &'a [CompletionHandoff],
+    pub(crate) work_started_at: Option<std::time::Instant>,
 }
 
 impl<'a> TranscriptRead<'a> {
@@ -86,6 +87,7 @@ impl<'a> TranscriptRead<'a> {
             active: revision.active.as_ref(),
             retained: revision.retained.as_ref(),
             completed: &revision.completed,
+            work_started_at: conversation.work_started_at,
         }
     }
 
@@ -105,6 +107,7 @@ impl<'a> TranscriptRead<'a> {
             active: None,
             retained: None,
             completed: &[],
+            work_started_at: None,
         }
     }
 
@@ -123,6 +126,7 @@ impl<'a> TranscriptRead<'a> {
             active: revision.active.as_ref(),
             retained: revision.retained.as_ref(),
             completed: &revision.completed,
+            work_started_at: conversation.work_started_at,
         }
     }
 }

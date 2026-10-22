@@ -8,7 +8,7 @@ The root is a virtual Cargo workspace. Product source belongs to six substantive
 members; the root owns shared dependency declarations and the lockfile.
 
 Current B5 work supersedes that historical six-member inventory: actual Cargo
-and the historical [decomposition plan](../../evidence/10-04-extract-backend-capabilities/prd.md)
+and the historical [decomposition plan](../../../.archive/10-04-extract-backend-capabilities/prd.md)
 govern the feature split. The user-directed shared test library adds the eighteenth
 member after the seventeen-package feature extraction. A later concurrent
 `minipi-ui-framework` registration brings observed membership to19; re-read Cargo

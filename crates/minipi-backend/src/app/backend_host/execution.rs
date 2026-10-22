@@ -283,6 +283,28 @@ impl ReservedRuntime {
 }
 
 impl RuntimeAdapter for ReservedRuntime {
+    fn reserve_queue_response_custody(&mut self, session: &SessionId, generation: u64) -> bool {
+        self.can_deliver(session)
+            && self
+                .claims
+                .get(session)
+                .is_some_and(|claim| claim.generation == Some(generation))
+            && self
+                .runtime
+                .reserve_queue_response_custody(session, generation)
+    }
+
+    fn queue_responses_drained(&self, session: &SessionId, generation: u64) -> bool {
+        // Cleanup authority belongs to the original native custody record,
+        // even after the current execution/source claim has been released.
+        self.runtime.queue_responses_drained(session, generation)
+    }
+
+    fn release_queue_response_custody(&mut self, session: &SessionId, generation: u64) {
+        self.runtime
+            .release_queue_response_custody(session, generation);
+    }
+
     fn set_event_ready_wake(&mut self, wake: Option<EventReadyWake>) {
         self.runtime.set_event_ready_wake(wake);
     }

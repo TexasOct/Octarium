@@ -1,7 +1,7 @@
 //! Production authority and stock Root controls over the real local Backend.
 use super::*;
 use crate::SessionsHandle;
-use minipi_api::commands::PromptMode;
+use minipi_api::commands::{ModelChoice, PromptMode, ThinkingChoice};
 
 impl Fixture {
     /// The same opaque production owner used by workspace; Backend/worker stays
@@ -62,7 +62,7 @@ impl Fixture {
             for (index, command) in commands.iter().enumerate().skip(replied) {
                 let data = match command["type"].as_str().unwrap() {
                     "get_state" => {
-                        json!({"model":{"provider":"p","id":"a"},"thinkingLevel":"off","isStreaming":true,"sessionId":self.key.session.0})
+                        json!({"model":{"provider":"p","id":"a","name":"A","reasoning":false},"thinkingLevel":"off","isStreaming":true,"sessionId":self.key.session.0})
                     }
                     "get_available_thinking_levels" => json!({"levels":["off"]}),
                     "get_entries" => json!({"entries":[],"leafId":null}),
@@ -71,7 +71,26 @@ impl Fixture {
                 self.queue_reply(index, true, data);
             }
             replied = commands.len();
-            if replied > 0 && !self.snapshot().settings.pending {
+            let settings = self.snapshot().settings;
+            assert!(
+                settings.failure.is_none(),
+                "attached settings failed: {:?}",
+                settings.failure
+            );
+            if replied > 0 && !settings.pending {
+                assert!(
+                    settings.confirmed_lease.is_some(),
+                    "attached settings lack runtime confirmation"
+                );
+                let confirmed = settings.confirmed.as_ref().expect("confirmed selection");
+                let model = ModelChoice {
+                    provider: "p".into(),
+                    id: "a".into(),
+                };
+                assert_eq!(confirmed.model.as_ref(), Some(&model));
+                assert_eq!(confirmed.thinking, Some(ThinkingChoice("off".into())));
+                assert_eq!(settings.levels_model.as_ref(), Some(&model));
+                assert_eq!(settings.levels, vec![ThinkingChoice("off".into())]);
                 break;
             }
             assert!(
@@ -103,7 +122,7 @@ fn ordinary_stop_after_settled_root_appends_independent_payloads_once(cx: &mut T
     use crate::domain::session::DraftMode;
     for mode in [PromptMode::Steer, PromptMode::FollowUp] {
         for newer in [" \nsame\n\t", " \n\t"] {
-            let mut fixture = Fixture::new();
+            let mut fixture = Fixture::new_queue();
             fixture.open();
             let initial = fixture.snapshot().summary;
             cx.update(gpui_kit::init);
@@ -270,7 +289,7 @@ fn from_backend_stock_root_queue_actions_preserve_exact_drafts(cx: &mut TestAppC
         "reject-clear",
         "reject-replay",
     ] {
-        let mut fixture = Fixture::new();
+        let mut fixture = Fixture::new_queue();
         fixture.open();
         let initial = fixture.snapshot().summary;
         cx.update(gpui_kit::init);

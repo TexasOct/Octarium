@@ -30,15 +30,14 @@ impl Render for Host {
             .v_flex()
             .w(px(self.width))
             .min_w_0()
-            .child(crate::TextDocument::new(
-                "retention-probe",
-                self.source.clone(),
-            ).render_markdown(
-                &tokens,
-                mono,
-                None,
-                crate::theme::typography::BODY_MEDIUM,
-            ))
+            .child(
+                crate::TextDocument::new("retention-probe", self.source.clone()).render_markdown(
+                    &tokens,
+                    mono,
+                    None,
+                    crate::theme::typography::BODY_MEDIUM,
+                ),
+            )
     }
 }
 
@@ -139,21 +138,12 @@ fn equal_bytes_adopt_new_source_allocation_once(cx: &mut TestAppContext) {
     let replacements = crate::markdown::document_state_replacements();
     let comparisons = crate::markdown::source_comparisons();
     replace(&host, &source, cx);
-    assert_eq!(
-        crate::markdown::document_state_replacements(),
-        replacements
-    );
-    assert_eq!(
-        crate::markdown::source_comparisons(),
-        comparisons + 1
-    );
+    assert_eq!(crate::markdown::document_state_replacements(), replacements);
+    assert_eq!(crate::markdown::source_comparisons(), comparisons + 1);
     for _ in 0..8 {
         draw(cx);
     }
-    assert_eq!(
-        crate::markdown::source_comparisons(),
-        comparisons + 1
-    );
+    assert_eq!(crate::markdown::source_comparisons(), comparisons + 1);
 }
 
 fn copy_code(index: usize, cx: &mut VisualTestContext) -> String {

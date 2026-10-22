@@ -170,9 +170,8 @@ impl SessionController {
                     .opening_incarnation
                     .map(|incarnation| (incarnation, observation.lease.clone()))
             });
-            (binding, resource.has_active_work())
+            (binding, resource.has_work_to_stop())
         });
-        let active = active || self.sessions[id].history_loading;
         let authority = self.backend_authority.as_mut()?;
         if authority.closes.intents.len() >= 256 {
             self.backend_failure(id, &CommandFeedback::Backpressure, false, cx);
@@ -401,6 +400,7 @@ impl SessionController {
                     key: key.clone(),
                     step,
                 },
+                prompt_superseded: false,
             },
         );
         Ok(request)

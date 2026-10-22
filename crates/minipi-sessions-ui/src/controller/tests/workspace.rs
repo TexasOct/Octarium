@@ -6,6 +6,7 @@
 //! execution: every stop is observed on the runtime spy and every capture on a
 //! retained completion.
 
+use super::WorkerCell;
 use super::{
     ClosePhase, CloseRequest, CommandFeedback, PiEvent, RuntimeState, RuntimeStopOutcome,
     SessionId, StopDirective, TestAppContext, attach, drain_all, generation, open, pi_event, probe,
@@ -16,6 +17,234 @@ use minipi_api::{
     RequestPoll, SessionKey, commands::ReleasePreparation, identity::PreparationToken,
     snapshots::ReleaseProgress,
 };
+
+fn settle_without_jobs<T: Clone>(
+    probe: &super::Probe,
+    request: &RequestHandle<T>,
+) -> Result<T, BackendError> {
+    for _ in 0..16 {
+        if let RequestPoll::Ready(result) = request.try_poll().unwrap() {
+            return result;
+        }
+        probe.owner.worker.borrow_mut().pump();
+    }
+    panic!("request did not settle while original worker closures were held");
+}
+
+#[gpui_kit::test]
+fn workspace_release_retains_original_commit_until_exact_stop_runs(cx: &mut TestAppContext) {
+    let (probe, cx) = probe(cx);
+    let live = SessionId::new("held-live");
+    let dormant = SessionId::new("held-dormant");
+    open(&probe, cx, &live.0);
+    attach(&probe, cx, &live);
+    super::settle_settings(&probe, &live, cx);
+    push_event(
+        &probe,
+        pi_event(&live, generation(&probe, &live), PiEvent::AgentSettled),
+    );
+    super::settle_backend(&probe, cx);
+    open(&probe, cx, &dormant.0);
+    super::settle_opening(&probe, &dormant, cx);
+    let preparation = prepare_release(&probe);
+    let lease = preparation
+        .leases
+        .iter()
+        .find(|lease| lease.session.session == live)
+        .unwrap()
+        .clone();
+    assert_eq!(lease.generation, generation(&probe, &live));
+    assert!(
+        preparation
+            .openings
+            .iter()
+            .any(|o| o.session.session == dormant && o.lease.is_none())
+    );
+    validate_capture(&probe, &preparation.token).unwrap();
+    assert_eq!(
+        commit_immediately(&probe, &preparation.token)
+            .unwrap_err()
+            .code,
+        ErrorCode::Rejected
+    );
+    approve_release(&probe, &preparation).unwrap();
+    let commit = commit_request(&probe, &preparation.token);
+    probe.owner.worker.borrow_mut().pump();
+    probe.owner.worker.borrow_mut().pump();
+    let progress_request = backend(&probe)
+        .query(Query::WorkspaceReleaseProgress {
+            token: preparation.token.clone(),
+        })
+        .unwrap();
+    let QueryResult::ReleaseProgress(progress) =
+        settle_without_jobs(&probe, &progress_request).unwrap()
+    else {
+        panic!("progress")
+    };
+    assert!(matches!(commit.try_poll().unwrap(), RequestPoll::Pending));
+    assert_eq!(progress.pending, vec![lease.clone()]);
+    assert!(progress.released.is_empty());
+    assert!(progress.failures.is_empty());
+    assert!(probe.owner.runtime.lock().unwrap().stop_calls.is_empty());
+    let gone = backend(&probe)
+        .query(Query::Session {
+            session: session_key(&probe, &dormant),
+        })
+        .unwrap();
+    assert_eq!(
+        settle_without_jobs(&probe, &gone).unwrap_err().code,
+        ErrorCode::NotOpen
+    );
+    let retained = backend(&probe)
+        .query(Query::Session {
+            session: session_key(&probe, &live),
+        })
+        .unwrap();
+    assert!(settle_without_jobs(&probe, &retained).is_ok());
+    assert!(matches!(
+        settle(&probe, &commit).unwrap(),
+        CommandResult::Applied { .. }
+    ));
+    let progress = release_progress(&probe, &preparation.token).unwrap();
+    assert!(progress.pending.is_empty());
+    assert_eq!(progress.released, vec![lease.clone()]);
+    assert!(progress.failures.is_empty());
+    assert_eq!(
+        probe.owner.runtime.lock().unwrap().stop_calls,
+        [(live, lease.generation)]
+    );
+}
+
+#[gpui_kit::test]
+fn workspace_preparation_refuses_actually_running_start_until_close_retires_it(
+    cx: &mut TestAppContext,
+) {
+    let (probe, cx) = probe(cx);
+    let id = SessionId::new("held-start");
+    open(&probe, cx, &id.0);
+    super::settle_opening(&probe, &id, cx);
+    super::run_jobs(&probe);
+    let start_request = std::thread::scope(|scope| {
+        let (run, receive) =
+            std::sync::mpsc::sync_channel::<minipi_backend::sessions::service::WorkerJob>(1);
+        let (entered, acquired) = std::sync::mpsc::sync_channel(1);
+        let (release, resume) = std::sync::mpsc::sync_channel(1);
+        struct Release(std::sync::mpsc::SyncSender<()>);
+        impl Drop for Release {
+            fn drop(&mut self) {
+                let _ = self.0.try_send(());
+            }
+        }
+        let _release = Release(release);
+        *probe.owner.start_pause.lock().unwrap() = Some((entered, resume));
+        *probe.owner.start_dispatch.lock().unwrap() = Some((run, acquired));
+        scope.spawn(move || {
+            receive
+                .recv_timeout(super::Duration::from_secs(2))
+                .expect("original start job")()
+        });
+        let original_start = backend(&probe)
+            .command(Command::EnsureSessionRuntime {
+                session: session_key(&probe, &id),
+            })
+            .unwrap();
+        probe.owner.worker.borrow_mut().run_once();
+        assert!(
+            probe.owner.start_dispatch.lock().unwrap().is_none(),
+            "start entered adapter and is held"
+        );
+        let preparation = backend(&probe)
+            .command(Command::PrepareWorkspaceRelease {
+                workspace: probe.owner.workspace.clone(),
+            })
+            .expect("workspace preparation admitted");
+        assert_eq!(
+            settle_without_jobs(&probe, &preparation).unwrap_err().code,
+            ErrorCode::Starting
+        );
+        probe.controller.borrow_mut().adopt(cx);
+        assert_eq!(
+            probe
+                .controller
+                .borrow_mut()
+                .request_close(&id, super::Instant::now(), cx),
+            Some(CloseRequest::AwaitDecision)
+        );
+        assert_eq!(
+            probe
+                .controller
+                .borrow_mut()
+                .confirm_stop_and_close(&id, super::Instant::now(), cx),
+            Ok(StopDirective::AlreadyStopping)
+        );
+        probe.owner.worker.borrow_mut().pump();
+        probe.controller.borrow_mut().adopt(cx);
+        let close = probe.controller.borrow().backend_close_key(&id).unwrap();
+        assert!(
+            matches!(probe.controller.borrow().backend_close_status(&close), Some(super::super::authority::CloseDecisionStatus::Refused(error)) if error.code == ErrorCode::Starting)
+        );
+        assert!(
+            probe
+                .controller
+                .borrow_mut()
+                .withdraw_native_preparation(&id, cx)
+        );
+        assert_eq!(probe.owner.runtime.lock().unwrap().start_calls, 0);
+        assert!(matches!(
+            original_start.try_poll().unwrap(),
+            RequestPoll::Pending
+        ));
+        original_start
+    });
+    super::settle_backend(&probe, cx);
+    super::settle_settings(&probe, &id, cx);
+    let live = generation(&probe, &id);
+    let RequestPoll::Ready(Ok(CommandResult::RuntimeAttached { lease: started })) =
+        start_request.try_poll().unwrap()
+    else {
+        panic!("same original start must attach its allocated lease")
+    };
+    assert_eq!(started.service, backend(&probe).identity());
+    assert_eq!(started.session, session_key(&probe, &id));
+    assert_eq!(started.generation, live);
+    push_event(&probe, pi_event(&id, live, PiEvent::AgentSettled));
+    super::settle_backend(&probe, cx);
+    assert_eq!(
+        probe
+            .controller
+            .borrow_mut()
+            .request_close(&id, super::Instant::now(), cx),
+        Some(CloseRequest::ReleaseRuntime { generation: live })
+    );
+    super::settle_backend(&probe, cx);
+    let runtime = probe.owner.runtime.lock().unwrap();
+    assert_eq!(runtime.start_calls, 1);
+    assert_eq!(runtime.start_attempts.len(), 1);
+    let attempt = runtime.start_attempts[0].clone();
+    assert_eq!(attempt.session, id);
+    let allocated = attempt.result.expect("original allocated generation");
+    assert_eq!(allocated, live);
+    assert_eq!(attempt.workspace, probe._session_root.path());
+    assert_eq!(attempt.root, probe._session_root.path());
+    assert_eq!(runtime.stop_calls, [(id.clone(), allocated)]);
+    assert!(!runtime.running.contains_key(&id));
+    assert!(!runtime.reserved.contains_key(&id));
+    drop(runtime);
+    assert_eq!(
+        session_retained(&probe, &id).unwrap_err().code,
+        ErrorCode::NotOpen
+    );
+    super::settle_backend(&probe, cx);
+    let runtime = probe.owner.runtime.lock().unwrap();
+    assert_eq!(
+        runtime.start_attempts.len(),
+        1,
+        "late completion cannot allocate new owner"
+    );
+    assert_eq!(runtime.stop_calls, [(id.clone(), allocated)]);
+    assert!(!runtime.running.contains_key(&id));
+    assert!(!runtime.reserved.contains_key(&id));
+}
 
 fn backend(probe: &super::Probe) -> minipi_api::BackendHandle {
     probe.owner.backend.handle()
@@ -147,15 +376,16 @@ fn session_retained(probe: &super::Probe, id: &SessionId) -> Result<(), BackendE
 }
 
 #[gpui_kit::test]
-#[ignore = "B5: startup settings settlement (get_state/get_available_thinking_levels/get_entries) is owned by \
-            minipi-backend::backend::session_projection; the UI fixture cannot settle it deterministically"]
 fn workspace_switch_preflight_and_cancel_leave_both_runtimes_intact(cx: &mut TestAppContext) {
     let (probe, cx) = probe(cx);
     let active = SessionId::new("active");
     let idle = SessionId::new("idle");
     open(&probe, cx, "active");
+    super::settle_opening(&probe, &active, cx);
     attach(&probe, cx, &active);
+    super::settle_settings(&probe, &active, cx);
     open(&probe, cx, "idle");
+    super::settle_opening(&probe, &idle, cx);
     attach(&probe, cx, &idle);
     // The attached runtime's startup settings reads settle before the session
     // can report no retained work.

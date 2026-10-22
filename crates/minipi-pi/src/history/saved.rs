@@ -290,7 +290,10 @@ mod tests {
             records[1..]
         );
         assert_eq!(snapshot.selection.model.unwrap().id, "a");
-        assert_eq!(snapshot.selection.preceding_model_change.unwrap().id, "auto");
+        assert_eq!(
+            snapshot.selection.preceding_model_change.unwrap().id,
+            "auto"
+        );
         assert_eq!(snapshot.selection.thinking.unwrap().as_str(), "high");
         assert!(snapshot.selection.has_messages);
         assert!(snapshot.observation.snapshot.is_none());
@@ -315,13 +318,10 @@ mod tests {
                 header["version"] = json!(version);
             }
             let bytes = format!("{header}\n");
-            let error = super::read_saved_history_snapshot(
-                &file,
-                &SessionId::new("s"),
-                bytes.as_bytes(),
-            )
-            .err()
-            .expect("legacy snapshots require a read-only normalizer");
+            let error =
+                super::read_saved_history_snapshot(&file, &SessionId::new("s"), bytes.as_bytes())
+                    .err()
+                    .expect("legacy snapshots require a read-only normalizer");
             assert_eq!(
                 error.to_string(),
                 "Read-only saved-history snapshots require version 3 or later"

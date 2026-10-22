@@ -81,8 +81,8 @@ impl HistoryPreviewPolicy {
     }
 }
 
-/// Upper bound for one off-thread graceful stop before the runtime forces a kill.
-pub const STOP_TIMEOUT: Duration = Duration::from_millis(750);
+/// Absolute budget for an exact-generation stop and its acknowledgement.
+pub const STOP_TIMEOUT: Duration = Duration::from_secs(10);
 /// A start worker may be delayed by filesystem I/O or another session's stop.
 pub const START_TIMEOUT: Duration = Duration::from_secs(10);
 /// Maximum events moved from a retained poll batch per drain.
@@ -270,6 +270,20 @@ struct StopOperation {
     result: Option<Result<(), BackendError>>,
     absent: Option<BackendError>,
     unsubmitted: bool,
+    #[cfg(any(test, feature = "test-support"))]
+    execution: Arc<AtomicU64>,
+}
+
+/// Facts about the original exact-stop owner. 0=queued, 1=entered, 2=returned.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Clone, Debug)]
+pub struct TestStopObservation {
+    pub lease: RuntimeLease,
+    pub deadline: Instant,
+    pub submitted: bool,
+    pub execution_stage: u64,
+    pub result: Option<Result<(), BackendError>>,
+    pub owns_generation: bool,
 }
 
 struct StopDelivery {
@@ -318,10 +332,25 @@ fn producer_lock_error<T>(error: TryLockError<T>) -> BackendError {
 ///
 /// `A` is the runtime backend: [`RuntimeSupervisor`] in production, a
 /// deterministic fake in tests.
+struct DetachedQueueReceipts {
+    operation: minipi_api::RequestId,
+    lease: RuntimeLease,
+    pending: HashMap<String, PendingCommand>,
+    /// Canonical typed evidence only: status, queued disposition and ordered
+    /// clear captions. No retained clone of arbitrary raw envelope/object trees.
+    captured: HashMap<String, Box<[u8]>>,
+}
+
 pub struct RuntimeService<A = RuntimeSupervisor> {
     service: ServiceId,
     prompt_delivery_paused: bool,
     sessions: HashMap<SessionId, OwnedSession>,
+    /// Exact receipts detached from expired observers. This is the sole Pi-ID
+    /// table for these receipts and survives ordinary host/epoch cleanup.
+    queue_physical: Vec<DetachedQueueReceipts>,
+    queue_owners: Vec<(minipi_api::RequestId, RuntimeLease, Instant)>,
+    queue_custody_releases: Vec<RuntimeLease>,
+    queue_pinned_owners: Vec<(minipi_api::RequestId, RuntimeLease)>,
     runtime: Arc<Mutex<A>>,
     session_root: PathBuf,
     events: VecDeque<RuntimeEvent>,
@@ -330,6 +359,11 @@ pub struct RuntimeService<A = RuntimeSupervisor> {
     poll_tx: Sender<ProducerResult<(u64, Vec<RuntimeEvent>)>>,
     poll_rx: Receiver<ProducerResult<(u64, Vec<RuntimeEvent>)>>,
     poll_in_flight: bool,
+    /// A claimed poll must leave one maintenance turn after its guard finishes
+    /// before drain schedules another producer over the completion barrier.
+    poll_maintenance: Option<u64>,
+    #[cfg(test)]
+    poll_after_submit: Option<Arc<dyn Fn() + Send + Sync>>,
     /// Producer enqueue notifications are counted independently of frame tokens.
     event_wake_epoch: Arc<AtomicU64>,
     drained_event_epoch: u64,
@@ -340,6 +374,8 @@ pub struct RuntimeService<A = RuntimeSupervisor> {
     unsubmitted_stops: VecDeque<(SessionId, u64)>,
     stops: HashMap<(SessionId, u64), StopOperation>,
     stop_order: VecDeque<(SessionId, u64)>,
+    #[cfg(any(test, feature = "test-support"))]
+    test_stop_dispatch: Option<(RuntimeLease, std::sync::mpsc::SyncSender<WorkerJob>)>,
     start_tx: Sender<ProducerResult<StartOutcome>>,
     start_rx: Receiver<ProducerResult<StartOutcome>>,
     deferred_starts: VecDeque<StartOutcome>,
@@ -414,6 +450,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             ));
         }
         if !producers.unclaimed.is_empty()
+            || !self.queue_physical.is_empty()
             || self.poll_in_flight
             || self.event_wake_epoch.load(Ordering::SeqCst) != self.drained_event_epoch
             || !self.poll_batch.is_empty()
@@ -483,6 +520,10 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             service,
             prompt_delivery_paused: false,
             sessions: HashMap::new(),
+            queue_physical: Vec::new(),
+            queue_owners: Vec::new(),
+            queue_custody_releases: Vec::new(),
+            queue_pinned_owners: Vec::new(),
             runtime: Arc::new(Mutex::new(runtime)),
             session_root,
             events: VecDeque::new(),
@@ -490,6 +531,9 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             poll_tx,
             poll_rx,
             poll_in_flight: false,
+            poll_maintenance: None,
+            #[cfg(test)]
+            poll_after_submit: None,
             event_wake_epoch: Arc::new(AtomicU64::new(0)),
             drained_event_epoch: 0,
             event_wake_exhausted: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -499,6 +543,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             unsubmitted_stops: VecDeque::new(),
             stops: HashMap::new(),
             stop_order: VecDeque::new(),
+            #[cfg(any(test, feature = "test-support"))]
+            test_stop_dispatch: None,
             start_tx,
             start_rx,
             deferred_starts: VecDeque::new(),
@@ -596,6 +642,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .get(&id)
             .is_some_and(|owned| !owned.close_open)
         {
+            self.detach_owned_queue(&id, None);
             self.sessions.remove(&id);
         }
         self.sessions.entry(id).or_insert_with(|| OwnedSession {
@@ -803,6 +850,72 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         self.stops.get(&(id.clone(), generation))?.result.clone()
     }
 
+    /// An unsent prompt may wait for this exact automatic stop. This recognizes
+    /// retained retirement ownership, not physical worker occupancy or success.
+    pub(crate) fn pending_automatic_retirement(&self, id: &SessionId) -> Option<u64> {
+        if self.retirement_started() {
+            return None;
+        }
+        let owned = self.sessions.get(id)?;
+        if !owned.close_open || owned.host.quarantined.is_some() {
+            return None;
+        }
+        let generation = owned.host.idle_release_generation?;
+        self.stops
+            .get(&(id.clone(), generation))
+            .filter(|operation| operation.result.is_none())
+            .map(|_| generation)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_idle_stop_pending(&self, id: &SessionId, generation: u64) -> bool {
+        self.sessions
+            .get(id)
+            .is_some_and(|owned| owned.host.idle_release_generation == Some(generation))
+            && self
+                .stops
+                .get(&(id.clone(), generation))
+                .is_some_and(|operation| !operation.unsubmitted && operation.result.is_none())
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_observe_stop(&self, lease: &RuntimeLease) -> Option<TestStopObservation> {
+        if lease.service != self.service {
+            return None;
+        }
+        let operation = self
+            .stops
+            .get(&(lease.session.session.clone(), lease.generation))?;
+        if self.sessions.get(&lease.session.session)?.workspace != lease.session.workspace {
+            return None;
+        }
+        Some(TestStopObservation {
+            lease: lease.clone(),
+            deadline: operation.deadline,
+            submitted: !operation.unsubmitted,
+            execution_stage: operation.execution.load(Ordering::SeqCst),
+            result: operation.result.clone(),
+            owns_generation: self.generation(&lease.session.session) == Some(lease.generation),
+        })
+    }
+
+    /// Capture one original job by exact owner; ordinary polls never use this seam.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_capture_next_stop(
+        &mut self,
+        lease: RuntimeLease,
+        sender: std::sync::mpsc::SyncSender<WorkerJob>,
+    ) {
+        assert_eq!(self.lease(&lease.session.session).as_ref(), Some(&lease));
+        assert!(
+            !self
+                .stops
+                .contains_key(&(lease.session.session.clone(), lease.generation))
+        );
+        assert!(self.test_stop_dispatch.is_none());
+        self.test_stop_dispatch = Some((lease, sender));
+    }
+
     fn release_in_flight(&self, id: &SessionId) -> bool {
         self.generation(id)
             .is_some_and(|generation| self.stops.contains_key(&(id.clone(), generation)))
@@ -977,9 +1090,13 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     }
 
     pub(crate) fn queue_control_pending(&self, id: &SessionId) -> bool {
-        self.sessions
-            .get(id)
-            .is_some_and(|owned| owned.host.queue_control_deadline.is_some())
+        self.queue_physical
+            .iter()
+            .any(|p| &p.lease.session.session == id && !p.pending.is_empty())
+            || self
+                .sessions
+                .get(id)
+                .is_some_and(|owned| owned.host.queue_control_deadline.is_some())
     }
 
     /// Eligibility uses service-owned close, release and idle-release intent.
@@ -1307,6 +1424,30 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                     ));
                 }
             }
+            let owner = self
+                .queue_owners
+                .iter()
+                .find(|(_, candidate, until)| candidate == lease && *until == deadline)
+                .map(|(operation, _, _)| operation.clone())
+                .ok_or_else(|| {
+                    BackendError::new(
+                        ErrorCode::InvalidInput,
+                        "queue effect has no reserved original owner",
+                    )
+                })?;
+            if !self
+                .queue_pinned_owners
+                .iter()
+                .any(|(operation, candidate)| operation == &owner && candidate == lease)
+            {
+                if !runtime.reserve_queue_response_custody(id, lease.generation) {
+                    return Err(BackendError::new(
+                        ErrorCode::Backpressure,
+                        "exact response custody capacity reached",
+                    ));
+                }
+                self.queue_pinned_owners.push((owner, lease.clone()));
+            }
             runtime
                 .send_command(id, serde_json::json!({"type":kind}))
                 .map_err(|error| {
@@ -1331,6 +1472,16 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     }
 
     pub(crate) fn finish_queue_control(&mut self, lease: &RuntimeLease, deadline: Instant) {
+        if self
+            .queue_physical
+            .iter()
+            .any(|p| &p.lease == lease && p.pending.values().any(|r| r.deadline == deadline))
+        {
+            return;
+        }
+        if self.lease(&lease.session.session).as_ref() != Some(lease) {
+            return;
+        }
         if let Some(owned) = self.sessions.get_mut(&lease.session.session)
             && owned.host.queue_control_deadline == Some(deadline)
         {
@@ -1339,6 +1490,312 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                     || !matches!(p.kind.as_str(), "clear_queue" | "abort" | "prompt")
             });
             owned.host.queue_control_deadline = None;
+        }
+    }
+
+    /// New user authority, after the old physical phase has resolved. The new
+    /// deadline is never substituted into an old accepted receipt.
+    pub(crate) fn send_reconciliation_abort(
+        &mut self,
+        lease: &RuntimeLease,
+        deadline: Instant,
+    ) -> Result<(), BackendError> {
+        self.validate_lease(lease)?;
+        if self.queue_control_pending(&lease.session.session) {
+            return Err(BackendError::new(
+                ErrorCode::Busy,
+                "old physical phase still owns the host",
+            ));
+        }
+        self.sessions
+            .get_mut(&lease.session.session)
+            .expect("validated lease")
+            .host
+            .queue_control_deadline = Some(deadline);
+        let result = self.send_queue_phase(lease, true, deadline);
+        if result.is_err() {
+            self.finish_queue_control(lease, deadline);
+        }
+        result
+    }
+
+    /// Transfer correlation before semantic cleanup. No timeout or logical
+    /// opening transition can conclude these accepted physical effects.
+    pub(crate) fn detach_queue_receipts(
+        &mut self,
+        lease: &RuntimeLease,
+        operation: minipi_api::RequestId,
+        deadline: Instant,
+    ) -> bool {
+        if self
+            .queue_physical
+            .iter()
+            .any(|p| p.operation == operation && &p.lease == lease)
+        {
+            return true;
+        }
+        if self.lease(&lease.session.session).as_ref() != Some(lease) {
+            return false;
+        }
+        let host = &mut self
+            .sessions
+            .get_mut(&lease.session.session)
+            .expect("exact host")
+            .host;
+        let ids: Vec<_> = host
+            .pending
+            .iter()
+            .filter(|(_, p)| {
+                p.deadline == deadline
+                    && matches!(p.kind.as_str(), "clear_queue" | "prompt" | "abort")
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        if ids.is_empty() {
+            return false;
+        }
+        let pending = ids
+            .into_iter()
+            .map(|id| {
+                let p = host.pending.remove(&id).expect("owned receipt");
+                (id, p)
+            })
+            .collect();
+        self.queue_physical.push(DetachedQueueReceipts {
+            operation,
+            lease: lease.clone(),
+            pending,
+            captured: HashMap::new(),
+        });
+        true
+    }
+
+    pub(crate) fn own_queue_control(
+        &mut self,
+        operation: minipi_api::RequestId,
+        lease: RuntimeLease,
+        deadline: Instant,
+    ) {
+        self.queue_owners.push((operation, lease, deadline));
+    }
+
+    fn detach_owned_queue(&mut self, id: &SessionId, generation: Option<u64>) {
+        if let Some((operation, lease, deadline)) = self
+            .queue_owners
+            .iter()
+            .find(|(_, lease, _)| {
+                &lease.session.session == id && generation.is_none_or(|g| g == lease.generation)
+            })
+            .cloned()
+        {
+            self.detach_queue_receipts(&lease, operation, deadline);
+        }
+    }
+
+    pub(crate) fn release_queue_owner(&mut self, lease: &RuntimeLease, deadline: Instant) {
+        let operation = self
+            .queue_owners
+            .iter()
+            .find(|(_, candidate, until)| candidate == lease && *until == deadline)
+            .map(|(operation, _, _)| operation.clone());
+        self.queue_owners
+            .retain(|(_, candidate, until)| candidate != lease || *until != deadline);
+        // A contended release keeps custody rather than discarding evidence.
+        // Retry is harmless; a bounded retired pin may otherwise outlive its
+        // semantic owner, so it is also swept by completed_queue_drains.
+        if let Some(operation) = operation
+            && let Some(index) = self
+                .queue_pinned_owners
+                .iter()
+                .position(|(owner, candidate)| owner == &operation && candidate == lease)
+        {
+            self.queue_pinned_owners.remove(index);
+            if let Ok(mut runtime) = self.runtime.try_lock() {
+                runtime.release_queue_response_custody(&lease.session.session, lease.generation);
+            } else {
+                self.queue_custody_releases.push(lease.clone());
+            }
+        }
+    }
+
+    pub(crate) fn retry_queue_custody_releases(&mut self) {
+        let Ok(mut runtime) = self.runtime.try_lock() else {
+            return;
+        };
+        for lease in self.queue_custody_releases.drain(..) {
+            // A later command may have reserved the same still-live process.
+            runtime.release_queue_response_custody(&lease.session.session, lease.generation);
+        }
+    }
+
+    /// Called only after Backend has consumed the entire extracted event batch.
+    /// Reader join in the supervisor alone is insufficient: every registered
+    /// producer and all captured/deferred poll batches must have been claimed.
+    fn queue_drain_accounting_guard(&self) -> Option<std::sync::MutexGuard<'_, ProducerState>> {
+        if !self.deferred_starts.is_empty()
+            || !self.deferred_stops.is_empty()
+            || !self.unsubmitted_stops.is_empty()
+        {
+            return None;
+        }
+        if self.poll_in_flight || !self.poll_batch.is_empty() || !self.events.is_empty() {
+            return None;
+        }
+        let producers = self.producers.try_lock().ok()?;
+        if producers.broken || !producers.running.is_empty() || !producers.unclaimed.is_empty() {
+            return None;
+        }
+        Some(producers)
+    }
+
+    pub(crate) fn completed_queue_drains(&self) -> Vec<(minipi_api::RequestId, RuntimeLease)> {
+        let Some(_producers) = self.queue_drain_accounting_guard() else {
+            return Vec::new();
+        };
+        let Ok(runtime) = self.runtime.try_lock() else {
+            return Vec::new();
+        };
+        self.queue_physical
+            .iter()
+            .filter(|p| {
+                p.captured.is_empty()
+                    && runtime.queue_responses_drained(&p.lease.session.session, p.lease.generation)
+            })
+            .map(|p| (p.operation.clone(), p.lease.clone()))
+            .collect()
+    }
+
+    pub(crate) fn finish_queue_drain(
+        &mut self,
+        operation: &minipi_api::RequestId,
+        lease: &RuntimeLease,
+    ) {
+        let Some(index) = self
+            .queue_physical
+            .iter()
+            .position(|p| &p.operation == operation && &p.lease == lease && p.captured.is_empty())
+        else {
+            return;
+        };
+        let slot = self.queue_physical.remove(index);
+        if let Some(deadline) = slot.pending.values().next().map(|p| p.deadline) {
+            self.finish_queue_control(lease, deadline);
+            self.release_queue_owner(lease, deadline);
+        }
+    }
+
+    pub(crate) fn take_detached_queue_response(
+        &mut self,
+        id: &SessionId,
+        generation: u64,
+        response: &crate::pi::protocol::RpcResponse,
+    ) -> Option<(minipi_api::RequestId, RuntimeLease, PendingCommand)> {
+        let request = response.id.as_deref()?;
+        let index = self.queue_physical.iter().position(|p| {
+            &p.lease.session.session == id
+                && p.lease.generation == generation
+                && p.pending.get(request).is_some_and(|receipt| {
+                    response
+                        .command
+                        .as_deref()
+                        .is_none_or(|kind| kind == receipt.kind)
+                })
+        })?;
+        let slot = &mut self.queue_physical[index];
+        if slot.captured.contains_key(request) {
+            return None;
+        }
+        let receipt = slot
+            .pending
+            .get(request)
+            .expect("matched exact receipt")
+            .clone();
+        slot.captured
+            .entry(request.to_owned())
+            .or_insert_with(|| Self::captured_queue_proof(&receipt.kind, response));
+        let result = (slot.operation.clone(), slot.lease.clone(), receipt);
+        Some(result)
+    }
+
+    /// A correlated response can arrive in the same turn that observes expiry.
+    /// Transfer that already-consumed receipt and proof before terminal cleanup.
+    pub(crate) fn retain_correlated_queue_response(
+        &mut self,
+        operation: minipi_api::RequestId,
+        lease: RuntimeLease,
+        receipt: PendingCommand,
+        response: &crate::pi::protocol::RpcResponse,
+    ) {
+        let request = response.id.clone().expect("actually correlated response");
+        self.queue_physical.push(DetachedQueueReceipts {
+            operation,
+            lease,
+            pending: HashMap::from([(request.clone(), receipt)]),
+            captured: HashMap::new(),
+        });
+    }
+
+    fn captured_queue_proof(kind: &str, response: &crate::pi::protocol::RpcResponse) -> Box<[u8]> {
+        let clear = if kind == "clear_queue" && response.success {
+            let decoded = crate::pi::protocol::decode_cleared_queue(
+                response.data.clone().unwrap_or(serde_json::Value::Null),
+            );
+            Some(serde_json::json!({"steering":decoded.steering,"followUp":decoded.follow_up}))
+        } else {
+            None
+        };
+        // Serialization into bytes removes arbitrary Value tree/map capacity
+        // overhead. The pre-effect frame-rooted reservation covers this retained
+        // typed proof; irrelevant raw fields grant no reconciliation authority.
+        serde_json::to_vec(&serde_json::json!({"success":response.success,"queued":response.data.as_ref().and_then(|d| d.get("disposition")).and_then(serde_json::Value::as_str)==Some("queued"),"clear":clear})).expect("JSON typed proof serialization").into_boxed_slice()
+    }
+
+    pub(crate) fn finish_detached_queue_response(
+        &mut self,
+        operation: &minipi_api::RequestId,
+        lease: &RuntimeLease,
+        response: &crate::pi::protocol::RpcResponse,
+    ) {
+        let Some(request) = response.id.as_deref() else {
+            return;
+        };
+        let Some(index) = self
+            .queue_physical
+            .iter()
+            .position(|p| &p.operation == operation && &p.lease == lease)
+        else {
+            return;
+        };
+        let slot = &mut self.queue_physical[index];
+        let Some(receipt) = slot.pending.remove(request) else {
+            return;
+        };
+        slot.captured.remove(request);
+        let complete = slot.pending.is_empty();
+        if complete {
+            self.queue_physical.remove(index);
+        }
+        if self.lease(&lease.session.session).as_ref() == Some(lease) {
+            match receipt.kind.as_str() {
+                "clear_queue" if response.success => {
+                    let decoded = crate::pi::protocol::decode_cleared_queue(
+                        response.data.clone().unwrap_or(serde_json::Value::Null),
+                    );
+                    self.cleared_prompt_payload(
+                        &lease.session.session,
+                        decoded.steering,
+                        decoded.follow_up,
+                    );
+                }
+                "prompt" => {
+                    self.prompt_image_response(&lease.session.session, response);
+                }
+                _ => {}
+            }
+        }
+        if complete {
+            self.finish_queue_control(lease, receipt.deadline);
+            self.release_queue_owner(lease, receipt.deadline);
         }
     }
 
@@ -1809,6 +2266,18 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         if !owned.close_open {
             return Err(ExecutionFeedback::Stopping);
         }
+        // A lagging adapter status or a late start result cannot reattach a
+        // generation whose exact retirement already has a retained record.
+        if self.stops.contains_key(&(id.clone(), generation)) {
+            if let Some(attempt) = &mut owned.start_attempt
+                && attempt.terminal.is_none()
+            {
+                attempt.terminal = Some(Err(StartAttemptFailure::Refused(
+                    ExecutionFeedback::Stopping,
+                )));
+            }
+            return Err(ExecutionFeedback::Stopping);
+        }
         if let Some(token) = owned.host.start_token {
             owned.host.finish_start(token);
         }
@@ -2045,6 +2514,14 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// Releases ownership for exactly one generation; returns true when that
     /// generation was the attached one.
     pub fn note_exited(&mut self, id: &SessionId, generation: u64) -> bool {
+        if let Some((operation, lease, deadline)) = self
+            .queue_owners
+            .iter()
+            .find(|(_, lease, _)| &lease.session.session == id && lease.generation == generation)
+            .cloned()
+        {
+            self.detach_queue_receipts(&lease, operation, deadline);
+        }
         let Some(owned) = self.sessions.get_mut(id) else {
             return false;
         };
@@ -2081,7 +2558,15 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// so it never runs on a UI frame. Returns true when a job was scheduled,
     /// false while a poll is in flight or an event batch is still retained.
     pub fn request_poll(&mut self) -> bool {
-        let cleanup = self.event_wake_epoch.load(Ordering::SeqCst) != self.drained_event_epoch
+        if self.poll_maintenance.is_some_and(|id| {
+            self.producers
+                .try_lock()
+                .map_or(true, |state| state.running.contains(&id))
+        }) {
+            return false;
+        }
+        let cleanup = !self.queue_physical.is_empty()
+            || self.event_wake_epoch.load(Ordering::SeqCst) != self.drained_event_epoch
             || self
                 .sessions
                 .values()
@@ -2101,6 +2586,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         let tx = self.poll_tx.clone();
         let wake = self.worker_wake.clone();
         let polled_epoch = self.event_wake_epoch.load(Ordering::SeqCst);
+        #[cfg(test)]
+        let after_submit = self.poll_after_submit.take();
         self.workers.spawn(Box::new(move || {
             let events = match runtime.lock() {
                 Ok(mut runtime) => runtime.poll(),
@@ -2112,15 +2599,26 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                     value: (polled_epoch, events),
                 })
                 .is_ok();
-            if producer.submitted
-                && let Some(wake) = wake
-            {
-                // Even an empty completion needs one frame: its producer token
-                // may have been consumed before the result arrived.
-                wake();
+            #[cfg(test)]
+            if let Some(after_submit) = after_submit {
+                after_submit();
             }
+            let submitted = producer.submitted;
+            let accounting = Arc::clone(&producer.state);
             drop(runtime);
             drop(producer);
+            if submitted && let Some(wake) = wake {
+                // Even an empty completion needs one frame: its producer token
+                // may have been consumed before the result arrived.
+                if let Err(panic) =
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| wake()))
+                {
+                    if let Ok(mut state) = accounting.lock() {
+                        state.broken = true;
+                    }
+                    std::panic::resume_unwind(panic);
+                }
+            }
         }));
         true
     }
@@ -2144,6 +2642,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             return None;
         }
         let (polled_epoch, batch) = result.value;
+        self.poll_maintenance = Some(result.id);
         self.drained_event_epoch = polled_epoch;
         self.poll_in_flight = false;
         let enqueue_since_poll = self.event_wake_epoch.load(Ordering::SeqCst) != polled_epoch;
@@ -2205,19 +2704,39 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// `deferred` is how much remains in the retained poll batch. The client
     /// reads the queue with [`RuntimeService::take_events`].
     pub fn drain(&mut self, budget: Duration) -> DrainResult {
-        let started = Instant::now();
+        self.drain_with_clock(budget, Instant::now)
+    }
+
+    // Keep the budget at the intake owner; callers cannot control its clock.
+    fn drain_with_clock(
+        &mut self,
+        budget: Duration,
+        mut now: impl FnMut() -> Instant,
+    ) -> DrainResult {
+        let started = now();
         let lifecycle_ready = self.receive_lifecycle(budget);
         let received_poll = self.receive_poll_batch();
         let mut moved = 0;
         while moved < EVENT_QUOTA && !self.poll_batch.is_empty() {
-            if moved > 0 && started.elapsed() >= budget {
+            if moved > 0 && now().duration_since(started) >= budget {
                 break;
             }
             self.events
                 .push_back(self.poll_batch.pop_front().expect("non-empty above"));
             moved += 1;
         }
-        if self.queued_events() == 0 && (received_poll != Some(false) || moved > 0) {
+        let maintenance = self.queued_events() == 0
+            && self.poll_maintenance.is_some()
+            && self.event_wake_epoch.load(Ordering::SeqCst) == self.drained_event_epoch;
+        if maintenance {
+            if self.poll_maintenance.is_some_and(|id| {
+                self.producers
+                    .try_lock()
+                    .is_ok_and(|state| !state.running.contains(&id))
+            }) {
+                self.poll_maintenance = None;
+            }
+        } else if self.queued_events() == 0 && (received_poll != Some(false) || moved > 0) {
             // Poll only once the queue is drained, so a slow budget applies
             // backpressure to the runtime instead of growing this queue.
             self.request_poll();
@@ -2228,6 +2747,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             deferred,
             poll_scheduled: self.poll_in_flight,
             needs_frame: deferred > 0
+                || self.poll_maintenance.is_some()
                 || lifecycle_ready
                 || !self.deferred_stops.is_empty()
                 || !self.deferred_starts.is_empty()
@@ -2302,6 +2822,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 result: None,
                 absent: None,
                 unsubmitted: true,
+                #[cfg(any(test, feature = "test-support"))]
+                execution: Arc::new(AtomicU64::new(0)),
             },
         );
         self.stop_order.push_back(key);
@@ -2367,7 +2889,25 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .get_mut(&(id.clone(), generation))
             .expect("owned stop")
             .unsubmitted = false;
-        self.workers.spawn(Box::new(move || {
+        #[cfg(any(test, feature = "test-support"))]
+        let execution = Arc::clone(&self.stops[&(id.clone(), generation)].execution);
+        #[cfg(any(test, feature = "test-support"))]
+        let capture = if self.test_stop_dispatch.as_ref().is_some_and(|(lease, _)| {
+            lease.service == self.service
+                && lease.session.session == id
+                && lease.generation == generation
+                && self
+                    .sessions
+                    .get(&id)
+                    .is_some_and(|owned| owned.workspace == lease.session.workspace)
+        }) {
+            self.test_stop_dispatch.take().map(|(_, sender)| sender)
+        } else {
+            None
+        };
+        let job: WorkerJob = Box::new(move || {
+            #[cfg(any(test, feature = "test-support"))]
+            execution.store(1, Ordering::SeqCst);
             let result = match runtime.lock() {
                 Ok(_) if Instant::now() >= deadline => Err(BackendError::new(
                     ErrorCode::DeadlineExceeded,
@@ -2416,7 +2956,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                             RuntimeStopOutcome::NotRunning { .. } => false,
                         };
                         let terminal = match &outcome {
-                            RuntimeStopOutcome::Stopped { .. } | RuntimeStopOutcome::Forced { .. } => {
+                            RuntimeStopOutcome::Stopped { .. }
+                            | RuntimeStopOutcome::Forced { .. } => {
                                 runtime.status(&id) == RuntimeStatus::NotRunning
                             }
                             RuntimeStopOutcome::TimedOut { .. } => true,
@@ -2438,19 +2979,33 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 )),
             };
             producer.submitted = tx
-                .send(ProducerResult { id: producer.id, value: StopDelivery {
-                    id,
-                    generation,
-                    result,
-                } })
+                .send(ProducerResult {
+                    id: producer.id,
+                    value: StopDelivery {
+                        id,
+                        generation,
+                        result,
+                    },
+                })
                 .is_ok();
-            if producer.submitted && let Some(wake) = &wake
+            if producer.submitted
+                && let Some(wake) = &wake
             {
                 wake();
             }
             drop(runtime);
             drop(producer);
-        }));
+            #[cfg(any(test, feature = "test-support"))]
+            execution.store(2, Ordering::SeqCst);
+        });
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(sender) = capture {
+            sender
+                .send(job)
+                .expect("original stop receiver remains owned");
+            return true;
+        }
+        self.workers.spawn(job);
         true
     }
 
@@ -2489,6 +3044,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         match outcome {
             RuntimeStopOutcome::Stopped { generation, .. }
             | RuntimeStopOutcome::Forced { generation, .. } => {
+                self.detach_owned_queue(&id, Some(generation));
                 let current = self.generation(&id);
                 let retiring =
                     self.retiring_starts.get(&id) == Some(&RetiringStart::Stopping(generation));
@@ -2512,6 +3068,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                         .sessions
                         .get(&id)
                         .is_some_and(|owned| !owned.close_open)
+                        && !self.queue_control_pending(&id)
                     {
                         self.sessions.remove(&id);
                     }
@@ -2577,7 +3134,15 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         }
         match outcome.result {
             Ok(generation) if eligible => {
-                if self.attach_started_runtime(&id, generation).is_err() {
+                if self.attach_started_runtime(&id, generation).is_err()
+                    && self
+                        .stops
+                        .get(&(id.clone(), generation))
+                        .is_none_or(|operation| operation.result.is_none())
+                {
+                    // Share an outstanding exact stop. A retained terminal
+                    // record cannot provide another acknowledgement to reap a
+                    // newly created retirement tombstone.
                     self.retiring_starts
                         .insert(id.clone(), RetiringStart::Stopping(generation));
                     self.stop_generation(id, generation);
@@ -2596,13 +3161,28 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                     .sessions
                     .get(&id)
                     .is_some_and(|owned| owned.generation.is_some());
+                let already_reaped = self
+                    .stops
+                    .get(&(id.clone(), generation))
+                    .is_some_and(|operation| matches!(operation.result, Some(Ok(()))));
                 if !replacement_attached && (retiring || matches_request) {
-                    self.retiring_starts
-                        .insert(id.clone(), RetiringStart::Stopping(generation));
+                    if already_reaped {
+                        if retiring {
+                            self.retiring_starts.remove(&id);
+                        }
+                    } else {
+                        self.retiring_starts
+                            .insert(id.clone(), RetiringStart::Stopping(generation));
+                    }
                 } else if replacement_attached && retiring {
                     self.retiring_starts.remove(&id);
                 }
-                self.stop_generation(id, generation);
+                // Preserve an expired attempt's original failure. Only a
+                // successful exact stop proves this old generation reaped;
+                // pending or uncertain retirement keeps its custody.
+                if !already_reaped {
+                    self.stop_generation(id, generation);
+                }
             }
             Err(message) if matches_request => self.fail_start(&id, message),
             Err(_) => {
@@ -2785,8 +3365,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         self.sessions.get(id)?.prompt_failure.clone()
     }
 
-    #[cfg(test)]
-    pub(crate) fn test_runtime(&self) -> Arc<Mutex<A>> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_runtime(&self) -> Arc<Mutex<A>> {
         Arc::clone(&self.runtime)
     }
 
@@ -3049,6 +3629,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// identity stays reserved until the matching generation is reaped, so a
     /// new tab cannot adopt a process started for the removed resource.
     pub fn close_session(&mut self, id: &SessionId, generation: Option<u64>) {
+        self.detach_owned_queue(id, generation);
         let Some(owned) = self.sessions.get_mut(id) else {
             return;
         };
@@ -3067,7 +3648,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             }
             None => {
                 // No live process owns the remaining work: release the tab.
-                if !self.retiring_starts.contains_key(id) {
+                if !self.retiring_starts.contains_key(id) && !self.queue_control_pending(id) {
                     self.sessions.remove(id);
                 }
             }

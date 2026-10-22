@@ -23,12 +23,1156 @@ use std::{
     },
 };
 
+#[gpui_kit::test]
+fn d_late_recovery_survives_ack_retry_and_resnapshot_without_duplicate_payloads(
+    cx: &mut TestAppContext,
+) {
+    late_recovery_ack_retry(cx, false, 2);
+}
+
+#[gpui_kit::test]
+fn d_late_empty_caption_occurrences_survive_ack_retry_and_resnapshot(cx: &mut TestAppContext) {
+    for count in [1, 2] {
+        late_recovery_ack_retry(cx, true, count);
+    }
+}
+
+fn late_recovery_ack_retry(cx: &mut TestAppContext, empty: bool, count: usize) {
+    use super::super::typed_client::tests::CommandBackend;
+    use crate::domain::session::{DraftMode, PromptImage};
+    use minipi_api::commands::{PromptMode, QueuePayload, QueueRecoveryKey, QueueRecoverySnapshot};
+    for running in [false, true] {
+        let backend = CommandBackend::new(16);
+        let (p, cx) = super::probe_with_backend(cx, backend.clone(), backend.workspace.clone());
+        let id = SessionId::new("late-recovery");
+        open(&p, cx, &id.0);
+        backend
+            .next()
+            .completion
+            .complete(Ok(CommandResult::SessionOpened(backend.session(&id.0))))
+            .unwrap();
+        backend.publish_session(opened_summary(&p, &id, cx), false, None);
+        let lease = backend.lease(&id.0, 41);
+        let original = backend
+            .command(Command::ClearQueue {
+                lease: lease.clone(),
+            })
+            .unwrap();
+        backend
+            .next()
+            .completion
+            .complete(Err(BackendError::new(
+                ErrorCode::DeadlineExceeded,
+                "original clear deadline",
+            )))
+            .unwrap();
+        let key = QueueRecoveryKey {
+            operation: original.id().clone(),
+            lease,
+        };
+        let image = PromptImage {
+            mime_type: "image/png".into(),
+            data: "YWJj".into(),
+            display_name: None,
+        };
+        let payload = QueuePayload {
+            text: if empty { "" } else { " exact \n" }.into(),
+            images: vec![image.clone()],
+            mode: PromptMode::Steer,
+        };
+        let payloads: Vec<_> = (0..count)
+            .map(|index| {
+                let mut payload = payload.clone();
+                payload.images[0].data = if index == 0 { "ZGVm" } else { "Z2hp" }.into();
+                payload
+            })
+            .collect();
+        let mut expected_images = vec![image.clone()];
+        expected_images.extend(payloads.iter().flat_map(|payload| payload.images.clone()));
+        let slot = if running {
+            DraftMode::Steer
+        } else {
+            DraftMode::Prompt
+        };
+        backend.mutate_session(&id, |s| {
+            if running {
+                s.runtime = crate::domain::RuntimeState::Running;
+            }
+        });
+        drain_all(&p, cx);
+        let resource = resource_entity(&p, &id);
+        resource.update(cx, |r, _| {
+            r.set_draft(slot, "existing".into());
+            r.set_draft_images(slot, vec![image.clone()]);
+        });
+        backend.publish_recoveries(vec![QueueRecoverySnapshot {
+            key: key.clone(),
+            payloads,
+        }]);
+        drain_all(&p, cx);
+        let first_ack = backend.next();
+        assert!(
+            matches!(&first_ack.payload, Command::AcknowledgeQueueRecovery { key: actual } if actual == &key)
+        );
+        let expected = match (empty, count) {
+            (true, 1) => "existing\n\n",
+            (true, 2) => "existing\n\n\n\n",
+            (false, 2) => "existing\n\n exact \n\n\n exact \n",
+            _ => panic!("unconfigured recovery scenario"),
+        };
+        resource.read_with(cx, |r, _| {
+            assert_eq!(r.drafts().draft(slot), expected);
+            assert_eq!(r.drafts().draft_images(slot), expected_images.as_slice());
+        });
+        first_ack
+            .completion
+            .complete(Err(BackendError::new(
+                ErrorCode::Busy,
+                "physical custody held",
+            )))
+            .unwrap();
+        drain_all(&p, cx);
+        let retry = backend.next();
+        assert!(
+            matches!(&retry.payload, Command::AcknowledgeQueueRecovery { key: actual } if actual == &key)
+        );
+        // Lost publication is repaired from the same retained snapshot.
+        p.controller
+            .borrow_mut()
+            .typed_client
+            .as_mut()
+            .unwrap()
+            .refresh_observations();
+        drain_all(&p, cx);
+        assert!(backend.try_next().is_none(), "one ack in flight per owner");
+        resource.read_with(cx, |r, _| {
+            assert_eq!(r.drafts().draft(slot), expected);
+            assert_eq!(r.drafts().draft_images(slot), expected_images.as_slice());
+        });
+        retry
+            .completion
+            .complete(Ok(CommandResult::QueueRecoveryAcknowledged {
+                request: retry.completion.id().clone(),
+                key: key.clone(),
+            }))
+            .unwrap();
+        backend.publish_recoveries(vec![]);
+        drain_all(&p, cx);
+        drain_all(&p, cx);
+        assert!(backend.try_next().is_none());
+        resource.read_with(cx, |r, _| {
+            assert_eq!(r.drafts().draft(slot), expected);
+            assert_eq!(r.drafts().draft_images(slot), expected_images.as_slice());
+        });
+    }
+}
+
 fn opened_summary(
     probe: &super::Probe,
     id: &SessionId,
     cx: &gpui_kit::VisualTestContext,
 ) -> crate::domain::SessionSummary {
     resource_entity(probe, id).read_with(cx, |resource, _| resource.summary().clone())
+}
+
+/// Controlled typed consumer evidence; authoritative refusal preconditions are
+/// exercised by Backend owner tests, rather than invented in this service.
+#[gpui_kit::test]
+fn prompt_terminal_receipts_restore_exact_payloads_without_losing_later_edits(
+    cx: &mut TestAppContext,
+) {
+    use super::super::{CommandFeedback, typed_client::tests::CommandBackend};
+    use crate::domain::session::DraftMode;
+    for code in [
+        ErrorCode::SynchronizationFailed,
+        ErrorCode::UnknownOutcome,
+        ErrorCode::Rejected,
+        ErrorCode::StaleGeneration,
+        ErrorCode::DeadlineExceeded,
+        ErrorCode::Stopping,
+        ErrorCode::NotOpen,
+    ] {
+        let backend = CommandBackend::new(16);
+        let (probe, cx) = super::probe_with_backend(cx, backend.clone(), backend.workspace.clone());
+        let id = SessionId::new("terminal-prompt-consumer");
+        open(&probe, cx, &id.0);
+        backend
+            .next()
+            .completion
+            .complete(Ok(CommandResult::SessionOpened(backend.session(&id.0))))
+            .unwrap();
+        backend.publish_session(opened_summary(&probe, &id, cx), false, None);
+        drain_all(&probe, cx);
+        let resource = resource_entity(&probe, &id);
+        let image = crate::domain::session::PromptImage {
+            mime_type: "image/png".into(),
+            data: "YWJj".into(),
+            display_name: Some("photo.png".into()),
+        };
+        assert_eq!(
+            probe.controller.borrow_mut().submit_prompt_with_images(
+                &id,
+                "exact draft\n",
+                vec![image.clone()],
+                cx
+            ),
+            Err(CommandFeedback::Deferred)
+        );
+        let original = backend.next();
+        let observer = probe
+            .controller
+            .borrow()
+            .typed_client
+            .as_ref()
+            .unwrap()
+            .original_prompt_handle(&id);
+        resource.update(cx, |r, _| {
+            r.set_draft(DraftMode::Prompt, "later edit".into());
+            r.set_draft_images(DraftMode::Prompt, Vec::new());
+            r.set_draft(DraftMode::FollowUp, "other slot".into());
+        });
+        let error = BackendError::new(code, "owned prompt refused");
+        original.completion.complete(Err(error.clone())).unwrap();
+        drain_all(&probe, cx);
+        assert!(
+            matches!(observer.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Err(actual)) if actual.code == error.code && actual.detail == error.detail)
+        );
+        resource.read_with(cx, |r, _| {
+            assert_eq!(r.drafts().prompt, "later edit\n\nexact draft\n");
+            assert_eq!(
+                r.draft_images(DraftMode::Prompt),
+                std::slice::from_ref(&image)
+            );
+            assert_eq!(r.drafts().follow_up, "other slot");
+        });
+        assert!(probe.controller.borrow().feedback(&id).is_some());
+        let panel = probe.controller.borrow().panel(&id).unwrap().clone();
+        assert!(panel.read_with(cx, |panel, _| {
+            panel.command_notice_text().is_some_and(|text| {
+                text.contains("owned prompt refused")
+                    || text.contains("NotOpen")
+                    || text.contains("Stopping")
+            })
+        }));
+    }
+}
+
+#[gpui_kit::test]
+fn replacement_queue_full_keeps_original_observer_and_later_draft(cx: &mut TestAppContext) {
+    use super::super::{CommandFeedback, typed_client::tests::CommandBackend};
+    use crate::domain::session::DraftMode;
+    let backend = CommandBackend::new(1);
+    let (probe, cx) = super::probe_with_backend(cx, backend.clone(), backend.workspace.clone());
+    let id = SessionId::new("replacement-queue-full");
+    open(&probe, cx, &id.0);
+    backend
+        .next()
+        .completion
+        .complete(Ok(CommandResult::SessionOpened(backend.session(&id.0))))
+        .unwrap();
+    backend.publish_session(opened_summary(&probe, &id, cx), false, None);
+    drain_all(&probe, cx);
+    assert_eq!(
+        probe
+            .controller
+            .borrow_mut()
+            .submit_prompt(&id, "original", cx),
+        Err(CommandFeedback::Deferred)
+    );
+    let observer = probe
+        .controller
+        .borrow()
+        .typed_client
+        .as_ref()
+        .unwrap()
+        .original_prompt_handle(&id);
+    let resource = resource_entity(&probe, &id);
+    resource.update(cx, |r, _| {
+        r.set_draft(DraftMode::Prompt, "later replacement".into())
+    });
+    assert_eq!(
+        probe
+            .controller
+            .borrow_mut()
+            .submit_prompt(&id, "later replacement", cx),
+        Err(CommandFeedback::Backpressure)
+    );
+    assert_eq!(
+        probe
+            .controller
+            .borrow()
+            .typed_client
+            .as_ref()
+            .unwrap()
+            .original_prompt_handle(&id)
+            .id(),
+        observer.id()
+    );
+    let original = backend.next();
+    original
+        .completion
+        .complete(Ok(CommandResult::Delivered(
+            minipi_api::commands::DeliveryReceipt {
+                lease: backend.lease(&id.0, 41),
+                request: original.completion.id().clone(),
+                prompt_version: Some(1),
+            },
+        )))
+        .unwrap();
+    drain_all(&probe, cx);
+    assert!(matches!(
+        observer.try_poll().unwrap(),
+        minipi_api::RequestPoll::Ready(Ok(CommandResult::Delivered(_)))
+    ));
+    assert_eq!(
+        resource.read_with(cx, |r, _| r.drafts().prompt.clone()),
+        "later replacement"
+    );
+}
+
+#[gpui_kit::test]
+fn replacement_closed_keeps_original_receipt_and_later_image_draft(cx: &mut TestAppContext) {
+    use super::super::{CommandFeedback, typed_client::tests::CommandBackend};
+    use crate::domain::session::{DraftMode, PromptImage};
+    let backend = CommandBackend::new(4);
+    let (probe, cx) = super::probe_with_backend(cx, backend.clone(), backend.workspace.clone());
+    let id = SessionId::new("replacement-closed");
+    open(&probe, cx, &id.0);
+    backend
+        .next()
+        .completion
+        .complete(Ok(CommandResult::SessionOpened(backend.session(&id.0))))
+        .unwrap();
+    backend.publish_session(opened_summary(&probe, &id, cx), false, None);
+    drain_all(&probe, cx);
+    assert_eq!(
+        probe
+            .controller
+            .borrow_mut()
+            .submit_prompt(&id, "original", cx),
+        Err(CommandFeedback::Deferred)
+    );
+    let observer = probe
+        .controller
+        .borrow()
+        .typed_client
+        .as_ref()
+        .unwrap()
+        .original_prompt_handle(&id);
+    let original = backend.next();
+    backend.close_command_admission();
+    let image = PromptImage {
+        mime_type: "image/png".into(),
+        data: "YWJj".into(),
+        display_name: Some("later.png".into()),
+    };
+    let resource = resource_entity(&probe, &id);
+    resource.update(cx, |r, _| {
+        r.set_draft(DraftMode::Prompt, "later replacement".into());
+        r.set_draft_images(DraftMode::Prompt, vec![image.clone()]);
+    });
+    assert_eq!(
+        probe.controller.borrow_mut().submit_prompt_with_images(
+            &id,
+            "later replacement",
+            vec![image.clone()],
+            cx
+        ),
+        Err(CommandFeedback::Disconnected)
+    );
+    assert_eq!(
+        probe
+            .controller
+            .borrow()
+            .typed_client
+            .as_ref()
+            .unwrap()
+            .original_prompt_handle(&id)
+            .id(),
+        observer.id()
+    );
+    original
+        .completion
+        .complete(Err(BackendError::new(
+            ErrorCode::SynchronizationFailed,
+            "original retained refusal",
+        )))
+        .unwrap();
+    drain_all(&probe, cx);
+    assert!(
+        matches!(observer.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Err(error)) if error.code == ErrorCode::SynchronizationFailed)
+    );
+    resource.read_with(cx, |r, _| {
+        assert_eq!(r.drafts().prompt, "later replacement\n\noriginal");
+        assert_eq!(
+            r.draft_images(DraftMode::Prompt),
+            std::slice::from_ref(&image)
+        );
+    });
+    let panel = probe.controller.borrow().panel(&id).unwrap().clone();
+    assert!(panel.read_with(cx, |panel, _| {
+        panel
+            .command_notice_text()
+            .is_some_and(|text| text.contains("original retained refusal"))
+    }));
+}
+
+#[gpui_kit::test]
+fn mixed_slot_overlap_permutations_keep_the_original_slot_until_actual_adoption(
+    cx: &mut TestAppContext,
+) {
+    use super::super::{CommandFeedback, typed_client::tests::CommandBackend};
+    use super::{ComposerMode, ConversationPhase, RuntimeState};
+    use crate::domain::session::{DraftMode, PromptImage};
+    for original_slot in 0..3 {
+        for completion_first in [false, true] {
+            let backend = CommandBackend::new(4);
+            let (probe, cx) =
+                super::probe_with_backend(cx, backend.clone(), backend.workspace.clone());
+            let id = SessionId::new("mixed-permutation");
+            open(&probe, cx, &id.0);
+            backend
+                .next()
+                .completion
+                .complete(Ok(CommandResult::SessionOpened(backend.session(&id.0))))
+                .unwrap();
+            backend.publish_session_generation(
+                opened_summary(&probe, &id, cx),
+                false,
+                None,
+                Some(7),
+            );
+            if original_slot != 0 {
+                backend.mutate_session(&id, |s| {
+                    s.runtime = RuntimeState::Running;
+                    s.generation = Some(7);
+                    s.conversation.phase = ConversationPhase::Streaming;
+                });
+            }
+            drain_all(&probe, cx);
+            let resource = resource_entity(&probe, &id);
+            assert_eq!(
+                resource.read_with(cx, |r, _| r.runtime_state().clone()),
+                if original_slot == 0 {
+                    RuntimeState::Idle
+                } else {
+                    RuntimeState::Running
+                }
+            );
+            assert_eq!(
+                resource.read_with(cx, |r, _| r
+                    .typed_observation()
+                    .unwrap()
+                    .lease
+                    .as_ref()
+                    .unwrap()
+                    .generation),
+                7
+            );
+            let original_image = PromptImage {
+                mime_type: "image/png".into(),
+                data: "YWJj".into(),
+                display_name: Some("original.png".into()),
+            };
+            resource.update(cx, |r, _| {
+                r.set_composer_mode(if original_slot == 2 {
+                    ComposerMode::Steer
+                } else {
+                    ComposerMode::FollowUp
+                })
+            });
+            assert_eq!(
+                probe.controller.borrow_mut().submit_prompt_with_images(
+                    &id,
+                    "original",
+                    vec![original_image.clone()],
+                    cx
+                ),
+                Err(CommandFeedback::Deferred)
+            );
+            let observer = probe
+                .controller
+                .borrow()
+                .typed_client
+                .as_ref()
+                .unwrap()
+                .original_prompt_handle(&id);
+            let original = backend.next();
+            assert_eq!(original.completion.id(), observer.id());
+            assert!(matches!(
+                observer.try_poll().unwrap(),
+                minipi_api::RequestPoll::Pending
+            ));
+            assert!(
+                matches!(&original.payload, Command::PromptWithImages { mode, text, images, .. }
+                    if *mode == [minipi_api::commands::PromptMode::Prompt, minipi_api::commands::PromptMode::FollowUp, minipi_api::commands::PromptMode::Steer][original_slot]
+                        && text == "original" && images.as_slice() == std::slice::from_ref(&original_image))
+            );
+            probe
+                .controller
+                .borrow_mut()
+                .typed_client
+                .as_mut()
+                .unwrap()
+                .hold_request_poll(observer.id().clone(), true);
+            backend.mutate_session(&id, |s| {
+                s.generation = Some(7);
+                s.runtime = if original_slot == 0 {
+                    RuntimeState::Running
+                } else {
+                    RuntimeState::Idle
+                };
+                s.conversation.phase = if original_slot == 0 {
+                    ConversationPhase::Streaming
+                } else {
+                    ConversationPhase::Settled
+                };
+            });
+            drain_all(&probe, cx);
+            assert_eq!(
+                resource.read_with(cx, |r, _| r.runtime_state().clone()),
+                if original_slot == 0 {
+                    RuntimeState::Running
+                } else {
+                    RuntimeState::Idle
+                }
+            );
+            let mut later_image = original_image.clone();
+            later_image.data = "ZGVm".into();
+            resource.update(cx, |r, _| {
+                r.set_composer_mode(ComposerMode::FollowUp);
+                for slot in [DraftMode::Prompt, DraftMode::FollowUp, DraftMode::Steer] {
+                    r.set_draft(slot, "dirty".into());
+                    r.set_draft_images(slot, vec![later_image.clone()]);
+                }
+            });
+            let refusal =
+                BackendError::new(ErrorCode::SynchronizationFailed, "permutation original");
+            if completion_first {
+                original.completion.complete(Err(refusal.clone())).unwrap();
+                assert!(
+                    matches!(observer.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Err(error)) if error.code == ErrorCode::SynchronizationFailed)
+                );
+                // Exercise normal adoption while this exact ready receipt is
+                // held, so the overlap still sees its original UI owner.
+                probe.controller.borrow_mut().adopt(cx);
+            } else {
+                assert!(matches!(
+                    observer.try_poll().unwrap(),
+                    minipi_api::RequestPoll::Pending
+                ));
+            }
+            resource.read_with(cx, |r, _| {
+                assert_eq!(
+                    [
+                        r.drafts().prompt.as_str(),
+                        r.drafts().follow_up.as_str(),
+                        r.drafts().steer.as_str()
+                    ],
+                    ["dirty"; 3]
+                );
+                for slot in [DraftMode::Prompt, DraftMode::FollowUp, DraftMode::Steer] {
+                    assert_eq!(r.draft_images(slot), std::slice::from_ref(&later_image));
+                }
+            });
+            assert_eq!(
+                probe.controller.borrow_mut().submit_prompt_with_images(
+                    &id,
+                    "overlap",
+                    vec![later_image.clone()],
+                    cx
+                ),
+                Err(CommandFeedback::Busy)
+            );
+            assert!(
+                backend.try_next().is_none(),
+                "different slot was never admitted"
+            );
+            assert_eq!(
+                probe
+                    .controller
+                    .borrow()
+                    .typed_client
+                    .as_ref()
+                    .unwrap()
+                    .original_prompt_handle(&id)
+                    .id(),
+                observer.id()
+            );
+            if !completion_first {
+                original.completion.complete(Err(refusal)).unwrap();
+            }
+            probe
+                .controller
+                .borrow_mut()
+                .typed_client
+                .as_mut()
+                .unwrap()
+                .hold_request_poll(observer.id().clone(), false);
+            for _ in 0..2 {
+                drain_all(&probe, cx);
+                resource.read_with(cx, |r, _| {
+                    let texts = [&r.drafts().prompt, &r.drafts().follow_up, &r.drafts().steer];
+                    for (index, slot) in [DraftMode::Prompt, DraftMode::FollowUp, DraftMode::Steer]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        assert_eq!(
+                            texts[index],
+                            if index == original_slot {
+                                "dirty\n\noriginal"
+                            } else {
+                                "dirty"
+                            }
+                        );
+                        let expected = if index == original_slot {
+                            vec![later_image.clone(), original_image.clone()]
+                        } else {
+                            vec![later_image.clone()]
+                        };
+                        assert_eq!(r.draft_images(slot), expected.as_slice());
+                    }
+                });
+            }
+            assert!(
+                matches!(observer.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Err(error)) if error.code == ErrorCode::SynchronizationFailed)
+            );
+            assert_eq!(
+                resource.read_with(cx, |r, _| [
+                    r.drafts().prompt.clone(),
+                    r.drafts().follow_up.clone(),
+                    r.drafts().steer.clone()
+                ]
+                .iter()
+                .filter(|text| text.contains("original"))
+                .count()),
+                1
+            );
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn identical_prompt_observer_tail_cannot_clear_later_same_caption_image_edit(
+    cx: &mut TestAppContext,
+) {
+    use super::super::{CommandFeedback, typed_client::tests::CommandBackend};
+    use crate::domain::session::{DraftMode, PromptImage};
+    let backend = CommandBackend::new(4);
+    let (probe, cx) = super::probe_with_backend(cx, backend.clone(), backend.workspace.clone());
+    let id = SessionId::new("duplicate-presentation-tail");
+    open(&probe, cx, &id.0);
+    backend
+        .next()
+        .completion
+        .complete(Ok(CommandResult::SessionOpened(backend.session(&id.0))))
+        .unwrap();
+    backend.publish_session(opened_summary(&probe, &id, cx), false, None);
+    drain_all(&probe, cx);
+    let image = PromptImage {
+        mime_type: "image/png".into(),
+        data: "YWJj".into(),
+        display_name: Some("original.png".into()),
+    };
+    let resource = resource_entity(&probe, &id);
+    resource.update(cx, |r, _| {
+        r.set_draft(DraftMode::Prompt, "same caption".into());
+        r.set_draft_images(DraftMode::Prompt, vec![image.clone()]);
+    });
+    for _ in 0..2 {
+        assert_eq!(
+            probe.controller.borrow_mut().submit_prompt_with_images(
+                &id,
+                "same caption",
+                vec![image.clone()],
+                cx,
+            ),
+            Err(CommandFeedback::Deferred)
+        );
+    }
+    let old = backend.next();
+    let latest = backend.next();
+    assert_ne!(old.completion.id(), latest.completion.id());
+    let receipt = |request| {
+        Ok(CommandResult::Delivered(
+            minipi_api::commands::DeliveryReceipt {
+                lease: backend.lease(&id.0, 41),
+                request,
+                prompt_version: Some(7),
+            },
+        ))
+    };
+    latest
+        .completion
+        .complete(receipt(latest.completion.id().clone()))
+        .unwrap();
+    drain_all(&probe, cx);
+    assert_eq!(resource.read_with(cx, |r, _| r.drafts().prompt.clone()), "");
+    let mut edit = image;
+    edit.data = "ZGVm".into();
+    resource.update(cx, |r, _| {
+        r.set_draft(DraftMode::Prompt, "same caption".into());
+        r.set_draft_images(DraftMode::Prompt, vec![edit.clone()]);
+    });
+    old.completion
+        .complete(receipt(old.completion.id().clone()))
+        .unwrap();
+    drain_all(&probe, cx);
+    resource.read_with(cx, |r, _| {
+        assert_eq!(r.drafts().prompt, "same caption");
+        assert_eq!(
+            r.draft_images(DraftMode::Prompt),
+            std::slice::from_ref(&edit)
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn pending_prompt_cannot_supersede_a_different_delivery_slot(cx: &mut TestAppContext) {
+    use super::super::{CommandFeedback, typed_client::tests::CommandBackend};
+    use crate::domain::session::DraftMode;
+    let backend = CommandBackend::new(4);
+    let (probe, cx) = super::probe_with_backend(cx, backend.clone(), backend.workspace.clone());
+    let id = SessionId::new("mixed-prompt-slots");
+    open(&probe, cx, &id.0);
+    backend
+        .next()
+        .completion
+        .complete(Ok(CommandResult::SessionOpened(backend.session(&id.0))))
+        .unwrap();
+    backend.publish_session(opened_summary(&probe, &id, cx), false, None);
+    drain_all(&probe, cx);
+    assert_eq!(
+        probe
+            .controller
+            .borrow_mut()
+            .submit_prompt(&id, "original slot", cx),
+        Err(CommandFeedback::Deferred)
+    );
+    let observer = probe
+        .controller
+        .borrow()
+        .typed_client
+        .as_ref()
+        .unwrap()
+        .original_prompt_handle(&id);
+    let original = backend.next();
+    backend.mutate_session(&id, |snapshot| {
+        snapshot.runtime = super::RuntimeState::Running
+    });
+    drain_all(&probe, cx);
+    let resource = resource_entity(&probe, &id);
+    resource.update(cx, |r, _| {
+        r.set_composer_mode(super::ComposerMode::FollowUp);
+        r.set_draft(DraftMode::Prompt, String::new());
+        r.set_draft(DraftMode::FollowUp, "other slot edit".into());
+    });
+    assert_eq!(
+        probe
+            .controller
+            .borrow_mut()
+            .submit_prompt(&id, "other slot edit", cx),
+        Err(CommandFeedback::Busy)
+    );
+    // A projection-only exit is not an original command receipt. The real
+    // authority's retained request remains pending until its own completion.
+    backend.mutate_session(&id, |snapshot| snapshot.generation = None);
+    drain_all(&probe, cx);
+    assert!(matches!(
+        observer.try_poll().unwrap(),
+        minipi_api::RequestPoll::Pending
+    ));
+    assert_eq!(
+        probe
+            .controller
+            .borrow()
+            .typed_client
+            .as_ref()
+            .unwrap()
+            .original_prompt_handle(&id)
+            .id(),
+        observer.id()
+    );
+    original
+        .completion
+        .complete(Err(BackendError::new(
+            ErrorCode::Busy,
+            "Refresh or retry settings before submitting",
+        )))
+        .unwrap();
+    drain_all(&probe, cx);
+    assert!(
+        matches!(observer.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Busy)
+    );
+    resource.read_with(cx, |r, _| {
+        assert_eq!(r.drafts().prompt, "original slot");
+        assert_eq!(r.drafts().follow_up, "other slot edit");
+    });
+    drain_all(&probe, cx);
+    assert_eq!(
+        resource.read_with(cx, |r, _| r.drafts().prompt.clone()),
+        "original slot",
+        "a subsequent frame cannot restore the same receipt twice"
+    );
+}
+
+#[gpui_kit::test]
+fn pending_follow_up_after_settlement_refuses_prompt_overlap_and_recovers_original_slot(
+    cx: &mut TestAppContext,
+) {
+    use super::super::{CommandFeedback, typed_client::tests::CommandBackend};
+    use crate::domain::session::{DraftMode, PromptImage};
+    let backend = CommandBackend::new(4);
+    let (probe, cx) = super::probe_with_backend(cx, backend.clone(), backend.workspace.clone());
+    let id = SessionId::new("reverse-mixed-prompt-slots");
+    open(&probe, cx, &id.0);
+    backend
+        .next()
+        .completion
+        .complete(Ok(CommandResult::SessionOpened(backend.session(&id.0))))
+        .unwrap();
+    backend.publish_session(opened_summary(&probe, &id, cx), false, None);
+    backend.mutate_session(&id, |snapshot| {
+        snapshot.runtime = super::RuntimeState::Running
+    });
+    drain_all(&probe, cx);
+    let resource = resource_entity(&probe, &id);
+    resource.update(cx, |r, _| {
+        r.set_composer_mode(super::ComposerMode::FollowUp)
+    });
+    let image = PromptImage {
+        mime_type: "image/png".into(),
+        data: "YWJj".into(),
+        display_name: Some("original.png".into()),
+    };
+    assert_eq!(
+        probe.controller.borrow_mut().submit_prompt_with_images(
+            &id,
+            "original queued",
+            vec![image.clone()],
+            cx
+        ),
+        Err(CommandFeedback::Deferred)
+    );
+    let original = backend.next();
+    let observer = probe
+        .controller
+        .borrow()
+        .typed_client
+        .as_ref()
+        .unwrap()
+        .original_prompt_handle(&id);
+    resource.update(cx, |r, _| {
+        r.set_draft(DraftMode::FollowUp, "later queued edit".into());
+        r.set_draft_images(DraftMode::FollowUp, Vec::new());
+        r.set_draft(DraftMode::Prompt, "new prompt edit".into());
+    });
+    backend.mutate_session(&id, |snapshot| snapshot.runtime = super::RuntimeState::Idle);
+    drain_all(&probe, cx);
+    assert_eq!(
+        probe
+            .controller
+            .borrow_mut()
+            .submit_prompt(&id, "new prompt edit", cx),
+        Err(CommandFeedback::Busy)
+    );
+    assert!(matches!(
+        observer.try_poll().unwrap(),
+        minipi_api::RequestPoll::Pending
+    ));
+    original
+        .completion
+        .complete(Err(BackendError::new(
+            ErrorCode::SynchronizationFailed,
+            "owned follow-up refusal",
+        )))
+        .unwrap();
+    drain_all(&probe, cx);
+    resource.read_with(cx, |r, _| {
+        assert_eq!(r.drafts().prompt, "new prompt edit");
+        assert_eq!(r.drafts().follow_up, "later queued edit\n\noriginal queued");
+        assert_eq!(
+            r.draft_images(DraftMode::FollowUp),
+            std::slice::from_ref(&image)
+        );
+    });
+    drain_all(&probe, cx);
+    assert_eq!(
+        resource.read_with(cx, |r, _| r.drafts().follow_up.clone()),
+        "later queued edit\n\noriginal queued"
+    );
+}
+
+#[gpui_kit::test]
+fn d_fresh_stop_reports_retained_reconciliation_and_abort_errors_without_new_clear(
+    cx: &mut TestAppContext,
+) {
+    use super::super::typed_client::tests::CommandBackend;
+    use minipi_api::commands::QueueRecoveryKey;
+    for failure in [0, 1, 2] {
+        let backend = CommandBackend::new(16);
+        let (p, cx) = super::probe_with_backend(cx, backend.clone(), backend.workspace.clone());
+        let id = SessionId::new("fresh-stop");
+        open(&p, cx, &id.0);
+        backend
+            .next()
+            .completion
+            .complete(Ok(CommandResult::SessionOpened(backend.session(&id.0))))
+            .unwrap();
+        backend.publish_session(opened_summary(&p, &id, cx), false, None);
+        drain_all(&p, cx);
+        let lease = backend.lease(&id.0, 41);
+        let original = backend
+            .command(Command::ClearQueue {
+                lease: lease.clone(),
+            })
+            .unwrap();
+        backend
+            .next()
+            .completion
+            .complete(Err(BackendError::new(
+                ErrorCode::DeadlineExceeded,
+                "clear unresolved",
+            )))
+            .unwrap();
+        p.controller.borrow_mut().stop_queue_work(&id, cx).unwrap();
+        let stop = backend.next();
+        assert!(matches!(&stop.payload, Command::StopWork { lease: actual } if actual == &lease));
+        stop.completion
+            .complete(Ok(CommandResult::StopAfterQueueReconciliation {
+                request: stop.completion.id().clone(),
+                operation: stop.completion.id().clone(),
+                lease: lease.clone(),
+                observed: QueueRecoveryKey {
+                    operation: original.id().clone(),
+                    lease,
+                },
+                abort: if failure == 1 {
+                    Some(Err(BackendError::new(
+                        ErrorCode::Rejected,
+                        "abort rejected",
+                    )))
+                } else {
+                    None
+                },
+                error: (failure == 2)
+                    .then(|| BackendError::new(ErrorCode::DeadlineExceeded, "fresh Stop deadline")),
+            }))
+            .unwrap();
+        drain_all(&p, cx);
+        assert_eq!(
+            p.controller.borrow().sessions[&id].feedback.is_some(),
+            failure != 0
+        );
+        drain_all(&p, cx);
+        assert!(
+            backend.try_next().is_none(),
+            "no repeated Stop or clear from an outcome"
+        );
+    }
+}
+
+/// Controlled typed completion; expiry itself is exercised by the Backend
+/// owner control, not simulated by this UI consumer test.
+#[gpui_kit::test]
+fn d_unknown_tail_recovery_is_adopted_once_without_replaying_accepted_prefix(
+    cx: &mut TestAppContext,
+) {
+    use super::super::{QueueAction, QueueTarget, typed_client::tests::CommandBackend};
+    use crate::domain::session::{DraftMode, PromptImage};
+    use minipi_api::commands::{
+        PromptMode, QueueItemAction, QueueItemDisposition, QueueItemReceipt, QueuePayload,
+    };
+    use minipi_api::identity::QueueItemId;
+    let backend = CommandBackend::new(16);
+    let (p, cx) = super::probe_with_backend(cx, backend.clone(), backend.workspace.clone());
+    let id = SessionId::new("d-unknown-tail");
+    open(&p, cx, &id.0);
+    backend
+        .next()
+        .completion
+        .complete(Ok(CommandResult::SessionOpened(backend.session(&id.0))))
+        .unwrap();
+    backend.publish_session(opened_summary(&p, &id, cx), false, None);
+    let lease = backend.lease(&id.0, 41);
+    let item = QueueItemId::new(lease.clone(), std::num::NonZeroU64::new(1).unwrap());
+    let flight = QueueItemId::new(lease.clone(), std::num::NonZeroU64::new(2).unwrap());
+    let oracle: serde_json::Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../minipi-test-support/src/fixtures/d-unknown-replay-recovery.json"
+    )))
+    .unwrap();
+    backend.mutate_session(&id, |s| {
+        s.runtime = crate::domain::RuntimeState::Running;
+        s.queue = vec![minipi_api::snapshots::QueueItemSnapshot {
+            item: item.clone(),
+            mode: PromptMode::Steer,
+            text: "delete".into(),
+            image_count: 0,
+            mutable: true,
+        }];
+    });
+    drain_all(&p, cx);
+    p.controller
+        .borrow_mut()
+        .queue_action(
+            &id,
+            QueueTarget {
+                item: Some(item.clone()),
+                generation: 41,
+                request: "typed-1".into(),
+            },
+            QueueAction::Delete,
+            cx,
+        )
+        .unwrap();
+    let original = backend.next();
+    assert!(
+        matches!(&original.payload, Command::ChangeQueueItem { item: actual, lease: actual_lease, action: QueueItemAction::Delete } if actual == &item && actual_lease == &lease)
+    );
+    backend.mutate_session(&id, |s| {
+        s.queue = vec![minipi_api::snapshots::QueueItemSnapshot {
+            item: flight.clone(),
+            mode: PromptMode::FollowUp,
+            text: oracle["flight"]["text"].as_str().unwrap().into(),
+            image_count: oracle["flight"]["image_count"].as_u64().unwrap() as usize,
+            mutable: oracle["flight"]["mutable"].as_bool().unwrap(),
+        }]
+    });
+    drain_all(&p, cx);
+    let entity = resource_entity(&p, &id);
+    let sibling_image = PromptImage {
+        mime_type: "image/png".into(),
+        data: "c2libGluZw==".into(),
+        display_name: Some("sibling.png".into()),
+    };
+    entity.update(cx, |r, _| {
+        r.set_draft(DraftMode::Steer, "sibling steer".into());
+        r.set_draft(DraftMode::Prompt, "unsent prompt".into());
+        r.set_draft_images(DraftMode::Steer, vec![sibling_image.clone()]);
+        r.set_draft_images(DraftMode::Prompt, vec![sibling_image.clone()]);
+        r.set_draft(DraftMode::FollowUp, "dirty before completion".into());
+    });
+    let image = PromptImage {
+        mime_type: "image/png".into(),
+        data: "ZGVm".into(),
+        display_name: Some("test.png".into()),
+    };
+    let operation = original.completion.id().clone();
+    let terminal = QueueItemReceipt {
+        request: operation.clone(),
+        operation: operation.clone(),
+        lease: lease.clone(),
+        item: item.clone(),
+        action: QueueItemAction::Delete,
+        disposition: QueueItemDisposition::Recovered,
+        recovery: vec![QueuePayload {
+            text: " unsent tail \n".into(),
+            images: vec![image.clone()],
+            mode: PromptMode::FollowUp,
+        }],
+        error: Some(BackendError {
+            resource: Some(Box::new(ResourceKey::Session(backend.session(&id.0)))),
+            ..BackendError::new(
+                ErrorCode::DeadlineExceeded,
+                "queue operation deadline exceeded",
+            )
+        }),
+    };
+    let error = terminal.error.as_ref().unwrap();
+    assert_eq!(terminal.request, operation);
+    assert_eq!(terminal.operation, operation);
+    assert_eq!(terminal.lease, lease);
+    assert_eq!(terminal.item, item);
+    assert_eq!(
+        error.resource.as_deref(),
+        Some(&ResourceKey::Session(backend.session(&id.0)))
+    );
+    let images = |images: &[PromptImage]| {
+        images.iter().map(|i| serde_json::json!({"mime_type":i.mime_type,"data":&*i.data,"display_name":i.display_name})).collect::<Vec<_>>()
+    };
+    let flight_image = PromptImage {
+        data: "YWJj".into(),
+        ..image.clone()
+    };
+    let observed = entity.read_with(cx, |r, _| r.snapshot().unwrap().queue.clone());
+    assert_eq!(observed.len(), 1);
+    assert_eq!(observed[0].item, flight);
+    assert_eq!(observed[0].item.lease(), &lease);
+    let actual = serde_json::json!({"action":format!("{:?}",terminal.action),"disposition":format!("{:?}",terminal.disposition),"error":{"code":format!("{:?}",error.code),"detail":error.detail,"conflict":error.conflict,"limit":error.limit},"recovery":terminal.recovery.iter().map(|p| serde_json::json!({"text":p.text,"mode":format!("{:?}",p.mode),"images":images(&p.images)})).collect::<Vec<_>>(),"flight":{"text":observed[0].text,"mode":format!("{:?}",observed[0].mode),"image_count":observed[0].image_count,"mutable":observed[0].mutable,"images":images(&[flight_image])}});
+    assert_eq!(actual, oracle);
+    assert!(
+        original
+            .completion
+            .complete(Ok(CommandResult::QueueItemChanged(terminal.clone())))
+            .unwrap()
+    );
+    drain_all(&p, cx);
+    let entity = resource_entity(&p, &id);
+    entity.read_with(cx, |r, _| {
+        assert_eq!(
+            r.drafts().follow_up,
+            "dirty before completion\n\n unsent tail \n"
+        );
+        assert_eq!(r.drafts().follow_up_images, vec![image.clone()]);
+        assert_eq!(r.drafts().steer, "sibling steer");
+        assert_eq!(r.drafts().prompt, "unsent prompt");
+        assert_eq!(r.drafts().steer_images, vec![sibling_image.clone()]);
+        assert_eq!(r.drafts().prompt_images, vec![sibling_image.clone()]);
+    });
+    entity.update(cx, |r, _| {
+        r.set_draft(DraftMode::FollowUp, "edited after recovery".into())
+    });
+    assert!(
+        !original
+            .completion
+            .complete(Ok(CommandResult::QueueItemChanged(terminal.clone())))
+            .unwrap()
+    );
+    backend.mutate_session(&id, |_| {}); // repeated producer observation, not a second recovery owner
+    drain_all(&p, cx);
+    entity.read_with(cx, |r, _| {
+        assert_eq!(r.drafts().follow_up, "edited after recovery");
+        assert_eq!(r.drafts().follow_up_images, vec![image.clone()]);
+        assert_eq!(r.drafts().steer, "sibling steer");
+        assert_eq!(r.drafts().prompt, "unsent prompt");
+        assert_eq!(r.drafts().steer_images, vec![sibling_image.clone()]);
+        assert_eq!(r.drafts().prompt_images, vec![sibling_image.clone()]);
+        assert_eq!(r.snapshot().unwrap().queue[0].item, flight);
+    });
+    assert!(backend.try_next().is_none());
+    // An old item's receipt cannot settle another operation's recovery owner.
+    backend.mutate_session(&id, |s| s.queue[0].mutable = true);
+    drain_all(&p, cx);
+    p.controller
+        .borrow_mut()
+        .queue_action(
+            &id,
+            QueueTarget {
+                item: Some(flight),
+                generation: 41,
+                request: "typed-new".into(),
+            },
+            QueueAction::Delete,
+            cx,
+        )
+        .unwrap();
+    let replacement = backend.next();
+    assert_ne!(replacement.completion.id(), &operation);
+    replacement
+        .completion
+        .complete(Ok(CommandResult::QueueItemChanged(terminal)))
+        .unwrap();
+    drain_all(&p, cx);
+    entity.read_with(cx, |r, _| {
+        assert_eq!(r.drafts().follow_up, "edited after recovery");
+        assert_eq!(r.drafts().follow_up_images, vec![image]);
+        assert_eq!(r.drafts().steer, "sibling steer");
+        assert_eq!(r.drafts().prompt, "unsent prompt");
+        assert_eq!(r.drafts().steer_images, vec![sibling_image.clone()]);
+        assert_eq!(r.drafts().prompt_images, vec![sibling_image]);
+    });
+    assert!(backend.try_next().is_none());
 }
 
 #[gpui_kit::test]
@@ -250,6 +1394,7 @@ impl CatalogBackend {
         };
         let capacity = NonZeroUsize::new(capacity).unwrap();
         let snapshot = BackendSnapshot {
+            queue_recoveries: Vec::new(),
             cursor: EventCursor {
                 service: service.clone(),
                 revision: 0,
@@ -889,6 +2034,9 @@ fn typed_close_cancellation_waits_for_the_original_preparation(cx: &mut TestAppC
         .complete(Ok(CommandResult::SessionOpened(backend.session(&id.0))))
         .unwrap();
     backend.publish_session(opened_summary(&probe, &id, cx), true, None);
+    backend.mutate_session(&id, |snapshot| {
+        snapshot.runtime = crate::domain::RuntimeState::Running;
+    });
     drain_all(&probe, cx);
     let entity = resource_entity(&probe, &id);
     entity.update(cx, |resource, _| {
@@ -976,6 +2124,9 @@ fn typed_close_commit_survives_on_close_and_removes_only_after_receipt(cx: &mut 
         .complete(Ok(CommandResult::SessionOpened(backend.session(&id.0))))
         .unwrap();
     backend.publish_session(opened_summary(&probe, &id, cx), true, None);
+    backend.mutate_session(&id, |snapshot| {
+        snapshot.runtime = crate::domain::RuntimeState::Running;
+    });
     drain_all(&probe, cx);
     assert_eq!(
         probe
@@ -1232,7 +2383,7 @@ fn backend_authority_opens_and_delivers_through_original_handles_without_legacy_
             .controller
             .borrow_mut()
             .submit_prompt(&id, "original submitted text", cx),
-        Err(CommandFeedback::Busy)
+        Err(CommandFeedback::Deferred)
     );
     opening
         .completion
@@ -1245,7 +2396,7 @@ fn backend_authority_opens_and_delivers_through_original_handles_without_legacy_
             .controller
             .borrow_mut()
             .submit_prompt(&id, "original submitted text", cx),
-        Err(CommandFeedback::Busy)
+        Err(CommandFeedback::Deferred)
     );
     backend.publish_session(opened_summary(&probe, &id, cx), false, None);
     drain_all(&probe, cx);
@@ -1267,13 +2418,20 @@ fn backend_authority_opens_and_delivers_through_original_handles_without_legacy_
             .controller
             .borrow_mut()
             .submit_prompt(&id, "original submitted text", cx),
-        Err(CommandFeedback::Busy)
+        Err(CommandFeedback::Deferred)
     );
     drain_all(&probe, cx);
     assert_eq!(
         resource.read_with(cx, |resource, _| resource.drafts().prompt.clone()),
         "original submitted text"
     );
+    let identical = [backend.next(), backend.next(), backend.next()];
+    for admission in &identical {
+        assert_ne!(admission.completion.id(), &request);
+        assert!(
+            matches!(&admission.payload, Command::PromptWithImages { text, images, .. } if text == "original submitted text" && images.is_empty())
+        );
+    }
     original
         .completion
         .complete(Ok(CommandResult::Delivered(DeliveryReceipt {
@@ -1283,6 +2441,22 @@ fn backend_authority_opens_and_delivers_through_original_handles_without_legacy_
         })))
         .unwrap();
     drain_all(&probe, cx);
+    assert_eq!(
+        resource.read_with(cx, |r, _| r.drafts().prompt.clone()),
+        "original submitted text"
+    );
+    for admission in identical {
+        admission
+            .completion
+            .complete(Ok(CommandResult::Delivered(DeliveryReceipt {
+                lease: backend.lease(&id.0, 41),
+                request: admission.completion.id().clone(),
+                prompt_version: Some(1),
+            })))
+            .unwrap();
+    }
+    // Four admitted observers require multiple ordinary quota-two frames.
+    super::settle_backend(&probe, cx);
     assert_eq!(
         resource.read_with(cx, |resource, _| resource.drafts().prompt.clone()),
         ""
@@ -1394,6 +2568,7 @@ fn backend_authority_refuses_adoption_over_an_existing_legacy_resource(cx: &mut 
             backend_authority: None,
             sessions: Default::default(),
             focused: None,
+            locale: Default::default(),
             next_load_token: 0,
             performance: Default::default(),
         },

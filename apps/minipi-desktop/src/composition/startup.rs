@@ -1,4 +1,6 @@
 //! Background startup retains rollback input and the activated writer pair.
+#[path = "startup/request_wait.rs"]
+mod request_wait;
 use crate::{persistence::LocalClientWriter, workspaces::LocalWorkspaces};
 use minipi_app_ui::ports::{StartupPort, StartupResources, StartupScope};
 use minipi_backend::{
@@ -320,6 +322,7 @@ impl NativeStartupResources {
     }
 }
 pub struct LocalStartupView {
+    syntax_directory: std::path::PathBuf,
     session_root_override: Option<std::path::PathBuf>,
     pub(crate) file_service: Option<minipi_backend::files::WorkspaceService>,
     pub(crate) file_delivery: crate::draft_delivery::DraftDelivery,
@@ -331,6 +334,9 @@ pub struct LocalStartupView {
     workspaces: minipi_app_ui::client::StartupWorkspaces,
 }
 impl minipi_app_ui::client::StartupView for LocalStartupView {
+    fn syntax_resource_directory(&self) -> Option<std::path::PathBuf> {
+        Some(self.syntax_directory.clone())
+    }
     fn restored_workspace(
         &self,
         workspace: &minipi_domain::workspace::WorkspaceId,
@@ -388,6 +394,9 @@ fn resolve_native(
     retained_activated: Option<ClientPreferenceCoordinator>,
     retained_store: Option<(SplitStorePaths, String)>,
 ) -> LocalStartupResources {
+    let syntax_directory = paths_for_metadata_store(&services.metadata_store)
+        .root()
+        .join("syntax-resources");
     let activated =
         minipi_backend::app::activate_for_desktop(&services.metadata_store, &services.draft_store);
     let mut backend_error = activated.as_ref().err().map(ToString::to_string);
@@ -554,6 +563,7 @@ fn resolve_native(
     StartupResources {
         request_id,
         metadata: LocalStartupView {
+            syntax_directory,
             session_root_override: services.session_root_override,
             file_service,
             file_delivery: Default::default(),

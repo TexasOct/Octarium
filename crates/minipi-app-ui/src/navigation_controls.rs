@@ -243,7 +243,15 @@ fn navigation_app_with_backend(
                 cx,
             )
         });
-        let root = cx.new(|cx| AppView::new(shell, settings, window, cx));
+        let root = cx.new(|cx| {
+            AppView::new(
+                shell,
+                settings,
+                || minipi_domain::settings::locale::SupportedLocale::EnUs,
+                window,
+                cx,
+            )
+        });
         root.update(cx, |root, cx| {
             root.enable_native(window, cx);
             root.begin_startup(1, NavigationStartup(resources), window, cx);
@@ -343,6 +351,8 @@ fn navigation_empty_root_selects_and_retains_full_workspace_on_return(cx: &mut T
     root.read_with(visual, |root, _| assert!(root.selected.is_none()));
     visual.update(|window, cx| {
         window.render_frame(cx);
+        assert!(window.try_find("workspace-empty-state").is_some());
+        assert!(window.try_find("workspace-empty-add-project").is_some());
         window.click("first", cx);
     });
     settle(&root, visual);
@@ -363,8 +373,10 @@ fn navigation_empty_root_selects_and_retains_full_workspace_on_return(cx: &mut T
             features.sessions.read().resource(&id).unwrap(),
         )
     });
+    visual.update(|window, _| assert_eq!(window.find("chrome-title").label(), Some("First")));
     visual.update(|window, cx| window.click("second", cx));
     settle(&root, visual);
+    visual.update(|window, _| assert_eq!(window.find("chrome-title").label(), Some("Second")));
     root.read_with(visual, |root, _| {
         assert!(
             root.residents
@@ -373,6 +385,7 @@ fn navigation_empty_root_selects_and_retains_full_workspace_on_return(cx: &mut T
     });
     visual.update(|window, cx| window.click("first", cx));
     settle(&root, visual);
+    visual.update(|window, _| assert_eq!(window.find("chrome-title").label(), Some("First")));
     root.read_with(visual, |root, cx| {
         let f = root.selected.as_ref().unwrap();
         assert_eq!(f.dock.mount().entity_id(), dock);
@@ -396,6 +409,35 @@ fn navigation_empty_root_selects_and_retains_full_workspace_on_return(cx: &mut T
         3
     );
 }
+#[gpui_kit::test]
+fn workspace_chrome_title_tracks_the_active_workspace_rename(cx: &mut TestAppContext) {
+    let (root, _, visual) = navigation_app(cx, false);
+    visual.update(|window, cx| {
+        window.render_frame(cx);
+        window.click("first", cx);
+    });
+    settle(&root, visual);
+    visual.update(|window, cx| {
+        assert_eq!(window.find("chrome-title").label(), Some("First"));
+        window.click("workspace-menu-first", cx);
+        window.render_frame(cx);
+        window.within("popup-menu").click(0usize, cx);
+        window.render_frame(cx);
+    });
+    visual.simulate_keystrokes("cmd-a");
+    visual.update(|window, cx| {
+        window.input("Renamed workspace", cx);
+        window.click("save-row-rename", cx);
+    });
+    settle(&root, visual);
+    visual.update(|window, _| {
+        assert_eq!(
+            window.find("chrome-title").label(),
+            Some("Renamed workspace")
+        );
+    });
+}
+
 #[gpui_kit::test]
 fn navigation_real_menu_rename_feedback_cancel_and_chooser_cancel(cx: &mut TestAppContext) {
     let (root, calls, visual) = navigation_app(cx, false);

@@ -16,7 +16,6 @@ minipi-files-ui.workspace = true
 minipi-sessions-ui.workspace = true
 minipi-subagents-ui.workspace = true
 minipi-terminal-ui.workspace = true
-minipi-backend.workspace = true
 minipi-workspace-ui.workspace = true
 
 [dev-dependencies]

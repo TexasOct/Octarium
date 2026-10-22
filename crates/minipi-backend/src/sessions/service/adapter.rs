@@ -24,6 +24,15 @@ use crate::pi::runtime::{
 
 /// One session's runtime transport.
 pub trait RuntimeAdapter: Send {
+    /// Optional producer custody reservation. Admission alone is never drain
+    /// evidence; unsupported adapters keep the conservative false barrier.
+    fn reserve_queue_response_custody(&mut self, _id: &SessionId, _generation: u64) -> bool {
+        false
+    }
+    fn queue_responses_drained(&self, _id: &SessionId, _generation: u64) -> bool {
+        false
+    }
+    fn release_queue_response_custody(&mut self, _id: &SessionId, _generation: u64) {}
     /// Attach a nonblocking wake for events enqueued after an empty poll.
     fn set_event_ready_wake(&mut self, _wake: Option<EventReadyWake>) {}
 
@@ -61,6 +70,18 @@ pub trait RuntimeAdapter: Send {
 }
 
 impl RuntimeAdapter for RuntimeSupervisor {
+    fn reserve_queue_response_custody(&mut self, id: &SessionId, generation: u64) -> bool {
+        RuntimeSupervisor::reserve_queue_response_custody(self, id, generation)
+    }
+
+    fn queue_responses_drained(&self, id: &SessionId, generation: u64) -> bool {
+        RuntimeSupervisor::queue_responses_drained(self, id, generation)
+    }
+
+    fn release_queue_response_custody(&mut self, id: &SessionId, generation: u64) {
+        RuntimeSupervisor::release_queue_response_custody(self, id, generation);
+    }
+
     fn set_event_ready_wake(&mut self, wake: Option<EventReadyWake>) {
         RuntimeSupervisor::set_event_ready_wake(self, wake);
     }

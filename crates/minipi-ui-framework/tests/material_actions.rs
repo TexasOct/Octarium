@@ -45,7 +45,12 @@ struct Owner {
     events: Vec<(&'static str, NodeId)>,
 }
 impl Owner {
-    fn new(window: &mut Window, cx: &mut Context<Self>, title_calls: Arc<AtomicUsize>) -> Self {
+    fn new(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        title_calls: Arc<AtomicUsize>,
+        open: bool,
+    ) -> Self {
         let weak = cx.entity().downgrade();
         let actions = DockActions::new(
             Some(DockAction::new(
@@ -150,12 +155,14 @@ impl Owner {
             focus: cx.focus_handle(),
         });
         let identity = host.registry().encode_key(&key).unwrap();
-        host.open(
-            PanelRegistration::new(key.clone(), identity, page, presentation.clone(), cx),
-            window,
-            cx,
-        )
-        .unwrap();
+        if open {
+            host.open(
+                PanelRegistration::new(key.clone(), identity, page, presentation.clone(), cx),
+                window,
+                cx,
+            )
+            .unwrap();
+        }
         Self {
             host,
             key,
@@ -172,7 +179,7 @@ impl Owner {
 }
 impl Render for Owner {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        self.host.mount()
+        self.host.mount_surface()
     }
 }
 
@@ -180,7 +187,8 @@ impl Render for Owner {
 fn material_actions_and_lifecycle_call_original_owner_outside_leases(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let title_calls = Arc::new(AtomicUsize::new(0));
-    let (owner, cx) = cx.add_window_view(|window, cx| Owner::new(window, cx, title_calls.clone()));
+    let (owner, cx) =
+        cx.add_window_view(|window, cx| Owner::new(window, cx, title_calls.clone(), true));
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.render_frame(cx);
@@ -260,6 +268,88 @@ fn material_actions_and_lifecycle_call_original_owner_outside_leases(cx: &mut Te
         assert_eq!(owner.removed, 1);
         assert_eq!(owner.active, vec![true, false]);
         assert!(owner.host.registry().get(&owner.key).is_none());
+        assert!(window.try_find("ordinary-page-body").is_none());
+        assert!(window.try_find("workspace-empty-state").is_some());
+    });
+}
+
+#[gpui_kit::test]
+fn empty_center_actions_create_the_first_panel_and_return_after_close(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (owner, cx) = cx
+        .add_window_view(|window, cx| Owner::new(window, cx, Arc::new(AtomicUsize::new(0)), false));
+    cx.run_until_parked();
+    for mode in [
+        gpui_kit::component::ThemeMode::Light,
+        gpui_kit::component::ThemeMode::Dark,
+    ] {
+        for width in [420., 1280.] {
+            cx.simulate_resize(gpui_kit::size(gpui_kit::px(width), gpui_kit::px(700.)));
+            cx.update(|window, cx| {
+                gpui_kit::component::Theme::change(mode, None, cx);
+                window.render_frame(cx);
+                let card = window.find("workspace-empty-state").bounds();
+                let action = window.find("workspace-empty-owned-primary").bounds();
+                assert!(action.size.width <= gpui_kit::px(360.));
+                assert!(action.left() >= card.left() && action.right() <= card.right());
+                assert!(action.top() > card.top() && action.bottom() < card.bottom());
+                assert!((action.center().x - card.center().x).abs() < gpui_kit::px(1.));
+            });
+        }
+    }
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("workspace-empty-state").is_some());
+        window.click("workspace-empty-owned-primary", cx);
+        window.click("workspace-empty-owned-secondary", cx);
+    });
+    cx.run_until_parked();
+    owner.update_in(cx, |owner, window, cx| {
+        assert_eq!(owner.events.len(), 2);
+        let target = owner.events[0].1;
+        assert_eq!(owner.events[1].1, target);
+        assert!(owner.host.has_target(target, cx));
+        let page = cx.new(|cx| Page {
+            focus: cx.focus_handle(),
+        });
+        let identity = owner.host.registry().encode_key(&owner.key).unwrap();
+        owner
+            .host
+            .open_at(
+                PanelRegistration::new(
+                    owner.key.clone(),
+                    identity,
+                    page,
+                    owner.presentation.clone(),
+                    cx,
+                ),
+                target,
+                window,
+                cx,
+            )
+            .unwrap();
+        owner.resolution = CloseResolution::Accepted;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("workspace-empty-state").is_none());
+        assert!(window.try_find("ordinary-page-body").is_some());
+        let panel = owner
+            .read(cx)
+            .host
+            .registry()
+            .get(&owner.read(cx).key)
+            .unwrap()
+            .view()
+            .entity_id();
+        window.click(("framework-tab-close", panel), cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("workspace-empty-state").is_some());
         assert!(window.try_find("ordinary-page-body").is_none());
     });
 }

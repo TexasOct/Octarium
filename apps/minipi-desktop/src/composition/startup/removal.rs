@@ -1,21 +1,25 @@
 //! Background-only removal using the original release and writer receipts.
 use super::*;
-use minipi_api::{Command, CommandResult, Query, QueryResult, RequestHandle, RequestPoll};
+use minipi_api::{Command, CommandResult, Query, QueryResult, RequestHandle};
 use minipi_app_ui::client::NavigationRemoval;
 
 fn wait<T: Clone>(request: RequestHandle<T>, deadline: Instant) -> Result<T, String> {
-    loop {
-        match request.try_poll().map_err(|e| e.to_string())? {
-            RequestPoll::Ready(result) => return result.map_err(|e| e.to_string()),
-            RequestPoll::Pending if Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(2))
-            }
-            _ => return Err(
-                "workspace removal deadline exceeded; an admitted operation may still be settling"
-                    .into(),
-            ),
-        }
-    }
+    super::request_wait::wait(
+        request,
+        deadline,
+        "workspace removal deadline exceeded; an admitted operation may still be settling",
+    )
+}
+
+fn admit<T>(
+    submit: impl FnMut() -> Result<T, minipi_api::BackendError>,
+    deadline: Instant,
+) -> Result<T, String> {
+    super::request_wait::admit(
+        submit,
+        deadline,
+        "workspace removal admission deadline exceeded",
+    )
 }
 impl NativeStartupResources {
     pub(crate) fn remove_navigation_captured(
@@ -81,6 +85,8 @@ impl NativeStartupResources {
             }
         }
         let mut prepared = Vec::new();
+        let mut unobserved_preparation = false;
+        let mut persistence_started = false;
         let result = (|| -> Result<(), String> {
             for workspace in &request.workspaces {
                 let key = minipi_api::WorkspaceKey {
@@ -105,17 +111,30 @@ impl NativeStartupResources {
                         _ => return Err("workspace acquisition deadline exceeded".into()),
                     }
                 };
-                let preparation = match wait(
-                    handle
-                        .command(Command::PrepareWorkspaceReleaseBy {
-                            workspace: key,
+                let admission = admit(
+                    || {
+                        handle.command(Command::PrepareWorkspaceReleaseBy {
+                            workspace: key.clone(),
                             admission_deadline: deadline,
                         })
-                        .map_err(|e| e.to_string())?,
+                    },
                     deadline,
-                )? {
-                    CommandResult::Prepared(preparation) => preparation,
-                    _ => return Err("workspace release did not return a preparation".into()),
+                )?;
+                let preparation = match wait(admission.clone(), deadline) {
+                    Ok(CommandResult::Prepared(preparation)) => preparation,
+                    Err(error) => {
+                        unobserved_preparation = !matches!(
+                            admission.try_poll(),
+                            Ok(minipi_api::RequestPoll::Ready(Err(_)))
+                        );
+                        *effects |= unobserved_preparation;
+                        return Err(error);
+                    }
+                    _ => {
+                        unobserved_preparation = true;
+                        *effects = true;
+                        return Err("workspace release did not return a preparation".into());
+                    }
                 };
                 let valid = preparation.registry == authority;
                 prepared.push((handle, preparation, token, false));
@@ -125,20 +144,26 @@ impl NativeStartupResources {
             }
             for (handle, preparation, _, _) in &prepared {
                 wait(
-                    handle
-                        .command(Command::ApproveWorkspaceRelease {
-                            token: preparation.token.clone(),
-                            leases: preparation.leases.clone(),
-                        })
-                        .map_err(|e| e.to_string())?,
+                    admit(
+                        || {
+                            handle.command(Command::ApproveWorkspaceRelease {
+                                token: preparation.token.clone(),
+                                leases: preparation.leases.clone(),
+                            })
+                        },
+                        deadline,
+                    )?,
                     deadline,
                 )?;
                 match wait(
-                    handle
-                        .query(Query::ValidateWorkspaceRelease {
-                            token: preparation.token.clone(),
-                        })
-                        .map_err(|e| e.to_string())?,
+                    admit(
+                        || {
+                            handle.query(Query::ValidateWorkspaceRelease {
+                                token: preparation.token.clone(),
+                            })
+                        },
+                        deadline,
+                    )?,
                     deadline,
                 )? {
                     QueryResult::ReleaseValidated(current)
@@ -149,21 +174,37 @@ impl NativeStartupResources {
                 }
             }
             for (handle, preparation, _, committed) in &mut prepared {
+                let command = admit(
+                    || {
+                        handle.command(Command::CommitWorkspaceRelease {
+                            token: preparation.token.clone(),
+                        })
+                    },
+                    deadline,
+                )?;
                 *effects = true;
-                let command = handle
-                    .command(Command::CommitWorkspaceRelease {
-                        token: preparation.token.clone(),
-                    })
-                    .map_err(|e| e.to_string())?;
                 *committed = true;
-                wait(command, deadline)?;
+                if let Err(error) = wait(command.clone(), deadline) {
+                    if matches!(
+                        command.try_poll(),
+                        Ok(minipi_api::RequestPoll::Ready(Err(_)))
+                    ) {
+                        // A terminal refusal may still permit cancellation. The
+                        // backend token guard decides whether effects committed.
+                        *committed = false;
+                    }
+                    return Err(error);
+                }
                 loop {
                     let progress = wait(
-                        handle
-                            .query(Query::WorkspaceReleaseProgress {
-                                token: preparation.token.clone(),
-                            })
-                            .map_err(|e| e.to_string())?,
+                        admit(
+                            || {
+                                handle.query(Query::WorkspaceReleaseProgress {
+                                    token: preparation.token.clone(),
+                                })
+                            },
+                            deadline,
+                        )?,
                         deadline,
                     )?;
                     match progress {
@@ -215,6 +256,7 @@ impl NativeStartupResources {
                 .map(|p| p.id.clone())
                 .collect::<Vec<_>>();
             *effects = true;
+            persistence_started = true;
             let mut receipt = self
                 .0
                 .writer
@@ -287,16 +329,34 @@ impl NativeStartupResources {
                 .map_err(|e| e.to_string())?;
             Ok(())
         })();
-        if result.is_err() {
+        if let Err(mut error) = result {
+            let mut cancelled_all = !unobserved_preparation && !persistence_started;
             for (handle, preparation, _, committed) in prepared {
                 if !committed {
-                    let _ = handle.command(Command::CancelWorkspaceRelease {
-                        token: preparation.token,
-                    });
+                    let cancel = admit(
+                        || {
+                            handle.command(Command::CancelWorkspaceRelease {
+                                token: preparation.token.clone(),
+                            })
+                        },
+                        deadline,
+                    )
+                    .and_then(|request| wait(request, deadline));
+                    if let Err(cleanup) = cancel {
+                        cancelled_all = false;
+                        *effects = true;
+                        error.push_str(&format!("; release cancellation unresolved: {cleanup}"));
+                    }
+                } else {
+                    cancelled_all = false;
                 }
             }
+            if cancelled_all {
+                *effects = false;
+            }
+            return Err(error);
         }
-        result
+        Ok(())
     }
 }
 

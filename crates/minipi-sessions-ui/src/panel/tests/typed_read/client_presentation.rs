@@ -47,7 +47,8 @@ fn attach(fixture: &mut Fixture) {
 
 #[test]
 fn client_presentation_owns_observation_buffers_and_independent_draft_images() {
-    let mut fixture = Fixture::new();
+    // This case owns buffers, not adapter contention. Keep only its jobs ordered.
+    let mut fixture = Fixture::with_inline_jobs(true);
     fixture.open();
     let (cursor, snapshot) = observe(&mut fixture);
     let mut client = ClientPresentation::new(snapshot.summary.clone(), SessionsViewPolicy::Live);

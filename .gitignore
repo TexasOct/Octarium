@@ -3,3 +3,13 @@
 # Local agent settings and session artifacts
 .agents/
 .pi/
+
+/.pi/teams/state/
+/.pi/teams/cache/
+/.pi/teams/worktrees/
+/.pi/teams/imports/
+/.pi/teams/audit/
+!/.pi/teams/artifacts/
+!/.pi/teams/graphs/
+
+.DS_Store

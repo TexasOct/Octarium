@@ -197,6 +197,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .get_mut(id)
                 .expect("retained session")
                 .set_runtime_state(crate::domain::RuntimeState::Starting);
+            self.invalidate_opening_transition(id);
             match self.publish_session(id) {
                 Ok(()) => {
                     self.state

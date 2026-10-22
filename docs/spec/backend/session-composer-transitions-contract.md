@@ -36,6 +36,23 @@ Initialization preserves original Prompt identity, captured provider/model/think
 
 ### Visible input and restoration
 
+For an original typed Prompt completion, consume its pending client record by
+RequestId, require the same session incarnation, and do not restore a superseded
+prompt. A matching Delivered clears only the captured exact text/image payload;
+a terminal error restores the retained payload into its retained slot. Request
+consumption provides once-only handling here; queue recovery's `(operation,
+full lease)` deduplication is a separate protocol.
+
+Shared refusal `restore_payload` preserves current text verbatim when trimmed
+texts agree. Otherwise it uses returned text when the current text is blank,
+keeps current text when the return is blank, or joins current then returned text
+with `"\n\n"`, preserving their original whitespace. Images retain current order
+and append missing returned occurrences in returned order, taking the maximum
+multiplicity of each equal image, not the sum. This replaces the historical
+empty-original-slot-only refusal rule. It cannot erase newer input, restore an
+already accepted owner or authorize another transport send. Independent queue
+payloads retain their separate append/sum rules below.
+
 On resource-driven Steer/Follow-up to Prompt transition:
 
 1. Capture source text/images before writing a dirty editor back to storage.

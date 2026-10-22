@@ -40,6 +40,7 @@ pub(super) struct RetainedOpening {
     history_loading: bool,
     transitioned: bool,
     pub(super) history_error: Option<BackendError>,
+    deferred_catalog_diagnostics: Vec<String>,
 }
 
 enum Pending {
@@ -385,6 +386,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 resource.settings.catalog_error = Some(detail.to_owned());
                 resource.settings.fail(SettingsFailureKind::Read, detail);
             }
+            self.flush_catalog_diagnostics(&id);
             let _ = self.publish_session(&id);
         }
         for (_, pending) in std::mem::take(&mut self.state.opening.pending) {
@@ -946,6 +948,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 history_loading: false,
                 transitioned: false,
                 history_error: None,
+                deferred_catalog_diagnostics: Vec::new(),
             },
         );
         if let Some(path) = path {
@@ -1069,6 +1072,30 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         if loading {
             resource.settings.operation = operation;
         }
+        self.flush_catalog_diagnostics(&key.session);
+    }
+
+    /// Diagnostics belong to the accepted catalog attempt, independently of a
+    /// later Retry clearing its displayed error. Publish after history settles.
+    fn flush_catalog_diagnostics(&mut self, id: &SessionId) {
+        let opening = self.state.opening.sessions.get_mut(id).expect("opening");
+        if opening.history_loading || opening.deferred_catalog_diagnostics.is_empty() {
+            return;
+        }
+        let resource = self.state.sessions.get_mut(id).expect("resource");
+        let current = resource.transcript_revision().sources;
+        let current_catalog = opening.source_revision == current;
+        for message in std::mem::take(&mut opening.deferred_catalog_diagnostics) {
+            resource.apply_pi_event(crate::pi::protocol::PiEvent::Diagnostic {
+                message,
+                origin: crate::domain::DiagnosticOrigin::ModelDiscovery,
+            });
+        }
+        // Account only for our own diagnostic mutation; never rehabilitate a
+        // catalog that was already stale because authoritative sources changed.
+        if current_catalog {
+            opening.source_revision = resource.transcript_revision().sources;
+        }
     }
     fn retry_opening_history(&mut self, key: &SessionKey) {
         let Some(opening) = self.state.opening.sessions.get(&key.session) else {
@@ -1187,39 +1214,50 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(super) fn invalidate_opening_transitions(&mut self, changed: &mut Vec<SessionId>) {
         let ids: Vec<_> = self.state.opening.sessions.keys().cloned().collect();
         for id in ids {
-            let transitioning = self.state.runtime.is_starting(&id)
-                || self.opening_workspace_prepared(&self.state.workspace)
-                || self.state.runtime.generation(&id).is_some()
-                || self.state.sessions.get(&id).is_some_and(|resource| {
-                    !matches!(
-                        resource.close_phase(),
-                        crate::sessions::resource::ClosePhase::Open
-                    ) || resource.workspace_switch_prepared()
-                });
-            if !transitioning || self.state.opening.sessions[&id].transitioned {
-                continue;
-            }
-            let incarnation = self.state.opening.token();
-            let opening = self.state.opening.sessions.get_mut(&id).expect("opening");
-            opening.incarnation = incarnation;
-            self.state
-                .opening
-                .open_epochs
-                .insert(id.clone(), incarnation);
-            opening.transitioned = true;
-            changed.push(id.clone());
-            if opening.history_loading {
-                opening.history_loading = false;
-                opening.history_error = Some(session_error(
-                    &SessionKey {
-                        workspace: self.state.workspace.clone(),
-                        session: id,
-                    },
-                    ErrorCode::ReadFailed,
-                    "History load interrupted by session transition; Retry after returning to the session",
-                ));
+            if self.invalidate_opening_transition(&id) {
+                changed.push(id);
             }
         }
+    }
+
+    /// Finalizes an opening fence before publishing the transition it protects.
+    pub(super) fn invalidate_opening_transition(&mut self, id: &SessionId) -> bool {
+        let Some(opening) = self.state.opening.sessions.get(id) else {
+            return false;
+        };
+        let transitioning = self.state.runtime.is_starting(id)
+            || self.opening_workspace_prepared(&self.state.workspace)
+            || self.state.runtime.generation(id).is_some()
+            || self.state.sessions.get(id).is_some_and(|resource| {
+                !matches!(
+                    resource.close_phase(),
+                    crate::sessions::resource::ClosePhase::Open
+                ) || resource.workspace_switch_prepared()
+            });
+        if !transitioning || opening.transitioned {
+            return false;
+        }
+        let incarnation = self.state.opening.token();
+        let opening = self.state.opening.sessions.get_mut(id).expect("opening");
+        opening.incarnation = incarnation;
+        self.state
+            .opening
+            .open_epochs
+            .insert(id.clone(), incarnation);
+        opening.transitioned = true;
+        if opening.history_loading {
+            opening.history_loading = false;
+            opening.history_error = Some(session_error(
+                &SessionKey {
+                    workspace: self.state.workspace.clone(),
+                    session: id.clone(),
+                },
+                ErrorCode::ReadFailed,
+                "History load interrupted by session transition; Retry after returning to the session",
+            ));
+        }
+        self.flush_catalog_diagnostics(id);
+        true
     }
     pub(super) fn receive_opening(&mut self, changed: &mut Vec<SessionId>) {
         self.settle_history_previews();
@@ -1343,8 +1381,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             if loading {
                                 resource.settings.operation = operation;
                             }
-                            changed.push(key.session);
+                            changed.push(key.session.clone());
                         }
+                        self.flush_catalog_diagnostics(&key.session);
                         continue;
                     }
                     let resource = self.state.sessions.get_mut(&key.session).expect("resource");
@@ -1425,6 +1464,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                 Some(session_error(&key, ErrorCode::ReadFailed, detail));
                         }
                     }
+                    self.flush_catalog_diagnostics(&key.session);
                     self.check_opening_selection(&key);
                     changed.push(key.session);
                 }
@@ -1499,17 +1539,26 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             resource.settings.catalog_loaded = true;
                             resource.settings.catalog_error = None;
                             resource.settings.sync_local_levels();
+                            resource.settings.finish_explicit_recovery();
                             resource.settings.operation = None;
                             Ok(CommandResult::Applied { revision: 0 })
                         }
                         Err(detail) => {
                             resource.settings.catalog_error = Some(detail.clone());
+                            self.state
+                                .opening
+                                .sessions
+                                .get_mut(&key.session)
+                                .expect("opening")
+                                .deferred_catalog_diagnostics
+                                .push(detail.clone());
                             resource
                                 .settings
                                 .fail(SettingsFailureKind::Read, detail.clone());
                             Err(session_error(&key, ErrorCode::ReadFailed, detail))
                         }
                     };
+                    self.flush_catalog_diagnostics(&key.session);
                     if let Some(completion) = completion {
                         self.complete_opening_command(completion, result);
                     }

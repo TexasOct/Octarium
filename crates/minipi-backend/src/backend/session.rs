@@ -542,14 +542,24 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
         match intent {
             SettingsIntent::Refresh | SettingsIntent::Retry => {
-                if self.state.runtime.generation(&session.session).is_some() {
-                    return self.refresh_attached_settings(&session);
+                let result = if self.state.runtime.generation(&session.session).is_some() {
+                    self.refresh_attached_settings(&session)
+                } else {
+                    // Read the workspace's offline model/thinking catalog without
+                    // starting Pi, then publish the refreshed snapshot. A read
+                    // failure is recorded on the settings and reported as a typed
+                    // error rather than a fabricated success.
+                    self.refresh_settings_catalog(&session)
+                };
+                if result.is_ok() {
+                    self.state
+                        .sessions
+                        .get_mut(&session.session)
+                        .expect("validated session")
+                        .settings
+                        .arm_explicit_recovery();
                 }
-                // Read the workspace's offline model/thinking catalog without
-                // starting Pi, then publish the refreshed snapshot. A read
-                // failure is recorded on the settings and reported as a typed
-                // error rather than a fabricated success.
-                self.refresh_settings_catalog(&session)
+                result
             }
             SettingsIntent::Model(choice) => {
                 // Model switches wait for the owned turn to finish, including
@@ -1012,6 +1022,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     }
 
     pub(super) fn remove_session(&mut self, id: &SessionId) -> Result<(), BackendError> {
+        if self.state.queue_reconciliation.retains_session(id) {
+            return Err(BackendError::new(
+                ErrorCode::Busy,
+                "queue reconciliation or recovery handoff remains owned",
+            ));
+        }
         self.reject_prompt(id, ErrorCode::NotOpen, "session closed");
         self.state.opening.sessions.remove(id);
         self.state.opening.open_epochs.remove(id);

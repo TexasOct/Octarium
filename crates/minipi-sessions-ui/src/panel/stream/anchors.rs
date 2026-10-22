@@ -2,11 +2,12 @@ use super::information::{self, FrameStamp};
 use super::layout;
 #[cfg(test)]
 use super::presentation::SectionKind;
-use super::presentation::{DisplayBody, DisplayRow, InformationKind, SourceKey};
+use super::presentation::{DisplayBody, DisplayRow, SourceKey};
 use super::{MaterialTokens, RuntimeState, SessionNotice, SessionPanel, SessionResource};
 use crate::i18n::message::{MessageId, UiText, UiValue};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::StyledExt as _;
+use gpui_kit::component::scroll::{ScrollableElement as _, ScrollableMask};
 use gpui_kit::{
     Context, Entity, InteractiveElement as _, IntoElement, ListOffset, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div, px,
@@ -75,7 +76,7 @@ pub(super) fn render_conversation(
                 .child(panel.scroller.clone()),
         );
     }
-    let projection = panel.presentation.clone();
+    let projection = panel.activity_groups.clone();
     let rows = resource.clone();
     let file_host = panel
         .file_open_sink
@@ -116,6 +117,19 @@ pub(super) fn render_conversation(
         .read(cx)
         .settings()
         .is_some_and(|settings| settings.operation.is_none());
+    let navigation = panel.scroller.read(cx).scrollbar_handle();
+    let information_rows = std::rc::Rc::new(super::stream_render::InformationRows {
+        resource: resource.clone(),
+        panel: weak_panel.clone(),
+        locale: locale.clone(),
+        geometry: geometry.clone(),
+        focus: selection_focus.clone(),
+        open_image: open_image.clone(),
+        file_host: file_host.clone(),
+        retry_enabled: diagnostic_retry_enabled,
+        scrolls: panel.detail_scrolls.clone(),
+        navigation: navigation.clone(),
+    });
     let row_render_observer = panel.row_render_observer.clone();
     #[cfg(test)]
     let rendered_rows = panel.rendered_rows.clone();
@@ -136,6 +150,7 @@ pub(super) fn render_conversation(
                     // Hold one shared projection borrow for the whole row build.
                     // The row used to copy its `DisplayBody` and section vectors
                     // on every visible repaint.
+                    let shared_projection = projection.clone();
                     let projection = projection.borrow();
                     let stamp = FrameStamp {
                         navigation: scroller
@@ -164,88 +179,179 @@ pub(super) fn render_conversation(
                     let disclosure = gpui_kit::SharedString::from(row.key.disclosure());
                     let expanded = rows.read(cx).is_expanded(&disclosure);
                     let tokens = MaterialTokens::current(cx);
-                    let body = match &row.body {
-                        DisplayBody::Information(info) => {
-                            let retry = match &info.kind {
-                                InformationKind::Diagnostic(origin) if origin.is_retryable() => {
-                                    let weak = weak_panel.clone();
-                                    Some(information::DiagnosticRetry {
-                                        enabled: diagnostic_retry_enabled,
-                                        action: std::rc::Rc::new(move |_window, cx| {
-                                            let _ = weak.update(cx, |panel, cx| {
-                                                panel.retry_model_discovery(cx);
-                                                cx.notify();
-                                            });
-                                        }),
-                                    })
-                                }
-                                _ => None,
-                            };
-                            let resource = rows.clone();
-                            let key = row.key;
-                            let weak = weak_panel.clone();
-                            information::render_with_file_host(
-                                row,
-                                expanded,
-                                information::InformationStyle {
-                                    tokens: &tokens,
-                                    mono: cx.theme().mono_font_family.clone(),
-                                    selection_focus: &selection_focus,
-                                    open_image: open_image.clone(),
-                                },
-                                &locale,
-                                geometry.clone(),
-                                stamp,
-                                file_host.clone(),
-                                retry,
-                                move |_, _, cx| {
-                                    resource.update(cx, |resource, cx| {
-                                        let next = !resource.is_expanded(&key.disclosure());
-                                        resource.set_expanded(key.disclosure(), next);
-                                        cx.notify();
-                                    });
-                                    let _ = weak.update(cx, |panel, cx| {
-                                        let index = panel
-                                            .presentation
-                                            .borrow()
-                                            .rows
-                                            .iter()
-                                            .position(|r| r.key == key);
-                                        if let Some(index) = index {
-                                            panel.scroller.update(cx, |state, cx| {
-                                                state.remeasure_items(index..index + 1, cx);
-                                            });
-                                        }
-                                        panel.geometry.borrow_mut().remove(&key);
-                                        cx.notify();
-                                    });
-                                },
-                            )
-                            .into_any_element()
-                        }
-                        DisplayBody::Prose { role, blocks } => super::rows::prose_row_with_images(
-                            role,
-                            blocks,
+                    let body = if let Some(group) = projection.headers.get(&row.key) {
+                        let weak = weak_panel.clone();
+                        let key = row.key;
+                        let header = information::render_group(
+                            row,
+                            group,
+                            expanded,
                             &tokens,
                             &locale,
-                            cx.theme().mono_font_family.clone(),
-                            file_host.clone(),
-                            open_image.clone(),
-                        )
-                        .1
-                        .into_any_element(),
-                        DisplayBody::Placeholder => {
-                            super::rows::working_placeholder_row(&tokens, &locale)
+                            move |_, _, cx| {
+                                let _ = weak.update(cx, |panel, cx| {
+                                    panel.toggle_activity_group(key, cx);
+                                });
+                            },
+                        );
+                        let mut chain = div().v_flex().w_full().min_w_0().child(header);
+                        if expanded {
+                            let nested_scrollbar = navigation.for_handle(group.scroll.clone());
+                            let height =
+                                super::groups::viewport_height(&group.scroll, group.children.len());
+                            let measured_scroll = group.scroll.clone();
+                            let child_count = group.children.len();
+                            let measured_panel = weak_panel.clone();
+                            let nested_projection = shared_projection;
+                            let renderer = information_rows.clone();
+                            let inner =
+                                gpui_kit::list(group.scroll.clone(), move |index, _, cx| {
+                                    let projection = nested_projection.borrow();
+                                    let Some(group) = projection.headers.get(&key) else {
+                                        return div().into_any_element();
+                                    };
+                                    let row = &group.children[index];
+                                    let expanded = renderer
+                                        .resource
+                                        .read(cx)
+                                        .is_expanded(&row.key.disclosure());
+                                    let compatibility_id = row
+                                        .sources
+                                        .first()
+                                        .and_then(|source| source.timeline_index)
+                                        .filter(|_| {
+                                            row.sources
+                                                .first()
+                                                .is_some_and(|source| source.block_index == 0)
+                                        })
+                                        .map(super::rows::row_key)
+                                        .unwrap_or_else(|| {
+                                            format!("session-display-row-{}", row.key.0)
+                                        });
+                                    div()
+                                        .id(compatibility_id)
+                                        .test_support()
+                                        .w_full()
+                                        .min_w_0()
+                                        .child(
+                                            div()
+                                                .id(row.key.disclosure())
+                                                .test_support()
+                                                .aria_expanded(expanded)
+                                                .w_full()
+                                                .min_w_0()
+                                                .child(renderer.render(
+                                                    row,
+                                                    FrameStamp {
+                                                        revision: projection.revision,
+                                                        ..stamp
+                                                    },
+                                                    cx,
+                                                )),
+                                        )
+                                        .pb(crate::theme::spacing::XS)
+                                        .into_any_element()
+                                })
+                                .size_full()
+                                .min_w_0()
+                                .min_h_0();
+                            chain = chain.child(
+                                div()
+                                    .id(format!("{}-chain-viewport", key.disclosure()))
+                                    .test_support()
+                                    .relative()
+                                    .w_full()
+                                    .min_w_0()
+                                    .h(height)
+                                    .overflow_hidden()
+                                    .child(inner)
+                                    .child(
+                                        gpui_kit::canvas(
+                                            move |_, _, cx| {
+                                                // This sibling runs after the nested list releases its
+                                                // layout borrow; never read it from a child row probe.
+                                                if super::groups::viewport_height(
+                                                    &measured_scroll,
+                                                    child_count,
+                                                ) != height
+                                                {
+                                                    let panel = measured_panel.clone();
+                                                    cx.defer(move |cx| {
+                                                        let _ = panel.update(cx, |panel, cx| {
+                                                            let index = panel
+                                                                .activity_groups
+                                                                .borrow()
+                                                                .rows
+                                                                .iter()
+                                                                .position(|row| row.key == key);
+                                                            if let Some(index) = index {
+                                                                panel.scroller.update(
+                                                                    cx,
+                                                                    |state, cx| {
+                                                                        state.remeasure_items(
+                                                                            index..index + 1,
+                                                                            cx,
+                                                                        );
+                                                                    },
+                                                                );
+                                                            }
+                                                            cx.notify();
+                                                        });
+                                                    });
+                                                }
+                                            },
+                                            |_, _, _, _| {},
+                                        )
+                                        .absolute()
+                                        .size_full(),
+                                    )
+                                    .vertical_scrollbar(&nested_scrollbar)
+                                    .child(
+                                        ScrollableMask::new(
+                                            gpui_kit::Axis::Vertical,
+                                            &nested_scrollbar,
+                                        )
+                                        .id(format!("{}-chain-mask", key.disclosure())),
+                                    ),
+                            );
+                        }
+                        chain.into_any_element()
+                    } else {
+                        match &row.body {
+                            DisplayBody::WorkDuration(elapsed) => {
+                                super::work_time::completed_row(*elapsed, &tokens, &locale)
+                                    .into_any_element()
+                            }
+                            DisplayBody::Information(_) => information_rows.render(row, stamp, cx),
+                            DisplayBody::Prose { role, blocks } => {
+                                super::rows::prose_row_with_images(
+                                    role,
+                                    blocks,
+                                    &tokens,
+                                    &locale,
+                                    cx.theme().mono_font_family.clone(),
+                                    file_host.clone(),
+                                    open_image.clone(),
+                                )
                                 .1
                                 .into_any_element()
+                            }
+                            DisplayBody::Placeholder => {
+                                super::rows::working_placeholder_row(&tokens, &locale)
+                                    .1
+                                    .into_any_element()
+                            }
                         }
                     };
-                    let compatibility_id = row
-                        .sources
-                        .first()
-                        .and_then(|s| s.timeline_index)
-                        .filter(|_| row.sources.first().is_some_and(|s| s.block_index == 0))
-                        .map(super::rows::row_key)
+                    let compatibility_id = (!projection.headers.contains_key(&row.key))
+                        .then(|| {
+                            row.sources
+                                .first()
+                                .and_then(|s| s.timeline_index)
+                                .filter(|_| row.sources.first().is_some_and(|s| s.block_index == 0))
+                                .map(super::rows::row_key)
+                        })
+                        .flatten()
                         .unwrap_or_else(|| format!("session-display-row-{}", row.key.0));
                     let mut observed = div()
                         .id(compatibility_id)
@@ -256,7 +362,9 @@ pub(super) fn render_conversation(
                     if matches!(&row.body, DisplayBody::Information(info) if info.expandable) {
                         observed = observed.aria_expanded(expanded);
                     }
-                    if !matches!(row.body, DisplayBody::Information(_)) {
+                    if projection.headers.contains_key(&row.key)
+                        || !matches!(row.body, DisplayBody::Information(_))
+                    {
                         observed = observed.relative().child(information::row_probe(
                             row.key,
                             stamp,
@@ -310,11 +418,12 @@ pub(super) fn restored_anchor(
     let row = old.get(offset.item_ix)?;
     if let Some(index) = new.iter().position(|r| {
         r.key == row.key
-            && r.sources.len() == row.sources.len()
-            && r.sources
-                .iter()
-                .zip(&row.sources)
-                .all(|(a, b)| a.key == b.key && a.block_index == b.block_index)
+            && (super::groups::ActivityGroups::is_header(row.key)
+                || (r.sources.len() == row.sources.len()
+                    && r.sources
+                        .iter()
+                        .zip(&row.sources)
+                        .all(|(a, b)| a.key == b.key && a.block_index == b.block_index)))
     }) {
         return Some(ListOffset {
             item_ix: index,
@@ -324,7 +433,7 @@ pub(super) fn restored_anchor(
     let intended = intended.or_else(|| primary(row));
     if let Some(index) = intended.and_then(|source| {
         new.iter()
-            .position(|r| r.sources.iter().any(|s| s.key == source))
+            .rposition(|r| r.sources.iter().any(|s| s.key == source))
     }) {
         return Some(ListOffset {
             item_ix: index,
@@ -336,7 +445,7 @@ pub(super) fn restored_anchor(
         .skip(offset.item_ix + 1)
         .chain(old[..offset.item_ix].iter().rev())
     {
-        if let Some(index) = new.iter().position(|r| {
+        if let Some(index) = new.iter().rposition(|r| {
             r.sources
                 .iter()
                 .any(|s| neighbor.sources.iter().any(|old| old.key == s.key))
@@ -351,6 +460,32 @@ pub(super) fn restored_anchor(
 }
 
 impl SessionPanel {
+    pub(super) fn remeasure_information(
+        &mut self,
+        key: super::presentation::DisplayKey,
+        cx: &mut Context<Self>,
+    ) {
+        let groups = self.activity_groups.borrow();
+        let parent = groups.headers.iter().find_map(|(parent, group)| {
+            let index = group.children.iter().position(|row| row.key == key)?;
+            group.scroll.remeasure_items(index..index + 1);
+            Some(*parent)
+        });
+        let outer = groups
+            .rows
+            .iter()
+            .position(|row| Some(row.key) == parent || row.key == key);
+        if let Some(index) = outer {
+            self.scroller.update(cx, |state, cx| {
+                state.remeasure_items(index..index + 1, cx);
+            });
+        }
+        self.geometry.borrow_mut().remove(&key);
+        if let Some(parent) = parent {
+            self.geometry.borrow_mut().remove(&parent);
+        }
+        cx.notify();
+    }
     /// Root's default Copy trims the selection; payload whitespace is source data.
     pub(super) fn copy_details(
         &mut self,
@@ -377,7 +512,11 @@ impl SessionPanel {
             (
                 read.sources,
                 read.stream,
-                (read.phase.clone(), read.streaming_hidden),
+                (
+                    read.phase.clone(),
+                    read.streaming_hidden,
+                    read.work_started_at,
+                ),
             )
         };
         if self.migrated_legacy
@@ -408,8 +547,13 @@ impl SessionPanel {
                 state.viewport_bounds(),
             )
         };
-        let old_revision = self.presentation.borrow().revision;
-        let anchor = self.presentation.borrow().rows.get(offset.item_ix).cloned();
+        let old_revision = self.activity_groups.borrow().revision;
+        let anchor = self
+            .activity_groups
+            .borrow()
+            .rows
+            .get(offset.item_ix)
+            .cloned();
         let mut intended = self
             .navigation_source
             .filter(|(_, epoch)| *epoch == navigation)
@@ -455,21 +599,75 @@ impl SessionPanel {
                 })
                 .map(|(key, _)| *key);
         }
+        // A tool's own detail scroll can move Output past the visible reading
+        // boundary even while its group header remains at the same outer row.
+        if valid_geometry {
+            for group in self.activity_groups.borrow_mut().headers.values_mut() {
+                let offset = group.scroll.logical_scroll_top();
+                group.anchor_source = group.children.get(offset.item_ix).and_then(|row| {
+                    self.navigation_source
+                        .filter(|(_, epoch)| *epoch == navigation)
+                        .map(|(source, _)| source)
+                        .filter(|source| row.sources.iter().any(|s| s.key == *source))
+                        .or_else(|| {
+                            let measured = measurements
+                                .get(&row.key)
+                                .filter(|g| g.stamp == stamp && g.expanded)?;
+                            let boundary = self
+                                .detail_scrolls
+                                .borrow()
+                                .get(&row.key)
+                                .map(|scroll| scroll.bounds().top())
+                                .unwrap_or(group.scroll.viewport_bounds().top())
+                                .max(group.scroll.viewport_bounds().top())
+                                .max(viewport.top());
+                            measured
+                                .sections
+                                .iter()
+                                .filter(|(_, bounds)| {
+                                    bounds.top() <= boundary && bounds.bottom() > boundary
+                                })
+                                .max_by(|(_, a), (_, b)| {
+                                    a.top()
+                                        .partial_cmp(&b.top())
+                                        .unwrap_or(std::cmp::Ordering::Equal)
+                                })
+                                .map(|(source, _)| *source)
+                        })
+                });
+            }
+        }
         let offscreen_rows: std::collections::HashSet<_> = if after_layout && valid_geometry {
             let state = self.scroller.read(cx);
-            self.presentation
-                .borrow()
-                .rows
-                .iter()
-                .enumerate()
-                .filter_map(|(index, row)| {
-                    (index < offset.item_ix
-                        || state
-                            .bounds_for_item(index)
-                            .is_some_and(|bounds| bounds.top() >= viewport.bottom()))
-                    .then_some(row.key)
-                })
-                .collect()
+            let groups = self.activity_groups.borrow();
+            let mut offscreen = std::collections::HashSet::new();
+            for (index, row) in groups.rows.iter().enumerate() {
+                let outside = index < offset.item_ix
+                    || state
+                        .bounds_for_item(index)
+                        .is_some_and(|bounds| bounds.top() >= viewport.bottom());
+                if outside {
+                    offscreen.insert(row.key);
+                }
+                if let Some(group) = groups.headers.get(&row.key) {
+                    let inner = group.scroll.viewport_bounds();
+                    let top = inner.top().max(viewport.top());
+                    let bottom = inner.bottom().min(viewport.bottom());
+                    let inner_offset = group.scroll.logical_scroll_top();
+                    for (child, row) in group.children.iter().enumerate() {
+                        if outside
+                            || (inner.size.height > px(0.)
+                                && (child < inner_offset.item_ix
+                                    || group.scroll.bounds_for_item(child).is_some_and(|bounds| {
+                                        bounds.bottom() <= top || bounds.top() >= bottom
+                                    })))
+                        {
+                            offscreen.insert(row.key);
+                        }
+                    }
+                }
+            }
+            offscreen
         } else {
             Default::default()
         };
@@ -477,6 +675,9 @@ impl SessionPanel {
             let Some(read) = self.resource.read(cx).transcript_read() else {
                 return;
             };
+            // A hidden child has no visible subsection to protect. Pairing it
+            // can update the group header without absorbing a visible Output.
+            let groups = self.activity_groups.borrow();
             self.presentation
                 .borrow_mut()
                 .update_read(read, |call, result| {
@@ -489,6 +690,9 @@ impl SessionPanel {
                     // Missing probes include uncached/offscreen rows. Conservatively
                     // wait for a mounted frame instead of guessing their heights.
                     [call, result].iter().all(|row| {
+                        if groups.hidden.contains(&row.key) {
+                            return true;
+                        }
                         // ListState's current logical top proves preceding rows
                         // have left the viewport, even when their probes predate
                         // the navigation epoch. Measured list bounds prove the
@@ -518,6 +722,10 @@ impl SessionPanel {
         if self.migrated_legacy
             && let Some(changed_rows) = changed_rows
         {
+            let changed_rows = self
+                .activity_groups
+                .borrow_mut()
+                .refresh(&self.presentation.borrow().rows, &changed_rows);
             self.scroller.update(cx, |scroller, cx| {
                 for index in changed_rows {
                     scroller.remeasure_items(index..index + 1, cx);
@@ -529,7 +737,7 @@ impl SessionPanel {
             } else {
                 anchor.map(|row| RestoreRequest {
                     key: row.key,
-                    revision: self.presentation.borrow().revision,
+                    revision: self.activity_groups.borrow().revision,
                     navigation,
                     width: viewport.size.width,
                     expanded: self.resource.read(cx).is_expanded(&row.key.disclosure()),
@@ -606,11 +814,77 @@ impl SessionPanel {
                 }
             }
         });
+        self.detail_scrolls
+            .borrow_mut()
+            .retain(|key, _| retained.contains(&key.disclosure()));
         self.tracked_disclosures = retained;
         self.migrated_legacy = true;
         if !changed {
             return;
         }
+        let old = self.activity_groups.borrow().rows.clone();
+        let inherited = self.activity_groups.borrow_mut().rebuild(&new, |key| {
+            self.resource.read(cx).is_expanded(&key.disclosure())
+        });
+        self.resource.update(cx, |resource, _| {
+            for key in inherited {
+                resource.set_expanded(key.disclosure(), true);
+            }
+            let groups = self.activity_groups.borrow();
+            for row in &old {
+                if super::groups::ActivityGroups::is_header(row.key)
+                    && !groups.headers.contains_key(&row.key)
+                {
+                    resource.set_expanded(row.key.disclosure(), false);
+                }
+            }
+        });
+        self.apply_visible_rows(old, offset, following, navigation, viewport, intended, cx);
+    }
+
+    pub(super) fn toggle_activity_group(
+        &mut self,
+        key: super::presentation::DisplayKey,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.activity_groups.borrow().headers.contains_key(&key) {
+            return;
+        }
+        let state = self.scroller.read(cx);
+        let (offset, navigation, viewport) = (
+            state.logical_scroll_top(),
+            state.navigation(),
+            state.viewport_bounds(),
+        );
+        let old = self.activity_groups.borrow().rows.clone();
+        self.resource.update(cx, |resource, cx| {
+            let next = !resource.is_expanded(&key.disclosure());
+            resource.set_expanded(key.disclosure(), next);
+            cx.notify();
+        });
+        self.activity_groups
+            .borrow_mut()
+            .rebuild(&self.presentation.borrow().rows, |key| {
+                self.resource.read(cx).is_expanded(&key.disclosure())
+            });
+        // An explicit disclosure keeps the clicked header in place, even when
+        // it used to be the live edge of a long chain.
+        self.apply_visible_rows(old, offset, false, navigation, viewport, None, cx);
+        cx.notify();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn apply_visible_rows(
+        &mut self,
+        old: Vec<DisplayRow>,
+        offset: ListOffset,
+        following: bool,
+        navigation: u64,
+        viewport: gpui_kit::Bounds<gpui_kit::Pixels>,
+        intended: Option<SourceKey>,
+        cx: &mut Context<Self>,
+    ) {
+        let new = &self.activity_groups.borrow().rows;
         let mut prefix = 0;
         while prefix < old.len().min(new.len()) && old[prefix].key == new[prefix].key {
             prefix += 1;
@@ -621,7 +895,7 @@ impl SessionPanel {
         {
             suffix += 1;
         }
-        let restore = restored_anchor(&old, &new, offset, intended);
+        let restore = restored_anchor(&old, new, offset, intended);
         let old_by_key: std::collections::HashMap<_, _> =
             old.iter().map(|row| (row.key, row)).collect();
         self.scroller.update(cx, |state, cx| {
@@ -649,7 +923,7 @@ impl SessionPanel {
                 .and_then(|offset| new.get(offset.item_ix))
                 .map(|row| RestoreRequest {
                     key: row.key,
-                    revision: self.presentation.borrow().revision,
+                    revision: self.activity_groups.borrow().revision,
                     navigation,
                     width: viewport.size.width,
                     expanded: self.resource.read(cx).is_expanded(&row.key.disclosure()),
@@ -674,16 +948,16 @@ impl SessionPanel {
             return;
         }
         self.frame_pending = true;
-        let revision = self.presentation.borrow().revision;
+        let revision = self.activity_groups.borrow().revision;
         let navigation = self.scroller.read(cx).navigation();
         let window_size = window.viewport_size();
         cx.on_next_frame(window, move |panel, window, cx| {
             panel.frame_pending = false;
             if !panel.active
-                || panel.presentation.borrow().revision != revision
+                || panel.activity_groups.borrow().revision != revision
                 || panel.scroller.read(cx).navigation() != navigation
             {
-                let current = panel.presentation.borrow().revision;
+                let current = panel.activity_groups.borrow().revision;
                 let navigation = panel.scroller.read(cx).navigation();
                 if panel.restore_request.as_ref().is_some_and(|request| {
                     !panel.active || request.revision != current || request.navigation != navigation
@@ -717,7 +991,7 @@ impl SessionPanel {
                     && request.navigation == navigation
                     && (viewport.size.width == px(0.) || viewport.size.width == request.width)
                     && panel
-                        .presentation
+                        .activity_groups
                         .borrow()
                         .rows
                         .get(actual.item_ix)
@@ -744,7 +1018,21 @@ impl SessionPanel {
                 if !valid {
                     panel.restore_request = None;
                 } else if mounted {
-                    panel.verified_anchor = Some((request.key, actual));
+                    let clamped = ListOffset {
+                        offset_in_item: actual.offset_in_item.min(
+                            scroller
+                                .bounds_for_item(actual.item_ix)
+                                .map_or(actual.offset_in_item, |bounds| bounds.size.height),
+                        ),
+                        ..actual
+                    };
+                    let key = request.key;
+                    if clamped.offset_in_item != actual.offset_in_item {
+                        panel.scroller.update(cx, |state, cx| {
+                            state.scroll_to(clamped, cx);
+                        });
+                    }
+                    panel.verified_anchor = Some((key, clamped));
                     panel.restore_request = None;
                 } else if let Some(request) = panel.restore_request.as_mut()
                     && request.geometry_retries > 0
@@ -771,7 +1059,23 @@ impl SessionPanel {
             .presentation
             .borrow()
             .source_location(timeline_index, block_index)?;
+        let parent = self.activity_groups.borrow().parent(index);
+        if let Some(parent) = parent
+            && !self.resource.read(cx).is_expanded(&parent.disclosure())
+        {
+            self.toggle_activity_group(parent, cx);
+        }
+        if let Some(parent) = parent {
+            let groups = self.activity_groups.borrow();
+            if let Some(group) = groups.headers.get(&parent) {
+                group.scroll.scroll_to(ListOffset {
+                    item_ix: index - group.range.start,
+                    offset_in_item: px(0.),
+                });
+            }
+        }
         let row = &self.presentation.borrow().rows[index];
+        let index = self.activity_groups.borrow().location(index)?;
         self.navigation_source = row
             .sources
             .iter()
@@ -782,7 +1086,7 @@ impl SessionPanel {
             .borrow()
             .get(&row.key)
             .filter(|g| {
-                g.stamp.revision == self.presentation.borrow().revision
+                g.stamp.revision == self.activity_groups.borrow().revision
                     && g.stamp.navigation == self.scroller.read(cx).navigation()
                     && g.stamp.mount == self.mount_revision
                     && g.expanded == self.resource.read(cx).is_expanded(&row.key.disclosure())

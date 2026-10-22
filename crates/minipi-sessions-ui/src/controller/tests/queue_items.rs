@@ -1,8 +1,8 @@
 use super::super::{QueueAction, QueueTarget};
 use super::{
-    ComposerMode, Instant, Probe, RuntimeCommandError, SessionId, TestAppContext, Value,
-    VisualTestContext, attach, drain_all, generation, json, open, pi_event, probe, push_event,
-    resource_entity, response_event, run_jobs,
+    ComposerMode, Instant, Probe, RuntimeCommandError, SessionId, TestAppContext,
+    VisualTestContext, attach, generation, json, open, pi_event, probe, push_event,
+    resource_entity, response_event, run_jobs, settle_backend as drain_all,
 };
 use minipi_api::identity::{QueueItemId, RuntimeLease};
 use minipi_domain::session::PromptImage;
@@ -15,63 +15,93 @@ fn image(data: &str) -> PromptImage {
     }
 }
 
+#[gpui_kit::test]
+fn d_expired_clear_late_recovery_requires_a_fresh_close_gesture(cx: &mut TestAppContext) {
+    use super::super::CloseDecisionStatus;
+    let (p, cx) = probe(cx);
+    let id = SessionId::new("late-clear-fresh-close");
+    open(&p, cx, &id.0);
+    attach(&p, cx, &id);
+    let target = queued(
+        &p,
+        cx,
+        &id,
+        " exact \n",
+        vec![image("YWJj")],
+        ComposerMode::Steer,
+    );
+    p.controller
+        .borrow_mut()
+        .queue_action(&id, target, QueueAction::Delete, cx)
+        .unwrap();
+    p.controller
+        .borrow_mut()
+        .request_close(&id, Instant::now(), cx);
+    drain_all(&p, cx);
+    let key = p.controller.borrow().backend_close_key(&id).unwrap();
+    assert!(
+        matches!(p.controller.borrow().backend_close_status(&key), Some(CloseDecisionStatus::Refused(error)) if error.code == minipi_api::ErrorCode::Busy)
+    );
+    // Real Backend expiry under the original30s clock, with the clear held.
+    std::thread::sleep(std::time::Duration::from_secs(30));
+    drain_all(&p, cx);
+    assert!(p.owner.runtime.lock().unwrap().stop_calls.is_empty());
+    clear_reply(&p, cx, &id, &["exact"], &[]);
+    drain_all(&p, cx);
+    resource_entity(&p, &id).read_with(cx, |r, _| {
+        assert_eq!(r.drafts().steer, " exact \n");
+        assert_eq!(r.drafts().steer_images, vec![image("YWJj")]);
+    });
+    assert!(matches!(
+        p.controller.borrow().backend_close_status(&key),
+        Some(CloseDecisionStatus::Refused(_))
+    ));
+    assert!(
+        p.owner.runtime.lock().unwrap().stop_calls.is_empty(),
+        "late clear never replays the refused close"
+    );
+    assert_eq!(
+        p.owner
+            .runtime
+            .lock()
+            .unwrap()
+            .commands
+            .iter()
+            .filter(|c| c["type"] == "clear_queue")
+            .count(),
+        1
+    );
+    assert!(!any_abort(&p));
+    // Dismiss the refused old gesture, then issue a genuinely new close with
+    // its own lifetime. No old admission deadline is renewed by late proof.
+    assert!(p.controller.borrow_mut().cancel_close_intent(&key, cx));
+    drain_all(&p, cx);
+    p.controller
+        .borrow_mut()
+        .request_close(&id, Instant::now(), cx);
+    drain_all(&p, cx);
+    let fresh_key = p.controller.borrow().backend_close_key(&id).unwrap();
+    assert_ne!(fresh_key, key);
+    let Some(CloseDecisionStatus::Prepared { token, lease }) =
+        p.controller.borrow().backend_close_status(&fresh_key)
+    else {
+        panic!("fresh close preparation");
+    };
+    assert_eq!(lease.as_ref().unwrap().generation, generation(&p, &id));
+    p.controller
+        .borrow_mut()
+        .commit_prepared_close(&fresh_key, &token, &lease, Instant::now(), cx)
+        .unwrap();
+    drain_all(&p, cx);
+    assert!(!p.controller.borrow().sessions.contains_key(&id));
+    assert_eq!(p.owner.runtime.lock().unwrap().stop_calls.len(), 1);
+    assert!(!any_abort(&p));
+}
+
 /// Answers the attached runtime's outstanding settings read so the retained
 /// observation reports no settings operation in flight.
 fn settle_startup(p: &Probe, id: &SessionId, cx: &mut VisualTestContext) {
-    for _ in 0..4 {
-        let pending = resource_entity(p, id).read_with(cx, |resource, _| {
-            resource
-                .settings()
-                .is_some_and(|settings| settings.operation.is_some())
-        });
-        if !pending {
-            return;
-        }
-        let Some(live) = probe_generation(p, id) else {
-            return;
-        };
-        let (kind, request) = {
-            let runtime = p.owner.runtime.lock().expect("fake runtime");
-            let command = runtime
-                .commands
-                .iter()
-                .rev()
-                .find(|command| {
-                    matches!(
-                        command["type"].as_str(),
-                        Some("get_state" | "get_available_thinking_levels" | "get_entries")
-                    )
-                })
-                .expect("a settings read was delivered");
-            (
-                command["type"].as_str().unwrap().to_owned(),
-                command["id"].as_str().unwrap().to_owned(),
-            )
-        };
-        let data: Value = match kind.as_str() {
-            "get_state" => json!({
-                "sessionId": id.0,
-                "model": {"provider":"p","id":"a","name":"A","reasoning":false},
-                "thinkingLevel": "off"
-            }),
-            "get_available_thinking_levels" => json!({"levels":["off"]}),
-            _ => json!({"entries":[],"leafId":null}),
-        };
-        push_event(
-            p,
-            response_event(id, live, Some(&request), &kind, true, Some(data), None),
-        );
-        drain_all(p, cx);
-    }
-}
-
-fn probe_generation(p: &Probe, id: &SessionId) -> Option<u64> {
-    let runtime = p.owner.runtime.lock().ok()?;
-    runtime
-        .running
-        .get(id)
-        .or_else(|| runtime.reserved.get(id))
-        .copied()
+    super::settle_settings(p, id, cx);
 }
 
 /// The runtime is live, settled and free of settings work before a queued
@@ -82,6 +112,7 @@ fn live_turn(p: &Probe, id: &SessionId, cx: &mut VisualTestContext) {
         pi_event(id, generation(p, id), super::PiEvent::AgentStart),
         cx,
     );
+    super::expect_runtime_state(p, cx, id, super::RuntimeState::Running);
 }
 
 fn queued(
@@ -93,6 +124,14 @@ fn queued(
     mode: ComposerMode,
 ) -> QueueTarget {
     live_turn(p, id, cx);
+    let prior_items = resource_entity(p, id).read_with(cx, |r, _| {
+        r.snapshot()
+            .unwrap()
+            .queue
+            .iter()
+            .map(|item| item.item.clone())
+            .collect::<Vec<_>>()
+    });
     resource_entity(p, id).update(cx, |r, _| r.set_composer_mode(mode));
     p.controller
         .borrow_mut()
@@ -113,13 +152,60 @@ fn queued(
             None,
         ),
     );
+    let mut item = None;
+    for _ in 0..16 {
+        drain_all(p, cx);
+        item = resource_entity(p, id).read_with(cx, |r, _| {
+            let snapshot = r.snapshot().unwrap();
+            let added = snapshot
+                .queue
+                .iter()
+                .filter(|item| !prior_items.contains(&item.item))
+                .collect::<Vec<_>>();
+            assert!(
+                added.len() <= 1,
+                "one correlated delivery adds one queue identity"
+            );
+            added.first().map(|item| item.item.clone())
+        });
+        if item.is_some() {
+            break;
+        }
+    }
+    let item = item.expect("the Backend projects the queued item");
+    let (steering, follow_up) = resource_entity(p, id).read_with(cx, |r, _| {
+        let snapshot = r.snapshot().unwrap();
+        let texts = |mode| {
+            snapshot
+                .queue
+                .iter()
+                .filter(|item| item.mode == mode)
+                .map(|item| item.text.trim().to_owned())
+                .collect::<Vec<_>>()
+        };
+        (
+            texts(minipi_api::commands::PromptMode::Steer),
+            texts(minipi_api::commands::PromptMode::FollowUp),
+        )
+    });
+    push_event(
+        p,
+        pi_event(
+            id,
+            generation(p, id),
+            super::PiEvent::QueueUpdate {
+                steering,
+                follow_up,
+            },
+        ),
+    );
     drain_all(p, cx);
-    let item = resource_entity(p, id)
-        .read_with(cx, |r, _| {
-            r.snapshot()
-                .and_then(|snapshot| snapshot.queue.last().map(|item| item.item.clone()))
-        })
-        .expect("the Backend projects the queued item");
+    assert!(
+        resource_entity(p, id).read_with(cx, |r, _| {
+            r.snapshot().unwrap().queue.iter().all(|item| item.mutable)
+        }),
+        "the runtime confirmed the complete queue inventory"
+    );
     QueueTarget {
         item: Some(item),
         generation: generation(p, id),
@@ -149,6 +235,7 @@ fn clear_reply(
     steering: &[&str],
     follow: &[&str],
 ) -> String {
+    drain_all(p, cx);
     let request = p
         .owner
         .runtime
@@ -172,6 +259,7 @@ fn clear_reply(
 }
 
 fn ack_latest(p: &Probe, cx: &mut VisualTestContext, id: &SessionId, success: bool) -> String {
+    drain_all(p, cx);
     let request = p.owner.runtime.lock().unwrap().request_id_for("prompt");
     push_event(
         p,
@@ -189,6 +277,23 @@ fn ack_latest(p: &Probe, cx: &mut VisualTestContext, id: &SessionId, success: bo
     request
 }
 
+fn acknowledge_abort(p: &Probe, cx: &mut VisualTestContext, id: &SessionId) {
+    let request = p.owner.runtime.lock().unwrap().request_id_for("abort");
+    push_event(
+        p,
+        response_event(
+            id,
+            generation(p, id),
+            Some(&request),
+            "abort",
+            true,
+            None,
+            None,
+        ),
+    );
+    drain_all(p, cx);
+}
+
 /// Retained queue inventory the Backend projects for this session.
 fn queue_len(p: &Probe, id: &SessionId, cx: &mut VisualTestContext) -> usize {
     resource_entity(p, id).read_with(cx, |r, _| {
@@ -204,6 +309,119 @@ fn any_abort(p: &Probe) -> bool {
         .command_types()
         .iter()
         .any(|kind| kind == "abort")
+}
+
+#[gpui_kit::test]
+fn d_stop_waits_for_replay_ack_then_clear_abort_and_restores_exact_slots(cx: &mut TestAppContext) {
+    let (p, cx) = probe(cx);
+    let id = SessionId::new("d-stop-flight");
+    open(&p, cx, &id.0);
+    attach(&p, cx, &id);
+    let target = queued(&p, cx, &id, "selected", vec![], ComposerMode::Steer);
+    queued(
+        &p,
+        cx,
+        &id,
+        " flight \n",
+        vec![image("YWJj")],
+        ComposerMode::Steer,
+    );
+    queued(
+        &p,
+        cx,
+        &id,
+        " waiting \n",
+        vec![image("ZGVm")],
+        ComposerMode::Steer,
+    );
+    p.controller
+        .borrow_mut()
+        .queue_action(&id, target, QueueAction::Delete, cx)
+        .unwrap();
+    clear_reply(&p, cx, &id, &["selected", "flight", "waiting"], &[]);
+    let before = p.owner.runtime.lock().unwrap().commands.len();
+    p.controller.borrow_mut().stop_queue_work(&id, cx).unwrap();
+    drain_all(&p, cx);
+    assert_eq!(p.owner.runtime.lock().unwrap().commands.len(), before);
+    assert!(!any_abort(&p));
+    ack_latest(&p, cx, &id, true);
+    assert_eq!(
+        p.owner.runtime.lock().unwrap().last_command()["type"],
+        "clear_queue"
+    );
+    clear_reply(&p, cx, &id, &["flight"], &[]);
+    assert_eq!(
+        p.owner.runtime.lock().unwrap().last_command()["type"],
+        "abort"
+    );
+    acknowledge_abort(&p, cx, &id);
+    resource_entity(&p, &id).read_with(cx, |r, _| {
+        assert_eq!(r.drafts().steer, " flight \n\n\n waiting \n");
+        assert_eq!(r.drafts().steer_images, vec![image("YWJj"), image("ZGVm")]);
+    });
+    let terminal = p.owner.runtime.lock().unwrap().commands.len();
+    drain_all(&p, cx);
+    assert_eq!(p.owner.runtime.lock().unwrap().commands.len(), terminal);
+    resource_entity(&p, &id).read_with(cx, |r, _| {
+        assert_eq!(r.drafts().steer, " flight \n\n\n waiting \n");
+        assert_eq!(r.drafts().steer_images, vec![image("YWJj"), image("ZGVm")]);
+        assert!(r.drafts().follow_up.is_empty());
+        assert!(r.drafts().follow_up_images.is_empty());
+    });
+}
+
+/// The current contract cannot recover a timed-out unknown clear. A known
+/// clear owned by explicit Stop returns exact payload through the same consumer.
+#[gpui_kit::test]
+fn d_pending_clear_fences_prompt_and_known_stop_restores_exact_whitespace_image(
+    cx: &mut TestAppContext,
+) {
+    let (p, cx) = probe(cx);
+    let id = SessionId::new("d-clear-recovery");
+    open(&p, cx, &id.0);
+    attach(&p, cx, &id);
+    let target = queued(
+        &p,
+        cx,
+        &id,
+        " exact \n",
+        vec![image("YWJj")],
+        ComposerMode::Steer,
+    );
+    p.controller
+        .borrow_mut()
+        .queue_action(&id, target, QueueAction::Delete, cx)
+        .unwrap();
+    let before = p.owner.runtime.lock().unwrap().commands.len();
+    assert!(
+        p.controller
+            .borrow_mut()
+            .submit_prompt(&id, "unsent", cx)
+            .is_err()
+    );
+    assert_eq!(p.owner.runtime.lock().unwrap().commands.len(), before);
+    p.controller.borrow_mut().stop_queue_work(&id, cx).unwrap();
+    drain_all(&p, cx);
+    assert_eq!(p.owner.runtime.lock().unwrap().commands.len(), before);
+    clear_reply(&p, cx, &id, &["exact"], &[]);
+    acknowledge_abort(&p, cx, &id);
+    let resource = resource_entity(&p, &id);
+    resource.read_with(cx, |r, _| {
+        // The refused independent Prompt remains owned alongside returned work.
+        assert_eq!(r.drafts().steer, "unsent\n\n exact \n");
+        assert_eq!(r.drafts().steer_images, vec![image("YWJj")]);
+    });
+    resource.update(cx, |r, _| {
+        r.set_draft(
+            crate::domain::session::DraftMode::Steer,
+            "later edit".into(),
+        )
+    });
+    drain_all(&p, cx);
+    assert_eq!(
+        resource.read_with(cx, |r, _| r.drafts().steer.clone()),
+        "later edit"
+    );
 }
 
 #[gpui_kit::test]
@@ -232,22 +450,32 @@ fn delete_duplicate_targets_only_request_and_rebuilds_other_attachment(cx: &mut 
         .borrow_mut()
         .queue_action(&id, a.clone(), QueueAction::Delete, cx)
         .unwrap();
-    assert!(
-        p.controller
-            .borrow_mut()
-            .queue_action(&id, a.clone(), QueueAction::Delete, cx)
-            .is_err()
-    );
+    p.controller
+        .borrow_mut()
+        .queue_action(&id, a.clone(), QueueAction::Delete, cx)
+        .expect("the duplicate is admitted for Backend validation");
     assert!(
         p.controller
             .borrow_mut()
             .submit_prompt(&id, "new unsent", cx)
             .is_err()
     );
-    assert!(p.controller.borrow_mut().stop_work(&id).is_err());
+    assert!(
+        !any_abort(&p),
+        "a duplicate item action does not take over as Stop"
+    );
     let clear = clear_reply(&p, cx, &id, &[], &["same", "same"]);
     {
         let runtime = p.owner.runtime.lock().unwrap();
+        assert_eq!(
+            runtime
+                .command_types()
+                .iter()
+                .filter(|kind| kind.as_str() == "clear_queue")
+                .count(),
+            1,
+            "the duplicate never executes a second clear"
+        );
         assert_eq!(runtime.last_command()["images"][0]["data"], "ZGVm");
         assert_eq!(runtime.last_command()["streamingBehavior"], "followUp");
         assert!(!runtime.command_types().iter().any(|c| c == "abort"));
@@ -726,6 +954,7 @@ fn explicit_stop_takes_over_clear_without_replaying_or_sending_second_clear(
         1
     );
     drop(runtime);
+    acknowledge_abort(&p, cx, &id);
     resource_entity(&p, &id).read_with(cx, |r, _| {
         assert_eq!(r.drafts().steer, "kept by Stop");
         assert_eq!(r.drafts().steer_images, vec![image("YWJj")]);
@@ -840,8 +1069,8 @@ fn foreign_duplicate_clear_text_recovers_each_occurrence_without_replay(cx: &mut
     });
     assert_eq!(p.owner.runtime.lock().unwrap().commands.len(), before);
     assert!(
-        p.controller.borrow().feedback(&id).is_none(),
-        "the consumed clear completed without refusal"
+        p.controller.borrow().feedback(&id).is_some(),
+        "an unproven inventory refuses replay while recovering every occurrence"
     );
 }
 
@@ -875,6 +1104,7 @@ fn explicit_stop_takeover_restores_exact_whitespace_and_image_payload(cx: &mut T
     p.controller.borrow_mut().stop_queue_work(&id, cx).unwrap();
     drain_all(&p, cx);
     clear_reply(&p, cx, &id, &["kept by Stop", "kept by Stop"], &[]);
+    acknowledge_abort(&p, cx, &id);
     resource_entity(&p, &id).read_with(cx, |r, _| {
         assert_eq!(r.drafts().steer, format!("{source}\n\n{source}"));
         assert_eq!(r.drafts().steer_images, vec![image("YWJj"), image("YWJj")]);

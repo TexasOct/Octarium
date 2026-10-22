@@ -20,7 +20,7 @@ pub struct ShellLabels {
     pub files: SharedString,
     pub settings: SharedString,
     pub dismiss: SharedString,
-    /// Tooltip of the band's create-session action.
+    /// Tooltip available to host-owned session creation controls.
     pub new_session: SharedString,
     /// The drawer's 子代理 segment, and the subagents launcher's fallback copy.
     pub subagents: SharedString,
@@ -175,8 +175,7 @@ impl ShellView {
     /// segments, the selected one filled with `primary_container`.
     ///
     /// It is the drawer's top card, so it shares the drawer's width and radius
-    /// and sits in the band's row; the content card below it starts where the
-    /// pane row does.
+    /// inside the same resizable column as the content it switches.
     fn render_drawer_menu(
         &self,
         tokens: MaterialTokens,
@@ -230,8 +229,7 @@ impl ShellView {
             .items_center()
             .flex_shrink_0()
             .gap(px(4.))
-            // Match the content card's pane gutters and additional left inset.
-            .w(px(self.panels.workspace_width) - PANE_CARD_INSET * 3.)
+            .w_full()
             .h(MAIN_CHROME_HEIGHT - MAIN_CHROME_TOP_STEP)
             .p(theme::spacing::XS)
             .bg(tokens.surface_container_low)
@@ -332,19 +330,12 @@ impl Focusable for ShellView {
 impl Render for ShellView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = MaterialTokens::current(cx);
+        let fullscreen = cfg!(target_os = "macos") && window.is_fullscreen();
         let toolbar = div()
             .h_flex()
             .flex_shrink_0()
             .items_center()
             .gap(px(4.))
-            .child(
-                icon_action(
-                    "create-session",
-                    IconName::Plus,
-                    self.labels.new_session.clone(),
-                )
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(ShellAction::CreateSession))),
-            )
             .child(
                 icon_action(
                     "toggle-sessions",
@@ -360,14 +351,6 @@ impl Render for ShellView {
                     cx.emit(ShellAction::ToggleSessions);
                     cx.notify();
                 })),
-            )
-            .child(
-                icon_action(
-                    "open-settings",
-                    IconName::Settings,
-                    self.labels.settings.clone(),
-                )
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(ShellAction::OpenSettings))),
             );
         let files_toggle = div().flex_shrink_0().child(
             icon_action(
@@ -430,8 +413,7 @@ impl Render for ShellView {
                     )
             })
             .collect::<Vec<_>>();
-        // Window controls float on the canvas; pane tabs stay with their pane.
-        // Hosts can still supply an optional tab strip in this band.
+        // Workspace chrome and Dock share the center panel's live width.
         let chrome = div()
             .id("conversation-chrome")
             .test_support()
@@ -444,9 +426,10 @@ impl Render for ShellView {
             .pt(MAIN_CHROME_TOP_STEP)
             .h(MAIN_CHROME_HEIGHT)
             .bg(tokens.outer_canvas)
-            .when(cfg!(target_os = "macos"), |d| {
-                d.pl(MACOS_TRAFFIC_LIGHT_INSET)
-            })
+            .when(
+                !self.panels.session_visible && cfg!(target_os = "macos") && !fullscreen,
+                |d| d.pl(MACOS_TRAFFIC_LIGHT_INSET),
+            )
             .child(toolbar)
             .child(
                 div()
@@ -466,9 +449,7 @@ impl Render for ShellView {
             .when_some(render_windows_controls(window, tokens, true), |d, c| {
                 d.child(c)
             });
-        // The band is the row above every pane card: the chrome card over the
-        // panes, and — while the right drawer is open — that drawer's own menu
-        // card in the same row, right aligned to the pane it switches.
+        // This heading belongs to the center column, not the window root.
         let band = div()
             .id("conversation-pane-heading")
             .test_support()
@@ -477,12 +458,8 @@ impl Render for ShellView {
             .flex_shrink_0()
             .w_full()
             .h(MAIN_CHROME_HEIGHT)
-            .px(MAIN_CHROME_GUTTER)
-            .gap(MAIN_CHROME_GUTTER)
-            .child(chrome)
-            .when(self.panels.workspace_visible, |row| {
-                row.child(self.render_drawer_menu(tokens, cx))
-            });
+            .px(PANE_CARD_INSET)
+            .child(chrome);
         let held = self.divider_held.clone();
         let was_held = held.replace(false);
         if !was_held {
@@ -542,34 +519,84 @@ impl Render for ShellView {
                     .size_range(px(280.)..px(600.))
                     .flex_none()
                     .child(pane_gutter(
-                        div()
-                            .id("sessions-pane")
-                            .test_support()
-                            .size_full()
-                            .min_h_0()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .bg(tokens.outer_canvas)
-                            .child(self.slots.navigator.clone()),
+                        div().relative().size_full().child(
+                            div()
+                                .id("sessions-pane")
+                                .test_support()
+                                .absolute()
+                                .top(if fullscreen {
+                                    theme::spacing::XS
+                                } else {
+                                    main_chrome_strip_height()
+                                })
+                                .bottom_0()
+                                .left_0()
+                                .right_0()
+                                .v_flex()
+                                .min_h_0()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .bg(tokens.outer_canvas)
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_h_0()
+                                        .overflow_hidden()
+                                        .child(self.slots.navigator.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .id("navigator-footer")
+                                        .test_support()
+                                        .flex_shrink_0()
+                                        .p(theme::spacing::SM)
+                                        .child(
+                                            icon_action(
+                                                "open-settings",
+                                                IconName::Settings,
+                                                self.labels.settings.clone(),
+                                            )
+                                            .on_click(
+                                                cx.listener(|_, _, _, cx| {
+                                                    cx.emit(ShellAction::OpenSettings)
+                                                }),
+                                            ),
+                                        ),
+                                ),
+                        ),
                     )),
             )
             .child(
-                resizable_panel()
-                    .size_range(px(480.)..Pixels::MAX)
-                    .child(pane_gutter(
-                        // The workspace window is the pane card the right
-                        // drawer and its content card share a radius with.
-                        div()
-                            .id("workspace-window")
-                            .test_support()
-                            .size_full()
-                            .min_h_0()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .rounded(MAIN_CHROME_RADIUS)
-                            .bg(tokens.surface)
-                            .child(self.slots.center.clone()),
-                    )),
+                resizable_panel().size_range(px(480.)..Pixels::MAX).child(
+                    div()
+                        .id("workspace-column")
+                        .test_support()
+                        .v_flex()
+                        .size_full()
+                        .min_h_0()
+                        .min_w_0()
+                        .child(band)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_h_0()
+                                .pt(theme::spacing::XS)
+                                .child(pane_gutter(
+                                    // The workspace window is the pane card the right
+                                    // drawer and its content card share a radius with.
+                                    div()
+                                        .id("workspace-window")
+                                        .test_support()
+                                        .size_full()
+                                        .min_h_0()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .rounded(MAIN_CHROME_RADIUS)
+                                        .bg(tokens.surface)
+                                        .child(self.slots.center.clone()),
+                                )),
+                        ),
+                ),
             )
             .child(
                 resizable_panel()
@@ -577,28 +604,58 @@ impl Render for ShellView {
                     .size(px(self.panels.workspace_width))
                     .size_range(px(180.)..px(480.))
                     .flex_none()
-                    .child(pane_gutter(
+                    .child(
                         div()
+                            .id("drawer-column")
+                            .test_support()
+                            .v_flex()
                             .size_full()
                             .min_h_0()
                             .min_w_0()
-                            .pl(theme::spacing::XS)
-                            .py(theme::spacing::XS)
                             .child(
                                 div()
-                                    .id("subagents-drawer")
-                                    .test_support()
-                                    .size_full()
+                                    .w_full()
+                                    .h(MAIN_CHROME_HEIGHT)
+                                    .flex_shrink_0()
+                                    .pt(MAIN_CHROME_TOP_STEP)
+                                    .pl(PANE_CARD_INSET * 2.)
+                                    .pr(PANE_CARD_INSET)
+                                    .child(self.render_drawer_menu(tokens, cx)),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
                                     .min_h_0()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .rounded(MAIN_CHROME_RADIUS)
-                                    .bg(tokens.surface)
-                                    .when_some(drawer_content, |card, content| {
-                                        card.child(div().size_full().min_h_0().child(content))
-                                    }),
+                                    .pt(theme::spacing::XS)
+                                    .child(pane_gutter(
+                                        div()
+                                            .size_full()
+                                            .min_h_0()
+                                            .min_w_0()
+                                            .pl(theme::spacing::XS)
+                                            .py(theme::spacing::XS)
+                                            .child(
+                                                div()
+                                                    .id("subagents-drawer")
+                                                    .test_support()
+                                                    .size_full()
+                                                    .min_h_0()
+                                                    .min_w_0()
+                                                    .overflow_hidden()
+                                                    .rounded(MAIN_CHROME_RADIUS)
+                                                    .bg(tokens.surface)
+                                                    .when_some(drawer_content, |card, content| {
+                                                        card.child(
+                                                            div()
+                                                                .size_full()
+                                                                .min_h_0()
+                                                                .child(content),
+                                                        )
+                                                    }),
+                                            ),
+                                    )),
                             ),
-                    )),
+                    ),
             );
         div()
             .size_full()
@@ -607,18 +664,7 @@ impl Render for ShellView {
             .track_focus(&self.focus)
             .bg(tokens.outer_canvas)
             .text_color(tokens.on_surface)
-            .child(band)
-            // Half a gutter here and half inside the dock/drawer wrappers keep
-            // their visible cards eight pixels below the menu band.
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .px(px(4.))
-                    .pt(theme::spacing::XS)
-                    .child(layout),
-            )
+            .child(div().flex_1().min_h_0().w_full().px(px(4.)).child(layout))
             .when(!self.notices.notices.is_empty(), |root| {
                 root.child(
                     div()
@@ -735,9 +781,90 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn the_band_is_one_card_with_the_tab_row_between_drag_region_and_controls(
-        cx: &mut TestAppContext,
-    ) {
+    fn workspace_header_and_drawer_menu_follow_live_divider_widths(cx: &mut TestAppContext) {
+        use gpui_kit::{Modifiers, MouseButton, point, px};
+        let (view, cx) = bare_shell(cx);
+        view.update(cx, |view, cx| {
+            view.adopt_panel_preferences(
+                ShellPanelPreferences {
+                    session_width: 300.,
+                    session_visible: true,
+                    workspace_width: 320.,
+                    workspace_visible: true,
+                },
+                cx,
+            )
+        });
+        cx.simulate_resize(gpui_kit::size(px(1500.), px(900.)));
+        for _ in 0..2 {
+            cx.update(|window, cx| window.render_frame(cx));
+        }
+        let check = |cx: &mut VisualTestContext| {
+            cx.update(|window, _| {
+                let header = window.find("conversation-chrome").bounds();
+                let content = window.find("workspace-window").bounds();
+                let menu = window.find("drawer-menu").bounds();
+                let drawer = window.find("subagents-drawer").bounds();
+                assert_eq!(header.left(), content.left());
+                assert_eq!(header.right(), content.right());
+                assert_eq!(menu.left(), drawer.left());
+                assert_eq!(menu.right(), drawer.right());
+            })
+        };
+        check(cx);
+        for (panel, delta) in [(0usize, 60.), (2, -60.)] {
+            let before = view.read_with(cx, |view, cx| view.layout.read(cx).sizes()[panel]);
+            let boundary = cx.update(|window, _| {
+                let card = window
+                    .find(if panel == 0 {
+                        "sessions-pane"
+                    } else {
+                        "subagents-drawer"
+                    })
+                    .bounds();
+                if panel == 0 {
+                    card.right() + super::PANE_CARD_INSET
+                } else {
+                    card.left() - super::PANE_CARD_INSET * 2.
+                }
+            });
+            let start = point(boundary - px(2.), px(200.));
+            cx.simulate_mouse_move(start, None, Modifiers::default());
+            cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+            cx.update(|window, cx| window.render_frame(cx));
+            for offset in [delta / 2., delta] {
+                cx.simulate_mouse_move(
+                    point(start.x + px(offset), start.y),
+                    Some(MouseButton::Left),
+                    Modifiers::default(),
+                );
+                cx.update(|window, cx| window.render_frame(cx));
+                check(cx);
+            }
+            let live = view.read_with(cx, |view, cx| view.layout.read(cx).sizes()[panel]);
+            assert!(
+                (live - before).abs() > px(10.),
+                "divider must really resize while held"
+            );
+            cx.simulate_mouse_up(
+                point(start.x + px(delta), start.y),
+                MouseButton::Left,
+                Modifiers::default(),
+            );
+            cx.update(|window, cx| window.render_frame(cx));
+            check(cx);
+            view.read_with(cx, |view, cx| {
+                let saved = if panel == 0 {
+                    view.panels.session_width
+                } else {
+                    view.panels.workspace_width
+                };
+                assert!((view.layout.read(cx).sizes()[panel].as_f32() - saved).abs() < 1.);
+            });
+        }
+    }
+    #[gpui_kit::test]
+    fn the_workspace_heading_keeps_tabs_between_drag_region_and_controls(cx: &mut TestAppContext) {
         let (view, cx) = shell(cx, None);
         view.update(cx, |view, cx| {
             view.set_center_tabs(Some(cx.new(|_| Tabs).into()), cx)
@@ -753,7 +880,12 @@ mod tests {
             let card = window.find("conversation-chrome").bounds();
             assert_eq!(card.size.height, crate::chrome::MAIN_CHROME_HEIGHT);
             assert_eq!(card.top(), band.top());
-            assert_eq!(card.left() - band.left(), crate::chrome::MAIN_CHROME_GUTTER);
+            assert_eq!(card.left() - band.left(), super::PANE_CARD_INSET);
+            assert_eq!(card.left(), window.find("workspace-window").bounds().left());
+            assert_eq!(
+                card.right(),
+                window.find("workspace-window").bounds().right()
+            );
             // The tab row is inside the card, between the drag region and the
             // controls that follow it: the row is the card's elastic middle.
             let drag = window.find("conversation-window-drag-region").bounds();
@@ -977,9 +1109,8 @@ mod tests {
         });
         cx.update(|window, cx| window.render_frame(cx));
         for (id, expected) in [
-            ("create-session", "CreateSession"),
-            ("toggle-sessions", "ToggleSessions"),
             ("open-settings", "OpenSettings"),
+            ("toggle-sessions", "ToggleSessions"),
             ("drawer-menu-files", "SelectDrawer(Files)"),
             ("drawer-menu-subagents", "SelectDrawer(Subagents)"),
             // Last: this one closes the drawer the two segments live in.
@@ -992,6 +1123,75 @@ mod tests {
                 seen.contains(expected),
                 "clicking {id} must report {expected}: {seen}"
             );
+        }
+    }
+
+    #[gpui_kit::test]
+    fn workspace_toggle_and_navigator_footer_keep_their_owners(cx: &mut TestAppContext) {
+        let (view, cx) = bare_shell(cx);
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1400.), gpui_kit::px(900.)));
+        for (visible, files_visible) in [(true, true), (false, true), (true, false), (false, false)]
+        {
+            view.update(cx, |view, cx| {
+                let mut preferences = view.panel_preferences();
+                preferences.session_visible = visible;
+                preferences.workspace_visible = files_visible;
+                preferences.workspace_width = 360.;
+                view.adopt_panel_preferences(preferences, cx);
+            });
+            cx.update(|window, cx| window.render_frame(cx));
+            cx.update(|window, cx| window.render_frame(cx));
+            cx.update(|window, _| {
+                assert!(window.try_find("create-session").is_none());
+                let toggle = window.find("toggle-sessions").bounds();
+                let workspace = window.find("workspace-window").bounds();
+                assert_eq!(
+                    toggle.top(),
+                    window.find("toggle-workspace-files").bounds().top()
+                );
+                assert!(
+                    toggle.left() >= workspace.left(),
+                    "visible={visible}: toggle={toggle:?}, workspace={workspace:?}"
+                );
+                assert!(toggle.right() < workspace.right());
+                assert_eq!(window.try_find("open-settings").is_some(), visible);
+                if visible {
+                    let footer = window.find("navigator-footer").bounds();
+                    let settings = window.find("open-settings").bounds();
+                    let navigator = window.find("sessions-pane").bounds();
+                    assert_eq!(footer.bottom(), navigator.bottom());
+                    assert!(settings.top() >= footer.top());
+                }
+            });
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui_kit::test]
+    fn fullscreen_reclaims_only_the_navigator_titlebar_space(cx: &mut TestAppContext) {
+        let (_, cx) = bare_shell(cx);
+        cx.update(|window, cx| window.render_frame(cx));
+        let normal = cx.update(|window, _| window.find("sessions-pane").bounds());
+        for fullscreen in [true, false] {
+            cx.update(|window, cx| {
+                window.toggle_fullscreen();
+                assert_eq!(window.is_fullscreen(), fullscreen);
+                window.render_frame(cx);
+            });
+            cx.update(|window, _| {
+                let navigator = window.find("sessions-pane").bounds();
+                assert_eq!(navigator.bottom(), normal.bottom());
+                assert_eq!(
+                    navigator.top(),
+                    normal.top()
+                        - if fullscreen {
+                            crate::chrome::MAIN_CHROME_HEIGHT
+                        } else {
+                            gpui_kit::px(0.)
+                        }
+                );
+                assert_eq!(window.find("workspace-window").bounds().top(), normal.top());
+            });
         }
     }
 

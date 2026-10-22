@@ -50,6 +50,17 @@ fn runtime_intent_public_close_reopen_never_attaches_old_observer_to_new_owner()
     else {
         panic!("actual preparation")
     };
+    // Use a real post-preparation source change. Starting publication already
+    // finalized its opening fence, so another pump is no longer a transition.
+    h.worker
+        .state
+        .sessions
+        .get_mut(&key.session)
+        .unwrap()
+        .apply_pi_event(crate::pi::protocol::PiEvent::Diagnostic {
+            message: "source advanced after close preparation".into(),
+            origin: crate::domain::DiagnosticOrigin::Unspecified,
+        });
     h.worker.inner.pump();
     let RequestPoll::Ready(Err(old_error)) = old.try_poll().unwrap() else {
         panic!("prepared old observer")
@@ -74,10 +85,7 @@ fn runtime_intent_public_close_reopen_never_attaches_old_observer_to_new_owner()
         panic!("stale preparation refused")
     };
     assert_eq!(stale_error.code, ErrorCode::StaleRevision);
-    assert_eq!(
-        stale_error.detail,
-        "retained session identity or opening changed"
-    );
+    assert_eq!(stale_error.detail, "session source or revision changed");
     assert_eq!(
         stale_error.resource.as_deref(),
         Some(&minipi_api::identity::ResourceKey::Session(key.clone()))

@@ -27,7 +27,11 @@ impl SessionController {
             self.next_load_token += 1;
             let open_token = self.next_load_token;
             let resource = cx.new(|_| SessionResource::new(summary));
-            let panel = cx.new(|cx| SessionPanel::new(id.clone(), resource.clone(), window, cx));
+            let panel = cx.new(|cx| {
+                let mut panel = SessionPanel::new(id.clone(), resource.clone(), window, cx);
+                panel.set_locale(self.locale, window, cx);
+                panel
+            });
             self.sessions.insert(
                 id.clone(),
                 OwnedSession {

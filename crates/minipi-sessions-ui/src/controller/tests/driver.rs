@@ -122,7 +122,8 @@ impl TestController {
     }
 
     pub(super) fn request_poll(&mut self) -> bool {
-        self.step() > 0
+        self.tick();
+        !self.jobs.lock().expect("worker job queue").is_empty()
     }
 
     /// Events enter through the same queued producer the worker reads.
@@ -133,6 +134,8 @@ impl TestController {
             .lock()
             .expect("fake runtime")
             .enqueue_event(event);
+        self.advance(cx);
+        self.advance(cx);
         self.advance(cx);
     }
 
@@ -148,6 +151,20 @@ impl TestController {
     pub(super) fn stop_work(&mut self, id: &SessionId) -> Result<(), CommandFeedback> {
         let result = self.inner.stop_work(id);
         self.step();
+        result
+    }
+
+    /// Adopt admission while retaining the original clear/rebuild worker jobs.
+    pub(super) fn queue_action<C: gpui_kit::AppContext>(
+        &mut self,
+        id: &SessionId,
+        target: super::super::QueueTarget,
+        action: super::super::QueueAction,
+        cx: &mut C,
+    ) -> Result<(), CommandFeedback> {
+        let result = self.inner.queue_action(id, target, action, cx);
+        self.tick();
+        self.adopt(cx);
         result
     }
 

@@ -12,7 +12,8 @@ The user requested a workspace-first plan with target file trees, later TCP/TLS 
 
 At original planning the checkout contained one Cargo package. It now has seven:
 desktop, API, Domain, Pi, Backend, i18n and UI. The first structural child is
-archived with qualified automated acceptance; Backend extraction is in progress.
+archived with qualified automated acceptance; Backend extraction is accepted and
+completed by the user (see its [archived PRD](../../../.archive/10-04-extract-backend-capabilities/prd.md#acceptance-criteria)).
 Remote protocol, TCP/TLS, QUIC and SSH children remain planning. Historical
 source evidence is in `research/current-source-map.md`; the current architecture
 discussion is preserved in [the modular/multi-Agent supplement](research/modular-multi-agent-direction.md).
@@ -61,7 +62,7 @@ discussion is preserved in [the modular/multi-Agent supplement](research/modular
 ## Planning status
 
 This parent remains `planning` as the integration/roadmap owner. Its structural
-child is archived, Backend extraction is `in_progress`, and four remote children
+child is archived, Backend extraction is `completed` (user accepted B1–B5), and four remote children
 remain `planning`. Original AC1–AC8 stay unchecked: structural archival did not
 complete native AC-W1/AC-W6 or this parent's integration acceptance.
 

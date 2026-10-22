@@ -620,6 +620,7 @@ fn sparse_stream_indexes_id_changes_and_batched_settlement_preserve_only_verifie
     let mut r = resource(vec![]);
     r.attach_runtime(1).unwrap();
     let mut p = Presentation::default();
+    r.apply_pi_event(PiEvent::AgentStart);
     r.apply_pi_event(PiEvent::MessageUpdate {
         delta: MessageDelta::Thinking {
             index: 3,
@@ -672,6 +673,22 @@ fn sparse_stream_indexes_id_changes_and_batched_settlement_preserve_only_verifie
         p.rows.iter().all(|r| !before.contains(&r.key)),
         "reindexed final Vec gets fresh identities"
     );
+    assert!(matches!(
+        p.rows.last().unwrap().body,
+        DisplayBody::WorkDuration(_)
+    ));
+    let preceding_rows = p.rows.clone();
+    assert_eq!(preceding_rows.len(), 3);
+    let preceding = r.conversation().timeline.clone();
+    assert_eq!(preceding.len(), 2);
+    let TimelineItem::WorkDuration(first_elapsed) = preceding[1] else {
+        unreachable!()
+    };
+    assert_eq!(
+        preceding_rows[2].body,
+        DisplayBody::WorkDuration(first_elapsed)
+    );
+    r.apply_pi_event(PiEvent::AgentStart);
     r.apply_pi_event(PiEvent::MessageStart {
         message: NormalizedMessage::new(
             MessageRole::Assistant,
@@ -683,6 +700,16 @@ fn sparse_stream_indexes_id_changes_and_batched_settlement_preserve_only_verifie
         ),
     });
     p.update(&r, |_, _| true);
+    assert_eq!(p.rows.len(), 5);
+    let mut active_prefix = preceding_rows.clone();
+    let DisplayBody::Information(tool) = &mut active_prefix[1].body else {
+        unreachable!()
+    };
+    assert_eq!(tool.state, Some(crate::domain::ActivityState::Interrupted));
+    tool.state = Some(crate::domain::ActivityState::Queued);
+    assert_eq!(&p.rows[..3], active_prefix.as_slice());
+    let completed_thinking = p.rows[3].clone();
+    let mut completed_text_sources = p.rows[4].sources.clone();
     let stream_key = p.rows.last().unwrap().key;
     let end = NormalizedMessage::new(
         MessageRole::Assistant,
@@ -692,6 +719,8 @@ fn sparse_stream_indexes_id_changes_and_batched_settlement_preserve_only_verifie
         ],
         json!({"role":"assistant"}),
     );
+    let completed_index = r.conversation().timeline.len();
+    let expected_end = end.clone();
     r.apply_pi_event(PiEvent::MessageEnd { message: end });
     r.apply_pi_event(PiEvent::TurnEnd { raw: json!({}) });
     r.apply_pi_event(PiEvent::AgentSettled);
@@ -701,7 +730,110 @@ fn sparse_stream_indexes_id_changes_and_batched_settlement_preserve_only_verifie
         raw: json!({}),
     });
     p.update(&r, |_, _| true);
-    assert_eq!(p.rows[p.rows.len() - 2].key, stream_key);
+    let timeline = &r.conversation().timeline;
+    assert_eq!(completed_index, 2);
+    assert_eq!(timeline.len(), completed_index + 3);
+    assert_eq!(&timeline[..completed_index], preceding.as_slice());
+    assert_eq!(
+        timeline[completed_index],
+        TimelineItem::Message(expected_end)
+    );
+    assert_eq!(
+        timeline[completed_index + 2],
+        TimelineItem::Notification {
+            message: "later".into(),
+            level: ExtensionNotificationLevel::Info
+        }
+    );
+    assert_eq!(p.rows.len(), 7);
+    assert_eq!(&p.rows[..3], preceding_rows.as_slice());
+    assert_eq!(p.rows[3].key, completed_thinking.key);
+    let mut sources = completed_thinking.sources.clone();
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0].timeline_index, None);
+    assert!(sources[0].epoch.is_some());
+    assert_eq!(completed_text_sources.len(), 1);
+    assert_eq!(completed_text_sources[0].timeline_index, None);
+    assert_eq!(completed_text_sources[0].epoch, sources[0].epoch);
+    sources[0].timeline_index = Some(completed_index);
+    sources[0].epoch = None;
+    completed_text_sources[0].timeline_index = Some(completed_index);
+    completed_text_sources[0].epoch = None;
+    let mut body = completed_thinking.body.clone();
+    let DisplayBody::Information(thinking) = &mut body else {
+        unreachable!()
+    };
+    assert_eq!(thinking.sections.len(), 1);
+    assert_eq!(thinking.sections[0].sources, completed_thinking.sources);
+    thinking.sections[0].sources = sources.clone();
+    assert_eq!(p.rows[3].sources, sources);
+    assert_eq!(p.rows[3].body, body);
+    assert_eq!(p.rows[4].sources, completed_text_sources);
+    assert!(
+        matches!(&p.rows[4].body, DisplayBody::Prose { role: MessageRole::Assistant, blocks } if blocks.len() == 1 && blocks[0].text.as_deref() == Some("settled text"))
+    );
+    let layout: Vec<_> = p
+        .rows
+        .iter()
+        .map(|row| {
+            assert_eq!(row.sources.len(), 1);
+            assert!(row.sources[0].epoch.is_none());
+            (row.sources[0].timeline_index, row.sources[0].block_index)
+        })
+        .collect();
+    assert_eq!(
+        layout,
+        vec![
+            (Some(0), 0),
+            (Some(0), 1),
+            (Some(1), 0),
+            (Some(2), 0),
+            (Some(2), 1),
+            (Some(3), 0),
+            (Some(4), 0)
+        ]
+    );
+    let TimelineItem::WorkDuration(elapsed) = timeline[completed_index + 1] else {
+        unreachable!()
+    };
+    assert_eq!(p.rows[5].body, DisplayBody::WorkDuration(elapsed));
+    let DisplayBody::Information(note) = &p.rows[6].body else {
+        unreachable!()
+    };
+    assert_eq!(
+        note.kind,
+        super::InformationKind::Notice(ExtensionNotificationLevel::Info)
+    );
+    assert_eq!(note.label, None);
+    assert_eq!(note.summary.target, None);
+    assert_eq!(note.summary.preview, "later");
+    assert_eq!(note.sections.len(), 1);
+    assert_eq!(note.sections[0].kind, SectionKind::Detail);
+    assert_eq!(note.sections[0].contents.len(), 1);
+    assert_eq!(note.sections[0].contents[0].text, "later");
+    assert!(!note.expandable);
+    assert!(!note.error);
+    assert_eq!(note.state, None);
+    assert_eq!(
+        p.rows
+            .iter()
+            .map(|row| row.key)
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        7
+    );
+    let settled = p.rows.iter().position(|row| matches!(&row.body, DisplayBody::Prose { blocks, .. }
+        if blocks.iter().any(|block| block.text.as_ref().is_some_and(|text| text.as_ref() == "settled text")))).unwrap();
+    assert_eq!(p.rows[settled].key, stream_key);
+    assert_eq!(p.rows[settled].sources[0].timeline_index, Some(2));
+    assert!(matches!(
+        p.rows[settled + 1].body,
+        DisplayBody::WorkDuration(_)
+    ));
+    assert!(
+        matches!(&p.rows[settled + 2].body, DisplayBody::Information(info) if info.summary.preview == "later")
+    );
+    assert_eq!(settled + 3, p.rows.len());
 }
 
 #[test]
@@ -1054,7 +1186,7 @@ fn mixed_stream_thinking_visibility_rebuilds_rows_without_placeholder_changes() 
 }
 
 #[test]
-fn thinking_placeholder_tracks_visible_content_phase_and_hidden_streams() {
+fn legacy_thinking_placeholder_tracks_visible_content_phase_and_hidden_streams() {
     use crate::domain::ConversationPhase;
 
     for (blocks, expected) in [
@@ -1073,13 +1205,15 @@ fn thinking_placeholder_tracks_visible_content_phase_and_hidden_streams() {
         (vec![ContentBlock::Unknown(json!({"raw":true}))], false),
     ] {
         let mut r = resource(vec![]);
-        r.apply_pi_event(PiEvent::MessageStart {
+        r.conversation_mut().apply(PiEvent::MessageStart {
             message: NormalizedMessage::new(
                 MessageRole::Assistant,
                 blocks,
                 json!({"role":"assistant"}),
             ),
         });
+        // Construct legacy input without ever acquiring a real clock owner.
+        assert!(r.conversation().work_started_at.is_none());
         let mut p = Presentation::default();
         p.update(&r, |_, _| true);
         assert_eq!(
@@ -1105,6 +1239,76 @@ fn thinking_placeholder_tracks_visible_content_phase_and_hidden_streams() {
                 .iter()
                 .any(|row| matches!(row.body, DisplayBody::Placeholder))
         );
+    }
+}
+
+#[test]
+fn running_work_keeps_status_out_of_the_transcript_while_content_visibility_changes() {
+    for (blocks, empty) in [
+        (vec![], true),
+        (vec![ContentBlock::Thinking(String::new())], true),
+        (vec![ContentBlock::Thinking(" \n\t".into())], true),
+        (vec![ContentBlock::Thinking(" \n\tthought".into())], false),
+        (vec![ContentBlock::Text(" \n\t".into())], true),
+        (
+            vec![
+                ContentBlock::Thinking(" \n\t".into()),
+                ContentBlock::Text("visible".into()),
+            ],
+            false,
+        ),
+        (vec![ContentBlock::Unknown(json!({"raw":true}))], false),
+    ] {
+        let mut r = resource(vec![]);
+        r.apply_pi_event(PiEvent::AgentStart);
+        r.apply_pi_event(PiEvent::MessageStart {
+            message: NormalizedMessage::new(
+                MessageRole::Assistant,
+                blocks.clone(),
+                json!({"role":"assistant"}),
+            ),
+        });
+        let started = r.conversation().work_started_at;
+        assert!(started.is_some());
+        let mut p = Presentation::default();
+        p.update(&r, |_, _| true);
+        assert!(
+            !p.rows
+                .iter()
+                .any(|row| matches!(row.body, DisplayBody::Placeholder))
+        );
+        assert_eq!(recovered(&p).trim().is_empty(), empty);
+        assert_eq!(
+            r.conversation()
+                .streaming
+                .as_ref()
+                .unwrap()
+                .blocks
+                .values()
+                .cloned()
+                .collect::<Vec<_>>(),
+            blocks
+        );
+        for block in &blocks {
+            match block {
+                ContentBlock::Text(text) | ContentBlock::Thinking(text)
+                    if !text.trim().is_empty() =>
+                {
+                    assert!(recovered(&p).contains(text))
+                }
+                ContentBlock::Unknown(_) => assert!(recovered(&p).contains("raw")),
+                _ => {}
+            }
+        }
+        r.conversation_mut().streaming_hidden = true;
+        p.update(&r, |_, _| true);
+        assert!(p.rows.is_empty());
+        assert_eq!(r.conversation().work_started_at, started);
+        r.apply_pi_event(PiEvent::AgentSettled);
+        p.update(&r, |_, _| true);
+        assert_eq!(r.conversation().work_started_at, None);
+        assert_eq!(p.rows.len(), 1);
+        assert!(matches!(p.rows[0].body, DisplayBody::WorkDuration(_)));
     }
 }
 

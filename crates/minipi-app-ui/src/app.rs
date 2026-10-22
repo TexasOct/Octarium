@@ -6,9 +6,12 @@ use minipi_shell_ui::{ShellAction, ShellView};
 
 #[path = "hosting/close.rs"]
 mod host_close;
+#[path = "hosting/files.rs"]
+pub(crate) mod host_files;
 mod native;
 mod navigation;
 mod removal;
+mod syntax;
 mod terminals;
 
 /// Window-aware dispatch retained independently of any selected workspace.
@@ -18,6 +21,7 @@ type WindowNavigationRequest<V> =
 pub struct AppView<R: Send + 'static = (), T: minipi_terminal_ui::runtime::TerminalRuntime = minipi_terminal_ui::runtime::NoTerminalRuntime> {
     shell: Entity<ShellView>,
     settings: Entity<SettingsView>,
+    system_locale: std::rc::Rc<dyn Fn() -> minipi_domain::settings::locale::SupportedLocale>,
     _subscriptions: Vec<Subscription>,
     startup: Option<crate::startup::StartupPublication<StartupOwner<R, T>>>,
     switching: bool,
@@ -48,6 +52,7 @@ pub struct AppView<R: Send + 'static = (), T: minipi_terminal_ui::runtime::Termi
     navigator: Option<Entity<minipi_workspace_ui::navigation::Navigator>>,
     native_preferences: Vec<minipi_settings_ui::PreferenceChange>,
     native_presented: Option<minipi_settings_ui::SettingsPreferences>,
+    syntax_resources: Option<Entity<minipi_ui::syntax::SyntaxResources>>,
 }
 
 impl<R: Send + 'static, T: minipi_terminal_ui::runtime::TerminalRuntime> AppView<R, T> {
@@ -56,6 +61,7 @@ impl<R: Send + 'static, T: minipi_terminal_ui::runtime::TerminalRuntime> AppView
     pub fn new(
         shell: Entity<ShellView>,
         settings: Entity<SettingsView>,
+        system_locale: impl Fn() -> minipi_domain::settings::locale::SupportedLocale + 'static,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -102,6 +108,7 @@ impl<R: Send + 'static, T: minipi_terminal_ui::runtime::TerminalRuntime> AppView
         Self {
             shell,
             settings,
+            system_locale: std::rc::Rc::new(system_locale),
             _subscriptions: vec![subscription],
             startup: None,
             switching: false,
@@ -128,6 +135,7 @@ impl<R: Send + 'static, T: minipi_terminal_ui::runtime::TerminalRuntime> AppView
             navigator: None,
             native_preferences: Vec::new(),
             native_presented: None,
+            syntax_resources: None,
             restore_selected_terminals: None,
             create_selected: None,
         }
@@ -249,7 +257,14 @@ impl<R: Send + 'static, T: minipi_terminal_ui::runtime::TerminalRuntime> AppView
                 continue;
             };
             let retained = read.resource(&id).is_some();
+            let closing = read.backend_close_key(&id).is_some();
             drop(read);
+            if closing {
+                features
+                    .dock
+                    .fail_restore(&request, "session cleanup is still pending", cx);
+                continue;
+            }
             let initial = minipi_api::commands::SessionInitialState {
                 name: seed.summary.name.clone(),
                 model: seed
@@ -424,11 +439,17 @@ impl<R: Send + 'static, T: minipi_terminal_ui::runtime::TerminalRuntime> Render 
             .as_ref()
             .is_some_and(native::Closing::awaits_choice)
         {
-            let locale = crate::hosting::preference_locale(self.settings.read(cx).preferences());
+            let locale = crate::hosting::preference_locale(
+                self.settings.read(cx).preferences(),
+                self.system_locale.as_ref(),
+            );
             let mut i18n = minipi_i18n::I18n::new(locale);
             use minipi_i18n::message::MessageId;
             content = content.child(minipi_ui::components::dialog::confirmation(
-                i18n.tr(MessageId::NoticeStopActiveWorkAndClose, &[]),
+                i18n.tr(
+                    MessageId::NoticeStopActiveWorkAndClose,
+                    &[("name", minipi_i18n::message::UiValue::Text("MiniPi".into()))],
+                ),
                 Button::new("window-close-cancel")
                     .label(i18n.tr(MessageId::NoticeCancel, &[]))
                     .on_click(cx.listener(|root, _, _, cx| {
@@ -453,11 +474,29 @@ impl<R: Send + 'static, T: minipi_terminal_ui::runtime::TerminalRuntime> Render 
         }) {
             let intent = close.intent.clone();
             let cancel_intent = intent.clone();
-            let locale = crate::hosting::preference_locale(self.settings.read(cx).preferences());
+            let locale = crate::hosting::preference_locale(
+                self.settings.read(cx).preferences(),
+                self.system_locale.as_ref(),
+            );
             let mut i18n = minipi_i18n::I18n::new(locale);
             use minipi_i18n::message::MessageId;
+            let unnamed = i18n.tr(MessageId::AppNewSessionName, &[]);
+            let name = close
+                .request
+                .key()
+                .and_then(|key| {
+                    self.selected
+                        .as_ref()?
+                        .sessions
+                        .summary(&minipi_domain::SessionId::new(key.id()), cx)
+                })
+                .map(|summary| summary.display_name_or(&unnamed).to_owned())
+                .unwrap_or(unnamed);
             content = content.child(minipi_ui::components::dialog::confirmation(
-                i18n.tr(MessageId::NoticeStopActiveWorkAndClose, &[]),
+                i18n.tr(
+                    MessageId::NoticeStopActiveWorkAndClose,
+                    &[("name", minipi_i18n::message::UiValue::Text(name))],
+                ),
                 Button::new("session-close-cancel")
                     .label(i18n.tr(MessageId::NoticeCancel, &[]))
                     .on_click(cx.listener(move |root, _, _, cx| {
@@ -747,15 +786,22 @@ where
         let executor = cx.background_executor().clone();
         let cleanup_executor = executor.clone();
         let resolve = executor.spawn(async move {
-            StartupOwner {
-                resources: Some(startup.into_future(request_id).await),
-                executor: cleanup_executor,
-                retire: R::retire,
-                terminals: Vec::new(),
-            }
+            let resources = startup.into_future(request_id).await;
+            let syntax = resources.syntax_resource_directory().map(|directory| {
+                minipi_ui::syntax::ResourceRegistry::bundled().map(|registry| (registry, directory))
+            });
+            (
+                StartupOwner {
+                    resources: Some(resources),
+                    executor: cleanup_executor,
+                    retire: R::retire,
+                    terminals: Vec::new(),
+                },
+                syntax,
+            )
         });
         cx.spawn_in(window, async move |this, cx| {
-            let resources = resolve.await;
+            let (resources, syntax) = resolve.await;
             let mut resources = Some(resources);
             let _ = this.update_in(cx, |view, window, cx| {
                 let resolved = resources.take().expect("single startup delivery");
@@ -780,6 +826,24 @@ where
                             .preferences()
                             .clone();
                         view.adopt_startup_preferences(&loaded, cx);
+                        match syntax {
+                            Some(Ok((registry, directory))) => {
+                                use gpui_kit::AppContext as _;
+                                let resources = cx.new(|cx| {
+                                    minipi_ui::syntax::SyntaxResources::new(
+                                        registry, directory, window, cx,
+                                    )
+                                });
+                                view.settings.update(cx, |settings, cx| {
+                                    settings.set_resources(resources.clone(), cx)
+                                });
+                                view.syntax_resources = Some(resources);
+                            }
+                            Some(Err(error)) => view.shell.update(cx, |shell, cx| {
+                                shell.show_notice(minipi_shell_ui::NoticeKind::Error, error, cx)
+                            }),
+                            None => {}
+                        }
                         let _resources = view
                             .startup
                             .as_ref()
@@ -833,6 +897,12 @@ where
                                 cx,
                             ) {
                                 Ok(mut features) => {
+                                    view.configure_feature_syntax(
+                                        &mut features,
+                                        binding.workspace_root(),
+                                        window,
+                                        cx,
+                                    );
                                     // The navigator belongs to the window, independently of this scope.
                                     if view.navigation_request.is_some() {
                                         features.navigation_subscription.take();
@@ -853,7 +923,7 @@ where
                                         .unwrap_or_default();
                                     let slots = minipi_shell_ui::ShellSlots {
                                         navigator: features.navigator.clone(),
-                                        center: features.dock.mount(),
+                                        center: features.dock.mount_surface(),
                                         workspace: Some(features.files.mount()),
                                     };
                                     view.shell.update(cx, |shell, cx| {
@@ -962,7 +1032,15 @@ mod tests {
                     cx,
                 )
             });
-            let app = cx.new(|cx| AppView::<()>::new(shell.clone(), settings.clone(), window, cx));
+            let app = cx.new(|cx| {
+                AppView::<()>::new(
+                    shell.clone(),
+                    settings.clone(),
+                    || SupportedLocale::EnUs,
+                    window,
+                    cx,
+                )
+            });
             *slot.borrow_mut() = Some((app.clone(), shell, settings));
             Root::new(app, window, cx)
         });
@@ -996,7 +1074,9 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            crate::hosting::preference_locale(&preferences),
+            crate::hosting::preference_locale(&preferences, || panic!(
+                "explicit override must not discover system locale"
+            )),
             SupportedLocale::ZhCn
         );
         let labels = crate::hosting::shell_labels(SupportedLocale::ZhCn);
@@ -1005,6 +1085,54 @@ mod tests {
         assert_eq!(labels.settings.as_ref(), "设置");
         let labels = crate::hosting::shell_labels(SupportedLocale::EnUs);
         assert_eq!(labels.sessions.as_ref(), "Sessions");
+    }
+
+    #[test]
+    fn preference_locale_rediscovers_system_after_override_is_cleared() {
+        use minipi_domain::settings::locale::SupportedLocale;
+        use std::cell::Cell;
+        let current = Cell::new(SupportedLocale::ZhCn);
+        let calls = Cell::new(0);
+        let system = || {
+            calls.set(calls.get() + 1);
+            current.get()
+        };
+        let mut preferences = minipi_settings_ui::SettingsPreferences::default();
+        assert_eq!(
+            crate::hosting::preference_locale(&preferences, system),
+            SupportedLocale::ZhCn
+        );
+        current.set(SupportedLocale::EnUs);
+        assert_eq!(
+            crate::hosting::preference_locale(&preferences, system),
+            SupportedLocale::EnUs
+        );
+        assert_eq!(calls.get(), 2);
+        for (tag, locale) in [
+            ("zh-CN", SupportedLocale::ZhCn),
+            ("en-US", SupportedLocale::EnUs),
+        ] {
+            preferences.locale_override = Some(tag.into());
+            assert_eq!(
+                crate::hosting::preference_locale(&preferences, system),
+                locale
+            );
+        }
+        assert_eq!(calls.get(), 2, "explicit choices bypass system discovery");
+        current.set(SupportedLocale::ZhCn);
+        preferences.locale_override = None;
+        assert_eq!(
+            crate::hosting::preference_locale(&preferences, system),
+            SupportedLocale::ZhCn
+        );
+        preferences.locale_override = Some("unsupported".into());
+        current.set(SupportedLocale::EnUs);
+        assert_eq!(
+            crate::hosting::preference_locale(&preferences, system),
+            SupportedLocale::EnUs
+        );
+        assert_eq!(calls.get(), 4);
+        assert_eq!(preferences.locale_override.as_deref(), Some("unsupported"));
     }
 
     #[gpui_kit::test]
@@ -1040,7 +1168,15 @@ mod tests {
                     cx,
                 )
             });
-            let app = cx.new(|cx| AppView::<()>::new(shell, settings.clone(), window, cx));
+            let app = cx.new(|cx| {
+                AppView::<()>::new(
+                    shell,
+                    settings.clone(),
+                    || minipi_domain::settings::locale::SupportedLocale::EnUs,
+                    window,
+                    cx,
+                )
+            });
             *slot.borrow_mut() = Some((app.clone(), settings));
             Root::new(app, window, cx)
         });

@@ -162,7 +162,7 @@ serialized field keys recursively, preserving canonical registry identity keys
 and arbitrary string values. Production schema/migration/preference code is
 unchanged. Preserve all existing owner/value/equality assertions; the sole
 authorized original leakage-block migration and two additive controls are in
-[the verified ownership record](../../evidence/10-04-extract-backend-capabilities/research/verified-ownership-and-snapshot-prerequisite.md).
+[the verified ownership record](../../../.archive/10-04-extract-backend-capabilities/research/verified-ownership-and-snapshot-prerequisite.md).
 Its adversarial full Backend337/API17 PASS is a separate headless prerequisite
 and does not broaden the preference/UI56 acceptance scope below.
 
@@ -233,3 +233,12 @@ and second-workset roundtrip controls, including exact session ownership and
 restored dock tabs, plus the registry/client-membership flush control. These
 tests use isolated stores and virtual GPUI windows; they establish no native
 or whole-task acceptance.
+
+Before navigation merges registry definitions into the local metadata projection,
+flush the outgoing snapshot writer and refresh the registry adapter from the same
+durable generation. A queued capture is not yet membership publication, and a
+cached registry snapshot can remain older than a completed snapshot write.
+Merge and validate a cloned metadata candidate, adopting it only on success.
+Keep `navigator_native_rename_preserves_new_session_tabs_before_and_after_snapshot_flush`
+for both writer orders and `navigator_native_foreign_session_merge_keeps_local_metadata_unchanged`
+for rejected foreign ownership without partial local adoption.

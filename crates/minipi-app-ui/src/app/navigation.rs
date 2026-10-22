@@ -75,7 +75,7 @@ impl<R: RootStartupResources, T: minipi_terminal_ui::runtime::TerminalRuntime> A
         ));
         self.navigator = Some(nav.clone());
         self.hydrate_navigator(cx);
-        let center = cx.new(|_| EmptyWorkspace);
+        let center = EmptyWorkspace::new(cx);
         self.shell.update(cx, |shell, cx| {
             shell.hydrate_slots(
                 minipi_shell_ui::ShellSlots {
@@ -374,6 +374,7 @@ where
                 window,
                 cx,
             )?;
+            self.configure_feature_syntax(&mut features, binding.workspace_root(), window, cx);
             features.navigation_subscription.take();
             if let Some(nav) = &self.navigator {
                 features.navigator = nav.clone().into();
@@ -445,7 +446,7 @@ where
                 .expect("window navigator")
                 .clone()
                 .into(),
-            center: resident.features.dock.mount(),
+            center: resident.features.dock.mount_surface(),
             workspace: Some(resident.features.files.mount()),
         };
         self.shell.update(cx, |shell, cx| {
@@ -457,7 +458,10 @@ where
             shell.set_center_tabs(None, cx);
         });
         resident.features.set_locale(
-            crate::hosting::preference_locale(self.settings.read(cx).preferences()),
+            crate::hosting::preference_locale(
+                self.settings.read(cx).preferences(),
+                self.system_locale.as_ref(),
+            ),
             window,
             cx,
         );
@@ -477,9 +481,54 @@ where
         Ok(())
     }
 }
-struct EmptyWorkspace;
-impl Render for EmptyWorkspace {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        gpui_kit::div()
+pub(super) struct EmptyWorkspace<
+    R: RootStartupResources,
+    T: minipi_terminal_ui::runtime::TerminalRuntime,
+> {
+    root: gpui_kit::WeakEntity<AppView<R, T>>,
+}
+impl<R: RootStartupResources, T: minipi_terminal_ui::runtime::TerminalRuntime>
+    EmptyWorkspace<R, T>
+{
+    pub(super) fn new(cx: &mut Context<AppView<R, T>>) -> gpui_kit::Entity<Self> {
+        let root = cx.weak_entity();
+        cx.new(|_| Self { root })
+    }
+}
+impl<R: RootStartupResources, T: minipi_terminal_ui::runtime::TerminalRuntime> Render
+    for EmptyWorkspace<R, T>
+{
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui_kit::component::button::{Button, ButtonVariants as _};
+        use gpui_kit::{ParentElement as _, Styled as _};
+        let locale = self
+            .root
+            .upgrade()
+            .map(|root| {
+                let root = root.read(cx);
+                crate::hosting::preference_locale(
+                    root.settings.read(cx).preferences(),
+                    root.system_locale.as_ref(),
+                )
+            })
+            .unwrap_or_default();
+        let mut i18n = minipi_i18n::I18n::new(locale);
+        let root = self.root.clone();
+        minipi_ui_framework::center_placeholder_card(
+            i18n.tr(minipi_i18n::message::MessageId::NavigatorEmptyProjects, &[]),
+            gpui_kit::div().w_full().child(
+                Button::new("workspace-empty-add-project")
+                    .primary()
+                    .label(i18n.tr(minipi_i18n::message::MessageId::NavigatorAddProject, &[]))
+                    .on_click(move |_, window, cx| {
+                        let _ = root.update(cx, |root, cx| {
+                            if let Some(request) = root.navigation_request {
+                                request(root, NavigationIntent::AddProject, window, cx);
+                            }
+                        });
+                    }),
+            ),
+            cx,
+        )
     }
 }

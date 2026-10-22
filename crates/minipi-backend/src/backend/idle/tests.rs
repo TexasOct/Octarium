@@ -28,6 +28,7 @@ pub(crate) struct Trace {
     history_reply: Option<serde_json::Value>,
     status_override: Option<RuntimeStatus>,
     status_reads: usize,
+    next_generation: Option<u64>,
 }
 
 pub(crate) struct Runtime {
@@ -37,6 +38,11 @@ pub(crate) struct Runtime {
 }
 
 impl RuntimeAdapter for Runtime {
+    fn reserve_queue_response_custody(&mut self, id: &SessionId, generation: u64) -> bool {
+        // events/held_history are owned queues, not projections of running;
+        // stop does not erase them and poll drains original frames unchanged.
+        self.trace.lock().unwrap().running.get(id) == Some(&generation)
+    }
     fn status(&self, id: &SessionId) -> RuntimeStatus {
         {
             let mut trace = self.trace.lock().unwrap();
@@ -68,8 +74,9 @@ impl RuntimeAdapter for Runtime {
         trace
             .starts
             .push((id.clone(), root.to_owned(), sessions.to_owned()));
-        trace.running.insert(id, 41);
-        Ok(41)
+        let generation = trace.next_generation.take().unwrap_or(41);
+        trace.running.insert(id, generation);
+        Ok(generation)
     }
     fn send_command(
         &mut self,
@@ -627,6 +634,7 @@ fn exact_boundary_scheduling_preserves_lease_until_original_stop_and_public_proj
     let base = h.now;
     h.settle(&key, base);
     let original = h.snapshot(&key);
+    let original_lease = h.worker.state.runtime.lease(&key.session).unwrap();
     let subscription = h
         .backend
         .snapshot_subscribe(vec![], None)
@@ -639,8 +647,21 @@ fn exact_boundary_scheduling_preserves_lease_until_original_stop_and_public_proj
         h.step(base + Duration::from_millis(5000));
     }
     assert!(h.reserved(&key));
+    let held = std::mem::take(&mut *h.jobs.lock().unwrap());
+    assert_eq!(held.len(), 1, "retain the original exact-stop job");
+    assert!(
+        h.worker
+            .state
+            .runtime
+            .test_idle_stop_pending(&key.session, 41)
+    );
     assert!(h.trace.lock().unwrap().stops.is_empty(), "stop job is held");
-    assert_eq!(h.snapshot(&key).generation, Some(41));
+    let waiting = h.snapshot(&key);
+    assert_eq!(waiting.generation, Some(41));
+    assert_eq!(
+        format!("{:?}", waiting.settings),
+        format!("{:?}", original.settings)
+    );
     let late = h
         .backend
         .command(Command::Prompt {
@@ -649,12 +670,58 @@ fn exact_boundary_scheduling_preserves_lease_until_original_stop_and_public_proj
             mode: minipi_api::commands::PromptMode::Prompt,
         })
         .unwrap();
-    h.worker.run_once();
-    assert!(
-        matches!(late.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Stopping)
+    let request = late.id().clone();
+    h.worker.pump();
+    let version = h.worker.deferred_prompt_version(&key).unwrap();
+    let outcome = late.try_poll().unwrap();
+    assert!(matches!(outcome, RequestPoll::Pending), "{outcome:?}");
+    assert_eq!(
+        h.worker.state.runtime.lease(&key.session),
+        Some(original_lease.clone())
     );
-    h.applied(&key, PiEvent::AgentStart, base + Duration::from_secs(6));
+    {
+        let trace = h.trace.lock().unwrap();
+        assert_eq!(trace.starts.len(), 1);
+        assert!(trace.stops.is_empty());
+        assert_eq!(
+            trace
+                .commands
+                .iter()
+                .filter(|(_, _, c)| c["type"] == "prompt")
+                .count(),
+            1
+        );
+    }
+    while let minipi_api::SubscriptionPoll::Event(delivery) = subscription.try_poll().unwrap() {
+        if let minipi_api::events::BackendEvent::SessionChanged(value) = delivery.value {
+            assert_eq!(value.generation, Some(41), "no premature detach");
+        }
+    }
+    h.trace.lock().unwrap().next_generation = Some(42);
+    for job in held {
+        job();
+    }
+    // Old activity arriving after the physical stop cannot revive generation 41.
+    h.trace
+        .lock()
+        .unwrap()
+        .events
+        .push_back(event(&key.session, 41, PiEvent::AgentStart));
+    h.worker.settled_clock = Some(base + Duration::from_secs(6));
+    for _ in 0..12 {
+        h.worker.pump();
+    }
     assert_eq!(h.trace.lock().unwrap().stops.len(), 1);
+    assert!(matches!(
+        h.worker.state.runtime.release_result(&key.session, 41),
+        Some(Ok(()))
+    ));
+    assert!(matches!(late.try_poll().unwrap(), RequestPoll::Pending));
+    assert_eq!(
+        h.trace.lock().unwrap().starts.len(),
+        1,
+        "replacement job is still queued"
+    );
     assert_eq!(h.snapshot(&key).generation, None);
     let fresh = h.backend.snapshot_subscribe(vec![], None).unwrap();
     assert_eq!(fresh.snapshot.sessions[0].generation, None);
@@ -674,16 +741,39 @@ fn exact_boundary_scheduling_preserves_lease_until_original_stop_and_public_proj
         }
     }
     assert!(saw_detach);
+    h.drive(base + Duration::from_secs(6));
+    let completion = late.try_poll().unwrap();
+    let RequestPoll::Ready(Ok(CommandResult::Delivered(receipt))) = completion else {
+        panic!("original continuation did not deliver: {completion:?}");
+    };
+    let replacement = h.worker.state.runtime.lease(&key.session).unwrap();
+    assert_eq!(replacement.generation, 42);
+    assert_eq!(replacement.service, original_lease.service);
+    assert_eq!(replacement.session, original_lease.session);
+    assert_eq!(receipt.lease, replacement);
+    assert_eq!(receipt.request, request);
+    assert_eq!(receipt.prompt_version, Some(version));
+    assert_eq!(h.snapshot(&key).generation, Some(42));
+    let fresh = h.backend.snapshot_subscribe(vec![], None).unwrap();
+    assert_eq!(fresh.snapshot.sessions[0].generation, Some(42));
+    h.drive(base + Duration::from_secs(7));
+    let trace = h.trace.lock().unwrap();
+    assert_eq!(trace.starts.len(), 2);
+    assert_eq!(trace.starts[0], trace.starts[1], "same session and roots");
+    assert_eq!(trace.stops.len(), 1);
+    assert_eq!(trace.stops[0].0, key.session);
+    let prompts: Vec<_> = trace
+        .commands
+        .iter()
+        .filter(|(_, _, c)| c["type"] == "prompt")
+        .collect();
     assert_eq!(
-        h.trace
-            .lock()
-            .unwrap()
-            .commands
-            .iter()
-            .filter(|(_, _, c)| c["type"] == "prompt")
-            .count(),
-        1
+        prompts.len(),
+        2,
+        "one original and one continuation, no replay"
     );
+    assert_eq!(prompts[0].2["message"], "original prompt");
+    assert_eq!(prompts[1].2["message"], "late prompt");
 }
 
 #[test]
@@ -1177,6 +1267,346 @@ fn foreign_undrained_and_timed_out_real_stop_results_never_detach_or_retry() {
 }
 
 #[test]
+fn eligible_unsent_prompt_waits_for_exact_automatic_retirement_then_delivers_once() {
+    let mut h = Harness::new();
+    let key = h.attached();
+    let base = h.now;
+    h.settle(&key, base);
+    h.step(base + Duration::from_secs(6));
+    if !h.reserved(&key) {
+        h.step(base + Duration::from_secs(6));
+    }
+    assert!(h.reserved(&key));
+    assert!(
+        h.worker
+            .state
+            .runtime
+            .test_idle_stop_pending(&key.session, 41)
+    );
+    let held = std::mem::take(&mut *h.jobs.lock().unwrap());
+    assert!(!held.is_empty(), "retain the actual exact-stop producer");
+    let prompt = h
+        .backend
+        .command(Command::Prompt {
+            session: key.clone(),
+            text: "continue after retirement".into(),
+            mode: minipi_api::commands::PromptMode::Prompt,
+        })
+        .unwrap();
+    h.worker.pump();
+    let observed = prompt.try_poll().unwrap();
+    assert!(
+        matches!(observed, RequestPoll::Pending),
+        "eligible unsent receipt: {observed:?}"
+    );
+    assert!(h.worker.deferred_prompt_version(&key).is_some());
+    assert_eq!(h.trace.lock().unwrap().starts.len(), 1);
+    h.trace.lock().unwrap().next_generation = Some(42);
+    for job in held {
+        job();
+    }
+    h.drive(base + Duration::from_secs(6));
+    let completion = prompt.try_poll().unwrap();
+    assert!(
+        matches!(
+            completion,
+            RequestPoll::Ready(Ok(CommandResult::Delivered(_)))
+        ),
+        "continuation after exact stop: {completion:?}; starts={}; generation={:?}; release={:?}; reads={}",
+        h.trace.lock().unwrap().starts.len(),
+        h.worker.state.runtime.generation(&key.session),
+        h.worker.state.runtime.release_result(&key.session, 41),
+        h.worker.prompt_waits_for_reads(&key.session)
+    );
+    h.drive(base + Duration::from_secs(7));
+    let trace = h.trace.lock().unwrap();
+    assert_eq!(trace.starts.len(), 2);
+    assert_eq!(trace.running.get(&key.session), Some(&42));
+    assert_eq!(trace.stops.len(), 1);
+    assert_eq!(trace.stops[0].0, key.session);
+    let delivered: Vec<_> = trace
+        .commands
+        .iter()
+        .filter(|(_, _, command)| command["type"] == "prompt")
+        .collect();
+    assert_eq!(
+        delivered.len(),
+        2,
+        "one original and one continuation, no replay"
+    );
+    assert_eq!(delivered[1].2["message"], "continue after retirement");
+}
+
+#[test]
+fn replacing_unsent_prompt_does_not_renew_deadline_before_late_exact_stop() {
+    let mut h = Harness::new();
+    let key = h.attached();
+    let base = h.now;
+    h.settle(&key, base);
+    h.step(base + Duration::from_secs(6));
+    if !h.reserved(&key) {
+        h.step(base + Duration::from_secs(6));
+    }
+    assert!(
+        h.worker
+            .state
+            .runtime
+            .test_idle_stop_pending(&key.session, 41)
+    );
+    let held = std::mem::take(&mut *h.jobs.lock().unwrap());
+    assert!(!held.is_empty());
+    let original = h
+        .backend
+        .command(Command::Prompt {
+            session: key.clone(),
+            text: "first unsent".into(),
+            mode: minipi_api::commands::PromptMode::Prompt,
+        })
+        .unwrap();
+    h.worker.pump();
+    assert!(matches!(original.try_poll().unwrap(), RequestPoll::Pending));
+    // The first deadline was admitted before this public observation. Advancing
+    // to this bound+30 must expire it, even if a later payload replaces it.
+    let first_observed = Instant::now();
+    let latest = h
+        .backend
+        .command(Command::Prompt {
+            session: key.clone(),
+            text: "latest unsent".into(),
+            mode: minipi_api::commands::PromptMode::Prompt,
+        })
+        .unwrap();
+    h.worker.pump();
+    assert!(
+        matches!(original.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Cancelled)
+    );
+    assert!(matches!(latest.try_poll().unwrap(), RequestPoll::Pending));
+    for job in held {
+        job();
+    }
+    h.worker
+        .advance_prompts(first_observed + Duration::from_secs(30));
+    assert!(
+        matches!(latest.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::DeadlineExceeded)
+    );
+    h.drive(base + Duration::from_secs(7));
+    assert_eq!(
+        h.worker.state.runtime.release_result(&key.session, 41),
+        Some(Ok(()))
+    );
+    assert_eq!(h.worker.deferred_prompt_version(&key), None);
+    let trace = h.trace.lock().unwrap();
+    assert_eq!(trace.starts.len(), 1);
+    assert_eq!(trace.stops.len(), 1);
+    assert_eq!(
+        trace
+            .commands
+            .iter()
+            .filter(|(_, _, command)| command["type"] == "prompt")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn prompts_wait_for_reserved_retirement_and_foreign_stop_cannot_restart() {
+    let mut h = Harness::new();
+    let key = h.attached();
+    let base = h.now;
+    h.settle(&key, base);
+    h.step(base + Duration::from_secs(6));
+    if !h.reserved(&key) {
+        h.step(base + Duration::from_secs(6));
+    }
+    assert!(h.reserved(&key));
+    let held = std::mem::take(&mut *h.jobs.lock().unwrap());
+    assert!(!held.is_empty(), "actual exact-stop producer job is held");
+    let setter = h
+        .backend
+        .command(Command::Settings {
+            session: key.clone(),
+            intent: minipi_api::commands::SettingsIntent::Thinking(
+                minipi_api::commands::ThinkingChoice("off".into()),
+            ),
+        })
+        .unwrap();
+    h.worker.run_once();
+    assert!(
+        matches!(setter.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Stopping)
+    );
+    assert!(
+        h.trace
+            .lock()
+            .unwrap()
+            .commands
+            .iter()
+            .all(|(_, _, command)| command["type"] != "set_thinking_level")
+    );
+    let mut observers = Vec::new();
+    for text in ["old", "latest", "latest"] {
+        let prompt = h
+            .backend
+            .command(Command::Prompt {
+                session: key.clone(),
+                text: text.into(),
+                mode: minipi_api::commands::PromptMode::Prompt,
+            })
+            .unwrap();
+        h.worker.pump();
+        assert!(h.worker.deferred_prompt_version(&key).is_some());
+        observers.push(prompt);
+    }
+    assert_ne!(observers[1].id(), observers[2].id());
+    assert!(
+        matches!(observers[0].try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Cancelled)
+    );
+    for observer in &observers[1..] {
+        assert!(matches!(observer.try_poll().unwrap(), RequestPoll::Pending));
+    }
+    assert_eq!(h.worker.state.runtime.generation(&key.session), Some(41));
+    assert_eq!(h.trace.lock().unwrap().starts.len(), 1);
+    h.trace.lock().unwrap().stop_behavior = 1;
+    for job in held {
+        job();
+    }
+    h.worker.pump();
+    assert_eq!(
+        h.worker
+            .state
+            .runtime
+            .release_result(&key.session, 41)
+            .unwrap()
+            .unwrap_err()
+            .code,
+        ErrorCode::UnknownOutcome
+    );
+    assert_eq!(h.worker.state.runtime.generation(&key.session), Some(41));
+    assert_eq!(h.trace.lock().unwrap().starts.len(), 1);
+    assert_eq!(h.trace.lock().unwrap().stops.len(), 1);
+    // A foreign acknowledgement cannot authorize continuation. Both observers
+    // of the same retained latest payload receive the original stop failure.
+    h.worker
+        .advance_prompts(Instant::now() + Duration::from_secs(31));
+    for observer in &observers[1..] {
+        assert!(
+            matches!(observer.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::UnknownOutcome)
+        );
+    }
+    assert_eq!(h.worker.deferred_prompt_version(&key), None);
+    assert_eq!(
+        h.trace
+            .lock()
+            .unwrap()
+            .commands
+            .iter()
+            .filter(|(_, _, command)| command["type"] == "prompt")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn real_settings_failure_precedes_due_idle_and_refuses_prompt_without_restart() {
+    for unknown in [false, true] {
+        let mut h = Harness::new();
+        let key = h.attached();
+        let base = h.now;
+        h.settle(&key, base);
+        h.trace.lock().unwrap().hold_commands = true;
+        let setter = h
+            .backend
+            .command(Command::Settings {
+                session: key.clone(),
+                intent: minipi_api::commands::SettingsIntent::Thinking(
+                    minipi_api::commands::ThinkingChoice("off".into()),
+                ),
+            })
+            .unwrap();
+        h.worker.settled_clock = Some(base + Duration::from_secs(6));
+        h.worker.pump();
+        assert!(matches!(
+            setter.try_poll().unwrap(),
+            RequestPoll::Ready(Ok(_))
+        ));
+        assert!(
+            !h.reserved(&key),
+            "actual setting admission precedes due idle reservation"
+        );
+        let issued = |h: &Harness, kind: &str| {
+            h.trace
+                .lock()
+                .unwrap()
+                .commands
+                .iter()
+                .rev()
+                .find(|(_, _, command)| command["type"] == kind)
+                .unwrap()
+                .1
+                .clone()
+        };
+        let request = issued(&h, "set_thinking_level");
+        if !unknown {
+            h.trace.lock().unwrap().events.push_back(RuntimeEvent {
+                session_id: key.session.clone(),
+                generation: 41,
+                kind: RuntimeEventKind::Record(crate::pi::protocol::decode_record(
+                    serde_json::json!({"type":"response","id":request,"success":true}),
+                )),
+            });
+            h.drive(base + Duration::from_secs(6));
+        }
+        let kind = if unknown {
+            RuntimeEventKind::Exited { code: Some(1) }
+        } else {
+            let read = issued(&h, "get_state");
+            RuntimeEventKind::Record(crate::pi::protocol::decode_record(
+                serde_json::json!({"type":"response","id":read,"success":false,"error":"actual sync failure"}),
+            ))
+        };
+        h.trace.lock().unwrap().events.push_back(RuntimeEvent {
+            session_id: key.session.clone(),
+            generation: 41,
+            kind,
+        });
+        h.drive(base + Duration::from_secs(7));
+        let failure = h.snapshot(&key).settings.failure.unwrap();
+        assert_eq!(
+            failure.code,
+            if unknown {
+                ErrorCode::UnknownOutcome
+            } else {
+                ErrorCode::SynchronizationFailed
+            }
+        );
+        let prompt = h
+            .backend
+            .command(Command::Prompt {
+                session: key.clone(),
+                text: "unsent".into(),
+                mode: minipi_api::commands::PromptMode::Prompt,
+            })
+            .unwrap();
+        h.worker.run_once();
+        assert!(
+            matches!(prompt.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Busy)
+        );
+        assert_eq!(h.trace.lock().unwrap().starts.len(), 1);
+        assert!(h.trace.lock().unwrap().stops.is_empty());
+        assert_eq!(
+            h.trace
+                .lock()
+                .unwrap()
+                .commands
+                .iter()
+                .filter(|(_, _, command)| command["type"] == "prompt")
+                .count(),
+            1
+        );
+        assert_eq!(h.worker.deferred_prompt_version(&key), None);
+    }
+}
+
+#[test]
 fn actual_resource_preparation_freezes_and_active_event_during_capture_clears_origin() {
     for active in [false, true] {
         let mut h = Harness::new();
@@ -1347,6 +1777,8 @@ fn late_applied_activity_cannot_reopen_admission_after_idle_reservation() {
     let key = h.attached();
     let base = h.now;
     h.settle(&key, base);
+    let original = h.snapshot(&key);
+    let original_lease = h.worker.state.runtime.lease(&key.session).unwrap();
     h.step(base + Duration::from_secs(5));
     if !h.reserved(&key) {
         h.step(base + Duration::from_secs(5));
@@ -1368,6 +1800,22 @@ fn late_applied_activity_cannot_reopen_admission_after_idle_reservation() {
     ));
     assert!(h.reserved(&key));
     assert!(h.trace.lock().unwrap().stops.is_empty());
+    assert_eq!(
+        h.worker.state.runtime.lease(&key.session),
+        Some(original_lease.clone())
+    );
+    assert!(
+        h.worker
+            .state
+            .runtime
+            .test_idle_stop_pending(&key.session, 41)
+    );
+    let waiting = h.snapshot(&key);
+    assert_eq!(waiting.generation, Some(41));
+    assert_eq!(
+        format!("{:?}", waiting.settings),
+        format!("{:?}", original.settings)
+    );
     let late = h
         .backend
         .command(Command::Prompt {
@@ -1376,26 +1824,88 @@ fn late_applied_activity_cannot_reopen_admission_after_idle_reservation() {
             mode: minipi_api::commands::PromptMode::Prompt,
         })
         .unwrap();
-    h.worker.run_once();
-    assert!(
-        matches!(late.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Stopping)
-    );
+    let request = late.id().clone();
+    h.worker.pump();
+    let version = h.worker.deferred_prompt_version(&key).unwrap();
+    let outcome = late.try_poll().unwrap();
+    assert!(matches!(outcome, RequestPoll::Pending), "{outcome:?}");
+    assert!(h.reserved(&key));
+    {
+        let trace = h.trace.lock().unwrap();
+        assert_eq!(trace.starts.len(), 1);
+        assert!(trace.stops.is_empty());
+        assert_eq!(
+            trace
+                .commands
+                .iter()
+                .filter(|(_, _, c)| c["type"] == "prompt")
+                .count(),
+            1
+        );
+    }
+    h.trace.lock().unwrap().next_generation = Some(42);
     for job in held_stops {
         job();
     }
-    h.drive(base + Duration::from_secs(6));
+    h.worker.settled_clock = Some(base + Duration::from_secs(6));
+    for _ in 0..12 {
+        h.worker.pump();
+    }
+    assert!(matches!(
+        h.worker.state.runtime.release_result(&key.session, 41),
+        Some(Ok(()))
+    ));
     assert_eq!(h.snapshot(&key).generation, None);
-    assert_eq!(h.trace.lock().unwrap().stops.len(), 1);
+    assert!(matches!(late.try_poll().unwrap(), RequestPoll::Pending));
+    assert_eq!(h.trace.lock().unwrap().starts.len(), 1);
+    h.drive(base + Duration::from_secs(6));
+    let completion = late.try_poll().unwrap();
+    let RequestPoll::Ready(Ok(CommandResult::Delivered(receipt))) = completion else {
+        panic!("original continuation did not deliver: {completion:?}");
+    };
+    let replacement = h.worker.state.runtime.lease(&key.session).unwrap();
+    assert_eq!(replacement.generation, 42);
+    assert_eq!(replacement.service, original_lease.service);
+    assert_eq!(replacement.session, original_lease.session);
+    assert_eq!(receipt.lease, replacement);
+    assert_eq!(receipt.request, request);
+    assert_eq!(receipt.prompt_version, Some(version));
+    h.trace
+        .lock()
+        .unwrap()
+        .events
+        .push_back(event(&key.session, 41, PiEvent::AgentStart));
+    h.trace
+        .lock()
+        .unwrap()
+        .events
+        .push_back(event(&key.session, 41, PiEvent::AgentSettled));
+    h.drive(base + Duration::from_secs(7));
     assert_eq!(
-        h.trace
-            .lock()
-            .unwrap()
-            .commands
-            .iter()
-            .filter(|(_, _, c)| c["type"] == "prompt")
-            .count(),
-        1
+        h.worker.state.runtime.lease(&key.session),
+        Some(replacement.clone())
     );
+    assert_eq!(h.snapshot(&key).generation, Some(42));
+    let replay_check = late.try_poll().unwrap();
+    let RequestPoll::Ready(Ok(CommandResult::Delivered(again))) = replay_check else {
+        panic!("original receipt changed after stale activity: {replay_check:?}");
+    };
+    assert_eq!(again.lease, replacement);
+    assert_eq!(again.request, request);
+    assert_eq!(again.prompt_version, Some(version));
+    assert_eq!(h.trace.lock().unwrap().stops.len(), 1);
+    let trace = h.trace.lock().unwrap();
+    assert_eq!(trace.stops[0].0, key.session);
+    assert_eq!(trace.starts.len(), 2);
+    assert_eq!(trace.starts[0], trace.starts[1]);
+    let prompts: Vec<_> = trace
+        .commands
+        .iter()
+        .filter(|(_, _, c)| c["type"] == "prompt")
+        .collect();
+    assert_eq!(prompts.len(), 2);
+    assert_eq!(prompts[0].2["message"], "original prompt");
+    assert_eq!(prompts[1].2["message"], "cannot reopen");
 }
 
 #[test]

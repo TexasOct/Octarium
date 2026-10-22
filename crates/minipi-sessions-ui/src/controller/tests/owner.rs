@@ -18,6 +18,11 @@ pub(super) type StartDispatch = (
 pub(super) struct Runtime(Arc<Mutex<FakeRuntime>>, Arc<Mutex<Option<StartPause>>>);
 
 impl RuntimeAdapter for Runtime {
+    fn reserve_queue_response_custody(&mut self, id: &SessionId, generation: u64) -> bool {
+        // The shared FakeRuntime owns poll_batches independently of running;
+        // its stop leaves those original frames available to poll unchanged.
+        self.0.lock().unwrap().running.get(id) == Some(&generation)
+    }
     fn set_event_ready_wake(&mut self, wake: Option<crate::pi::runtime::EventReadyWake>) {
         self.0.lock().unwrap().set_event_ready_wake(wake);
     }
@@ -114,6 +119,7 @@ pub(super) struct FixtureOwner {
     pub(super) jobs: Arc<Mutex<VecDeque<WorkerJob>>>,
     pub(super) workspace: WorkspaceKey,
     pub(super) runtime: Arc<Mutex<FakeRuntime>>,
+    pub(super) runtime_admission: Arc<Mutex<Runtime>>,
 }
 
 impl FixtureOwner {
@@ -184,6 +190,28 @@ impl FixtureOwner {
         offline_reader: Option<crate::pi::offline::OfflineReader>,
         lifetime: minipi_api::LocalLifetimePolicy,
     ) -> Self {
+        Self::build_with_session_root(root, root, initial, offline_reader, lifetime)
+    }
+
+    /// Separate isolated persistence from the actual startup directory, so an
+    /// unusable directory exercises the service's create_dir_all failure.
+    pub(super) fn with_session_root(root: &Path, session_root: &Path) -> Self {
+        Self::build_with_session_root(
+            root,
+            session_root,
+            None,
+            None,
+            minipi_api::LocalLifetimePolicy::desktop(),
+        )
+    }
+
+    fn build_with_session_root(
+        root: &Path,
+        session_root: &Path,
+        initial: Option<crate::domain::SessionSummary>,
+        offline_reader: Option<crate::pi::offline::OfflineReader>,
+        lifetime: minipi_api::LocalLifetimePolicy,
+    ) -> Self {
         use crate::domain::workspace::{WorkspaceDefinition, WorkspaceId};
         let metadata = UiMetadataStore::new(root.join("metadata.json"));
         let drafts = DraftStore::for_metadata_path(metadata.path());
@@ -244,36 +272,37 @@ impl FixtureOwner {
         let jobs = Arc::new(Mutex::new(VecDeque::new()));
         let start_pause = Arc::new(Mutex::new(None));
         let start_dispatch: Arc<Mutex<Option<StartDispatch>>> = Arc::new(Mutex::new(None));
-        let (backend, worker) = crate::test_support::backend::compose_with_spawner(
-            config,
-            Runtime(runtime.clone(), start_pause.clone()),
-            {
-                let queued = jobs.clone();
-                let dispatch = start_dispatch.clone();
-                WorkerSpawner::new(move |job| {
-                    queued.lock().expect("worker job queue").push_back(job);
-                    if let Some((run, entered)) = dispatch.lock().unwrap().take() {
-                        let job = queued
-                            .lock()
-                            .unwrap()
-                            .pop_front()
-                            .expect("original queued start job");
-                        assert!(
-                            queued.lock().unwrap().is_empty(),
-                            "exactly one original queued job"
-                        );
-                        run.send(job).expect("scoped start worker alive");
-                        entered
-                            .recv_timeout(Duration::from_secs(2))
-                            .expect("canonical outer lock acquired before handoff");
-                    }
-                })
-            },
-            root.to_path_buf(),
-            &project.id,
-            registry,
-            initial,
-        );
+        let (backend, worker, runtime_admission) =
+            crate::test_support::backend::compose_with_spawner_and_runtime(
+                config,
+                Runtime(runtime.clone(), start_pause.clone()),
+                {
+                    let queued = jobs.clone();
+                    let dispatch = start_dispatch.clone();
+                    WorkerSpawner::new(move |job| {
+                        queued.lock().expect("worker job queue").push_back(job);
+                        if let Some((run, entered)) = dispatch.lock().unwrap().take() {
+                            let job = queued
+                                .lock()
+                                .unwrap()
+                                .pop_front()
+                                .expect("original queued start job");
+                            assert!(
+                                queued.lock().unwrap().is_empty(),
+                                "exactly one original queued job"
+                            );
+                            run.send(job).expect("scoped start worker alive");
+                            entered
+                                .recv_timeout(Duration::from_secs(2))
+                                .expect("canonical outer lock acquired before handoff");
+                        }
+                    })
+                },
+                session_root.to_path_buf(),
+                &project.id,
+                registry,
+                initial,
+            );
         Self {
             start_pause,
             start_dispatch,
@@ -282,6 +311,7 @@ impl FixtureOwner {
             jobs,
             workspace,
             runtime,
+            runtime_admission,
         }
     }
 }

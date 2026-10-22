@@ -7,8 +7,9 @@ Apply this contract to blocking Select, Confirm, Input and Editor replies throug
 records PASS for the composed version, dedicated delivery and expiry admission
 ordering seam. The approved eleven-path source expansion governs that delivery;
 the subsequent repair changes only extension.rs and additive Backend/service tests.
-Production typed UI, editor drafts, host rebinding and full B2-L3/B3/B4/B5 remain
-open. See [the accepted evidence](../../evidence/10-04-extract-backend-capabilities/research/extension-reply-contract.md#independent-acceptance-after-expiry-order-repair).
+These historical receipts do not establish production typed UI, editor drafts,
+host rebinding or full B2-L3/B3/B4/B5 acceptance. See
+[the accepted evidence](../../../.archive/10-04-extract-backend-capabilities/research/extension-reply-contract.md#independent-acceptance-after-expiry-order-repair).
 
 ## 2. Signatures
 
@@ -64,6 +65,12 @@ checks retained lease, lifecycle (close/quarantine/idle-release/stop intent), st
 reservation, queue/prompt ownership, try_lock/poison, actual runtime status and
 generation, then the original absolute deadline while holding the runtime mutex.
 Only its post-validation DeadlineExceeded authorizes matched domain expiry.
+This is the current typed expiry boundary. It does not require the former
+AppView periodic sweeper or expire a retained dialog merely because a snapshot
+or UI clock is old. Pending dialogs keep their identity/deadline until a valid
+reply expiry or another genuine lifecycle invalidation; no timer renews the
+deadline. The periodic-sweep wording in the historical continuation document
+does not govern this seam.
 Transport error mapping has no DeadlineExceeded case; do not infer authorization
 from error text. Valid expiry clears that request/deadline, adds the domain
 diagnostic, invalidates the version and publishes Streaming/Running with zero sends.
@@ -165,7 +172,7 @@ mutation. Active contention/poison preserves old observations; genuine retiremen
 invalidates once using the existing owner flag through retirement_started. Versions
 span ServiceId lifetime and stay independent of dialog/opening/transcript/cursor.
 Observation is nonmutating and owns no client draft or consumption state. See
-[the executable editor contract](../../evidence/10-04-extract-backend-capabilities/research/editor-text-observation-contract.md#independent-composed-editor-observation-and-retirement-acceptance)
+[the executable editor contract](../../../.archive/10-04-extract-backend-capabilities/research/editor-text-observation-contract.md#independent-composed-editor-observation-and-retirement-acceptance)
 for lifecycle, successful/failed preparation, exhaustion, hashes, genuine red and
 original assertion evidence. Future editor adoption and versioned blocking reply
 UI remain separate open gates; this record changes no blocking-reply authority.

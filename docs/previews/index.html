@@ -1,83 +1,1137 @@
 <!doctype html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="MiniPi，为本地 Pi 会话设计的桌面工作区。浏览会话、工具调用、图片和子代理的交互设计。">
-  <title>MiniPi · 你的 Pi 工作区</title>
-  <link rel="stylesheet" href="showcase.css">
-  <script src="preview-appearance.js"></script>
-  <script src="showcase.js"></script>
-</head>
-<body>
-  <a class="skip-link" href="#main">跳到正文</a>
-  <header class="site-header wrap">
-    <a class="wordmark" href="index.html" aria-label="MiniPi 首页">MiniPi<span aria-hidden="true">↗</span></a>
-    <nav aria-label="主导航">
-      <a href="#workspace">工作区</a>
-      <a href="#agents">子代理</a>
-      <a href="#details">设计细节</a>
-    </nav>
-    <span class="preview-label">交互设计预览</span>
-    <details class="appearance-menu" id="showcase-appearance" hidden>
-      <summary aria-controls="showcase-theme-panel"><span class="appearance-dot" aria-hidden="true"></span>外观</summary>
-      <div class="appearance-panel" id="showcase-theme-panel">
-        <p class="appearance-heading" id="showcase-mode-heading">显示模式</p>
-        <div class="appearance-modes" role="group" aria-labelledby="showcase-mode-heading"><button type="button" data-home-mode="light" aria-pressed="false">浅色</button><button type="button" data-home-mode="dark" aria-pressed="false">深色</button><button type="button" data-home-mode="system" aria-pressed="true">跟随系统</button></div>
-        <p class="appearance-heading" id="showcase-preset-heading">主题配色</p>
-        <div class="appearance-presets" id="showcase-presets" role="group" aria-labelledby="showcase-preset-heading"></div>
-        <p class="appearance-status" id="showcase-theme-status" role="status">更改即时生效</p>
-      </div>
-    </details>
-  </header>
-  <main id="main" class="wrap">
-    <section class="hero" aria-labelledby="hero-title">
-      <h1 id="hero-title">把 Pi 会话，<br>放进一个工作区。</h1>
-      <div class="hero-intro">
-        <p>并排推进会话，在旁边查看终端输出，跟进每个子代理的任务与结果。</p>
-        <a class="button" href="workspace-m3-prototype.html?scene=workspace&theme=dark&accent=Rose&locale=zh-CN">打开工作区演示 <span aria-hidden="true">↗</span></a>
-      </div>
-    </section>
-    <figure class="workspace-shot" id="workspace">
-      <div class="live-preview" aria-busy="true"><iframe data-live-preview data-preview-src="workspace-m3-prototype.html?embed=1&scene=workspace&subagents=workflow&locale=zh-CN" width="1752" height="916" title="可交互的 MiniPi 工作区：双会话、终端与子代理"></iframe></div>
-      <figcaption><span>会话、终端与子代理，各在其位。</span><span>实时 HTML 演示 · 可操作，配色随首页外观切换。</span></figcaption>
-    </figure>
-    <section class="agent-feature" id="agents" aria-labelledby="agents-title">
-      <div class="feature-copy">
-        <h2 id="agents-title">让委派的工作<br>也看得清楚。</h2>
-        <p>展开任务层级，查看代理的执行状态。需要细节时，再打开任务、执行记录和输出。</p>
-        <a class="text-link" href="workspace-m3-prototype.html?scene=workspace&subagents=workflow&theme=dark&accent=Rose&locale=zh-CN">查看子代理演示 <span aria-hidden="true">↗</span></a>
-      </div>
-      <div class="live-preview" aria-busy="true"><iframe data-live-preview data-preview-src="workspace-m3-prototype.html?embed=1&scene=workspace&subagents=workflow&inspect=output&locale=zh-CN" width="1752" height="916" loading="lazy" title="可交互的子代理演示：任务树与输出详情"></iframe></div>
-    </section>
-    <section class="details-section" id="details" aria-labelledby="details-title">
-      <h2 id="details-title">留住上下文，<br>按自己的习惯工作。</h2>
-      <div class="detail-grid">
-        <article class="image-feature">
-          <div class="live-preview image-preview" aria-busy="true"><iframe data-live-preview data-preview-src="workspace-m3-prototype.html?embed=1&scene=images&locale=zh-CN" width="1752" height="876" loading="lazy" title="可交互的图片消息演示：参考图、附件与输入区"></iframe></div>
-          <h3>把参考图放进对话</h3>
-          <p>预览待发送图片，点击消息中的缩略图看原图。文字与参考保持在一起。</p>
-          <a class="text-link" href="workspace-m3-prototype.html?scene=images&theme=light&accent=Rose&locale=zh-CN">查看图片演示 <span aria-hidden="true">↗</span></a>
-        </article>
-        <div class="detail-notes">
-          <article>
-            <h3>过程收起来，结果留下来</h3>
-            <p>工具与思考过程按需展开，输入、输出分别复制。错误保留在对应调用中，便于回看。</p>
-            <a class="text-link" href="workspace-m3-prototype.html?scene=tools&accent=Rose&locale=zh-CN">查看工具样式 <span aria-hidden="true">↗</span></a>
-          </article>
-          <article>
-            <h3>换一种舒服的外观</h3>
-            <p>明暗、主题配色、代码高亮与界面语言，集中在同一个设置窗口。</p>
-            <a class="text-link" href="workspace-m3-prototype.html?scene=workspace&accent=Rose&settings=appearance&locale=zh-CN">查看外观设置 <span aria-hidden="true">↗</span></a>
-          </article>
+<html lang="zh-CN" data-theme="dark">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta
+            name="description"
+            content="体验 MiniPi 工作区的会话、工具调用、图片和子代理交互设计。所有内容均为演示数据。"
+        />
+        <title>MiniPi · 工作区演示</title>
+        <!-- One workspace with fictional local data. Native source defines visual roles;
+       browser interactions do not execute Pi, terminal commands, or filesystem writes. -->
+        <link rel="stylesheet" href="workspace-m3.css" />
+    </head>
+    <body>
+        <!-- Icons copied from the application's gpui-kit-assets 0.7.0 SVG family. -->
+        <svg
+            aria-hidden="true"
+            style="position: absolute; width: 0; height: 0; overflow: hidden"
+        >
+            <symbol id="plus" viewBox="0 0 24 24">
+                <path d="M5 12h14" />
+                <path d="M12 5v14" />
+            </symbol>
+            <symbol id="close" viewBox="0 0 24 24">
+                <path d="M18 6 6 18" />
+                <path d="m6 6 12 12" />
+            </symbol>
+            <symbol id="more" viewBox="0 0 24 24">
+                <circle cx="12" cy="12" r="1" />
+                <circle cx="19" cy="12" r="1" />
+                <circle cx="5" cy="12" r="1" />
+            </symbol>
+            <symbol id="folder" viewBox="0 0 24 24">
+                <path
+                    d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"
+                />
+            </symbol>
+            <symbol id="file" viewBox="0 0 24 24">
+                <path
+                    d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"
+                />
+                <path d="M14 2v5a1 1 0 0 0 1 1h5M10 9H8M16 13H8M16 17H8" />
+            </symbol>
+            <symbol id="globe" viewBox="0 0 24 24">
+                <circle cx="12" cy="12" r="10" />
+                <path
+                    d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20M2 12h20"
+                />
+            </symbol>
+            <symbol id="refresh" viewBox="0 0 24 24">
+                <path
+                    d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8M21 3v5h-5"
+                />
+            </symbol>
+            <symbol id="palette" viewBox="0 0 24 24">
+                <path
+                    d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z"
+                />
+                <circle cx="13.5" cy="6.5" r=".5" fill="currentColor" />
+                <circle cx="17.5" cy="10.5" r=".5" fill="currentColor" />
+                <circle cx="6.5" cy="12.5" r=".5" fill="currentColor" />
+                <circle cx="8.5" cy="7.5" r=".5" fill="currentColor" />
+            </symbol>
+            <symbol id="panel-left" viewBox="0 0 24 24">
+                <rect width="18" height="18" x="3" y="3" rx="2" />
+                <path d="M9 3v18" />
+            </symbol>
+            <symbol id="panel-right" viewBox="0 0 24 24">
+                <rect width="18" height="18" x="3" y="3" rx="2" />
+                <path d="M15 3v18" />
+            </symbol>
+            <symbol id="error" viewBox="0 0 24 24">
+                <circle cx="12" cy="12" r="10" />
+                <path d="m15 9-6 6" />
+                <path d="m9 9 6 6" />
+            </symbol>
+            <symbol id="up" viewBox="0 0 24 24">
+                <path d="m5 12 7-7 7 7M12 19V5" />
+            </symbol>
+            <symbol id="stop" viewBox="0 0 24 24">
+                <rect width="18" height="18" x="3" y="3" rx="2" />
+            </symbol>
+            <symbol id="undo" viewBox="0 0 24 24">
+                <path
+                    d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5"
+                />
+            </symbol>
+            <symbol id="redo" viewBox="0 0 24 24">
+                <path
+                    d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8M21 3v5h-5"
+                />
+            </symbol>
+            <symbol id="check" viewBox="0 0 24 24">
+                <path d="M20 6 9 17l-5-5" />
+            </symbol>
+            <symbol id="chevron" viewBox="0 0 24 24">
+                <path d="m9 18 6-6-6-6" />
+            </symbol>
+            <symbol id="tool" viewBox="0 0 24 24">
+                <path d="M14 17H5M19 7h-9" />
+                <circle cx="17" cy="17" r="3" />
+                <circle cx="7" cy="7" r="3" />
+            </symbol>
+            <symbol id="terminal" viewBox="0 0 24 24">
+                <path d="m7 11 2-2-2-2M11 13h4" />
+                <rect width="18" height="18" x="3" y="3" rx="2" ry="2" />
+            </symbol>
+            <symbol id="info" viewBox="0 0 24 24">
+                <circle cx="12" cy="12" r="10" />
+                <path d="M12 16v-4M12 8h.01" />
+            </symbol>
+            <symbol id="warning" viewBox="0 0 24 24">
+                <path
+                    d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3M12 9v4M12 17h.01"
+                />
+            </symbol>
+            <symbol id="bot" viewBox="0 0 24 24">
+                <path d="M12 8V4H8M2 14h2M20 14h2M15 13v2M9 13v2" />
+                <rect width="16" height="12" x="4" y="8" rx="2" />
+            </symbol>
+            <symbol id="thinking" viewBox="0 0 24 24">
+                <path
+                    d="M12 18V5M15 13a4.17 4.17 0 0 1-3-4 4.17 4.17 0 0 1-3 4M17.598 6.5A3 3 0 1 0 12 5a3 3 0 1 0-5.598 1.5M17.997 5.125a4 4 0 0 1 2.526 5.77M18 18a4 4 0 0 0 2-7.464M19.967 17.483A4 4 0 1 1 12 18a4 4 0 1 1-7.967-.517M6 18a4 4 0 0 1-2-7.464M6.003 5.125a4 4 0 0 0-2.526 5.77"
+                />
+            </symbol>
+            <symbol id="copy" viewBox="0 0 24 24">
+                <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+                <path
+                    d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"
+                />
+            </symbol>
+            <symbol id="image" viewBox="0 0 24 24">
+                <rect width="18" height="18" x="3" y="3" rx="2" ry="2" />
+                <circle cx="9" cy="9" r="2" />
+                <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
+            </symbol>
+            <symbol id="paperclip" viewBox="0 0 24 24">
+                <path
+                    d="m21.4 11.6-9.2 9.2a6 6 0 0 1-8.5-8.5L13.6 2.4a4 4 0 0 1 5.7 5.7l-9.9 9.9a2 2 0 0 1-2.8-2.8l9.2-9.2"
+                />
+            </symbol>
+            <symbol id="raw" viewBox="0 0 24 24">
+                <path
+                    d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"
+                />
+            </symbol>
+            <symbol id="branch" viewBox="0 0 24 24">
+                <path d="M15 6a9 9 0 0 0-9 9V3" />
+                <circle cx="18" cy="6" r="3" />
+                <circle cx="6" cy="18" r="3" />
+            </symbol>
+            <symbol id="agents" viewBox="0 0 24 24">
+                <path
+                    d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M16 3.128a4 4 0 0 1 0 7.744M22 21v-2a4 4 0 0 0-3-3.87"
+                />
+                <circle cx="9" cy="7" r="4" />
+            </symbol>
+            <symbol id="clock" viewBox="0 0 24 24">
+                <circle cx="12" cy="12" r="10" />
+                <path d="M12 6v6l4 2" />
+            </symbol>
+            <symbol id="loader" viewBox="0 0 24 24">
+                <path d="M21 12a9 9 0 1 1-6.22-8.56" />
+            </symbol>
+            <symbol id="down" viewBox="0 0 24 24">
+                <path d="M12 5v14m7-7-7 7-7-7" />
+            </symbol>
+            <symbol id="code" viewBox="0 0 24 24">
+                <path d="m16 18 6-6-6-6M8 6l-6 6 6 6" />
+            </symbol>
+            <symbol id="cancelled" viewBox="0 0 24 24">
+                <circle cx="12" cy="12" r="10" />
+                <line x1="9" x2="15" y1="15" y2="9" />
+            </symbol>
+            <symbol id="archive" viewBox="0 0 24 24">
+                <rect width="20" height="5" x="2" y="3" rx="1" />
+                <path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8M10 12h4" />
+            </symbol>
+            <symbol id="settings" viewBox="0 0 24 24">
+                <path
+                    d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"
+                />
+                <circle cx="12" cy="12" r="3" />
+            </symbol>
+            <symbol id="import" viewBox="0 0 24 24">
+                <path
+                    d="M12 3v12m-4-4 4 4 4-4M8 5H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-4"
+                />
+            </symbol>
+        </svg>
+        <div class="preview-note">
+            MiniPi · 本地交互预览
+            <span>虚构会话与文件，不连接 Pi；分屏为示例布局。</span>
         </div>
-      </div>
-    </section>
-  </main>
-  <footer class="site-footer wrap">
-    <span class="wordmark">MiniPi</span>
-    <p>为本地 Pi 会话设计的桌面工作区。演示项目与内容均为虚构。</p>
-    <a href="README.md">设计说明</a>
-  </footer>
-</body>
+        <main class="window" aria-label="MiniPi 工作区预览">
+            <header class="window-chrome">
+                <div class="traffic" aria-hidden="true">
+                    <i></i><i></i><i></i>
+                </div>
+                <button
+                    class="icon"
+                    id="native-sessions-toggle"
+                    title="折叠侧边栏"
+                    aria-label="折叠侧边栏"
+                    aria-expanded="true"
+                    aria-controls="workspace-navigator"
+                >
+                    <svg><use href="#panel-left" /></svg>
+                </button>
+                <span class="window-brand" title="搜索体验">搜索体验</span>
+                <span class="main-chrome-spacer"></span>
+                <button
+                    class="sa-launcher"
+                    id="sa-launcher"
+                    aria-label="打开子代理面板"
+                    aria-expanded="false"
+                    aria-controls="sa-pane"
+                >
+                    <svg><use href="#agents" /></svg><span>子代理</span
+                    ><span class="sa-launcher-count" id="sa-launcher-count"
+                        >2</span
+                    >
+                </button>
+                <button
+                    class="icon"
+                    id="native-files-toggle"
+                    aria-label="显示文件栏"
+                    aria-controls="workspace-drawer"
+                    aria-expanded="false"
+                >
+                    <svg><use href="#panel-right" /></svg>
+                </button>
+            </header>
+            <aside class="navigator" id="workspace-navigator">
+                <div class="navigator-body">
+                    <div class="nav-heading">
+                        <svg aria-hidden="true"><use href="#folder" /></svg
+                        ><span data-settings-copy="projects">项目</span
+                        ><button
+                            class="icon"
+                            title="添加项目"
+                            aria-label="添加项目"
+                        >
+                            <svg><use href="#plus" /></svg>
+                        </button>
+                    </div>
+                    <div class="project">
+                        <span class="project-name">Moss Notes</span
+                        ><button class="icon" aria-label="新建工作区">
+                            <svg><use href="#plus" /></svg></button
+                        ><button class="icon" aria-label="项目选项">
+                            <svg><use href="#more" /></svg>
+                        </button>
+                    </div>
+                    <button class="workspace-row" aria-current="true">
+                        <span>搜索体验</span
+                        ><span class="icon"
+                            ><svg><use href="#more" /></svg
+                        ></span>
+                    </button>
+                    <div class="project workspace-extra">
+                        <span class="project-name">Field Kit</span
+                        ><span class="icon" aria-hidden="true"
+                            ><svg><use href="#more" /></svg
+                        ></span>
+                    </div>
+                    <div class="workspace-inactive workspace-extra">
+                        组件整理
+                    </div>
+                </div>
+                <footer class="navigator-footer">
+                    <button
+                        class="icon"
+                        id="settings-toggle"
+                        title="设置"
+                        aria-label="设置"
+                        aria-haspopup="dialog"
+                        aria-controls="settings-dialog"
+                        aria-expanded="false"
+                    >
+                        <svg><use href="#settings" /></svg>
+                    </button>
+                </footer>
+            </aside>
+            <section class="main">
+                <div class="panes">
+                    <section
+                        class="pane pane-session"
+                        id="workspace-primary"
+                        aria-label="标签筛选会话"
+                    >
+                        <div class="dock-bar">
+                            <div
+                                class="tabs"
+                                role="tablist"
+                                aria-label="工作区标签"
+                            >
+                                <button
+                                    class="tab"
+                                    role="tab"
+                                    aria-selected="true"
+                                    id="session-tab"
+                                >
+                                    <span id="session-tab-title"
+                                        >分析下项目结构</span
+                                    ><span
+                                        id="session-tab-status"
+                                        class="session-tab-status"
+                                        role="img"
+                                        aria-label="生成中"
+                                        title="生成中"
+                                        hidden
+                                    ></span
+                                    ><span class="tab-close" aria-hidden="true"
+                                        ><svg><use href="#close" /></svg
+                                    ></span>
+                                </button>
+                                <button
+                                    class="tab"
+                                    role="tab"
+                                    aria-selected="false"
+                                    id="file-tab"
+                                >
+                                    README.md<span
+                                        class="tab-close"
+                                        aria-hidden="true"
+                                        ><svg><use href="#close" /></svg
+                                    ></span>
+                                </button>
+                            </div>
+                            <div class="dock-spacer"></div>
+                            <button
+                                class="icon new-session"
+                                aria-label="新建会话"
+                            >
+                                <svg><use href="#plus" /></svg></button
+                            ><button
+                                class="icon dock-menu"
+                                id="native-split-toggle"
+                                title="切换分屏"
+                                aria-label="切换分屏"
+                                aria-expanded="true"
+                            >
+                                <svg><use href="#panel-right" /></svg>
+                            </button>
+                        </div>
+                        <div class="stream-layout">
+                            <div
+                                class="conversation"
+                                id="stream-viewport"
+                                role="region"
+                                aria-label="会话信息流"
+                                tabindex="0"
+                            >
+                                <div
+                                    class="reading-column"
+                                    id="stream-content"
+                                ></div>
+                            </div>
+                        </div>
+                        <section
+                            id="workspace-file-view"
+                            class="workspace-file-view"
+                            aria-label="示例文件预览"
+                            hidden
+                        >
+                            <div class="file-path" id="workspace-file-path">
+                                moss-notes / README.md
+                            </div>
+                            <div class="file-content">
+                                <h1 id="workspace-file-name">README.md</h1>
+                                <pre id="workspace-file-source"></pre>
+                            </div>
+                        </section>
+                        <div class="composer-spacing">
+                            <div class="composer">
+                                <div
+                                    class="composer-attachments"
+                                    id="composer-attachments"
+                                    role="list"
+                                    aria-label="待发送图片"
+                                    hidden
+                                ></div>
+                                <textarea
+                                    aria-label="会话输入框"
+                                    placeholder="Message Pi or queue guidance"
+                                ></textarea>
+                                <div class="composer-toolbar">
+                                    <div class="composer-settings"></div>
+                                    <div class="composer-actions">
+                                        <button
+                                            class="icon stop"
+                                            aria-label="停止"
+                                        >
+                                            <svg>
+                                                <use href="#close" />
+                                            </svg></button
+                                        ><button
+                                            class="icon send"
+                                            aria-label="发送"
+                                            disabled
+                                        >
+                                            <svg><use href="#up" /></svg>
+                                        </button>
+                                    </div>
+                                </div>
+                                <input
+                                    type="file"
+                                    id="image-picker"
+                                    accept="image/*"
+                                    multiple
+                                    hidden
+                                    aria-label="选择图片文件"
+                                />
+                            </div>
+                        </div>
+                    </section>
+                    <div
+                        class="workspace-divider workspace-column-divider"
+                        role="separator"
+                        tabindex="0"
+                        aria-label="调整会话列宽"
+                        aria-orientation="vertical"
+                        aria-valuemin="30"
+                        aria-valuemax="70"
+                        aria-valuenow="50"
+                    ></div>
+                    <div class="workspace-secondary" id="workspace-secondary">
+                        <section
+                            class="pane review-pane"
+                            aria-label="交互检查会话"
+                        >
+                            <div class="dock-bar">
+                                <div
+                                    class="tabs"
+                                    role="tablist"
+                                    aria-label="检查会话"
+                                >
+                                    <button
+                                        class="tab"
+                                        role="tab"
+                                        aria-selected="true"
+                                        id="review-tab"
+                                        aria-controls="review-content"
+                                    >
+                                        检查键盘导航<span
+                                            class="tab-close"
+                                            aria-hidden="true"
+                                            ><svg><use href="#close" /></svg
+                                        ></span>
+                                    </button>
+                                </div>
+                                <div class="dock-spacer"></div>
+                                <button
+                                    class="icon new-session"
+                                    id="review-new"
+                                    aria-label="新建检查会话"
+                                >
+                                    <svg><use href="#plus" /></svg></button
+                                ><button
+                                    class="icon dock-menu"
+                                    id="terminal-toggle"
+                                    aria-label="收起终端"
+                                    aria-expanded="true"
+                                    aria-controls="workspace-terminal"
+                                >
+                                    <svg><use href="#terminal" /></svg>
+                                </button>
+                            </div>
+                            <div
+                                class="conversation review-viewport"
+                                role="region"
+                                aria-label="交互检查信息流"
+                                tabindex="0"
+                            >
+                                <div
+                                    class="reading-column"
+                                    id="review-content"
+                                ></div>
+                            </div>
+                            <div class="composer-spacing review-form">
+                                <div class="composer">
+                                    <div
+                                        class="composer-attachments"
+                                        hidden
+                                    ></div>
+                                    <textarea
+                                        id="review-input"
+                                        aria-label="检查会话输入框"
+                                        placeholder="发送消息，或排队追加指示"
+                                    ></textarea>
+                                    <div class="composer-toolbar">
+                                        <div class="composer-settings"></div>
+                                        <div class="composer-actions">
+                                            <button
+                                                class="icon stop"
+                                                aria-label="停止"
+                                                hidden
+                                            >
+                                                <svg>
+                                                    <use href="#close" />
+                                                </svg></button
+                                            ><button
+                                                class="icon send"
+                                                id="review-send"
+                                                aria-label="发送检查消息"
+                                                disabled
+                                            >
+                                                <svg><use href="#up" /></svg>
+                                            </button>
+                                        </div>
+                                    </div>
+                                    <input
+                                        type="file"
+                                        accept="image/*"
+                                        multiple
+                                        hidden
+                                    />
+                                </div>
+                            </div>
+                        </section>
+                        <div
+                            class="workspace-divider workspace-row-divider"
+                            role="separator"
+                            tabindex="0"
+                            aria-label="调整终端高度"
+                            aria-orientation="horizontal"
+                            aria-valuemin="30"
+                            aria-valuemax="75"
+                            aria-valuenow="61"
+                        ></div>
+                        <section
+                            class="pane terminal-pane"
+                            id="workspace-terminal"
+                            aria-label="演示终端"
+                        >
+                            <div class="dock-bar">
+                                <div class="tabs">
+                                    <span class="tab terminal-tab"
+                                        ><svg><use href="#terminal" /></svg
+                                        >moss-notes</span
+                                    >
+                                </div>
+                                <div class="dock-spacer"></div>
+                                <button
+                                    class="icon dock-menu"
+                                    id="terminal-copy"
+                                    aria-label="复制终端输出"
+                                >
+                                    <svg><use href="#copy" /></svg></button
+                                ><button
+                                    class="icon dock-menu"
+                                    id="terminal-replay"
+                                    aria-label="重播终端演示"
+                                >
+                                    <svg><use href="#refresh" /></svg>
+                                </button>
+                            </div>
+                            <pre
+                                class="terminal-output"
+                                id="terminal-output"
+                                tabindex="0"
+                                aria-label="模拟验证输出"
+                            ></pre>
+                        </section>
+                    </div>
+                    <section
+                        class="pane sa-pane"
+                        id="sa-pane"
+                        hidden
+                        aria-label="子代理面板"
+                    >
+                        <div class="dock-bar sa-pane-header">
+                            <button
+                                class="tab"
+                                id="sa-pane-tab"
+                                aria-label="聚焦子代理面板"
+                            >
+                                <svg><use href="#agents" /></svg
+                                ><span>子代理</span
+                                ><span
+                                    class="sa-panel-dot"
+                                    id="sa-panel-dot"
+                                    role="img"
+                                    aria-label="有代理正在运行"
+                                ></span>
+                            </button>
+                            <div class="dock-spacer"></div>
+                            <button
+                                class="icon dock-menu"
+                                id="sa-maximize"
+                                aria-label="最大化子代理面板"
+                                title="最大化子代理面板"
+                                aria-pressed="false"
+                            >
+                                <svg><use href="#panel-right" /></svg></button
+                            ><button
+                                class="icon dock-menu"
+                                id="sa-panel-close"
+                                aria-label="关闭子代理面板"
+                                title="关闭子代理面板"
+                            >
+                                <svg><use href="#close" /></svg>
+                            </button>
+                        </div>
+                        <div class="sa-panel-context">
+                            <span>当前会话</span
+                            ><span id="sa-panel-session">子代理执行与结果</span>
+                        </div>
+                        <div
+                            class="sa-viewport"
+                            id="sa-viewport"
+                            role="region"
+                            aria-label="子代理内容"
+                            tabindex="0"
+                        >
+                            <div id="sa-content"></div>
+                        </div>
+                    </section>
+                </div>
+            </section>
+            <aside
+                class="files"
+                id="workspace-drawer"
+                aria-label="文件与子代理"
+            >
+                <div class="drawer-chrome" role="tablist" aria-label="右侧面板">
+                    <button
+                        id="drawer-tab-files"
+                        class="drawer-tab"
+                        role="tab"
+                        aria-selected="false"
+                        aria-controls="drawer-files"
+                        tabindex="-1"
+                    >
+                        <svg><use href="#file" /></svg
+                        ><span data-settings-copy="files">文件</span></button
+                    ><button
+                        id="drawer-tab-agents"
+                        class="drawer-tab"
+                        role="tab"
+                        aria-selected="true"
+                        aria-controls="drawer-agents"
+                    >
+                        <svg><use href="#bot" /></svg>子代理
+                    </button>
+                </div>
+                <div class="drawer-toolbar">
+                    <span>Moss Notes</span
+                    ><button
+                        class="icon"
+                        id="drawer-close"
+                        aria-label="关闭右侧面板"
+                    >
+                        <svg><use href="#close" /></svg>
+                    </button>
+                </div>
+                <div
+                    class="files-inner"
+                    id="drawer-files"
+                    role="tabpanel"
+                    aria-labelledby="drawer-tab-files"
+                >
+                    <div class="files-heading">
+                        <span data-settings-copy="files">文件</span>
+                    </div>
+                    <div class="tree-item">
+                        <svg><use href="#folder" /></svg>moss-notes
+                    </div>
+                    <div class="tree-item indent">
+                        <svg><use href="#folder" /></svg>src
+                    </div>
+                    <button
+                        class="tree-item indent"
+                        data-demo-file="src/search.ts"
+                    >
+                        <svg><use href="#file" /></svg>search.ts</button
+                    ><button
+                        class="tree-item indent"
+                        data-demo-file="src/tags.ts"
+                    >
+                        <svg><use href="#file" /></svg>tags.ts</button
+                    ><button
+                        class="tree-item indent"
+                        data-demo-file="tests/search.test.ts"
+                    >
+                        <svg><use href="#file" /></svg>search.test.ts</button
+                    ><button
+                        class="tree-item active"
+                        data-demo-file="README.md"
+                    >
+                        <svg><use href="#file" /></svg>README.md
+                    </button>
+                </div>
+                <section
+                    class="drawer-agents"
+                    id="drawer-agents"
+                    role="tabpanel"
+                    aria-labelledby="drawer-tab-agents"
+                    hidden
+                >
+                    <div id="drawer-agent-host"></div>
+                </section>
+            </aside>
+        </main>
+        <dialog
+            class="settings-dialog"
+            id="settings-dialog"
+            aria-labelledby="settings-title"
+            aria-describedby="settings-description"
+        >
+            <header class="settings-header">
+                <div>
+                    <h1 id="settings-title" data-settings-copy="settings">
+                        设置
+                    </h1>
+                    <p
+                        id="settings-description"
+                        data-settings-copy="description"
+                    >
+                        让 MiniPi 更合你的习惯。
+                    </p>
+                </div>
+                <button
+                    class="icon"
+                    id="settings-close"
+                    aria-label="关闭设置"
+                    title="关闭设置"
+                >
+                    <svg aria-hidden="true"><use href="#close" /></svg>
+                </button>
+            </header>
+            <div class="settings-body">
+                <nav
+                    class="settings-nav"
+                    role="tablist"
+                    aria-label="设置分类"
+                    aria-orientation="vertical"
+                >
+                    <button
+                        class="settings-tab"
+                        id="settings-tab-appearance"
+                        role="tab"
+                        aria-selected="true"
+                        aria-controls="settings-appearance"
+                        data-settings-tab="appearance"
+                    >
+                        <svg aria-hidden="true"><use href="#palette" /></svg
+                        ><span data-settings-copy="appearance">外观</span>
+                    </button>
+                    <button
+                        class="settings-tab"
+                        id="settings-tab-syntax"
+                        role="tab"
+                        aria-selected="false"
+                        aria-controls="settings-syntax"
+                        data-settings-tab="syntax"
+                        tabindex="-1"
+                    >
+                        <svg aria-hidden="true"><use href="#code" /></svg
+                        ><span data-settings-copy="syntax">代码高亮</span>
+                    </button>
+                    <button
+                        class="settings-tab"
+                        id="settings-tab-fonts"
+                        role="tab"
+                        aria-selected="false"
+                        aria-controls="settings-fonts"
+                        data-settings-tab="fonts"
+                        tabindex="-1"
+                    >
+                        <svg aria-hidden="true"><use href="#file" /></svg
+                        ><span data-settings-copy="fonts">字体</span>
+                    </button>
+                    <button
+                        class="settings-tab"
+                        id="settings-tab-language"
+                        role="tab"
+                        aria-selected="false"
+                        aria-controls="settings-language"
+                        data-settings-tab="language"
+                        tabindex="-1"
+                    >
+                        <svg aria-hidden="true"><use href="#globe" /></svg
+                        ><span data-settings-copy="language">语言</span>
+                    </button>
+                    <span class="settings-nav-caption">MiniPi Workspace</span>
+                </nav>
+                <div class="settings-content">
+                    <section
+                        class="settings-section"
+                        id="settings-appearance"
+                        role="tabpanel"
+                        aria-labelledby="settings-tab-appearance"
+                        tabindex="0"
+                    >
+                        <div class="settings-section-heading">
+                            <h2 data-settings-copy="appearance">外观</h2>
+                            <p data-settings-copy="appearanceHint">
+                                选择界面的明暗与主题配色。
+                            </p>
+                        </div>
+                        <fieldset class="settings-field">
+                            <legend data-settings-copy="mode">显示模式</legend>
+                            <div class="mode-row">
+                                <button
+                                    class="mode-tile"
+                                    data-mode-tile="light"
+                                    aria-pressed="false"
+                                >
+                                    <span
+                                        class="mode-scene"
+                                        style="
+                                            --scene: #e9eeeb;
+                                            --scene-card: #fff;
+                                        "
+                                        ><i></i></span
+                                    ><span
+                                        class="mode-label"
+                                        data-settings-copy="light"
+                                        >浅色</span
+                                    >
+                                </button>
+                                <button
+                                    class="mode-tile"
+                                    data-mode-tile="dark"
+                                    aria-pressed="true"
+                                >
+                                    <span
+                                        class="mode-scene"
+                                        style="
+                                            --scene: #090b0b;
+                                            --scene-card: #232825;
+                                        "
+                                        ><i></i></span
+                                    ><span
+                                        class="mode-label"
+                                        data-settings-copy="dark"
+                                        >深色</span
+                                    >
+                                </button>
+                                <button
+                                    class="mode-tile"
+                                    data-mode-tile="system"
+                                    aria-pressed="false"
+                                >
+                                    <span class="mode-scene split"
+                                        ><span class="light"><i></i></span
+                                        ><span class="dark"><i></i></span></span
+                                    ><span
+                                        class="mode-label"
+                                        data-settings-copy="system"
+                                        >跟随系统</span
+                                    >
+                                </button>
+                            </div>
+                            <p
+                                class="settings-hint"
+                                id="settings-mode-hint"
+                            ></p>
+                        </fieldset>
+                        <fieldset class="settings-field">
+                            <legend data-settings-copy="colour">
+                                主题配色
+                            </legend>
+                            <div class="swatch-row" id="swatch-row"></div>
+                        </fieldset>
+                        <div class="appearance-sample" aria-hidden="true">
+                            <div class="sample-rail">
+                                <span class="sample-brand">MiniPi</span
+                                ><span class="sample-workspace">Default</span
+                                ><i></i><i></i>
+                            </div>
+                            <div class="sample-pane">
+                                <div class="sample-pane-tab">
+                                    <span data-settings-copy="session"
+                                        >会话</span
+                                    ><span class="sample-status-dot"></span>
+                                </div>
+                                <div class="sample-pane-content">
+                                    <span
+                                        class="sample-message"
+                                        data-settings-copy="previewMessage"
+                                        >从这里开始新的想法。</span
+                                    ><i></i><i></i>
+                                    <div class="sample-composer">
+                                        <span data-settings-copy="previewInput"
+                                            >发送消息…</span
+                                        ><svg><use href="#up" /></svg>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+                    <section
+                        class="settings-section"
+                        id="settings-syntax"
+                        role="tabpanel"
+                        aria-labelledby="settings-tab-syntax"
+                        tabindex="0"
+                        hidden
+                    >
+                        <div class="settings-section-heading">
+                            <h2 data-settings-copy="syntax">代码高亮</h2>
+                            <p data-settings-copy="syntaxHint">
+                                为文件编辑器选择独立的高亮配色。
+                            </p>
+                        </div>
+                        <div class="syntax-selectors">
+                            <div class="settings-select-field">
+                                <label
+                                    for="syntax-light"
+                                    data-settings-copy="lightSyntax"
+                                    >浅色模式</label
+                                >
+                                <div class="settings-select-control">
+                                    <select id="syntax-light"></select
+                                    ><svg aria-hidden="true">
+                                        <use href="#chevron" />
+                                    </svg>
+                                </div>
+                            </div>
+                            <div class="settings-select-field">
+                                <label
+                                    for="syntax-dark"
+                                    data-settings-copy="darkSyntax"
+                                    >深色模式</label
+                                >
+                                <div class="settings-select-control">
+                                    <select id="syntax-dark"></select
+                                    ><svg aria-hidden="true">
+                                        <use href="#chevron" />
+                                    </svg>
+                                </div>
+                            </div>
+                        </div>
+                        <figure class="syntax-sample" id="syntax-sample">
+                            <figcaption>
+                                <span
+                                    ><svg aria-hidden="true">
+                                        <use href="#file" /></svg
+                                    >hello.rs</span
+                                ><span id="syntax-sample-name"></span>
+                            </figcaption>
+                            <pre
+                                aria-label="Rust 高亮预览"
+                            ><code><span class="syntax-line"><span class="line-number" aria-hidden="true">1</span><span><span class="token-comment">// A small beginning</span></span></span><span class="syntax-line"><span class="line-number" aria-hidden="true">2</span><span><span class="token-keyword">fn</span> <span class="token-function">main</span>() {</span></span><span class="syntax-line"><span class="line-number" aria-hidden="true">3</span><span>    <span class="token-keyword">let</span> message = <span class="token-string">"Hello, MiniPi"</span>;</span></span><span class="syntax-line"><span class="line-number" aria-hidden="true">4</span><span>    <span class="token-function">println!</span>(<span class="token-string">"{}"</span>, message);</span></span><span class="syntax-line"><span class="line-number" aria-hidden="true">5</span><span>}</span></span></code></pre>
+                        </figure>
+                        <p
+                            class="settings-hint"
+                            data-settings-copy="syntaxFollow"
+                        >
+                            切换界面明暗时，自动使用对应的高亮主题。
+                        </p>
+                        <div class="settings-resource-heading">
+                            <h3 data-settings-copy="resources">
+                                语言与主题资源
+                            </h3>
+                            <span
+                                class="settings-badge"
+                                data-settings-copy="bundled"
+                                >内置资源</span
+                            >
+                        </div>
+                        <p
+                            class="settings-hint"
+                            data-settings-copy="resourceHint"
+                        >
+                            添加语言规则或高亮主题，已打开的文件也会同步更新。
+                        </p>
+                        <div class="settings-resource-actions">
+                            <button class="settings-outline" id="syntax-import">
+                                <svg aria-hidden="true">
+                                    <use href="#import" /></svg
+                                ><span data-settings-copy="import"
+                                    >导入资源</span
+                                ></button
+                            ><button
+                                class="settings-outline"
+                                id="syntax-reload"
+                            >
+                                <svg aria-hidden="true">
+                                    <use href="#refresh" /></svg
+                                ><span data-settings-copy="reload"
+                                    >重新载入</span
+                                >
+                            </button>
+                        </div>
+                        <p class="settings-format">
+                            .sublime-syntax <span>·</span> .tmTheme
+                        </p>
+                        <p
+                            class="settings-resource-feedback"
+                            id="syntax-resource-feedback"
+                            role="status"
+                            hidden
+                        ></p>
+                        <input
+                            type="file"
+                            id="syntax-resource-picker"
+                            accept=".sublime-syntax,.tmTheme"
+                            multiple
+                            hidden
+                        />
+                    </section>
+                    <section
+                        class="settings-section"
+                        id="settings-fonts"
+                        role="tabpanel"
+                        aria-labelledby="settings-tab-fonts"
+                        tabindex="0"
+                        hidden
+                    >
+                        <div class="settings-section-heading">
+                            <h2 data-settings-copy="fonts">字体</h2>
+                            <p>
+                                按统一字体或各区域覆盖设置。浏览器仅提供示例字体列表。
+                            </p>
+                        </div>
+                        <div id="font-choices"></div>
+                    </section>
+                    <section
+                        class="settings-section"
+                        id="settings-language"
+                        role="tabpanel"
+                        aria-labelledby="settings-tab-language"
+                        tabindex="0"
+                        hidden
+                    >
+                        <div class="settings-section-heading">
+                            <h2 data-settings-copy="language">语言</h2>
+                            <p data-settings-copy="languageHint">
+                                选择 MiniPi 的界面语言。
+                            </p>
+                        </div>
+                        <fieldset class="settings-field">
+                            <legend data-settings-copy="interfaceLanguage">
+                                界面语言
+                            </legend>
+                            <div class="locale-options">
+                                <label class="locale-option"
+                                    ><input
+                                        type="radio"
+                                        name="settings-locale"
+                                        value="system"
+                                        checked /><span class="locale-icon"
+                                        ><svg aria-hidden="true">
+                                            <use href="#globe" /></svg></span
+                                    ><span class="locale-option-copy"
+                                        ><strong data-settings-copy="system"
+                                            >跟随系统</strong
+                                        ><small
+                                            id="settings-system-locale"
+                                        ></small></span
+                                ></label>
+                                <label class="locale-option"
+                                    ><input
+                                        type="radio"
+                                        name="settings-locale"
+                                        value="zh-CN"
+                                    /><span
+                                        class="locale-letter"
+                                        aria-hidden="true"
+                                        >中</span
+                                    ><span class="locale-option-copy"
+                                        ><strong>简体中文</strong
+                                        ><small
+                                            >Chinese, Simplified</small
+                                        ></span
+                                    ></label
+                                >
+                                <label class="locale-option"
+                                    ><input
+                                        type="radio"
+                                        name="settings-locale"
+                                        value="en-US"
+                                    /><span
+                                        class="locale-letter"
+                                        aria-hidden="true"
+                                        >En</span
+                                    ><span class="locale-option-copy"
+                                        ><strong>English</strong
+                                        ><small
+                                            >English (United States)</small
+                                        ></span
+                                    ></label
+                                >
+                            </div>
+                        </fieldset>
+                        <div class="settings-language-note">
+                            <svg aria-hidden="true"><use href="#info" /></svg>
+                            <p data-settings-copy="languageNote">
+                                选择后立即生效。会话内容与文件内容保持原文。
+                            </p>
+                        </div>
+                    </section>
+                </div>
+            </div>
+            <footer class="settings-footer">
+                <button
+                    class="settings-reset"
+                    id="settings-reset"
+                    data-settings-copy="reset"
+                >
+                    恢复本页默认</button
+                ><span class="settings-save-status" role="status"
+                    ><svg aria-hidden="true"><use href="#check" /></svg
+                    ><span id="settings-save-status">更改即时生效</span></span
+                ><button
+                    class="settings-done"
+                    id="settings-done"
+                    data-settings-copy="done"
+                >
+                    完成
+                </button>
+            </footer>
+        </dialog>
+        <dialog class="image-dialog" id="image-dialog" aria-label="查看图片">
+            <div class="image-dialog-header">
+                <span id="image-name"></span
+                ><button class="icon" id="image-close" aria-label="关闭图片">
+                    <svg><use href="#close" /></svg>
+                </button>
+            </div>
+            <img alt="消息附件原图" />
+        </dialog>
+        <div
+            class="sr-only"
+            id="stream-feedback"
+            role="status"
+            aria-live="polite"
+        ></div>
+        <script src="preview-appearance.js"></script>
+        <script src="workspace-m3.js"></script>
+    </body>
 </html>

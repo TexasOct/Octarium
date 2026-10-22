@@ -9,6 +9,7 @@ use crate::i18n::message::{MessageId, UiValue};
 use crate::theme::{self, MaterialTokens};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
+use gpui_kit::component::scroll::{ScrollableElement as _, ScrollableMask};
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _, StyledExt as _};
 use gpui_kit::component::{spinner::Spinner, tooltip::Tooltip};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -23,6 +24,8 @@ use std::sync::Arc;
 
 pub(super) const HEADER_HEIGHT: Pixels = px(26.);
 pub(super) const DISCLOSURE_HEADER_HEIGHT: Pixels = px(36.);
+pub(super) const CHAIN_MAX_HEIGHT: Pixels = px(320.);
+pub(super) const DETAIL_MAX_HEIGHT: Pixels = px(240.);
 pub(super) const SEMANTIC_ICON_SLOT: Pixels = px(20.);
 pub(super) const SEMANTIC_ICON_SIZE: Pixels = px(16.);
 pub(super) const STATUS_SLOT: Pixels = px(24.);
@@ -358,6 +361,136 @@ fn tool_status(
         .into_any_element()
 }
 
+/// Secondary disclosure: a quiet, single-line latest action. Its children use
+/// the ordinary information renderer and keep their own payload disclosures.
+pub(super) fn render_group(
+    row: &DisplayRow,
+    group: &super::groups::Group,
+    expanded: bool,
+    tokens: &MaterialTokens,
+    locale: &SessionLocale,
+    toggle: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
+) -> gpui_kit::AnyElement {
+    let DisplayBody::Information(info) = &row.body else {
+        unreachable!()
+    };
+    let (_, _, semantic) = semantic(info, tokens, locale);
+    let action = info
+        .label
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&semantic);
+    let show_detail = group.summary.is_active();
+    let detail = [
+        action,
+        info.summary.target.as_deref().unwrap_or_default(),
+        &info.summary.preview,
+    ]
+    .into_iter()
+    .filter(|s| !s.is_empty())
+    .collect::<Vec<_>>()
+    .join(" · ");
+    let summary = group.summary.text(locale);
+    let latest = if show_detail {
+        format!("{summary} · {detail}")
+    } else {
+        summary.clone()
+    };
+    let disclosure = locale.text(if expanded {
+        MessageId::SessionCollapseActions
+    } else {
+        MessageId::SessionExpandActions
+    });
+    let label = format!("{disclosure}: {latest}");
+    div()
+        .id("session-activity-group")
+        .test_support()
+        .aria_label(label.clone())
+        .aria_expanded(expanded)
+        .w_full()
+        .min_w_0()
+        .child(
+            gpui_kit::base::Button::new(format!("{}-header", row.key.disclosure()))
+                .accessibility_label(label)
+                .w_full()
+                .min_w_0()
+                .justify_start()
+                .cursor_pointer()
+                .rounded(theme::shape::ROW)
+                .hover(move |s| s.bg(tokens.hover))
+                .tooltip(move |window, cx| Tooltip::new(disclosure.clone()).build(window, cx))
+                .on_click(toggle)
+                .child(
+                    div()
+                        .h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .items_center()
+                        .h(DISCLOSURE_HEADER_HEIGHT)
+                        .pl(layout::TEXT_INSET)
+                        .pr(BODY_INSET)
+                        .gap(theme::spacing::SM)
+                        .text_size(TOOL_TEXT.size)
+                        .line_height(TOOL_TEXT.line_height)
+                        .text_color(tokens.on_surface_variant)
+                        .child(
+                            div()
+                                .size(SEMANTIC_ICON_SLOT)
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(
+                                    Icon::new(if expanded {
+                                        IconName::ChevronDown
+                                    } else {
+                                        IconName::ChevronRight
+                                    })
+                                    .size(SEMANTIC_ICON_SIZE),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("session-activity-latest")
+                                .test_support()
+                                .aria_label(latest.clone())
+                                .flex_1()
+                                .min_w_0()
+                                .h_flex()
+                                .items_center()
+                                .gap(theme::spacing::SM)
+                                .overflow_hidden()
+                                .child(
+                                    div()
+                                        .id("session-activity-summary")
+                                        .test_support()
+                                        .aria_label(summary.clone())
+                                        .min_w_0()
+                                        .when(show_detail, |s| {
+                                            s.max_w(gpui_kit::relative(0.65)).flex_shrink_0()
+                                        })
+                                        .when(!show_detail, |s| s.flex_1())
+                                        .truncate()
+                                        .child(summary),
+                                )
+                                .when(show_detail, |s| {
+                                    s.child(
+                                        div()
+                                            .id("session-activity-target")
+                                            .test_support()
+                                            .aria_label(detail.clone())
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .child(detail),
+                                    )
+                                }),
+                        ),
+                ),
+        )
+        .into_any_element()
+}
+
 #[cfg(test)]
 pub(super) fn render(
     row: &DisplayRow,
@@ -369,7 +502,7 @@ pub(super) fn render(
     toggle: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
 ) -> gpui_kit::Div {
     render_with_file_host(
-        row, expanded, style, locale, geometry, stamp, None, None, toggle,
+        row, expanded, style, locale, geometry, stamp, None, None, None, toggle,
     )
 }
 
@@ -383,6 +516,7 @@ pub(super) fn render_with_file_host(
     stamp: FrameStamp,
     file_host: Option<super::FileOpenHost>,
     diagnostic_retry: Option<DiagnosticRetry>,
+    detail_scroll: Option<super::scroller::TranscriptScrollbarHandle<gpui_kit::ScrollHandle>>,
     toggle: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
 ) -> gpui_kit::Div {
     let tokens = style.tokens;
@@ -475,7 +609,13 @@ pub(super) fn render_with_file_host(
                         .when(tool_disclosure, |icon| {
                             icon.group_hover(hover_group.clone(), |style| style.invisible())
                         })
-                        .child(Icon::new(icon).size(SEMANTIC_ICON_SIZE)),
+                        .child(
+                            div()
+                                .id("session-row-semantic-glyph")
+                                .test_support()
+                                .size(SEMANTIC_ICON_SIZE)
+                                .child(Icon::new(icon).size(SEMANTIC_ICON_SIZE)),
+                        ),
                 )
                 .when(tool_disclosure, |slot| {
                     slot.child(
@@ -639,7 +779,35 @@ pub(super) fn render_with_file_host(
                 &section_style,
             ));
         }
-        body = body.child(expanded_body);
+        let scrollbar = detail_scroll.unwrap_or_else(|| {
+            super::scroller::TranscriptScrollbarHandle::detached(gpui_kit::ScrollHandle::default())
+        });
+        let scroll = scrollbar.handle();
+        body = body.child(
+            div()
+                .id(format!("{}-detail-viewport", row.key.disclosure()))
+                .test_support()
+                .w_full()
+                .min_w_0()
+                .max_h(DETAIL_MAX_HEIGHT)
+                .relative()
+                .overflow_hidden()
+                .child(
+                    div()
+                        .id(format!("{}-detail-scroll-area", row.key.disclosure()))
+                        .w_full()
+                        .min_w_0()
+                        .max_h(DETAIL_MAX_HEIGHT)
+                        .overflow_hidden()
+                        .track_scroll(scroll)
+                        .child(expanded_body.flex_shrink_0()),
+                )
+                .vertical_scrollbar(&scrollbar)
+                .child(
+                    ScrollableMask::new(gpui_kit::Axis::Vertical, &scrollbar)
+                        .id(format!("{}-detail-mask", row.key.disclosure())),
+                ),
+        );
     }
     body
 }
@@ -764,8 +932,8 @@ fn render_full(
         geometry: geometry.clone(),
         stamp,
         expanded: false,
-        // Direct information has no disclosure column, so its payloads stay in
-        // the header's text column and keep aligning with the label above them.
+        // Direct information uses the shared semantic text column, so its
+        // payloads keep aligning with the label above them.
         // Only the disclosure path indents its body away from that column.
         inset: px(0.),
         // The direct-information body already carries the shared right inset.
@@ -815,12 +983,21 @@ fn render_full(
             div()
                 .id("session-row-leading-icon")
                 .test_support()
-                .w(px(16.))
-                .h(px(16.))
+                .w(SEMANTIC_ICON_SLOT)
+                .h(SEMANTIC_ICON_SIZE)
                 .mt(theme::spacing::XS)
                 .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
                 .text_color(color)
-                .child(Icon::new(icon).size_4()),
+                .child(
+                    div()
+                        .id("session-row-semantic-glyph")
+                        .test_support()
+                        .size(SEMANTIC_ICON_SIZE)
+                        .child(Icon::new(icon).size(SEMANTIC_ICON_SIZE)),
+                ),
         )
         .child(contents);
     div().w_full().min_w_0().child(body)

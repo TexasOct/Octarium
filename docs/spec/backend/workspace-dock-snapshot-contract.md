@@ -215,7 +215,7 @@ observation introduces no work, correlation consumption, deadline renewal or
 percentage arithmetic. Persisted dock schema and UI conversion remain unchanged.
 Fresh independent Backend417/API19, strict Clippy and five-path formatting cover
 this composition with the bounded host fixture controls. Follow
-[the composed executable record](../../evidence/10-04-extract-backend-capabilities/research/context-window-projection-contract.md#independent-composed-capacity-and-fixture-acceptance)
+[the composed executable record](../../../.archive/10-04-extract-backend-capabilities/research/context-window-projection-contract.md#independent-composed-capacity-and-fixture-acceptance)
 for exact inputs, cases and preservation; production typed UI remains open.
 
 ### 1. Scope and trigger
@@ -224,7 +224,7 @@ Apply this section to semantic API session/settings snapshots before typed UI
 migration. Independent check-recovered-ownership.json accepts this bounded
 projection and the structural ownership assertion repair with354 distinct
 headless passes. Persisted dock wire data and GPUI conversion above retain
-their own owners. See [the evidence record](../../evidence/10-04-extract-backend-capabilities/research/verified-ownership-and-snapshot-prerequisite.md).
+their own owners. See [the evidence record](../../../.archive/10-04-extract-backend-capabilities/research/verified-ownership-and-snapshot-prerequisite.md).
 
 ### 2. Signatures
 
@@ -291,7 +291,7 @@ invalidates once through the existing RuntimeService retiring owner. Successful
 preparation invalidates; failed capture preserves; cancellation cannot resurrect.
 Final-u64/exhaustion remains affected-only, checked and nonwrapping. No client
 draft, edit stamp or consumption owner enters this projection. Follow
-[the composed executable record](../../evidence/10-04-extract-backend-capabilities/research/editor-text-observation-contract.md#independent-composed-editor-observation-and-retirement-acceptance)
+[the composed executable record](../../../.archive/10-04-extract-backend-capabilities/research/editor-text-observation-contract.md#independent-composed-editor-observation-and-retirement-acceptance)
 for the full matrix, independent511, nine-path hashes and preservation. Persisted
 dock schema and GPUI conversion retain their own owners; typed UI remains open.
 

@@ -4,7 +4,7 @@
 //! the prepared payload reaches a rendered element with bounded geometry and
 //! that the viewer opens and dismisses through real clicks; they cannot prove
 //! compositor pixels (no headless native capture exists here).
-use super::{activate, paint, setup_source};
+use super::{activate, paint_revealed as paint, setup_source};
 use crate::domain::session::message::{ContentBlock, NormalizedMessage};
 use crate::domain::settings::locale::SupportedLocale;
 use crate::i18n::message::MessageId;

@@ -1,8 +1,13 @@
 use super::{
     CloseRequest, CommandFeedback, Duration, Instant, RuntimeState, SessionId, StopDirective,
-    TestAppContext, WorkerCell, diagnostics, generation, open, probe, resource_entity, run_jobs,
+    TestAppContext, WorkerCell, diagnostics, generation, probe, resource_entity, run_jobs,
     run_next_job,
 };
+
+fn open(probe: &super::Probe, cx: &mut gpui_kit::VisualTestContext, id: &str) {
+    super::open(probe, cx, id);
+    super::settle_opening(probe, &SessionId::new(id), cx);
+}
 
 fn job_count(probe: &super::Probe) -> usize {
     probe.owner.jobs.lock().expect("worker job queue").len()
@@ -37,70 +42,138 @@ fn submit_start(probe: &super::Probe, cx: &mut gpui_kit::VisualTestContext, id: 
 }
 
 #[gpui_kit::test]
-fn close_and_reopen_during_start_retires_old_generation_before_restart(cx: &mut TestAppContext) {
+fn close_during_start_requires_fresh_approval_before_reopen(cx: &mut TestAppContext) {
     let (probe, cx) = probe(cx);
     let id = SessionId::new("session-1");
     open(&probe, cx, "session-1");
     let old = resource_entity(&probe, &id);
-    submit_start(&probe, cx, &id);
-    // Simulate a slow worker: close while the job is queued. Starting is
-    // treated as active, and confirmation cannot send any pending prompt.
-    assert_eq!(
+    run_jobs(&probe);
+    let completed = std::thread::scope(|scope| {
+        let (dispatch, receive) =
+            std::sync::mpsc::sync_channel::<minipi_backend::sessions::service::WorkerJob>(1);
+        let (entered, acquired) = std::sync::mpsc::sync_channel(1);
+        let (release, resume) = std::sync::mpsc::sync_channel(1);
+        let (done, completed) = std::sync::mpsc::sync_channel(1);
+        struct Release(std::sync::mpsc::SyncSender<()>);
+        impl Drop for Release {
+            fn drop(&mut self) {
+                let _ = self.0.try_send(());
+            }
+        }
+        let _release = Release(release);
+        *probe.owner.start_pause.lock().unwrap() = Some((entered, resume));
+        *probe.owner.start_dispatch.lock().unwrap() = Some((dispatch, acquired));
+        scope.spawn(move || {
+            receive
+                .recv_timeout(Duration::from_secs(2))
+                .expect("same original start job")();
+            let _ = done.send(());
+        });
         probe
             .controller
             .borrow_mut()
-            .request_close(&id, Instant::now(), cx),
-        Some(CloseRequest::AwaitDecision)
-    );
-    assert_eq!(
-        probe
-            .controller
-            .borrow_mut()
-            .confirm_stop_and_close(&id, Instant::now(), cx),
-        Ok(StopDirective::AlreadyStopping)
-    );
-    // Closing is a Backend preparation + commit: the tab is released once the
-    // original close request completes, without executing the start worker.
+            .ensure_session_runtime(&id)
+            .expect("original UI start request admitted");
+        // Consume the command before scheduling background poll work, so the
+        // handoff captures the actual start factory rather than a poll job.
+        probe.owner.worker.borrow_mut().run_once();
+        probe.controller.borrow_mut().adopt(cx);
+        assert!(probe.owner.start_dispatch.lock().unwrap().is_none());
+        assert!(matches!(
+            completed.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Empty)
+        ));
+        // The original factory has entered under the canonical runtime mutex.
+        // Closing cannot treat this physical start as an unentered queued token.
+        assert_eq!(
+            probe
+                .controller
+                .borrow_mut()
+                .request_close(&id, Instant::now(), cx),
+            Some(CloseRequest::AwaitDecision)
+        );
+        assert_eq!(
+            probe
+                .controller
+                .borrow_mut()
+                .confirm_stop_and_close(&id, Instant::now(), cx),
+            Ok(StopDirective::AlreadyStopping)
+        );
+        let close = probe.controller.borrow().backend_close_key(&id).unwrap();
+        // Refusal must leave the physically held worker and tab intact.
+        for _ in 0..8 {
+            pulse(&probe, cx);
+        }
+        let status = probe.controller.borrow().backend_close_status(&close);
+        assert!(
+            matches!(
+                &status,
+                Some(super::super::authority::CloseDecisionStatus::Refused(error))
+                    if error.code == minipi_api::ErrorCode::Starting
+            ),
+            "original preparation outcome: {status:?}"
+        );
+        assert!(probe.controller.borrow().is_open(&id));
+        // Background polls may queue while the factory is held; queue length
+        // cannot identify a start. Observe the original physical worker and
+        // verify exact start counts after all remaining jobs are drained.
+        assert!(probe.owner.start_dispatch.lock().unwrap().is_none());
+        assert_eq!(old.read_with(cx, |r, _| r.runtime_generation()), None);
+        assert!(matches!(
+            completed.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Empty)
+        ));
+        assert_eq!(probe.owner.runtime.lock().unwrap().start_calls, 0);
+        assert!(
+            probe.owner.runtime.lock().unwrap().commands.is_empty(),
+            "a refused close cannot dispatch commands to the held start"
+        );
+        // Withdraw the refused UI intent explicitly before allowing the start to
+        // settle. Its previous approval must never close a newly attached runtime.
+        assert!(
+            probe
+                .controller
+                .borrow_mut()
+                .withdraw_native_preparation(&id, cx)
+        );
+        for _ in 0..4 {
+            pulse(&probe, cx);
+        }
+        completed
+    }); // Release and join the very same original factory before adoption.
+    completed
+        .recv_timeout(Duration::from_secs(2))
+        .expect("original factory completed and joined");
+    assert_eq!(probe.owner.runtime.lock().unwrap().start_calls, 1);
+    let old_generation = generation(&probe, &id);
+    super::settle_backend(&probe, cx);
+    super::settle_settings(&probe, &id, cx);
+    assert!(probe.controller.borrow().is_open(&id));
+    assert!(probe.owner.runtime.lock().unwrap().stop_calls.is_empty());
+    probe
+        .controller
+        .borrow_mut()
+        .request_close(&id, Instant::now(), cx);
+    probe
+        .controller
+        .borrow_mut()
+        .confirm_stop_and_close(&id, Instant::now(), cx)
+        .expect("fresh approval closes the actual attached generation");
     for _ in 0..8 {
-        pulse(&probe, cx);
+        probe.controller.borrow_mut().advance(cx);
         if !probe.controller.borrow().is_open(&id) {
             break;
         }
     }
-    assert!(
-        !probe.controller.borrow().is_open(&id),
-        "the close released the tab before the queued start ran"
+    assert!(!probe.controller.borrow().is_open(&id));
+    assert_eq!(
+        probe.owner.runtime.lock().unwrap().stop_calls,
+        [(id.clone(), old_generation)]
     );
     open(&probe, cx, "session-1");
     let replacement = resource_entity(&probe, &id);
     assert_ne!(old.entity_id(), replacement.entity_id());
-    // The closed start identity stays reserved until its generation is reaped.
-    probe
-        .controller
-        .borrow_mut()
-        .ensure_session_runtime(&id)
-        .expect("the retried start request is admitted");
-    for _ in 0..4 {
-        pulse(&probe, cx);
-    }
-    assert_eq!(
-        probe.controller.borrow_mut().feedback(&id),
-        Some(&CommandFeedback::Stopping)
-    );
-
-    assert!(run_next_job(&probe));
-    let old_generation = generation(&probe, &id);
-    probe.controller.borrow_mut().receive_workers(cx);
-    assert_eq!(job_count(&probe), 1, "the exact stop of that generation");
-    assert!(!replacement.read_with(cx, |r, _| r.has_runtime()));
-    assert!(
-        probe.owner.runtime.lock().unwrap().commands.is_empty(),
-        "no command reached a retired start generation"
-    );
-    assert!(run_next_job(&probe));
-    probe.controller.borrow_mut().receive_workers(cx);
-    // The retired identity is released: a start is accepted again.
-    assert!(probe.owner.jobs.lock().unwrap().is_empty());
+    let prior_commands = probe.owner.runtime.lock().unwrap().commands.len();
     probe
         .controller
         .borrow_mut()
@@ -118,10 +191,21 @@ fn close_and_reopen_during_start_retires_old_generation_before_restart(cx: &mut 
         replacement.read_with(cx, |r, _| r.runtime_generation()),
         Some(generation(&probe, &id))
     );
+    super::answer_settings(&probe, &id, cx);
+    super::settle_backend(&probe, cx);
     let runtime = probe.owner.runtime.lock().unwrap();
     assert_eq!(runtime.start_calls, 2);
     assert_eq!(runtime.stop_calls, [(id, old_generation)]);
-    assert_eq!(runtime.command_types(), ["get_state", "get_entries"]);
+    assert_eq!(
+        runtime.command_types()[prior_commands..],
+        ["get_state", "get_available_thinking_levels", "get_entries"]
+    );
+    assert!(
+        runtime
+            .commands
+            .iter()
+            .all(|command| command["type"] != "prompt")
+    );
 }
 
 #[gpui_kit::test]
@@ -263,26 +347,34 @@ fn matching_attached_runtime_is_not_failed_or_stopped_by_an_old_start_deadline(
 
 #[gpui_kit::test]
 fn dormant_start_retries_a_busy_supervisor_and_seeds_one_worker(cx: &mut TestAppContext) {
+    use minipi_api::Backend as _;
     let (probe, cx) = probe(cx);
     let first = SessionId::new("first");
     let second = SessionId::new("second");
     open(&probe, cx, "first");
     open(&probe, cx, "second");
     super::attach(&probe, cx, &first);
-    let runtime = probe.owner.runtime.clone();
+    super::settle_settings(&probe, &first, cx);
+    let runtime = probe.owner.runtime_admission.clone();
     let guard = runtime.lock().unwrap();
+    let request = probe
+        .owner
+        .backend
+        .command(minipi_api::Command::EnsureSessionRuntime {
+            session: minipi_api::identity::SessionKey {
+                workspace: probe.owner.workspace.clone(),
+                session: second.clone(),
+            },
+        })
+        .unwrap();
     for _ in 0..3 {
-        assert_eq!(
-            probe.controller.borrow_mut().ensure_runtime(&second, cx),
-            Err(CommandFeedback::Busy)
-        );
-        assert_eq!(
-            probe.controller.borrow().feedback(&second),
-            Some(&CommandFeedback::Busy),
-            "a contended supervisor refuses the start and arms its bounded retry"
-        );
+        pulse(&probe, cx);
+        assert!(matches!(
+            request.try_poll().unwrap(),
+            minipi_api::RequestPoll::Pending
+        ));
     }
-    assert!(probe.owner.jobs.lock().unwrap().is_empty());
+    assert_eq!(probe.owner.runtime.lock().unwrap().start_calls, 1);
     // The Backend worker itself consults the contended runtime, so the grace
     // tick must observe the released supervisor exactly as production would.
     drop(guard);
@@ -296,20 +388,36 @@ fn dormant_start_retries_a_busy_supervisor_and_seeds_one_worker(cx: &mut TestApp
             .borrow_mut()
             .tick_startups(Instant::now(), cx);
     }
-    assert_eq!(job_count(&probe), 1, "exactly one bounded start retry");
-    assert_eq!(runtime.lock().unwrap().start_calls, 1);
+    assert_eq!(job_count(&probe), 2, "one poll and exactly one start retry");
+    assert_eq!(probe.owner.runtime.lock().unwrap().start_calls, 1);
     run_jobs(&probe);
     probe.controller.borrow_mut().receive_workers(cx);
     probe
         .controller
         .borrow_mut()
         .tick_startups(Instant::now(), cx);
+    super::settle_backend(&probe, cx);
     assert!(resource_entity(&probe, &second).read_with(cx, |r, _| r.has_runtime()));
-    assert_eq!(runtime.lock().unwrap().start_calls, 2);
-    assert_eq!(
-        runtime.lock().unwrap().command_types(),
-        ["get_state", "get_entries", "get_state", "get_entries"]
-    );
+    assert_eq!(probe.owner.runtime.lock().unwrap().start_calls, 2);
+    assert!(matches!(
+        request.try_poll().unwrap(),
+        minipi_api::RequestPoll::Ready(Ok(minipi_api::CommandResult::RuntimeAttached { .. }))
+    ));
+    super::settle_settings(&probe, &second, cx);
+    let runtime = probe.owner.runtime.lock().unwrap();
+    for id in [&first, &second] {
+        let commands = runtime
+            .commands
+            .iter()
+            .zip(&runtime.command_sessions)
+            .filter(|(_, session)| *session == id)
+            .map(|(command, _)| command["type"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            commands,
+            ["get_state", "get_available_thinking_levels", "get_entries"]
+        );
+    }
 }
 
 #[gpui_kit::test]

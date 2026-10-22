@@ -12,19 +12,19 @@ use std::{
 
 /// Resolve the retained preference, including its pre-load user override.
 ///
-/// System follows the live OS preference order through the backend policy rather
-/// than defaulting to English, so this is the one place the application decides
-/// which language every surface paints.
+/// The host supplies live system discovery; explicit preferences take priority
+/// without consulting the system source.
 pub fn preference_locale(
     preferences: &minipi_settings_ui::SettingsPreferences,
+    system_locale: impl FnOnce() -> minipi_domain::settings::locale::SupportedLocale,
 ) -> minipi_domain::settings::locale::SupportedLocale {
     let preference = minipi_domain::settings::locale::LocalePreference::from_persisted(
         preferences.locale_override.as_deref(),
     );
-    minipi_backend::settings::locale::resolve_with_source(
-        preference,
-        &minipi_backend::settings::os_locale::SystemLocales,
-    )
+    match preference {
+        minipi_domain::settings::locale::LocalePreference::Explicit(locale) => locale,
+        minipi_domain::settings::locale::LocalePreference::System => system_locale(),
+    }
 }
 
 /// The shell header's copy for one language. The host resolves it here so the
@@ -51,6 +51,8 @@ pub(crate) struct SessionClose {
     pub intent: minipi_sessions_ui::CloseIntentKey,
     pub registration: PanelRegistration,
     pub decision: bool,
+    /// Local close approval dismisses the tab independently of runtime cleanup.
+    pub dismiss: bool,
     /// Latch the original owner's accepted completion until exact host removal.
     pub completed: bool,
 }
@@ -61,6 +63,7 @@ mod subagents;
 pub(crate) use subagents::SuspendedPresentations;
 
 pub struct SelectedFeatures {
+    pub(crate) syntax_binding: Option<(std::path::PathBuf, minipi_ui::syntax::SyntaxAppearance)>,
     pub(crate) navigation_subscription: Option<gpui_kit::Subscription>,
     pub sessions: minipi_sessions_ui::SessionsHandle,
     pub files: minipi_files_ui::FilesSurface,
@@ -76,6 +79,8 @@ pub struct SelectedFeatures {
     pub(crate) close_requests: Arc<Mutex<Vec<CloseRequest>>>,
     pub(crate) registrations: HashMap<PanelKey, PanelRegistration>,
     pub(crate) session_closes: Vec<SessionClose>,
+    pub(crate) background_closes: HashMap<SessionId, minipi_sessions_ui::CloseIntentKey>,
+    pub(crate) file_host: crate::app::host_files::FileHosting,
     pub(crate) subagents: subagents::SubagentsOwner,
     pub(crate) restore_report: minipi_ui_framework::RestoreReport,
 }
@@ -111,8 +116,10 @@ impl SelectedFeatures {
         });
         minipi_sessions_ui::register_session_kind(&mut registry)?;
         minipi_terminal_ui::register_terminal_kind(&mut registry)?;
+        minipi_files_ui::host::register_file_kind(&mut registry)?;
+        let file_host = crate::app::host_files::FileHosting::new(&files, cx);
         let restores = Arc::new(Mutex::new(Vec::new()));
-        for kind in ["session", "terminal"] {
+        for kind in ["session", "terminal", "file"] {
             let queue = restores.clone();
             registry.register_factory(&PanelKind::new(kind)?, move |request, _, _| {
                 queue.lock().expect("restore queue").push(request);
@@ -139,7 +146,7 @@ impl SelectedFeatures {
                 DockAction::new(
                     "new-terminal",
                     "New terminal",
-                    gpui_kit::component::IconName::Plus,
+                    gpui_kit::component::IconName::SquareTerminal,
                     move |target, window, cx| {
                         (create_terminal.0)(
                             crate::client::MaterialIntent::NewTerminal { target },
@@ -163,6 +170,7 @@ impl SelectedFeatures {
             cx,
         );
         Ok(Self {
+            syntax_binding: None,
             navigation_subscription,
             sessions,
             files,
@@ -176,6 +184,8 @@ impl SelectedFeatures {
             close_requests,
             registrations: HashMap::new(),
             session_closes: Vec::new(),
+            background_closes: HashMap::new(),
+            file_host,
             subagents,
             restore_report: Default::default(),
         })
@@ -206,13 +216,6 @@ impl SelectedFeatures {
     pub fn request_subagents_sidebar(&self, cx: &App) {
         self.subagents
             .request_placement(minipi_subagents_ui::SubagentPlacement::Sidebar, cx);
-    }
-
-    pub fn chrome_title(&self, cx: &App) -> String {
-        subagents::chrome_session(&self.sessions, cx)
-            .and_then(|id| self.sessions.summary(&id, cx))
-            .map(|summary| summary.display_name_or("MiniPi").to_owned())
-            .unwrap_or_else(|| "MiniPi".into())
     }
 
     /// A host-level create action appends at the center region's root group,
@@ -300,7 +303,7 @@ impl SelectedFeatures {
                 DockAction::new(
                     "new-terminal",
                     i18n.tr(MessageId::TerminalNew, &[]),
-                    gpui_kit::component::IconName::Plus,
+                    gpui_kit::component::IconName::SquareTerminal,
                     move |target, window, cx| {
                         (terminal.0)(
                             crate::client::MaterialIntent::NewTerminal { target },
@@ -318,6 +321,8 @@ impl SelectedFeatures {
             i18n.tr(MessageId::WorkspaceZoomIn, &[]),
             i18n.tr(MessageId::WorkspaceZoomOut, &[]),
         );
+        self.actions
+            .set_empty_title(i18n.tr(MessageId::ShellEmptyCenter, &[]));
         let label = self.close_label();
         self.dock
             .unavailable_presentation()
@@ -350,6 +355,9 @@ impl SelectedFeatures {
         cx: &mut App,
     ) -> Result<bool, String> {
         let key = minipi_sessions_ui::session_key(self.dock.registry().scope(), id)?;
+        if !self.registrations.contains_key(&key) && self.background_closes.contains_key(id) {
+            return Err("session cleanup is still pending".into());
+        }
         let registration = match self.registrations.get(&key) {
             Some(retained) => retained.clone(),
             None => minipi_sessions_ui::session_registration(
@@ -366,7 +374,7 @@ impl SelectedFeatures {
             None => self.dock.open(registration.clone(), window, cx)?,
         };
         self.registrations.entry(key).or_insert(registration);
-        self.sessions.focus(id, cx);
+        self.sessions.focus_docked(id);
         Ok(opened)
     }
 }

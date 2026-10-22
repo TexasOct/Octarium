@@ -647,12 +647,13 @@ fn rework_initial_and_recovery_validation_keep_timeout_proof_after_late_join() {
 }
 #[test]
 fn rework_healthy_validation_publishes_only_after_actual_join() {
-    let mut f = fixture(true);
-    let (trace, release) = inject(&mut f);
+    // Order admission against real backend turns; validation still owns its
+    // genuine held thread and must observe the original physical join.
+    let (mut f, step, _runtime, trace, release) = controlled_host_fixture();
     drop(release);
-    attach(&mut f.host, &f.a, "healthy-held-validation");
+    controlled_attach(&mut f, &step, "healthy-held-validation");
     let source = f.host.binding();
-    let token = actual_retirement_phase(&mut f, Duration::from_secs(2));
+    let token = controlled_retirement_phase(&mut f, &step, Duration::from_secs(2));
     let mut held = hold_actual_validation(&mut f);
     enter_actual_validation(&mut f, &token, &held.entered);
     assert!(matches!(
@@ -1661,6 +1662,15 @@ struct ControlledRuntime {
     stop_gate: Arc<std::sync::Mutex<Option<mpsc::Receiver<()>>>>,
 }
 impl crate::sessions::service::RuntimeAdapter for ControlledRuntime {
+    fn reserve_queue_response_custody(
+        &mut self,
+        id: &crate::domain::SessionId,
+        generation: u64,
+    ) -> bool {
+        // responses remains owned across removal from generations; poll takes
+        // its original frames. No native join/drain proof is simulated here.
+        self.trace.lock().unwrap().generations.get(id) == Some(&generation)
+    }
     fn status(&self, id: &crate::domain::SessionId) -> crate::pi::runtime::RuntimeStatus {
         self.trace.lock().unwrap().generations.get(id).map_or(
             crate::pi::runtime::RuntimeStatus::NotRunning,
@@ -1773,6 +1783,13 @@ impl crate::sessions::service::RuntimeAdapter for ControlledRuntime {
     }
 }
 fn inject(f: &mut Fixture) -> (Arc<std::sync::Mutex<RuntimeTrace>>, mpsc::Sender<()>) {
+    inject_with_executor(f, crate::sessions::service::WorkerSpawner::threaded())
+}
+
+fn inject_with_executor(
+    f: &mut Fixture,
+    executor: crate::sessions::service::WorkerSpawner,
+) -> (Arc<std::sync::Mutex<RuntimeTrace>>, mpsc::Sender<()>) {
     f.host.shutdown(Duration::from_secs(2)).unwrap();
     let trace = Arc::new(std::sync::Mutex::new(RuntimeTrace::default()));
     let (send, receive) = mpsc::channel();
@@ -1793,7 +1810,7 @@ fn inject(f: &mut Fixture) -> (Arc<std::sync::Mutex<RuntimeTrace>>, mpsc::Sender
                             trace: Arc::clone(&trace),
                             stop_gate: Arc::clone(&gate),
                         },
-                        crate::sessions::service::WorkerSpawner::threaded(),
+                        executor.clone(),
                         root.join("isolated-sessions"),
                     )
                 },
@@ -1854,11 +1871,20 @@ fn attach(
     ));
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
-        let query = handle
-            .query(Query::Session {
-                session: key.clone(),
-            })
-            .unwrap();
+        let query = match handle.query(Query::Session {
+            session: key.clone(),
+        }) {
+            Ok(query) => query,
+            Err(error) if error.code == minipi_api::ErrorCode::Busy => {
+                assert!(
+                    Instant::now() < deadline,
+                    "session query admission stayed busy"
+                );
+                thread::yield_now();
+                continue;
+            }
+            Err(error) => panic!("session query admission failed: {error:?}"),
+        };
         if let RequestPoll::Ready(Ok(QueryResult::Session(snapshot))) =
             query.wait_timeout(Duration::from_secs(1)).unwrap()
             && snapshot.generation.is_some()
@@ -3357,7 +3383,13 @@ fn recover_after_actual_cleanup(
 fn actual_recovery_to_former_source_uses_a_fresh_service_without_reviving_lease_or_replaying_release()
  {
     let mut f = fixture(true);
-    let (trace, release) = inject(&mut f);
+    // This control targets publication failure and service/lease replacement,
+    // not adversarial producer contention. Execute its fake adapter jobs in
+    // order; the actual host Backend worker and its retirement still run.
+    let (trace, release) = inject_with_executor(
+        &mut f,
+        crate::sessions::service::WorkerSpawner::new(|job| job()),
+    );
     drop(release);
     attach(&mut f.host, &f.a, "recover-former-source");
     let source = f.host.binding();

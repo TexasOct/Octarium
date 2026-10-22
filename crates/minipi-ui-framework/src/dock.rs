@@ -1,8 +1,10 @@
 //! One live Kit area, retained registry and shared close-admission protocol.
+mod empty;
 pub(crate) mod placeholder;
 pub(crate) mod restore;
 pub(crate) mod skin;
 pub(crate) mod strip;
+pub use empty::center_placeholder_card;
 
 use crate::close::{CloseProtocol, Target};
 use crate::{
@@ -22,6 +24,7 @@ use strip::DockTabStrip;
 /// Resource acquisition, dirty decisions and final settlement stay caller-owned.
 pub struct DockHost {
     area: Entity<DockArea>,
+    surface: Option<Entity<empty::DockSurface>>,
     registry: PanelRegistry,
     close: Arc<CloseProtocol>,
     unavailable: PanelPresentation,
@@ -47,7 +50,10 @@ impl DockHost {
             DockArea::new(id, Some(DOCK_STATE_VERSION), window, cx)
                 .with_renderer(MaterialDockSkin::hosting(actions.clone(), skinned_row, cx))
         });
-        Self::from_area(area, registry).with_hosted_row(hosted_row, actions)
+        let surface = cx.new(|cx| empty::DockSurface::new(area.clone(), actions.clone(), cx));
+        let mut host = Self::from_area(area, registry).with_hosted_row(hosted_row, actions);
+        host.surface = Some(surface);
+        host
     }
 
     /// A host that draws the center root group's tab row itself — in the
@@ -92,6 +98,7 @@ impl DockHost {
         });
         Self {
             area,
+            surface: None,
             registry,
             close,
             unavailable,
@@ -112,10 +119,19 @@ impl DockHost {
         self.area.update(cx, |_, cx| cx.notify());
     }
 
-    /// The center region's root tab group: where a host-level creation action
-    /// appends. `None` while the center has no single root group.
+    /// The center's single tab group, or its empty root before the first page.
+    /// An empty root is a live insertion target only while the center is empty.
+    /// A center with multiple groups has no single host-level target.
     pub fn center_target(&self, cx: &App) -> Option<NodeId> {
-        skin::center_tabs_node(self.area.read(cx))
+        let area = self.area.read(cx);
+        skin::center_tabs_node(area).or_else(|| {
+            area.is_empty(DockPlacement::Center, cx)
+                .then(|| {
+                    area.layout(DockPlacement::Center)
+                        .map(|tree| tree.root().id())
+                })
+                .flatten()
+        })
     }
 
     pub fn registry(&self) -> &PanelRegistry {
@@ -141,6 +157,14 @@ impl DockHost {
     }
     pub fn mount(&self) -> AnyView {
         self.area.clone().into()
+    }
+
+    /// Center-only workspace surface, including the empty creation launcher.
+    pub fn mount_surface(&self) -> AnyView {
+        self.surface.as_ref().map_or_else(
+            || self.area.clone().into(),
+            |surface| surface.clone().into(),
+        )
     }
     pub fn capture(&self, cx: &App) -> DockAreaState {
         self.area.read(cx).dump(cx)
@@ -189,6 +213,11 @@ impl DockHost {
     /// UI liveness preflight for the caller before its own resource admission.
     /// This does not authorize any backend resource operation.
     pub fn has_target(&self, target: NodeId, cx: &App) -> bool {
+        if self.area.read(cx).is_empty(DockPlacement::Center, cx)
+            && self.center_target(cx) == Some(target)
+        {
+            return true;
+        }
         let mut found = false;
         if let Some(tree) = self.area.read(cx).layout(DockPlacement::Center) {
             tree.root().walk(&mut |node| {
@@ -206,9 +235,13 @@ impl DockHost {
         cx: &mut App,
     ) {
         self.area.update(cx, |area, cx| {
+            let empty_target = area.is_empty(DockPlacement::Center, cx)
+                && area
+                    .layout(DockPlacement::Center)
+                    .is_some_and(|tree| Some(tree.root().id()) == target);
             let id = view.panel_id(cx);
             area.add_panel_view(view, DockPlacement::Center, None, window, cx);
-            if let Some(node) = target {
+            if let Some(node) = target.filter(|_| !empty_target) {
                 area.move_panel(
                     id,
                     InsertTarget::Tabs {

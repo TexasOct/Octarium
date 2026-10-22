@@ -2,6 +2,34 @@ use super::SessionRuntimeHost;
 use crate::sessions::ComposerMode;
 
 #[test]
+fn partial_clear_retains_foreign_caption_occurrences_equal_to_an_original() {
+    let mut host = SessionRuntimeHost::<()>::default();
+    host.retain_prompt(
+        "one".into(),
+        " exact \n".into(),
+        vec![],
+        true,
+        ComposerMode::Steer,
+    );
+    assert!(host.prompt_response("one", true, true).is_none());
+    let returned = host.cleared_payload(
+        vec![
+            "exact".into(),
+            "exact".into(),
+            "foreign".into(),
+            "foreign".into(),
+        ],
+        vec![],
+    );
+    assert_eq!(
+        returned.steering,
+        [" exact \n", "exact", "foreign", "foreign"]
+    );
+    assert!(returned.steering_images.is_empty());
+    assert!(host.accepted_prompts.is_empty());
+}
+
+#[test]
 fn text_only_queue_payload_has_receipt_identity_until_consumption() {
     let mut host = SessionRuntimeHost::<()>::default();
     host.retain_prompt(

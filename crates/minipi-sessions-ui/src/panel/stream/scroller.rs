@@ -21,13 +21,41 @@ use super::layout;
 type RowRenderer = Rc<RefCell<Box<dyn FnMut(usize, &mut Window, &mut App) -> AnyElement>>>;
 
 #[derive(Clone)]
-struct TranscriptScrollbarHandle {
-    list: ListState,
+pub(super) struct TranscriptScrollbarHandle<H = ListState> {
+    list: H,
     navigation: Rc<Cell<u64>>,
     observer_pending: Rc<Cell<bool>>,
+    wheel_recorded: Rc<Cell<bool>>,
 }
 
-impl ScrollbarHandle for TranscriptScrollbarHandle {
+impl<H: ScrollbarHandle + Clone> TranscriptScrollbarHandle<H> {
+    pub(super) fn for_handle<T: ScrollbarHandle + Clone>(
+        &self,
+        handle: T,
+    ) -> TranscriptScrollbarHandle<T> {
+        TranscriptScrollbarHandle {
+            list: handle,
+            navigation: self.navigation.clone(),
+            observer_pending: self.observer_pending.clone(),
+            wheel_recorded: self.wheel_recorded.clone(),
+        }
+    }
+
+    pub(super) fn handle(&self) -> &H {
+        &self.list
+    }
+
+    pub(super) fn detached(handle: H) -> Self {
+        Self {
+            list: handle,
+            navigation: Rc::default(),
+            observer_pending: Rc::default(),
+            wheel_recorded: Rc::default(),
+        }
+    }
+}
+
+impl<H: ScrollbarHandle + Clone> ScrollbarHandle for TranscriptScrollbarHandle<H> {
     fn viewport_bounds(&self) -> Bounds<Pixels> {
         ScrollbarHandle::viewport_bounds(&self.list)
     }
@@ -37,7 +65,12 @@ impl ScrollbarHandle for TranscriptScrollbarHandle {
     }
 
     fn set_offset(&self, offset: Point<Pixels>) {
-        self.navigation.set(self.navigation.get() + 1);
+        // The transcript's capture listener can already have fenced this
+        // wheel before an inner mask consumes it. Scrollbar input has no such
+        // capture and must advance the shared epoch here.
+        if !self.wheel_recorded.replace(false) {
+            self.navigation.set(self.navigation.get() + 1);
+        }
         self.observer_pending.set(true);
         ScrollbarHandle::set_offset(&self.list, offset);
     }
@@ -74,6 +107,9 @@ pub(crate) struct TranscriptScrollerState {
     pub(super) viewport_changes: usize,
 }
 impl TranscriptScrollerState {
+    pub(super) fn scrollbar_handle(&self) -> TranscriptScrollbarHandle {
+        self.scrollbar.clone()
+    }
     pub(super) fn new(count: usize, cx: &mut Context<Self>) -> Self {
         let list = ListState::new(count, ListAlignment::Top, px(400.));
         list.set_follow_mode(FollowMode::Tail);
@@ -87,6 +123,7 @@ impl TranscriptScrollerState {
             list: list.clone(),
             navigation: Rc::new(Cell::new(0)),
             observer_pending: Rc::new(Cell::new(false)),
+            wheel_recorded: Rc::new(Cell::new(false)),
         };
         Self {
             list,
@@ -383,6 +420,9 @@ fn render_view(
                             {
                                 wheel_state.update(cx, |state, cx| {
                                     state.record_navigation();
+                                    let recorded = state.scrollbar.wheel_recorded.clone();
+                                    recorded.set(true);
+                                    cx.defer(move |_| recorded.set(false));
                                     // The retained mask consumes ordinary wheel input before
                                     // ListState's listener, so navigation is recorded here.
                                     state.schedule_scroll_notification(cx);

@@ -103,7 +103,15 @@ mod tests {
                     });
                     assert!(retained.borrow().is_none(), "one original construction");
                     *retained.borrow_mut() = Some((shell.clone(), settings.clone()));
-                    cx.new(|cx| AppView::<()>::new(shell, settings, window, cx))
+                    cx.new(|cx| {
+                        AppView::<()>::new(
+                            shell,
+                            settings,
+                            || minipi_domain::settings::locale::SupportedLocale::EnUs,
+                            window,
+                            cx,
+                        )
+                    })
                 },
             )
             .unwrap()

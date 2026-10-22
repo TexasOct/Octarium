@@ -339,6 +339,7 @@ impl TypedSessionClient {
         // their valid global cursor, so the next matching event remains ordered.
         self.cursor = Some(event.cursor.clone());
         let matching = match &event.value {
+            BackendEvent::QueueRecoveriesChanged => true,
             BackendEvent::RegistryChanged(_) => true,
             BackendEvent::SessionChanged(session) => session.key.workspace == self.workspace,
             BackendEvent::SessionReleased(lease) => {

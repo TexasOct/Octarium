@@ -197,7 +197,7 @@ Unchanged Python helper strings and tempfile callers retain exact hash/full-mode
 and body certificates, including supplemental setup coverage separate from the
 old incomplete range. This documentation stage authorizes no Python execution.
 Report identity and historical limits are recorded in the
-[task acceptance record](../../evidence/10-04-extract-backend-capabilities/research/runtime-dependencies-composition-contract.md#independent-bounded-composition-acceptance).
+[task acceptance record](../../../.archive/10-04-extract-backend-capabilities/research/runtime-dependencies-composition-contract.md#independent-bounded-composition-acceptance).
 
 ## 7. Wrong vs Correct
 

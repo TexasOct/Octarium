@@ -3,8 +3,8 @@ mod canonical;
 use crate::client::*;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _, TestAppContext,
-    Window,
+    AppContext as _, Context, Focusable as _, IntoElement, ParentElement as _, Render, Styled as _,
+    TestAppContext, Window,
 };
 use minipi_domain::workspace::{WorkspaceFileId, WorkspaceId};
 use std::rc::Rc;
@@ -195,7 +195,16 @@ async fn surface_hydration_installs_tickets_without_load_and_keeps_delivery_orde
     let out = output.clone();
     let (_, cx) = cx.add_window_view(|window, cx| {
         let files = FilesSurface::new(
-            crate::WorkspaceService::new(workspace.clone(), |_| Ok(Vec::new())),
+            crate::WorkspaceService::new(workspace.clone(), |_| {
+                Ok(vec![crate::WorkspaceNode {
+                    name: "a.txt".into(),
+                    relative_path: "a.txt".into(),
+                    is_directory: false,
+                    is_symlink: false,
+                    size: Some(1),
+                    modified: None,
+                }])
+            }),
             Arc::new(RestoreFactory(scope.clone())),
             "workspace".into(),
             Vec::new(),
@@ -359,6 +368,51 @@ async fn surface_hydration_installs_tickets_without_load_and_keeps_delivery_orde
     };
     assert_eq!(reply.owner(), std::path::Path::new("/workspace/a.txt"));
     reply.complete();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        // Invalid historical manual IDs show the grammar actually used.
+        assert_eq!(
+            window.find("file-language").label(),
+            Some("Language: Plain text")
+        );
+        files.set_language(&a, Some("source.rust".into()), window, cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("file-language-applied").label(), Some("Rust"));
+        files.set_language(&a, None, window, cx);
+        window.render_frame(cx);
+        assert_eq!(files.language(&a, cx), None);
+        assert_eq!(
+            window.find("file-language-applied").label(),
+            Some("Plain text")
+        );
+        window.within("file-language").click("input", cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("file-language-0-checked").visible());
+        assert!(window.try_find("file-language-1-checked").is_none());
+        window.press("escape", cx);
+    });
+    cx.run_until_parked();
+    for height in [700., 1000.] {
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1100.), gpui_kit::px(height)));
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            let tree = window.find("files-card").bounds();
+            assert!(
+                tree.size.height >= gpui_kit::px(height - 20.),
+                "tree lost its viewport: {tree:?}"
+            );
+            assert_eq!(window.find(0usize).label(), Some("a.txt"));
+            assert!(window.find(0usize).bounds().origin.x < gpui_kit::px(180.));
+            let language = window.find("file-language").bounds();
+            assert!(
+                language.origin.x >= gpui_kit::px(180.),
+                "file language belongs in the editor: {language:?}"
+            );
+        });
+    }
     cx.update(|window, cx| {
         window.render_frame(cx);
         window.within("file-language").click("input", cx);
@@ -1293,6 +1347,77 @@ fn stock_root_open_alias_mounts_same_input_and_accepts_real_typing(cx: &mut Test
                 .contains("typed")
         )
     });
+    let editor = resource.read_with(cx, |resource, _| resource.editor().unwrap().clone());
+    cx.update(|window, cx| {
+        window.press("cmd-a", cx);
+        window.input("Alpha alpha alpha", cx);
+        window.press("cmd-f", cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("file-search-bar").visible());
+        assert!(window.try_find("search-panel").is_none());
+        window.input("alpha", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        editor.read_with(cx, |editor, _| editor.search_session().matcher.len()),
+        3
+    );
+    cx.update(|window, cx| window.press("enter", cx));
+    cx.run_until_parked();
+    assert_eq!(
+        editor.read_with(cx, |editor, _| editor.search_session().matcher.current()),
+        Some(1)
+    );
+    cx.update(|window, cx| window.press("shift-enter", cx));
+    cx.run_until_parked();
+    assert_eq!(
+        editor.read_with(cx, |editor, _| editor.search_session().matcher.current()),
+        Some(0)
+    );
+    cx.update(|window, cx| {
+        files.set_locale(minipi_domain::settings::locale::SupportedLocale::ZhCn, cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("file-search-query").label(), Some("查找"));
+        window.click("file-search-case", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        editor.read_with(cx, |editor, _| editor.search_session().matcher.len()),
+        2
+    );
+    cx.update(|window, cx| window.click("file-search-toggle-replace", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("file-search-replacement").visible());
+        window.input("beta", cx);
+        window.click("file-search-replace-all", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        editor.read_with(cx, |editor, _| editor.text().to_string()),
+        "Alpha beta beta"
+    );
+    cx.update(|window, cx| {
+        window.click("file-search-replacement", cx);
+        window.press("escape", cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("file-search-bar").is_none());
+        assert!(editor.read(cx).focus_handle(cx).is_focused(window));
+        window.press("cmd-z", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        editor.read_with(cx, |editor, _| editor.text().to_string()),
+        "Alpha alpha alpha"
+    );
+    assert_eq!(editor.entity_id(), id);
     cx.update(|window, cx| {
         files.open(
             WorkspaceFileId::new("second-alias.txt").unwrap(),

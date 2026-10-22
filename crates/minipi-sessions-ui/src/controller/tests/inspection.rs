@@ -436,8 +436,7 @@ fn stale_foreign_duplicate_and_replaced_generation_discovery_are_ignored(cx: &mu
 }
 
 #[gpui_kit::test]
-#[ignore = "B5: discovery deadline (tick_inspections) moved to minipi_backend::backend::session_projection; needs authority-owner port"]
-fn close_cancel_selection_reload_and_timeout_retire_discovery(cx: &mut TestAppContext) {
+fn close_cancel_selection_and_reload_retire_discovery(cx: &mut TestAppContext) {
     let (probe, cx) = probe(cx);
     let id = SessionId::new("inspection-cancel");
     open(&probe, cx, &id.0);
@@ -454,11 +453,13 @@ fn close_cancel_selection_reload_and_timeout_retire_discovery(cx: &mut TestAppCo
     inspect(&probe, &id, cx);
     let rpc = discovery(&probe);
     let count = prompt_count(&probe);
-    probe
-        .controller
-        .borrow_mut()
-        .submit_prompt(&id, "/reload", cx)
-        .expect("the reload prompt is admitted");
+    assert_eq!(
+        probe
+            .controller
+            .borrow_mut()
+            .submit_prompt(&id, "/reload", cx),
+        Err(CommandFeedback::Deferred)
+    );
     drain_all(&probe, cx);
     run_jobs(&probe);
     drain_all(&probe, cx);
@@ -542,9 +543,46 @@ fn transport_backpressure_and_workspace_preparation_send_no_inspection(cx: &mut 
 }
 
 #[gpui_kit::test]
-#[ignore = "B5: inspection sink needs a Weak<RefCell<SessionController>> the shared probe cannot expose; needs harness weak-controller surface"]
 fn inspection_sink_is_weak_and_exit_retirement_discards_discovery(cx: &mut TestAppContext) {
+    use minipi_api::{Backend as _, Query, QueryResult, RequestPoll};
+    fn query(probe: &Probe, query: Query) -> QueryResult {
+        let handle = probe
+            .owner
+            .backend
+            .query(query)
+            .expect("admitted evidence query");
+        // Read authority state only; do not pump event intake or UI adoption.
+        probe.owner.worker.lock().unwrap().run_once();
+        match handle.try_poll().unwrap() {
+            RequestPoll::Ready(Ok(result)) => result,
+            other => panic!("evidence query was not completed: {other:?}"),
+        }
+    }
     let (probe, cx) = probe(cx);
+    // Use the actual production sink and controller allocation. Retaining the
+    // callback must not keep a controller (or its backend scope) alive.
+    let controller = Rc::new(RefCell::new(
+        SessionController::from_backend(
+            probe.owner.backend.handle(),
+            probe.owner.workspace.clone(),
+            None,
+        )
+        .unwrap(),
+    ));
+    let weak = Rc::downgrade(&controller);
+    let sink = SessionController::inspection_sink(weak.clone());
+    drop(controller);
+    assert!(weak.upgrade().is_none());
+    cx.update(|_, cx| {
+        let target = minipi_domain::session::subagents::SubagentInspectionTarget::Legacy {
+            async_id: "run".into(),
+            child_id: Some("step:0".into()),
+        };
+        assert_eq!(
+            sink(&SessionId::new("inspection-sink"), &target, 100, cx),
+            Err(CommandFeedback::NotOpen)
+        );
+    });
     let id = SessionId::new("inspection-sink");
     open(&probe, cx, &id.0);
     attach(&probe, cx, &id);
@@ -552,6 +590,18 @@ fn inspection_sink_is_weak_and_exit_retirement_discards_discovery(cx: &mut TestA
     let request = inspect(&probe, &id, cx);
     let rpc = discovery(&probe);
     let live = generation(&probe, &id);
+    let original = probe
+        .controller
+        .borrow()
+        .inspection_backend_request_id(&id, &request.request_id)
+        .expect("original typed inspection RequestId is still retained");
+    let lease = resource_entity(&probe, &id).read_with(cx, |r, _| {
+        r.typed_observation().unwrap().lease.clone().unwrap()
+    });
+    assert_eq!(lease.generation, live);
+    assert_eq!(lease.session.session, id);
+    assert_eq!(lease.session.workspace, probe.owner.workspace);
+    assert_eq!(original.service, lease.service);
     // A foreign-generation exit cannot invalidate the current request.
     probe
         .controller
@@ -564,10 +614,65 @@ fn inspection_sink_is_weak_and_exit_retirement_discards_discovery(cx: &mut TestA
             .inspection_dispatch(&id, &request.request_id),
         Some(&InspectionDispatchState::Discovering)
     );
+    let QueryResult::Session(snapshot) = query(
+        &probe,
+        Query::Session {
+            session: lease.session.clone(),
+        },
+    ) else {
+        panic!("session snapshot");
+    };
+    assert_eq!(snapshot.key, lease.session);
+    assert_eq!(snapshot.generation, Some(lease.generation));
+    resource_entity(&probe, &id).read_with(cx, |r, _| {
+        assert_eq!(r.typed_observation().unwrap().lease.as_ref(), Some(&lease));
+    });
+    assert_eq!(prompt_count(&probe), 0);
+    assert!(matches!(
+        query(
+            &probe,
+            Query::RequestOutcome {
+                request: original.clone()
+            }
+        ),
+        QueryResult::RequestOutcome(minipi_api::requests::RetainedOutcome::Pending(_))
+    ));
     probe
         .controller
         .borrow_mut()
         .route_event(exited(&id, live), cx);
+    let QueryResult::Session(snapshot) = query(
+        &probe,
+        Query::Session {
+            session: lease.session.clone(),
+        },
+    ) else {
+        panic!("session snapshot");
+    };
+    assert_eq!(snapshot.key, lease.session);
+    assert_eq!(
+        snapshot.generation, None,
+        "the actual owner released the original generation"
+    );
+    assert!(matches!(
+        query(
+            &probe,
+            Query::RequestOutcome {
+                request: original.clone()
+            }
+        ),
+        QueryResult::RequestOutcome(minipi_api::requests::RetainedOutcome::Command(Err(
+            minipi_api::BackendError {
+                code: minipi_api::ErrorCode::NotRunning,
+                ..
+            }
+        )))
+    ));
+    resource_entity(&probe, &id).read_with(cx, |r, _| {
+        assert!(r.typed_observation().unwrap().lease.is_none());
+        assert_eq!(r.runtime_generation(), None);
+    });
+    assert_eq!(prompt_count(&probe), 0);
     assert!(
         probe
             .controller
@@ -587,7 +692,27 @@ fn inspection_sink_is_weak_and_exit_retirement_discards_discovery(cx: &mut TestA
         ),
         cx,
     );
+    assert!(
+        probe
+            .controller
+            .borrow()
+            .inspection_dispatch(&id, &request.request_id)
+            .is_none()
+    );
+    assert!(matches!(
+        query(&probe, Query::RequestOutcome { request: original }),
+        QueryResult::RequestOutcome(minipi_api::requests::RetainedOutcome::Command(Err(
+            minipi_api::BackendError {
+                code: minipi_api::ErrorCode::NotRunning,
+                ..
+            }
+        )))
+    ));
     assert_eq!(prompt_count(&probe), 0);
+    resource_entity(&probe, &id).read_with(cx, |r, _| {
+        assert!(r.typed_observation().unwrap().lease.is_none());
+        assert_eq!(r.runtime_generation(), None);
+    });
     draft_parity(&probe, &id, cx);
 }
 
@@ -802,4 +927,40 @@ fn backend_inspection_uses_typed_dispatch_and_original_completion_without_legacy
     assert_eq!(run_jobs(&probe), 0);
     assert_eq!(prompt_count(&probe), 0);
     assert!(probe.owner.runtime.lock().unwrap().commands.is_empty());
+}
+
+#[gpui_kit::test]
+fn backend_inspection_deadline_completion_preserves_ui_drafts(cx: &mut TestAppContext) {
+    use super::super::typed_client::tests::CommandBackend;
+    use minipi_api::{BackendError, Command, CommandResult, ErrorCode};
+    let backend = CommandBackend::new(8);
+    let (probe, cx) = super::probe_with_backend(cx, backend.clone(), backend.workspace.clone());
+    let id = SessionId::new("backend-inspection-timeout");
+    open(&probe, cx, &id.0);
+    backend
+        .next()
+        .completion
+        .complete(Ok(CommandResult::SessionOpened(backend.session(&id.0))))
+        .unwrap();
+    backend.publish_session(summary(&id.0), false, None);
+    typed_seed(&backend, &probe, &id, cx);
+    let request = inspect(&probe, &id, cx);
+    let original = backend.next();
+    assert!(
+        matches!(original.payload, Command::InspectSubagent { request: ref actual, .. } if actual == &request)
+    );
+    let error = BackendError::new(ErrorCode::DeadlineExceeded, "inspection discovery expired");
+    let expected = CommandFeedback::StartFailed(error.to_string());
+    original.completion.complete(Err(error)).unwrap();
+    drain_all(&probe, cx);
+    assert_eq!(
+        probe
+            .controller
+            .borrow()
+            .inspection_dispatch(&id, &request.request_id),
+        Some(&InspectionDispatchState::Unavailable(expected))
+    );
+    draft_parity(&probe, &id, cx);
+    assert_eq!(run_jobs(&probe), 0);
+    assert_eq!(prompt_count(&probe), 0);
 }

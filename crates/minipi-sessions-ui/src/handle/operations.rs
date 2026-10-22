@@ -105,6 +105,12 @@ impl SessionsHandle {
         self.controller.borrow_mut().focus(id, cx)
     }
 
+    /// Record dock selection without changing any tab group's mount state.
+    /// The dock's activation callbacks own visibility for each retained panel.
+    pub fn focus_docked(&self, id: &SessionId) -> bool {
+        self.controller.borrow_mut().focus_docked(id)
+    }
+
     pub fn drain<C: AppContext>(&self, cx: &mut C) -> DrainResult {
         self.controller.borrow_mut().drain(cx)
     }

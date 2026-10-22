@@ -21,7 +21,7 @@ use gpui_kit::{
 
 use super::super::layout::{self, ReadingColumn};
 use super::super::{SessionPanel, SessionResource};
-use super::{activate, message, paint, summary};
+use super::{activate, message, paint_revealed as paint, summary};
 use crate::resource::fixture::PresentationSource;
 
 /// One session panel inside a dock pane whose width the test owns while the
@@ -335,7 +335,7 @@ fn pending_restore_remeasures_after_a_fixed_window_pane_resize(cx: &mut TestAppC
         let actual = scroller.logical_scroll_top();
         assert_eq!(actual.item_ix, verified_offset.item_ix);
         assert_eq!(actual.offset_in_item, verified_offset.offset_in_item);
-        assert_eq!(panel.presentation.borrow().rows[actual.item_ix].key, key);
+        assert_eq!(panel.activity_groups.borrow().rows[actual.item_ix].key, key);
         assert_eq!(scroller.viewport_size().width, px(360.));
         assert!(!scroller.is_following_tail());
     });
@@ -453,7 +453,7 @@ fn expanded_section_anchor_survives_width_reflow(cx: &mut TestAppContext) {
         p.scroller.update(cx, |s, cx| {
             s.scroll_to(
                 gpui_kit::ListOffset {
-                    item_ix: 0,
+                    item_ix: 1,
                     offset_in_item: px(0.),
                 },
                 cx,

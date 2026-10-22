@@ -30,30 +30,35 @@ impl NativeStartupResources {
                 .0
                 .workspace_handle(&scope.workspace)
                 .map_err(|e| e.to_string())?;
-            let request = handle.command(command).map_err(|e| e.to_string())?;
             let deadline = Instant::now() + Duration::from_secs(5);
-            loop {
-                match request.try_poll().map_err(|e| e.to_string())? {
-                    minipi_api::RequestPoll::Ready(result) => {
-                        return result.map_err(|e| e.to_string());
-                    }
-                    _ if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(2)),
-                    _ => return Err("navigation registration acknowledgement timed out".into()),
-                }
-            }
+            let timeout = "navigation registration acknowledgement timed out";
+            let request =
+                super::request_wait::admit(|| handle.command(command.clone()), deadline, timeout)?;
+            return super::request_wait::wait(request, deadline, timeout);
         }
         direct(owner.0.registry()).map_err(|e| e.to_string())
     }
     fn merge_navigation_registry(&mut self) -> Result<(), String> {
+        // The outgoing capture may still be queued. Its dormant membership must
+        // be durable before registry definitions replace the local projection.
+        self.0
+            .writer
+            .activated
+            .as_ref()
+            .ok_or("activated workspace writer unavailable")?
+            .flush(Duration::from_secs(5))?;
         let registry = self
             .0
             .owner
             .as_ref()
             .ok_or("backend owner unavailable")?
             .0
-            .registry()
-            .snapshot();
-        let candidate = &mut self.0.writer.metadata;
+            .registry();
+        // Snapshot writes update the durable registry without refreshing this
+        // adapter's cache. Refresh from that same generation before reading it.
+        registry.flush().map_err(|error| error.to_string())?;
+        let registry = registry.snapshot();
+        let mut candidate = self.0.writer.metadata.clone();
         for p in registry.projects {
             candidate.projects.insert(p.id.clone(), p);
         }
@@ -82,7 +87,9 @@ impl NativeStartupResources {
             .collect();
         workspaces.sort_by(|a, b| a.as_str().cmp(b.as_str()));
         candidate.workspace_order.extend(workspaces);
-        candidate.validate().map_err(|e| e.to_string())
+        candidate.validate().map_err(|e| e.to_string())?;
+        self.0.writer.metadata = candidate;
+        Ok(())
     }
     pub(crate) fn navigate_retained(
         &mut self,
@@ -323,6 +330,157 @@ mod tests {
             .flush(Duration::from_secs(5))
             .unwrap();
     }
+    fn session_dock(
+        workspace: WorkspaceId,
+        root: &std::path::Path,
+        session: minipi_domain::SessionId,
+    ) -> minipi_backend::workspaces::dock::DockSnapshot {
+        use minipi_backend::workspaces::dock::*;
+        let mut snapshot = WorkspaceSnapshot::for_workspace(workspace, root);
+        snapshot.dock.center.children = vec![PanelSnapshot {
+            panel_name: TAB_PANEL_NAME.into(),
+            children: vec![encode_panel_snapshot(&WorkspacePanelPayload::Session(
+                session,
+            ))],
+            info: PanelSnapshotInfo::Tabs { active_index: 0 },
+        }];
+        if let PanelSnapshotInfo::Stack { sizes, .. } = &mut snapshot.dock.center.info {
+            *sizes = vec![600.];
+        }
+        snapshot.dock
+    }
+    #[test]
+    fn navigator_native_rename_preserves_new_session_tabs_before_and_after_snapshot_flush() {
+        use minipi_app_ui::client::{
+            SessionCapture, WorkspaceCapture, WorkspaceCaptureWriter as _, WorkspaceLayoutCapture,
+        };
+        for snapshot_flushed in [false, true] {
+            let (dir, mut resources) = empty();
+            let root = dir.path().join("project");
+            std::fs::create_dir(&root).unwrap();
+            resources
+                .navigate(NavigationOperation::AddProject(root.clone()))
+                .unwrap();
+            let scope = resources.0.selected.as_ref().unwrap();
+            let key = scope.workspace.clone();
+            let token = scope.token.clone();
+            let summary = resources.register_new_session(&key, &[]).unwrap();
+            let dock = session_dock(key.workspace.clone(), &root, summary.id.clone());
+            resources
+                .0
+                .writer
+                .schedule_workspace_capture(WorkspaceCapture {
+                    layout: WorkspaceLayoutCapture {
+                        workspace: key.workspace.clone(),
+                        dock: crate::dock_to_gpui(&dock),
+                        expanded_paths: vec![],
+                        session_width: 330.,
+                        session_visible: true,
+                        files_width: 290.,
+                        files_visible: true,
+                    },
+                    sessions: vec![SessionCapture {
+                        id: summary.id.clone(),
+                        summary: summary.clone(),
+                        prompt: "draft λ".into(),
+                        displayed: None,
+                    }],
+                })
+                .unwrap();
+            if snapshot_flushed {
+                flush(&resources);
+            }
+            let registry = resources.0.owner.as_ref().unwrap().0.registry();
+            assert!(
+                !registry
+                    .snapshot()
+                    .workspaces
+                    .iter()
+                    .find(|w| w.id == key.workspace)
+                    .unwrap()
+                    .session_ids
+                    .contains(&summary.id)
+            );
+            let before = resources.0.writer.metadata.snapshots[&key.workspace].clone();
+            resources
+                .navigate(NavigationOperation::Rename {
+                    target: NavigationRenameTarget::Workspace(key.workspace.clone()),
+                    name: "Renamed workset".into(),
+                })
+                .unwrap();
+            assert_eq!(resources.0.selected.as_ref().unwrap().token, token);
+            assert_eq!(
+                resources.0.writer.metadata.workspaces[&key.workspace].name,
+                "Renamed workset"
+            );
+            assert_eq!(
+                resources.0.writer.metadata.snapshots[&key.workspace],
+                before
+            );
+            flush(&resources);
+            let adopted = minipi_backend::app::read_adopted_split(
+                &UiMetadataStore::new(dir.path().join("metadata.json")),
+                &resources.0.drafts,
+            )
+            .unwrap();
+            assert_eq!(
+                adopted.published.backend_state.workspaces[&key.workspace].name,
+                "Renamed workset"
+            );
+            assert!(
+                adopted.published.backend_state.workspaces[&key.workspace]
+                    .session_ids
+                    .contains(&summary.id)
+            );
+            assert_eq!(
+                client_view_from_published(&adopted.published).snapshots[&key.workspace],
+                before
+            );
+        }
+    }
+    #[test]
+    fn navigator_native_foreign_session_merge_keeps_local_metadata_unchanged() {
+        let (dir, mut resources) = empty();
+        let root = dir.path().join("project");
+        std::fs::create_dir(&root).unwrap();
+        resources
+            .navigate(NavigationOperation::AddProject(root.clone()))
+            .unwrap();
+        let first = resources
+            .0
+            .selected
+            .as_ref()
+            .unwrap()
+            .workspace
+            .workspace
+            .clone();
+        let project = resources.0.writer.metadata.workspaces[&first]
+            .project_id
+            .clone();
+        resources
+            .navigate(NavigationOperation::NewWorkspace(project))
+            .unwrap();
+        let key = resources.0.selected.as_ref().unwrap().workspace.clone();
+        let summary = resources.register_new_session(&key, &[]).unwrap();
+        let mut snapshot = resources.0.writer.metadata.snapshots[&key.workspace].clone();
+        snapshot.dock = session_dock(key.workspace.clone(), &root, summary.id.clone());
+        resources
+            .0
+            .writer
+            .metadata
+            .update_snapshot(snapshot)
+            .unwrap();
+        let registry = resources.0.owner.as_ref().unwrap().0.registry();
+        registry.assign_session(&first, summary.id).unwrap();
+        let before = resources.0.writer.metadata.clone();
+        assert!(
+            resources
+                .merge_navigation_registry()
+                .unwrap_err()
+                .contains("ForeignSessionTab")
+        );
+        assert_eq!(resources.0.writer.metadata, before);
+    }
     #[test]
     fn navigator_native_registers_exact_default_then_second_workspace_and_retains_original_service()
     {
@@ -489,22 +647,32 @@ mod native_menu_controls {
         ready: impl Fn(&UiStateV3) -> bool,
     ) -> UiStateV3 {
         let deadline = Instant::now() + Duration::from_secs(6);
+        let mut last_state;
         loop {
             cx.run_until_parked();
-            if let Ok(adopted) = minipi_backend::app::read_adopted_split(store, drafts) {
-                let state = client_view_from_published(&adopted.published);
-                if ready(&state)
-                    && cx.update(|window, cx| {
-                        window.render_frame(cx);
-                        window.try_find("navigator-ready").is_some()
-                    })
-                {
-                    return state;
+            let navigator_ready = cx.update(|window, cx| {
+                window.render_frame(cx);
+                window.try_find("navigator-ready").is_some()
+            });
+            match minipi_backend::app::read_adopted_split(store, drafts) {
+                Ok(adopted) => {
+                    let state = client_view_from_published(&adopted.published);
+                    last_state = format!(
+                        "workspaces={:?}, active={:?}, navigator_ready={navigator_ready}",
+                        state.workspace_order, state.active_workspace
+                    );
+                    if ready(&state) && navigator_ready {
+                        return state;
+                    }
+                }
+                Err(error) => {
+                    last_state =
+                        format!("store read failed: {error}; navigator_ready={navigator_ready}")
                 }
             }
             assert!(
                 Instant::now() < deadline,
-                "native menu persistence did not settle"
+                "native menu persistence did not settle: {last_state}"
             );
             cx.background_executor
                 .advance_clock(Duration::from_millis(4));
@@ -548,7 +716,11 @@ mod native_menu_controls {
             });
             let root = cx.new(|cx| {
                 minipi_app_ui::AppView::<NativeStartupResources, crate::LocalTerminalRuntime>::new(
-                    shell, settings, window, cx,
+                    shell,
+                    settings,
+                    || minipi_domain::settings::locale::SupportedLocale::EnUs,
+                    window,
+                    cx,
                 )
             });
             root.update(cx, |root, cx| {

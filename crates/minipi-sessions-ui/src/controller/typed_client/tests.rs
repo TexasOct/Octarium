@@ -57,6 +57,62 @@ fn typed_command_completion_wakes_without_a_session_event() {
 }
 
 #[test]
+fn coalesced_fresh_stop_keeps_each_request_and_the_first_operation() {
+    let backend = CommandBackend::new(8);
+    let mut client = backend.client();
+    let lease = backend.lease("one", 41);
+    let original = backend
+        .command(Command::ClearQueue {
+            lease: lease.clone(),
+        })
+        .unwrap();
+    backend
+        .next()
+        .completion
+        .complete(Err(BackendError::new(
+            ErrorCode::DeadlineExceeded,
+            "clear held",
+        )))
+        .unwrap();
+    let first = client
+        .command(Command::StopWork {
+            lease: lease.clone(),
+        })
+        .unwrap();
+    let second = client
+        .command(Command::StopWork {
+            lease: lease.clone(),
+        })
+        .unwrap();
+    for request in [&first, &second] {
+        let admitted = backend.next();
+        assert_eq!(admitted.completion.id(), request);
+        admitted
+            .completion
+            .complete(Ok(CommandResult::StopAfterQueueReconciliation {
+                request: request.clone(),
+                operation: first.clone(),
+                lease: lease.clone(),
+                observed: minipi_api::commands::QueueRecoveryKey {
+                    operation: original.id().clone(),
+                    lease: lease.clone(),
+                },
+                abort: None,
+                error: None,
+            }))
+            .unwrap();
+    }
+    assert!(client.poll_commands(8));
+    for _ in 0..2 {
+        let outcome = client.take_command().unwrap();
+        assert!(outcome.correlated);
+        assert!(
+            matches!(outcome.result, Ok(CommandResult::StopAfterQueueReconciliation { operation, .. }) if operation == first)
+        );
+    }
+}
+
+#[test]
 fn fresh_opening_discards_old_lookahead_and_retains_the_original_command() {
     let backend = CommandBackend::new(4);
     let mut client = backend.client();
@@ -119,6 +175,17 @@ pub(crate) struct CommandBackend {
 }
 
 impl CommandBackend {
+    pub(in crate::controller) fn publish_recoveries(
+        &self,
+        recoveries: Vec<minipi_api::commands::QueueRecoverySnapshot>,
+    ) {
+        self.hub
+            .publish(|snapshot| {
+                snapshot.queue_recoveries = recoveries;
+                BackendEvent::QueueRecoveriesChanged
+            })
+            .unwrap();
+    }
     pub(in crate::controller) fn mutate_session(
         &self,
         id: &SessionId,
@@ -154,6 +221,7 @@ impl CommandBackend {
             epoch: 61,
         };
         let snapshot = BackendSnapshot {
+            queue_recoveries: Vec::new(),
             cursor: EventCursor {
                 service: service.clone(),
                 revision: 0,
@@ -211,6 +279,13 @@ impl CommandBackend {
     }
     pub(crate) fn next(&self) -> AdmittedRequest<Command, CommandResult> {
         self.try_next().expect("expected an admitted command")
+    }
+    /// Drop the actual receiver backing the service queue. This produces a
+    /// synchronous Closed admission while retaining already-issued completions.
+    pub(crate) fn close_command_admission(&self) {
+        let (_sender, disconnected) =
+            RequestQueue::bounded(self.service.clone(), NonZeroUsize::new(1).unwrap());
+        *self.receiver.lock().unwrap() = disconnected;
     }
     pub(crate) fn try_next(&self) -> Option<AdmittedRequest<Command, CommandResult>> {
         let admitted = self.receiver.lock().unwrap().try_recv().ok()?;

@@ -100,6 +100,10 @@ pub struct StartupWorkspaces {
 }
 
 pub trait StartupView {
+    /// Application-global resources live beside metadata, independently of a workspace.
+    fn syntax_resource_directory(&self) -> Option<std::path::PathBuf> {
+        None
+    }
     fn preferences(&self) -> &StartupPreferences;
     fn workspaces(&self) -> &StartupWorkspaces;
     fn restored_workspace(&self, workspace: &WorkspaceId) -> Option<&RestoredWorkspace>;

@@ -27,7 +27,7 @@ impl LocalLifetimePolicy {
     pub fn desktop() -> Self {
         Self {
             idle_grace: Duration::from_secs(5),
-            stop_timeout: Duration::from_millis(750),
+            stop_timeout: Duration::from_secs(10),
             settings_deadline: Duration::from_secs(30),
             persistence_coalescing: Duration::from_millis(300),
             finalization_deadline: Duration::from_secs(2),

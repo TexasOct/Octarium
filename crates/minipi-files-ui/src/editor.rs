@@ -3,11 +3,15 @@ use gpui_kit::base::input::{EditorState, InputEvent};
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription, Window};
 use std::sync::Arc;
 pub mod batch;
+mod language;
+mod search;
+pub use search::FilesSearchCopy;
 mod wake;
 use crate::client::{CloseState, EditorEffect, FileIntent, FilePolicy};
 #[derive(Clone)]
 pub struct FilesPanelCopy {
     pub save: String,
+    pub search: FilesSearchCopy,
     pub status: std::rc::Rc<dyn Fn(&crate::client::EditorStatus) -> String>,
 }
 impl FilesPanelCopy {
@@ -17,6 +21,7 @@ impl FilesPanelCopy {
         let mut i18n = minipi_i18n::I18n::new(locale);
         Self {
             save: i18n.tr(MessageId::FileSave, &[]),
+            search: FilesSearchCopy::localized(locale),
             status: std::rc::Rc::new(move |status| {
                 use crate::client::EditorStatus;
                 use minipi_i18n::message::MessageId;
@@ -40,6 +45,7 @@ impl Default for FilesPanelCopy {
     fn default() -> Self {
         Self {
             save: "Save file".into(),
+            search: FilesSearchCopy::default(),
             status: std::rc::Rc::new(|status| {
                 match status {
                     crate::client::EditorStatus::Loading => "Loading",
@@ -74,7 +80,11 @@ pub trait EditorPolicy {
 
 /// Owns one editor entity throughout reloads, preserving focus/search/undo.
 pub struct RetainedEditor {
+    language_control: Option<FileLanguageControl>,
+    language_selector: language::LanguageChooser,
+    applied_language: Option<String>,
     editor: Option<Entity<EditorState>>,
+    search_bar: Option<Entity<search::SearchBar>>,
     policy: Box<dyn FilePolicy>,
     subscription: Option<Subscription>,
     edit_revision: u64,
@@ -94,7 +104,34 @@ pub struct RetainedEditor {
     )>,
 }
 
+pub(crate) struct FileLanguageControl {
+    pub choices: Vec<minipi_ui::components::selector::Choice<Option<String>>>,
+    pub selected: Option<String>,
+    pub copy: crate::surface::FilesLanguageCopy,
+    pub choose: minipi_ui::components::selector::Choose<Option<String>>,
+}
+
 impl RetainedEditor {
+    pub(crate) fn set_language_control(
+        &mut self,
+        control: FileLanguageControl,
+        cx: &mut Context<Self>,
+    ) {
+        self.language_control = Some(control);
+        cx.notify();
+    }
+    pub(crate) fn set_language_copy(
+        &mut self,
+        copy: crate::surface::FilesLanguageCopy,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(control) = &mut self.language_control {
+            control.choices[0].label = copy.automatic.clone().into();
+            control.choices[1].label = copy.plain.clone().into();
+            control.copy = copy;
+            cx.notify();
+        }
+    }
     pub(crate) fn configure_presentation(
         &mut self,
         file: String,
@@ -102,6 +139,9 @@ impl RetainedEditor {
         cx: &mut Context<Self>,
     ) {
         self.file_label = file;
+        if let Some(bar) = &self.search_bar {
+            bar.update(cx, |bar, cx| bar.set_copy(copy.search.clone(), cx));
+        }
         self.panel_copy = copy;
         cx.notify();
     }
@@ -125,7 +165,11 @@ impl RetainedEditor {
             }
         });
         Self {
+            language_control: None,
+            language_selector: Default::default(),
+            applied_language: None,
             editor: None,
+            search_bar: None,
             policy,
             subscription: None,
             edit_revision: 0,
@@ -205,6 +249,17 @@ impl RetainedEditor {
                     .collect::<String>(),
             )
         });
+        let snapshot = registry.snapshot();
+        let applied = snapshot.syntax(&language);
+        self.applied_language =
+            (!std::ptr::eq(applied, snapshot.syntax("text.plain"))).then(|| {
+                registry
+                    .languages()
+                    .into_iter()
+                    .find(|item| item.id == language)
+                    .map(|item| item.name)
+                    .unwrap_or_else(|| applied.name.clone())
+            });
         if self.syntax.is_none() {
             let syntax = if let Some(dispatch) = &self.syntax_dispatch {
                 minipi_ui::syntax::EditorSyntax::with_dispatch(
@@ -364,7 +419,8 @@ impl RetainedEditor {
             None => {
                 let editor = cx.new(|cx| {
                     EditorState::new(window, cx)
-                        .searchable(true)
+                        .indent_guides(false)
+                        .searchable(false)
                         .default_value(text)
                 });
                 self.subscription =
@@ -377,6 +433,14 @@ impl RetainedEditor {
                             }
                         }),
                     );
+                self.search_bar = Some(cx.new(|cx| {
+                    search::SearchBar::new(
+                        editor.clone(),
+                        self.panel_copy.search.clone(),
+                        window,
+                        cx,
+                    )
+                }));
                 self.editor = Some(editor);
             }
         }
@@ -421,7 +485,11 @@ impl RetainedEditor {
 }
 
 impl gpui_kit::Render for RetainedEditor {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl gpui_kit::IntoElement {
+    fn render(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
         use gpui_kit::base::Disableable as _;
         use gpui_kit::component::Sizable as _;
         use gpui_kit::{Focusable as _, InteractiveElement as _, ParentElement as _, Styled as _};
@@ -450,7 +518,7 @@ impl gpui_kit::Render for RetainedEditor {
             crate::client::EditorStatus::Dirty
                 | crate::client::EditorStatus::Failed { dirty: true, .. }
         );
-        let header = gpui_kit::div()
+        let mut header = gpui_kit::div()
             .flex()
             .w_full()
             .min_w_0()
@@ -496,6 +564,24 @@ impl gpui_kit::Render for RetainedEditor {
                 .disabled(!can_save)
                 .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
             );
+        if let Some(control) = &self.language_control {
+            header = header.child(
+                gpui_kit::div()
+                    .flex_shrink_0()
+                    .rounded(theme::shape::CONTROL)
+                    .hover(|this| this.bg(tokens.surface_container_high))
+                    .child(
+                        self.language_selector.render(
+                            control,
+                            self.applied_language
+                                .as_deref()
+                                .unwrap_or(&control.copy.plain),
+                            window,
+                            cx,
+                        ),
+                    ),
+            );
+        }
         let mut body = gpui_kit::div()
             .size_full()
             .min_w_0()
@@ -504,7 +590,24 @@ impl gpui_kit::Render for RetainedEditor {
             .rounded_b(theme::shape::PANEL)
             .bg(tokens.surface)
             .text_color(tokens.on_surface)
+            .on_action(
+                cx.listener(|this, _: &gpui_kit::base::input::Search, window, cx| {
+                    if let Some(bar) = &this.search_bar {
+                        bar.update(cx, |bar, cx| bar.show(false, window, cx));
+                    }
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &gpui_kit::base::input::Replace, window, cx| {
+                    if let Some(bar) = &this.search_bar {
+                        bar.update(cx, |bar, cx| bar.show(true, window, cx));
+                    }
+                }),
+            )
             .child(header);
+        if let Some(bar) = &self.search_bar {
+            body = body.child(bar.clone());
+        }
         if let Some(editor) = self.editor.as_ref() {
             body =
                 body.track_focus(&editor.focus_handle(cx))
@@ -515,8 +618,23 @@ impl gpui_kit::Render for RetainedEditor {
                         gpui_kit::div()
                             .flex_1()
                             .min_h(gpui_kit::px(0.))
-                            .child(gpui_kit::component::input::Editor::new(editor)),
+                            .px(theme::shape::PANEL)
+                            .child(
+                                gpui_kit::component::input::Editor::new(editor)
+                                    .appearance(false)
+                                    .bg(tokens.surface)
+                                    .h(gpui_kit::relative(1.)),
+                            ),
                     );
+        }
+        if let Some(diagnostic) = self.syntax_diagnostic() {
+            body = body.child(
+                gpui_kit::div()
+                    .px(theme::spacing::MD)
+                    .pb(theme::shape::PANEL)
+                    .text_color(tokens.warning)
+                    .child(diagnostic),
+            );
         }
         body
     }

@@ -1,6 +1,6 @@
 use super::{
     ContentBlock, MessageRole, NormalizedMessage, TestAppContext, TimelineItem, activate, json,
-    paint, setup_source,
+    paint_revealed as paint, setup_source,
 };
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{point, px};

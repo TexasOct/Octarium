@@ -1,0 +1,332 @@
+use super::*;
+
+#[gpui_kit::test]
+fn work_time_pause_keeps_tool_pairing_and_its_record_outside_the_action_chain(
+    cx: &mut TestAppContext,
+) {
+    let (mut source, resource, panel, cx) = setup_source(cx, 0);
+    let call = NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![ContentBlock::ToolCall {
+            id: "paused-tool".into(),
+            name: "read".into(),
+            arguments: json!({"path":"file.rs"}),
+            argument_buffer: String::new(),
+        }],
+        json!({"role":"assistant"}),
+    );
+    let mut result = NormalizedMessage::new(
+        MessageRole::ToolResult,
+        vec![ContentBlock::Text("exact output".into())],
+        json!({"role":"toolResult"}),
+    );
+    result.tool_call_id = Some("paused-tool".into());
+    result.tool_name = Some("read".into());
+    source.resource.conversation_mut().timeline = vec![
+        TimelineItem::Message(call),
+        TimelineItem::WorkDuration(Duration::from_secs(2)),
+        TimelineItem::Message(result),
+    ];
+    source.publish(&resource, cx);
+    activate(&panel, true, cx);
+    draw(&panel, cx);
+    panel.read_with(cx, |p, _| {
+        use crate::panel::presentation::{DisplayBody, SectionKind};
+        let projection = p.presentation.borrow();
+        assert_eq!(projection.rows.len(), 2);
+        let DisplayBody::Information(info) = &projection.rows[0].body else {
+            panic!("paired tool missing")
+        };
+        assert!(
+            info.sections
+                .iter()
+                .any(|section| section.kind == SectionKind::Input)
+        );
+        assert!(info.sections.iter().any(|section| {
+            section.kind == SectionKind::Output
+                && section
+                    .contents
+                    .iter()
+                    .any(|content| content.text.as_ref() == "exact output")
+        }));
+        assert_eq!(
+            projection.rows[0]
+                .sources
+                .iter()
+                .filter_map(|source| source.timeline_index)
+                .collect::<Vec<_>>(),
+            vec![0, 2]
+        );
+        let groups = p.activity_groups.borrow();
+        assert_eq!(groups.headers.len(), 1);
+        assert_eq!(groups.headers.values().next().unwrap().children.len(), 1);
+        assert_eq!(groups.rows.len(), 2);
+        assert_eq!(
+            groups.rows[1].body,
+            DisplayBody::WorkDuration(Duration::from_secs(2))
+        );
+    });
+    cx.update(|window, _| {
+        assert_eq!(
+            window.find("session-work-duration").label(),
+            Some("Worked for 2s")
+        )
+    });
+}
+
+fn draw(panel: &Entity<SessionPanel>, cx: &mut VisualTestContext) {
+    for _ in 0..4 {
+        paint(panel, cx);
+    }
+}
+
+#[test]
+fn compact_work_time_keeps_seconds_and_expands_to_minutes_and_hours() {
+    for (seconds, text) in [
+        (0, "0s"),
+        (59, "59s"),
+        (60, "1m 0s"),
+        (1742, "29m 2s"),
+        (3600, "1h 0m 0s"),
+        (3661, "1h 1m 1s"),
+    ] {
+        assert_eq!(
+            crate::panel::work_time::duration_text(Duration::from_secs(seconds)),
+            text
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn work_time_start_replaces_legacy_placeholder_without_a_content_revision(cx: &mut TestAppContext) {
+    let (mut source, resource, panel, cx) = setup_source(cx, 0);
+    source.resource.conversation_mut().phase = ConversationPhase::Streaming;
+    source.publish(&resource, cx);
+    activate(&panel, true, cx);
+    draw(&panel, cx);
+    cx.update(|window, _| assert!(window.try_find("session-thinking-placeholder").is_some()));
+    let before = (
+        source.resource.transcript_revision().sources,
+        source.resource.transcript_revision().stream,
+    );
+    source.resource.apply_pi_event(PiEvent::AgentStart);
+    let after = source.resource.transcript_revision();
+    assert_eq!(before.0, after.sources);
+    assert_eq!(before.1, after.stream);
+    source.publish(&resource, cx);
+    draw(&panel, cx);
+    cx.update(|window, _| {
+        assert!(window.try_find("session-thinking-placeholder").is_none());
+        assert_eq!(
+            window.find("session-working-time").label(),
+            Some("Working for 0s")
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn work_time_is_continuous_through_content_ticks_without_reformatting_and_reopens_at_elapsed_time(
+    cx: &mut TestAppContext,
+) {
+    let (mut source, resource, panel, cx) = setup_source(cx, 0);
+    let start = cx.executor().now();
+    source.resource.apply_pi_event(PiEvent::AgentStart);
+    source.resource.conversation_mut().work_started_at = Some(start);
+    source.publish(&resource, cx);
+    activate(&panel, true, cx);
+    draw(&panel, cx);
+    cx.update(|window, _| {
+        assert_eq!(
+            window.find("session-working-time").label(),
+            Some("Working for 0s")
+        )
+    });
+    for blocks in [
+        vec![ContentBlock::Text("visible prose".into())],
+        vec![ContentBlock::Thinking("visible thought".into())],
+        vec![ContentBlock::ToolCall {
+            id: "read".into(),
+            name: "read".into(),
+            arguments: json!({"path":"file.rs"}),
+            argument_buffer: String::new(),
+        }],
+    ] {
+        source.resource.apply_pi_event(PiEvent::MessageStart {
+            message: NormalizedMessage::new(
+                MessageRole::Assistant,
+                blocks,
+                json!({"role":"assistant"}),
+            ),
+        });
+        source.publish(&resource, cx);
+        draw(&panel, cx);
+        cx.update(|window, _| {
+            assert_eq!(
+                window.find("session-working-time").label(),
+                Some("Working for 0s")
+            );
+            assert!(window.try_find("session-thinking-placeholder").is_none());
+            let footer = window.find("session-working-time").bounds();
+            let composer = window.find("session-composer-column").bounds();
+            assert!(footer.bottom() <= composer.top());
+            let column = window.find("session-reading-column-0").bounds();
+            assert_eq!(
+                footer.left(),
+                column.left() + crate::panel::layout::TEXT_INSET
+            );
+        });
+    }
+    let before = panel.read_with(cx, |p, _| {
+        (
+            p.layout_renders.get(),
+            p.presentation.borrow().formatted_atoms,
+        )
+    });
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+    draw(&panel, cx);
+    cx.update(|window, _| {
+        assert_eq!(
+            window.find("session-working-time").label(),
+            Some("Working for 2s")
+        )
+    });
+    assert_eq!(
+        panel.read_with(cx, |p, _| (
+            p.layout_renders.get(),
+            p.presentation.borrow().formatted_atoms
+        )),
+        before
+    );
+    activate(&panel, false, cx);
+    let ticks = panel.read_with(cx, |p, cx| p.work_timer.read(cx).ticks);
+    cx.executor().advance_clock(Duration::from_secs(1740));
+    cx.run_until_parked();
+    assert_eq!(
+        panel.read_with(cx, |p, cx| p.work_timer.read(cx).ticks),
+        ticks
+    );
+    panel.update_in(cx, |p, window, cx| {
+        p.set_locale(
+            crate::domain::settings::locale::SupportedLocale::ZhCn,
+            window,
+            cx,
+        )
+    });
+    activate(&panel, true, cx);
+    draw(&panel, cx);
+    cx.update(|window, _| {
+        assert_eq!(
+            window.find("session-working-time").label(),
+            Some("正在工作 29m 2s")
+        )
+    });
+    source.resource.apply_pi_event(PiEvent::MessageEnd {
+        message: NormalizedMessage::new(
+            MessageRole::Assistant,
+            vec![ContentBlock::Text("finished".into())],
+            json!({"role":"assistant"}),
+        ),
+    });
+    source
+        .resource
+        .conversation_mut()
+        .finish_work(start + Duration::from_secs(1742));
+    source.resource.apply_pi_event(PiEvent::AgentSettled);
+    source.publish(&resource, cx);
+    draw(&panel, cx);
+    cx.update(|window, _| {
+        assert!(window.try_find("session-working-time").is_none());
+        assert_eq!(
+            window.find("session-work-duration").label(),
+            Some("工作了 29m 2s")
+        );
+    });
+    let second = cx.executor().now();
+    source.resource.apply_pi_event(PiEvent::AgentStart);
+    source.resource.conversation_mut().work_started_at = Some(second);
+    source.publish(&resource, cx);
+    draw(&panel, cx);
+    cx.update(|window, _| {
+        assert_eq!(
+            window.find("session-working-time").label(),
+            Some("正在工作 0s")
+        );
+        assert_eq!(
+            window.find("session-work-duration").label(),
+            Some("工作了 29m 2s")
+        );
+    });
+    source
+        .resource
+        .conversation_mut()
+        .finish_work(second + Duration::from_secs(5));
+    source.resource.apply_pi_event(PiEvent::AgentSettled);
+    source.publish(&resource, cx);
+    draw(&panel, cx);
+    let rows = panel.read_with(cx, |p, _| {
+        p.activity_groups
+            .borrow()
+            .rows
+            .iter()
+            .filter_map(|row| {
+                if let crate::panel::presentation::DisplayBody::WorkDuration(elapsed) = row.body {
+                    Some((row.key.disclosure(), elapsed))
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(rows.len(), 2);
+    for (key, elapsed) in rows {
+        cx.update(|window, _| {
+            assert_eq!(
+                window.within(key).find("session-work-duration").label(),
+                Some(
+                    format!("工作了 {}", crate::panel::work_time::duration_text(elapsed)).as_str()
+                )
+            )
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn stopped_partial_stream_keeps_its_duration_after_the_unfinished_content(cx: &mut TestAppContext) {
+    let (mut source, resource, panel, cx) = setup_source(cx, 0);
+    let start = cx.executor().now();
+    source.resource.apply_pi_event(PiEvent::MessageStart {
+        message: NormalizedMessage::new(
+            MessageRole::Assistant,
+            vec![ContentBlock::Text("unfinished source".into())],
+            json!({"role":"assistant"}),
+        ),
+    });
+    source.resource.conversation_mut().work_started_at = Some(start);
+    source
+        .resource
+        .conversation_mut()
+        .finish_work(start + Duration::from_secs(7));
+    source.resource.apply_pi_event(PiEvent::AgentSettled);
+    source.publish(&resource, cx);
+    activate(&panel, true, cx);
+    draw(&panel, cx);
+    panel.read_with(cx, |p, _| {
+        let rows = p.activity_groups.borrow();
+        assert!(matches!(
+            rows.rows[0].body,
+            crate::panel::presentation::DisplayBody::Prose { .. }
+        ));
+        assert_eq!(
+            rows.rows[1].body,
+            crate::panel::presentation::DisplayBody::WorkDuration(Duration::from_secs(7))
+        );
+    });
+    cx.update(|window, _| {
+        assert_eq!(
+            window.find("session-work-duration").label(),
+            Some("Worked for 7s")
+        )
+    });
+}

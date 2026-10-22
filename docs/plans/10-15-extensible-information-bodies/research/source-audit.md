@@ -59,7 +59,7 @@ This is a bounded information-ingestion inventory, not a claim of a complete wor
 
 ## Design evidence and related work
 
-- The original `.trellis/previews/workspace-m3-entries.js:33` and `:64` contained 11 entry and 11 custom sample definitions; `:78` explicitly simulated lifecycle. `:111`/`:137` mixed field extraction with per-kind rendering. These are historical source coordinates. The maintained [preview](../../../previews/workspace-m3-entries.js) now uses fictional samples and remains design-only until normalized definitions are adopted.
+- The original `.trellis/previews/workspace-m3-entries.js:33` and `:64` contained 11 entry and 11 custom sample definitions; `:78` explicitly simulated lifecycle. `:111`/`:137` mixed field extraction with per-kind rendering. These are historical source coordinates. The Entries section of the maintained [preview](../../../previews/workspace-m3.js) now uses fictional samples and remains design-only until normalized definitions are adopted.
 - The prior `workspace-m3-entries-notes.md` has been consolidated into the [design reference](../../../previews/README.md). Historical source cases and receipts are no longer part of the preview; current samples do not replace runtime schema validation.
 - `.trellis/tasks/archive/2026-10/09-21-handle-pi-information-stream-events/design.md`: historical decoder/reducer ownership, hidden metadata and raw preservation. Old monolithic paths are not current file owners.
 - `.trellis/tasks/10-04-extract-backend-capabilities/prd.md:28`: typed client contracts already require UI callers not to construct/interpret Pi wire payloads. This plan supplies information-specific migration and guards without taking over that task.

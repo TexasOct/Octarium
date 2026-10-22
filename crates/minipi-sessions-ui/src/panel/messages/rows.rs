@@ -23,7 +23,7 @@ use gpui_kit::{
 pub(super) const BUBBLE_PADDING: Pixels = theme::spacing::MD;
 
 /// Width a user bubble takes once it holds images: two tiles fit side by side
-/// before the 80% cap applies on a narrow pane.
+/// before the available row width caps it on a narrow pane.
 pub(super) const GALLERY_BUBBLE_WIDTH: Pixels = gpui_kit::px(440.);
 
 /// Height of one tile in a user gallery. A message whose only image is that
@@ -208,13 +208,12 @@ pub(super) fn prose_row_with_images(
         content = content
             .w_auto()
             .when(has_images, |bubble| bubble.w(GALLERY_BUBBLE_WIDTH))
-            .max_w(gpui_kit::relative(0.8))
+            .max_w(gpui_kit::relative(1.0))
             // The bubble's own right frame reaches one padding past the shared
             // text right edge, so its inner text right edge lands on `T.right`
-            // and matches unboxed prose. The row still insets both sides
-            // symmetrically; only the bubble's surface overhangs by its own
-            // padding on the right.
-            .mr(-BUBBLE_PADDING)
+            // and matches unboxed prose. The user row gives this surface its
+            // extra right-side room, keeping full-width bubbles at the shared
+            // left text boundary without a negative margin.
             .rounded(theme::shape::APPEARANCE_PANEL)
             .bg(tokens.surface_container_high)
             .px(BUBBLE_PADDING)
@@ -237,13 +236,17 @@ pub(super) fn prose_row_with_images(
             .min_w_0()
             .items_start()
             .when(user, |row| row.items_end())
-            // Symmetric side insets from the shared content-frame text inset.
-            // The reading column and the composer's frame share one pair of
-            // edges, so insetting both sides by the stream text inset keeps the
-            // stream's left and right boundaries identical, off the box edge,
-            // and inside the input container.
+            // Unboxed text uses the shared inset on both sides. User surfaces
+            // keep that left boundary and extend one internal padding past
+            // the right text edge, inside the reading/input frame.
             .px(layout::TEXT_INSET)
             .py(theme::spacing::XS)
+            .when(user, |row| {
+                row.pr(layout::TEXT_INSET - BUBBLE_PADDING)
+                    // One Markdown body line above and below the bubble, at
+                    // least the current 20 px paragraph gap.
+                    .py(theme::typography::BODY_MEDIUM.line_height)
+            })
             .child(
                 div()
                     .id("session-message-content")
@@ -270,7 +273,21 @@ pub(super) fn working_placeholder_row(
     tokens: &MaterialTokens,
     locale: &SessionLocale,
 ) -> (bool, gpui_kit::Div) {
-    let text: gpui_kit::SharedString = locale.text(MessageId::SessionWorking).into();
+    (
+        false,
+        working_row(
+            tokens,
+            locale.text(MessageId::SessionWorking).into(),
+            "session-thinking-placeholder",
+        ),
+    )
+}
+
+pub(super) fn working_row(
+    tokens: &MaterialTokens,
+    text: gpui_kit::SharedString,
+    id: &'static str,
+) -> gpui_kit::Div {
     // A fixed ellipsis slot keeps the row and label still while each dot hops.
     // All dots rest on the baseline at progress zero, including reduced motion.
     let mut dots = div()
@@ -305,25 +322,22 @@ pub(super) fn working_placeholder_row(
                 ),
         );
     }
-    (
-        false,
-        div()
-            .h_flex()
-            .items_center()
-            .gap(theme::spacing::SM)
-            .px(layout::TEXT_INSET)
-            .py(theme::spacing::XS)
-            .text_color(tokens.on_surface_variant)
-            .child(
-                div()
-                    // Keep the existing observation id used by transcript probes.
-                    .id("session-thinking-placeholder")
-                    .test_support()
-                    .aria_label(text.clone())
-                    .text_size(theme::typography::BODY_SMALL.size)
-                    .line_height(theme::typography::BODY_SMALL.line_height)
-                    .child(text),
-            )
-            .child(dots),
-    )
+    div()
+        .h_flex()
+        .items_center()
+        .gap(theme::spacing::SM)
+        .px(layout::TEXT_INSET)
+        .py(theme::spacing::XS)
+        .text_color(tokens.on_surface_variant)
+        .child(
+            div()
+                // Keep the existing observation id used by transcript probes.
+                .id(id)
+                .test_support()
+                .aria_label(text.clone())
+                .text_size(theme::typography::BODY_SMALL.size)
+                .line_height(theme::typography::BODY_SMALL.line_height)
+                .child(text),
+        )
+        .child(dots)
 }

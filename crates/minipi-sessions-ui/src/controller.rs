@@ -16,7 +16,7 @@ const EVENT_QUOTA: usize = 64;
 // Bound UI receipt/cancellation intake independently of observation traffic.
 const LIFECYCLE_QUOTA: usize = 2;
 // Existing close intent deadline; Backend still owns actual stop execution.
-const STOP_TIMEOUT: Duration = Duration::from_millis(750);
+const STOP_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CommandFeedback {
@@ -64,6 +64,7 @@ pub(crate) struct SessionController {
     backend_authority: Option<authority::BackendAuthority>,
     sessions: HashMap<SessionId, OwnedSession>,
     focused: Option<SessionId>,
+    locale: crate::domain::settings::locale::SupportedLocale,
     next_load_token: u64,
     #[cfg(test)]
     performance: ControllerPerformance,
@@ -104,6 +105,7 @@ impl SessionController {
             backend_authority: None,
             sessions: HashMap::new(),
             focused: None,
+            locale: Default::default(),
             next_load_token: 0,
             #[cfg(test)]
             performance: ControllerPerformance::default(),
@@ -201,6 +203,10 @@ impl SessionController {
     pub(crate) fn panel(&self, id: &SessionId) -> Option<&Entity<SessionPanel>> {
         self.sessions.get(id).map(|owned| &owned.panel)
     }
+    pub(crate) fn set_locale(&mut self, locale: crate::domain::settings::locale::SupportedLocale) {
+        self.locale = locale;
+    }
+
     /// Retained panels in stable open order, cloned so a caller can re-localize
     /// them after dropping this controller borrow.
     pub(crate) fn panels(&self) -> Vec<Entity<SessionPanel>> {

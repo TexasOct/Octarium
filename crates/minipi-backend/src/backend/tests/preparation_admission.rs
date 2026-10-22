@@ -439,7 +439,19 @@ fn poison_starting_and_observed_generation_refuse_without_parking_or_effects() {
         h.worker.state.offline_reader = Arc::new(|_| Ok(local_catalog("a")));
         h.worker.open_session(key.clone()).unwrap();
         let original = admit_test_prompt(&mut h, &key, "unsent original");
+        h.run_jobs(); // Real factory completed, original completion not adopted.
         assert!(h.worker.state.runtime.is_starting(&key.session));
+        assert!(h.worker.state.runtime.lease(&key.session).is_none());
+        assert!(
+            h.worker
+                .state
+                .runtime
+                .test_runtime()
+                .lock()
+                .unwrap()
+                .running
+                .contains_key(&key.session)
+        );
         let request = h
             .backend
             .command(bounded(

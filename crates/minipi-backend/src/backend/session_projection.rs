@@ -199,6 +199,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     reason: "Pi returned a different session identity".into(),
                 });
             }
+            self.apply_settings_diagnostic(id, "Pi returned a different session identity".into());
             self.state.runtime.stop_generation(id.clone(), generation);
             return true;
         }
@@ -212,20 +213,16 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let diagnostic_changed =
             (current || kind == "bash") && !response.success && kind != "get_entries";
         if diagnostic_changed {
-            self.state
-                .sessions
-                .get_mut(id)
-                .expect("retained")
-                .apply_pi_event(crate::pi::protocol::PiEvent::Diagnostic {
-                    message: format!(
-                        "Pi command {kind} failed: {}",
-                        response
-                            .error
-                            .as_deref()
-                            .unwrap_or("Pi rejected the request")
-                    ),
-                    origin: crate::domain::DiagnosticOrigin::Unspecified,
-                });
+            self.apply_settings_diagnostic(
+                id,
+                format!(
+                    "Pi command {kind} failed: {}",
+                    response
+                        .error
+                        .as_deref()
+                        .unwrap_or("Pi rejected the request")
+                ),
+            );
         }
         // Bash completion belongs to the accepted runtime request, independent
         // of a subsequent selection refresh. Selection reads remain fenced below.

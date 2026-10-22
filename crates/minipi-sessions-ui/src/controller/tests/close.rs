@@ -1,11 +1,261 @@
+use super::WorkerCell;
 use super::{
     ClosePhase, CloseRequest, Instant, Probe, SessionId, StopDirective, TestAppContext,
-    VisualTestContext, attach, drain_all, generation, open, pi_event, probe, replace_generation,
-    resource_entity, run_jobs, settle_settings,
+    VisualTestContext, attach, generation, open, pi_event, probe, replace_generation,
+    resource_entity, run_jobs, settle_backend as drain_all, settle_settings,
 };
 use crate::pi::protocol::PiEvent;
 use minipi_api::Backend as _;
 use std::time::Duration;
+
+/// Current exact-owner regression; legacy retry/continuation equivalence is open.
+#[gpui_kit::test]
+fn timed_out_close_retains_exact_owner_without_retry(cx: &mut TestAppContext) {
+    let (probe, cx) = probe(cx);
+    let id = SessionId::new("timeout-owner");
+    open(&probe, cx, &id.0);
+    attach(&probe, cx, &id);
+    idle(&probe, &id, cx);
+    let resource = resource_entity(&probe, &id);
+    let live = generation(&probe, &id);
+    run_jobs(&probe);
+    assert!(probe.owner.jobs.lock().unwrap().is_empty());
+    probe.owner.runtime.lock().unwrap().stop_outcome = Some(super::RuntimeStopOutcome::TimedOut {
+        session_id: id.clone(),
+        generation: live,
+    });
+    assert_eq!(
+        probe
+            .controller
+            .borrow_mut()
+            .request_close(&id, Instant::now(), cx),
+        Some(CloseRequest::ReleaseRuntime { generation: live })
+    );
+    hold_close_until_stopping(&probe, &id, cx);
+    let lease = resource.read_with(cx, |r, _| {
+        r.typed_observation().unwrap().lease.clone().unwrap()
+    });
+    let original = probe
+        .owner
+        .worker
+        .borrow_mut()
+        .test_observe_stop(&lease)
+        .unwrap();
+    assert_eq!(original.lease, lease);
+    assert!(original.submitted && original.owns_generation);
+    assert_eq!(original.execution_stage, 0);
+    assert!(original.result.is_none());
+    probe
+        .owner
+        .runtime
+        .lock()
+        .unwrap()
+        .reserved
+        .insert(id.clone(), live);
+    run_jobs(&probe);
+    drain_all(&probe, cx);
+    let terminal = probe
+        .owner
+        .worker
+        .borrow_mut()
+        .test_observe_stop(&lease)
+        .unwrap();
+    assert_eq!(terminal.deadline, original.deadline);
+    assert_eq!(terminal.execution_stage, 2);
+    assert!(terminal.owns_generation);
+    assert_eq!(
+        terminal.result.unwrap().unwrap_err().code,
+        minipi_api::ErrorCode::DeadlineExceeded
+    );
+    assert!(probe.controller.borrow().is_open(&id));
+    assert!(matches!(
+        resource.read_with(cx, |r, _| r.close_phase()),
+        ClosePhase::Stopping { .. }
+    ));
+    assert_eq!(
+        resource.read_with(cx, |r, _| r.runtime_generation()),
+        Some(live)
+    );
+    assert_eq!(
+        resource_entity(&probe, &id).entity_id(),
+        resource.entity_id()
+    );
+    assert_eq!(
+        probe.owner.runtime.lock().unwrap().stop_calls,
+        [(id.clone(), live)]
+    );
+    assert_eq!(
+        probe.owner.runtime.lock().unwrap().reserved.get(&id),
+        Some(&live)
+    );
+    // Cross the original Main ten-second deadline, without shortening or renewal.
+    std::thread::sleep(
+        original.deadline.saturating_duration_since(Instant::now()) + Duration::from_millis(1),
+    );
+    assert_eq!(
+        release(&probe, &id, live).unwrap_err().code,
+        minipi_api::ErrorCode::DeadlineExceeded
+    );
+    drain_all(&probe, cx);
+    let late = probe
+        .owner
+        .worker
+        .borrow_mut()
+        .test_observe_stop(&lease)
+        .unwrap();
+    assert_eq!(late.deadline, original.deadline);
+    assert!(late.owns_generation);
+    assert_eq!(
+        late.result.unwrap().unwrap_err().code,
+        minipi_api::ErrorCode::DeadlineExceeded
+    );
+    assert_eq!(
+        probe.owner.runtime.lock().unwrap().reserved.get(&id),
+        Some(&live)
+    );
+    assert!(probe.controller.borrow().is_open(&id));
+    assert_eq!(
+        resource.read_with(cx, |r, _| r.runtime_generation()),
+        Some(live)
+    );
+    assert_eq!(
+        resource_entity(&probe, &id).entity_id(),
+        resource.entity_id()
+    );
+    {
+        let mut runtime = probe.owner.runtime.lock().unwrap();
+        runtime.running.remove(&id);
+        runtime.reserved.remove(&id);
+        runtime.enqueue_event(super::exited(&id, live));
+    }
+    drain_all(&probe, cx);
+    let after_exit = probe
+        .owner
+        .worker
+        .borrow_mut()
+        .test_observe_stop(&lease)
+        .unwrap();
+    assert_eq!(after_exit.deadline, original.deadline);
+    assert_eq!(
+        after_exit.result.unwrap().unwrap_err().code,
+        minipi_api::ErrorCode::DeadlineExceeded
+    );
+    assert!(!after_exit.owns_generation);
+    assert!(probe.controller.borrow().is_open(&id));
+    assert_eq!(
+        resource_entity(&probe, &id).entity_id(),
+        resource.entity_id()
+    );
+    let runtime = probe.owner.runtime.lock().unwrap();
+    assert_eq!(runtime.start_calls, 1);
+    assert_eq!(runtime.stop_calls, [(id.clone(), live)]);
+    assert!(
+        runtime
+            .commands
+            .iter()
+            .all(|command| command["type"] != "prompt")
+    );
+}
+
+#[gpui_kit::test]
+fn stale_release_cannot_complete_held_matching_close(cx: &mut TestAppContext) {
+    let (probe, cx) = probe(cx);
+    let id = SessionId::new("held-close");
+    open(&probe, cx, &id.0);
+    attach(&probe, cx, &id);
+    let (old, live) = replace_generation(&probe, cx, &id);
+    idle(&probe, &id, cx);
+    let resource = resource_entity(&probe, &id);
+    run_jobs(&probe);
+    assert!(probe.owner.jobs.lock().unwrap().is_empty());
+    assert_eq!(
+        probe
+            .controller
+            .borrow_mut()
+            .request_close(&id, Instant::now(), cx),
+        Some(CloseRequest::ReleaseRuntime { generation: live })
+    );
+    hold_close_until_stopping(&probe, &id, cx);
+    let stale = probe
+        .owner
+        .backend
+        .command(minipi_api::Command::ReleaseSession {
+            lease: minipi_api::identity::RuntimeLease {
+                service: probe.owner.backend.identity(),
+                session: minipi_api::SessionKey {
+                    workspace: probe.owner.workspace.clone(),
+                    session: id.clone(),
+                },
+                generation: old,
+            },
+        })
+        .unwrap();
+    probe.owner.worker.borrow_mut().run_once();
+    let minipi_api::RequestPoll::Ready(Err(error)) = stale.try_poll().unwrap() else {
+        panic!("stale release must refuse before the original matching stop");
+    };
+    assert_eq!(error.code, minipi_api::ErrorCode::StaleGeneration);
+    probe.controller.borrow_mut().adopt(cx);
+    assert!(probe.owner.runtime.lock().unwrap().stop_calls.is_empty());
+    assert!(probe.controller.borrow().is_open(&id));
+    assert!(matches!(
+        resource.read_with(cx, |r, _| r.close_phase()),
+        ClosePhase::Stopping { .. }
+    ));
+    assert_eq!(
+        resource.read_with(cx, |r, _| r.runtime_generation()),
+        Some(live)
+    );
+    run_jobs(&probe);
+    drain_all(&probe, cx);
+    assert!(!probe.controller.borrow().is_open(&id));
+}
+
+fn hold_close_until_stopping(probe: &Probe, id: &SessionId, cx: &mut VisualTestContext) {
+    use super::super::authority::CloseDecisionStatus;
+    let resource = resource_entity(probe, id);
+    let lease = resource.read_with(cx, |r, _| {
+        r.typed_observation().unwrap().lease.clone().unwrap()
+    });
+    assert_eq!(lease.service, probe.owner.backend.identity());
+    assert_eq!(lease.session.workspace, probe.owner.workspace);
+    assert_eq!(&lease.session.session, id);
+    assert_eq!(lease.generation, generation(probe, id));
+    let original = probe.controller.borrow().backend_close_key(id).unwrap();
+    assert!(probe.owner.jobs.lock().unwrap().is_empty());
+    for _ in 0..16 {
+        probe.owner.worker.borrow_mut().run_once();
+        probe.controller.borrow_mut().adopt(cx);
+        match probe.controller.borrow().backend_close_status(&original) {
+            Some(CloseDecisionStatus::Admitted) => {
+                assert_eq!(
+                    probe.controller.borrow().backend_close_key(id).as_ref(),
+                    Some(&original)
+                );
+                assert!(
+                    matches!(resource.read_with(cx, |r, _| r.close_phase()), ClosePhase::Stopping { generation, .. } if generation == lease.generation)
+                );
+                assert_eq!(
+                    resource.read_with(cx, |r, _| r.runtime_generation()),
+                    Some(lease.generation)
+                );
+                assert_eq!(
+                    probe.owner.jobs.lock().unwrap().len(),
+                    1,
+                    "original exact stop only"
+                );
+                assert!(probe.owner.runtime.lock().unwrap().stop_calls.is_empty());
+                return;
+            }
+            Some(CloseDecisionStatus::Refused(error) | CloseDecisionStatus::Unknown(error)) => {
+                panic!("original close refused before stop: {error:?}")
+            }
+            Some(_) => {}
+            None => panic!("original close owner disappeared"),
+        }
+    }
+    panic!("original close did not reach admitted exact stop with its worker held");
+}
 
 /// An attached runtime whose native turn has settled and whose settings are
 /// idle is the product's "idle attached runtime".
@@ -15,6 +265,7 @@ fn idle(probe: &Probe, id: &SessionId, cx: &mut VisualTestContext) {
         pi_event(id, generation(probe, id), PiEvent::AgentSettled),
         cx,
     );
+    super::expect_runtime_state(probe, cx, id, super::RuntimeState::Idle);
 }
 
 fn running(probe: &Probe, id: &SessionId, cx: &mut VisualTestContext) {
@@ -23,6 +274,17 @@ fn running(probe: &Probe, id: &SessionId, cx: &mut VisualTestContext) {
         .controller
         .borrow_mut()
         .route_event(pi_event(id, generation(probe, id), PiEvent::AgentStart), cx);
+}
+
+fn dispatch_close(probe: &Probe, cx: &mut VisualTestContext) {
+    for _ in 0..16 {
+        probe.controller.borrow_mut().tick();
+        probe.controller.borrow_mut().adopt(cx);
+        if !probe.owner.jobs.lock().unwrap().is_empty() {
+            return;
+        }
+    }
+    panic!("the accepted close dispatched its exact stop job");
 }
 
 /// One typed Backend release for an exact generation, driven to its receipt.
@@ -73,6 +335,21 @@ fn product_close_of_idle_attached_runtime_waits_for_matching_stop_ack(cx: &mut T
     idle(&probe, &id, cx);
     let runtime_generation = generation(&probe, &id);
 
+    let sibling = SessionId::new("running-sibling");
+    open(&probe, cx, "running-sibling");
+    attach(&probe, cx, &sibling);
+    running(&probe, &sibling, cx);
+    assert!(resource_entity(&probe, &sibling).read_with(cx, |r, _| r.has_active_work()));
+
+    // A background history refresh is observation work, not a running turn.
+    probe
+        .controller
+        .borrow_mut()
+        .sessions
+        .get_mut(&id)
+        .unwrap()
+        .history_loading = true;
+
     // The product tab close callback enters the controller, not the
     // panel's directive-only request_close method. No decision prompt is
     // raised for an idle attached runtime.
@@ -90,6 +367,7 @@ fn product_close_of_idle_attached_runtime_waits_for_matching_stop_ack(cx: &mut T
         resource.read_with(cx, |r, _| r.close_phase()),
         ClosePhase::Stopping { .. }
     ));
+    let close = probe.controller.borrow().backend_close_key(&id).unwrap();
     // The stop runs on a worker, never synchronously in the frame.
     assert!(
         probe
@@ -100,6 +378,7 @@ fn product_close_of_idle_attached_runtime_waits_for_matching_stop_ack(cx: &mut T
             .stop_calls
             .is_empty()
     );
+    dispatch_close(&probe, cx);
     assert!(
         run_jobs(&probe) >= 1,
         "the exact stop is dispatched by queued worker jobs"
@@ -116,11 +395,10 @@ fn product_close_of_idle_attached_runtime_waits_for_matching_stop_ack(cx: &mut T
         ClosePhase::Stopping { .. }
     ));
     drain_all(&probe, cx);
-    assert_eq!(
-        resource.read_with(cx, |r, _| r.close_phase()),
-        ClosePhase::Closed
-    );
+    assert!(probe.controller.borrow().backend_close_completed(&close));
     assert!(!probe.controller.borrow().is_open(&id));
+    assert!(probe.controller.borrow().is_open(&sibling));
+    assert!(resource_entity(&probe, &sibling).read_with(cx, |r, _| r.has_active_work()));
 }
 
 #[gpui_kit::test]
@@ -138,6 +416,7 @@ fn end_is_idempotent(cx: &mut TestAppContext) {
             .request_close(&id, Instant::now(), cx),
         Some(CloseRequest::ReleaseRuntime { .. })
     ));
+    dispatch_close(&probe, cx);
     let scheduled = probe.owner.jobs.lock().expect("worker job queue").len();
     assert!(scheduled >= 1, "the first close schedules its preparation");
     assert_eq!(
@@ -185,6 +464,12 @@ fn canceling_an_active_close_changes_nothing(cx: &mut TestAppContext) {
         "an undecided close must not schedule a stop"
     );
     assert!(probe.controller.borrow_mut().cancel_close(&id, cx));
+    for _ in 0..16 {
+        drain_all(&probe, cx);
+        if resource.read_with(cx, |r, _| r.close_phase()) == ClosePhase::Open {
+            break;
+        }
+    }
     assert_eq!(
         resource.read_with(cx, |r, _| r.close_phase()),
         ClosePhase::Open
@@ -245,10 +530,15 @@ fn confirm_stop_and_close_stops_the_live_generation(cx: &mut TestAppContext) {
         resource.read_with(cx, |r, _| r.close_phase()),
         ClosePhase::Stopping {
             generation: runtime_generation,
-            deadline: now + Duration::from_millis(750)
+            deadline: now + Duration::from_secs(10)
         }
     );
-    assert_eq!(run_jobs(&probe), 1);
+    dispatch_close(&probe, cx);
+    assert_eq!(run_jobs(&probe), 2, "one queued poll and one physical stop");
+    assert_eq!(
+        probe.owner.runtime.lock().unwrap().stop_calls,
+        [(id.clone(), runtime_generation)]
+    );
     drain_all(&probe, cx);
     assert!(!probe.controller.borrow().is_open(&id));
 }

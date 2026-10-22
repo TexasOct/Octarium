@@ -1,7 +1,47 @@
 use super::{
     CommandFeedback, Instant, Probe, RuntimeCommandError, SessionId, TestAppContext, Value,
-    VisualTestContext, attach, diagnostics, open, probe, resource_entity, run_jobs, run_next_job,
+    VisualTestContext, attach, diagnostics, probe, resource_entity, run_jobs, run_next_job,
 };
+
+fn open(probe: &Probe, cx: &mut VisualTestContext, id: &str) {
+    super::open(probe, cx, id);
+    super::settle_opening(probe, &SessionId::new(id), cx);
+}
+
+fn original_prompt(
+    probe: &Probe,
+    id: &SessionId,
+) -> minipi_api::RequestHandle<minipi_api::CommandResult> {
+    probe
+        .controller
+        .borrow()
+        .typed_client
+        .as_ref()
+        .unwrap()
+        .latest_prompt_handle(id)
+}
+
+fn finish_original_prompt(
+    probe: &Probe,
+    cx: &mut VisualTestContext,
+    id: &SessionId,
+    request: &minipi_api::RequestHandle<minipi_api::CommandResult>,
+) -> minipi_api::commands::DeliveryReceipt {
+    for _ in 0..32 {
+        super::settle_backend(probe, cx);
+        super::answer_settings(probe, id, cx);
+        match request.try_poll().unwrap() {
+            minipi_api::RequestPoll::Ready(Ok(minipi_api::CommandResult::Delivered(receipt))) => {
+                assert_eq!(&receipt.request, request.id());
+                assert_eq!(receipt.lease.session.session, *id);
+                return receipt;
+            }
+            minipi_api::RequestPoll::Pending => {}
+            other => panic!("original prompt did not deliver: {other:?}"),
+        }
+    }
+    panic!("original prompt remained pending");
+}
 
 /// Drives the Backend-owned close until the tab is released.
 ///
@@ -20,7 +60,12 @@ fn close_dormant(probe: &Probe, cx: &mut VisualTestContext, id: &SessionId) {
     }
     assert!(
         !probe.controller.borrow().is_open(id),
-        "a dormant close releases the tab without a decision"
+        "a dormant close releases the tab without a decision: {:?}",
+        probe
+            .controller
+            .borrow()
+            .backend_close_key(id)
+            .and_then(|key| probe.controller.borrow().backend_close_status(&key))
     );
 }
 
@@ -43,9 +88,10 @@ fn unnamed_creation_does_not_start_or_name_pi(cx: &mut TestAppContext) {
         .unwrap_err();
     run_jobs(&probe);
     probe.controller.borrow_mut().receive_workers(cx);
+    super::settle_backend(&probe, cx);
     assert_eq!(
         probe.owner.runtime.lock().unwrap().command_types(),
-        ["get_state", "get_entries", "prompt"]
+        ["get_state", "prompt"]
     );
 }
 
@@ -113,12 +159,10 @@ fn first_prompt_is_delivered_once_without_automatic_rename(cx: &mut TestAppConte
     run_jobs(&probe);
     probe.controller.borrow_mut().receive_workers(cx);
     probe.controller.borrow_mut().flush_deferred(&id, cx);
+    super::settle_backend(&probe, cx);
     let controller = probe.controller.borrow();
     let runtime = probe.owner.runtime.lock().unwrap();
-    assert_eq!(
-        runtime.command_types(),
-        ["get_state", "get_entries", "prompt"]
-    );
+    assert_eq!(runtime.command_types(), ["get_state", "prompt"]);
     assert_eq!(runtime.last_command()["type"], "prompt");
     drop(runtime);
     drop(controller);
@@ -177,7 +221,13 @@ fn start_worker_is_deferred_deduplicated_and_seeds_once(cx: &mut TestAppContext)
             .ensure_runtime(&id, cx)
             .unwrap();
     }
-    assert_eq!(probe.owner.jobs.lock().unwrap().len(), 1);
+    probe.controller.borrow_mut().tick();
+    probe.controller.borrow_mut().adopt(cx);
+    assert_eq!(
+        probe.owner.jobs.lock().unwrap().len(),
+        2,
+        "one poll and one original start"
+    );
     assert_eq!(probe.owner.runtime.lock().unwrap().start_calls, 0);
     // A prompt arriving while the start worker is in flight is held as one
     // deferred intent instead of being refused outright or delivered twice.
@@ -212,12 +262,13 @@ fn start_worker_is_deferred_deduplicated_and_seeds_once(cx: &mut TestAppContext)
         .borrow_mut()
         .ensure_runtime(&id, cx)
         .unwrap();
+    super::settle_backend(&probe, cx);
     let controller = probe.controller.borrow();
     let runtime = probe.owner.runtime.lock().unwrap();
     assert_eq!(runtime.start_calls, 1);
     assert_eq!(
         runtime.command_types(),
-        ["get_state", "get_entries", "prompt"],
+        ["get_state", "prompt"],
         "seeding happens once and the held prompt is delivered once"
     );
     drop(runtime);
@@ -229,7 +280,7 @@ fn start_worker_is_deferred_deduplicated_and_seeds_once(cx: &mut TestAppContext)
     );
     assert_eq!(
         probe.owner.runtime.lock().unwrap().commands.len(),
-        3,
+        2,
         "the attached generation holds exactly the seeded commands"
     );
 }
@@ -255,6 +306,7 @@ fn a_prompt_submitted_during_a_slow_start_is_deferred_and_delivered_exactly_once
         .ensure_runtime(&id, cx)
         .unwrap();
 
+    let mut observers = Vec::new();
     for _ in 0..2 {
         assert_eq!(
             probe
@@ -262,8 +314,9 @@ fn a_prompt_submitted_during_a_slow_start_is_deferred_and_delivered_exactly_once
                 .borrow_mut()
                 .submit_prompt(&id, "slow hello", cx),
             Err(CommandFeedback::Deferred),
-            "a second Enter before attach is not a second submission"
+            "identical Enter retains another observer of one unsent payload"
         );
+        observers.push(original_prompt(&probe, &id));
     }
     assert_eq!(
         resource.read_with(cx, |resource, _| resource.drafts().prompt.clone()),
@@ -275,14 +328,23 @@ fn a_prompt_submitted_during_a_slow_start_is_deferred_and_delivered_exactly_once
         "nothing reaches Pi before attach"
     );
 
-    run_jobs(&probe);
-    probe.controller.borrow_mut().receive_workers(cx);
-
+    let first = finish_original_prompt(&probe, cx, &id, &observers[0]);
+    let same = finish_original_prompt(&probe, cx, &id, &observers[1]);
+    assert_ne!(first.request, same.request);
+    assert_eq!(first.prompt_version, same.prompt_version);
+    assert!(first.prompt_version.is_some_and(|version| version > 0));
     let controller = probe.controller.borrow();
     let runtime = probe.owner.runtime.lock().unwrap();
+    let mut types = runtime.command_types();
+    types.sort();
     assert_eq!(
-        runtime.command_types(),
-        ["get_state", "get_entries", "prompt"]
+        types,
+        [
+            "get_available_thinking_levels",
+            "get_entries",
+            "get_state",
+            "prompt"
+        ]
     );
     let prompts: Vec<_> = runtime
         .commands
@@ -311,8 +373,7 @@ fn a_prompt_submitted_during_a_slow_start_is_deferred_and_delivered_exactly_once
 }
 
 #[gpui_kit::test]
-#[ignore = "B5: dormantly deferred renames are gone; the Backend refuses a title while a start or generation is live — owned by minipi-backend/src/backend/tests/rename.rs::title_refuses_real_starting_attached_and_closed_without_execution_effects"]
-fn a_rename_during_startup_is_deferred_and_only_applied_after_delivery(cx: &mut TestAppContext) {
+fn rename_during_startup_is_refused_without_renaming_after_delivery(cx: &mut TestAppContext) {
     let (probe, cx) = probe(cx);
     let id = SessionId::new("session-1");
     open(&probe, cx, "session-1");
@@ -320,15 +381,25 @@ fn a_rename_during_startup_is_deferred_and_only_applied_after_delivery(cx: &mut 
     probe
         .controller
         .borrow_mut()
-        .ensure_runtime(&id, cx)
-        .unwrap();
+        .submit_prompt(&id, "first prompt", cx)
+        .unwrap_err();
+    let original = original_prompt(&probe, &id);
+    probe.controller.borrow_mut().tick();
+    probe.controller.borrow_mut().adopt(cx);
+    assert_eq!(probe.owner.runtime.lock().unwrap().start_calls, 0);
 
     assert_eq!(
         probe
             .controller
             .borrow_mut()
             .rename(&id, "  Fresh name  ", cx),
-        Err(CommandFeedback::Deferred)
+        Ok(())
+    );
+    probe.controller.borrow_mut().tick();
+    probe.controller.borrow_mut().adopt(cx);
+    assert_eq!(
+        probe.controller.borrow().feedback(&id),
+        Some(&CommandFeedback::Busy)
     );
     assert_eq!(
         resource.read_with(cx, |resource, _| resource.summary().name.clone()),
@@ -336,31 +407,37 @@ fn a_rename_during_startup_is_deferred_and_only_applied_after_delivery(cx: &mut 
         "no optimistic rename before Pi accepted it"
     );
 
-    run_jobs(&probe);
-    probe.controller.borrow_mut().receive_workers(cx);
+    finish_original_prompt(&probe, cx, &id, &original);
     assert_eq!(
         resource.read_with(cx, |resource, _| resource.summary().name.clone()),
-        Some("Fresh name".to_owned())
+        None
     );
     assert_eq!(
-        probe.owner.runtime.lock().unwrap().command_types(),
-        ["get_state", "get_entries", "set_session_name"]
+        probe
+            .owner
+            .runtime
+            .lock()
+            .unwrap()
+            .commands
+            .iter()
+            .filter(|c| c["type"] == "set_session_name")
+            .count(),
+        0
     );
 }
 
 #[gpui_kit::test]
-#[ignore = "B5: unsent-prompt receipt versions moved to minipi-backend::backend::prompt and dormant/starting rename deferral is gone; owned by minipi-backend/src/backend/tests.rs::first_prompt_attached_busy_later_drains_and_never_replays_after_acceptance"]
-fn deferred_prompt_and_rename_retry_backpressure_then_deliver_once(cx: &mut TestAppContext) {
+fn prompt_backpressure_and_live_rename_refuse_until_explicit_prompt_retry(cx: &mut TestAppContext) {
     let (probe, cx) = probe(cx);
     let id = SessionId::new("session-1");
     open(&probe, cx, "session-1");
     attach(&probe, cx, &id);
+    super::settle_settings(&probe, &id, cx);
     let resource = resource_entity(&probe, &id);
     resource.update(cx, |resource, _| {
         resource.drafts_mut().prompt = "queued once".into()
     });
     let runtime = probe.owner.runtime.clone();
-    let guard = runtime.lock().unwrap();
     assert_eq!(
         probe
             .controller
@@ -368,22 +445,19 @@ fn deferred_prompt_and_rename_retry_backpressure_then_deliver_once(cx: &mut Test
             .submit_prompt(&id, "queued once", cx),
         Err(CommandFeedback::Deferred)
     );
+    let original = original_prompt(&probe, &id);
     // Admission is a typed Backend request; the live generation refuses the
     // title later instead of deferring it to a controller-side queue.
     assert_eq!(
         probe.controller.borrow_mut().rename(&id, "New name", cx),
         Ok(())
     );
-    drop(guard);
     runtime.lock().unwrap().send_error = Some(RuntimeCommandError::Backpressure {
         session_id: id.clone(),
         capacity: 1,
     });
     for _ in 0..3 {
-        probe
-            .controller
-            .borrow_mut()
-            .tick_startups(Instant::now(), cx);
+        super::settle_backend(&probe, cx);
         assert!(
             !runtime
                 .lock()
@@ -391,7 +465,7 @@ fn deferred_prompt_and_rename_retry_backpressure_then_deliver_once(cx: &mut Test
                 .command_types()
                 .iter()
                 .any(|kind| kind == "prompt"),
-            "backpressure keeps the unsent prompt retained"
+            "terminal backpressure never delivers the unsent prompt"
         );
         assert_eq!(
             resource.read_with(cx, |r, _| r.drafts().prompt.clone()),
@@ -400,20 +474,53 @@ fn deferred_prompt_and_rename_retry_backpressure_then_deliver_once(cx: &mut Test
     }
     assert_eq!(
         runtime.lock().unwrap().command_types(),
-        ["get_state", "get_entries"]
+        ["get_state", "get_available_thinking_levels", "get_entries"]
     );
-    assert!(diagnostics(&resource, cx).is_empty());
+    assert_eq!(diagnostics(&resource, cx).len(), 1);
+    assert!(
+        matches!(original.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::Backpressure)
+    );
     runtime.lock().unwrap().send_error = None;
     for _ in 0..3 {
+        super::settle_backend(&probe, cx);
+    }
+    assert_eq!(
+        runtime
+            .lock()
+            .unwrap()
+            .commands
+            .iter()
+            .filter(|c| c["type"] == "prompt")
+            .count(),
+        0
+    );
+    assert_eq!(
         probe
             .controller
             .borrow_mut()
-            .tick_startups(Instant::now(), cx);
-    }
+            .submit_prompt(&id, "queued once", cx),
+        Err(CommandFeedback::Deferred)
+    );
+    let retry = original_prompt(&probe, &id);
+    assert_ne!(original.id(), retry.id());
+    finish_original_prompt(&probe, cx, &id, &retry);
     assert_eq!(
-        runtime.lock().unwrap().command_types(),
-        ["get_state", "get_entries", "prompt"],
-        "the retained prompt is delivered once; the live generation refuses the title"
+        runtime
+            .lock()
+            .unwrap()
+            .commands
+            .iter()
+            .filter(|c| c["type"] == "prompt")
+            .count(),
+        1
+    );
+    assert!(
+        runtime
+            .lock()
+            .unwrap()
+            .commands
+            .iter()
+            .all(|c| c["type"] != "set_session_name")
     );
     assert_eq!(resource.read_with(cx, |r, _| r.drafts().prompt.clone()), "");
     assert_eq!(
@@ -424,7 +531,6 @@ fn deferred_prompt_and_rename_retry_backpressure_then_deliver_once(cx: &mut Test
 }
 
 #[gpui_kit::test]
-#[ignore = "B5: terminal prompt and rename failures are owned by minipi-backend::backend::prompt; the UI no longer defers a rename — owned by minipi-backend/src/backend/tests.rs::first_prompt_transport_failures_are_terminal_and_retained_without_replay"]
 fn deferred_terminal_failures_are_visible_keep_drafts_and_do_not_retry(cx: &mut TestAppContext) {
     let (probe, cx) = probe(cx);
     for feedback in [CommandFeedback::Disconnected, CommandFeedback::Stopping] {
@@ -432,12 +538,12 @@ fn deferred_terminal_failures_are_visible_keep_drafts_and_do_not_retry(cx: &mut 
         let id = SessionId::new(label.clone());
         open(&probe, cx, &label);
         attach(&probe, cx, &id);
+        super::settle_settings(&probe, &id, cx);
         let resource = resource_entity(&probe, &id);
         resource.update(cx, |resource, _| {
             resource.drafts_mut().prompt = "unsent text".into()
         });
         let runtime = probe.owner.runtime.clone();
-        let guard = runtime.lock().unwrap();
         assert_eq!(
             probe
                 .controller
@@ -445,7 +551,7 @@ fn deferred_terminal_failures_are_visible_keep_drafts_and_do_not_retry(cx: &mut 
                 .submit_prompt(&id, "unsent text", cx),
             Err(CommandFeedback::Deferred)
         );
-        drop(guard);
+        let original = original_prompt(&probe, &id);
         runtime.lock().unwrap().send_error = Some(match feedback {
             CommandFeedback::Disconnected => RuntimeCommandError::Disconnected {
                 session_id: id.clone(),
@@ -454,11 +560,19 @@ fn deferred_terminal_failures_are_visible_keep_drafts_and_do_not_retry(cx: &mut 
                 session_id: id.clone(),
             },
         });
-        probe
-            .controller
-            .borrow_mut()
-            .tick_startups(Instant::now(), cx);
-        assert_eq!(probe.controller.borrow().feedback(&id), Some(&feedback));
+        super::settle_backend(&probe, cx);
+        assert!(matches!(
+            original.try_poll().unwrap(),
+            minipi_api::RequestPoll::Ready(Err(_))
+        ));
+        let public_feedback = match feedback {
+            CommandFeedback::Disconnected => CommandFeedback::NotRunning,
+            ref other => other.clone(),
+        };
+        assert_eq!(
+            probe.controller.borrow().feedback(&id),
+            Some(&public_feedback)
+        );
         assert!(
             !runtime
                 .lock()
@@ -485,10 +599,7 @@ fn deferred_terminal_failures_are_visible_keep_drafts_and_do_not_retry(cx: &mut 
         runtime.lock().unwrap().send_error = None;
         let count = runtime.lock().unwrap().commands.len();
         for _ in 0..3 {
-            probe
-                .controller
-                .borrow_mut()
-                .tick_startups(Instant::now(), cx);
+            super::settle_backend(&probe, cx);
         }
         assert_eq!(runtime.lock().unwrap().commands.len(), count);
         assert_eq!(diagnostics(&resource, cx).len(), 1);
@@ -503,6 +614,7 @@ fn deferred_backpressure_exhaustion_keeps_draft_and_requires_explicit_retry(
     let id = SessionId::new("session-1");
     open(&probe, cx, "session-1");
     attach(&probe, cx, &id);
+    super::settle_settings(&probe, &id, cx);
     let resource = resource_entity(&probe, &id);
     resource.update(cx, |resource, _| {
         resource.drafts_mut().prompt = "keep on exhaustion".into()
@@ -521,12 +633,7 @@ fn deferred_backpressure_exhaustion_keeps_draft_and_requires_explicit_retry(
         session_id: id.clone(),
         capacity: 1,
     });
-    for _ in 0..=super::MAX_START_RETRIES {
-        probe
-            .controller
-            .borrow_mut()
-            .tick_startups(Instant::now(), cx);
-    }
+    super::settle_backend(&probe, cx);
     assert!(
         !runtime
             .lock()
@@ -552,44 +659,77 @@ fn deferred_backpressure_exhaustion_keeps_draft_and_requires_explicit_retry(
         .tick_startups(Instant::now(), cx);
     assert_eq!(
         runtime.lock().unwrap().command_types(),
-        ["get_state", "get_entries"]
+        ["get_state", "get_available_thinking_levels", "get_entries"]
+    );
+    assert_eq!(
+        probe
+            .controller
+            .borrow_mut()
+            .submit_prompt(&id, "keep on exhaustion", cx),
+        Err(CommandFeedback::Deferred)
+    );
+    super::settle_backend(&probe, cx);
+    assert_eq!(
+        runtime
+            .lock()
+            .unwrap()
+            .command_types()
+            .iter()
+            .filter(|kind| kind.as_str() == "prompt")
+            .count(),
+        1
     );
 }
 
 #[gpui_kit::test]
-fn dormant_prompt_retries_start_then_sends_only_the_latest_intent(cx: &mut TestAppContext) {
+fn dormant_pending_prompt_preserves_later_edit_without_a_second_submission(
+    cx: &mut TestAppContext,
+) {
     let (probe, cx) = probe(cx);
     let id = SessionId::new("session-1");
     open(&probe, cx, "session-1");
     let resource = resource_entity(&probe, &id);
     let runtime = probe.owner.runtime.clone();
     let guard = runtime.lock().unwrap();
-    for text in ["first", "latest"] {
-        resource.update(cx, |resource, _| resource.drafts_mut().prompt = text.into());
-        assert_eq!(
-            probe.controller.borrow_mut().submit_prompt(&id, text, cx),
-            Err(CommandFeedback::Deferred)
-        );
-    }
+    resource.update(cx, |resource, _| {
+        resource.drafts_mut().prompt = "first".into()
+    });
+    assert_eq!(
+        probe
+            .controller
+            .borrow_mut()
+            .submit_prompt(&id, "first", cx),
+        Err(CommandFeedback::Deferred)
+    );
+    let original = original_prompt(&probe, &id);
+    resource.update(cx, |resource, _| {
+        resource.drafts_mut().prompt = "latest".into()
+    });
+    assert_eq!(original_prompt(&probe, &id).id(), original.id());
     drop(guard);
     probe
         .controller
         .borrow_mut()
         .tick_startups(Instant::now(), cx);
-    assert_eq!(probe.owner.jobs.lock().unwrap().len(), 1);
-    run_jobs(&probe);
-    probe.controller.borrow_mut().receive_workers(cx);
-    probe
-        .controller
-        .borrow_mut()
-        .tick_startups(Instant::now(), cx);
+    finish_original_prompt(&probe, cx, &id, &original);
     assert_eq!(runtime.lock().unwrap().start_calls, 1);
+    let mut types = runtime.lock().unwrap().command_types();
+    types.sort();
+    assert_eq!(types, ["get_state", "prompt"]);
     assert_eq!(
-        runtime.lock().unwrap().command_types(),
-        ["get_state", "get_entries", "prompt"]
+        runtime
+            .lock()
+            .unwrap()
+            .commands
+            .iter()
+            .find(|c| c["type"] == "prompt")
+            .unwrap()["message"],
+        "first"
     );
-    assert_eq!(runtime.lock().unwrap().last_command()["message"], "latest");
-    assert_eq!(resource.read_with(cx, |r, _| r.drafts().prompt.clone()), "");
+    assert_eq!(
+        resource.read_with(cx, |r, _| r.drafts().prompt.clone()),
+        "latest"
+    );
 }
 
 #[gpui_kit::test]
@@ -643,7 +783,6 @@ fn busy_dormant_start_is_bounded_and_cannot_revive_a_closed_tab(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
-#[ignore = "B5: unsent-prompt receipt versions moved to minipi-backend::backend::prompt; draft-supersede identity is owned by minipi-backend/src/backend/tests.rs::first_prompt_changed_intent_cancels_old_observers_and_preserves_captured_selection"]
 fn changed_deferred_submission_replaces_unsent_prompt_and_dedupes_same_text(
     cx: &mut TestAppContext,
 ) {
@@ -661,6 +800,7 @@ fn changed_deferred_submission_replaces_unsent_prompt_and_dedupes_same_text(
             .submit_prompt(&id, "first", cx),
         Err(CommandFeedback::Deferred)
     );
+    let first = original_prompt(&probe, &id);
     resource.update(cx, |resource, _| {
         resource.drafts_mut().prompt = "latest".into()
     });
@@ -671,6 +811,7 @@ fn changed_deferred_submission_replaces_unsent_prompt_and_dedupes_same_text(
             .submit_prompt(&id, "latest", cx),
         Err(CommandFeedback::Deferred)
     );
+    let latest = original_prompt(&probe, &id);
     assert_eq!(
         probe
             .controller
@@ -679,25 +820,35 @@ fn changed_deferred_submission_replaces_unsent_prompt_and_dedupes_same_text(
         Err(CommandFeedback::Deferred),
         "an identical resubmission is not a second delivery"
     );
-    run_jobs(&probe);
-    probe.controller.borrow_mut().receive_workers(cx);
-    for _ in 0..3 {
-        probe
-            .controller
-            .borrow_mut()
-            .tick_startups(Instant::now(), cx);
-    }
+    let same = original_prompt(&probe, &id);
+    let latest_receipt = finish_original_prompt(&probe, cx, &id, &latest);
+    let same_receipt = finish_original_prompt(&probe, cx, &id, &same);
+    assert_eq!(latest_receipt.prompt_version, same_receipt.prompt_version);
+    assert_ne!(latest_receipt.request, same_receipt.request);
+    assert!(
+        matches!(first.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::Cancelled)
+    );
     assert_eq!(resource.read_with(cx, |r, _| r.drafts().prompt.clone()), "");
     let runtime = probe.owner.runtime.lock().unwrap();
     assert_eq!(
-        runtime.command_types(),
-        ["get_state", "get_entries", "prompt"]
+        runtime
+            .commands
+            .iter()
+            .filter(|c| c["type"] == "prompt")
+            .count(),
+        1
     );
-    assert_eq!(runtime.last_command()["message"], "latest");
+    assert_eq!(
+        runtime
+            .commands
+            .iter()
+            .find(|c| c["type"] == "prompt")
+            .unwrap()["message"],
+        "latest"
+    );
 }
 
 #[gpui_kit::test]
-#[ignore = "B5: unsent-prompt replacement and its delivery request id moved to minipi-backend::backend::prompt; owned by minipi-backend/src/backend/tests.rs::first_prompt_changed_intent_cancels_old_observers_and_preserves_captured_selection"]
 fn changed_submission_after_lock_release_replaces_pending_before_attaching(
     cx: &mut TestAppContext,
 ) {
@@ -709,7 +860,8 @@ fn changed_submission_after_lock_release_replaces_pending_before_attaching(
         resource.drafts_mut().prompt = "old unsent".into()
     });
     let runtime = probe.owner.runtime.clone();
-    let mut guard = runtime.lock().unwrap();
+    let admission = probe.owner.runtime_admission.clone();
+    let guard = admission.lock().unwrap();
     assert_eq!(
         probe
             .controller
@@ -717,8 +869,9 @@ fn changed_submission_after_lock_release_replaces_pending_before_attaching(
             .submit_prompt(&id, "old unsent", cx),
         Err(CommandFeedback::Deferred)
     );
-    // A process is already running when the contended lock becomes free.
-    guard.running.insert(id.clone(), 1);
+    let first = original_prompt(&probe, &id);
+    probe.controller.borrow_mut().tick();
+    assert_eq!(runtime.lock().unwrap().start_calls, 0);
     drop(guard);
     resource.update(cx, |resource, _| {
         resource.drafts_mut().prompt = "replacement".into()
@@ -730,16 +883,30 @@ fn changed_submission_after_lock_release_replaces_pending_before_attaching(
             .submit_prompt(&id, "replacement", cx),
         Err(CommandFeedback::Deferred)
     );
-    probe
-        .controller
-        .borrow_mut()
-        .tick_startups(Instant::now(), cx);
+    let replacement = original_prompt(&probe, &id);
+    finish_original_prompt(&probe, cx, &id, &replacement);
+    assert!(
+        matches!(first.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::Cancelled)
+    );
+    assert_eq!(runtime.lock().unwrap().start_calls, 1);
     assert_eq!(
-        runtime.lock().unwrap().command_types(),
-        ["get_state", "get_entries", "prompt"]
+        runtime
+            .lock()
+            .unwrap()
+            .commands
+            .iter()
+            .filter(|c| c["type"] == "prompt")
+            .count(),
+        1
     );
     assert_eq!(
-        runtime.lock().unwrap().last_command()["message"],
+        runtime
+            .lock()
+            .unwrap()
+            .commands
+            .iter()
+            .find(|c| c["type"] == "prompt")
+            .unwrap()["message"],
         "replacement"
     );
     assert!(probe.owner.jobs.lock().unwrap().is_empty());
@@ -747,7 +914,6 @@ fn changed_submission_after_lock_release_replaces_pending_before_attaching(
 }
 
 #[gpui_kit::test]
-#[ignore = "B5: draft-version identity moved to minipi-backend::backend::prompt; distinct-draft supersede is owned by minipi-backend/src/backend/tests.rs::image_changes_supersede_same_text_while_opening_delivery_is_held"]
 fn deferred_submissions_with_same_trimmed_wire_message_are_distinct_drafts(
     cx: &mut TestAppContext,
 ) {
@@ -762,6 +928,7 @@ fn deferred_submissions_with_same_trimmed_wire_message_are_distinct_drafts(
         probe.controller.borrow_mut().submit_prompt(&id, "same", cx),
         Err(CommandFeedback::Deferred)
     );
+    let first = original_prompt(&probe, &id);
     resource.update(cx, |resource, _| {
         resource.drafts_mut().prompt = "same\n".into()
     });
@@ -772,10 +939,34 @@ fn deferred_submissions_with_same_trimmed_wire_message_are_distinct_drafts(
             .submit_prompt(&id, "same\n", cx),
         Err(CommandFeedback::Deferred)
     );
-    run_jobs(&probe);
-    probe.controller.borrow_mut().receive_workers(cx);
+    let replacement = original_prompt(&probe, &id);
+    assert_ne!(first.id(), replacement.id());
+    finish_original_prompt(&probe, cx, &id, &replacement);
+    assert!(
+        matches!(first.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::Cancelled)
+    );
     assert_eq!(
-        probe.owner.runtime.lock().unwrap().last_command()["message"],
+        probe
+            .owner
+            .runtime
+            .lock()
+            .unwrap()
+            .commands
+            .iter()
+            .filter(|c| c["type"] == "prompt")
+            .count(),
+        1
+    );
+    assert_eq!(
+        probe
+            .owner
+            .runtime
+            .lock()
+            .unwrap()
+            .commands
+            .iter()
+            .find(|c| c["type"] == "prompt")
+            .unwrap()["message"],
         "same"
     );
     assert_eq!(resource.read_with(cx, |r, _| r.drafts().prompt.clone()), "");
@@ -802,13 +993,233 @@ fn deferred_delivery_does_not_clear_later_unsubmitted_edits(cx: &mut TestAppCont
     });
     run_jobs(&probe);
     probe.controller.borrow_mut().receive_workers(cx);
+    super::settle_backend(&probe, cx);
     assert_eq!(
         resource.read_with(cx, |r, _| r.drafts().prompt.clone()),
         "submitted\n"
     );
     assert_eq!(
-        probe.owner.runtime.lock().unwrap().last_command()["message"],
+        probe
+            .owner
+            .runtime
+            .lock()
+            .unwrap()
+            .commands
+            .iter()
+            .find(|c| c["type"] == "prompt")
+            .unwrap()["message"],
         "submitted",
         "the accepted delivery carried the submitted text"
     );
+}
+
+#[gpui_kit::test]
+fn real_image_replacement_and_identical_image_dedup_preserve_a_later_draft_version(
+    cx: &mut TestAppContext,
+) {
+    use crate::domain::session::{DraftMode, PromptImage};
+    let (probe, cx) = probe(cx);
+    let id = SessionId::new("image-intent-versions");
+    open(&probe, cx, &id.0);
+    let resource = resource_entity(&probe, &id);
+    let first_image = PromptImage {
+        mime_type: "image/png".into(),
+        data: "YWJj".into(),
+        display_name: Some("first.png".into()),
+    };
+    let mut latest_image = first_image.clone();
+    latest_image.data = "ZGVm".into();
+    let mut observers = Vec::new();
+    for (text, image) in [
+        ("same", &first_image),
+        ("same", &latest_image),
+        ("same\n", &latest_image),
+        ("same\n", &latest_image),
+    ] {
+        resource.update(cx, |r, _| {
+            r.set_draft(DraftMode::Prompt, text.into());
+            r.set_draft_images(DraftMode::Prompt, vec![image.clone()]);
+        });
+        assert_eq!(
+            probe.controller.borrow_mut().submit_prompt_with_images(
+                &id,
+                text,
+                vec![image.clone()],
+                cx
+            ),
+            Err(CommandFeedback::Deferred)
+        );
+        observers.push(original_prompt(&probe, &id));
+    }
+    let later_image = latest_image.clone();
+    resource.update(cx, |r, _| {
+        r.set_draft(DraftMode::Prompt, "same\n\n".into());
+        r.set_draft_images(DraftMode::Prompt, vec![later_image.clone()]);
+    });
+    let latest = finish_original_prompt(&probe, cx, &id, &observers[2]);
+    let identical = finish_original_prompt(&probe, cx, &id, &observers[3]);
+    assert_eq!(latest.prompt_version, identical.prompt_version);
+    assert!(latest.prompt_version.is_some_and(|version| version > 0));
+    assert_ne!(latest.request, identical.request);
+    for old in &observers[..2] {
+        assert!(
+            matches!(old.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::Cancelled)
+        );
+    }
+    resource.read_with(cx, |r, _| {
+        assert_eq!(r.drafts().prompt, "same\n\n");
+        assert_eq!(
+            r.draft_images(DraftMode::Prompt),
+            std::slice::from_ref(&later_image)
+        );
+    });
+    let runtime = probe.owner.runtime.lock().unwrap();
+    let prompts: Vec<_> = runtime
+        .commands
+        .iter()
+        .filter(|command| command["type"] == "prompt")
+        .collect();
+    assert_eq!(prompts.len(), 1);
+    assert_eq!(prompts[0]["message"], "same");
+    assert_eq!(prompts[0]["images"][0], latest_image.wire_value());
+}
+
+#[gpui_kit::test]
+fn actual_close_reopen_rejects_late_original_prompt_callback_for_the_new_owner(
+    cx: &mut TestAppContext,
+) {
+    use crate::domain::session::{DraftMode, PromptImage};
+    let (probe, cx) = probe(cx);
+    let id = SessionId::new("late-real-original");
+    open(&probe, cx, &id.0);
+    let old_resource = resource_entity(&probe, &id);
+    let admission = probe.owner.runtime_admission.clone();
+    let held = admission.lock().unwrap();
+    assert_eq!(
+        probe
+            .controller
+            .borrow_mut()
+            .submit_prompt(&id, "old unsent", cx),
+        Err(CommandFeedback::Deferred)
+    );
+    let original = original_prompt(&probe, &id);
+    probe.owner.worker.lock().unwrap().run_once();
+    assert!(matches!(
+        original.try_poll().unwrap(),
+        minipi_api::RequestPoll::Pending
+    ));
+    assert_eq!(probe.owner.runtime.lock().unwrap().start_calls, 0);
+    probe
+        .controller
+        .borrow_mut()
+        .typed_client
+        .as_mut()
+        .unwrap()
+        .hold_request_poll(original.id().clone(), true);
+    // Startup intent changes the actual opening incarnation even while its
+    // transport is contended. Close must capture that published current owner.
+    probe.owner.worker.lock().unwrap().pump();
+    probe.controller.borrow_mut().adopt(cx);
+    assert_eq!(probe.owner.runtime.lock().unwrap().start_calls, 0);
+    drop(held);
+    // Execute the actual queued preparation before a pump advances startup.
+    // The ordinary pump intentionally retries prompts before draining commands.
+    probe
+        .controller
+        .borrow_mut()
+        .request_close(&id, Instant::now(), cx);
+    for _ in 0..8 {
+        probe.owner.worker.lock().unwrap().run_once();
+        probe.controller.borrow_mut().adopt(cx);
+        if !probe.controller.borrow().is_open(&id) {
+            break;
+        }
+    }
+    assert!(!probe.controller.borrow().is_open(&id));
+    assert!(
+        matches!(original.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::Rejected)
+    );
+    open(&probe, cx, &id.0);
+    let fresh = resource_entity(&probe, &id);
+    assert_ne!(old_resource.entity_id(), fresh.entity_id());
+    let image = PromptImage {
+        mime_type: "image/png".into(),
+        data: "YWJj".into(),
+        display_name: Some("fresh.png".into()),
+    };
+    fresh.update(cx, |r, _| {
+        r.set_draft(DraftMode::Prompt, "old unsent".into());
+        r.set_draft_images(DraftMode::Prompt, vec![image.clone()]);
+    });
+    probe
+        .controller
+        .borrow_mut()
+        .typed_client
+        .as_mut()
+        .unwrap()
+        .hold_request_poll(original.id().clone(), false);
+    super::settle_backend(&probe, cx);
+    fresh.read_with(cx, |r, _| {
+        assert_eq!(r.drafts().prompt, "old unsent");
+        assert_eq!(
+            r.draft_images(DraftMode::Prompt),
+            std::slice::from_ref(&image)
+        );
+    });
+    assert_eq!(probe.controller.borrow().feedback(&id), None);
+    assert!(diagnostics(&fresh, cx).iter().all(
+        |text| !text.contains("unsent prompt") && !text.contains("session release is prepared")
+    ));
+}
+
+#[gpui_kit::test]
+fn pending_prompt_replacement_preserves_unrelated_edits_and_latest_delivery(
+    cx: &mut TestAppContext,
+) {
+    let (probe, cx) = probe(cx);
+    for (index, replacement) in ["latest", "same\n"].into_iter().enumerate() {
+        let id = SessionId::new(format!("pending-replacement-{index}"));
+        open(&probe, cx, &id.0);
+        let resource = resource_entity(&probe, &id);
+        resource.update(cx, |r, _| {
+            r.drafts_mut().prompt = "same".into();
+            r.drafts_mut().steer = "unrelated steer".into();
+        });
+        assert_eq!(
+            probe.controller.borrow_mut().submit_prompt(&id, "same", cx),
+            Err(CommandFeedback::Deferred)
+        );
+        let original = original_prompt(&probe, &id);
+        resource.update(cx, |r, _| r.drafts_mut().prompt = replacement.into());
+        assert_eq!(
+            probe
+                .controller
+                .borrow_mut()
+                .submit_prompt(&id, replacement, cx),
+            Err(CommandFeedback::Deferred)
+        );
+        let latest = original_prompt(&probe, &id);
+        assert_ne!(latest.id(), original.id());
+        let start_count = probe.owner.runtime.lock().unwrap().start_calls;
+        let command_count = probe.owner.runtime.lock().unwrap().commands.len();
+        finish_original_prompt(&probe, cx, &id, &latest);
+        assert!(
+            matches!(original.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::Cancelled)
+        );
+        let runtime = probe.owner.runtime.lock().unwrap();
+        assert_eq!(runtime.start_calls, start_count + 1);
+        let prompts: Vec<_> = runtime.commands[command_count..]
+            .iter()
+            .filter(|c| c["type"] == "prompt")
+            .collect();
+        assert_eq!(prompts.len(), 1);
+        assert_eq!(prompts[0]["message"], replacement.trim());
+        drop(runtime);
+        assert_eq!(resource.read_with(cx, |r, _| r.drafts().prompt.clone()), "");
+        assert_eq!(
+            resource.read_with(cx, |r, _| r.drafts().steer.clone()),
+            "unrelated steer"
+        );
+        assert_eq!(probe.controller.borrow().feedback(&id), None);
+    }
 }

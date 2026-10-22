@@ -10,6 +10,7 @@ use super::opening::session_error;
 use super::session::{composer_for, feedback_error};
 use super::{CommandCompletion, LocalBackendWorker};
 use crate::domain::SessionId;
+use crate::sessions::SettingsFailureKind;
 use crate::sessions::resource::ClosePhase;
 use crate::sessions::service::{ExecutionFeedback, PromptFailure, RuntimeAdapter};
 
@@ -20,11 +21,32 @@ pub(super) struct PendingPrompt {
     reads_required: bool,
     source: Option<u64>,
     generation: Option<u64>,
+    retirement: Option<u64>,
     deadline: Option<Instant>,
     observers: Vec<CommandCompletion>,
 }
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+    /// Settings diagnostics add presentation sources, not authoritative history.
+    /// Preserve only a still-current captured source across this exact append;
+    /// an earlier real history change must remain stale.
+    pub(super) fn apply_settings_diagnostic(&mut self, id: &SessionId, message: String) {
+        let Some(resource) = self.state.sessions.get_mut(id) else {
+            return;
+        };
+        let before = resource.transcript_revision().sources;
+        resource.apply_pi_event(crate::pi::protocol::PiEvent::Diagnostic {
+            message,
+            origin: crate::domain::DiagnosticOrigin::Unspecified,
+        });
+        let after = resource.transcript_revision().sources;
+        if let Some(slot) = self.state.prompts.get_mut(id)
+            && slot.source == Some(before)
+        {
+            slot.source = Some(after);
+        }
+    }
+
     pub(super) fn preparation_prompt_version(&self, id: &SessionId) -> Option<u64> {
         self.state.prompts.get(id).map(|slot| slot.version)
     }
@@ -81,6 +103,24 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     ErrorCode::Rejected,
                     "session release is prepared",
                 ))
+            } else if !self.state.runtime.extension_lifecycle_open(&key.session)
+                && self
+                    .state
+                    .runtime
+                    .pending_automatic_retirement(&key.session)
+                    .is_none()
+            {
+                Err(session_error(
+                    &key,
+                    ErrorCode::Stopping,
+                    "session runtime ownership is stopping",
+                ))
+            } else if self.prompt_settings_uncertain(&key.session) {
+                Err(session_error(
+                    &key,
+                    ErrorCode::Busy,
+                    "Refresh or retry settings before submitting",
+                ))
             } else {
                 Ok(())
             }
@@ -129,6 +169,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             );
         }
         let opening = self.prompt_opening_guard(&key.session);
+        let retirement = self
+            .state
+            .runtime
+            .pending_automatic_retirement(&key.session);
         let reads_required = self.state.runtime.generation(&key.session).is_none()
             || !matches!(self.prompt_reads_ready(&key), Ok(true));
         self.state
@@ -141,7 +185,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 reads_required,
                 source: None,
                 generation: None,
-                deadline: None,
+                retirement,
+                deadline: retirement.map(|_| Instant::now() + Duration::from_secs(30)),
                 observers: vec![],
             })
             .observers
@@ -163,6 +208,17 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             || self.state.sessions.get(&key.session).is_some_and(|r| {
                 !matches!(r.close_phase(), ClosePhase::Open) || r.workspace_switch_prepared()
             })
+    }
+
+    fn prompt_settings_uncertain(&self, id: &SessionId) -> bool {
+        self.state.sessions.get(id).is_some_and(|resource| {
+            resource.settings.failure.as_ref().is_some_and(|failure| {
+                matches!(
+                    failure.kind,
+                    SettingsFailureKind::Sync | SettingsFailureKind::UnknownOutcome
+                )
+            })
+        })
     }
 
     pub(super) fn check_prompt_ownership(&mut self) {
@@ -195,6 +251,18 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         ErrorCode::StaleGeneration,
                         "prompt runtime generation changed",
                     ))
+                } else if (self.state.runtime.extension_lifecycle_open(&id)
+                    || self
+                        .state
+                        .runtime
+                        .pending_automatic_retirement(&id)
+                        .is_some())
+                    && self.prompt_settings_uncertain(&id)
+                {
+                    Some((
+                        ErrorCode::Busy,
+                        "Refresh or retry settings before submitting",
+                    ))
                 } else {
                     None
                 };
@@ -219,6 +287,30 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 );
                 continue;
             }
+            if let Some(generation) = self.state.prompts[&id].retirement {
+                match self.state.runtime.release_result(&id, generation) {
+                    None => continue,
+                    Some(Err(error)) => {
+                        self.reject_prompt_error(&id, error);
+                        continue;
+                    }
+                    Some(Ok(())) => {
+                        if self.state.runtime.generation(&id).is_some() {
+                            self.reject_prompt(
+                                &id,
+                                ErrorCode::StaleGeneration,
+                                "retired runtime was replaced before continuation",
+                            );
+                            continue;
+                        }
+                        self.state
+                            .prompts
+                            .get_mut(&id)
+                            .expect("pending prompt")
+                            .retirement = None;
+                    }
+                }
+            }
             if self.state.prompts[&id].source.is_some() {
                 self.state
                     .runtime
@@ -242,7 +334,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             let slot = self.state.prompts.get_mut(&id).expect("pending prompt");
             slot.source = Some(source);
             slot.generation = generation;
-            slot.deadline = Some(now + Duration::from_secs(30));
+            slot.deadline.get_or_insert(now + Duration::from_secs(30));
             self.state.runtime.authorize_prompt(&id, slot.version);
             let selection = self.startup_selection(&id);
             match self.state.runtime.ensure_runtime(&id, selection) {
@@ -277,11 +369,19 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 }
             } else if self.state.runtime.deferred_prompt(&id).is_none() {
                 let key = slot.key.clone();
-                let error = self
+                let failure = self
                     .state
                     .runtime
                     .prompt_failure(&id)
-                    .filter(|(version, _)| *version == slot.version)
+                    .filter(|(version, _)| *version == slot.version);
+                let diagnose = matches!(
+                    &failure,
+                    Some((
+                        _,
+                        PromptFailure::Feedback(_) | PromptFailure::DeadlineExceeded
+                    ))
+                );
+                let error = failure
                     .map(|(_, failure)| match failure {
                         PromptFailure::Feedback(feedback) => feedback_error(&key, feedback),
                         PromptFailure::StaleGeneration => session_error(
@@ -298,7 +398,16 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     .unwrap_or_else(|| {
                         session_error(&key, ErrorCode::NotOpen, "unsent prompt ownership ended")
                     });
-                self.reject_prompt_error(&id, error);
+                self.reject_prompt_error(&id, error.clone());
+                if diagnose {
+                    if let Some(resource) = self.state.sessions.get_mut(&id) {
+                        resource.apply_pi_event(crate::pi::protocol::PiEvent::Diagnostic {
+                            message: error.detail.clone(),
+                            origin: crate::domain::DiagnosticOrigin::Unspecified,
+                        });
+                    }
+                    let _ = self.publish_session(&id);
+                }
             }
         }
     }

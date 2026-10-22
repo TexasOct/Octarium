@@ -42,10 +42,7 @@ impl Render for Host {
             .w(px(self.width))
             .min_w_0()
             .when(self.mono, |body| body.font_family("Menlo"))
-            .child(crate::TextDocument::new(
-                key,
-                self.source.clone(),
-            ).render_plain())
+            .child(crate::TextDocument::new(key, self.source.clone()).render_plain())
     }
 }
 
@@ -347,17 +344,11 @@ fn equal_bytes_adopt_new_source_allocation_without_leaf_rebuild(cx: &mut TestApp
     });
     draw(cx);
     assert_eq!(crate::retained_text::constructions(), constructions);
-    assert_eq!(
-        crate::retained_text::source_comparisons(),
-        comparisons + 1
-    );
+    assert_eq!(crate::retained_text::source_comparisons(), comparisons + 1);
     for _ in 0..8 {
         draw(cx);
     }
-    assert_eq!(
-        crate::retained_text::source_comparisons(),
-        comparisons + 1
-    );
+    assert_eq!(crate::retained_text::source_comparisons(), comparisons + 1);
 }
 
 #[gpui_kit::test]

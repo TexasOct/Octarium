@@ -7,7 +7,7 @@ PASS. This contract covers typed retained outcomes and headless execution only.
 The typed item extension below also covers production controller/composer
 restoration. Its integration verification and independent acceptance remain
 separate from the earlier bounded StopWork evidence. See
-[the evidence and next lease](../../evidence/10-04-extract-backend-capabilities/research/verified-stop-work-and-next-ui.md).
+[the evidence and next lease](../../../.archive/10-04-extract-backend-capabilities/research/verified-stop-work-and-next-ui.md).
 
 ## Signatures
 

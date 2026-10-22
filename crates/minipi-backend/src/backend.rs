@@ -98,6 +98,8 @@ struct BackendState<A: RuntimeAdapter + 'static> {
     runtime_intents: HashMap<SessionId, runtime_intent::PendingRuntimeIntent>,
     releases: release::ReleaseState,
     queue_controls: HashMap<SessionId, queue_control::PendingQueueControl>,
+    queue_reconciliation: queue_reconciliation::ReconciliationLedger,
+    queue_recovery_publication_error: Option<BackendError>,
     queue_terminal_order: VecDeque<RequestId>,
     extensions: extension::ExtensionState,
     editor_text: editor_text::EditorTextState,
@@ -204,6 +206,7 @@ impl LocalBackend {
             NonZeroUsize::new(REQUEST_CAPACITY).unwrap(),
         );
         let initial_snapshot = BackendSnapshot {
+            queue_recoveries: Vec::new(),
             cursor: EventCursor {
                 service: service.clone(),
                 revision: 0,
@@ -244,6 +247,8 @@ impl LocalBackend {
             runtime_intents: HashMap::new(),
             releases: release::ReleaseState::default(),
             queue_controls: HashMap::new(),
+            queue_reconciliation: queue_reconciliation::ReconciliationLedger::default(),
+            queue_recovery_publication_error: None,
             queue_terminal_order: VecDeque::new(),
             extensions: extension::ExtensionState::default(),
             editor_text: editor_text::EditorTextState::default(),
@@ -434,6 +439,17 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let mut changed = self.sync_session_runtimes();
         let events = self.state.runtime.take_events();
         for event in events {
+            if let crate::pi::runtime::RuntimeEventKind::Record(
+                crate::pi::protocol::DecodedRecord::Response(response),
+            ) = &event.kind
+                && self.project_detached_queue_response(
+                    &event.session_id,
+                    event.generation,
+                    response,
+                )
+            {
+                continue;
+            }
             match self.state.runtime.route_event(event) {
                 crate::sessions::service::RoutedExecutionEvent::Delivered(event) => {
                     let event = *event;
@@ -544,6 +560,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 }
                 crate::sessions::service::RoutedExecutionEvent::Rejected => {}
             }
+        }
+        self.finish_queue_response_drains();
+        if self.state.queue_recovery_publication_error.is_some()
+            && let Err(error) = self.publish_queue_recoveries()
+        {
+            self.state.queue_recovery_publication_error = Some(error);
         }
         for id in self.sync_session_runtimes() {
             if !changed.contains(&id) {
@@ -737,7 +759,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             self.admit_prompt(session, text, images, mode, completion);
             return;
         }
-        match self.apply_command(payload) {
+        match self.apply_command(payload, &id) {
             Ok(value) => {
                 let retained = value.clone();
                 let _ = completion.complete(Ok(value));
@@ -792,8 +814,33 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     /// Executes one command against the composed services. Every arm performs
     /// real work; an operation with no composed owner is a typed refusal, never
     /// a fabricated success.
-    fn apply_command(&mut self, command: Command) -> Result<CommandResult, BackendError> {
+    fn apply_command(
+        &mut self,
+        command: Command,
+        request: &RequestId,
+    ) -> Result<CommandResult, BackendError> {
         match command {
+            Command::AcknowledgeQueueRecovery { key } => {
+                self.inner
+                    .identity
+                    .service
+                    .validate_service(&key.operation.service)?;
+                self.inner
+                    .identity
+                    .service
+                    .validate_service(&key.lease.service)?;
+                self.state.queue_reconciliation.acknowledge(
+                    &queue_reconciliation::RecoveryOwner {
+                        operation: key.operation.clone(),
+                        lease: key.lease.clone(),
+                    },
+                )?;
+                self.publish_queue_recoveries()?;
+                Ok(CommandResult::QueueRecoveryAcknowledged {
+                    request: request.clone(),
+                    key,
+                })
+            }
             Command::CancelSubagentInspection { lease, request_id } => {
                 self.cancel_inspection_discovery(lease, &request_id)
             }
@@ -1035,6 +1082,36 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         );
         snapshot.queue = self.projected_queue(key);
         Ok(snapshot)
+    }
+
+    /// Whether the composed runtime service retained this identity.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_idle_stop_pending(&self, session: &SessionKey, generation: u64) -> bool {
+        self.validate_session(session).is_ok()
+            && self
+                .state
+                .runtime
+                .test_idle_stop_pending(&session.session, generation)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_observe_stop(
+        &self,
+        lease: &minipi_api::identity::RuntimeLease,
+    ) -> Option<crate::sessions::service::TestStopObservation> {
+        self.validate_session(&lease.session).ok()?;
+        self.state.runtime.test_observe_stop(lease)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_capture_next_stop(
+        &mut self,
+        lease: minipi_api::identity::RuntimeLease,
+        sender: std::sync::mpsc::SyncSender<crate::sessions::service::WorkerJob>,
+    ) {
+        self.validate_session(&lease.session)
+            .expect("actual retained session");
+        self.state.runtime.test_capture_next_stop(lease, sender);
     }
 
     /// Whether the composed runtime service retained this identity.
@@ -1314,6 +1391,7 @@ mod opening;
 mod preparation_admission;
 mod prompt;
 mod queue_control;
+mod queue_reconciliation;
 mod release;
 mod retirement;
 mod runtime_intent;

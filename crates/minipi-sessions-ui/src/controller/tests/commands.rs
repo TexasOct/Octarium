@@ -1,8 +1,8 @@
 use super::{
     CommandFeedback, ComposerMode, ConversationPhase, ExtensionMethod, ExtensionRequest, Instant,
     OpenResult, RuntimeCommandError, RuntimeEvent, RuntimeEventKind, RuntimeState, SessionId,
-    TestAppContext, Value, diagnostics, drain_all, exited, generation, json, open, probe,
-    push_event, resource_entity, response_event, run_next_job,
+    TestAppContext, Value, diagnostics, exited, generation, json, open, probe, push_event,
+    resource_entity, response_event, run_next_job, settle_backend as drain_all,
 };
 
 fn image_a_payload() -> minipi_domain::session::PromptImage {
@@ -565,7 +565,9 @@ fn continue_prompt_uncertainty_cancels_idle_retry_and_preserves_later_edits(
 }
 
 #[gpui_kit::test]
-fn continue_prompt_recovers_a_missing_attached_transport(cx: &mut TestAppContext) {
+fn missing_attached_transport_refuses_original_and_requires_explicit_retry(
+    cx: &mut TestAppContext,
+) {
     let (probe, cx) = probe(cx);
     let id = SessionId::new("continue-missing");
     open(&probe, cx, &id.0);
@@ -601,19 +603,34 @@ fn continue_prompt_recovers_a_missing_attached_transport(cx: &mut TestAppContext
         .unwrap()
         .original_prompt_handle(&id);
     probe.owner.runtime.lock().unwrap().send_error = None;
-    probe.controller.borrow_mut().tick();
-    assert!(run_next_job(&probe));
-    probe.controller.borrow_mut().receive_workers(cx);
-    probe
-        .controller
-        .borrow_mut()
-        .tick_startups(Instant::now(), cx);
-    settle_attached_reads(&probe, cx, &id);
     drain_all(&probe, cx);
     let minipi_api::RequestPoll::Ready(Err(error)) = original.try_poll().unwrap() else {
         panic!("original absent transport must have a terminal refusal");
     };
     assert_eq!(error.code, minipi_api::ErrorCode::NotRunning);
+    assert_eq!(
+        probe.owner.runtime.lock().unwrap().start_calls,
+        1,
+        "no automatic restart"
+    );
+    assert_eq!(
+        probe
+            .owner
+            .runtime
+            .lock()
+            .unwrap()
+            .command_types()
+            .iter()
+            .filter(|kind| kind.as_str() == "prompt")
+            .count(),
+        1
+    );
+    probe
+        .controller
+        .borrow_mut()
+        .route_event(exited(&id, live), cx);
+    delivered_prompt(&probe, cx, &id, "continue")
+        .expect("an explicit new submission can start after exit");
     let _controller = probe.controller.borrow();
     let runtime = probe.owner.runtime.lock().unwrap();
     assert_eq!(runtime.start_calls, 2);
@@ -633,7 +650,9 @@ fn continue_prompt_recovers_a_missing_attached_transport(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
-fn continue_prompt_recovers_disappearance_between_readiness_and_send(cx: &mut TestAppContext) {
+fn transport_disappearance_refuses_original_without_replay_before_explicit_retry(
+    cx: &mut TestAppContext,
+) {
     let (probe, cx) = probe(cx);
     let id = SessionId::new("continue-race");
     open(&probe, cx, &id.0);
@@ -659,17 +678,16 @@ fn continue_prompt_recovers_disappearance_between_readiness_and_send(cx: &mut Te
         .as_ref()
         .unwrap()
         .original_prompt_handle(&id);
-    probe.controller.borrow_mut().tick();
-    assert!(
-        run_next_job(&probe),
-        "original downstream result: {:?}",
-        original.try_poll()
-    );
-    probe.controller.borrow_mut().receive_workers(cx);
+    drain_all(&probe, cx);
     let minipi_api::RequestPoll::Ready(Err(error)) = original.try_poll().unwrap() else {
         panic!("original disappeared transport must have a terminal refusal");
     };
     assert_eq!(error.code, minipi_api::ErrorCode::NotRunning);
+    assert_eq!(
+        probe.owner.runtime.lock().unwrap().start_calls,
+        1,
+        "no automatic restart"
+    );
     // The old process's late exit cannot detach the replacement or replay work.
     probe
         .controller
@@ -681,7 +699,18 @@ fn continue_prompt_recovers_disappearance_between_readiness_and_send(cx: &mut Te
         .tick_startups(Instant::now(), cx);
     settle_attached_reads(&probe, cx, &id);
     drain_all(&probe, cx);
+    delivered_prompt(&probe, cx, &id, "second").expect("a new explicit attempt can restart");
     assert_ne!(generation(&probe, &id), old);
+    let replacement = generation(&probe, &id);
+    probe
+        .controller
+        .borrow_mut()
+        .route_event(exited(&id, old), cx);
+    assert_eq!(
+        generation(&probe, &id),
+        replacement,
+        "a duplicate old exit cannot detach the replacement"
+    );
     let _controller = probe.controller.borrow();
     let runtime = probe.owner.runtime.lock().unwrap();
     assert_eq!(runtime.start_calls, 2);
@@ -759,7 +788,11 @@ fn continue_prompt_failure_restores_cleared_draft_but_preserves_later_edit(
         probe.controller.borrow_mut().receive_workers(cx);
         assert_eq!(
             resource.read_with(cx, |r, _| r.drafts().prompt.clone()),
-            if edited { "new edit" } else { "unsent" }
+            if edited {
+                "new edit\n\nunsent"
+            } else {
+                "unsent"
+            }
         );
         // B5: the pending prompt intent moved to
         // minipi_backend::backend::prompt; a retired intent leaves no further
@@ -867,7 +900,6 @@ fn continue_prompt_recovery_refuses_terminal_owners_and_keeps_feedback(cx: &mut 
 }
 
 #[gpui_kit::test]
-#[ignore = "B5: prompt intent retention and its bounded retry moved to minipi_backend::backend::prompt; needs authority-owner port"]
 fn continue_prompt_repeated_transport_loss_is_bounded_and_restores_unsent_text(
     cx: &mut TestAppContext,
 ) {
@@ -885,7 +917,6 @@ fn continue_prompt_repeated_transport_loss_is_bounded_and_restores_unsent_text(
         super::pi_event(&id, generation(&probe, &id), super::PiEvent::AgentStart),
     );
     drain_all(&probe, cx);
-    drain_all(&probe, cx);
     assert_eq!(
         resource.read_with(cx, |r, _| r.runtime_state().clone()),
         RuntimeState::Running
@@ -898,31 +929,378 @@ fn continue_prompt_repeated_transport_loss_is_bounded_and_restores_unsent_text(
             .submit_prompt(&id, "unsent", cx),
         Err(CommandFeedback::Deferred)
     );
+    let original = probe
+        .controller
+        .borrow()
+        .typed_client
+        .as_ref()
+        .unwrap()
+        .original_prompt_handle(&id);
     resource.update(cx, |r, _| r.drafts_mut().follow_up.clear());
-    // B5: the retry bound moved to the Backend prompt intent; each queued worker
-    // job is one bounded attempt against the disappearing transport.
-    for _ in 0..super::MAX_START_RETRIES {
-        probe.owner.runtime.lock().unwrap().disappear_on_prompt = true;
-        if !run_next_job(&probe) {
-            break;
-        }
-        probe.controller.borrow_mut().receive_workers(cx);
-    }
+    drain_all(&probe, cx);
+    assert!(
+        matches!(original.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::NotRunning)
+    );
     // The original working attachment routed this submission to FollowUp.
     assert_eq!(
         resource.read_with(cx, |r, _| r.drafts().follow_up.clone()),
         "unsent"
     );
-    assert!(
-        diagnostics(&resource, cx)
-            .iter()
-            .any(|message| message.contains("deferred command"))
-    );
+    let panel = probe.controller.borrow().panel(&id).unwrap().clone();
+    assert!(panel.read_with(cx, |panel, _| {
+        panel
+            .command_notice_text()
+            .is_some_and(|text| text.contains("NotRunning"))
+    }));
+    // Transport loss is terminal in the current contract. A later frame and
+    // repeated disappearance cannot restart or replay this original intent.
+    probe.owner.runtime.lock().unwrap().disappear_on_prompt = true;
+    drain_all(&probe, cx);
     let _controller = probe.controller.borrow();
     let runtime = probe.owner.runtime.lock().unwrap();
-    // B5: the retry bound moved to the Backend prompt intent (MAX_START_RETRIES).
-    assert!(runtime.start_calls <= usize::from(super::MAX_START_RETRIES) + 2);
+    assert_eq!(runtime.start_calls, 1);
     assert!(runtime.commands.iter().all(|c| c["type"] != "prompt"));
+}
+
+/// Genuine correlated settings failures, followed by UI draft recovery.
+#[gpui_kit::test]
+fn real_quarantine_deadline_restores_dirty_images_once_through_the_ui(cx: &mut TestAppContext) {
+    use super::WorkerCell;
+    use crate::domain::session::DraftMode;
+    let (probe, cx) = probe(cx);
+    let id = SessionId::new("real-ui-quarantine-deadline");
+    open(&probe, cx, &id.0);
+    attach(&probe, cx, &id);
+    let resource = resource_entity(&probe, &id);
+    let lease = resource.read_with(cx, |r, _| {
+        r.typed_observation().unwrap().lease.clone().unwrap()
+    });
+    probe.controller.borrow_mut().settings_intent(
+        &id,
+        minipi_api::commands::SettingsIntent::Thinking(minipi_api::commands::ThinkingChoice(
+            "off".into(),
+        )),
+        cx,
+    );
+    super::pump_backend(&probe);
+    let setter = probe
+        .owner
+        .runtime
+        .lock()
+        .unwrap()
+        .request_id_for("set_thinking_level");
+    push_event(
+        &probe,
+        response_event(
+            &id,
+            lease.generation,
+            Some(&setter),
+            "set_thinking_level",
+            true,
+            None,
+            None,
+        ),
+    );
+    drain_all(&probe, cx);
+    let read = probe
+        .owner
+        .runtime
+        .lock()
+        .unwrap()
+        .request_id_for("get_state");
+    push_event(
+        &probe,
+        response_event(
+            &id,
+            lease.generation,
+            Some(&read),
+            "get_state",
+            true,
+            Some(
+                json!({"sessionId":"foreign-session","model":{"provider":"p","id":"a","name":"A","reasoning":false},"thinkingLevel":"off"}),
+            ),
+            None,
+        ),
+    );
+    assert!(probe.owner.runtime.lock().unwrap().test_pending_events() > 0);
+    // Existing empty poll batches can precede this response. Stop as soon as
+    // the real poll consumes it, before a pump can project that owned result.
+    for _ in 0..16 {
+        probe.owner.worker.borrow_mut().pump();
+        super::run_jobs(&probe);
+        if probe.owner.runtime.lock().unwrap().test_pending_events() == 0 {
+            break;
+        }
+    }
+    assert_eq!(probe.owner.runtime.lock().unwrap().test_pending_events(), 0);
+    let admission = probe.owner.runtime_admission.clone();
+    let held = admission.lock().unwrap();
+    let original_image = image_a_payload();
+    let started = Instant::now();
+    assert_eq!(
+        probe.controller.borrow_mut().submit_prompt_with_images(
+            &id,
+            "quarantined payload",
+            vec![original_image.clone()],
+            cx
+        ),
+        Err(CommandFeedback::Deferred)
+    );
+    let original = probe
+        .controller
+        .borrow()
+        .typed_client
+        .as_ref()
+        .unwrap()
+        .original_prompt_handle(&id);
+    probe.owner.worker.borrow_mut().run_once();
+    assert!(matches!(
+        original.try_poll().unwrap(),
+        minipi_api::RequestPoll::Pending
+    ));
+    let mut later_image = original_image.clone();
+    later_image.data = "ZGVm".into();
+    resource.update(cx, |r, _| {
+        r.set_draft(DraftMode::Prompt, "later dirty".into());
+        r.set_draft_images(DraftMode::Prompt, vec![later_image.clone()]);
+        r.set_draft(DraftMode::FollowUp, "other slot".into());
+    });
+    drop(held);
+    probe.owner.worker.borrow_mut().pump();
+    let physical_jobs = std::mem::take(&mut *probe.owner.jobs.lock().unwrap());
+    assert!(
+        !physical_jobs.is_empty(),
+        "physical quarantine stop producer remains held"
+    );
+    probe.controller.borrow_mut().adopt(cx);
+    assert!(matches!(
+        resource.read_with(cx, |r, _| r.runtime_state().clone()),
+        RuntimeState::Crashed { .. }
+    ));
+    assert_eq!(
+        resource.read_with(cx, |r, _| r.typed_observation().unwrap().lease.clone()),
+        Some(lease.clone())
+    );
+    assert!(matches!(
+        original.try_poll().unwrap(),
+        minipi_api::RequestPoll::Pending
+    ));
+    // Real unchanged30s prompt deadline. No synthetic clock or deadline renewal.
+    while started.elapsed() < std::time::Duration::from_secs(31) {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    probe.owner.worker.borrow_mut().pump();
+    probe.controller.borrow_mut().adopt(cx);
+    assert!(
+        matches!(original.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::DeadlineExceeded)
+    );
+    resource.read_with(cx, |r, _| {
+        assert_eq!(r.drafts().prompt, "later dirty\n\nquarantined payload");
+        assert_eq!(
+            r.draft_images(DraftMode::Prompt),
+            &[later_image.clone(), original_image.clone()]
+        );
+        assert_eq!(r.drafts().follow_up, "other slot");
+        assert_eq!(r.typed_observation().unwrap().lease, Some(lease.clone()));
+    });
+    for job in physical_jobs {
+        job();
+    }
+    probe.owner.worker.borrow_mut().pump();
+    probe.controller.borrow_mut().adopt(cx);
+    assert_eq!(
+        resource.read_with(cx, |r, _| r.drafts().prompt.clone()),
+        "later dirty\n\nquarantined payload"
+    );
+    assert_eq!(
+        resource.read_with(cx, |r, _| r.draft_images(DraftMode::Prompt).len()),
+        2
+    );
+    let runtime = probe.owner.runtime.lock().unwrap();
+    assert_eq!(runtime.start_calls, 1);
+    assert!(
+        runtime
+            .commands
+            .iter()
+            .all(|command| command["type"] != "prompt")
+    );
+}
+
+#[gpui_kit::test]
+fn continue_prompt_real_sync_failure_recovers_payload_and_preserves_other_slots(
+    cx: &mut TestAppContext,
+) {
+    use crate::domain::session::DraftMode;
+    for (unknown, edited) in [(false, false), (false, true), (true, false), (true, true)] {
+        let (probe, cx) = probe(cx);
+        let id = SessionId::new("sync-failure-consumer");
+        open(&probe, cx, &id.0);
+        attach(&probe, cx, &id);
+        let resource = resource_entity(&probe, &id);
+        probe.controller.borrow_mut().settings_intent(
+            &id,
+            if unknown {
+                minipi_api::commands::SettingsIntent::Thinking(
+                    minipi_api::commands::ThinkingChoice("off".into()),
+                )
+            } else {
+                minipi_api::commands::SettingsIntent::Refresh
+            },
+            cx,
+        );
+        super::pump_backend(&probe);
+        if unknown {
+            let request = probe
+                .owner
+                .runtime
+                .lock()
+                .unwrap()
+                .request_id_for("set_thinking_level");
+            assert!(
+                !request.is_empty(),
+                "a real setter was accepted before exit"
+            );
+            push_event(&probe, exited(&id, generation(&probe, &id)));
+        } else {
+            let request = probe
+                .owner
+                .runtime
+                .lock()
+                .unwrap()
+                .request_id_for("get_state");
+            push_event(
+                &probe,
+                response_event(
+                    &id,
+                    generation(&probe, &id),
+                    Some(&request),
+                    "get_state",
+                    false,
+                    None,
+                    Some("actual refresh failed"),
+                ),
+            );
+        }
+        drain_all(&probe, cx);
+        assert!(resource.read_with(cx, |r, _| {
+            r.settings()
+                .unwrap()
+                .failure
+                .as_ref()
+                .is_some_and(|failure| {
+                    failure.code
+                        == if unknown {
+                            minipi_api::ErrorCode::UnknownOutcome
+                        } else {
+                            minipi_api::ErrorCode::SynchronizationFailed
+                        }
+                })
+        }));
+        let original_image = image_a_payload();
+        let mut later_image = original_image.clone();
+        later_image.data = "ZGVm".into();
+        assert_eq!(
+            probe.controller.borrow_mut().submit_prompt_with_images(
+                &id,
+                "unsent",
+                vec![original_image.clone()],
+                cx
+            ),
+            Err(CommandFeedback::Deferred)
+        );
+        let original = probe
+            .controller
+            .borrow()
+            .typed_client
+            .as_ref()
+            .unwrap()
+            .original_prompt_handle(&id);
+        resource.update(cx, |r, _| {
+            r.drafts_mut().prompt = if edited {
+                "later edit".into()
+            } else {
+                String::new()
+            };
+            r.drafts_mut().follow_up = "other slot".into();
+            r.drafts_mut().steer = "steer slot".into();
+            r.set_draft_images(
+                DraftMode::Prompt,
+                if edited {
+                    vec![later_image.clone()]
+                } else {
+                    vec![]
+                },
+            );
+            r.set_draft_images(DraftMode::FollowUp, vec![later_image.clone()]);
+            r.set_draft_images(
+                DraftMode::Steer,
+                vec![original_image.clone(), later_image.clone()],
+            );
+        });
+        drain_all(&probe, cx);
+        assert!(matches!(
+            original.try_poll().unwrap(),
+            minipi_api::RequestPoll::Ready(Err(_))
+        ));
+        assert_eq!(
+            resource.read_with(cx, |r, _| r.drafts().prompt.clone()),
+            if edited {
+                "later edit\n\nunsent"
+            } else {
+                "unsent"
+            }
+        );
+        assert_eq!(
+            resource.read_with(cx, |r, _| r.drafts().follow_up.clone()),
+            "other slot"
+        );
+        for _ in 0..2 {
+            drain_all(&probe, cx);
+            resource.read_with(cx, |r, _| {
+                assert_eq!(
+                    r.drafts().prompt,
+                    if edited {
+                        "later edit\n\nunsent"
+                    } else {
+                        "unsent"
+                    }
+                );
+                assert_eq!(
+                    r.draft_images(DraftMode::Prompt),
+                    if edited {
+                        vec![later_image.clone(), original_image.clone()]
+                    } else {
+                        vec![original_image.clone()]
+                    }
+                );
+                assert_eq!(r.drafts().follow_up, "other slot");
+                assert_eq!(r.draft_images(DraftMode::FollowUp), &[later_image.clone()]);
+                assert_eq!(r.drafts().steer, "steer slot");
+                assert_eq!(
+                    r.draft_images(DraftMode::Steer),
+                    &[original_image.clone(), later_image.clone()]
+                );
+            });
+        }
+        assert_eq!(
+            probe.controller.borrow().feedback(&id),
+            Some(&CommandFeedback::Busy)
+        );
+        let panel = probe.controller.borrow().panel(&id).unwrap().clone();
+        assert!(panel.read_with(cx, |panel, _| {
+            panel
+                .command_notice_text()
+                .is_some_and(|text| text.contains("Refresh or retry"))
+        }));
+        let runtime = probe.owner.runtime.lock().unwrap();
+        assert_eq!(runtime.start_calls, 1);
+        assert!(
+            runtime
+                .commands
+                .iter()
+                .all(|command| command["type"] != "prompt")
+        );
+    }
 }
 
 /// A transient supervisor lock defers the prompt until delivery can succeed.
@@ -1134,7 +1512,11 @@ fn reopening_a_session_focuses_the_retained_tab_without_a_second_runtime(cx: &mu
         .command_types();
     assert_eq!(
         command_types,
-        vec!["get_state".to_owned(), "get_entries".to_owned()]
+        vec![
+            "get_state".to_owned(),
+            "get_available_thinking_levels".to_owned(),
+            "get_entries".to_owned()
+        ]
     );
 }
 
@@ -1250,7 +1632,6 @@ fn composer_send_routes_to_the_draft_slot_owned_by_its_delivery_mode(cx: &mut Te
 }
 
 #[gpui_kit::test]
-#[ignore = "B5: prompt admission refusal and its in-flight request table moved to minipi_backend::backend::prompt; needs authority-owner port"]
 fn a_refused_send_keeps_the_draft_and_registers_no_pending_request(cx: &mut TestAppContext) {
     let (probe, cx) = probe(cx);
     let id = SessionId::new("session-1");
@@ -1266,12 +1647,23 @@ fn a_refused_send_keeps_the_draft_and_registers_no_pending_request(cx: &mut Test
             capacity: 256,
         });
 
-    let error = probe
+    let admission = probe
         .controller
         .borrow_mut()
         .submit_prompt(&id, "half typed", cx)
-        .expect_err("a full queue refuses the prompt");
-    assert_eq!(error, CommandFeedback::Backpressure);
+        .expect_err("typed admission returns a pending observer");
+    assert_eq!(admission, CommandFeedback::Deferred);
+    let original = probe
+        .controller
+        .borrow()
+        .typed_client
+        .as_ref()
+        .unwrap()
+        .original_prompt_handle(&id);
+    drain_all(&probe, cx);
+    assert!(
+        matches!(original.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::Backpressure)
+    );
     assert_eq!(
         probe.controller.borrow().feedback(&id),
         Some(&CommandFeedback::Backpressure)
@@ -1303,41 +1695,60 @@ fn a_refused_send_keeps_the_draft_and_registers_no_pending_request(cx: &mut Test
 }
 
 #[gpui_kit::test]
-#[ignore = "B5: raw runtime sends and the busy-mutex feedback path moved to minipi_backend::sessions::service::RuntimeService::send_command; needs authority-owner port"]
 fn a_busy_runtime_mutex_reports_feedback_instead_of_blocking(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt as _;
     let (probe, cx) = probe(cx);
     let id = SessionId::new("session-1");
     open(&probe, cx, "session-1");
     attach(&probe, cx, &id);
 
-    let runtime = probe.owner.runtime.clone();
-    let guard = runtime.lock().expect("held by another thread");
-    // B5: raw runtime sends are gone; typed Backend admission is the closest
-    // owner, and it must not stall a frame on a busy supervisor mutex.
-    let workspace = probe
-        .controller
-        .borrow()
-        .typed_client_scope()
-        .expect("bound Backend scope")
-        .0
-        .clone();
-    let handle = probe
-        .controller
-        .borrow()
-        .typed_backend_handle()
-        .expect("bound Backend authority");
-    let admitted = handle.command(minipi_api::Command::EnsureSessionRuntime {
-        session: minipi_api::SessionKey {
-            workspace,
-            session: id.clone(),
-        },
-    });
-    assert!(
-        admitted.is_ok(),
-        "a busy supervisor mutex must not stall admission"
+    let resource = resource_entity(&probe, &id);
+    let identity = resource.entity_id();
+    resource.update(cx, |r, _| r.drafts_mut().prompt = "held prompt".into());
+    let admission = probe.owner.runtime_admission.clone();
+    let guard = admission.lock().expect("held by another thread");
+    assert_eq!(
+        probe
+            .controller
+            .borrow_mut()
+            .submit_prompt(&id, "held prompt", cx),
+        Err(CommandFeedback::Deferred)
     );
+    let original = probe
+        .controller
+        .borrow()
+        .typed_client
+        .as_ref()
+        .unwrap()
+        .original_prompt_handle(&id);
+    probe.controller.borrow_mut().tick();
+    probe.controller.borrow_mut().adopt(cx);
+    assert!(matches!(
+        original.try_poll().unwrap(),
+        minipi_api::RequestPoll::Pending
+    ));
+    cx.update(|window, cx| window.render_frame(cx));
+    resource.update(cx, |r, _| r.drafts_mut().prompt = "later edit".into());
     drop(guard);
-    probe.controller.borrow_mut().advance(cx);
+    drain_all(&probe, cx);
+    assert!(
+        matches!(original.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Ok(minipi_api::CommandResult::Delivered(ref receipt))) if &receipt.request == original.id())
+    );
+    assert_eq!(resource_entity(&probe, &id).entity_id(), identity);
+    assert_eq!(
+        resource.read_with(cx, |r, _| r.drafts().prompt.clone()),
+        "later edit"
+    );
+    let runtime = probe.owner.runtime.lock().unwrap();
+    assert_eq!(
+        runtime
+            .commands
+            .iter()
+            .filter(|c| c["type"] == "prompt")
+            .count(),
+        1
+    );
+    assert_eq!(runtime.last_command()["message"], "held prompt");
     assert_eq!(probe.controller.borrow().feedback(&id), None);
 }
 
@@ -1463,7 +1874,7 @@ fn extension_responses_are_delivered_once_and_expired_dialogs_are_rejected(
         Err(CommandFeedback::NoExtensionRequest)
     );
 
-    // An elapsed dialog clears itself and rejects the late response.
+    // Only a valid answer reaches the Backend's authoritative expiry check.
     push_event(
         &probe,
         super::pi_event(
@@ -1488,16 +1899,23 @@ fn extension_responses_are_delivered_once_and_expired_dialogs_are_rejected(
         resource.read_with(cx, |r, _| r.runtime_state().clone()),
         RuntimeState::WaitingForInput
     );
-    let late = probe
-        .controller
-        .borrow_mut()
-        .respond_to_extension(&id, json!({}), cx);
+    let late =
+        probe
+            .controller
+            .borrow_mut()
+            .respond_to_extension(&id, json!({"confirmed":true}), cx);
+    assert_eq!(
+        late,
+        Ok(()),
+        "the original answer is admitted asynchronously"
+    );
+    drain_all(&probe, cx);
     assert!(
         matches!(
-            &late,
-            Err(CommandFeedback::StartFailed(message)) if message.contains("DeadlineExceeded")
+            probe.controller.borrow().feedback(&id),
+            Some(CommandFeedback::StartFailed(message)) if message.contains("DeadlineExceeded")
         ),
-        "an elapsed dialog is refused with its backend deadline: {late:?}"
+        "an elapsed dialog is refused with its backend deadline"
     );
     probe.controller.borrow_mut().advance(cx);
     probe.controller.borrow_mut().advance(cx);

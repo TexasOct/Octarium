@@ -25,6 +25,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             || self.state.prompts.contains_key(id)
             || self.state.preparations.owns_session(id)
             || self.state.queue_controls.contains_key(id)
+            || self.state.queue_reconciliation.owns_session(id)
             || self
                 .state
                 .opening

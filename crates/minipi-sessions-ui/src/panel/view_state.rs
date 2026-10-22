@@ -29,7 +29,7 @@ impl SessionPanel {
     }
 
     pub fn presentation_snapshot(&self) -> StreamPresentationSnapshot {
-        StreamPresentationSnapshot(self.presentation.borrow().rows.clone())
+        StreamPresentationSnapshot(self.activity_groups.borrow().rows.clone())
     }
 
     /// Current disclosure state owned by this panel's retained resource.

@@ -724,8 +724,9 @@ fn a_mismatched_get_state_identity_quarantines_and_stops_the_generation(cx: &mut
         .controller
         .borrow_mut()
         .submit_prompt(&id, "should not start", cx)
-        .expect("the Backend admits the request");
-    probe.controller.borrow_mut().receive_workers(cx);
+        .expect_err("the UI retains the admitted Backend request as Deferred");
+    probe.controller.borrow_mut().tick();
+    probe.controller.borrow_mut().adopt(cx);
     assert_eq!(
         probe.controller.borrow().feedback(&id),
         Some(&CommandFeedback::Stopping),
@@ -755,7 +756,9 @@ fn a_mismatched_get_state_identity_quarantines_and_stops_the_generation(cx: &mut
 }
 
 #[gpui_kit::test]
-fn identity_mismatch_ignores_already_queued_history_response(cx: &mut TestAppContext) {
+fn fresh_refresh_identity_mismatch_preserves_history_and_rejects_overlapping_refresh(
+    cx: &mut TestAppContext,
+) {
     let (probe, cx) = probe(cx);
     let id = SessionId::new("session-1");
     open(&probe, cx, "session-1");
@@ -770,15 +773,21 @@ fn identity_mismatch_ignores_already_queued_history_response(cx: &mut TestAppCon
         assert_eq!(conversation.hidden_history_entries, vec![anchor]);
         assert!(conversation.timeline.is_empty());
     });
-    // The bootstrap receipts already completed. Preserve a real accepted
-    // history read, then issue a fresh state read before either response.
-    refresh_history(&probe, &id, cx);
+    // Submit a genuine new state read; a concurrent refresh cannot supersede
+    // this single-flight operation. Pending-history quarantine is also tested
+    // at the Backend owner where both original receipts can be retained.
     let prior_state = probe
         .owner
         .runtime
         .lock()
         .unwrap()
         .request_id_for("get_state");
+    probe.controller.borrow_mut().settings_intent(
+        &id,
+        minipi_api::commands::SettingsIntent::Refresh,
+        cx,
+    );
+    drain_all(&probe, cx);
     let fresh_state = probe
         .owner
         .backend

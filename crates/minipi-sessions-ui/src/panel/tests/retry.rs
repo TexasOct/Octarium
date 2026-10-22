@@ -1,6 +1,6 @@
 use super::{
     Rc, RefCell, SessionPanel, SessionResource, TestAppContext, TimelineItem, VisualTestContext,
-    activate, focus_composer, paint, visible_draft,
+    activate, focus_composer, paint_revealed as paint, visible_draft,
 };
 use crate::domain::DiagnosticOrigin;
 use crate::resource::fixture::PresentationSource;

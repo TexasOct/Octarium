@@ -2,7 +2,7 @@
 
 ## Scope
 
-Use this contract when changing native window options, pane headers, or window controls in `crates/minipi-ui/src/ui/shell/chrome.rs`, `crates/minipi-ui/src/ui/shell/layout.rs`, and `crates/minipi-ui/src/ui/launch.rs`. The public `crates/minipi-ui/src/ui.rs` remains a facade. The application has no extra global title-bar row: Sessions, Conversation, and Workspace headers share the top edge.
+Use this contract when changing native window options or shell controls in `crates/minipi-shell-ui/src/chrome.rs` and `crates/minipi-shell-ui/src/view.rs`. The shell owns the workspace controls inside the center resizable column; Dock tabs stay with their panes. The unified HTML reference is `docs/previews/index.html` with `workspace-m3.css`.
 
 The project currently locks `gpui-kit`, `gpui-component` and registry `gpui-base`
 to 0.7.0, and `gpui-pre` to 0.3.7. Preserve the exact UI dev dependency with
@@ -12,9 +12,12 @@ locked dependency source again before changing these APIs after an upgrade.
 ## Window and placement contract
 
 - `app_window_options()` uses `gpui_kit::component::TitleBar::window_options()` on macOS and Windows, and `WindowOptions::default()` elsewhere. The former hides the native title-bar background and enables app-owned movement on macOS. On macOS it also overrides `traffic_light_position` so the three window buttons share the pane header's control-row centre line. `TitleBar::window_options` passes y = 9, which centres them on a platform title bar; this app's header is taller, so the origin becomes `centre - 10` because AppKit's standard window-button frame is 20 pt tall. Keep `MACOS_TRAFFIC_LIGHT_X` at the kit's 9 and change only the vertical origin when the header geometry changes.
-- `ChromePlacement::for_workspace_shell(navigator_visible, files_visible)` assigns the macOS traffic-light inset to Sessions when the navigator is visible, otherwise Conversation. Windows controls belong to Workspace when Files are visible, otherwise Conversation. Conversation always remains visible.
+- The workspace header and Dock live in the same center resizable column. The left drawer toggle leads this header and the right drawer toggle mirrors it at its right end. Do not simulate their alignment with a persisted drawer-width padding: their parent supplies the live width during a drag. Both stay available with their drawer closed. When the navigator is closed, reserve the macOS traffic-light inset only outside fullscreen.
 - Keep the macOS traffic-light inset clear of application controls. Errors float as the shell toast stack in the window's bottom-right corner (see [UI module guidelines](./ui-module-guidelines.md)); never insert a banner above these headers, and render only the derived background-input notice below the Conversation header.
-- Only the dedicated flexible spacer in a header is a window-drag region. The Sessions and Conversation headers each render one. The Workspace shell adds a header only alongside native window controls; its sidebar owns a separate menu card above the content card. The sidebar menu is not draggable chrome. Do not mark a whole header, button, resize handle, text input, or session row as draggable chrome.
+- Only the dedicated flexible spacer in the workspace header is a window-drag region. There is one, `conversation-window-drag-region`. The right drawer owns its menu and content cards in a separate resizable column. Do not mark the menu, a whole header, button, resize handle, text input, or session row as draggable chrome.
+- The top band has no create-session plus or settings button. Host creation controls remain in their existing owners. Settings emits `ShellAction::OpenSettings` from a fixed footer at the bottom of the left drawer. With that drawer closed, reopen it to reach the footer; the footer does not move into workspace chrome.
+- The title beside the left toggle shows the active workspace name from the window-owned navigator's registry projection. Workspace selection and rename refresh it; session selection does not change it. With no active workspace it falls back to `MiniPi`. Long names truncate within the existing 240 px title allocation.
+- On macOS, `Window::is_fullscreen()` removes the navigator's titlebar clearance: its retained container starts one `MAIN_CHROME_HEIGHT` higher, keeping its bottom and settings footer fixed. Projects then occupy the former traffic-light space. The center pane and right drawer keep their headers and geometry. Leaving fullscreen restores clearance. The navigator and its scroll state are retained through both transitions.
 
 ## Platform input behavior
 
@@ -33,53 +36,48 @@ create a private one. When the group's container changes size the kit rescales e
 panel proportionally, and a panel's recorded size then overrides the `.size(..)`
 passed on later renders. A window resize would therefore move both drawers, and
 `.flex_none()` alone does not prevent it because the rescale rewrites each panel's
-flex basis. `AppView::render` compares the state's sizes against
+flex basis. `ShellView::render` compares the state's sizes against
 `ShellPanelPreferences` and calls `ResizableState::resize_panel` to put every visible
-drawer back, letting the conversation pane absorb the difference. Keep that restore;
-`a_rescaled_drawer_returns_to_its_persisted_width` drives the same mutation the kit
-performs.
+drawer back, letting the conversation pane absorb the difference. Keep that restore.
 
-Skip the restore while a divider handle is pressed or dragging. `ShellState::divider_held`
+Skip the restore while a divider handle is pressed or dragging. `ShellView::divider_held`
 records whether any handle's `ResizeHandleContext::is_active` was true in the last layout,
 because `ResizableState::resizing_panel_ix` is private. The group draws one handle per
-divider, so the appearance callback must not overwrite the flag: `AppView::render`
+divider, so the appearance callback must not overwrite the flag: `ShellView::render`
 snapshots the previous frame's value, clears the flag, and each callback ORs its own
 state into it. A plain overwrite let the resting right handle clear the flag the dragged
 left handle had just set, and the restore then snapped the rail back every frame, which
 is the locked-drawer regression. `on_resize` is the only path that writes drawer widths
 into the preferences and it fires on drag-end, so the restore never persists a rescaled
-value. `dragging_the_divider_still_resizes_a_drawer` guards this.
+value. `workspace_header_and_drawer_menu_follow_live_divider_widths` holds each
+divider through intermediate frames, checks actual size changes and header/content
+alignment, then verifies drag-end persistence. Both headers inherit their own
+panel's live width; neither uses persisted widths to simulate its position.
 
 ## Narrow headers
 
-Pane widths can shrink while platform control widths remain fixed. Make header titles shrinkable with `min_w_0().truncate()` and keep button groups and native controls non-shrinking. The header drag spacer reserves at least 88 px on macOS and 48 px on Windows. The Sessions rail is 280 px at its minimum and carries the 80 px traffic-light inset plus two compact controls (appearance and language), which leaves the spacer 96 px there; the Conversation pane is never narrower than 480 px, so its spacer is far larger. A lower floor is acceptable because the spacer is the only draggable chrome and 88 px stays comfortably grabbable. The Sessions header removes right padding when it owns the macOS 80 px traffic-light inset; a visible Windows control group sits at the top and outer right edge without vertical or right header padding.
+Pane widths can shrink while platform control widths remain fixed. Make header titles shrinkable with `min_w_0().truncate()` and keep button groups and native controls non-shrinking. The single drag spacer reserves at least 88 px on macOS and 48 px on Windows. The navigator has a 280 px minimum and the center pane a 480 px minimum; its settings footer is outside the scrollable navigation content.
 
 ## Header controls and spacing
 
-Pane headers share the top edge and use `min_h(TITLE_BAR_HEIGHT)` plus
-`pt(theme::spacing::SM)`. The Conversation row also pins
-`h(sizing::PANE_HEADER_HEIGHT)` and `flex_shrink_0()` to reserve 40 px alongside
-the detached sidebar menu. Without that allocation, rem-sized compact controls
-can reduce the row to 36 px in a virtual window while the pixel-sized sidebar
-menu remains 32 px. Only the top inset is padding inside the row; the matching
-gap below the controls is supplied by whatever sits under the header. Every
-pane's content starts 8 px below its header: the conversation dock through its
-own inset, and the rail through `pt(spacing::SM)` on `workspace-project-list`.
+The native band reserves `MAIN_CHROME_HEIGHT` (42 px), with an 8 px top step.
+Pane wrappers begin at `main_chrome_strip_height()` (46 px); the Dock and
+right drawer add their own card insets. The preview uses a 48 px band. Both
+implementations align the left and right drawer toggles within the workspace
+band and reserve traffic-light clearance in ordinary macOS windows.
 
-The rail also insets its header and list by `spacing::SM`, and each navigator row adds `spacing::XS`, so project and workspace cards sit `spacing::MD` (12 px) from the window edge while the Projects heading sits 20 px in. Keep those navigator insets aligned with `docs/previews/workspace-m3-prototype.html`; the prototype is the visual reference for the rail, and a change on one side belongs on the other.
+The rail also insets its header and list by `spacing::SM`, and each navigator row adds `spacing::XS`, so project and workspace cards sit `spacing::MD` (12 px) from the window edge while the Projects heading sits 20 px in. Keep those navigator insets aligned with `docs/previews/index.html`; the preview follows the native implementation, and a change on one side belongs on the other.
 
-The Workspace shell draws no header row while it hosts no native window controls.
-The sidebar instead owns a detached menu card at an 8 px top inset, 32 px high,
-then an 8 px gap and a flexible content card. On macOS this puts the lower
-card's top and bottom level with the entire center dock card. On Windows the
-shell's separate row still carries Min/Max/Close above the sidebar, and its
-spacer uses `MACOS_WORKSPACE_DRAG_MIN_WIDTH`.
+The right drawer's menu and flexible content card share its resizable column,
+with an 8 px gap between the cards. The center header and Dock likewise share
+the center column. Platform controls remain with the center header. Neither
+drawer content nor the navigation footer becomes a draggable region.
 
-The collapsed-rail toggle (`toggle-sessions`) leads the Conversation header, before its drag region, so it keeps its place when the rail collapses. It toggles `ShellPanelPreferences::session_visible` and swaps `IconName::PanelLeftClose` for `PanelLeftOpen`. The rail owns the appearance and language controls; while the rail is collapsed, `render_rail_controls` renders them in the Conversation header so neither becomes unreachable. The files toggle (`toggle-workspace-files`) mirrors it at the right end with `PanelRightClose` / `PanelRightOpen`. Neither toggle takes `.selected()` or `.toggled()`: the paired icons carry the state, and a primary-tinted fill would read worse in one of the two themes.
+The left toggle (`toggle-sessions`) updates `ShellPanelPreferences::session_visible` and swaps `IconName::PanelLeftClose` for `PanelLeftOpen`. The files toggle (`toggle-workspace-files`) mirrors it with `PanelRightClose` / `PanelRightOpen`. Neither toggle takes `.selected()` or `.toggled()`: the paired icons carry the state. Appearance and language are reached through the footer's unified settings dialog.
 
 ## Verification
 
-- Unit-test all four Sessions/Workspace visibility combinations against `ChromePlacement` and confirm target-specific window options.
+- Unit-test all four Sessions/Workspace visibility combinations, workspace toggle placement, footer settings actions, and target-specific window options. Verify macOS fullscreen entry and exit reclaim only navigator clearance while retaining its footer and center geometry.
 - Run the workspace formatter, all-target check, strict Clippy and tests in [Directory Structure](./directory-structure.md). A Cargo build lock or timeout is inconclusive, not a pass or a code failure.
-- On macOS, test dragging each available spacer, double click, traffic lights, buttons, pane resizing, session sorting, and narrow sidebars. The flexible spacer in the Sessions and Conversation headers is at least 88 px wide; the file pane contributes none. Confirm the traffic lights sit level with the header controls; `window_options_match_platform_chrome_strategy` asserts the relation arithmetically, not the literal origin.
+- On macOS, test the band's dedicated drag spacer, double click, traffic lights, buttons, pane resizing, session sorting, and narrow sidebars. The spacer is at least 88 px wide. Confirm ordinary-window traffic lights sit level with the header controls; `window_options_match_platform_chrome_strategy` asserts the relation arithmetically, not the literal origin. Virtual fullscreen tests prove layout decisions; actual desktop transitions require separate observation.
 - On Windows, repeat the same interactions and inspect the Min/Max/Restore/Close hitboxes at minimum pane widths, maximized and fullscreen. A macOS build cannot prove Windows native hit testing.

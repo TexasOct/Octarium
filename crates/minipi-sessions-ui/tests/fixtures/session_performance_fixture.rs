@@ -9,8 +9,8 @@ fn percentile(samples: &[Duration], percentile: usize) -> Duration {
 
 #[gpui_kit::test]
 fn session_performance_fixture(cx: &mut TestAppContext) {
-    use crate::pi::protocol::{ContentBlock, MessageRole, NormalizedMessage};
     use crate::panel::SessionPanel;
+    use crate::pi::protocol::{ContentBlock, MessageRole, NormalizedMessage};
 
     let (probe, cx) = probe(cx);
     let backgrounds = [
@@ -40,8 +40,6 @@ fn session_performance_fixture(cx: &mut TestAppContext) {
         }
     }
     probe.owner.runtime.lock().unwrap().queue_poll(seeded);
-    assert!(probe.controller.borrow_mut().request_poll());
-    assert!(run_next_job(&probe));
     // Bounded: advance the real Backend worker until both backgrounds adopted
     // every seeded row. No fabricated chronology and no wall-clock sleeps.
     let adopted = |cx: &mut VisualTestContext| {
@@ -52,20 +50,19 @@ fn session_performance_fixture(cx: &mut TestAppContext) {
             })
         })
     };
-    for _ in 0..64 {
-        run_jobs(&probe);
-        probe.controller.borrow_mut().drain(cx);
+    for _ in 0..(backgrounds.len() * 2_000).div_ceil(EVENT_QUOTA) + 8 {
+        drain_all(&probe, cx);
         if adopted(cx) {
             break;
         }
     }
     for id in &backgrounds {
         assert_eq!(
-            resource_entity(&probe, id)
-                .read_with(cx, |r, _| r.conversation()
-                    .expect("adopted history")
-                    .timeline
-                    .len()),
+            resource_entity(&probe, id).read_with(cx, |r, _| r
+                .conversation()
+                .expect("adopted history")
+                .timeline
+                .len()),
             2_000
         );
     }
@@ -117,10 +114,14 @@ fn session_performance_fixture(cx: &mut TestAppContext) {
         ));
     }
     probe.owner.runtime.lock().unwrap().queue_poll(stream);
+    // The last seeded poll has a distinct accounting-maintenance turn before
+    // another poll may be scheduled. Retire it through the real worker first.
+    probe.controller.borrow_mut().tick();
     assert!(probe.controller.borrow_mut().request_poll());
     assert!(run_next_job(&probe));
     let mut stream_drains = 0;
     for _ in 0..32 {
+        probe.controller.borrow_mut().tick();
         probe.root.update_in(cx, |_, _, cx| {
             probe.controller.borrow_mut().drain_with_budget(
                 Duration::from_secs(10),
@@ -133,8 +134,7 @@ fn session_performance_fixture(cx: &mut TestAppContext) {
         if resource_entity(&probe, &active).read_with(cx, |r, _| {
             r.conversation()
                 .is_some_and(|conversation| conversation.timeline.len() == 256)
-        })
-        {
+        }) {
             break;
         }
     }

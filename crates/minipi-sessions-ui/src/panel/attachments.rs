@@ -536,31 +536,16 @@ impl SessionPanel {
         div()
             .id(id)
             .test_support()
-            .aria_label(name.clone())
+            .aria_label(name)
             .relative()
             .w(px(104.))
             .h(px(88.))
-            .pb(px(18.))
             .flex_shrink_0()
             .rounded(theme::shape::ROW)
             .bg(tokens.surface_container_low)
             .border_1()
             .border_color(tokens.outline_variant)
             .overflow_hidden()
-            .child(
-                div()
-                    .absolute()
-                    .bottom(px(0.))
-                    .left(px(0.))
-                    .w_full()
-                    .h(px(18.))
-                    .px(theme::spacing::XS)
-                    .truncate()
-                    .text_size(theme::typography::LABEL_SMALL.size)
-                    .text_color(tokens.on_surface_variant)
-                    .bg(tokens.surface_container_low)
-                    .child(name),
-            )
     }
 
     fn attachment_status(

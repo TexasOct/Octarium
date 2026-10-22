@@ -6,6 +6,8 @@ use gpui_kit::{AppContext, ParentElement, Styled, TestAppContext, div};
 use minipi_api::identity::ResourceKey;
 use minipi_api::*;
 use std::sync::{Arc, Mutex};
+#[path = "selected_controls/files.rs"]
+mod file_controls;
 
 struct Controlled(ServiceId);
 impl Backend for Controlled {
@@ -70,6 +72,8 @@ impl minipi_files_ui::client::FilePolicyFactory for Files {
 }
 #[derive(Default)]
 struct Spy {
+    syntax_directory: Option<std::path::PathBuf>,
+    files: Option<Arc<dyn minipi_files_ui::client::FilePolicyFactory>>,
     empty_sessions: bool,
     navigation_removals: usize,
     navigation_removal_failure: Option<bool>,
@@ -206,7 +210,13 @@ impl SelectedBinding<Resources> for Binding {
         .map_err(|e| e.to_string())?;
         let files = minipi_files_ui::FilesSurface::new(
             minipi_files_ui::WorkspaceService::new(self.key.workspace.clone(), |_| Ok(vec![])),
-            Arc::new(Files),
+            resources
+                .spy
+                .lock()
+                .unwrap()
+                .files
+                .clone()
+                .unwrap_or_else(|| Arc::new(Files)),
             "Files".into(),
             vec![],
             window,
@@ -337,6 +347,9 @@ struct Resources {
     restored: Option<RestoredWorkspace>,
 }
 impl StartupView for Resources {
+    fn syntax_resource_directory(&self) -> Option<std::path::PathBuf> {
+        self.spy.lock().unwrap().syntax_directory.clone()
+    }
     fn preferences(&self) -> &StartupPreferences {
         &self.preferences
     }
@@ -421,7 +434,7 @@ fn selected_material_uses_closed_catalog_and_admission_error_is_inert(cx: &mut T
             preferences: Preferences {
                 appearance: Default::default(),
                 theme_preset: Default::default(),
-                locale_override: None,
+                locale_override: Some("zh-CN".into()),
             },
             fonts: Default::default(),
             syntax: Default::default(),
@@ -460,8 +473,15 @@ fn selected_material_uses_closed_catalog_and_admission_error_is_inert(cx: &mut T
                 cx,
             )
         });
-        let root =
-            cx.new(|cx| AppView::<Resources, TerminalFixture>::new(shell, settings, window, cx));
+        let root = cx.new(|cx| {
+            AppView::<Resources, TerminalFixture>::new(
+                shell,
+                settings,
+                || minipi_domain::settings::locale::SupportedLocale::EnUs,
+                window,
+                cx,
+            )
+        });
         root.update(cx, |root, cx| {
             root.begin_startup(1, Startup(resources), window, cx)
         });
@@ -487,6 +507,13 @@ fn selected_material_uses_closed_catalog_and_admission_error_is_inert(cx: &mut T
         );
     });
     cx.simulate_resize(gpui_kit::size(gpui_kit::px(1400.), gpui_kit::px(1000.)));
+    root.update_in(cx, |root, window, cx| {
+        root.apply_locale(
+            minipi_domain::settings::locale::SupportedLocale::ZhCn,
+            window,
+            cx,
+        );
+    });
     cx.update(|window, cx| {
         window.render_frame(cx);
         window.click("fixture-new-session", cx);
@@ -501,6 +528,13 @@ fn selected_material_uses_closed_catalog_and_admission_error_is_inert(cx: &mut T
         assert!(features.sessions.read().resource(&id).is_some());
         assert!(features.sessions.read().panel(&id).is_some());
         let panel = features.sessions.read().panel(&id).unwrap().clone();
+        assert_eq!(
+            gpui_kit::component::dock::Panel::tab_name(panel.read(cx), cx)
+                .unwrap()
+                .as_ref(),
+            "新会话",
+            "new panels inherit the already selected locale"
+        );
         let navigator = features
             .navigator
             .clone()
@@ -927,6 +961,7 @@ impl ClosingBackend {
             },
         };
         let state = BackendSnapshot {
+            queue_recoveries: Vec::new(),
             cursor: EventCursor {
                 service: service.clone(),
                 revision: 0,
@@ -1079,6 +1114,7 @@ impl Backend for ClosingBackend {
             Command::PrepareSessionCloseAtBy { .. }
             | Command::CancelSessionClose { .. }
             | Command::CommitSessionClose { .. }
+            | Command::PromptWithImages { .. }
             | Command::SteerSubagentObservation { .. } => {
                 self.pending.lock().unwrap().push_back(request)
             }
@@ -1190,8 +1226,15 @@ fn mounted_app_with_empty(
                 cx,
             )
         });
-        let root =
-            cx.new(|cx| AppView::<Resources, TerminalFixture>::new(shell, settings, window, cx));
+        let root = cx.new(|cx| {
+            AppView::<Resources, TerminalFixture>::new(
+                shell,
+                settings,
+                || minipi_domain::settings::locale::SupportedLocale::EnUs,
+                window,
+                cx,
+            )
+        });
         root.update(cx, |root, cx| {
             root.begin_startup(1, Startup(resources), window, cx)
         });
@@ -1210,6 +1253,289 @@ fn poll_app(
 ) {
     root.update_in(cx, |root, window, cx| root.poll_hosting(window, cx));
     cx.update(|window, cx| window.render_frame(cx));
+}
+
+#[gpui_kit::test]
+fn visible_stream_stays_mounted_through_input_delivery_and_resync(cx: &mut TestAppContext) {
+    let backend = ClosingBackend::new(false);
+    let (root, _, cx) = mounted_app(cx, backend.clone(), None);
+    let id = minipi_domain::SessionId::new("anchor");
+    let (panel, resource) = root.read_with(cx, |root, _| {
+        let sessions = &root.selected.as_ref().unwrap().sessions;
+        (
+            sessions.panel(&id).unwrap(),
+            sessions.read().resource(&id).unwrap(),
+        )
+    });
+    let assert_mounted = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.run_until_parked();
+        poll_app(&root, cx);
+        assert!(panel.read_with(cx, |p, _| p.is_active()));
+        resource.read_with(cx, |r, _| assert!(r.mounts_conversation()));
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("session-conversation").visible());
+        });
+    };
+    assert_mounted(cx);
+    cx.update(|window, cx| panel.read(cx).composer_focus_handle(cx).focus(window, cx));
+    cx.simulate_input("keep streaming after input");
+    assert_mounted(cx);
+    cx.simulate_keystrokes("enter");
+    let request = backend.next();
+    let Command::PromptWithImages { session, text, .. } = &request.payload else {
+        panic!("expected composer prompt, got {:?}", request.payload);
+    };
+    assert_eq!(session.session, id);
+    assert_eq!(text, "keep streaming after input\n");
+    assert_mounted(cx);
+    let receipt = minipi_api::commands::DeliveryReceipt {
+        lease: minipi_api::identity::RuntimeLease {
+            service: backend.service.clone(),
+            session: session.clone(),
+            generation: 1,
+        },
+        request: request.completion.id().clone(),
+        prompt_version: None,
+    };
+    request
+        .completion
+        .complete(Ok(CommandResult::Delivered(receipt)))
+        .unwrap();
+    assert_mounted(cx);
+    let mut snapshot = backend
+        .hub
+        .snapshot_subscribe(std::num::NonZeroUsize::new(32).unwrap(), None)
+        .unwrap()
+        .snapshot;
+    snapshot.sessions[0].runtime = minipi_domain::RuntimeState::Running;
+    snapshot.sessions[0].generation = Some(1);
+    backend
+        .hub
+        .replace_snapshot_and_require_resync(|cursor| {
+            snapshot.cursor = cursor.clone();
+            snapshot
+        })
+        .unwrap();
+    assert_mounted(cx);
+    resource.read_with(cx, |r, _| {
+        assert_eq!(r.runtime_generation(), Some(1));
+        assert_eq!(
+            r.summary().runtime_state,
+            minipi_domain::RuntimeState::Running
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn opening_split_stream_preserves_running_peer_and_live_updates(cx: &mut TestAppContext) {
+    use gpui_kit::component::dock::{DockArea, DockPlacement, InsertTarget};
+    use minipi_domain::session::{
+        conversation::TimelineItem,
+        message::{ContentBlock, MessageRole, NormalizedMessage},
+    };
+
+    let backend = ClosingBackend::new(true);
+    let a = minipi_domain::SessionId::new("anchor");
+    let b = minipi_domain::SessionId::new("B");
+    let mut snapshot = backend
+        .hub
+        .snapshot_subscribe(std::num::NonZeroUsize::new(32).unwrap(), None)
+        .unwrap()
+        .snapshot;
+    let mut second = snapshot.sessions[0].clone();
+    second.key.session = b.clone();
+    second.summary = summary("B");
+    second.runtime = minipi_domain::RuntimeState::Idle;
+    snapshot.sessions.push(second);
+    backend
+        .hub
+        .replace_snapshot_and_require_resync(|cursor| {
+            snapshot.cursor = cursor.clone();
+            snapshot
+        })
+        .unwrap();
+    let (root, _, cx) = mounted_app(cx, backend.clone(), None);
+    let right = root.update_in(cx, |root, window, cx| {
+        let f = root.selected.as_mut().unwrap();
+        f.sessions
+            .open_retained(summary("B"), None, window, cx)
+            .unwrap();
+        f.open_session(&b, None, window, cx).unwrap();
+        let area = f.dock.mount().downcast::<DockArea>().ok().unwrap();
+        let panel_id = |id| {
+            let key = minipi_sessions_ui::session_key(f.dock.registry().scope(), id).unwrap();
+            f.dock.registry().get(&key).unwrap().panel_id(cx)
+        };
+        let aid = panel_id(&a);
+        let bid = panel_id(&b);
+        let left = area
+            .read(cx)
+            .layout(DockPlacement::Center)
+            .unwrap()
+            .find_panel_node(aid)
+            .unwrap();
+        area.update(cx, |area, cx| {
+            area.move_panel(
+                bid,
+                InsertTarget::Split {
+                    node: left,
+                    placement: gpui_kit::base::Placement::Right,
+                    size: None,
+                },
+                window,
+                cx,
+            );
+        });
+        let tree = area.read(cx).layout(DockPlacement::Center).unwrap();
+        let right = tree.find_panel_node(bid).unwrap();
+        assert_ne!(tree.find_panel_node(aid).unwrap(), right);
+        right
+    });
+    cx.run_until_parked();
+    poll_app(&root, cx);
+    root.update_in(cx, |root, window, cx| {
+        root.selected
+            .as_mut()
+            .unwrap()
+            .open_session(&a, None, window, cx)
+            .unwrap();
+    });
+    cx.run_until_parked();
+    poll_app(&root, cx);
+    let panels = root.read_with(cx, |root, _| {
+        let sessions = &root.selected.as_ref().unwrap().sessions;
+        [a.clone(), b.clone()].map(|id| {
+            let panel = sessions.panel(&id).unwrap();
+            let resource = sessions.read().resource(&id).unwrap();
+            (id, panel, resource)
+        })
+    });
+    root.update_in(cx, |root, window, cx| {
+        root.selected
+            .as_mut()
+            .unwrap()
+            .open_session(&b, Some(right), window, cx)
+            .unwrap();
+    });
+    cx.run_until_parked();
+    poll_app(&root, cx);
+    for (id, panel, resource) in &panels {
+        assert!(panel.read_with(cx, |panel, _| panel.is_active()));
+        resource.read_with(cx, |r, _| {
+            assert!(r.is_active(), "visible stream {id:?} must stay active");
+            assert!(r.mounts_conversation());
+        });
+        backend
+            .hub
+            .publish(|state| {
+                let session = state
+                    .sessions
+                    .iter_mut()
+                    .find(|s| s.key.session == *id)
+                    .unwrap();
+                session
+                    .conversation
+                    .timeline
+                    .push(TimelineItem::Message(NormalizedMessage::new(
+                        MessageRole::Assistant,
+                        vec![ContentBlock::Text("live update".into())],
+                        Default::default(),
+                    )));
+                minipi_api::events::BackendEvent::SessionChanged(Box::new(session.clone()))
+            })
+            .unwrap();
+    }
+    poll_app(&root, cx);
+    for (id, panel, resource) in &panels {
+        resource.read_with(cx, |r, _| {
+            assert!(r.mounts_conversation());
+            assert!(r.conversation().unwrap().timeline.iter().any(|item| {
+                matches!(item, TimelineItem::Message(message) if message.plain_text() == "live update")
+            }));
+            if *id == a {
+                assert_eq!(r.summary().runtime_state, minipi_domain::RuntimeState::Running);
+            }
+        });
+        root.read_with(cx, |root, _| {
+            let sessions = &root.selected.as_ref().unwrap().sessions;
+            assert_eq!(sessions.panel(id).unwrap().entity_id(), panel.entity_id());
+            assert_eq!(sessions.read().focused(), Some(&b));
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn painted_idle_session_close_ignores_peer_and_metadata_loading(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt as _;
+    let backend = ClosingBackend::new(true);
+    let id = minipi_domain::SessionId::new("idle");
+    let mut snapshot = backend
+        .hub
+        .snapshot_subscribe(std::num::NonZeroUsize::new(32).unwrap(), None)
+        .unwrap()
+        .snapshot;
+    let mut idle = snapshot.sessions[0].clone();
+    idle.key.session = id.clone();
+    idle.summary = summary("idle");
+    idle.runtime = minipi_domain::RuntimeState::Idle;
+    idle.settings.catalog_loading = true;
+    idle.opening.as_mut().unwrap().history_loading = true;
+    snapshot.sessions.push(idle);
+    backend
+        .hub
+        .replace_snapshot_and_require_resync(|cursor| {
+            snapshot.cursor = cursor.clone();
+            snapshot
+        })
+        .unwrap();
+    let (root, _, cx) = mounted_app(cx, backend.clone(), None);
+    let panel = root.update_in(cx, |root, window, cx| {
+        let f = root.selected.as_mut().unwrap();
+        f.sessions
+            .open_retained(summary("idle"), None, window, cx)
+            .unwrap();
+        f.open_session(&id, None, window, cx).unwrap();
+        f.open_session(&minipi_domain::SessionId::new("anchor"), None, window, cx)
+            .unwrap();
+        f.sessions.panel(&id).unwrap()
+    });
+    poll_app(&root, cx);
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click(("framework-tab-close", panel.entity_id()), cx);
+    });
+    poll_app(&root, cx);
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("session-close-confirm").is_none());
+        assert!(window.try_find("window-close-confirm").is_none());
+    });
+    let token = backend.prepare();
+    poll_app(&root, cx);
+    let commit = backend.next();
+    assert!(
+        matches!(&commit.payload, Command::CommitSessionClose { token: original } if original == &token)
+    );
+    commit
+        .completion
+        .complete(Ok(CommandResult::Applied { revision: 2 }))
+        .unwrap();
+    poll_app(&root, cx);
+    root.read_with(cx, |root, cx| {
+        let f = root.selected.as_ref().unwrap();
+        assert!(f.sessions.panel(&id).is_none());
+        let peer = minipi_domain::SessionId::new("anchor");
+        assert!(f.sessions.panel(&peer).is_some());
+        assert!(
+            f.sessions
+                .read()
+                .resource(&peer)
+                .unwrap()
+                .read_with(cx, |r, _| r.has_active_work())
+        );
+    });
+    assert!(backend.pending.lock().unwrap().is_empty());
 }
 
 #[gpui_kit::test]
@@ -1356,11 +1682,14 @@ fn painted_session_close_keeps_exact_intent_through_cancel_refuse_pending_and_ac
             features.sessions.panel(&id).unwrap().entity_id(),
             panel.entity_id()
         );
+        assert!(features.session_closes.is_empty());
         assert!(
-            features
-                .dock
-                .is_mounted(&features.session_closes[0].registration, cx),
-            "pending original completion keeps the page mounted"
+            !contains_slot(
+                &features.dock,
+                &minipi_domain::workspace::WorkspaceTabKey::session(id.clone()),
+                cx
+            ),
+            "pending cleanup must not keep the confirmed tab mounted"
         );
     });
     commit
@@ -1841,6 +2170,123 @@ struct PendingSessionCommit {
     registration: minipi_ui_framework::PanelRegistration,
 }
 
+#[gpui_kit::test]
+fn confirmed_session_tab_closes_before_cleanup_and_stays_closed_after_timeout(
+    cx: &mut TestAppContext,
+) {
+    let backend = ClosingBackend::new(true);
+    let (root, _, cx) = mounted_app(cx, backend.clone(), None);
+    let pending = pending_session_commit(&root, &backend, cx);
+    poll_app(&root, cx);
+    root.read_with(cx, |root, cx| {
+        let features = root.selected.as_ref().unwrap();
+        assert!(!features.dock.is_mounted(&pending.registration, cx));
+        assert!(!features.dock.is_retained(&pending.registration));
+        assert!(features.session_closes.is_empty());
+        assert!(
+            !features
+                .sessions
+                .read()
+                .backend_close_completed(&pending.intent)
+        );
+        assert!(
+            features
+                .sessions
+                .read()
+                .resource(&minipi_domain::SessionId::new("anchor"))
+                .is_some()
+        );
+    });
+    pending
+        .command
+        .completion
+        .complete(Err(BackendError::new(
+            ErrorCode::DeadlineExceeded,
+            "exact stop deadline exceeded",
+        )))
+        .unwrap();
+    poll_app(&root, cx);
+    root.read_with(cx, |root, cx| {
+        let features = root.selected.as_ref().unwrap();
+        assert!(!features.dock.is_mounted(&pending.registration, cx));
+        assert!(!contains_slot(
+            &features.dock,
+            &minipi_domain::workspace::WorkspaceTabKey::session(minipi_domain::SessionId::new(
+                "anchor"
+            )),
+            cx
+        ));
+        assert!(features.session_closes.is_empty());
+        assert!(
+            !features
+                .sessions
+                .read()
+                .backend_close_completed(&pending.intent)
+        );
+    });
+    assert!(
+        backend.pending.lock().unwrap().is_empty(),
+        "cleanup failure must not replay the commit"
+    );
+    root.update_in(cx, |root, window, cx| {
+        let features = root.selected.as_mut().unwrap();
+        let id = minipi_domain::SessionId::new("anchor");
+        assert!(features.background_closes.contains_key(&id));
+        assert!(features.open_session(&id, None, window, cx).is_err());
+    });
+}
+
+#[gpui_kit::test]
+fn idle_session_tab_closes_while_original_preparation_is_still_pending(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt as _;
+    let backend = ClosingBackend::new(false);
+    let (root, _, cx) = mounted_app(cx, backend.clone(), None);
+    let id = minipi_domain::SessionId::new("anchor");
+    let panel = root.read_with(cx, |root, _| {
+        root.selected.as_ref().unwrap().sessions.panel(&id).unwrap()
+    });
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click(("framework-tab-close", panel.entity_id()), cx);
+    });
+    poll_app(&root, cx);
+    root.read_with(cx, |root, cx| {
+        let features = root.selected.as_ref().unwrap();
+        assert!(!contains_slot(
+            &features.dock,
+            &minipi_domain::workspace::WorkspaceTabKey::session(id.clone()),
+            cx
+        ));
+        assert!(features.session_closes.is_empty());
+        assert!(features.sessions.read().resource(&id).is_some());
+    });
+    // Workspace transitions must keep driving already dismissed cleanup.
+    root.update(cx, |root, _| root.switching = true);
+    let token = backend.prepare();
+    poll_app(&root, cx);
+    let commit = backend.next();
+    assert!(
+        matches!(commit.payload, Command::CommitSessionClose { token: original } if original == token)
+    );
+    commit
+        .completion
+        .complete(Ok(CommandResult::Applied { revision: 3 }))
+        .unwrap();
+    poll_app(&root, cx);
+    root.read_with(cx, |root, _| {
+        assert!(
+            root.selected
+                .as_ref()
+                .unwrap()
+                .sessions
+                .read()
+                .resource(&id)
+                .is_none()
+        )
+    });
+    root.update(cx, |root, _| root.switching = false);
+}
+
 /// Enter the production painted Close/Confirm path and hold the original
 /// service receipt. Tests below vary placement only after commit admission.
 fn pending_session_commit(
@@ -1860,7 +2306,8 @@ fn pending_session_commit(
     let token = backend.prepare();
     poll_app(root, cx);
     cx.update(|window, cx| window.click("session-close-confirm", cx));
-    poll_app(root, cx);
+    // Capture the original registration before the next hosting pass dismisses
+    // it. The tests can then race layout changes with local UI retirement.
     let command = backend.next();
     assert!(
         matches!(&command.payload, Command::CommitSessionClose { token: original } if original == &token)
@@ -2476,6 +2923,23 @@ fn mounted_native_app(
     backend: Arc<ClosingBackend>,
     terminal: Option<Arc<TerminalFixture>>,
 ) -> MountedNativeApp {
+    mounted_native_app_with_files(cx, backend, terminal, None)
+}
+fn mounted_native_app_with_files(
+    cx: &mut TestAppContext,
+    backend: Arc<ClosingBackend>,
+    terminal: Option<Arc<TerminalFixture>>,
+    files: Option<Arc<dyn minipi_files_ui::client::FilePolicyFactory>>,
+) -> MountedNativeApp {
+    mounted_native_app_with_syntax(cx, backend, terminal, files, None)
+}
+fn mounted_native_app_with_syntax(
+    cx: &mut TestAppContext,
+    backend: Arc<ClosingBackend>,
+    terminal: Option<Arc<TerminalFixture>>,
+    files: Option<Arc<dyn minipi_files_ui::client::FilePolicyFactory>>,
+    syntax_directory: Option<std::path::PathBuf>,
+) -> MountedNativeApp {
     use std::{cell::RefCell, rc::Rc};
     cx.update(|cx| {
         gpui_kit::init(cx);
@@ -2485,6 +2949,8 @@ fn mounted_native_app(
     let spy = Arc::new(Mutex::new(Spy {
         backend: Some(backend.clone()),
         terminal,
+        files,
+        syntax_directory,
         ..Default::default()
     }));
     let resources = Resources {
@@ -2554,7 +3020,13 @@ fn mounted_native_app(
                     )
                 });
                 let root = cx.new(|cx| {
-                    AppView::<Resources, TerminalFixture>::new(shell, settings, window, cx)
+                    AppView::<Resources, TerminalFixture>::new(
+                        shell,
+                        settings,
+                        || minipi_domain::settings::locale::SupportedLocale::EnUs,
+                        window,
+                        cx,
+                    )
                 });
                 root.update(cx, |root, cx| {
                     root.begin_startup(1, Startup(resources), window, cx)
@@ -3490,12 +3962,9 @@ fn drawer_subagents_menu_acquires_the_browser_before_any_panel_is_open(cx: &mut 
     let (root, _, cx) = mounted_app_with_empty(cx, backend.clone(), None, true);
     poll_app(&root, cx);
     assert_empty_browser_sessions(&root, &backend, cx);
-    let title = root.read_with(cx, |root, cx| {
-        root.selected.as_ref().unwrap().chrome_title(cx)
-    });
     cx.update(|window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find("chrome-title").label(), Some(title.as_str()));
+        assert_eq!(window.find("chrome-title").label(), Some("MiniPi"));
         assert!(window.try_find("open-subagents").is_none());
         window.click("toggle-workspace-files", cx);
         window.render_frame(cx);

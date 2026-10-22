@@ -71,6 +71,8 @@ pub type EventReadyWake = Arc<dyn Fn() + Send + Sync>;
 pub(super) struct EventSender {
     sender: SyncSender<RuntimeEvent>,
     wake: Arc<Mutex<Option<EventReadyWake>>>,
+    queue_response_pins: Arc<Mutex<HashMap<(SessionId, u64), usize>>>,
+    producer_owner_alive: Arc<AtomicBool>,
 }
 
 impl fmt::Debug for EventSender {
@@ -80,6 +82,20 @@ impl fmt::Debug for EventSender {
 }
 
 impl EventSender {
+    fn protects_generation(&self, id: &SessionId, generation: u64) -> bool {
+        self.producer_owner_alive.load(Ordering::Acquire)
+            && self
+                .queue_response_pins
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .contains_key(&(id.clone(), generation))
+    }
+    pub(super) fn protects_response(&self, event: &RuntimeEvent) -> bool {
+        matches!(
+            &event.kind,
+            RuntimeEventKind::Record(DecodedRecord::Response(_))
+        ) && self.protects_generation(&event.session_id, event.generation)
+    }
     fn notify(&self) {
         // Never invoke client code under the callback lock. Replacing or
         // removing a callback is safe even while a producer is notifying.
@@ -329,6 +345,9 @@ pub struct RuntimeSupervisor {
     /// other sessions retain theirs until poll/release. MAX_RUNTIME_SLOTS caps
     /// the number of sessions and outstanding I/O threads.
     completions: HashMap<SessionId, Vec<RuntimeEvent>>,
+    /// Reserved before destructive effects. A true barrier is written only by
+    /// poll after actual reader/writer join and draining their shared receiver.
+    queue_response_custody: HashMap<(SessionId, u64), bool>,
 }
 
 impl RuntimeSupervisor {
@@ -343,11 +362,14 @@ impl RuntimeSupervisor {
             pending: HashMap::new(),
             next_request_id: 1,
             event_tx: EventSender {
+                producer_owner_alive: Arc::new(AtomicBool::new(true)),
+                queue_response_pins: Default::default(),
                 sender: event_tx,
                 wake: Arc::new(Mutex::new(None)),
             },
             event_rx,
             completions: HashMap::new(),
+            queue_response_custody: HashMap::new(),
         }
     }
 
@@ -616,7 +638,9 @@ impl RuntimeSupervisor {
                     Ok(0) => break,
                     #[cfg(unix)]
                     Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                        if stdout_reaped.load(Ordering::Acquire) {
+                        if stdout_reaped.load(Ordering::Acquire)
+                            && !stdout_events.protects_generation(&stdout_session, generation)
+                        {
                             break;
                         }
                         thread::sleep(WORKER_POLL_INTERVAL);
@@ -647,6 +671,13 @@ impl RuntimeSupervisor {
                                     kind,
                                 },
                             ) {
+                                if stdout_events.protects_generation(&stdout_session, generation) {
+                                    // A dropped non-response must not discard a
+                                    // following response in this decoded chunk.
+                                    // Protected responses themselves backpressure.
+                                    stdout_dropped.fetch_add(1, Ordering::Relaxed);
+                                    continue;
+                                }
                                 stdout_dropped.fetch_add(
                                     frame_count - index + count_decoder_tail(&mut decoder),
                                     Ordering::Relaxed,
@@ -1095,6 +1126,20 @@ impl RuntimeSupervisor {
     /// MAX_RUNTIME_SLOTS limit caps such reservations across sessions.
     pub fn poll(&mut self) -> Vec<RuntimeEvent> {
         self.reap_stopping();
+        let joined_before_drain: Vec<_> = self
+            .queue_response_custody
+            .keys()
+            .filter(|(id, generation)| {
+                self.runtimes
+                    .get(id)
+                    .is_none_or(|h| h.generation != *generation)
+                    && self
+                        .stopping
+                        .get(id)
+                        .is_none_or(|h| h.generation != *generation)
+            })
+            .cloned()
+            .collect();
         let mut events = Vec::new();
         while let Ok(event) = self.event_rx.try_recv() {
             let current_generation = self
@@ -1102,7 +1147,14 @@ impl RuntimeSupervisor {
                 .get(&event.session_id)
                 .map(|runtime| runtime.generation);
             let is_exit = matches!(event.kind, RuntimeEventKind::Exited { .. });
-            if current_generation != Some(event.generation) {
+            let protected_response = self
+                .queue_response_custody
+                .contains_key(&(event.session_id.clone(), event.generation))
+                && matches!(
+                    &event.kind,
+                    RuntimeEventKind::Record(DecodedRecord::Response(_))
+                );
+            if current_generation != Some(event.generation) && !protected_response {
                 continue;
             }
 
@@ -1128,6 +1180,14 @@ impl RuntimeSupervisor {
             self.retire_exited(&id);
         }
         events.extend(self.completions.drain().flat_map(|(_, events)| events));
+        // The receive loop above is the barrier. Generations joined by the
+        // following reap must wait for a later poll; their last buffered record
+        // may have been enqueued after the receive loop ended.
+        for key in joined_before_drain {
+            if let Some(drained) = self.queue_response_custody.get_mut(&key) {
+                *drained = true;
+            }
+        }
         self.reap_stopping();
         events.extend(self.completions.drain().flat_map(|(_, events)| events));
         events
@@ -1137,6 +1197,69 @@ impl RuntimeSupervisor {
         self.pending
             .get(&(session_id.clone(), id.to_owned()))
             .map(String::as_str)
+    }
+
+    pub fn reserve_queue_response_custody(&mut self, id: &SessionId, generation: u64) -> bool {
+        let key = (id.clone(), generation);
+        if self.queue_response_custody.contains_key(&key) {
+            let mut pins = self
+                .event_tx
+                .queue_response_pins
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            let count = pins.entry(key).or_default();
+            let Some(next) = count.checked_add(1) else {
+                return false;
+            };
+            *count = next;
+            return true;
+        }
+        if self.queue_response_custody.len() >= MAX_RUNTIME_SLOTS
+            || self
+                .runtimes
+                .get(id)
+                .is_none_or(|h| h.generation != generation)
+        {
+            return false;
+        }
+        self.event_tx
+            .queue_response_pins
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(key.clone(), 1);
+        self.queue_response_custody.insert(key, false);
+        true
+    }
+
+    pub fn queue_responses_drained(&self, id: &SessionId, generation: u64) -> bool {
+        self.queue_response_custody.get(&(id.clone(), generation)) == Some(&true)
+    }
+
+    pub fn release_queue_response_custody(&mut self, id: &SessionId, generation: u64) {
+        let key = (id.clone(), generation);
+        let mut pins = self
+            .event_tx
+            .queue_response_pins
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if let Some(count) = pins.get_mut(&key) {
+            *count -= 1;
+            if *count == 0 {
+                pins.remove(&key);
+                self.queue_response_custody.remove(&key);
+            }
+        }
+    }
+}
+
+impl Drop for RuntimeSupervisor {
+    fn drop(&mut self) {
+        // Whole service lifetime end only. This atomic never settles a queue
+        // operation and is unrelated to dropping an observer or tab. It lets
+        // inherited idle pipes leave without a blocking destructor/join.
+        self.event_tx
+            .producer_owner_alive
+            .store(false, Ordering::Release);
     }
 }
 
@@ -1289,6 +1412,114 @@ mod tests {
         }))
     }
 
+    #[test]
+    fn retained_old_response_crosses_replacement_only_after_actual_reader_delivery_and_join() {
+        // Channel-backed producer control, not an OS-process/reap claim. IDs
+        // still come from the production supervisor's transport admission.
+        let (mut supervisor, session, old_commands) = supervisor_with_runtime(1, 2);
+        assert!(supervisor.reserve_queue_response_custody(&session, 1));
+        let request = supervisor
+            .send_command(&session, json!({"type":"prompt","message":"old"}))
+            .unwrap();
+        old_commands.recv_timeout(Duration::from_secs(1)).unwrap();
+        let old_event = RuntimeEvent {
+            session_id: session.clone(),
+            generation: 1,
+            kind: response_record(&request),
+        };
+        let expected = old_event.clone();
+        let producer = supervisor.event_tx.clone();
+        let (release_tx, release_rx) = mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            release_rx.recv().unwrap();
+            producer.try_send(old_event).unwrap();
+        });
+        let mut old = supervisor.runtimes.remove(&session).unwrap();
+        old.worker.reaped.store(true, Ordering::Release);
+        old.worker.readers.push(reader);
+        old.worker.report = Some(ExitReport::Exited { code: Some(0) });
+        supervisor.stopping.insert(session.clone(), old.into());
+        let (replacement, replacement_commands) = channel_runtime(2, 2);
+        supervisor.runtimes.insert(session.clone(), replacement);
+        let replacement_request = supervisor
+            .send_command(&session, json!({"type":"prompt","message":"new"}))
+            .unwrap();
+        replacement_commands
+            .recv_timeout(Duration::from_secs(1))
+            .unwrap();
+        assert!(supervisor.poll().is_empty());
+        assert!(!supervisor.queue_responses_drained(&session, 1));
+        assert!(!supervisor.queue_responses_drained(&session, 2));
+        release_tx.send(()).unwrap();
+        let until = Instant::now() + Duration::from_secs(1);
+        let mut observed = Vec::new();
+        while !supervisor.queue_responses_drained(&session, 1) && Instant::now() < until {
+            observed.extend(supervisor.poll());
+            std::thread::yield_now();
+        }
+        assert_eq!(observed, vec![expected]);
+        assert!(supervisor.queue_responses_drained(&session, 1));
+        assert_eq!(
+            supervisor.pending_command(&session, &replacement_request),
+            Some("prompt")
+        );
+        assert!(supervisor.poll().is_empty());
+        supervisor.release_queue_response_custody(&session, 1);
+        assert!(!supervisor.queue_responses_drained(&session, 1));
+    }
+
+    #[test]
+    fn protected_response_backpressures_a_full_queue_after_reap_without_a_side_queue() {
+        let (mut supervisor, session, commands) = supervisor_with_runtime(1, 1);
+        assert!(supervisor.reserve_queue_response_custody(&session, 1));
+        assert!(supervisor.reserve_queue_response_custody(&session, 1));
+        let request = supervisor
+            .send_command(&session, json!({"type":"prompt","message":"owned"}))
+            .unwrap();
+        commands.recv_timeout(Duration::from_secs(1)).unwrap();
+        while supervisor
+            .event_tx
+            .try_send(stderr_event(&session, 1, "full"))
+            .is_ok()
+        {}
+        let sender = supervisor.event_tx.clone();
+        let event = RuntimeEvent {
+            session_id: session.clone(),
+            generation: 1,
+            kind: response_record(&request),
+        };
+        let expected = event.clone();
+        let (started_tx, started_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            done_tx
+                .send(send_until_reaped(&sender, &AtomicBool::new(true), event))
+                .unwrap();
+        });
+        started_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert_eq!(done_rx.try_recv(), Err(TryRecvError::Empty));
+        supervisor.release_queue_response_custody(&session, 1);
+        assert!(
+            supervisor.event_tx.protects_generation(&session, 1),
+            "second owner must retain the reader pin"
+        );
+        let mut observed = supervisor.poll();
+        assert!(done_rx.recv_timeout(Duration::from_secs(1)).unwrap());
+        reader.join().unwrap();
+        observed.extend(supervisor.poll());
+        assert_eq!(
+            observed.iter().filter(|event| **event == expected).count(),
+            1
+        );
+        assert!(
+            !supervisor.queue_responses_drained(&session, 1),
+            "a live runtime is not a join/drain barrier"
+        );
+        supervisor.release_queue_response_custody(&session, 1);
+        assert!(!supervisor.event_tx.protects_generation(&session, 1));
+    }
+
     fn stderr_event(session: &SessionId, generation: u64, line: &str) -> RuntimeEvent {
         RuntimeEvent {
             session_id: session.clone(),
@@ -1329,6 +1560,8 @@ mod tests {
         let expected = stderr_event(&session, 1, "queued");
         let observed = expected.clone();
         let sender = EventSender {
+            producer_owner_alive: Arc::new(AtomicBool::new(true)),
+            queue_response_pins: Default::default(),
             sender: tx,
             wake: Arc::new(std::sync::Mutex::new(Some(Arc::new(move || {
                 assert_eq!(rx.lock().unwrap().try_recv(), Ok(observed.clone()));
@@ -1420,6 +1653,8 @@ mod tests {
         let (tx, rx) = mpsc::sync_channel(1);
         drop(rx);
         let disconnected = EventSender {
+            producer_owner_alive: Arc::new(AtomicBool::new(true)),
+            queue_response_pins: Default::default(),
             sender: tx,
             wake: Arc::clone(&supervisor.event_tx.wake),
         };

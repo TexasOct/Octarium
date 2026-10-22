@@ -5,16 +5,28 @@ pub mod markdown;
 mod retained_text;
 pub use retained_text::render as render_plain;
 #[cfg(test)]
-fn init_themed_app(cx: &mut gpui_kit::TestAppContext) { cx.update(|cx| { gpui_kit::init(cx); minipi_ui::components::settings::init(cx); theme::register_themes(cx); minipi_ui::components::selection::register(cx); }); }
+fn init_themed_app(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        minipi_ui::components::settings::init(cx);
+        theme::register_themes(cx);
+        minipi_ui::components::selection::register(cx);
+    });
+}
 
 #[cfg(test)]
-#[path="controls/markdown_chunk_layout.rs"] mod chunk_controls;
+#[path = "controls/markdown_chunk_layout.rs"]
+mod chunk_controls;
 #[cfg(test)]
-#[path="controls/retained_text.rs"] mod retained_controls;
+#[path = "controls/retained_text.rs"]
+mod retained_controls;
 #[cfg(test)]
-#[path="controls/markdown_retention.rs"] mod retention_controls;
+#[path = "controls/markdown_retention.rs"]
+mod retention_controls;
 
 #[cfg(test)]
-#[path="controls/text_layout.rs"] mod layout_controls;
+#[path = "controls/text_layout.rs"]
+mod layout_controls;
 #[cfg(test)]
-#[path="controls/viewport_text.rs"] mod viewport_controls;
+#[path = "controls/viewport_text.rs"]
+mod viewport_controls;

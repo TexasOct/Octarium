@@ -45,6 +45,7 @@ impl StreamingMessage {
 #[derive(Clone, Debug, Default)]
 pub struct ConversationState {
     pub timeline: Vec<TimelineItem>,
+    pub work_started_at: Option<Instant>,
     pub streaming: Option<StreamingMessage>,
     pub streaming_hidden: bool,
     pub steering_queue: Vec<String>,
@@ -81,6 +82,7 @@ pub struct ConversationState {
 #[derive(Clone, Debug)]
 pub struct ConversationSnapshot {
     pub timeline: Vec<TimelineItem>,
+    pub work_started_at: Option<Instant>,
     pub streaming: Option<StreamingMessage>,
     pub streaming_hidden: bool,
     pub steering_queue: Vec<String>,
@@ -113,6 +115,7 @@ impl From<&ConversationState> for ConversationSnapshot {
     fn from(state: &ConversationState) -> Self {
         Self {
             timeline: state.timeline.clone(),
+            work_started_at: state.work_started_at,
             streaming: state.streaming.clone(),
             streaming_hidden: state.streaming_hidden,
             steering_queue: state.steering_queue.clone(),
@@ -169,6 +172,7 @@ impl ConversationState {
     pub fn replace_observation(&mut self, snapshot: ConversationSnapshot) {
         let ConversationSnapshot {
             timeline,
+            work_started_at,
             streaming,
             streaming_hidden,
             steering_queue,
@@ -202,6 +206,7 @@ impl ConversationState {
             .collect();
         *self = Self {
             timeline,
+            work_started_at,
             streaming,
             streaming_hidden,
             steering_queue,
@@ -323,6 +328,10 @@ impl ConversationState {
         batch: HistoryBatch,
         mode: HistoryApplyMode,
     ) -> Vec<HistoryEffect> {
+        // Keep local work boundaries beside their original source when Pi's
+        // saved entries replace live messages. Never append every duration to
+        // the end of a full replay, or invent durations for old saved history.
+        let durations = self.take_work_boundaries();
         let live_projection = if mode == HistoryApplyMode::Full {
             self.reset_history_projection();
             Some((
@@ -392,7 +401,78 @@ impl ConversationState {
             self.timeline
                 .splice(insertion_index..insertion_index, history_items);
         }
+        self.restore_work_boundaries(durations);
         effects
+    }
+
+    fn take_work_boundaries(&mut self) -> Vec<(Option<TimelineItem>, usize, TimelineItem)> {
+        let mut durations = Vec::new();
+        for (index, item) in self.timeline.iter().enumerate() {
+            if !matches!(item, TimelineItem::WorkDuration(_)) {
+                continue;
+            }
+            let anchor = self.timeline[..index]
+                .iter()
+                .rfind(|item| !matches!(item, TimelineItem::WorkDuration(_)));
+            let occurrence = anchor.map_or(0, |anchor| {
+                self.timeline[..index]
+                    .iter()
+                    .filter(|item| Self::same_record(item, anchor))
+                    .count()
+            });
+            durations.push((anchor.cloned(), occurrence, item.clone()));
+        }
+        self.timeline
+            .retain(|item| !matches!(item, TimelineItem::WorkDuration(_)));
+        durations
+    }
+
+    fn same_record(a: &TimelineItem, b: &TimelineItem) -> bool {
+        a == b || a.replaces_live_projection(b) || b.replaces_live_projection(a)
+    }
+
+    fn restore_work_boundaries(
+        &mut self,
+        durations: Vec<(Option<TimelineItem>, usize, TimelineItem)>,
+    ) {
+        let mut positions = durations
+            .into_iter()
+            .filter_map(|(anchor, occurrence, duration)| {
+                let index = match anchor {
+                    Some(anchor) => self
+                        .timeline
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, item)| Self::same_record(item, &anchor))
+                        .nth(occurrence.saturating_sub(1))
+                        .map(|(index, _)| index + 1)?,
+                    None => 0,
+                };
+                Some((index, duration))
+            })
+            .collect::<Vec<_>>();
+        positions.sort_by_key(|(index, _)| *index);
+        for (offset, (index, duration)) in positions.into_iter().enumerate() {
+            self.timeline.insert(index + offset, duration);
+        }
+    }
+
+    pub fn start_work(&mut self, now: Instant) -> bool {
+        if self.work_started_at.is_some() {
+            return false;
+        }
+        self.work_started_at = Some(now);
+        true
+    }
+
+    pub fn finish_work(&mut self, now: Instant) -> bool {
+        let Some(started) = self.work_started_at.take() else {
+            return false;
+        };
+        self.timeline.push(TimelineItem::WorkDuration(
+            now.saturating_duration_since(started),
+        ));
+        true
     }
 
     fn merge_preserved_live_activities(&mut self, live_activities: BTreeMap<String, ActivityItem>) {

@@ -188,12 +188,15 @@ fn inactive_resources_keep_applying_model_updates() {
     assert_eq!(resource.runtime_state(), &RuntimeState::Starting);
 
     // The catalog runtime badge keeps updating while the panel is suspended.
+    let original_content = resource.conversation().timeline.clone();
     assert_eq!(
         resource.route_runtime_event(pi_event("session-1", 1, PiEvent::AgentStart)),
         RoutedEvent::Applied
     );
     assert_eq!(resource.runtime_state(), &RuntimeState::Running);
 
+    let started = resource.conversation().work_started_at.unwrap();
+    let before_settle = std::time::Instant::now();
     assert_eq!(
         resource.route_runtime_event(pi_event("session-1", 1, PiEvent::AgentSettled)),
         RoutedEvent::Applied
@@ -201,14 +204,27 @@ fn inactive_resources_keep_applying_model_updates() {
     assert_eq!(resource.runtime_state(), &RuntimeState::Idle);
     assert!(resource.summary().unread_activity);
     assert!(!resource.is_active());
-    assert_eq!(resource.conversation().timeline.len(), 1);
+    assert_eq!(resource.conversation().timeline.len(), 2);
+    assert!(matches!(
+        resource.conversation().timeline.last(),
+        Some(crate::domain::TimelineItem::WorkDuration(_))
+    ));
+    assert_eq!(resource.conversation().work_started_at, None);
+    let settled = resource.conversation().timeline.clone();
+    assert_eq!(&settled[..1], original_content.as_slice());
+    let crate::domain::TimelineItem::WorkDuration(elapsed) = settled[1] else {
+        unreachable!()
+    };
+    assert!(elapsed >= before_settle.duration_since(started));
+    assert!(elapsed <= started.elapsed());
     assert_eq!(resource.scroll().anchor().unwrap().offset, 5.0);
 
     resource.set_active(true);
     assert!(!resource.summary().unread_activity);
     assert!(resource.mounts_conversation());
     assert!(!resource.uses_queue_drafts());
-    assert_eq!(resource.conversation().timeline.len(), 1);
+    assert_eq!(resource.conversation().timeline.len(), 2);
+    assert_eq!(resource.conversation().timeline, settled);
     assert_eq!(resource.drafts().prompt, "keep me");
     assert!(resource.is_expanded("entry-1"));
 }

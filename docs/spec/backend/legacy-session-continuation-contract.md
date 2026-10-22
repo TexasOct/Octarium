@@ -2,23 +2,37 @@
 
 ## 1. Scope / Trigger
 
-Use this contract when changing the production legacy `SessionController`
-submission, deferred-intent, startup or idle-stop paths. A settled or failed
-parent turn must leave the same open session usable for a later prompt.
+Status: historical controller protocol, superseded for the current typed Backend
+and SharedApplication client. Read the remaining sections for the former
+controller's requirements, signatures and source-bound receipts. Their present-
+tense wording does not define current typed behavior or current acceptance.
 
-Production maintenance retains every healthy started runtime until explicit
-user closure. Quiet time, parent settlement and provider errors do not authorize
-automatic disposal. The injected idle-stop path remains test-only so the
-historical exact-owner recovery controls stay runnable.
+Current authority belongs to [first-prompt delivery](./first-prompt-delivery-contract.md),
+[composer transitions](./session-composer-transitions-contract.md),
+[extension replies](./extension-reply-contract.md),
+[workspace switching](./workspace-switch-contract.md) and
+[retained runtime ownership](./retained-runtime-owner-contract.md).
+Healthy started runtimes remain retained; quiet time, parent settlement,
+provider errors and subagent snapshots do not grant automatic disposal authority.
+Injected idle retirement remains a test seam.
 
-The retained UI controller still owns this path. The separately accepted
-[typed first-prompt contract](./first-prompt-delivery-contract.md) does not prove
-production composer behavior. Recovery applies to a new, unsent message;
-transport acceptance ends the deferred owner and prohibits replay.
+For that seam, typed prompts may wait on the original exact retirement and
+continue once after its successful terminal result. Generic `NotRunning` or
+`Busy` does not authorize synthesizing success, clearing ownership or automatic
+restart. The former absence-reconciliation/off-frame recheck protocol and
+empty-original-slot-only restoration below are historical requirements, not
+unimplemented obligations of the current typed seam. Typed refusal restoration
+uses the composer's current merge and request-ownership rules. Typed dialog
+expiry occurs during authoritative reply admission, without requiring the
+former AppView periodic sweeper.
+
+This scope alignment does not accept a test run, close a missing cleanup control
+or erase prior failures. Preserve the original evidence and distinguish current
+semantics from demonstrated coverage.
 
 ## 2. Signatures
 
-The controller methods live under
+Historical signatures; the former controller methods lived under
 `crates/minipi-ui/src/ui/sessions/controller/`:
 
 ```rust
@@ -46,6 +60,9 @@ SessionController::tick_extension_deadlines<C: AppContext>(
 No Pi wire format, persistence format or environment key changes are required.
 
 ## 3. Contracts
+
+The following clauses describe the retired controller protocol. Use the linked
+successors above for current typed admission, recovery and publication rules.
 
 - The composer binding treats `Ok(_)` and `Err(CommandFeedback::Deferred)` as
   admitted. A deferred result retains the unsent intent while the panel clears
@@ -83,6 +100,9 @@ No Pi wire format, persistence format or environment key changes are required.
 
 ## 4. Validation and error matrix
 
+Historical matrix for that controller; these rows are not the typed Backend's
+current error or automatic-recovery policy.
+
 | State | Required behavior |
 | --- | --- |
 | Open, healthy runtime after settled/error turn | Deliver the new message once; reuse runtime |
@@ -117,6 +137,9 @@ uncertainty that appears before delivery.
 
 ## 6. Required tests and evidence
 
+Historical requirements and receipts follow. Their original source versions and
+limits remain unchanged; they do not certify the current Main worktree.
+
 Keep the original controller assertions and add controls for retirement with
 an attached resource, projected exit before acknowledgement, authoritative
 absence, cleanup contention, foreign generations, readiness/send races,
@@ -128,7 +151,7 @@ distinct tests: controller 142, composer 9, selected shell composer 1 and UI
 architecture 12. All-target check, strict production library Clippy, scoped
 formatting and whitespace passed on 346 unchanged captured source/build
 inputs. Receipts are recorded in
-[the task evidence](../../evidence/10-04-extract-backend-capabilities/research/continue-message-recovery.md#verified-recovery-delivery).
+[the task evidence](../../../.archive/10-04-extract-backend-capabilities/research/continue-message-recovery.md#verified-recovery-delivery).
 
 The maintenance lifetime repair has a separate independent cutoff with 188
 distinct passing identities: controller 152, composer 9, shell 2, background 12,
@@ -146,7 +169,7 @@ all-target compile both passed after test-only wrapper/import cleanup, with
 Evidence lives under `/tmp/parent-liveness-evidence/independent-review` and
 `/tmp/parent-liveness-evidence/parent-lint-closure`; the requirement and remaining
 workspace boundary are recorded in
-[the lifetime task research](../../evidence/10-04-extract-backend-capabilities/research/subagent-parent-idle-liveness.md).
+[the lifetime task research](../../../.archive/10-04-extract-backend-capabilities/research/subagent-parent-idle-liveness.md).
 These are affected-suite and controlled-child receipts. They do not prove native
 installed-extension delivery or cross-workspace resident ownership.
 
@@ -157,6 +180,9 @@ coverage limits. Timeout after projected exit is defensive protocol coverage;
 reachability through the production supervisor is not established.
 
 ## 7. Wrong versus correct
+
+Historical examples, including the former synthesized-acknowledgement protocol.
+Do not apply that protocol to current typed `NotRunning` or `Busy` results.
 
 Wrong: clear `idle_release_generation` on any generation-less `NotRunning`,
 or replay a prompt because its accepted generation later disappeared.
@@ -172,6 +198,10 @@ Correct: consume the unsent owner and restore only its empty original slot,
 with concrete feedback and the relevant settings/lifecycle state preserved.
 
 ## Runtime lifetime and remaining workspace ownership
+
+Historical implementation and inspected-extension scope follow. The old paths,
+version-specific observations and workspace migration status are retained as
+evidence, not assertions about current typed workspace ownership or installed SDK.
 
 Production maintenance keeps a healthy started Pi runtime alive regardless of
 subagent snapshot state, including missing or truncated widgets and private

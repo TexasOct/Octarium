@@ -133,6 +133,14 @@ fn typed_inspection_refuses_target_and_generation_and_expires_original_without_d
         .unwrap();
     h.worker.run_once();
     assert!(matches!(handle.try_poll().unwrap(), RequestPoll::Pending));
+    let receipt = h.issued("get_commands");
+    let generation = h
+        .worker
+        .state
+        .runtime
+        .lease(&key.session)
+        .unwrap()
+        .generation;
     let before = h.command_count("prompt");
     h.worker
         .expire_inspections(std::time::Instant::now() + Duration::from_secs(11));
@@ -143,6 +151,17 @@ fn typed_inspection_refuses_target_and_generation_and_expires_original_without_d
             ..
         }))
     ));
+    assert_eq!(h.command_count("prompt"), before);
+    assert!(h.worker.state.inspections.is_empty());
+    // Hold a real positive transport reply across the original deadline. It
+    // cannot resurrect the original RequestId or manufacture a prompt.
+    let raw = serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"subagents-inspect-rpc","source":"extension"}]}});
+    h.trace.lock().unwrap().events.push(RuntimeEvent {
+        session_id: key.session.clone(),
+        generation,
+        kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
+    });
+    h.drain_runtime();
     assert_eq!(h.command_count("prompt"), before);
     assert!(h.worker.state.inspections.is_empty());
 }

@@ -1,0 +1,7 @@
+{
+  "action": "Delete",
+  "disposition": "Recovered",
+  "error": {"code": "DeadlineExceeded", "detail": "queue operation deadline exceeded", "conflict": null, "limit": null},
+  "recovery": [{"text": " unsent tail \n", "mode": "FollowUp", "images": [{"mime_type": "image/png", "data": "ZGVm", "display_name": "test.png"}]}],
+  "flight": {"text": " accepted prefix \n", "mode": "FollowUp", "image_count": 1, "mutable": false, "images": [{"mime_type": "image/png", "data": "YWJj", "display_name": "test.png"}]}
+}

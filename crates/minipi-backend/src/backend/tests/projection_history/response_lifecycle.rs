@@ -431,6 +431,18 @@ fn foreign_stale_and_quarantined_replies_never_complete_another_owned_activity()
         quarantined.runtime,
         crate::domain::RuntimeState::Crashed { .. }
     ));
+    let identity_diagnostics = |snapshot: &minipi_api::snapshots::SessionSnapshot| {
+        snapshot
+            .conversation
+            .timeline
+            .iter()
+            .filter(|item| {
+                matches!(item, crate::domain::TimelineItem::Diagnostic { message, .. }
+                if message == "Pi returned a different session identity")
+            })
+            .count()
+    };
+    assert_eq!(identity_diagnostics(&quarantined), 1);
     assert_eq!(
         quarantined.conversation.activities[&blocked].state,
         ActivityState::Running
@@ -442,4 +454,83 @@ fn foreign_stale_and_quarantined_replies_never_complete_another_owned_activity()
     // Complete the actual already-scheduled stop; no synthetic release or ack.
     h.run_jobs();
     h.worker.inner.pump();
+    let stopped = projection_equivalence(&mut h, &key, &observation.subscription);
+    assert!(stopped.generation.is_none());
+    assert!(
+        matches!(&stopped.runtime, crate::domain::RuntimeState::Crashed { reason }
+        if reason == "Pi returned a different session identity")
+    );
+    assert_eq!(identity_diagnostics(&stopped), 1);
+}
+
+#[test]
+fn identity_mismatch_quarantines_a_genuine_pending_history_response_in_the_same_batch() {
+    let (mut h, key, generation) = started_for_projection();
+    h.settle_attached_settings(&key);
+    let before = public_snapshot(&mut h, &key);
+    let entries = h
+        .worker
+        .state
+        .runtime
+        .send_command(&key.session, json!({"type":"get_entries"}))
+        .unwrap();
+    refresh(&mut h, &key);
+    let state = h.issued("get_state");
+    let observation = h.backend.snapshot_subscribe(vec![], None).unwrap();
+    deliver(
+        &mut h,
+        vec![
+            response(
+                &key,
+                generation,
+                &state,
+                "get_state",
+                true,
+                Some(json!({"sessionId":"other-session"})),
+                None,
+            ),
+            response(
+                &key,
+                generation,
+                &entries,
+                "get_entries",
+                true,
+                Some(history(
+                    json!([{"type":"message","id":"bad","message":{"role":"user","content":"wrong"}}]),
+                    "bad",
+                )),
+                None,
+            ),
+        ],
+    );
+    let quarantined = projection_equivalence(&mut h, &key, &observation.subscription);
+    assert_eq!(
+        quarantined.conversation.last_entry_id,
+        before.conversation.last_entry_id
+    );
+    assert_eq!(
+        quarantined.conversation.hidden_history_entries,
+        before.conversation.hidden_history_entries
+    );
+    assert!(
+        !quarantined
+            .conversation
+            .timeline
+            .iter()
+            .any(|item| matches!(item, crate::domain::TimelineItem::HistoryMessage(_)))
+    );
+    assert!(matches!(
+        quarantined.runtime,
+        crate::domain::RuntimeState::Crashed { .. }
+    ));
+    assert_eq!(quarantined.conversation.timeline.iter().filter(|item| matches!(item,
+        crate::domain::TimelineItem::Diagnostic { message, .. } if message.contains("different session identity"))).count(), 1);
+    h.run_jobs();
+    h.worker.inner.pump();
+    let stopped = projection_equivalence(&mut h, &key, &observation.subscription);
+    assert!(stopped.generation.is_none());
+    assert_eq!(
+        stopped.conversation.timeline,
+        quarantined.conversation.timeline
+    );
 }

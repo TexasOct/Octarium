@@ -12,6 +12,7 @@ pub use window::{WindowCloseRequest, WindowCloseSink, WindowHost, WindowSpec};
 
 pub use close::{CloseRequest, CloseResolution, CloseSink};
 pub use dock::DockHost;
+pub use dock::center_placeholder_card;
 pub use dock::placeholder::PlaceholderPanel as UnavailablePanel;
 pub use dock::restore::{RestoreOutcome, RestoreReport, RestoreRequest};
 pub use dock::skin::{DockAction, DockActions, MaterialDockSkin};

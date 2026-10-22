@@ -124,6 +124,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         opening_running?;
         runtime_running?;
         let opening_ready = self.state.opening.retirement_ready();
+        if self.state.queue_reconciliation.has_retained_work() {
+            return Ok(false);
+        }
         let runtime_ready = self.state.runtime.retirement_ready();
         let opening_ready = opening_ready?;
         let runtime_ready = runtime_ready?;

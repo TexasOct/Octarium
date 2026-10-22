@@ -88,6 +88,7 @@ pub(super) enum DisplayBody {
         blocks: Vec<ProseBlock>,
     },
     Information(InformationModel),
+    WorkDuration(std::time::Duration),
     Placeholder,
 }
 
@@ -147,6 +148,7 @@ enum Operation {
     Call(String),
     Result(String),
     Boundary,
+    Annotation,
 }
 #[derive(Clone, Debug)]
 struct Atom {
@@ -721,6 +723,7 @@ impl Presentation {
             return atoms;
         }
         let body = match item {
+            TimelineItem::WorkDuration(elapsed) => DisplayBody::WorkDuration(*elapsed),
             TimelineItem::Marker(marker) => {
                 let contents = Content::marker_details(
                     marker.kind,
@@ -779,7 +782,13 @@ impl Presentation {
             None,
             0,
             body,
-            Operation::Boundary,
+            // A local timing annotation must not sever an ask/confirm tool's
+            // call/result correlation when that tool pauses for user input.
+            if matches!(item, TimelineItem::WorkDuration(_)) {
+                Operation::Annotation
+            } else {
+                Operation::Boundary
+            },
             BlockIdentity::Unknown,
         )]
     }
@@ -1055,6 +1064,7 @@ impl Presentation {
         self.refresh_sources(conversation);
         self.refresh_stream(conversation);
         let placeholder = !conversation.streaming_hidden
+            && conversation.work_started_at.is_none()
             && *conversation.phase == ConversationPhase::Streaming
             && !self.stream.iter().any(|atom| match &atom.row.body {
                 DisplayBody::Information(info) if info.kind == InformationKind::Thinking => info
@@ -1158,6 +1168,17 @@ impl Presentation {
             .flat_map(|c| c.atoms.iter())
             .cloned()
             .collect();
+        // A stopped/crashed stream can retain an unfinished tail. The measured
+        // boundary belongs after that tail, without fabricating a message_end.
+        let stopped_duration = if conversation.work_started_at.is_none()
+            && atoms
+                .last()
+                .is_some_and(|atom| matches!(atom.row.body, DisplayBody::WorkDuration(_)))
+        {
+            atoms.pop()
+        } else {
+            None
+        };
         if placeholder {
             if self.placeholder_key.is_none() {
                 self.placeholder_key = Some(self.allocate().1);
@@ -1176,6 +1197,7 @@ impl Presentation {
             atoms.extend(self.stream.iter().cloned());
             self.placeholder_key = None;
         }
+        atoms.extend(stopped_duration);
         #[cfg(test)]
         {
             self.matched_atoms += atoms.len();

@@ -163,7 +163,11 @@ impl SessionsHandle {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let panels = self.controller.borrow().panels();
+        let panels = {
+            let mut controller = self.controller.borrow_mut();
+            controller.set_locale(locale);
+            controller.panels()
+        };
         for panel in panels {
             panel.update(cx, |panel, cx| panel.set_locale(locale, window, cx));
         }

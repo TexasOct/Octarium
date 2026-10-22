@@ -1,9 +1,15 @@
 use super::{
     CloseRequest, CommandFeedback, ConversationPhase, Duration, ExtensionMethod, ExtensionRequest,
-    Instant, PiEvent, RuntimeState, SessionId, TestAppContext, WorkerCell, attach, diagnostics,
-    drain_all, generation, json, open, pi_event, probe_with_lifetime, push_event, resource_entity,
-    run_jobs,
+    Instant, PiEvent, RuntimeState, SessionId, TestAppContext, WorkerCell, diagnostics, generation,
+    json, open, pi_event, probe_with_lifetime, push_event, resource_entity, run_jobs,
+    settle_backend as drain_all,
 };
+use minipi_api::Backend as _;
+
+fn attach(probe: &super::Probe, cx: &mut gpui_kit::VisualTestContext, id: &SessionId) {
+    super::attach(probe, cx, id);
+    super::settle_settings(probe, id, cx);
+}
 
 /// Backend-owned idle grace these cases drive.
 ///
@@ -24,6 +30,911 @@ fn job_count(probe: &super::Probe) -> usize {
     probe.owner.jobs.lock().expect("worker job queue").len()
 }
 
+fn stop_observation(
+    probe: &super::Probe,
+    lease: &minipi_api::identity::RuntimeLease,
+) -> minipi_backend::sessions::service::TestStopObservation {
+    probe
+        .owner
+        .worker
+        .borrow_mut()
+        .test_observe_stop(lease)
+        .expect("original exact stop record")
+}
+
+fn held_idle_job(
+    probe: &super::Probe,
+    cx: &mut gpui_kit::VisualTestContext,
+    id: &SessionId,
+) -> (
+    minipi_api::identity::RuntimeLease,
+    minipi_backend::sessions::service::WorkerJob,
+) {
+    open(probe, cx, &id.0);
+    attach(probe, cx, id);
+    let live = generation(probe, id);
+    let lease = resource_entity(probe, id).read_with(cx, |r, _| {
+        r.typed_observation().unwrap().lease.clone().unwrap()
+    });
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    probe
+        .owner
+        .worker
+        .borrow_mut()
+        .test_capture_next_stop(lease.clone(), sender);
+    push_event(probe, pi_event(id, live, PiEvent::AgentSettled));
+    drain_all(probe, cx);
+    schedule_idle_stop(probe, cx);
+    assert!(
+        probe
+            .owner
+            .worker
+            .borrow_mut()
+            .test_idle_stop_pending(&lease.session, live)
+    );
+    let job = receiver
+        .recv_timeout(Duration::from_secs(2))
+        .expect("genuine exact stop producer handoff");
+    let observed = stop_observation(probe, &lease);
+    assert_eq!(observed.lease, lease);
+    assert!(observed.submitted && observed.owns_generation);
+    assert_eq!(observed.execution_stage, 0);
+    assert!(observed.result.is_none());
+    (lease, job)
+}
+
+fn held_idle(probe: &super::Probe, cx: &mut gpui_kit::VisualTestContext, id: &SessionId) -> u64 {
+    let (lease, job) = held_idle_job(probe, cx, id);
+    probe.owner.jobs.lock().unwrap().push_back(job);
+    lease.generation
+}
+
+#[gpui_kit::test]
+fn idle_uncertain_stop_preserves_ui_slots_and_never_replays(cx: &mut TestAppContext) {
+    for mode in [
+        "absent",
+        "projected-absent",
+        "timeout",
+        "terminal-timeout",
+        "replacement",
+        "stale-timeout",
+    ] {
+        uncertain_stop_slots(cx, mode, false);
+    }
+}
+
+/// Same-phase companion: newer payload exists BEFORE refusal adoption.
+/// This deliberately records current merge behavior; legacy empty-slot-only
+/// restoration and automatic continuation equivalence remain unresolved.
+#[gpui_kit::test]
+fn uncertain_stop_refusal_merges_original_images_once_before_adoption(cx: &mut TestAppContext) {
+    for mode in [
+        "absent",
+        "projected-absent",
+        "timeout",
+        "terminal-timeout",
+        "replacement",
+        "stale-timeout",
+    ] {
+        uncertain_stop_slots(cx, mode, true);
+    }
+}
+
+fn uncertain_stop_slots(cx: &mut TestAppContext, mode: &str, before_adoption: bool) {
+    use crate::domain::session::{DraftMode, PromptImage};
+    let (probe, cx) = idle_probe(cx);
+    let id = SessionId::new(mode);
+    let (lease, stop) = held_idle_job(&probe, cx, &id);
+    let live = lease.generation;
+    let original = stop_observation(&probe, &lease);
+    let resource = resource_entity(&probe, &id);
+    let entity = resource.entity_id();
+    let image = PromptImage {
+        mime_type: "image/png".into(),
+        data: "YWJj".into(),
+        display_name: Some("original.png".into()),
+    };
+    let mut later_image = image.clone();
+    later_image.data = "ZGVm".into();
+    later_image.display_name = Some("later.png".into());
+    resource.update(cx, |r, _| r.drafts_mut().prompt = "held".into());
+    assert_eq!(
+        probe.controller.borrow_mut().submit_prompt_with_images(
+            &id,
+            "held",
+            vec![image.clone()],
+            cx
+        ),
+        Err(CommandFeedback::Deferred)
+    );
+    let prompt = probe
+        .controller
+        .borrow()
+        .typed_client
+        .as_ref()
+        .unwrap()
+        .original_prompt_handle(&id);
+    let request = prompt.id().clone();
+    if before_adoption {
+        resource.update(cx, |r, _| {
+            r.set_draft(DraftMode::Prompt, "later edit".into());
+            r.set_draft_images(DraftMode::Prompt, vec![later_image.clone()]);
+            r.set_draft(DraftMode::FollowUp, "other slot".into());
+            r.set_draft_images(
+                DraftMode::FollowUp,
+                vec![image.clone(), later_image.clone()],
+            );
+        });
+    }
+    for _ in 0..4 {
+        pump_without_jobs(&probe, cx);
+    }
+    assert!(matches!(
+        prompt.try_poll().unwrap(),
+        minipi_api::RequestPoll::Pending
+    ));
+    assert_eq!(stop_observation(&probe, &lease).execution_stage, 0);
+    {
+        let runtime = probe.owner.runtime.lock().unwrap();
+        assert_eq!(runtime.start_calls, 1);
+        assert!(runtime.commands.iter().all(|c| c["type"] != "prompt"));
+    }
+    if before_adoption {
+        resource.read_with(cx, |r, _| {
+            assert_eq!(r.drafts().prompt, "later edit");
+            assert_eq!(r.draft_images(DraftMode::Prompt), &[later_image.clone()]);
+            assert_eq!(r.drafts().follow_up, "other slot");
+            assert_eq!(
+                r.draft_images(DraftMode::FollowUp),
+                &[image.clone(), later_image.clone()]
+            );
+        });
+    }
+    {
+        let mut runtime = probe.owner.runtime.lock().unwrap();
+        match mode {
+            "absent" | "projected-absent" => {
+                runtime.running.remove(&id);
+            }
+            "replacement" => {
+                runtime.running.insert(id.clone(), live + 1);
+            }
+            "timeout" | "terminal-timeout" => {
+                runtime.stop_outcome = Some(super::RuntimeStopOutcome::TimedOut {
+                    session_id: id.clone(),
+                    generation: live,
+                })
+            }
+            "stale-timeout" => {
+                runtime.stop_outcome = Some(super::RuntimeStopOutcome::TimedOut {
+                    session_id: id.clone(),
+                    generation: live + 1,
+                })
+            }
+            _ => unreachable!(),
+        }
+        if matches!(mode, "projected-absent" | "timeout") {
+            // Exact projected exit permits continuation. Exercise restoration
+            // by refusing that actual replacement start, not by reclassifying
+            // successful termination as an uncertain stop.
+            runtime.start_error = Some("restart denied".into());
+            runtime.enqueue_event(super::exited(&id, live));
+        }
+    }
+    let projected = matches!(mode, "projected-absent" | "timeout");
+    if projected {
+        run_jobs(&probe);
+        pump_without_jobs(&probe, cx);
+        assert_eq!(probe.owner.runtime.lock().unwrap().test_pending_events(), 0);
+        assert!(!resource.read_with(cx, |r, _| r.has_runtime()));
+        let checkpoint = stop_observation(&probe, &lease);
+        assert_eq!(checkpoint.execution_stage, 0);
+        assert!(matches!(checkpoint.result, Some(Ok(()))));
+        assert!(probe.owner.runtime.lock().unwrap().stop_calls.is_empty());
+    }
+    stop();
+    drain_all(&probe, cx);
+    let terminal = stop_observation(&probe, &lease);
+    assert_eq!(terminal.lease, lease);
+    assert_eq!(terminal.deadline, original.deadline);
+    assert_eq!(terminal.execution_stage, 2);
+    assert!(terminal.submitted);
+    assert_eq!(
+        terminal.owns_generation, !projected,
+        "{mode}: retired generation must not reattach"
+    );
+    let result = terminal
+        .result
+        .clone()
+        .expect("original stop receipt adopted");
+    let expected = match mode {
+        "absent" => Err(minipi_api::ErrorCode::NotRunning),
+        "replacement" => Err(minipi_api::ErrorCode::StaleGeneration),
+        "terminal-timeout" => Err(minipi_api::ErrorCode::DeadlineExceeded),
+        "stale-timeout" => Err(minipi_api::ErrorCode::UnknownOutcome),
+        "projected-absent" | "timeout" => Ok(()),
+        _ => unreachable!(),
+    };
+    assert_eq!(result.as_ref().map(|_| ()).map_err(|e| e.code), expected);
+    let outcome = prompt.try_poll().unwrap();
+    let minipi_api::RequestPoll::Ready(Err(refusal)) = outcome else {
+        panic!("original {mode} refusal missing: {outcome:?}")
+    };
+    assert_eq!(
+        refusal.code,
+        match mode {
+            "projected-absent" => minipi_api::ErrorCode::WorkerFailed,
+            "timeout" => minipi_api::ErrorCode::Stopping,
+            _ => expected.unwrap_err(),
+        }
+    );
+    resource.read_with(cx, |r, _| {
+        assert_eq!(
+            r.drafts().prompt,
+            if before_adoption {
+                "later edit\n\nheld"
+            } else {
+                "held"
+            }
+        );
+        assert_eq!(
+            r.draft_images(DraftMode::Prompt),
+            if before_adoption {
+                vec![later_image.clone(), image.clone()]
+            } else {
+                vec![image.clone()]
+            }
+            .as_slice()
+        );
+    });
+    if !before_adoption {
+        resource.update(cx, |r, _| {
+            r.set_draft(DraftMode::Prompt, "later edit".into());
+            r.set_draft_images(DraftMode::Prompt, vec![later_image.clone()]);
+            r.set_draft(DraftMode::FollowUp, "other slot".into());
+            r.set_draft_images(
+                DraftMode::FollowUp,
+                vec![image.clone(), later_image.clone()],
+            );
+        });
+    }
+    let expected_starts = if mode == "projected-absent" { 2 } else { 1 };
+    let counts = {
+        let runtime = probe.owner.runtime.lock().unwrap();
+        assert_eq!(runtime.start_calls, expected_starts);
+        assert_eq!(runtime.start_attempts.len(), expected_starts);
+        if mode == "projected-absent" {
+            assert_eq!(
+                runtime.start_attempts.last().unwrap().result,
+                Err("restart denied".into())
+            );
+        }
+        assert!(runtime.commands.iter().all(|c| c["type"] != "prompt"));
+        assert_eq!(
+            runtime.stop_calls,
+            if matches!(mode, "timeout" | "terminal-timeout" | "stale-timeout") {
+                vec![(id.clone(), live)]
+            } else {
+                vec![]
+            }
+        );
+        if mode == "replacement" {
+            assert_eq!(runtime.running.get(&id), Some(&(live + 1)));
+        }
+        (
+            runtime.commands.clone(),
+            runtime.command_sessions.clone(),
+            runtime.extension_calls.clone(),
+            runtime.running.clone(),
+            runtime.reserved.clone(),
+            runtime.stop_calls.clone(),
+        )
+    };
+    // Adopt repeatedly after matching/foreign stop and after a foreign old exit.
+    for stale in [false, true] {
+        if stale {
+            push_event(&probe, super::exited(&id, live.saturating_sub(1)));
+        }
+        drain_all(&probe, cx);
+        probe.controller.borrow_mut().adopt(cx);
+        probe.controller.borrow_mut().adopt(cx);
+        let after = stop_observation(&probe, &lease);
+        assert_eq!(after.lease, lease);
+        assert_eq!(after.deadline, original.deadline);
+        assert_eq!(after.result, Some(result.clone()));
+        assert_eq!(after.execution_stage, 2);
+        assert!(after.submitted);
+        assert_eq!(after.owns_generation, !projected);
+        assert_eq!(prompt.id(), &request);
+        assert!(
+            matches!(prompt.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Err(error)) if error == refusal)
+        );
+        assert!(probe.controller.borrow().is_open(&id));
+        assert_eq!(resource_entity(&probe, &id).entity_id(), entity);
+        assert_eq!(
+            resource.read_with(cx, |r, _| r.typed_observation().unwrap().lease.clone()),
+            if projected { None } else { Some(lease.clone()) }
+        );
+        assert_eq!(
+            resource.read_with(cx, |r, _| r.runtime_generation()),
+            if projected { None } else { Some(live) }
+        );
+        assert_eq!(resource.read_with(cx, |r, _| r.has_runtime()), !projected);
+        resource.read_with(cx, |r, _| {
+            assert_eq!(
+                r.drafts().prompt,
+                if before_adoption {
+                    "later edit\n\nheld"
+                } else {
+                    "later edit"
+                }
+            );
+            assert_eq!(
+                r.draft_images(DraftMode::Prompt),
+                if before_adoption {
+                    vec![later_image.clone(), image.clone()]
+                } else {
+                    vec![later_image.clone()]
+                }
+                .as_slice()
+            );
+            assert_eq!(r.drafts().follow_up, "other slot");
+            assert_eq!(
+                r.draft_images(DraftMode::FollowUp),
+                &[image.clone(), later_image.clone()]
+            );
+        });
+        let runtime = probe.owner.runtime.lock().unwrap();
+        assert_eq!(runtime.start_calls, expected_starts);
+        assert_eq!(runtime.start_attempts.len(), expected_starts);
+        assert_eq!(
+            (
+                runtime.commands.clone(),
+                runtime.command_sessions.clone(),
+                runtime.extension_calls.clone(),
+                runtime.running.clone(),
+                runtime.reserved.clone(),
+                runtime.stop_calls.clone()
+            ),
+            counts
+        );
+    }
+    if mode == "terminal-timeout" {
+        {
+            let mut runtime = probe.owner.runtime.lock().unwrap();
+            runtime.running.remove(&id);
+            runtime.reserved.remove(&id);
+            runtime.enqueue_event(super::exited(&id, live));
+        }
+        drain_all(&probe, cx);
+        probe.controller.borrow_mut().adopt(cx);
+        let late = stop_observation(&probe, &lease);
+        assert_eq!(late.result, Some(result));
+        assert_eq!(late.deadline, original.deadline);
+        assert_eq!(late.execution_stage, 2);
+        assert!(!late.owns_generation);
+        assert_eq!(resource_entity(&probe, &id).entity_id(), entity);
+        assert!(probe.controller.borrow().is_open(&id));
+        resource.read_with(cx, |r, _| {
+            assert_eq!(
+                r.drafts().prompt,
+                if before_adoption {
+                    "later edit\n\nheld"
+                } else {
+                    "later edit"
+                }
+            );
+            assert_eq!(
+                r.draft_images(DraftMode::Prompt),
+                if before_adoption {
+                    vec![later_image.clone(), image.clone()]
+                } else {
+                    vec![later_image.clone()]
+                }
+                .as_slice()
+            );
+            assert_eq!(r.drafts().follow_up, "other slot");
+            assert_eq!(
+                r.draft_images(DraftMode::FollowUp),
+                &[image.clone(), later_image.clone()]
+            );
+        });
+        assert!(
+            matches!(prompt.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Err(error)) if error == refusal)
+        );
+        let runtime = probe.owner.runtime.lock().unwrap();
+        assert_eq!(runtime.start_calls, 1);
+        assert_eq!(runtime.start_attempts.len(), 1);
+        assert_eq!(runtime.stop_calls, [(id.clone(), live)]);
+        assert!(runtime.commands.iter().all(|c| c["type"] != "prompt"));
+    }
+}
+
+#[gpui_kit::test]
+fn idle_absence_refusal_restores_empty_original_prompt_slot(cx: &mut TestAppContext) {
+    let (probe, cx) = idle_probe(cx);
+    let id = SessionId::new("absent-slot");
+    let live = held_idle(&probe, cx, &id);
+    let resource = resource_entity(&probe, &id);
+    resource.update(cx, |r, _| r.drafts_mut().prompt = "held".into());
+    assert_eq!(
+        probe.controller.borrow_mut().submit_prompt(&id, "held", cx),
+        Err(CommandFeedback::Deferred)
+    );
+    resource.update(cx, |r, _| {
+        r.drafts_mut().prompt.clear();
+        r.drafts_mut().follow_up = "other slot".into();
+    });
+    {
+        let mut runtime = probe.owner.runtime.lock().unwrap();
+        runtime.running.remove(&id);
+        runtime.start_error = Some("restart denied".into());
+    }
+    run_jobs(&probe);
+    drain_all(&probe, cx);
+    assert_eq!(
+        resource.read_with(cx, |r, _| r.drafts().prompt.clone()),
+        "held"
+    );
+    assert_eq!(
+        resource.read_with(cx, |r, _| r.drafts().follow_up.clone()),
+        "other slot"
+    );
+    assert_eq!(
+        resource.read_with(cx, |r, _| r.runtime_generation()),
+        Some(live)
+    );
+    let runtime = probe.owner.runtime.lock().unwrap();
+    assert_eq!(runtime.start_calls, 1);
+    assert!(runtime.commands.iter().all(|c| c["type"] != "prompt"));
+}
+
+#[gpui_kit::test]
+fn explicit_restart_after_exact_idle_stop_failure_restores_original_slot(cx: &mut TestAppContext) {
+    let (probe, cx) = idle_probe(cx);
+    let id = SessionId::new("failed-explicit-restart");
+    let live = held_idle(&probe, cx, &id);
+    finish_idle_stop(&probe, cx, &id);
+    let resource = resource_entity(&probe, &id);
+    probe.owner.runtime.lock().unwrap().start_error = Some("restart denied".into());
+    resource.update(cx, |r, _| {
+        r.drafts_mut().prompt = "held".into();
+        r.drafts_mut().follow_up = "other slot".into();
+    });
+    assert_eq!(
+        probe.controller.borrow_mut().submit_prompt(&id, "held", cx),
+        Err(CommandFeedback::Deferred)
+    );
+    let original_prompt = probe
+        .controller
+        .borrow()
+        .typed_client
+        .as_ref()
+        .unwrap()
+        .original_prompt_handle(&id);
+    resource.update(cx, |r, _| r.drafts_mut().prompt.clear());
+    for _ in 0..16 {
+        if matches!(
+            original_prompt.try_poll().unwrap(),
+            minipi_api::RequestPoll::Ready(_)
+        ) {
+            break;
+        }
+        probe.controller.borrow_mut().advance(cx);
+    }
+    assert_eq!(
+        resource.read_with(cx, |r, _| r.drafts().prompt.clone()),
+        "held"
+    );
+    assert_eq!(
+        resource.read_with(cx, |r, _| r.drafts().follow_up.clone()),
+        "other slot"
+    );
+    assert!(probe.controller.borrow().is_open(&id));
+    let runtime = probe.owner.runtime.lock().unwrap();
+    assert!(runtime.start_attempts.len() >= 2);
+    let first = &runtime.start_attempts[0];
+    let failed = runtime.start_attempts.last().unwrap();
+    assert_eq!(failed.session, id);
+    assert_eq!(failed.workspace, first.workspace);
+    assert_eq!(failed.root, first.root);
+    assert_eq!(failed.source, first.source);
+    assert_eq!(failed.selection, first.selection);
+    assert_eq!(failed.workspace, probe._session_root.path());
+    assert_eq!(failed.root, probe._session_root.path());
+    assert_eq!(
+        failed.source,
+        resource.read_with(cx, |r, _| r.summary().session_file.clone())
+    );
+    assert_eq!(first.result, Ok(live));
+    assert_eq!(failed.result.as_ref().unwrap_err(), "restart denied");
+    let minipi_api::RequestPoll::Ready(Err(failure)) = original_prompt.try_poll().unwrap() else {
+        panic!("original failed-start request not terminal")
+    };
+    assert!(failure.detail.contains("restart denied"));
+    probe
+        .owner
+        .backend
+        .identity()
+        .validate_request(original_prompt.id())
+        .unwrap();
+    assert!(!runtime.running.contains_key(&id));
+    assert!(!runtime.reserved.contains_key(&id));
+    assert!(
+        matches!(probe.controller.borrow().feedback(&id), Some(CommandFeedback::StartFailed(message)) if message.contains("restart denied"))
+    );
+    assert_eq!(runtime.stop_calls, [(id, live)]);
+    assert!(runtime.commands.iter().all(|c| c["type"] != "prompt"));
+}
+
+#[gpui_kit::test]
+fn contended_idle_stop_keeps_original_job_without_absence_recheck(cx: &mut TestAppContext) {
+    let (probe, cx) = idle_probe(cx);
+    let id = SessionId::new("held-contention");
+    let (lease, job) = held_idle_job(&probe, cx, &id);
+    let live = lease.generation;
+    let resource = resource_entity(&probe, &id);
+    run_jobs(&probe);
+    let original = stop_observation(&probe, &lease);
+    let runtime = probe.owner.runtime_admission.clone();
+    std::thread::scope(|scope| {
+        let guard = runtime.lock().unwrap();
+        let (done, receive) = std::sync::mpsc::sync_channel(1);
+        let worker = scope.spawn(move || {
+            job();
+            done.send(()).unwrap();
+        });
+        let entered_deadline = Instant::now() + Duration::from_millis(100);
+        while stop_observation(&probe, &lease).execution_stage == 0 {
+            assert!(Instant::now() < entered_deadline);
+            std::thread::yield_now();
+        }
+        assert_eq!(stop_observation(&probe, &lease).execution_stage, 1);
+        pump_without_jobs(&probe, cx);
+        assert!(matches!(
+            receive.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Empty)
+        ));
+        assert!(probe.owner.runtime.lock().unwrap().stop_calls.is_empty());
+        assert_eq!(stop_observation(&probe, &lease).deadline, original.deadline);
+        drop(guard);
+        worker.join().expect("same original stop worker joined");
+        receive.recv_timeout(Duration::from_secs(2)).unwrap();
+    });
+    assert_eq!(
+        resource.read_with(cx, |r, _| r.runtime_generation()),
+        Some(live)
+    );
+    drain_all(&probe, cx);
+    let terminal = stop_observation(&probe, &lease);
+    assert_eq!(terminal.deadline, original.deadline);
+    assert_eq!(terminal.lease, lease);
+    assert_eq!(terminal.execution_stage, 2);
+    assert!(matches!(terminal.result, Some(Ok(()))));
+    assert!(!terminal.owns_generation);
+    assert!(!resource.read_with(cx, |r, _| r.has_runtime()));
+    assert_eq!(probe.owner.runtime.lock().unwrap().stop_calls, [(id, live)]);
+}
+
+#[gpui_kit::test]
+fn late_activity_while_idle_stop_is_held_cannot_reopen_delivery(cx: &mut TestAppContext) {
+    let (probe, cx) = idle_probe(cx);
+    let id = SessionId::new("held-late-activity");
+    let (lease, held) = held_idle_job(&probe, cx, &id);
+    let original_stop = stop_observation(&probe, &lease);
+    let live = lease.generation;
+    push_event(&probe, pi_event(&id, live, PiEvent::AgentStart));
+    pump_without_jobs(&probe, cx);
+    run_jobs(&probe);
+    pump_without_jobs(&probe, cx);
+    let resource = resource_entity(&probe, &id);
+    let entity = resource.entity_id();
+    assert_eq!(
+        resource.read_with(cx, |r, _| r.runtime_state().clone()),
+        RuntimeState::Running,
+        "real late AgentStart projected while stop held"
+    );
+    assert_eq!(
+        resource.read_with(cx, |r, _| r.runtime_generation()),
+        Some(live)
+    );
+    assert!(
+        probe
+            .owner
+            .worker
+            .borrow_mut()
+            .test_idle_stop_pending(&lease.session, live)
+    );
+    assert_eq!(stop_observation(&probe, &lease).execution_stage, 0);
+    assert!(probe.owner.runtime.lock().unwrap().stop_calls.is_empty());
+    assert_eq!(
+        probe.controller.borrow_mut().submit_prompt(&id, "late", cx),
+        Err(CommandFeedback::Deferred)
+    );
+    pump_without_jobs(&probe, cx);
+    let prompt = probe
+        .controller
+        .borrow()
+        .typed_client
+        .as_ref()
+        .unwrap()
+        .original_prompt_handle(&id);
+    assert!(matches!(
+        prompt.try_poll().unwrap(),
+        minipi_api::RequestPoll::Pending
+    ));
+    assert_eq!(probe.owner.runtime.lock().unwrap().start_calls, 1);
+    assert_eq!(stop_observation(&probe, &lease).execution_stage, 0);
+    assert!(
+        probe
+            .owner
+            .runtime
+            .lock()
+            .unwrap()
+            .commands
+            .iter()
+            .all(|c| c["type"] != "prompt")
+    );
+    held();
+    drain_all(&probe, cx);
+    super::settle_settings(&probe, &id, cx);
+    drain_all(&probe, cx);
+    assert!(probe.controller.borrow().is_open(&id));
+    let replacement = generation(&probe, &id);
+    assert_ne!(replacement, live);
+    let delivery = |poll| match poll {
+        minipi_api::RequestPoll::Ready(Ok(minipi_api::CommandResult::Delivered(receipt))) => {
+            (receipt.lease, receipt.request, receipt.prompt_version)
+        }
+        other => panic!("original delivery: {other:?}"),
+    };
+    let delivered = delivery(prompt.try_poll().unwrap());
+    assert_eq!(delivered.0.service, lease.service);
+    assert_eq!(delivered.0.session, lease.session);
+    assert_eq!(delivered.0.generation, replacement);
+    assert_eq!(&delivered.1, prompt.id());
+    for _ in 0..2 {
+        push_event(&probe, pi_event(&id, live, PiEvent::AgentStart));
+        push_event(&probe, super::exited(&id, live));
+        drain_all(&probe, cx);
+        assert_eq!(resource_entity(&probe, &id).entity_id(), entity);
+        assert_eq!(
+            resource.read_with(cx, |r, _| r.runtime_generation()),
+            Some(replacement)
+        );
+        assert_eq!(delivery(prompt.try_poll().unwrap()), delivered);
+        let stop = stop_observation(&probe, &lease);
+        assert_eq!(stop.deadline, original_stop.deadline);
+        assert_eq!(stop.lease, lease);
+        assert_eq!(stop.execution_stage, 2);
+        assert_eq!(stop.result, Some(Ok(())));
+        let runtime = probe.owner.runtime.lock().unwrap();
+        assert_eq!(runtime.stop_calls, [(id.clone(), live)]);
+        assert_eq!(runtime.start_calls, 2);
+        let prompts: Vec<_> = runtime
+            .commands
+            .iter()
+            .filter(|c| c["type"] == "prompt")
+            .collect();
+        assert_eq!(prompts.len(), 1);
+        assert_eq!(prompts[0]["message"], "late");
+    }
+}
+
+#[gpui_kit::test]
+fn expired_extension_is_refused_at_response_without_idle_release(cx: &mut TestAppContext) {
+    let (probe, cx) = idle_probe(cx);
+    let id = SessionId::new("late-extension-response");
+    open(&probe, cx, &id.0);
+    attach(&probe, cx, &id);
+    let live = generation(&probe, &id);
+    let resource = resource_entity(&probe, &id);
+    push_event(&probe, pi_event(&id, live, PiEvent::AgentSettled));
+    push_event(
+        &probe,
+        pi_event(
+            &id,
+            live,
+            PiEvent::ExtensionRequest(ExtensionRequest {
+                id: "expired".into(),
+                method: ExtensionMethod::Confirm,
+                title: None,
+                message: None,
+                options: Vec::new(),
+                placeholder: None,
+                prefill: None,
+                timeout_ms: Some(0),
+                raw: json!({}),
+            }),
+        ),
+    );
+    drain_all(&probe, cx);
+    elapse_grace_without_stop(&probe, cx);
+    assert!(resource.read_with(cx, |r, _| {
+        r.conversation()
+            .unwrap()
+            .pending_extension_request
+            .is_some()
+    }));
+    assert!(probe.owner.runtime.lock().unwrap().stop_calls.is_empty());
+    assert_eq!(
+        probe
+            .controller
+            .borrow_mut()
+            .respond_to_extension(&id, json!({"confirmed":true}), cx),
+        Ok(())
+    );
+    drain_all(&probe, cx);
+    assert!(
+        matches!(probe.controller.borrow().feedback(&id), Some(CommandFeedback::StartFailed(message)) if message.contains("DeadlineExceeded"))
+    );
+    assert!(resource.read_with(cx, |r, _| {
+        r.conversation()
+            .unwrap()
+            .pending_extension_request
+            .is_none()
+    }));
+    assert_eq!(
+        resource.read_with(cx, |r, _| r.runtime_generation()),
+        Some(live)
+    );
+    assert!(
+        diagnostics(&resource, cx)
+            .iter()
+            .any(|message| message.contains("expired"))
+    );
+    let lease = resource.read_with(cx, |r, _| {
+        r.typed_observation().unwrap().lease.clone().unwrap()
+    });
+    assert_eq!(lease.service, probe.owner.backend.identity());
+    assert_eq!(lease.session.session, id);
+    assert_eq!(lease.session.workspace, probe.owner.workspace);
+    assert_eq!(lease.generation, live);
+    assert_eq!(
+        resource.read_with(cx, |r, _| r.runtime_state().clone()),
+        RuntimeState::Running
+    );
+    assert_eq!(
+        resource.read_with(cx, |r, _| r.conversation().unwrap().phase.clone()),
+        ConversationPhase::Streaming
+    );
+    let entity = resource.entity_id();
+    let counts = {
+        let runtime = probe.owner.runtime.lock().unwrap();
+        (
+            runtime.start_calls,
+            runtime.commands.len(),
+            runtime.extension_calls.len(),
+            runtime.stop_calls.len(),
+        )
+    };
+    elapse_grace_without_stop(&probe, cx);
+    assert_eq!(resource_entity(&probe, &id).entity_id(), entity);
+    assert_eq!(
+        resource.read_with(cx, |r, _| r.typed_observation().unwrap().lease.clone()),
+        Some(lease)
+    );
+    assert_eq!(
+        resource.read_with(cx, |r, _| r.runtime_state().clone()),
+        RuntimeState::Running
+    );
+    assert_eq!(
+        resource.read_with(cx, |r, _| r.conversation().unwrap().phase.clone()),
+        ConversationPhase::Streaming
+    );
+    let runtime = probe.owner.runtime.lock().unwrap();
+    assert_eq!(
+        (
+            runtime.start_calls,
+            runtime.commands.len(),
+            runtime.extension_calls.len(),
+            runtime.stop_calls.len()
+        ),
+        counts
+    );
+    assert!(runtime.extension_calls.is_empty());
+    assert!(runtime.stop_calls.is_empty());
+}
+
+#[gpui_kit::test]
+fn real_reserved_stop_restores_dirty_images_and_foreign_ack_cannot_restart(
+    cx: &mut TestAppContext,
+) {
+    use crate::domain::session::{DraftMode, PromptImage};
+    let (probe, cx) = idle_probe(cx);
+    let id = SessionId::new("retiring-real-ui-images");
+    let (lease, physical_stop) = held_idle_job(&probe, cx, &id);
+    let initial_stop = stop_observation(&probe, &lease);
+    let resource = resource_entity(&probe, &id);
+    let entity = resource.entity_id();
+    let original_image = PromptImage {
+        mime_type: "image/png".into(),
+        data: "YWJj".into(),
+        display_name: Some("original.png".into()),
+    };
+    let mut later_image = original_image.clone();
+    later_image.data = "ZGVm".into();
+    assert_eq!(
+        probe.controller.borrow_mut().submit_prompt_with_images(
+            &id,
+            "retiring original",
+            vec![original_image.clone()],
+            cx
+        ),
+        Err(CommandFeedback::Deferred)
+    );
+    let original = probe
+        .controller
+        .borrow()
+        .typed_client
+        .as_ref()
+        .unwrap()
+        .original_prompt_handle(&id);
+    resource.update(cx, |r, _| {
+        r.set_draft(DraftMode::Prompt, "dirty later".into());
+        r.set_draft_images(DraftMode::Prompt, vec![later_image.clone()]);
+        r.set_draft(DraftMode::FollowUp, "other dirty".into());
+    });
+    probe.owner.worker.borrow_mut().run_once();
+    assert!(matches!(
+        original.try_poll().unwrap(),
+        minipi_api::RequestPoll::Pending
+    ));
+    probe.controller.borrow_mut().adopt(cx);
+    resource.read_with(cx, |r, _| {
+        assert_eq!(r.drafts().prompt, "dirty later");
+        assert_eq!(r.draft_images(DraftMode::Prompt), &[later_image.clone()]);
+        assert_eq!(r.drafts().follow_up, "other dirty");
+        assert_eq!(r.typed_observation().unwrap().lease, Some(lease.clone()));
+    });
+    assert_eq!(stop_observation(&probe, &lease).execution_stage, 0);
+    assert_eq!(probe.owner.runtime.lock().unwrap().start_calls, 1);
+    // Only the result of the original exact producer can settle this intent.
+    probe.owner.runtime.lock().unwrap().stop_outcome = Some(super::RuntimeStopOutcome::Stopped {
+        session_id: id.clone(),
+        generation: lease.generation + 1,
+        code: Some(0),
+    });
+    physical_stop();
+    for _ in 0..8 {
+        pump_without_jobs(&probe, cx);
+    }
+    let terminal = stop_observation(&probe, &lease);
+    assert_eq!(terminal.lease, lease);
+    assert_eq!(terminal.deadline, initial_stop.deadline);
+    assert_eq!(terminal.execution_stage, 2);
+    let minipi_api::RequestPoll::Ready(Err(refusal)) = original.try_poll().unwrap() else {
+        panic!("foreign stop must settle original request")
+    };
+    assert_eq!(refusal.code, minipi_api::ErrorCode::UnknownOutcome);
+    for _ in 0..4 {
+        pump_without_jobs(&probe, cx);
+        assert!(
+            matches!(original.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Err(error)) if error == refusal)
+        );
+        assert_eq!(resource_entity(&probe, &id).entity_id(), entity);
+        assert_eq!(stop_observation(&probe, &lease).result, terminal.result);
+    }
+    resource.read_with(cx, |r, _| {
+        assert_eq!(r.drafts().prompt, "dirty later\n\nretiring original");
+        assert_eq!(r.draft_images(DraftMode::Prompt).len(), 2);
+        assert_eq!(r.typed_observation().unwrap().lease, Some(lease.clone()));
+    });
+    let runtime = probe.owner.runtime.lock().unwrap();
+    assert_eq!(runtime.start_calls, 1);
+    assert_eq!(runtime.stop_calls, vec![(id.clone(), lease.generation)]);
+    assert_eq!(runtime.running.get(&id), Some(&lease.generation));
+    assert!(
+        runtime
+            .commands
+            .iter()
+            .all(|command| command["type"] != "prompt")
+    );
+    assert!(
+        matches!(original.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::UnknownOutcome)
+    );
+}
+
 /// One bounded Backend step without executing queued worker jobs, so a case can
 /// plant an exact stop outcome before the stop worker runs.
 fn pump_without_jobs(probe: &super::Probe, cx: &mut gpui_kit::VisualTestContext) {
@@ -34,11 +945,26 @@ fn pump_without_jobs(probe: &super::Probe, cx: &mut gpui_kit::VisualTestContext)
 /// Elapses the real grace and lets the Backend reserve the exact idle stop; the
 /// queued stop worker is the reservation.
 fn schedule_idle_stop(probe: &super::Probe, cx: &mut gpui_kit::VisualTestContext) -> usize {
-    let before = job_count(probe);
+    let pending = || {
+        let running = probe.owner.runtime.lock().unwrap().running.clone();
+        running.iter().any(|(id, generation)| {
+            probe.owner.worker.borrow_mut().test_idle_stop_pending(
+                &minipi_api::SessionKey {
+                    workspace: probe.owner.workspace.clone(),
+                    session: id.clone(),
+                },
+                *generation,
+            )
+        })
+    };
     for _ in 0..8 {
+        if pending() {
+            return job_count(probe);
+        }
+        run_jobs(probe); // ordinary polls may otherwise block idle admission
         std::thread::sleep(Duration::from_millis(2));
         pump_without_jobs(probe, cx);
-        if job_count(probe) > before {
+        if pending() {
             return job_count(probe);
         }
     }
@@ -327,6 +1253,12 @@ fn continue_prompt_waits_for_exact_idle_retirement(cx: &mut TestAppContext) {
             .submit_prompt(&id, "first", cx),
         Err(CommandFeedback::Deferred)
     );
+    drain_all(&probe, cx);
+    let request = probe.owner.runtime.lock().unwrap().request_id_for("prompt");
+    push_event(
+        &probe,
+        super::response_event(&id, live, Some(&request), "prompt", true, None, None),
+    );
     push_event(&probe, pi_event(&id, live, PiEvent::AgentSettled));
     drain_all(&probe, cx);
     schedule_idle_stop(&probe, cx);
@@ -338,16 +1270,29 @@ fn continue_prompt_waits_for_exact_idle_retirement(cx: &mut TestAppContext) {
             .submit_prompt(&id, "continue", cx),
         Err(CommandFeedback::Deferred)
     );
+    // The composer clears an admitted draft. Exact automatic retirement must
+    // resume this retained intent, without restoring it for a second submit.
+    resource.update(cx, |r, _| r.drafts_mut().prompt.clear());
     // The reserved retirement still owns the identity: no second start yet.
     probe
         .controller
         .borrow_mut()
         .tick_startups(Instant::now(), cx);
     assert_eq!(probe.owner.runtime.lock().unwrap().start_calls, 1);
-    finish_idle_stop(&probe, cx, &id);
-    for _ in 0..4 {
+    for _ in 0..8 {
+        probe.controller.borrow_mut().advance(cx);
+        if resource.read_with(cx, |resource, _| resource.runtime_generation()) != Some(live) {
+            break;
+        }
+    }
+    assert_eq!(
+        probe.owner.runtime.lock().unwrap().stop_calls,
+        [(id.clone(), live)]
+    );
+    for _ in 0..8 {
         probe.controller.borrow_mut().advance(cx);
     }
+    assert!(resource.read_with(cx, |r, _| r.drafts().prompt.is_empty()));
     let runtime = probe.owner.runtime.lock().unwrap();
     assert_eq!(runtime.start_calls, 2);
     assert_eq!(
@@ -481,6 +1426,11 @@ fn continue_prompt_close_during_retirement_cannot_restart_from_late_ack(cx: &mut
             .submit_prompt(&id, "refused", cx),
         Err(CommandFeedback::Stopping)
     );
+    // Admit the captured close before delivering its exact stop acknowledgement.
+    // A generation change before preparation correctly requires fresh approval.
+    for _ in 0..4 {
+        pump_without_jobs(&probe, cx);
+    }
     probe
         .controller
         .borrow_mut()
@@ -881,15 +1831,27 @@ fn idle_tick_defers_busy_runtime_lock_and_retries_without_losing_timer(cx: &mut 
     drain_all(&probe, cx);
     // The shared runtime mutex is the Backend's own contention point: while it
     // is held no exact stop can be scheduled and the settlement is retained.
-    let runtime = std::sync::Arc::clone(&probe.owner.runtime);
+    let runtime = std::sync::Arc::clone(&probe.owner.runtime_admission);
     let guard = runtime.lock().expect("runtime lock");
+    let before = job_count(&probe);
     std::thread::sleep(Duration::from_millis(6));
     pump_without_jobs(&probe, cx);
     let pending = job_count(&probe);
-    assert_eq!(pending, 0, "a contended runtime schedules nothing");
+    assert_eq!(
+        pending,
+        before + 1,
+        "only the ordinary poll can be queued while contended"
+    );
+    assert!(probe.owner.runtime.lock().unwrap().stop_calls.is_empty());
     drop(guard);
     schedule_idle_stop(&probe, cx);
-    assert_eq!(job_count(&probe), pending + 1);
+    assert!(probe.owner.worker.borrow_mut().test_idle_stop_pending(
+        &minipi_api::SessionKey {
+            workspace: probe.owner.workspace.clone(),
+            session: id.clone()
+        },
+        generation
+    ));
     finish_idle_stop(&probe, cx, &id);
     assert_eq!(
         resource_entity(&probe, &id).read_with(cx, |resource, _| resource.runtime_state().clone()),
@@ -1038,10 +2000,12 @@ fn async_snapshot_work_keeps_a_settled_ui_parent_runtime_alive(cx: &mut TestAppC
             );
             assert_eq!(probe.owner.runtime.lock().unwrap().start_calls, 1);
             assert_eq!(
-                probe
-                    .controller
-                    .borrow_mut()
-                    .request_close(&id, Instant::now(), cx),
+                probe.controller.borrow_mut().prepare_native_close(
+                    &id,
+                    Instant::now(),
+                    Instant::now() + Duration::from_secs(2),
+                    cx
+                ),
                 Some(CloseRequest::ReleaseRuntime { generation: live })
             );
             assert!(probe.controller.borrow_mut().cancel_close(&id, cx));

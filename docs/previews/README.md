@@ -1,105 +1,107 @@
-# MiniPi 设计与展示
+# MiniPi 工作区预览
 
-这里保留一套可交互的 Material 3 工作区原型，以及能用于产品介绍的展示页。
-所有交互使用本地演示数据，不连接 Pi。截图展示 HTML 设计，不代表原生软件已实现或通过验收。
-
-## 打开
-
-从仓库根目录启动：
+唯一界面是 [index.html](index.html)。打开后直接进入同一个工作区，没有展示首页、场景目录、Entry 类型目录、图片排版方案或独立子代理演示页。
 
 ```sh
 python3 -m http.server 4186 --bind 127.0.0.1 --directory docs/previews
 ```
 
-- [展示页](index.html)：工作区、子代理与图片消息直接嵌入 HTML 原型，可以操作。右上角“外观”可选择八种主题配色，以及浅色／深色／跟随系统；三个展示区域即时同步，选择会保存在浏览器中。
-- [工作区演示](workspace-m3-prototype.html?scene=workspace&theme=dark&accent=Rose)：默认展示两列会话、终端与独立右抽屉，深色底与玫瑰色选中态。
-- 也可以直接打开 HTML；页面不依赖网络字体、CDN 或外部样例文件。
+打开 <http://127.0.0.1:4186/>，也可直接打开本地 HTML。
+旧 `workspace-m3-prototype.html` 只负责跳转；旧场景参数不再选择不同界面。
+`?theme=light|dark|system&accent=Rose&locale=zh-CN` 可设置初始外观。
 
-## 设计入口
+## 同一个工作区
 
-| 关注点 | 入口 | 保留的设计价值 |
+- 左侧项目／工作区导航，底部设置入口。
+- 两个可调整宽度的会话面板，输入区规格相同，各自保留草稿、图片和本地演示队列。
+- 工具、思考、文件链接和图片直接出现在会话里，可展开、复制、打开文件或查看原图。
+- 终端通过会话标题栏按钮展开；展示虚构验证输出，不执行命令。
+- 文件和子代理通过右上角入口打开。子代理可在 Dock 和侧栏间迁移，保留选择与详情。
+- 设置包含外观、代码高亮、字体、语言四个分类。只保存浏览器偏好。
+
+## 当前实现依据
+
+外壳和设置以当前源码定义视觉角色，不以旧原型反推原生行为。下面的 Stream 设计更新是待评审的浏览器提案，尚未修改原生渲染：
+
+| 项目 | 原生来源 | 预览表达 |
 | --- | --- | --- |
-| 多会话工作区 | [组合布局](workspace-m3-prototype.html?scene=workspace) | 左侧项目导航；中间两列会话、右列下方终端；独立文件／子代理抽屉 |
-| 单会话与阅读 | [概览](workspace-m3-prototype.html?scene=overview) | Dock、文件预览、阅读列与输入区对齐 |
-| 工具与思考过程 | [工具调用](workspace-m3-prototype.html?scene=tools) | 折叠、输入/输出、原文复制、长命令与失败反馈 |
-| 子代理 | [工作流](workspace-m3-prototype.html?scene=subagents&subagents=workflow) | 任务树、按需查看详情、Dock/侧栏布局比较 |
-| 图片 | [图片消息](workspace-m3-prototype.html?scene=images) | 附件预览、纯图片发送、查看原图、三种消息排版 |
-| 设置 | [外观](workspace-m3-prototype.html?settings=appearance)、[高亮](workspace-m3-prototype.html?settings=syntax)、[语言](workspace-m3-prototype.html?settings=language) | 即时变化、深浅色、主题配色、独立代码高亮、语言与焦点行为 |
-| 信息类型 | [Entry](workspace-m3-prototype.html?scene=entries)、[扩展状态](workspace-m3-prototype.html?scene=custom) | 11 类 entry 与 11 个 customType 的展示策略及生命周期样式 |
-| 边界状态 | [执行状态](workspace-m3-prototype.html?scene=states)、[通知](workspace-m3-prototype.html?scene=notices)、[完整排版](workspace-m3-prototype.html?scene=types) | 等待、取消、中断、错误、未知内容与降级样式 |
+| 颜色 | `crates/minipi-ui/src/theme/palette.rs` | 八套强调色使用原生预计算值，深浅表面和语义色按源码设置 |
+| Dock | `crates/minipi-workspace-ui/src/dock/material.rs` | 各组的选中标签均为主题容器色，不随焦点改变选中配色 |
+| Shell | `crates/minipi-shell-ui/src/view.rs`、`geometry.rs` | 导航初始 280 px（符合声明的最小宽度），抽屉 320 px、初始关闭；导航 280–600、抽屉 180–480 px 可调整 |
+| Composer | `crates/minipi-sessions-ui/src/panel/composer.rs` | 92 px 输入区、8 px 圆角、无填充边框；附件、模型、思考、上下文；生成时 Stop 与有草稿的 Send 可同时出现 |
+| 子代理 | `crates/minipi-subagents-ui/src/subagents/tree.rs`、`details.rs`、`browser.rs` | 根任务计数；类型、工具、轮数、工具次数和关注提示留在行内；会话选择与 Dock／侧栏操作 |
+| 设置 | `crates/minipi-settings-ui/src/view.rs`、`view/fonts.rs` | 四类设置；统一／界面／终端／文件字体及继承规则 |
 
-演示页顶部的“设计对照与状态模拟”收纳场景选择、样例切换与布局比较。
-Entry 与扩展状态对照保留 JSON 检查、隐藏/紧凑/展开策略、重试/取消模拟和决策导出。
-它们使用虚构数据，只供设计讨论；类型名称和模拟状态不能作为当前运行时协议的证明。
+两列各半的会话是示例已配置布局，不宣称是原生新工作区默认值。
+不再保留上一轮尚未实现的主辅面板底色、焦点圆点、顶部待处理卡片、代理指标条、密度按钮或移动端抽屉方案。
+小于桌面最小布局的浏览器窗口可水平滚动，不将网页响应式方案表述为原生行为。
 
-## 演示内容与布局
+## Stream 设计更新
 
-统一使用虚构的 **Moss Notes** 笔记项目：主会话实现标签筛选，旁边的会话检查键盘操作，
-终端播放模拟验证输出，子代理树跟进索引、焦点顺序和空结果提示。
-项目名、相对文件路径、消息、代码、任务 ID、终端输出与图片均为重新编写的演示素材；
-不使用真实项目截图、本机路径、会话记录或原生验证输出。
+两列继续属于同一个工作区。左列呈现正常协作过程，右列呈现检查失败与连接中断；没有类型目录、场景切换器或另一套外壳。
 
-- 两个会话分别保留输入；检查会话支持 Enter 发送、Shift+Enter 换行与输入法确认。
-- 分隔线支持拖动和方向键调节；可收起终端或右列会话。
-- 右侧抽屉切换文件与子代理，支持查看示例文件、任务详情及复制；Escape 关闭。
-- 1440 px 以下，右抽屉按需浮出；900 px 及以下，中央通过页签切换两段会话，保留草稿。
-- 图片消息中的两张参考图是虚构笔记应用的标签筛选与空结果设计，图中也注明了演示性质。
+- **对话**：正文无填充背景，14/22 px；用户消息使用 16 px 圆角、最多 80% 宽度，附件是可打开原图的紧凑文件块。消息复制按钮在悬停或键盘聚焦时出现，不另占一整行。
+- **执行过程**：思考与工具采用 36 px 紧凑折叠行。工具名、目标和状态分开排版，长路径截断但保留完整标题及输入原文。悬停与聚焦时原位显示展开箭头，标题不位移。失败同时用文字和图标表示。
+- **行首对齐**：工具与 info／告警共用 20 px 图标槽，16 px 图标水平居中，后接 8 px 文字间距；预览中的两类行使用相同的 8 px 左边距。图标和文字起点都对齐，多行提示的图标留在首行。原生直接信息也使用相同槽宽；工具展开正文仍保留独立的 24 px 原生缩进。
+- **信息体**：摘要、可见扩展消息仅用小号文字标明来源，不加装饰图标、摘要侧线或状态长分隔线。正文保持开放排版。展开载荷缩进 8 px，相邻部分间距 8 px；代码／JSON 使用 low surface、8 px 圆角、8×12 px 内边距，普通文本无填充背景。
+- **需要关注的情况**：采用小图标加简短文字的行内提示，不使用大面积有色底、侧边框或重复说明。关键信息默认可见，完整说明与原因按需展开并保留原文复制。回复中断紧跟所属回复，已有正文保持显示；工具失败保留行内状态，不额外铺底色。命令失败不等同于整轮回复失败，不添加没有真实命令支持的重试按钮。
+- **任务**：紧凑入口打开子代理面板，详情仅包含任务、Copy、Refresh 与精确目标的“打开对话”。子对话位于当前 Dock，独立保留消息、指示草稿和回执。Stream 不重复会话标题、整轮生成状态或顶部统计。
+- **未知可见内容**：主内容保留一次，按已知格式展示并可完整复制，不因未注册展示器而丢弃。复制读取源字符串，保留换行、制表符、围栏和尾随换行。
 
-## 视觉约定
+这里的 `kind` 和 `visibility` 是手写的中立展示样例。浏览器不解析 Pi `customType`、不证明实时重放或任务关联正确；具体协议适配仍属于 `minipi-pi`。
 
-- 延续现有 M3 表面与应用图标；默认使用 Rose 强调色。Dock 标签、项目选中态与右抽屉页签共享玫瑰色。面板圆角 8 px，以低表面对比建立层级。
-- 选中态使用主题底色、前景色、文字强调与勾选标记，避免通过边框或内描边强调。键盘焦点提示独立保留。
-- 用户消息靠右放入气泡；助手正文不加容器。阅读列与输入区共享 880 px 最大宽度。
-- 工具与思考过程保持紧凑。工具标题同时保留展开箭头与语义图标，右侧仅显示状态图标；悬停和辅助标签保留状态名称。
-- 展开的 Input/Output 各有格式和 Copy 控件。代码、JSON、终端使用低表面，普通文本和思考正文不填背景；复制保留原文。
-- 图片默认与文字处于同一消息中。保留分离布局与紧凑附件作为设计对照，原图查看器支持 Escape 关闭。
-- 子代理详情按需打开。面板迁移保留选择、折叠和详情页签；任务数量不能推断总进度。
-- 设置集中呈现外观、高亮和语言；关注窄窗口、键盘焦点与减少动态效果。
-
-## 文件归属
-
-| 文件 | 职责 |
+| 来源分类 | 本轮展示策略 |
 | --- | --- |
-| `index.html` / `showcase.css` | 产品展示入口，沿用工作区配色与系统字体 |
-| `showcase.js` / `preview-appearance.js` | 首页外观选择；与工作区共享配色，保留已有语言和高亮偏好 |
-| `workspace-m3-embed.js` / `.css` | 首页内嵌模式：隐藏设计工具栏、同步外观、保持完整桌面布局；嵌入实例不保存设置 |
-| `workspace-m3-prototype.html` | 唯一交互原型入口、窗口骨架、图标与设置结构 |
-| `workspace-m3-layout.js` / `.css` | 参考布局、第二会话、模拟终端、独立抽屉、示例文件与响应式切换 |
-| `workspace-m3-stream.js` / `.css` | 会话、工具、图片、主题与演示样例 |
-| `workspace-m3-subagents.js` / `.css` | 子代理树、详情与布局比较 |
-| `workspace-m3-settings.js` / `.css` | 设置交互、语言、浏览器偏好与焦点管理 |
-| `workspace-m3-entries.js` / `.css` | 信息类型、展示策略与状态模拟 |
-| `stream-m3-assets/` | 图片消息样例，以及 `tool-style-reference.png` 工具样式参考 |
-| `showcase/` | 原型的静态设计参考，首页不再引用 |
+| 用户／assistant／thinking／tool result | 对话正文或紧凑执行行；工具输入、输出独立复制 |
+| `model_change`、`thinking_level_change` | 低强调事件标记，可展开记录详情 |
+| `compaction`、`branch_summary` | 摘要信息体；历史摘要不冒充当前压缩进度 |
+| 可见 `custom_message` | 可见扩展消息；未知内容保留原文 |
+| `background-task-notification`、`subagent-notification` | 当前已有 activity 适配；状态由任务入口承载，可见终态可形成标记，不重复通知正文 |
+| 扩展 `notify` | 通知信息体；这是运行时事件，不是 customType |
+| `custom`、`usage`、`label`、session header、`session_info` | 保留当前隐藏默认；标题、使用量等仍由各自界面承载 |
+| 未专门识别的 `context_edit` | 保留当前可见 unknown 检查回退，不能误归到隐藏状态 |
 
-仅在浏览器保存演示偏好：`minipi-workspace-preview-settings-v1`、`minipi-entry-design-v1`。
-消息、附件与模拟执行留在页面内存中；资源导入不安装原生资源。
-首页与工作区共用外观偏好；`?theme=light|dark|system&accent=Blue` 可覆盖打开时的选择。
-首页展示区域按容器缩放完整桌面原型，切换明暗或配色时更新现有 DOM，保留草稿、展开状态和选中的任务。
-嵌入模式使用 `?embed=1`，子代理展示可加 `&inspect=output` 直接呈现输出，不抢占焦点。
-外观同步通过仅接受所属父子窗口消息的 `postMessage` 完成，HTTP 与直接打开本地 HTML 均可使用。
-消息中的参考图片仍是虚构笔记应用的设计素材；工作区和会话界面本身为实时 HTML。
+此前研究中的 11 个 custom 名称覆盖 `goal-state`、`subagents:record`、`subagent_supervisor_reply`、`web-search-results`、`plannotator`、`grill-me-state`、三类 `om.*` 记录、`pilens:test-runner-findings` 和 `paseo_rewind`。它们是历史 `custom` 状态样本，不能直接变成 11 种默认可见卡片，也不能因同名 `custom_message` 就跳过可见性和结构校验。
 
-## 维护
+当前规则与候选语义见 [信息体设计](../plans/10-15-extensible-information-bodies/design.md) 和 [源码审计](../plans/10-15-extensible-information-bodies/research/source-audit.md)。隐藏的有效任务通知仍可能更新 activity；“不显示正文”不等于“丢弃状态”。预览只演示显示边界，不实现这条状态链路。
 
-更新设计时直接修改这套原型，首页内嵌展示同步生效；静态参考仅按需更新，避免保存重复版本。
-日志、性能会话、可执行文件、修改前副本、验收报告和批量截图不再放入本目录。
-原生行为以 [项目合同](../spec/backend/index.md) 和当前源码、测试为准。
+### 动态状态与子代理 Dock
 
-JavaScript 语法检查：
+此版同时对齐 [Subagent Stream window 计划](../plans/10-16-subagent-stream-window/prd.md)。这里的 window 是工作区内的 Dock 页。右侧默认打开“交互评审”子页，原有检查会话仍可通过标签切换；浏览器下方不再提供执行记录、输出、原始数据页签。
+
+父会话初始演示 compact 进行中：父 Dock 标签上的 7 px warning 状态点以 1.8 秒周期轻微改变透明度。子页有自己的观察状态和状态点；父会话压缩不会改变子页。运行工具保留小型旋转图标；等待输入、失败和断连状态保持静止。减少动态效果时所有指示保持可见，动画停止。没有百分比、倒计时、自动循环完成或闪烁正文。
+
+页面外层“动态状态演示”可主动触发父会话压缩／重试／结束、当前子代理状态／断连／恢复，以及指示回执。它是浏览器事件注入工具，不是产品命令菜单。压缩完成或取消后父会话回到工作中；只有会话结束才隐藏状态点。历史摘要始终静止，不会因这轮压缩而改写。
+
+子页以完整的 owner/provider/run/node 示例身份复用。关闭只隐藏视图，重新打开保留草稿、滚动和未决回执。发送使用独立的浏览器模拟路径：先显示“已派发”，接收确认后才清理对应草稿；结果未知阻止重复发送，拒绝保留草稿。若输入已被修改，旧确认不会清空新草稿。回执不生成虚构的对话消息。
+
+断连保留最后已知状态和消息，同时停止子页与树中该节点的实时动画、禁止新指示。历史缺失的索引检查子页只显示限制、任务及已保存输出。父子终态、工具终态及观察新鲜度分别表达，不能相互推断。
+
+当前原生 Session 状态点已有 compact/retry 的 phase 来源；子 Agent 页是否具备这些细分状态须以 producer 的实际观察证据为准。本预览演示收到相应证据后的候选样式，不声明子 producer 已提供这些字段。原生 read-only renderer 现在归 `minipi-subagents-ui`；旧计划中 Sessions 包路径已被后续迁移覆盖。
+
+## 演示边界
+
+Moss Notes 会话、文件、模型和代理数据均为虚构。发送、排队、停止用于本地交互演示，不连接 Pi。文件与终端为只读内容，不修改本机项目；新建会话和项目管理入口提示其演示限制。
+
+只有有完整身份的示例 Agent 可打开子对话。工作流包装节点与没有精确身份的兼容记录仅显示任务。样例不证明运行时协议、任务执行、控制回执或恢复正确性。
+
+字体使用明确的浏览器示例列表，未枚举系统字体。高亮只作用于设置中的代码样本；资源导入仅演示文件选择，不安装语法资源。语言切换覆盖工作区和设置的主要标签，会话及文件保留原文。
+
+## 文件与维护
+
+- `index.html`：唯一工作区骨架、图标、设置与图片弹窗。
+- `workspace-m3.css`：原生外壳角色与 Stream 设计提案的统一样式。
+- `workspace-m3.js`：同一工作区内的交互与虚构数据。
+- `preview-appearance.js`：与原生对应的配色常量和浏览器偏好读取。
+- `workspace-m3-prototype.html`：旧链接兼容跳转，无独立界面。
+- `stream-m3-assets/`：会话中的参考附件素材，不是产品子页面。
+
+不再维护 showcase 页面、iframe 同步、独立场景、状态目录或多套方案。
+截图、检查脚本和日志放在仓库外。
 
 ```sh
 node --check docs/previews/preview-appearance.js
-node --check docs/previews/showcase.js
-node --check docs/previews/workspace-m3-embed.js
-node --check docs/previews/workspace-m3-stream.js
-node --check docs/previews/workspace-m3-layout.js
-node --check docs/previews/workspace-m3-subagents.js
-node --check docs/previews/workspace-m3-settings.js
-node --check docs/previews/workspace-m3-entries.js
+node --check docs/previews/workspace-m3.js
 ```
 
-浏览器检查应覆盖桌面与窄窗口、深浅色、页面资源加载、工具折叠与复制、图片预览、
-子代理详情、设置的键盘关闭，以及 Entry 展示策略。组合布局还应检查两份草稿互不影响、
-文件预览、分隔线调节、窄窗口会话切换和抽屉关闭后的焦点。临时截图与检查输出放在仓库外。
-首页还应检查三个内嵌区域的配色、延迟加载、容器缩放、无刷新草稿保留，以及内嵌实例不回写语言和高亮偏好。
+浏览器检查覆盖深浅主题、两份草稿、生成中的排队与停止、图片添加／原图、工具展开／复制、文件切换、分隔线键盘操作、子代理范围与布局迁移、四类设置、字体继承及弹窗关闭后的焦点。另检查旧链接只跳转到统一工作区，目录中没有遗留场景入口。

@@ -5,10 +5,11 @@
 Apply this contract to original `Command::Prompt` completion ownership in private
 `backend/prompt.rs`, startup/delivery in `sessions/service.rs`, and Backend pump
 ordering. The recovered independent `check-recovered-prompt-eligibility.json`
-records PASS for this bounded headless seam, including the two original REWORK
-findings. Exact release has separate bounded independent evidence in
-[workspace switching](./workspace-switch-contract.md). StopWork/ClearQueue,
-production typed desktop/L3, B3/B4/B5 and full task acceptance remain open.
+records historical PASS for this bounded headless seam, including the two
+original REWORK findings. Exact release has separate bounded independent evidence
+in [workspace switching](./workspace-switch-contract.md). Those receipts do not
+establish StopWork/ClearQueue, production typed desktop/L3, B3/B4/B5 or full task
+acceptance; current requirements and execution evidence have separate scopes.
 Preserve [saved opening/history](./saved-opening-history-contract.md),
 [settings](./session-settings-contract.md) and
 [activated preferences](./client-preference-persistence-contract.md).
@@ -53,6 +54,45 @@ No public Deferred result, raw Pi bridge, API edit or new event was introduced.
 
 ## 3. Ownership, readiness and completion
 
+### Current lifetime and exact retirement continuation
+
+Typed Backend owns admitted prompt completions; the SharedApplication client
+retains its separate draft custody. A healthy started runtime remains available
+after quiet time, parent settlement or provider errors. These observations do
+not authorize disposal. Automatic idle retirement is an injected test seam,
+not the production lifetime policy.
+
+An open, non-quarantined session may retain an unsent prompt during its own
+unresolved automatic retirement when service retirement and session/workspace
+preparation guards permit it. Retain the captured retirement generation, exact
+payload/version and original observers. The API handle stays pending; the old
+UI expectation of immediate `Stopping` is not the rule for this eligible case.
+Neither late activity nor a projected Running state authorizes an early send.
+
+Waiting at this seam starts one absolute 30-second prompt deadline. Identical
+admission, changed payload within that retained owner, and successful stop
+continuation do not renew it. The exact stop independently retains its original
+10-second deadline under the workspace release contract.
+
+No terminal stop result means keep waiting without sending or starting a
+replacement. A retained failure terminates the original unsent observers with
+that failure. Only a successful result for the captured retirement, with no
+remaining attachment, permits normal input/settings eligibility, startup and
+delivery to resume once. Acceptance under the actual runtime mutex/current
+generation ends that intent permanently. Close, quarantine, preparation,
+source/owner invalidation and foreign/uncertain outcomes retain their guards.
+
+`NotRunning` or `Busy` alone cannot complete a retirement, detach its owner or
+authorize a restart. There is no typed automatic absence-repair protocol that
+synthesizes a successful stop from these statuses. A later explicit retry is a
+new request; it cannot replay or revive a terminal observer. This replaces the
+former controller's absence-reconciliation and off-frame recheck requirements.
+Terminal refusal restores client-owned input through the current
+[composer rules](./session-composer-transitions-contract.md), not the former
+empty-original-slot-only policy.
+
+### Prompt ownership and guarded delivery
+
 Backend retains each original admitted completion and its queryable outcome.
 RuntimeService/host alone owns the single unsent intent version, startup
 reservation and transport-issued receipts. Dropping a handle or subscription
@@ -91,6 +131,40 @@ starts in completion order, with Expired after eviction and no replay.
 Client drafts retain their separate version guard; these headless receipts do
 not establish a typed production UI consumer.
 
+### B5-37 settings failure policy completion
+
+The original settings contract guarded local choices without explicitly deciding
+Prompt behavior. B5-37 completes that policy: actual settled `Sync` or
+`UnknownOutcome` refuses new and still-unsent same-owner Prompts with `Busy` and
+an explicit Refresh/Retry diagnostic. Preserve the original settings provenance
+and exact once-only UI draft/image/slot recovery. Only successful explicit
+Refresh/Retry followed by a new RequestId may deliver; the refused observer is
+terminal and cannot automatically replay. This completion is pending independent
+source-bound validation and review, not a historical acceptance claim.
+
+The original uncertain failure remains visible throughout pending or failed
+explicit recovery. Only successful adoption of that explicitly armed settings
+context clears it; merely beginning Refresh/Retry, or completing an unrelated
+background operation, is insufficient. Attached recovery accounts for all three
+matched reads; dormant recovery accounts for the matched catalog completion.
+
+Keep existing ownership, source and generation error precedence.
+Settings failure and quarantine diagnostics add presentation sources without
+advancing the captured authoritative history guard. Preserve that guard only
+across the exact diagnostic append when it was current beforehand; an actual
+history change still invalidates the prompt with StaleRevision. A genuine exit
+can invalidate a previously captured generation before the settings guard; that
+observer retains `StaleGeneration` rather than masking the owner change as Busy.
+New quarantined/stopping admission keeps authoritative Stopping precedence.
+Retained quarantined unsent ownership, while its actual physical stop has not
+settled conclusively, keeps its original deadline without a Busy relabel or
+deadline renewal; definitive ownership/source/generation invalidation still wins.
+Ordinary in-flight synchronization is not failure, existing `ReadFailed` remains,
+and accepted native messages/queue entries are untouched. Stop, close and
+Refresh/Retry remain available. The Backend must project correlated settings
+failure before resuming an unsent flush; an admission-only check is insufficient.
+See [settings policy](./session-settings-contract.md#b5-37-prompt-policy-completion-pending-independent-acceptance).
+
 ## 4. Validation and error matrix
 
 | Condition | Result |
@@ -98,6 +172,9 @@ not establish a typed production UI consumer.
 | Queue admission full/closed | QueueFull/Closed; no admitted handle |
 | Empty text / absent retained open resource | InvalidInput / NotOpen before start/send |
 | Matching reads pending | Pending handle/query; zero prompt start, selection capture or contention attempts; incidental rename returns Starting |
+| Eligible exact automatic retirement unresolved | Pending original observers; retain payload/version/deadline; no start/send before its successful result |
+| Captured retirement succeeds with no attachment | Resume normal eligibility/start/delivery once; do not renew the original deadline |
+| Captured retirement fails or another generation is attached | Original terminal error / StaleGeneration; no inferred success or replay |
 | Settled saved-history/catalog failure | ReadFailed; no send/replay; explicit recovery and fresh admission |
 | Incidental worker predates ready reads | Rejected, `opening inputs were superseded`, before incompatible-generation send |
 | Eligible startup or attached-send Busy/Starting | Pending bounded work; retain selection/version |
@@ -147,9 +224,36 @@ was corrected to source-owned Rejected without changing prior assertions.
 Original REWORK, HTTP/2 interruption/missing report, failed formatter/broad
 comparisons and documentation staged-index rejection remain unchanged.
 Detailed evidence and the next bounded release brief are in
-[the acceptance record](../../evidence/10-04-extract-backend-capabilities/research/verified-first-prompt-and-next-release.md).
+[the acceptance record](../../../.archive/10-04-extract-backend-capabilities/research/verified-first-prompt-and-next-release.md).
 Documentation runs no Rust/Cargo checks. UI521/18, workspace fmt exit1, native,
 installed SDK and actual provider execution remain unresolved or unverified.
+
+### Current control alignment and acceptance limits
+
+The preceding execution counts describe their historical source versions.
+Current contract alignment changes requirements, not those receipts:
+
+| Original control | Current typed requirement |
+| --- | --- |
+| C1/C7 timeout retry | One exact stop deadline; terminal timeout, no retry or late revival, as specified by workspace switching |
+| C2/C10 close acknowledgement and workspace release | Exact owner/generation and drain evidence; retain original observers/progress; foreign acknowledgements cannot complete release |
+| C3 automatic absence reconciliation | Wait for exact retirement evidence; a captured absence failure is terminal, never synthesized success |
+| C4 replacement/close/preparation guards | Preserve exact owner and refusal guards throughout admission and continuation |
+| C5 Busy-triggered absence recheck | Retain the original pending operation or its structured failure; Busy does not grant absence or success |
+| C6 automatic recovery failure and empty-slot restoration | Terminal observer failure; client request-owned payload recovery uses composer merge semantics; later explicit retry is separate |
+| C8 late activity during reserved stop | No early delivery; eligible original intent may continue once only after exact success |
+| C9 periodic dialog sweep | Authoritative reply-admission expiry under the extension-reply contract |
+| C11 pending-start close | Distinguish immediate unattached close from exact attached release under retained-runtime ownership |
+
+Controls must follow the complete current lifecycle while preserving payload,
+history/settings, lease/generation, stop count, publication and no-replay checks.
+The Backend idle controls
+`exact_boundary_scheduling_preserves_lease_until_original_stop_and_public_projections_agree`
+and `late_applied_activity_cannot_reopen_admission_after_idle_reservation` still
+assert immediate `Stopping` for eligible prompts. Their recorded failures remain
+failures until their full chronology is migrated and verified; changing this
+contract does not make them pass. Direct pending-start/late-producer cleanup
+coverage and native desktop acceptance also remain separate from contract scope.
 
 ## 7. Wrong versus correct
 

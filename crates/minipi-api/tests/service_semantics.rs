@@ -536,7 +536,7 @@ fn authoritative_projection_keeps_history_and_queue_without_client_drafts() {
 fn desktop_policy_preserves_existing_deadlines() {
     let policy = LocalLifetimePolicy::desktop();
     assert_eq!(policy.idle_grace, Duration::from_secs(5));
-    assert_eq!(policy.stop_timeout, Duration::from_millis(750));
+    assert_eq!(policy.stop_timeout, Duration::from_secs(10));
     assert_eq!(policy.settings_deadline, Duration::from_secs(30));
     assert_eq!(policy.persistence_coalescing, Duration::from_millis(300));
     assert_eq!(policy.finalization_deadline, Duration::from_secs(2));

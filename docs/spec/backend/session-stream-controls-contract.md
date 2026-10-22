@@ -107,7 +107,25 @@ and makes no native compositor or provider claim.
 
 Each session, file and unavailable placeholder exposes the shared close control. Stop click propagation so an inactive tab can be closed without first activating it. Use `PanelStyle::TabBar` to keep the control visible for a single-panel group.
 
-Session closure calls the controller entry points above. Dormant resources can release immediately. An attached idle runtime releases after its matching stop acknowledgement. Active work waits for the existing Cancel or Stop and Close decision. Cancellation retains the runtime, draft, queues, scroll state and generation. Only the matching-generation acknowledgement permits final teardown; stale acknowledgements are insufficient.
+Session closure calls the controller entry points above. An idle tab is dismissed
+on close; active work first waits for the existing Cancel or Stop and Close
+decision. After approval, dismiss the exact tab on the next hosting pass, with a
+UI target below one second, independently of backend cleanup or its outcome.
+Cancellation retains the tab, runtime, draft, queues, scroll state and generation.
+
+Runtime reclamation is best-effort asynchronous work with a ten-second stop
+deadline. Keep the Session owner and original preparation/commit receipts alive
+after dismissing its tab, including across workspace switches. Cleanup refusal
+or timeout must neither block tab dismissal nor reopen the tab. Only a matching
+generation acknowledgement permits successful backend teardown; stale
+acknowledgements and local UI dismissal are insufficient evidence of release.
+
+Tab-close confirmation inspects only the captured session. Another session's
+running turn does not require confirmation for an idle target. Read-only history
+and model-catalog loading also do not require a stop decision; their original
+preparation and cancellation receipts still settle through the Backend. Newly
+constructed session panels inherit the controller's current locale immediately,
+including the localized unnamed title.
 
 Native shutdown derives an outstanding decision from the retained close intent
 as well as its resource phase. A dormant automatic close has no generation to
@@ -158,9 +176,85 @@ scrolling. The long Skill regression chooses an observed Markdown block inside
 the current viewport, then keeps the original full-source Copy, reflow, wheel
 navigation and cache-reuse assertions.
 
+### Work duration
+
+The retained Backend session owns a monotonic work start. Semantic Running,
+Retrying and Compacting share that start across tool calls, message updates,
+turns and retry/compaction cycles. Starting a transport alone does not start work.
+Waiting for user input and authoritative settlement end a span; an accepted
+extension reply starts a new span. Stopping retains the start until its matching
+stop acknowledgement or process exit. Apply the existing session and generation
+guards before observing work boundaries. Repeated settlement does not append a
+second duration.
+
+Starting a clock does not advance a transcript content revision. The panel's
+synchronized phase input also includes the work start, so replacing a legacy
+empty-stream placeholder still updates correctly without inventing token work.
+
+An active panel shows a localized elapsed label at the left above the composer,
+including while prose, Thinking or tools stream. A separate retained child view
+ticks once per second without reformatting or rebuilding transcript content.
+Hidden panels stop ticking; their Backend work start continues, so reactivation
+shows the full elapsed time. Read live timing from the canonical snapshot rather
+than a saved-history preview.
+
+Each completed span adds a `TimelineItem::WorkDuration` outside action chains.
+Its annotation does not interrupt tool-call/result correlation across user input.
+Keep its position after an unfinished stream without synthesizing a completed
+message. Preserve measured boundaries when live messages reconcile into saved
+history; switching to unrelated history drops unmatched boundaries. These local
+measurements live with the retained session, are not written to Pi JSONL, and are
+not reconstructed after restarting the application. Old saved history supplies
+no invented durations.
+
+### Secondary action-chain disclosure
+
+Keep user messages and assistant prose visible. Consecutive visible information
+rows between prose boundaries form an action chain, including leading/trailing
+chains during streaming. A hidden original record remains a grouping boundary.
+Each chain starts collapsed and shows its latest action while active using the existing tool
+typography and hover surface. Group headers show no outcome indicator or
+success/failure/interruption prefix; individual children retain their states. Localize the disclosure without record
+counts, and update the latest action on payload and activity-only events. Keep
+headers left-aligned with the information text column. Constrain the inner
+button row and both labels; elide long commands/paths without altering their
+full accessible labels or underlying payloads while active. After settlement, omit
+tool names, targets, arguments and output previews from the header and its accessible
+labels; full details remain available in the expanded children. Show a localized
+factual summary: the active operation while running, then activity types ranked by
+descending frequency after settlement, without displaying counts. Use natural
+localized punctuation between activity types. Show up to three types; with three or more types, append the localized
+“等操作” suffix. Count paired calls/results once for ranking. This summary
+uses operation identities and typed activity states, not a generated narrative.
+
+The panel's `stream/groups.rs` projects canonical `Presentation.rows` into the
+visible list. Group identity comes from the first child, independently of its
+latest summary. Opening a chain exposes a retained nested virtual list capped at
+320 px; short chains use their content height. Children do not become outer
+transcript items. Each tool's expanded details have their own retained scroll
+handle and a 240 px maximum height. Wheel input scrolls the innermost eligible
+region and hands off to its parent at an edge. Preserve scrollbar access and
+independent offsets across collapse/reopen and appended actions. Original rows'
+their payload disclosures, shared documents, exact source bytes, Copy and file
+actions remain owned by the original rows. Closing the outer chain does not clear
+child disclosure. User expansion preserves the outer reading position, including
+when the header was at the live edge; Jump latest addresses the outer stream.
+
+Scroller indexes and geometry revisions address visible rows. Canonical source
+lookup and tool pairing remain separate. Source navigation opens its group and
+positions the group's retained list at the original child. Restore outer anchors
+to their group and inner anchors to surviving children. Token/state updates
+refresh only the affected inner children and group headers without traversing
+or reformatting committed history.
+
 ### Expanded information bodies
 
-An expanded long Output remains part of the existing outer stream. Preserve every source byte, blank line, tab, selection and Copy result. Prepare shared text and Markdown eligibility when the payload changes. Stable redraws reuse document state and actual selectable text instances; retaining only the outer row or parser does not establish body-layout reuse.
+An expanded long Output lives in its tool's bounded detail viewport inside the
+action-chain viewport. Preserve every source byte, blank line, tab, selection and
+Copy result. Prepare shared text and Markdown eligibility when the payload
+changes. Stable redraws reuse document state and actual selectable text
+instances; retaining only the outer row or parser does not establish body-layout
+reuse.
 
 Cache identity includes the source revision and effective typography/rem scale. Width changes must reflow using current measured geometry. Every mounted frame still registers selection and updates its origin. Keep subsection extent probes outside cached content so anchors observe fresh layout. Offscreen retirement, remounts and source/style changes must preserve these contracts.
 
@@ -176,11 +270,19 @@ After a body drag, focus belongs to the retained participant inside the panel. P
 
 Base 0.7.0's `update_runs` caches an empty projection when the geometry snapshot is absent, even if the participant has local full selection. Install a public source-copy projection for that case. Hold its slot owner weakly, return current original bytes for local full selection, and preserve partial source-range Copy through complete current public geometry. Invalidate copy geometry on source/style/rem/scale changes and renew bounds/origin after prepaint. A frame-local command scope may wrap the concrete lease; do not retain an AnyElement across frames. Use public StyledText highlights and `TextLayout::paint_background` for the full-selection background while keeping stock fallback glyphs/registration. Selected and unsupported paths may retain full work; measure and report it separately from warm unselected viewport gains.
 
-Measure full-body preparation, construction and layout work through actual disclosure and wheel input after warm-up. Compare a forced reconstruction control and verify reflow and current-source Copy. Constructor counts do not measure text shaping, remaining Markdown block/line traversal, native latency or frame rate. Preserve full extents and source-byte selection mapping if measurements justify further viewport-aware work. Keep registry Base unchanged; do not truncate, flatten Markdown or add an inner scrollbar.
+Measure full-body preparation, construction and layout work through actual disclosure and wheel input after warm-up. Compare a forced reconstruction control and verify reflow and current-source Copy. Constructor counts do not measure text shaping, remaining Markdown block/line traversal, native latency or frame rate. Preserve full extents and source-byte selection mapping if measurements justify further viewport-aware work. Keep registry Base unchanged; do not truncate or flatten Markdown. The tool detail viewport owns scrolling; the selectable document itself retains complete extents.
 
 Pinned Base 0.7.0 keeps general parsed blocks and its built-in block renderer private. Leaf paint reduction does not bound fit-content Markdown construction or custom-render callbacks. Record those costs separately and keep complete Markdown performance acceptance open while they scale with the full body. The public APIs do not support replaying a painted `AnyElement`, manufacturing private `TextLayout` state, or returning stale cached rich-body height while awaiting reflow.
 
 ### Live language changes
+
+`minipi-app-ui::AppView::new` requires a host-supplied callable system-locale
+resolver. Desktop supplies fresh OS discovery through its local composition;
+App has no direct concrete Backend dependency. `preference_locale` applies the
+explicit persisted preference first, calling the injected resolver only for
+System or an unsupported override. Keep the resolver callable rather than
+capturing a startup locale: clearing an override must discover System afresh.
+Tests inject deterministic sources and verify changes between resolutions.
 
 A popup callback receives the active `&mut Window`. Use `weak.update(cx, ...)` and pass that window into `select_locale`; a nested `weak.update_in` may fail to find a window that is already on the event stack. Asynchronous continuations that run after the event may still use `update_in`.
 

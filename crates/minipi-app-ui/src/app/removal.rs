@@ -2,7 +2,7 @@
 use super::{AppView, StartupOwner, native};
 use crate::client::{NativeWindowResources, NavigationRemoval, NavigationRemovalFailure};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::{AppContext as _, Context, Div, ParentElement as _, Window, div};
+use gpui_kit::{Context, Div, ParentElement as _, Window};
 use minipi_i18n::message::UiValue;
 use minipi_terminal_ui::runtime::TerminalRuntime;
 use minipi_workspace_ui::navigation::{NavigationIntent, ProjectRow, WorkspaceRow};
@@ -42,6 +42,7 @@ impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
         }
         let mut i18n = minipi_i18n::I18n::new(crate::hosting::preference_locale(
             self.settings.read(cx).preferences(),
+            self.system_locale.as_ref(),
         ));
         content.child(minipi_ui::components::dialog::confirmation(
             removal.message.clone(),
@@ -139,6 +140,7 @@ where
             .is_some_and(|(id, _)| request.workspaces.iter().any(|w| &w.id == id));
         let mut i18n = minipi_i18n::I18n::new(crate::hosting::preference_locale(
             self.settings.read(cx).preferences(),
+            self.system_locale.as_ref(),
         ));
         use minipi_i18n::message::MessageId;
         let (message, label) = if let Some(project) = &request.project {
@@ -349,7 +351,7 @@ where
                             self.unowned_sessions.clear();
                             self.pending_eligible.clear();
                             self.pending_catalog.clear();
-                            let center = cx.new(|_| EmptyWorkspace).into();
+                            let center = super::navigation::EmptyWorkspace::new(cx).into();
                             if let Some(navigator) = &self.navigator {
                                 self.shell.update(cx, |shell, cx| {
                                     shell.set_subagents_drawer(None, cx);
@@ -440,11 +442,5 @@ where
                 self.set_closing(false, cx);
             }
         }
-    }
-}
-struct EmptyWorkspace;
-impl gpui_kit::Render for EmptyWorkspace {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl gpui_kit::IntoElement {
-        div()
     }
 }

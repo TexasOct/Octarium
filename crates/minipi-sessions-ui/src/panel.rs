@@ -171,6 +171,12 @@ pub struct SessionPanel {
     /// stays a non-GPUI type.
     scroller: Entity<scroller::TranscriptScrollerState>,
     presentation: Rc<std::cell::RefCell<presentation::Presentation>>,
+    activity_groups: Rc<std::cell::RefCell<groups::ActivityGroups>>,
+    detail_scrolls: Rc<
+        std::cell::RefCell<
+            std::collections::HashMap<presentation::DisplayKey, gpui_kit::ScrollHandle>,
+        >,
+    >,
     geometry: information::Geometry,
     mount_revision: u64,
     tracked_disclosures: std::collections::HashSet<String>,
@@ -181,7 +187,7 @@ pub struct SessionPanel {
     render_inputs_dirty: bool,
     synchronized_sources: Option<crate::resource::StoredRevision>,
     synchronized_stream: Option<crate::resource::StoredRevision>,
-    synchronized_phase: Option<(ConversationPhase, bool)>,
+    synchronized_phase: Option<(ConversationPhase, bool, Option<std::time::Instant>)>,
     restore_request: Option<transcript::RestoreRequest>,
     verified_anchor: Option<(presentation::DisplayKey, gpui_kit::ListOffset)>,
     composer: Entity<TextareaState>,
@@ -212,6 +218,7 @@ pub struct SessionPanel {
     draft_binding: draft_binding::DraftBinding,
     focus_handle: FocusHandle,
     active: bool,
+    work_timer: Entity<work_time::WorkTimer>,
     submit_sink: Option<SubmitSink>,
     image_submit_sink: Option<ImageSubmitSink>,
     extension_sink: Option<ExtensionSink>,
@@ -245,6 +252,8 @@ mod draft_binding;
 #[path = "panel/extensions/binding.rs"]
 mod extension_binding;
 mod extensions;
+#[path = "panel/stream/groups.rs"]
+mod groups;
 mod image_tile;
 mod image_viewer;
 mod information;
@@ -262,11 +271,14 @@ mod rows;
 mod scroller;
 mod setting_trigger;
 mod settings;
+#[path = "panel/stream/render.rs"]
+mod stream_render;
 #[path = "panel/tools/summary.rs"]
 mod tool_summary;
 #[path = "panel/stream/anchors.rs"]
 mod transcript;
 mod view_state;
+mod work_time;
 pub use view_state::StreamPresentationSnapshot;
 
 impl SessionPanel {
@@ -293,7 +305,7 @@ impl SessionPanel {
         let offset = state.logical_scroll_top();
         StreamScrollSnapshot {
             row_keys: self
-                .presentation
+                .activity_groups
                 .borrow()
                 .rows
                 .iter()
@@ -339,12 +351,17 @@ impl SessionPanel {
         if let Some(read) = resource.read(cx).transcript_read() {
             projection.update_read(read, |_, _| true);
         }
-        let scroller =
-            cx.new(|cx| scroller::TranscriptScrollerState::new(projection.rows.len(), cx));
+        let mut groups = groups::ActivityGroups::default();
+        groups.rebuild(&projection.rows, |key| {
+            resource.read(cx).is_expanded(&key.disclosure())
+        });
+        let scroller = cx.new(|cx| scroller::TranscriptScrollerState::new(groups.rows.len(), cx));
+        let activity_groups = Rc::new(std::cell::RefCell::new(groups));
         let presentation = Rc::new(std::cell::RefCell::new(projection));
         let initial_draft_slot = Self::draft_slot(resource.read(cx));
         let initial_draft = Self::draft_value(resource.read(cx), initial_draft_slot);
         let locale = locale::SessionLocale::new(SupportedLocale::EnUs);
+        let work_timer = cx.new(|_| work_time::WorkTimer::new(locale.clone()));
         let composer = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .submit_on_enter(true)
@@ -373,6 +390,7 @@ impl SessionPanel {
             panel.render_inputs_dirty = true;
             panel.sync_model_choices(window, cx);
             panel.sync_rows(cx);
+            panel.sync_work_timer(cx);
             panel.observed_resource_change(&resource, window, cx);
         });
         let composer_observer = cx.observe(&composer, |panel, _, cx| {
@@ -418,6 +436,8 @@ impl SessionPanel {
             fallback_title: Default::default(),
             scroller,
             presentation,
+            activity_groups,
+            detail_scrolls: Rc::default(),
             geometry: Rc::default(),
             mount_revision: 0,
             tracked_disclosures: std::collections::HashSet::new(),
@@ -453,6 +473,7 @@ impl SessionPanel {
             draft_binding: draft_binding::DraftBinding::new(initial_draft_slot, initial_draft),
             focus_handle: cx.focus_handle(),
             active: false,
+            work_timer,
             submit_sink: None,
             image_submit_sink: None,
             extension_sink: None,
@@ -483,6 +504,7 @@ impl SessionPanel {
         cx: &mut Context<Self>,
     ) {
         self.locale.set_locale(locale);
+        self.work_timer.update(cx, |_, cx| cx.notify());
         self.close_thinking_popup(window, cx);
         self.sync_model_choices(window, cx);
         let placeholder = self.text(MessageId::SessionComposerPlaceholder);
@@ -558,7 +580,7 @@ impl SessionPanel {
         let state = self.scroller.read(cx);
         let offset = state.logical_scroll_top();
         (
-            self.presentation
+            self.activity_groups
                 .borrow()
                 .rows
                 .iter()
@@ -612,6 +634,13 @@ impl SessionPanel {
     pub fn show_command_failure(&mut self, detail: String, cx: &mut Context<Self>) {
         self.notice = Some(SessionNotice::error(UiText::verbatim(detail)));
         cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn command_notice_text(&self) -> Option<String> {
+        self.notice
+            .as_ref()
+            .map(|notice| self.locale.render(&notice.message).to_string())
     }
 
     fn request_stop(&mut self, cx: &mut Context<Self>) {
@@ -685,6 +714,7 @@ impl BasePanel for SessionPanel {
             return;
         }
         self.active = active;
+        self.sync_work_timer(cx);
         if !active {
             self.model_open = false;
             self.clear_model_search_later(window, cx);
@@ -828,6 +858,7 @@ impl Render for SessionPanel {
                 .set(performance.inactive_renders.get() + 1);
         }
         let tokens = MaterialTokens::current(cx);
+        self.sync_work_timer(cx);
         self.sync_model_choices(window, cx);
         self.sync_attachment_previews(cx);
         // Descendant list/motion invalidation reaches this shell in GPUI. Only
@@ -908,6 +939,19 @@ impl Render for SessionPanel {
                 )
             })
             .child(body)
+            .when(
+                self.active && self.work_timer.read(cx).started.is_some(),
+                |panel| {
+                    panel.child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .flex_shrink_0()
+                            .px(layout::GUTTER)
+                            .child(layout::column().child(self.work_timer.clone())),
+                    )
+                },
+            )
             .when_some(
                 self.render_extension_dialog(&tokens, cx),
                 |panel, dialog| panel.child(dialog),

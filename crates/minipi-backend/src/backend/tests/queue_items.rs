@@ -1,7 +1,746 @@
 use super::*;
+use minipi_api::CommandResult;
 use minipi_api::commands::{PromptMode, QueueItemAction, QueueItemDisposition, QueueItemReceipt};
 use minipi_api::identity::{QueueItemId, RuntimeLease, SessionKey};
 use std::time::Instant;
+
+fn d_queue(h: &mut Harness) -> (SessionKey, RuntimeLease, Vec<QueueItemId>) {
+    let key = open_and_attach(h, "d-owned-queue");
+    h.settle_attached_settings(&key);
+    let lease = h.worker.state.runtime.lease(&key.session).unwrap();
+    let first = h.issued("prompt");
+    h.reply(&key, lease.generation, &first, true, None);
+    for (text, image, mode) in [
+        ("delete", "", PromptMode::Steer),
+        (" accepted prefix \n", "YWJj", PromptMode::FollowUp),
+        (" unsent tail \n", "ZGVm", PromptMode::FollowUp),
+    ] {
+        let command = h
+            .backend
+            .command(Command::PromptWithImages {
+                session: key.clone(),
+                text: text.into(),
+                images: if image.is_empty() {
+                    vec![]
+                } else {
+                    vec![image_a_payload(image)]
+                },
+                mode,
+            })
+            .unwrap();
+        h.worker.inner.run_once();
+        h.drain_runtime();
+        assert!(matches!(
+            command.try_poll().unwrap(),
+            RequestPoll::Ready(Ok(minipi_api::CommandResult::Delivered(_)))
+        ));
+        let request = h.issued("prompt");
+        h.reply(
+            &key,
+            lease.generation,
+            &request,
+            true,
+            Some(serde_json::json!({"disposition":"queued"})),
+        );
+    }
+    update(
+        h,
+        &key,
+        lease.generation,
+        serde_json::json!({"type":"queue_update","steering":["delete"],"followUp":["accepted prefix","unsent tail"]}),
+    );
+    let ids = snapshot(h, &key)
+        .queue
+        .into_iter()
+        .map(|p| p.item)
+        .collect();
+    (key, lease, ids)
+}
+
+fn d_clear(h: &mut Harness, key: &SessionKey, lease: &RuntimeLease) {
+    let clear = h.issued("clear_queue");
+    h.reply(
+        key,
+        lease.generation,
+        &clear,
+        true,
+        Some(
+            serde_json::json!({"steering":["delete"],"followUp":["accepted prefix","unsent tail"]}),
+        ),
+    );
+}
+
+#[test]
+fn d_unknown_rebuild_expiry_preserves_exact_unsent_tail_and_never_replays_flight() {
+    unknown_rebuild_expiry(false);
+}
+
+#[test]
+fn d_unknown_rebuild_real_original_deadline_preserves_exact_tail_and_late_ack() {
+    unknown_rebuild_expiry(true);
+}
+
+fn unknown_rebuild_expiry(real_deadline: bool) {
+    let mut h = harness();
+    let (key, lease, ids) = d_queue(&mut h);
+    let original = h.worker.state.runtime.queue_inventory(&lease);
+    assert_eq!(original.len(), 3);
+    let retained = original
+        .iter()
+        .find(|(id, _)| id == &ids[1])
+        .unwrap()
+        .1
+        .clone();
+    assert_eq!(retained.text, " accepted prefix \n");
+    assert_eq!(retained.slot, minipi_domain::session::DraftMode::FollowUp);
+    assert_eq!(retained.images, vec![image_a_payload("YWJj")]);
+    let prompt_count = h.command_count("prompt");
+    let trace_before = h.trace.lock().unwrap().commands.len();
+    let command = begin(&mut h, &lease, &ids[0], QueueItemAction::Delete);
+    let deadline = h.worker.state.queue_controls[&key.session].deadline;
+    d_clear(&mut h, &key, &lease);
+    let flight = h.issued("prompt");
+    // Pending flight/waiting projections retain original logical identities;
+    // accepted replay transport has its own newly issued host receipt.
+    let pending = snapshot(&mut h, &key).queue;
+    assert_eq!(pending.len(), 2);
+    let flying = pending[0].clone();
+    assert_eq!(flying.item, ids[1]);
+    assert_eq!(flying.item.lease(), &lease);
+    assert_eq!(pending[1].item, ids[2]);
+    assert_eq!(pending[1].text, " unsent tail \n");
+    assert!(!pending[1].mutable);
+    assert_ne!(retained.request_id, flight);
+    assert_eq!(h.command_count("prompt"), prompt_count + 1);
+    let issued: Vec<_> = h.trace.lock().unwrap().commands[trace_before..]
+        .iter()
+        .filter(|(_, _, wire)| wire["type"] == "prompt")
+        .cloned()
+        .collect();
+    assert_eq!(issued.len(), 1);
+    assert_eq!(issued[0].0, key.session);
+    assert_eq!(issued[0].1, flight);
+    assert_eq!(issued[0].2["message"], "accepted prefix");
+    assert_eq!(issued[0].2["streamingBehavior"], "followUp");
+    assert_eq!(
+        issued[0].2["images"],
+        serde_json::json!([image_a_payload("YWJj").wire_value()])
+    );
+    let physical = h
+        .worker
+        .state
+        .runtime
+        .test_pending_command(&key.session, &flight)
+        .unwrap();
+    assert_eq!(physical.kind, "prompt");
+    assert_eq!(physical.deadline, deadline);
+    assert_eq!(
+        h.worker.state.runtime.lease(&key.session),
+        Some(lease.clone())
+    );
+    let oracle: serde_json::Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../minipi-test-support/src/fixtures/d-unknown-replay-recovery.json"
+    )))
+    .unwrap();
+    let images = |images: &[minipi_domain::session::PromptImage]| {
+        images.iter().map(|i| serde_json::json!({"mime_type":i.mime_type,"data":&*i.data,"display_name":i.display_name})).collect::<Vec<_>>()
+    };
+    let flight_oracle = serde_json::json!({"text":flying.text,"mode":format!("{:?}",flying.mode),"image_count":flying.image_count,"mutable":flying.mutable,"images":images(&retained.images)});
+    assert_eq!(flight_oracle, oracle["flight"]);
+    let count = h.command_count("prompt");
+    assert!(matches!(command.try_poll().unwrap(), RequestPoll::Pending));
+    assert_eq!(
+        h.worker.state.queue_controls[&key.session].deadline,
+        deadline
+    );
+    if real_deadline {
+        std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+        assert!(Instant::now() >= deadline);
+        h.worker.inner.advance_queue_controls(Instant::now());
+    } else {
+        h.worker.inner.advance_queue_controls(deadline);
+    }
+    let result = receipt(&command);
+    assert_eq!(result.request, *command.id());
+    assert_eq!(result.operation, *command.id());
+    assert_eq!(result.lease, lease);
+    assert_eq!(result.item, ids[0]);
+    assert_eq!(result.action, QueueItemAction::Delete);
+    assert_eq!(result.disposition, QueueItemDisposition::Recovered);
+    let error = result.error.as_ref().unwrap();
+    assert_eq!(
+        error.resource.as_deref(),
+        Some(&minipi_api::identity::ResourceKey::Session(key.clone()))
+    );
+    let actual = serde_json::json!({"action":format!("{:?}",result.action),"disposition":format!("{:?}",result.disposition),"error":{"code":format!("{:?}",error.code),"detail":error.detail,"conflict":error.conflict,"limit":error.limit},"recovery":result.recovery.iter().map(|p| serde_json::json!({"text":p.text,"mode":format!("{:?}",p.mode),"images":images(&p.images)})).collect::<Vec<_>>(),"flight":flight_oracle});
+    assert_eq!(actual, oracle);
+    assert_eq!(
+        result.error.as_ref().unwrap().code,
+        ErrorCode::DeadlineExceeded
+    );
+    assert_eq!(result.recovery.len(), 1);
+    assert_eq!(result.recovery[0].text, " unsent tail \n");
+    assert_eq!(result.recovery[0].images, vec![image_a_payload("ZGVm")]);
+    assert_eq!(result.recovery[0].mode, PromptMode::FollowUp);
+    let expired = snapshot(&mut h, &key).queue;
+    assert_eq!(expired.len(), 1);
+    assert_eq!(expired[0].item, flying.item);
+    assert_eq!(expired[0].text, flying.text);
+    assert_eq!(expired[0].mode, flying.mode);
+    assert_eq!(expired[0].image_count, flying.image_count);
+    h.reply(
+        &key,
+        lease.generation,
+        &flight,
+        true,
+        Some(serde_json::json!({"disposition":"queued"})),
+    );
+    assert_eq!(h.command_count("prompt"), count);
+    assert_eq!(receipt(&command).recovery, result.recovery);
+    assert_eq!(format!("{:?}", receipt(&command)), format!("{result:?}"));
+    let late = snapshot(&mut h, &key).queue;
+    assert_eq!(late.len(), 1);
+    // A genuine queued acknowledgement creates a fresh replay card identity;
+    // the expired unknown-flight projection above retains the original ID.
+    assert_ne!(late[0].item, flying.item);
+    assert_eq!(late[0].item.lease(), flying.item.lease());
+    assert_eq!(late[0].text, flying.text);
+    assert_eq!(late[0].mode, flying.mode);
+    assert_eq!(late[0].image_count, flying.image_count);
+    assert_eq!(h.command_count("clear_queue"), 1);
+    assert_eq!(h.command_count("abort"), 0);
+}
+
+#[test]
+fn d_stop_unknown_replay_keeps_original_deadline_through_ack_clear_abort() {
+    let mut h = harness();
+    let (key, lease, ids) = d_queue(&mut h);
+    let command = begin(&mut h, &lease, &ids[0], QueueItemAction::Delete);
+    let deadline = h.worker.state.queue_controls[&key.session].deadline;
+    d_clear(&mut h, &key, &lease);
+    let flight = h.issued("prompt");
+    let before = h.command_count("prompt");
+    let stop = h
+        .backend
+        .command(Command::StopWork {
+            lease: lease.clone(),
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    assert!(matches!(stop.try_poll().unwrap(), RequestPoll::Pending));
+    assert!(matches!(command.try_poll().unwrap(), RequestPoll::Pending));
+    assert_eq!(
+        h.worker.state.queue_controls[&key.session].deadline,
+        deadline
+    );
+    assert_eq!(h.command_count("clear_queue"), 1);
+    assert_eq!(h.command_count("abort"), 0);
+    h.reply(
+        &key,
+        lease.generation,
+        &flight,
+        true,
+        Some(serde_json::json!({"disposition":"queued"})),
+    );
+    assert_eq!(h.command_count("clear_queue"), 2);
+    assert_eq!(h.command_count("abort"), 0);
+    assert_eq!(
+        h.worker.state.queue_controls[&key.session].deadline,
+        deadline
+    );
+    let clear = h.issued("clear_queue");
+    h.reply(
+        &key,
+        lease.generation,
+        &clear,
+        true,
+        Some(serde_json::json!({"steering":[],"followUp":["accepted prefix"]})),
+    );
+    assert_eq!(h.command_count("abort"), 1);
+    assert_eq!(
+        h.worker.state.queue_controls[&key.session].deadline,
+        deadline
+    );
+    let abort = h.issued("abort");
+    h.reply(&key, lease.generation, &abort, true, None);
+    let result = receipt(&command);
+    assert_eq!(result.operation, *command.id());
+    let stopped = queue_receipt(&stop);
+    assert_eq!(stopped.operation, result.operation);
+    assert_eq!(stopped.request, *stop.id());
+    assert_eq!(stopped.lease, lease);
+    assert_eq!(result.request, *command.id());
+    assert_eq!(result.lease, lease);
+    assert_eq!(result.item, ids[0]);
+    assert_eq!(result.action, QueueItemAction::Delete);
+    assert_eq!(result.disposition, QueueItemDisposition::Stopped);
+    assert!(result.error.is_none());
+    assert_eq!(result.recovery.len(), 1);
+    assert_eq!(result.recovery[0].mode, PromptMode::FollowUp);
+    assert_eq!(
+        result.recovery[0].text,
+        " accepted prefix \n\n\n unsent tail \n"
+    );
+    assert_eq!(
+        result.recovery[0].images,
+        vec![image_a_payload("YWJj"), image_a_payload("ZGVm")]
+    );
+    assert_eq!(h.command_count("prompt"), before);
+    assert_eq!(format!("{:?}", receipt(&command)), format!("{result:?}"));
+    assert_eq!(queue_receipt(&stop), stopped);
+}
+
+#[test]
+fn d_clear_expiry_is_terminal_and_late_clear_cannot_authorize_replay() {
+    clear_expiry(false);
+}
+
+#[test]
+fn d6_late_partial_clear_preserves_each_foreign_occurrence_without_replay() {
+    let mut h = harness();
+    let (key, lease, ids) = d_queue(&mut h);
+    let command = begin(&mut h, &lease, &ids[0], QueueItemAction::Delete);
+    let deadline = h.worker.state.queue_controls[&key.session].deadline;
+    let clear = h.issued("clear_queue");
+    h.worker.inner.advance_queue_controls(deadline);
+    let terminal = receipt(&command);
+    h.reply(
+        &key,
+        lease.generation,
+        &clear,
+        true,
+        Some(serde_json::json!({
+            "steering":["delete", "foreign", "foreign"], "followUp":[]
+        })),
+    );
+    let bootstrap = h.backend.snapshot_subscribe(vec![], None).unwrap();
+    let recoveries = bootstrap.snapshot.queue_recoveries;
+    assert_eq!(recoveries.len(), 1);
+    assert_eq!(recoveries[0].key.operation, *command.id());
+    assert_eq!(recoveries[0].key.lease, lease);
+    assert_eq!(
+        recoveries[0]
+            .payloads
+            .iter()
+            .map(|p| p.text.as_str())
+            .collect::<Vec<_>>(),
+        ["delete", "foreign", "foreign"]
+    );
+    assert!(recoveries[0].payloads.iter().all(|p| p.images.is_empty()));
+    assert_eq!(format!("{:?}", receipt(&command)), format!("{terminal:?}"));
+    assert_eq!(h.command_count("clear_queue"), 1);
+    assert_eq!(h.command_count("abort"), 0);
+    assert_eq!(h.command_count("prompt"), 4);
+}
+
+#[test]
+fn d6_late_stop_second_clear_returns_only_its_actual_replayed_inventory() {
+    let mut h = harness();
+    let (key, lease, ids) = d_queue(&mut h);
+    let command = begin(&mut h, &lease, &ids[0], QueueItemAction::Delete);
+    let deadline = h.worker.state.queue_controls[&key.session].deadline;
+    d_clear(&mut h, &key, &lease);
+    let flight = h.issued("prompt");
+    let stop = h
+        .backend
+        .command(Command::StopWork {
+            lease: lease.clone(),
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    h.reply(
+        &key,
+        lease.generation,
+        &flight,
+        true,
+        Some(serde_json::json!({"disposition":"queued"})),
+    );
+    let clear = h.issued("clear_queue");
+    assert_eq!(h.command_count("clear_queue"), 2);
+    h.worker.inner.advance_queue_controls(deadline);
+    let terminal = receipt(&command);
+    assert_eq!(terminal.recovery.len(), 1);
+    assert_eq!(terminal.recovery[0].text, " unsent tail \n");
+    assert_eq!(terminal.recovery[0].images, vec![image_a_payload("ZGVm")]);
+    let stopped = queue_receipt(&stop);
+    h.reply(
+        &key,
+        lease.generation,
+        &clear,
+        true,
+        Some(serde_json::json!({"steering":[],"followUp":["accepted prefix"]})),
+    );
+    let recoveries = h
+        .backend
+        .snapshot_subscribe(vec![], None)
+        .unwrap()
+        .snapshot
+        .queue_recoveries;
+    assert_eq!(recoveries.len(), 1);
+    assert_eq!(recoveries[0].key.operation, *command.id());
+    assert_eq!(recoveries[0].payloads.len(), 1);
+    assert_eq!(recoveries[0].payloads[0].text, " accepted prefix \n");
+    assert_eq!(
+        recoveries[0].payloads[0].images,
+        vec![image_a_payload("YWJj")]
+    );
+    assert_eq!(format!("{:?}", receipt(&command)), format!("{terminal:?}"));
+    assert_eq!(queue_receipt(&stop), stopped);
+    assert_eq!(h.command_count("clear_queue"), 2);
+    assert_eq!(h.command_count("abort"), 0);
+    assert_eq!(h.command_count("prompt"), 5);
+}
+
+#[test]
+fn d_clear_real_original_deadline_remains_fenced_through_late_clear() {
+    clear_expiry(true);
+}
+
+fn clear_expiry(real_deadline: bool) {
+    let mut h = harness();
+    let (key, lease, ids) = d_queue(&mut h);
+    let command = begin(&mut h, &lease, &ids[0], QueueItemAction::Delete);
+    let deadline = h.worker.state.queue_controls[&key.session].deadline;
+    let clear = h.issued("clear_queue");
+    let before = h.command_count("prompt");
+    let prompt = h
+        .backend
+        .command(Command::Prompt {
+            session: key.clone(),
+            text: "unsent".into(),
+            mode: PromptMode::FollowUp,
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    assert!(
+        matches!(prompt.try_poll().unwrap(), RequestPoll::Ready(Err(ref e)) if e.code == ErrorCode::Busy)
+    );
+    if real_deadline {
+        std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+        assert!(Instant::now() >= deadline);
+        h.worker.inner.advance_queue_controls(Instant::now());
+    } else {
+        h.worker.inner.advance_queue_controls(deadline);
+    }
+    let result = receipt(&command);
+    assert_eq!(
+        result.error.as_ref().unwrap().code,
+        ErrorCode::DeadlineExceeded
+    );
+    assert!(
+        result.recovery.is_empty(),
+        "unknown clear cannot claim returned payload"
+    );
+    h.reply(
+        &key,
+        lease.generation,
+        &clear,
+        true,
+        Some(
+            serde_json::json!({"steering":["delete"],"followUp":["accepted prefix","unsent tail"]}),
+        ),
+    );
+    assert_eq!(receipt(&command).recovery, result.recovery);
+    assert_eq!(
+        receipt(&command).error.as_ref().unwrap().code,
+        ErrorCode::DeadlineExceeded
+    );
+    assert_eq!(h.command_count("prompt"), before);
+    assert_eq!(h.command_count("abort"), 0);
+}
+
+/// Required safety property, expected RED against current production: terminal
+/// observer expiry does not prove the accepted destructive clear has finished.
+#[test]
+fn d6_post_expiry_unknown_clear_must_keep_prompt_fenced() {
+    let mut h = harness();
+    let (key, lease, ids) = d_queue(&mut h);
+    let command = begin(&mut h, &lease, &ids[0], QueueItemAction::Delete);
+    let deadline = h.worker.state.queue_controls[&key.session].deadline;
+    let clear = h.issued("clear_queue");
+    h.worker.inner.advance_queue_controls(deadline);
+    let terminal = receipt(&command);
+    assert_eq!(terminal.request, *command.id());
+    assert_eq!(terminal.operation, *command.id());
+    assert_eq!(terminal.lease, lease);
+    assert_eq!(terminal.item, ids[0]);
+    assert_eq!(
+        terminal.error.as_ref().unwrap().code,
+        ErrorCode::DeadlineExceeded
+    );
+    let before = h.command_count("prompt");
+    let competing = h
+        .backend
+        .command(Command::Prompt {
+            session: key.clone(),
+            text: "must remain unsent".into(),
+            mode: PromptMode::FollowUp,
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    assert!(
+        matches!(competing.try_poll().unwrap(), RequestPoll::Ready(Err(ref e)) if e.code == ErrorCode::Busy),
+        "unknown physical clear must retain its post-expiry mutation fence"
+    );
+    assert_eq!(h.command_count("prompt"), before);
+    h.reply(
+        &key,
+        lease.generation,
+        &clear,
+        true,
+        Some(
+            serde_json::json!({"steering":["delete"],"followUp":["accepted prefix","unsent tail"]}),
+        ),
+    );
+    assert_eq!(format!("{:?}", receipt(&command)), format!("{terminal:?}"));
+    assert_eq!(h.command_count("prompt"), before);
+    assert_eq!(h.command_count("abort"), 0);
+    // Late payload transport has no approved production seam yet; the full
+    // whitespace/image recovery oracle belongs to the subsequent D6 phase.
+}
+
+#[test]
+fn d6_full_reconciliation_reservation_refuses_actual_clear_before_transport() {
+    let mut h = harness();
+    let (key, lease, ids) = d_queue(&mut h);
+    // Capacity fixture only: these ledger entries do not claim accepted native
+    // work. The operation below still uses actual public admission/transport.
+    for sequence in 0..super::super::OUTCOME_CAPACITY as u64 {
+        h.worker
+            .state
+            .queue_reconciliation
+            .reserve(
+                super::super::queue_reconciliation::RecoveryOwner {
+                    operation: minipi_api::RequestId {
+                        service: lease.service.clone(),
+                        sequence: u64::MAX - sequence,
+                    },
+                    lease: lease.clone(),
+                },
+                vec![],
+                Instant::now(),
+            )
+            .unwrap_or_else(|error| {
+                assert_eq!(error.code, ErrorCode::Busy);
+            });
+    }
+    let before = h.command_count("clear_queue");
+    let request = h
+        .backend
+        .command(Command::ChangeQueueItem {
+            lease,
+            item: ids[0].clone(),
+            action: QueueItemAction::Delete,
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    assert!(
+        matches!(request.try_poll().unwrap(), RequestPoll::Ready(Err(ref error)) if error.code == ErrorCode::Busy)
+    );
+    assert_eq!(h.command_count("clear_queue"), before);
+    assert_eq!(h.command_count("abort"), 0);
+    assert_eq!(snapshot(&mut h, &key).queue.len(), 3);
+}
+
+#[test]
+fn d6_late_clear_publishes_original_payload_once_and_acknowledges_exact_owner() {
+    let mut h = harness();
+    let (key, lease, ids) = d_queue(&mut h);
+    let originals = h.worker.state.runtime.queue_inventory(&lease);
+    let command = begin(&mut h, &lease, &ids[0], QueueItemAction::Delete);
+    let deadline = h.worker.state.queue_controls[&key.session].deadline;
+    let clear = h.issued("clear_queue");
+    h.worker.inner.advance_queue_controls(deadline);
+    let terminal = format!("{:?}", receipt(&command));
+    let before = h.command_count("prompt");
+    h.reply(
+        &key,
+        lease.generation,
+        &clear,
+        true,
+        Some(
+            serde_json::json!({"steering":["delete"],"followUp":["accepted prefix","unsent tail"]}),
+        ),
+    );
+    let published = h.backend.snapshot_subscribe(vec![], None).unwrap().snapshot;
+    assert_eq!(published.queue_recoveries.len(), 1);
+    let record = &published.queue_recoveries[0];
+    assert_eq!(record.key.operation, *command.id());
+    assert_eq!(record.key.lease, lease);
+    assert_eq!(record.payloads.len(), originals.len());
+    for (payload, (_, source)) in record.payloads.iter().zip(&originals) {
+        assert_eq!(payload.text, source.text);
+        assert_eq!(payload.images, source.images);
+        assert_eq!(
+            payload.mode,
+            if source.slot == minipi_domain::session::DraftMode::Steer {
+                PromptMode::Steer
+            } else {
+                PromptMode::FollowUp
+            }
+        );
+    }
+    h.reply(
+        &key,
+        lease.generation,
+        &clear,
+        true,
+        Some(serde_json::json!({"steering":[],"followUp":[]})),
+    );
+    let duplicate = h.backend.snapshot_subscribe(vec![], None).unwrap().snapshot;
+    assert_eq!(duplicate.queue_recoveries.len(), 1);
+    assert_eq!(duplicate.queue_recoveries[0].payloads, record.payloads);
+    let mut foreign = record.key.clone();
+    foreign.lease.generation += 1;
+    let wrong = h
+        .backend
+        .command(Command::AcknowledgeQueueRecovery { key: foreign })
+        .unwrap();
+    h.worker.inner.run_once();
+    assert!(
+        matches!(wrong.try_poll().unwrap(), RequestPoll::Ready(Err(e)) if e.code == ErrorCode::NotFound)
+    );
+    for _ in 0..2 {
+        let ack = h
+            .backend
+            .command(Command::AcknowledgeQueueRecovery {
+                key: record.key.clone(),
+            })
+            .unwrap();
+        h.worker.inner.run_once();
+        assert!(
+            matches!(ack.try_poll().unwrap(), RequestPoll::Ready(Ok(CommandResult::QueueRecoveryAcknowledged { request, key: actual })) if actual == record.key && request == *ack.id())
+        );
+    }
+    assert!(
+        h.backend
+            .snapshot_subscribe(vec![], None)
+            .unwrap()
+            .snapshot
+            .queue_recoveries
+            .is_empty()
+    );
+    assert_eq!(format!("{:?}", receipt(&command)), terminal);
+    assert_eq!(h.command_count("prompt"), before);
+    assert_eq!(h.command_count("abort"), 0);
+}
+
+#[test]
+fn d6_fresh_stop_waits_without_clear_and_retains_its_expired_abort_receipt() {
+    let mut h = harness();
+    let (key, lease, ids) = d_queue(&mut h);
+    let original = begin(&mut h, &lease, &ids[0], QueueItemAction::Delete);
+    let deadline = h.worker.state.queue_controls[&key.session].deadline;
+    let clear = h.issued("clear_queue");
+    h.worker.inner.advance_queue_controls(deadline);
+    let original_terminal = format!("{:?}", receipt(&original));
+    let stop = h
+        .backend
+        .command(Command::StopWork {
+            lease: lease.clone(),
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    assert!(matches!(stop.try_poll().unwrap(), RequestPoll::Pending));
+    assert_ne!(stop.id(), original.id());
+    assert_eq!(
+        h.worker.state.queue_controls[&key.session].operation,
+        *stop.id()
+    );
+    assert_eq!(h.command_count("clear_queue"), 1);
+    assert_eq!(h.command_count("abort"), 0);
+    h.reply(
+        &key,
+        lease.generation,
+        &clear,
+        true,
+        Some(
+            serde_json::json!({"steering":["delete"],"followUp":["accepted prefix","unsent tail"]}),
+        ),
+    );
+    assert_eq!(h.command_count("clear_queue"), 1);
+    assert_eq!(h.command_count("abort"), 1);
+    let abort = h.issued("abort");
+    let stop_deadline = h.worker.state.queue_controls[&key.session].deadline;
+    h.worker.inner.advance_queue_controls(stop_deadline);
+    let terminal = stop.try_poll().unwrap();
+    assert!(
+        matches!(&terminal, RequestPoll::Ready(Ok(CommandResult::StopAfterQueueReconciliation { request, operation, lease: actual, observed, abort: Some(Err(error)), .. })) if request == stop.id() && operation == stop.id() && actual == &lease && observed.operation == *original.id() && observed.lease == lease && error.code == ErrorCode::DeadlineExceeded)
+    );
+    let prompt = h
+        .backend
+        .command(Command::Prompt {
+            session: key.clone(),
+            text: "still fenced".into(),
+            mode: PromptMode::FollowUp,
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    assert!(
+        matches!(prompt.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Busy)
+    );
+    h.reply(&key, lease.generation, &abort, true, None);
+    assert_eq!(
+        format!("{:?}", stop.try_poll().unwrap()),
+        format!("{terminal:?}")
+    );
+    assert_eq!(format!("{:?}", receipt(&original)), original_terminal);
+    assert_eq!(h.command_count("clear_queue"), 1);
+    assert_eq!(h.command_count("abort"), 1);
+    assert_eq!(
+        h.backend
+            .snapshot_subscribe(vec![], None)
+            .unwrap()
+            .snapshot
+            .queue_recoveries
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn d6_expired_fresh_stop_never_uses_later_original_clear_as_abort_authority() {
+    let mut h = harness();
+    let (key, lease, ids) = d_queue(&mut h);
+    let original = begin(&mut h, &lease, &ids[0], QueueItemAction::Delete);
+    let deadline = h.worker.state.queue_controls[&key.session].deadline;
+    let clear = h.issued("clear_queue");
+    h.worker.inner.advance_queue_controls(deadline);
+    let stop = h
+        .backend
+        .command(Command::StopWork {
+            lease: lease.clone(),
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    assert!(matches!(stop.try_poll().unwrap(), RequestPoll::Pending));
+    let deadline = h.worker.state.queue_controls[&key.session].deadline;
+    h.worker.inner.advance_queue_controls(deadline);
+    let terminal = stop.try_poll().unwrap();
+    assert!(
+        matches!(&terminal, RequestPoll::Ready(Ok(CommandResult::StopAfterQueueReconciliation { abort: None, error: Some(error), .. })) if error.code == ErrorCode::DeadlineExceeded)
+    );
+    h.reply(
+        &key,
+        lease.generation,
+        &clear,
+        true,
+        Some(
+            serde_json::json!({"steering":["delete"],"followUp":["accepted prefix","unsent tail"]}),
+        ),
+    );
+    assert_eq!(h.command_count("abort"), 0);
+    assert_eq!(h.command_count("clear_queue"), 1);
+    assert_eq!(
+        format!("{:?}", stop.try_poll().unwrap()),
+        format!("{terminal:?}")
+    );
+    assert_eq!(
+        receipt(&original).error.unwrap().code,
+        ErrorCode::DeadlineExceeded
+    );
+}
 
 fn queued(h: &mut Harness) -> (SessionKey, RuntimeLease, Vec<QueueItemId>) {
     let key = open_and_attach(h, "typed-items");

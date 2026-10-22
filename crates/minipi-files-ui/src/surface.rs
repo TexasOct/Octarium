@@ -85,6 +85,8 @@ pub struct FilesEvent {
     pub workspace: WorkspaceId,
     pub change: FilesChange,
     pub resource: Option<FilesResourceIdentity>,
+    /// An explicit open/focus may select its Dock tab; restoration may not.
+    pub explicit: bool,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FilesResourceIdentity(gpui_kit::EntityId);
@@ -127,7 +129,6 @@ struct Owner {
     syntax_dispatch: Option<Arc<dyn minipi_ui::syntax::SyntaxDispatch>>,
     seed_order: Vec<WorkspaceFileId>,
     seed_selection: Option<WorkspaceFileId>,
-    selectors: BTreeMap<WorkspaceFileId, minipi_ui::components::selector::Selector<Option<String>>>,
     language_copy: FilesLanguageCopy,
     panel_copy: crate::editor::FilesPanelCopy,
     observers: BTreeMap<WorkspaceFileId, Subscription>,
@@ -136,6 +137,7 @@ struct Owner {
     generation: u64,
     selected: Option<WorkspaceFileId>,
     error: Option<String>,
+    open_errors: BTreeMap<WorkspaceFileId, String>,
     closed: bool,
     closing: BTreeMap<WorkspaceFileId, gpui_kit::EntityId>,
     events: Option<(Rc<()>, FilesEventSink)>,
@@ -154,7 +156,7 @@ impl FilesSurface {
             let weak = cx.weak_entity();
             let open = Rc::new(
                 move |file: &WorkspaceFileId, window: &mut Window, cx: &mut App| {
-                    let _ = weak.update(cx, |owner, cx| owner.open(file.clone(), window, cx));
+                    let _ = weak.update(cx, |owner, cx| owner.open(file.clone(), true, window, cx));
                 },
             );
             let navigator = cx.new(|cx| {
@@ -174,7 +176,6 @@ impl FilesSurface {
                 syntax_dispatch: None,
                 seed_order: Vec::new(),
                 seed_selection: None,
-                selectors: BTreeMap::new(),
                 language_copy: FilesLanguageCopy::default(),
                 panel_copy: crate::editor::FilesPanelCopy::default(),
                 languages: BTreeMap::new(),
@@ -184,6 +185,7 @@ impl FilesSurface {
                 generation: 0,
                 selected: None,
                 error: None,
+                open_errors: BTreeMap::new(),
                 closed: false,
                 closing: BTreeMap::new(),
                 events: None,
@@ -227,7 +229,12 @@ impl FilesSurface {
 
     pub fn set_language_copy(&self, copy: FilesLanguageCopy, cx: &mut App) {
         self.owner.update(cx, |owner, cx| {
-            owner.language_copy = copy;
+            owner.language_copy = copy.clone();
+            for resource in owner.resources.values() {
+                resource.update(cx, |resource, cx| {
+                    resource.set_language_copy(copy.clone(), cx)
+                });
+            }
             cx.notify();
         });
     }
@@ -259,7 +266,7 @@ impl FilesSurface {
                 if owner.resources.contains_key(&entry.file) {
                     owner.configure_file(&entry.file, window, cx);
                 } else {
-                    owner.open(entry.file, window, cx);
+                    owner.open(entry.file, false, window, cx);
                 }
             }
             owner.reorder();
@@ -268,7 +275,8 @@ impl FilesSurface {
                 .clone()
                 .filter(|file| owner.resources.contains_key(file))
             {
-                owner.select(&selected, window, cx);
+                owner.select(&selected, false, window, cx);
+                owner.resources[&selected].update(cx, |resource, cx| resource.focus(window, cx));
             }
             cx.notify();
             Ok(())
@@ -364,7 +372,15 @@ impl FilesSurface {
     pub fn open(&self, file: WorkspaceFileId, window: &mut Window, cx: &mut App) {
         self.owner.update(cx, |owner, cx| {
             owner.seed_selection = None;
-            owner.open(file, window, cx)
+            owner.open(file, true, window, cx)
+        });
+    }
+    /// Acquire a saved Dock slot without selecting it or stealing focus.
+    pub fn restore_file(&self, file: WorkspaceFileId, window: &mut Window, cx: &mut App) {
+        self.owner.update(cx, |owner, cx| {
+            if !owner.resources.contains_key(&file) && !owner.pending.contains_key(&file) {
+                owner.open(file, false, window, cx);
+            }
         });
     }
     /// Exact retained content for the feature-owned Dock view; never bind a
@@ -511,7 +527,7 @@ impl FilesSurface {
                 })
                 .or_else(|| owner.order.first().cloned())
             {
-                owner.select(&file, window, cx);
+                owner.select(&file, false, window, cx);
             }
             cx.notify();
             Ok(warnings)
@@ -519,6 +535,10 @@ impl FilesSurface {
     }
     pub fn error(&self, cx: &App) -> Option<String> {
         self.owner.read(cx).error.clone()
+    }
+    /// Failure of this exact open candidate, independent of other file jobs.
+    pub fn open_error(&self, file: &WorkspaceFileId, cx: &App) -> Option<String> {
+        self.owner.read(cx).open_errors.get(file).cloned()
     }
     pub fn status(&self, file: &WorkspaceFileId, cx: &App) -> Option<EditorStatus> {
         self.owner
@@ -529,7 +549,7 @@ impl FilesSurface {
     }
     pub fn focus(&self, file: &WorkspaceFileId, window: &mut Window, cx: &mut App) {
         self.owner
-            .update(cx, |owner, cx| owner.select(file, window, cx));
+            .update(cx, |owner, cx| owner.select(file, true, window, cx));
     }
     pub fn save(&self, file: &WorkspaceFileId, window: &mut Window, cx: &mut App) {
         if let Some(resource) = self.owner.read(cx).resources.get(file).cloned() {
@@ -635,7 +655,6 @@ impl FilesCapture {
             owner.closing.clear();
             owner.observers.clear();
             owner.resources.clear();
-            owner.selectors.clear();
             owner.syntax_subscription.take();
             owner.order.clear();
             owner.incarnations.clear();
@@ -697,7 +716,35 @@ impl Owner {
         if let (Some(resource), Some((root, registry, appearance))) =
             (self.resources.get(file), &self.syntax)
         {
+            use minipi_ui::components::selector::Choice;
+            let copy = self.language_copy.clone();
+            let choices = [
+                (None, copy.automatic.clone()),
+                (Some("text.plain".into()), copy.plain.clone()),
+            ]
+            .into_iter()
+            .chain(
+                registry
+                    .read(cx)
+                    .registry()
+                    .languages()
+                    .into_iter()
+                    .filter(|language| language.id != "text.plain")
+                    .map(|language| (Some(language.id), language.name)),
+            )
+            .enumerate()
+            .map(|(index, (value, label))| {
+                Choice::new(format!("file-language-{index}"), value, label)
+            })
+            .collect();
+            let control = crate::editor::FileLanguageControl {
+                choices,
+                selected: self.languages.get(file).cloned(),
+                copy,
+                choose: Self::language_command(file.clone(), resource.entity_id(), cx),
+            };
             resource.update(cx, |resource, cx| {
+                resource.set_language_control(control, cx);
                 resource.initial_syntax_dispatch(self.syntax_dispatch.clone());
                 resource.configure_syntax(
                     root.join(file.as_path()),
@@ -719,6 +766,15 @@ impl Owner {
         Ok(value)
     }
     fn emit(&self, change: FilesChange, window: &mut Window, cx: &mut Context<Self>) {
+        self.emit_with_intent(change, false, window, cx);
+    }
+    fn emit_with_intent(
+        &self,
+        change: FilesChange,
+        explicit: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let resource = match &change {
             FilesChange::Opened(file)
             | FilesChange::Closed(file)
@@ -729,12 +785,22 @@ impl Owner {
                 .map(|resource| FilesResourceIdentity(resource.entity_id())),
             _ => None,
         };
-        self.emit_resource(change, resource, window, cx);
+        self.emit_resource_with_intent(change, resource, explicit, window, cx);
     }
     fn emit_resource(
         &self,
         change: FilesChange,
         resource: Option<FilesResourceIdentity>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.emit_resource_with_intent(change, resource, false, window, cx);
+    }
+    fn emit_resource_with_intent(
+        &self,
+        change: FilesChange,
+        resource: Option<FilesResourceIdentity>,
+        explicit: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -745,6 +811,7 @@ impl Owner {
                 workspace: self.workspace.clone(),
                 change,
                 resource,
+                explicit,
             };
             let owner = cx.weak_entity();
             window.defer(cx, move |window, cx| {
@@ -841,7 +908,6 @@ impl Owner {
         self.closing.remove(file);
         self.observers.remove(file);
         self.resources.remove(file);
-        self.selectors.remove(file);
         self.order.retain(|entry| entry != file);
         self.incarnations.remove(file);
         resource.update(cx, |resource, _| resource.stop());
@@ -854,14 +920,20 @@ impl Owner {
         if self.selected.as_ref() == Some(file) {
             self.selected = None;
             if let Some(next) = self.order.first().cloned() {
-                self.select(&next, window, cx);
+                self.select(&next, false, window, cx);
             } else {
                 self.emit(FilesChange::Selected(None), window, cx);
             }
         }
         cx.notify();
     }
-    fn select(&mut self, file: &WorkspaceFileId, window: &mut Window, cx: &mut Context<Self>) {
+    fn select(
+        &mut self,
+        file: &WorkspaceFileId,
+        explicit: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(previous) = self
             .selected
             .as_ref()
@@ -872,26 +944,43 @@ impl Owner {
         }
         if let Some(resource) = self.resources.get(file) {
             self.selected = Some(file.clone());
-            resource.update(cx, |resource, cx| resource.focus(window, cx));
-            self.emit(FilesChange::Selected(self.selected.clone()), window, cx);
+            if explicit {
+                resource.update(cx, |resource, cx| resource.focus(window, cx));
+            }
+            self.emit_with_intent(
+                FilesChange::Selected(self.selected.clone()),
+                explicit,
+                window,
+                cx,
+            );
             cx.notify();
         }
     }
-    fn open(&mut self, file: WorkspaceFileId, window: &mut Window, cx: &mut Context<Self>) {
+    fn fail_open(&mut self, file: &WorkspaceFileId, error: String, cx: &mut Context<Self>) {
+        self.open_errors.insert(file.clone(), error.clone());
+        self.error = Some(error);
+        cx.notify();
+    }
+    fn open(
+        &mut self,
+        file: WorkspaceFileId,
+        explicit: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.closed {
             return;
         }
+        self.open_errors.remove(&file);
         let Some(generation) = self.generation.checked_add(1) else {
-            self.error = Some("File open identity exhausted".into());
-            cx.notify();
+            self.fail_open(&file, "File open identity exhausted".into(), cx);
             return;
         };
         self.generation = generation;
         let job = match self.factory.resolve(&self.workspace, &file) {
             Ok(job) => job,
             Err(error) => {
-                self.error = Some(error);
-                cx.notify();
+                self.fail_open(&file, error, cx);
                 return;
             }
         };
@@ -911,8 +1000,7 @@ impl Owner {
                 let canonical = match result {
                     Ok(file) => file,
                     Err(error) => {
-                        owner.error = Some(error);
-                        cx.notify();
+                        owner.fail_open(&original, error, cx);
                         return;
                     }
                 };
@@ -935,16 +1023,14 @@ impl Owner {
                     let incarnation = match owner.allocate_incarnation() {
                         Ok(id) => id,
                         Err(error) => {
-                            owner.error = Some(error);
-                            cx.notify();
+                            owner.fail_open(&original, error, cx);
                             return;
                         }
                     };
                     let policy = match owner.factory.bind(&workspace, &canonical) {
                         Ok(policy) => policy,
                         Err(error) => {
-                            owner.error = Some(error);
-                            cx.notify();
+                            owner.fail_open(&original, error, cx);
                             return;
                         }
                     };
@@ -966,7 +1052,12 @@ impl Owner {
                     });
                     owner.incarnations.insert(canonical.clone(), incarnation);
                     owner.order.push(canonical.clone());
-                    owner.emit(FilesChange::Opened(canonical.clone()), window, cx);
+                    owner.emit_with_intent(
+                        FilesChange::Opened(canonical.clone()),
+                        explicit,
+                        window,
+                        cx,
+                    );
                     owner.configure_file(&canonical, window, cx);
                     resource.update(cx, |resource, cx| {
                         resource.command(FileIntent::Load, window, cx)
@@ -974,10 +1065,17 @@ impl Owner {
                 }
                 owner.error = None;
                 owner.reorder();
-                if owner.seed_selection.as_ref() == Some(&canonical)
+                if explicit
+                    || owner.seed_selection.as_ref() == Some(&canonical)
                     || (owner.seed_selection.is_none() && generation == owner.generation)
                 {
-                    owner.select(&canonical, window, cx)
+                    owner.select(&canonical, explicit, window, cx);
+                    // A seed can name the active file before its editor exists.
+                    // Honour that focus separately from Dock activation intent.
+                    if !explicit && owner.seed_selection.as_ref() == Some(&canonical) {
+                        owner.resources[&canonical]
+                            .update(cx, |resource, cx| resource.focus(window, cx));
+                    }
                 }
                 cx.notify();
             });
@@ -986,55 +1084,20 @@ impl Owner {
     }
 }
 impl Render for Owner {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         use gpui_kit::{
             InteractiveElement as _, ParentElement as _, Styled as _, TestSupportExt as _,
         };
         let mut body = gpui_kit::div().size_full().flex().flex_col().child(
             gpui_kit::div()
+                .flex()
+                .flex_col()
                 .flex_1()
+                .h_0()
+                .min_w_0()
                 .min_h(gpui_kit::px(0.))
                 .child(self.navigator.clone()),
         );
-        if let (Some(file), Some((_, service, _))) = (self.selected.clone(), self.syntax.as_ref()) {
-            use minipi_ui::components::selector::{Choice, select};
-            let manual = self.languages.get(&file).cloned();
-            let copy = self.language_copy.clone();
-            let entries = [
-                (None, copy.automatic.clone()),
-                (Some("text.plain".into()), copy.plain.clone()),
-            ]
-            .into_iter()
-            .chain(
-                service
-                    .read(cx)
-                    .registry()
-                    .languages()
-                    .into_iter()
-                    .filter(|language| language.id != "text.plain")
-                    .map(|language| (Some(language.id), language.name)),
-            )
-            .enumerate()
-            .map(|(index, (value, label))| {
-                Choice::new(format!("file-language-{index}"), value, label)
-            })
-            .collect();
-            if let Some(resource) = self.resources.get(&file) {
-                let id = resource.entity_id();
-                let state = self.selectors.entry(file.clone()).or_default().sync(
-                    entries,
-                    Some(manual.clone()),
-                    true,
-                    Self::language_command(file.clone(), id, cx),
-                    window,
-                    cx,
-                );
-                body = body.child(
-                    select("file-language", &state, copy.label, cx)
-                        .placeholder(manual.unwrap_or(copy.automatic)),
-                );
-            }
-        }
         if let Some(error) = self.error.as_ref() {
             body = body.child(
                 gpui_kit::div()
@@ -1042,14 +1105,6 @@ impl Render for Owner {
                     .test_support()
                     .child(error.clone()),
             );
-        }
-        if let Some(diagnostic) = self
-            .selected
-            .as_ref()
-            .and_then(|file| self.resources.get(file))
-            .and_then(|resource| resource.read(cx).syntax_diagnostic())
-        {
-            body = body.child(gpui_kit::div().child(diagnostic));
         }
         body
     }

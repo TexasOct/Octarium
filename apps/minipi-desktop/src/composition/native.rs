@@ -16,6 +16,9 @@ impl StartupPort for NativeStartup {
     }
 }
 impl StartupView for NativeStartupResources {
+    fn syntax_resource_directory(&self) -> Option<std::path::PathBuf> {
+        self.0.metadata.syntax_resource_directory()
+    }
     fn preferences(&self) -> &StartupPreferences {
         self.0.metadata.preferences()
     }
@@ -367,7 +370,7 @@ pub fn open(
                     cx,
                 )
             });
-            let app = cx.new(|cx| NativeApp::new(shell, settings, window, cx));
+            let app = cx.new(|cx| NativeApp::new(shell, settings, system_locale, window, cx));
             app.update(cx, |app, cx| app.enable_native(window, cx));
             let startup = NativeStartup(LocalStartup(
                 minipi_backend::app::AppServices::from_environment(),
@@ -378,4 +381,11 @@ pub fn open(
     )?;
     *original.borrow_mut() = Some((opened.0.clone(), opened.1.downgrade()));
     Ok(opened)
+}
+
+pub(super) fn system_locale() -> minipi_domain::settings::locale::SupportedLocale {
+    minipi_backend::settings::locale::resolve_with_source(
+        minipi_domain::settings::locale::LocalePreference::System,
+        &minipi_backend::settings::os_locale::SystemLocales,
+    )
 }

@@ -93,6 +93,7 @@ fn setup_with_source<'a>(
     let (panel, source) = saved.borrow_mut().take().expect("stock Root mounts panel");
     cx.simulate_resize(size(px(1000.), px(700.)));
     activate(&panel, true, cx);
+    super::reveal_activity_groups(&panel, cx);
     draw(cx);
     let key = panel.read_with(cx, |panel, _| {
         let projection = panel.presentation.borrow();
@@ -481,10 +482,15 @@ fn desktop_full_selection_survives_outer_scroll_and_reflow_then_returns_to_range
     // current geometry after both the origin and wrapping have changed.
     let visible = viewport(&panel, cx);
     let mut selected = String::new();
+    let output = output_bounds(&key, cx);
+    let line_height = crate::theme::typography::BODY_SMALL.line_height;
+    let first_line = ((visible.top() - output.top()) / line_height)
+        .ceil()
+        .max(0.);
     for row in 0..12 {
         let from = point(
-            output_bounds(&key, cx).left() + px(20.),
-            visible.top() + px(20. + row as f32 * 18.),
+            output.left() + px(20.),
+            output.top() + line_height * (first_line + row as f32 + 0.5),
         );
         let to = from + point(px(82.), px(0.));
         cx.simulate_mouse_down(from, MouseButton::Left, Default::default());
@@ -492,7 +498,7 @@ fn desktop_full_selection_survives_outer_scroll_and_reflow_then_returns_to_range
         cx.simulate_mouse_up(to, MouseButton::Left, Default::default());
         draw(cx);
         selected = cx.update(TextSelection::selected_text);
-        if !selected.is_empty() {
+        if !selected.is_empty() && selected.len() < body.len() {
             break;
         }
     }

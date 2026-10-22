@@ -197,7 +197,7 @@ stays None. Actual correlated get_state, explicit local refresh, retained used
 context_tokens123 and Session/Settings query/event/bootstrap/overflow agreement
 are checked without changing work/send/start/completion/deadlines. No fallback,
 percentage arithmetic, new runtime/UI authority or persistence/wire change occurs.
-See [the executable capacity and fixture record](../../evidence/10-04-extract-backend-capabilities/research/context-window-projection-contract.md#independent-composed-capacity-and-fixture-acceptance)
+See [the executable capacity and fixture record](../../../.archive/10-04-extract-backend-capabilities/research/context-window-projection-contract.md#independent-composed-capacity-and-fixture-acceptance)
 for the seven-section contract, current hashes and separate failure chronology.
 This scope accepts no production typed UI/editor/composer/close or whole task.
 
@@ -361,6 +361,44 @@ including failure detail/context and confirmation. This guard runs before
 dormant lifecycle/choice checks can overwrite the failure. It publishes the
 unchanged projection and returns session-scoped Busy. Only explicit Refresh/Retry
 can recover; a second choice must not clear the failure or bypass recovery.
+
+#### B5-37 prompt policy completion (pending independent acceptance)
+
+The earlier contract above explicitly guarded local Model/Thinking choices.
+This paragraph completes the Prompt policy to preserve the original B5-37
+unsent-payload protection requirement; it is not a claim that prior documentation
+already specified Prompt refusal.
+
+An actual settled `Sync` or `UnknownOutcome` failure also refuses a new Prompt
+and terminates a still-unsent retained Prompt owned by the same session with
+`Busy`, with an explicit “Refresh or retry settings before submitting” diagnostic.
+Keep the original settings failure, detail, context and confirmation visible;
+the prompt's Busy feedback must not replace that provenance. Restore the owning
+UI payload exactly once to its original draft slot, preserving images and later
+edits. Successful explicit Refresh/Retry permits a new submission with a new
+RequestId; it never replays the refused original.
+
+Refresh/Retry admission does not discharge this protection. The authoritative
+settings owner retains the original uncertain failure while recovery is pending
+or fails, and arms only the explicit operation's current context. Attached
+recovery succeeds only after matched state, levels and history complete; dormant
+recovery requires successful matched catalog adoption. Background synchronization
+or unrelated/new contexts cannot clear that failure. Ordinary initial
+synchronization, without an earlier uncertain outcome, remains permitted.
+
+Ordinary in-flight `Synchronizing` is not a settled failure. Read failures retain
+their existing `ReadFailed` behavior. Existing source/lease/generation invalidation,
+close and quarantine refusals keep their precedence; an unrelated or stale owner
+must not be relabelled Busy. Stop, close and explicit Refresh/Retry remain available.
+In particular, new quarantined admission is Stopping before settings Busy. An
+already admitted unsent prompt whose quarantined physical stop is still held
+retains its original deadline; uncertain settings must not turn that retained
+owner into early Busy or renew it. Definitive source/generation/close invalidation
+still takes precedence over waiting for that deadline.
+Already accepted native input or queue entries cannot be revoked or sent again by
+this policy. See the [first-prompt contract](./first-prompt-delivery-contract.md)
+for the unsent observer and delivery-order boundary. Implementation candidates
+and unexecuted fixtures do not establish independent acceptance.
 
 ### 4. Validation and error matrix
 

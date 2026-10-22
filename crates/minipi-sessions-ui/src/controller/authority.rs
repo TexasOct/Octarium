@@ -22,15 +22,22 @@ pub(super) struct BackendAuthority {
     child_controls: HashMap<String, (SessionId, super::inspection::InspectionDispatchState)>,
     item_operations: Vec<(RequestId, minipi_api::identity::RuntimeLease)>,
     recovered: Vec<(RequestId, minipi_api::identity::RuntimeLease)>,
+    // Immutable late batches have an owner independent of the original
+    // observer's unsent-tail receipt. Keep adoption through ack retries.
+    late_adopted: Vec<minipi_api::commands::QueueRecoveryKey>,
+    recovery_acks: Vec<minipi_api::commands::QueueRecoveryKey>,
+    late_pending: Vec<minipi_api::commands::QueueRecoverySnapshot>,
 }
 
 struct Pending {
     session: SessionId,
     incarnation: u64,
     purpose: Purpose,
+    prompt_superseded: bool,
 }
 
 enum Purpose {
+    RecoveryAck(minipi_api::commands::QueueRecoveryKey),
     Open,
     Prompt {
         text: String,
@@ -52,6 +59,19 @@ enum Purpose {
 }
 
 impl SessionController {
+    #[cfg(test)]
+    pub(super) fn inspection_backend_request_id(
+        &self,
+        id: &SessionId,
+        request_id: &str,
+    ) -> Option<RequestId> {
+        self.backend_authority.as_ref()?.requests.iter().find_map(|(id_request, pending)| {
+            (pending.session == *id
+                && matches!(&pending.purpose, Purpose::Inspection(request) if request.request_id() == request_id))
+                .then(|| id_request.clone())
+        })
+    }
+
     pub(super) fn backend_queue_item(
         &mut self,
         id: &SessionId,
@@ -342,6 +362,7 @@ impl SessionController {
                     session: id.clone(),
                     incarnation,
                     purpose,
+                    prompt_superseded: false,
                 },
             );
         Ok(request)
@@ -414,25 +435,21 @@ impl SessionController {
             return Err(CommandFeedback::InvalidCommand);
         }
         let resource = self.resource(id).cloned().ok_or(CommandFeedback::NotOpen)?;
-        if self.sessions[id].history_loading || !self.sessions[id].history_loaded {
+        // Open must precede Prompt in the command queue. Once admitted, the
+        // Backend retains the payload while its own opening reads settle.
+        if self
+            .backend_authority
+            .as_ref()
+            .expect("authority required")
+            .unadmitted_openings
+            .contains(id)
+        {
             return Err(CommandFeedback::Busy);
         }
         if !resource.read_with(cx, |resource, _| {
             matches!(resource.close_phase(), ClosePhase::Open)
         }) {
             return Err(CommandFeedback::Stopping);
-        }
-        if self
-            .backend_authority
-            .as_ref()
-            .expect("authority required")
-            .requests
-            .values()
-            .any(|pending| {
-                pending.session == *id && matches!(pending.purpose, Purpose::Prompt { .. })
-            })
-        {
-            return Err(CommandFeedback::Busy);
         }
         let (slot, mode) = resource.read_with(cx, |resource, _| {
             if !resource.uses_queue_drafts() {
@@ -443,8 +460,22 @@ impl SessionController {
                 super::ComposerMode::FollowUp => (DraftMode::FollowUp, PromptMode::FollowUp),
             }
         });
+        if self
+            .backend_authority
+            .as_ref()
+            .unwrap()
+            .requests
+            .values()
+            .any(|pending| {
+                pending.session == *id
+                    && matches!(pending.purpose, Purpose::Prompt { slot: original, .. }
+                            if slot != DraftMode::Prompt || original != DraftMode::Prompt)
+            })
+        {
+            return Err(CommandFeedback::Busy);
+        }
         let session = self.backend_key(id)?;
-        self.retain_backend_command(
+        let request = self.retain_backend_command(
             id,
             Command::PromptWithImages {
                 session,
@@ -458,6 +489,17 @@ impl SessionController {
                 slot,
             },
         )?;
+        // Backend owns unsent version replacement and identical observers.
+        // Only the latest admitted UI observer owns draft recovery/feedback;
+        // cancelled predecessors must not restore superseded payloads.
+        for (other, pending) in &mut self.backend_authority.as_mut().unwrap().requests {
+            if *other != request
+                && pending.session == *id
+                && matches!(pending.purpose, Purpose::Prompt { .. })
+            {
+                pending.prompt_superseded = true;
+            }
+        }
         // Backend admission precedes downstream acceptance. The original payload
         // remains owned until the matching receipt clears or restores its slot.
         Err(CommandFeedback::Deferred)
@@ -629,14 +671,25 @@ impl SessionController {
     ) -> bool {
         match observation {
             ClientObservation::Snapshot(snapshot) => {
+                self.backend_authority.as_mut().unwrap().late_pending = snapshot
+                    .queue_recoveries
+                    .into_iter()
+                    .filter(|r| r.key.lease.service == snapshot.cursor.service)
+                    .collect();
                 for session in snapshot.sessions {
                     self.adopt_backend_session(snapshot.cursor.clone(), session, cx);
                 }
                 true
             }
             ClientObservation::Event(event) => {
-                if let minipi_api::events::BackendEvent::SessionChanged(session) = event.value {
-                    self.adopt_backend_session(event.cursor, *session, cx);
+                match event.value {
+                    minipi_api::events::BackendEvent::SessionChanged(session) => {
+                        self.adopt_backend_session(event.cursor, *session, cx)
+                    }
+                    minipi_api::events::BackendEvent::QueueRecoveriesChanged => {
+                        self.typed_client.as_mut().unwrap().refresh_observations()
+                    }
+                    _ => {}
                 }
                 true
             }
@@ -652,6 +705,7 @@ impl SessionController {
         cx: &mut C,
     ) {
         let id = snapshot.key.session.clone();
+        let generation = snapshot.generation;
         let lease = snapshot
             .generation
             .map(|generation| minipi_api::identity::RuntimeLease {
@@ -704,12 +758,120 @@ impl SessionController {
                     .expect("authority required")
                     .leases;
                 if let Some(lease) = lease {
-                    leases.insert(id, lease);
+                    leases.insert(id.clone(), lease);
                 } else {
                     leases.remove(&id);
                 }
+                if adopted {
+                    self.retain_inspection_generation(&id, generation);
+                }
             }
             Err(error) => owned.feedback = Some(feedback(error)),
+        }
+    }
+
+    fn adopt_late_recoveries<C: AppContext>(&mut self, cx: &mut C) {
+        let recoveries = self
+            .backend_authority
+            .as_ref()
+            .unwrap()
+            .late_pending
+            .clone();
+        for recovery in recoveries {
+            let id = recovery.key.lease.session.session.clone();
+            if self.backend_key(&id).ok().as_ref() != Some(&recovery.key.lease.session) {
+                continue;
+            }
+            let authority = self.backend_authority.as_mut().unwrap();
+            if !authority.late_adopted.contains(&recovery.key) {
+                // Flush the visible editor before appending independently
+                // returned text and every image occurrence.
+                self.sessions[&id]
+                    .panel
+                    .update(cx, |panel, cx| panel.prepare_queue_restoration(cx));
+                self.resource(&id).unwrap().update(cx, |resource, cx| {
+                    use crate::domain::session::DraftMode;
+                    use minipi_api::commands::PromptMode;
+                    let idle = !resource.uses_queue_drafts();
+                    for (mode, slot) in [
+                        (PromptMode::Prompt, DraftMode::Prompt),
+                        (PromptMode::Steer, DraftMode::Steer),
+                        (PromptMode::FollowUp, DraftMode::FollowUp),
+                    ] {
+                        let payloads: Vec<_> = recovery
+                            .payloads
+                            .iter()
+                            .filter(|payload| {
+                                if idle {
+                                    slot == DraftMode::Prompt
+                                } else {
+                                    payload.mode == mode
+                                }
+                            })
+                            .collect();
+                        if payloads.is_empty() {
+                            continue;
+                        }
+                        let returned = payloads
+                            .iter()
+                            .map(|p| p.text.as_str())
+                            .collect::<Vec<_>>()
+                            .join("\n\n");
+                        let drafts = resource.drafts_mut();
+                        let current = drafts.draft(slot);
+                        let text = if current.is_empty() {
+                            returned
+                        } else {
+                            // A nonempty batch owns a caption occurrence even
+                            // when its joined text is empty.
+                            format!("{current}\n\n{returned}")
+                        };
+                        let mut images = drafts.draft_images(slot).to_vec();
+                        images.extend(payloads.iter().flat_map(|p| p.images.clone()));
+                        drafts.set_draft(slot, text);
+                        drafts.set_draft_images(slot, images);
+                    }
+                    cx.notify();
+                });
+                self.backend_authority
+                    .as_mut()
+                    .unwrap()
+                    .late_adopted
+                    .push(recovery.key.clone());
+            } else {
+                continue;
+            }
+            let authority = self.backend_authority.as_mut().unwrap();
+            if !authority.recovery_acks.contains(&recovery.key) {
+                authority.recovery_acks.push(recovery.key);
+            }
+        }
+    }
+
+    fn drive_recovery_acks(&mut self) {
+        let pending = self
+            .backend_authority
+            .as_ref()
+            .unwrap()
+            .recovery_acks
+            .clone();
+        for key in pending {
+            if self
+                .backend_authority
+                .as_ref()
+                .unwrap()
+                .requests
+                .values()
+                .any(|p| matches!(&p.purpose, Purpose::RecoveryAck(actual) if actual == &key))
+            {
+                continue;
+            }
+            // Admission refusal leaves the same key queued for a later drain.
+            let _ = self.retain_backend_command(
+                &key.lease.session.session.clone(),
+                Command::AcknowledgeQueueRecovery { key: key.clone() },
+                Purpose::RecoveryAck(key),
+            );
         }
     }
 
@@ -755,6 +917,18 @@ impl SessionController {
             else {
                 continue;
             };
+            if let Purpose::RecoveryAck(key) = &pending.purpose {
+                if matches!(&outcome.result, Ok(CommandResult::QueueRecoveryAcknowledged { request, key: actual }) if request == &outcome.request && actual == key)
+                {
+                    self.backend_authority
+                        .as_mut()
+                        .unwrap()
+                        .recovery_acks
+                        .retain(|k| k != key);
+                }
+                changed = true;
+                continue;
+            }
             if let Purpose::Close { key, step } = pending.purpose {
                 self.complete_backend_close(key, step, outcome, cx);
                 changed = true;
@@ -768,6 +942,10 @@ impl SessionController {
                 continue;
             }
             let _owner = outcome.owner;
+            if pending.prompt_superseded {
+                changed = true;
+                continue;
+            }
             let Some(resource) = self.resource(&pending.session).cloned() else {
                 continue;
             };
@@ -921,6 +1099,9 @@ impl SessionController {
             let error = match outcome.result {
                 Err(error) => Some(error),
                 Ok(CommandResult::QueueItemChanged(receipt)) => receipt.error,
+                Ok(CommandResult::StopAfterQueueReconciliation { error, abort, .. }) => {
+                    error.or_else(|| abort.and_then(Result::err))
+                }
                 Ok(CommandResult::QueueControlled(receipt)) => receipt
                     .clear
                     .err()
@@ -933,12 +1114,18 @@ impl SessionController {
                     Purpose::Inspection(_) | Purpose::Steering(_)
                 )
             {
-                self.backend_failure(
-                    &pending.session,
-                    &feedback(error),
-                    matches!(pending.purpose, Purpose::Open),
-                    cx,
-                );
+                if matches!(pending.purpose, Purpose::Prompt { .. }) {
+                    self.sessions.get_mut(&pending.session).unwrap().feedback =
+                        Some(feedback(error.clone()));
+                    self.diagnostic(&pending.session, error.to_string(), cx);
+                } else {
+                    self.backend_failure(
+                        &pending.session,
+                        &feedback(error),
+                        matches!(pending.purpose, Purpose::Open),
+                        cx,
+                    );
+                }
             }
         }
         let mut processed = 0;
@@ -974,11 +1161,21 @@ impl SessionController {
                 1
             }
         };
+        self.adopt_late_recoveries(cx);
+        self.drive_recovery_acks();
         DrainResult {
             processed,
             deferred,
             poll_scheduled: false,
-            needs_frame: changed || deferred > 0,
+            needs_frame: changed
+                || deferred > 0
+                || self
+                    .backend_authority
+                    .as_ref()
+                    .unwrap()
+                    .recovery_acks
+                    .iter()
+                    .any(|key| self.sessions.contains_key(&key.lease.session.session)),
         }
     }
 }

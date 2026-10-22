@@ -9,6 +9,16 @@ use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::time::Duration;
 
+#[derive(Clone, Debug)]
+pub(super) struct StartAttempt {
+    pub session: SessionId,
+    pub workspace: std::path::PathBuf,
+    pub root: std::path::PathBuf,
+    pub source: Option<std::path::PathBuf>,
+    pub selection: crate::pi::history::saved::RecordedSelection,
+    pub result: Result<u64, String>,
+}
+
 /// Records transport effects and returns caller-controlled events and outcomes.
 #[derive(Default)]
 pub(super) struct FakeRuntime {
@@ -18,6 +28,7 @@ pub(super) struct FakeRuntime {
     pub(super) start_calls: usize,
     pub(super) startup_selections: Vec<(SessionId, crate::pi::history::saved::RecordedSelection)>,
     pub(super) start_error: Option<String>,
+    pub(super) start_attempts: Vec<StartAttempt>,
     next_request: u64,
     pub(super) commands: Vec<Value>,
     pub(super) command_sessions: Vec<SessionId>,
@@ -87,7 +98,16 @@ impl FakeRuntime {
     ) -> anyhow::Result<u64> {
         self.startup_selections
             .push((session_id.clone(), selection.clone()));
-        self.start(session_id, workspace, session_root, session_file)
+        let result = self.start(session_id.clone(), workspace, session_root, session_file);
+        self.start_attempts.push(StartAttempt {
+            session: session_id,
+            workspace: workspace.to_path_buf(),
+            root: session_root.to_path_buf(),
+            source: session_file.map(Path::to_path_buf),
+            selection: selection.clone(),
+            result: result.as_ref().copied().map_err(ToString::to_string),
+        });
+        result
     }
 
     pub(super) fn test_pending_events(&self) -> usize {

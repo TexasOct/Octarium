@@ -135,6 +135,7 @@ impl SessionResource {
     /// command failure, without touching conversation state.
     pub fn set_runtime_state(&mut self, state: RuntimeState) {
         self.summary.runtime_state = state;
+        self.observe_work_clock(Instant::now());
     }
 
     /// Attaches the generation returned by the runtime supervisor.
@@ -459,6 +460,9 @@ impl SessionResource {
             return false;
         }
         self.close = ClosePhase::Closed;
+        if self.conversation.finish_work(Instant::now()) {
+            self.transcript_revision.sources += 1;
+        }
         self.runtime.attached = false;
         self.transcript_revision.retire();
         true

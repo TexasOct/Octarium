@@ -3,7 +3,7 @@ use super::setup_with_source;
 use super::{
     ContentBlock, MessageRole, NormalizedMessage, PiEvent, RoutedEvent, RuntimeEvent,
     RuntimeEventKind, RuntimeState, SessionPanel, SessionResource, TestAppContext, TimelineItem,
-    TimelineMarker, activate, json, message, paint, setup,
+    TimelineMarker, activate, json, message, paint_revealed as paint, setup,
 };
 use crate::domain::{ConversationPhase, DiagnosticOrigin, StreamingMessage};
 use crate::panel::presentation::SectionKind;
@@ -40,14 +40,44 @@ fn expanded(
     panel.read_with(cx, |panel, cx| panel.resource.read(cx).is_expanded(&key))
 }
 fn click(panel: &Entity<SessionPanel>, source: usize, block: usize, cx: &mut VisualTestContext) {
+    draw(panel, cx);
     let key = key(panel, source, block, cx);
+    if cx.update(|window, _| window.try_find(format!("{key}-header")).is_none()) {
+        reveal_child(panel, source, block, cx);
+    }
     cx.update(|window, cx| window.click(format!("{key}-header"), cx));
+}
+fn reveal_child(
+    panel: &Entity<SessionPanel>,
+    source: usize,
+    block: usize,
+    cx: &mut VisualTestContext,
+) {
+    panel.update(cx, |panel, cx| {
+        let index = panel
+            .presentation
+            .borrow()
+            .source_location(source, block)
+            .unwrap()
+            .0;
+        let groups = panel.activity_groups.borrow();
+        let group = &groups.headers[&groups.parent(index).unwrap()];
+        group.scroll.scroll_to(gpui_kit::ListOffset {
+            item_ix: index - group.range.start,
+            offset_in_item: gpui_kit::px(0.),
+        });
+        cx.notify();
+    });
+    draw(panel, cx);
 }
 fn draw(panel: &Entity<SessionPanel>, cx: &mut VisualTestContext) {
     for _ in 0..4 {
         paint(panel, cx);
     }
 }
+
+#[path = "transcript/groups.rs"]
+mod groups;
 fn call(id: &str, arguments: serde_json::Value) -> TimelineItem {
     TimelineItem::Message(NormalizedMessage::new(
         MessageRole::Assistant,
@@ -591,7 +621,20 @@ fn multiple_markdown_code_blocks_copy_independently_through_wheels_and_mutation(
     click(&p, 2, 0, cx);
     draw(&p, cx);
     let copy = |index: usize, cx: &mut VisualTestContext| {
+        reveal_child(&p, 2, 0, cx);
         let document = format!("{}-payload-1-0", key(&p, 2, 0, cx));
+        let leaf =
+            cx.update(|window, _| window.find(format!("{document}-markdown-{index}")).bounds());
+        p.update(cx, |panel, cx| {
+            let projection = panel.presentation.borrow();
+            let row = &projection.rows[projection.source_location(2, 0).unwrap().0];
+            let scrolls = panel.detail_scrolls.borrow();
+            let scroll = &scrolls[&row.key];
+            let shift = scroll.bounds().center().y - leaf.center().y;
+            scroll.set_offset(scroll.offset() + gpui_kit::point(gpui_kit::px(0.), shift));
+            cx.notify();
+        });
+        draw(&p, cx);
         let bounds = cx.update(|window, cx| {
             p.read(cx).composer_focus_handle(cx).focus(window, cx);
             window.find(format!("{document}-markdown-{index}")).bounds()
@@ -603,6 +646,16 @@ fn multiple_markdown_code_blocks_copy_independently_through_wheels_and_mutation(
         let end = gpui_kit::point(
             bounds.right() - gpui_kit::px(8.),
             bounds.bottom() - gpui_kit::px(8.),
+        );
+        let visible = p.read_with(cx, |panel, _| {
+            let projection = panel.presentation.borrow();
+            panel.detail_scrolls.borrow()
+                [&projection.rows[projection.source_location(2, 0).unwrap().0].key]
+                .bounds()
+        });
+        assert!(
+            visible.contains(&start) && visible.contains(&end),
+            "copy endpoints must be inside the tool viewport"
         );
         cx.simulate_mouse_down(
             start,
@@ -1247,7 +1300,19 @@ fn matched_tool_call_and_result_align_while_unmatched_result_stays_standalone(
     );
     activate(&p, true, cx);
     draw(&p, cx);
-    assert_eq!(p.read_with(cx, |p, cx| p.scroller.read(cx).item_count()), 2);
+    assert_eq!(p.read_with(cx, |p, cx| p.scroller.read(cx).item_count()), 1);
+    assert_eq!(
+        p.read_with(cx, |p, _| p
+            .activity_groups
+            .borrow()
+            .headers
+            .values()
+            .next()
+            .unwrap()
+            .children
+            .len()),
+        2
+    );
     assert_eq!(key(&p, 0, 0, cx), key(&p, 1, 0, cx));
     assert_ne!(key(&p, 0, 0, cx), key(&p, 2, 0, cx));
     p.update(cx, |p, cx| {
@@ -1287,7 +1352,21 @@ fn marker_rows_render_from_the_retained_timeline(cx: &mut TestAppContext) {
         cx,
     );
     activate(&p, true, cx);
-    assert_eq!(paint(&p, cx), vec![0]);
+    let mut rendered = paint(&p, cx);
+    rendered.sort_unstable();
+    assert_eq!(rendered, vec![0]);
+    assert_eq!(
+        p.read_with(cx, |p, _| p
+            .activity_groups
+            .borrow()
+            .headers
+            .values()
+            .next()
+            .unwrap()
+            .children
+            .len()),
+        1
+    );
     cx.update(|w, _| {
         assert!(
             w.find("session-marker-content")
@@ -1843,6 +1922,13 @@ fn mixed_stream_empty_thinking_transitions_and_waiting_progress_render(cx: &mut 
     ] {
         theme(appearance, cx);
         for width in [400., 1200.] {
+            // Each appearance/width case owns a fresh transcript; completed
+            // timing records from the previous case are checked below.
+            presentation_source
+                .resource
+                .conversation_mut()
+                .timeline
+                .clear();
             cx.simulate_resize(gpui_kit::size(gpui_kit::px(width), gpui_kit::px(900.)));
             presentation_source
                 .resource
@@ -1885,8 +1971,10 @@ fn mixed_stream_empty_thinking_transitions_and_waiting_progress_render(cx: &mut 
                 });
                 cx.update(|w, _| {
                     assert!(w.try_find("session-thinking-placeholder").is_none());
+                    assert!(w.try_find("session-working-time").is_some());
                     assert_eq!(w.try_find("session-reading-column-1").is_some(), visible);
                     assert!(w.try_find("session-reading-column-2").is_none());
+                    assert!(w.try_find("session-reading-column-3").is_none());
                 });
                 if let Some(id) = id {
                     cx.update(|w, cx| w.click(format!("{id}-header"), cx));
@@ -1911,13 +1999,98 @@ fn mixed_stream_empty_thinking_transitions_and_waiting_progress_render(cx: &mut 
             presentation_source.publish(&r, cx);
             draw(&p, cx);
             cx.update(|w, cx| {
+                assert!(w.try_find("session-thinking-placeholder").is_none());
+                assert!(w.try_find("session-working-time").is_some());
+                assert!(w.try_find("session-detail-summary").is_none());
+                assert!(w.try_find("session-detail-expanded-content").is_none());
+                w.click("session-working-time", cx);
+            });
+            draw(&p, cx);
+            p.read_with(cx, |p, _| {
+                let projection = p.presentation.borrow();
+                assert!(projection.rows.is_empty());
+                assert!(p.activity_groups.borrow().headers.is_empty());
+                assert!(p.tracked_disclosures.is_empty());
+            });
+            for hidden in [true, false] {
+                presentation_source
+                    .resource
+                    .conversation_mut()
+                    .streaming_hidden = hidden;
+                presentation_source.publish(&r, cx);
+                draw(&p, cx);
+                assert!(p.read_with(cx, |p, _| p.presentation.borrow().rows.is_empty()));
+                cx.update(|w, _| {
+                    assert!(w.try_find("session-thinking-placeholder").is_none());
+                    assert!(w.try_find("session-working-time").is_some());
+                });
+            }
+            presentation_source
+                .resource
+                .apply_pi_event(PiEvent::AgentSettled);
+            presentation_source.publish(&r, cx);
+            draw(&p, cx);
+            p.read_with(cx, |p, cx| {
+                let projection = p.presentation.borrow();
+                assert_eq!(projection.rows.len(), 1);
+                assert!(matches!(
+                    projection.rows[0].body,
+                    super::super::presentation::DisplayBody::WorkDuration(_)
+                ));
+                assert_eq!(
+                    p.resource
+                        .read(cx)
+                        .snapshot()
+                        .unwrap()
+                        .conversation
+                        .work_started_at,
+                    None
+                );
+            });
+            cx.update(|w, _| {
+                assert!(w.try_find("session-thinking-placeholder").is_none());
+                assert!(w.try_find("session-working-time").is_none());
+                assert!(w.try_find("session-work-duration").is_some());
+            });
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn legacy_clockless_thinking_placeholder_keeps_disclosure_and_hidden_controls(
+    cx: &mut TestAppContext,
+) {
+    let (mut source, resource, panel, cx) = setup_source(cx, 0);
+    activate(&panel, true, cx);
+    for appearance in [
+        crate::theme::AppearancePreference::Light,
+        crate::theme::AppearancePreference::Dark,
+    ] {
+        theme(appearance, cx);
+        for width in [400., 1200.] {
+            cx.simulate_resize(gpui_kit::size(gpui_kit::px(width), gpui_kit::px(900.)));
+            assert!(source.resource.conversation().work_started_at.is_none());
+            source
+                .resource
+                .conversation_mut()
+                .apply(PiEvent::MessageStart {
+                    message: NormalizedMessage::new(
+                        MessageRole::Assistant,
+                        vec![ContentBlock::Thinking(" \n\t".into())],
+                        json!({"role":"assistant"}),
+                    ),
+                });
+            source.publish(&resource, cx);
+            draw(&panel, cx);
+            cx.update(|w, cx| {
+                assert!(w.try_find("session-working-time").is_none());
                 assert!(w.try_find("session-thinking-placeholder").is_some());
                 assert!(w.try_find("session-detail-summary").is_none());
                 assert!(w.try_find("session-detail-expanded-content").is_none());
                 w.click("session-thinking-placeholder", cx);
             });
-            draw(&p, cx);
-            p.read_with(cx, |p, cx| {
+            draw(&panel, cx);
+            panel.read_with(cx, |p, cx| {
                 let projection = p.presentation.borrow();
                 assert_eq!(projection.rows.len(), 1);
                 assert!(matches!(
@@ -1929,19 +2102,24 @@ fn mixed_stream_empty_thinking_transitions_and_waiting_progress_render(cx: &mut 
                         .read(cx)
                         .is_expanded(&projection.rows[0].key.disclosure())
                 );
+                assert!(
+                    p.resource
+                        .read(cx)
+                        .snapshot()
+                        .unwrap()
+                        .conversation
+                        .work_started_at
+                        .is_none()
+                );
             });
             for hidden in [true, false] {
-                presentation_source
-                    .resource
-                    .conversation_mut()
-                    .streaming_hidden = hidden;
+                source.resource.conversation_mut().streaming_hidden = hidden;
                 if !hidden {
-                    presentation_source.resource.conversation_mut().phase =
-                        ConversationPhase::Settled;
+                    source.resource.conversation_mut().phase = ConversationPhase::Settled;
                 }
-                presentation_source.publish(&r, cx);
-                draw(&p, cx);
-                assert!(p.read_with(cx, |p, _| p.presentation.borrow().rows.is_empty()));
+                source.publish(&resource, cx);
+                draw(&panel, cx);
+                assert!(panel.read_with(cx, |p, _| p.presentation.borrow().rows.is_empty()));
                 cx.update(|w, _| assert!(w.try_find("session-thinking-placeholder").is_none()));
             }
         }
@@ -1973,10 +2151,27 @@ fn mixed_stream_rows_have_compact_rendered_gaps(cx: &mut TestAppContext) {
     ] {
         theme(appearance, cx);
         draw(&p, cx);
+        let children = p.read_with(cx, |p, _| {
+            p.activity_groups
+                .borrow()
+                .headers
+                .values()
+                .next()
+                .unwrap()
+                .children
+                .iter()
+                .map(|row| row.key.disclosure())
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(children.len(), 4);
         cx.update(|w, _| {
-            for i in 0..4 {
-                let a = w.find(format!("session-row-{i}")).bounds();
-                let b = w.find(format!("session-row-{}", i + 1)).bounds();
+            let prose = w.find("session-reading-column-0").bounds();
+            let chain = w.find("session-reading-column-1").bounds();
+            assert_eq!(chain.top() - prose.bottom(), crate::theme::spacing::XS);
+            assert!(w.try_find("session-reading-column-2").is_none());
+            for pair in children.windows(2) {
+                let a = w.find(pair[0].clone()).bounds();
+                let b = w.find(pair[1].clone()).bounds();
                 assert_eq!(
                     b.origin.y - a.origin.y - a.size.height,
                     crate::theme::spacing::XS
@@ -2036,7 +2231,11 @@ fn user_bubbles_size_align_and_wrap_for_live_and_history_messages(cx: &mut TestA
                 assert!(short.size.width < column.size.width * 0.5);
                 assert!(short.right() > column.origin.x + column.size.width * 0.95);
                 assert!(long.right() > column.origin.x + column.size.width * 0.95);
-                assert!(long.size.width <= column.size.width * 0.8);
+                assert!(
+                    long.left()
+                        >= column.left() + crate::theme::sizing::STREAM_CONTENT_INSET
+                            - gpui_kit::px(1.)
+                );
                 assert!(long.size.height > short.size.height);
                 assert!(long.size.width > short.size.width);
                 assert_eq!(
@@ -2049,6 +2248,14 @@ fn user_bubbles_size_align_and_wrap_for_live_and_history_messages(cx: &mut TestA
                     .within("session-row-3")
                     .find("session-message-surface")
                     .bounds();
+                let lead = w
+                    .within("session-row-0")
+                    .find("session-message-surface")
+                    .bounds();
+                let paragraph_gap = crate::theme::typography::BODY_MEDIUM.line_height;
+                assert!(short.top() - lead.bottom() >= paragraph_gap);
+                assert!(long.top() - short.bottom() >= paragraph_gap);
+                assert!(assistant.top() - long.bottom() >= paragraph_gap);
                 assert_eq!(
                     assistant.origin.x,
                     column.origin.x + crate::theme::sizing::STREAM_CONTENT_INSET
@@ -2194,11 +2401,7 @@ fn informational_rows_have_inline_content_without_standalone_title_lines(cx: &mu
                 let icon = row.find("session-row-leading-icon").bounds().origin.x;
                 if i == 5 || i == 7 {
                     assert_eq!(icon, icon_x.unwrap());
-                    assert_eq!(
-                        text,
-                        text_x.unwrap()
-                            + (super::super::information::SEMANTIC_ICON_SLOT - gpui_kit::px(16.))
-                    );
+                    assert_eq!(text, text_x.unwrap());
                     assert!(row.try_find("session-detail-expand-affordance").is_some());
                     assert_ne!(
                         row.find("session-row-leading-icon").visible(),
@@ -2319,6 +2522,7 @@ fn mixed_message_keeps_prose_visible_while_thinking_and_tools_expand(cx: &mut Te
                 .is_none()
         );
     });
+    assert!(!expanded(&p, 0, 2, cx));
     click(&p, 0, 1, cx);
     draw(&p, cx);
     assert!(expanded(&p, 0, 1, cx));
@@ -2334,12 +2538,15 @@ fn mixed_message_keeps_prose_visible_while_thinking_and_tools_expand(cx: &mut Te
                 .try_find(format!("{thought}-header"))
                 .is_some()
         );
-        assert!(
-            w.within(tool.clone())
-                .try_find("session-detail-expanded-content")
-                .is_none()
-        );
+        if w.try_find(tool.clone()).is_some() {
+            assert!(
+                w.within(tool.clone())
+                    .try_find("session-detail-expanded-content")
+                    .is_none()
+            );
+        }
     });
+    assert!(!expanded(&p, 0, 2, cx));
     click(&p, 0, 2, cx);
     draw(&p, cx);
     assert!(expanded(&p, 0, 2, cx));
@@ -2357,6 +2564,7 @@ fn mixed_message_keeps_prose_visible_while_thinking_and_tools_expand(cx: &mut Te
     draw(&p, cx);
     assert!(!expanded(&p, 0, 2, cx));
     assert!(expanded(&p, 0, 1, cx));
+    reveal_child(&p, 0, 1, cx);
     cx.update(|w, _| {
         assert_eq!(
             w.within(thought)
@@ -2481,6 +2689,7 @@ fn raw_unknown_and_long_diagnostics_are_complete_without_disclosure(cx: &mut Tes
     cx.simulate_resize(gpui_kit::size(gpui_kit::px(2400.), gpui_kit::px(1800.)));
     draw(&p, cx);
     for i in 0..2 {
+        reveal_child(&p, i, 0, cx);
         let id = key(&p, i, 0, cx);
         cx.update(|w, _| {
             let row = w.within(id.clone());
@@ -2792,7 +3001,7 @@ fn single_disclosure_stable_header_full_payload_and_detail_selection(cx: &mut Te
 }
 
 #[gpui_kit::test]
-fn tools_and_thinking_collapse_and_direct_information_has_no_arrow_inset(cx: &mut TestAppContext) {
+fn tools_and_direct_information_share_icon_and_text_columns(cx: &mut TestAppContext) {
     let (mut presentation_source, r, p, cx) = setup_source(cx, 0);
     activate(&p, true, cx);
     let cases = vec![
@@ -2864,12 +3073,14 @@ fn tools_and_thinking_collapse_and_direct_information_has_no_arrow_inset(cx: &mu
                     let icon = row.find("session-row-leading-icon");
                     let column = row.find("session-detail-text-column");
                     let slot = row.try_find("session-detail-expand-affordance");
-                    let icon_width = if tool_arrow {
-                        super::super::information::SEMANTIC_ICON_SLOT
-                    } else {
-                        gpui_kit::px(16.)
-                    };
+                    let icon_width = super::super::information::SEMANTIC_ICON_SLOT;
                     assert_eq!(icon.bounds().size.width, icon_width);
+                    let glyph = row.find("session-row-semantic-glyph");
+                    assert_eq!(
+                        glyph.bounds().size.width,
+                        super::super::information::SEMANTIC_ICON_SIZE
+                    );
+                    assert_eq!(glyph.bounds().center().x, icon.bounds().center().x);
                     assert_eq!(
                         icon.bounds().origin.x,
                         row_bounds.origin.x + crate::theme::sizing::STREAM_CONTENT_INSET
@@ -3573,7 +3784,8 @@ fn late_duplicate_splits_pair_while_paused_and_restores_known_output_header(
     assert!(expanded(&p, 1, 0, cx));
     let offset = p.read_with(cx, |p, cx| p.scroller.read(cx).logical_scroll_top());
     let output_index = p.read_with(cx, |p, _| {
-        p.presentation.borrow().source_location(1, 0).unwrap().0
+        let canonical = p.presentation.borrow().source_location(1, 0).unwrap().0;
+        p.activity_groups.borrow().location(canonical).unwrap()
     });
     assert_eq!(offset.item_ix, output_index);
     assert_eq!(offset.offset_in_item, gpui_kit::px(0.));
@@ -3651,11 +3863,18 @@ fn actual_geometry_probes_share_row_frame_and_respect_top_padding(cx: &mut TestA
         let row = &projection.rows[0];
         let geometry = p.geometry.borrow();
         let measured = geometry.get(&row.key).unwrap();
-        assert_eq!(measured.stamp.revision, projection.revision);
+        assert_eq!(measured.stamp.revision, p.activity_groups.borrow().revision);
         assert!(measured.expanded);
         let viewport = p.scroller.read(cx).viewport_bounds();
-        let raw = p.scroller.read(cx).bounds_for_item(0).unwrap();
-        assert_eq!(measured.bounds.origin.y - raw.origin.y, gpui_kit::px(8.));
+        let groups = p.activity_groups.borrow();
+        let (group_key, group) = groups.headers.iter().next().unwrap();
+        let raw = group.scroll.bounds_for_item(0).unwrap();
+        assert_eq!(measured.bounds.origin.y, raw.origin.y);
+        let outer = p.scroller.read(cx).bounds_for_item(0).unwrap();
+        assert_eq!(
+            geometry[group_key].bounds.top() - outer.top(),
+            gpui_kit::px(8.)
+        );
         assert!(measured.bounds.origin.y >= viewport.origin.y);
         for source in &row.sources {
             assert!(measured.sections.contains_key(&source.key));
@@ -3885,6 +4104,13 @@ fn observed_stream_disclosure_survives_batched_completion_and_next_epoch(cx: &mu
 fn restore_is_verified_after_layout_and_user_navigation_cancels_old_request(
     cx: &mut TestAppContext,
 ) {
+    // This test observes queued restores, so do not introduce a second
+    // disclosure transaction while verifying the original request.
+    fn draw(panel: &Entity<SessionPanel>, cx: &mut VisualTestContext) {
+        for _ in 0..4 {
+            super::paint(panel, cx);
+        }
+    }
     let (mut presentation_source, r, p, cx) = setup_source(cx, 120);
     activate(&p, true, cx);
     draw(&p, cx);
@@ -3928,7 +4154,7 @@ fn restore_is_verified_after_layout_and_user_navigation_cancels_old_request(
         let top = state.logical_scroll_top();
         assert_eq!(actual.item_ix, top.item_ix);
         assert_eq!(actual.offset_in_item, top.offset_in_item);
-        assert_eq!(measured.stamp.revision, p.presentation.borrow().revision);
+        assert_eq!(measured.stamp.revision, p.activity_groups.borrow().revision);
         assert_eq!(measured.stamp.navigation, state.navigation());
         assert_eq!(measured.stamp.mount, p.mount_revision);
         assert_eq!(
@@ -3963,13 +4189,11 @@ fn restore_is_verified_after_layout_and_user_navigation_cancels_old_request(
 fn scrollbar_restore_race(cx: &mut TestAppContext, drag: bool) {
     let (mut presentation_source, r, p, cx) = setup_source(cx, 120);
     presentation_source.resource.conversation_mut().timeline[0] =
-        result("anchor", &"tall anchor line\n".repeat(300));
+        message(&"tall anchor line\n\n".repeat(300));
     presentation_source.publish(&r, cx);
     activate(&p, true, cx);
     draw(&p, cx);
     wheel_to_top(&p, cx);
-    draw(&p, cx);
-    click(&p, 0, 0, cx);
     draw(&p, cx);
     p.update(cx, |p, cx| {
         p.scroller.update(cx, |s, cx| {
@@ -4089,12 +4313,15 @@ fn scroller_rejects_invalid_indexes_sanitizes_offsets_and_clamps_collapse(cx: &m
     let mut items = vec![result("unknown", &"line output\n".repeat(120))];
     items
         .extend((0..100).map(|i| diagnostic(format!("notice {i}"), DiagnosticOrigin::Unspecified)));
+    items.extend((0..40).map(|i| message(&format!("following prose {i}"))));
     install_source(&mut presentation_source, &r, items, cx);
     activate(&p, true, cx);
     draw(&p, cx);
     p.update(cx, |p, cx| {
-        let key = p.presentation.borrow().rows[0].key.disclosure();
-        p.resource.update(cx, |r, _| r.set_expanded(key, true));
+        let key = p.presentation.borrow().rows[0].key;
+        p.resource
+            .update(cx, |r, _| r.set_expanded(key.disclosure(), true));
+        p.remeasure_information(key, cx);
         p.scroller.update(cx, |s, cx| {
             s.remeasure_items(0..1, cx);
             assert!(s.scroll_to_item(0, cx));
@@ -4133,7 +4360,7 @@ fn scroller_rejects_invalid_indexes_sanitizes_offsets_and_clamps_collapse(cx: &m
             s.scroll_to(
                 gpui_kit::ListOffset {
                     item_ix: 0,
-                    offset_in_item: gpui_kit::px(400.),
+                    offset_in_item: gpui_kit::px(150.),
                 },
                 cx,
             );
@@ -4141,13 +4368,28 @@ fn scroller_rejects_invalid_indexes_sanitizes_offsets_and_clamps_collapse(cx: &m
     });
     draw(&p, cx);
     p.update(cx, |p, cx| {
-        let k = p.presentation.borrow().rows[0].key.disclosure();
-        p.resource.update(cx, |r, _| r.set_expanded(k, false));
-        p.scroller.update(cx, |s, cx| {
-            s.remeasure_items(0..1, cx);
-        });
+        let k = p.presentation.borrow().rows[0].key;
+        p.resource
+            .update(cx, |r, _| r.set_expanded(k.disclosure(), false));
+        p.remeasure_information(k, cx);
     });
     draw(&p, cx);
+    p.read_with(cx, |p, _| {
+        let groups = p.activity_groups.borrow();
+        let group = &groups.headers[&groups.parent(0).unwrap()];
+        assert_eq!(
+            group.scroll.bounds_for_item(0).unwrap().size.height,
+            super::super::information::DISCLOSURE_HEADER_HEIGHT + crate::theme::spacing::XS
+        );
+    });
+    p.update(cx, |p, cx| {
+        let group = p.activity_groups.borrow().parent(0).unwrap();
+        p.toggle_activity_group(group, cx);
+    });
+    for _ in 0..4 {
+        super::paint(&p, cx);
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+    }
     let offset = p.read_with(cx, |p, cx| p.scroller.read(cx).logical_scroll_top());
     let measured = p.read_with(cx, |p, cx| {
         p.scroller
@@ -4263,21 +4505,30 @@ fn measured_output_with_metadata_splits_to_its_header_without_explicit_navigatio
             .key;
         let measurements = p.geometry.borrow();
         let measured = measurements.get(&row.key).unwrap();
-        measured.sections[&output].origin.y - measured.bounds.origin.y + gpui_kit::px(20.)
+        measured.sections[&output].origin.y - p.detail_scrolls.borrow()[&row.key].bounds().top()
+            + gpui_kit::px(20.)
     });
     p.update(cx, |p, cx| {
-        p.scroller.update(cx, |s, cx| {
-            s.scroll_to(
-                gpui_kit::ListOffset {
-                    item_ix: 0,
-                    offset_in_item: offset,
-                },
-                cx,
-            );
-        })
+        let key = p.presentation.borrow().rows[0].key;
+        p.detail_scrolls.borrow()[&key].set_offset(gpui_kit::point(gpui_kit::px(0.), -offset));
+        cx.notify();
     });
     draw(&p, cx);
     assert!(p.read_with(cx, |p, _| p.navigation_source.is_none()));
+    p.read_with(cx, |p, _| {
+        let projection = p.presentation.borrow();
+        let row = &projection.rows[0];
+        let source = row
+            .sources
+            .iter()
+            .find(|s| s.timeline_index == Some(1))
+            .unwrap()
+            .key;
+        let geometry = p.geometry.borrow();
+        let boundary = p.detail_scrolls.borrow()[&row.key].bounds().top();
+        assert!(geometry[&row.key].sections[&source].top() <= boundary);
+        assert!(geometry[&row.key].sections[&source].bottom() > boundary);
+    });
     presentation_source
         .resource
         .conversation_mut()
@@ -4286,12 +4537,28 @@ fn measured_output_with_metadata_splits_to_its_header_without_explicit_navigatio
     presentation_source.publish(&r, cx);
     draw(&p, cx);
     let location = p.read_with(cx, |p, _| {
-        p.presentation.borrow().source_location(1, 0).unwrap().0
+        let canonical = p.presentation.borrow().source_location(1, 0).unwrap().0;
+        p.activity_groups.borrow().location(canonical).unwrap()
     });
     let top = p.read_with(cx, |p, cx| p.scroller.read(cx).logical_scroll_top());
     assert_eq!(top.item_ix, location);
     assert_eq!(top.offset_in_item, gpui_kit::px(0.));
     assert!(expanded(&p, 1, 0, cx));
+    p.read_with(cx, |p, _| {
+        let index = p.presentation.borrow().source_location(1, 0).unwrap().0;
+        let groups = p.activity_groups.borrow();
+        let group = &groups.headers[&groups.parent(index).unwrap()];
+        let inner = group.scroll.viewport_bounds();
+        let result = group
+            .scroll
+            .bounds_for_item(index - group.range.start)
+            .unwrap();
+        // The last child's header is restored as high as the physical end of
+        // this bounded viewport permits; do not require trailing blank space.
+        let expected = inner.top() + (inner.size.height - result.size.height).max(gpui_kit::px(0.));
+        assert!((result.top() - expected).abs() <= gpui_kit::px(1.));
+        assert!(result.intersects(&inner));
+    });
 }
 
 #[gpui_kit::test]

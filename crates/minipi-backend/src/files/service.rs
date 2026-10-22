@@ -415,23 +415,38 @@ impl WorkspaceService {
         relative: &Path,
         limit: u64,
     ) -> Result<(PathBuf, Vec<u8>, FileFingerprint), FileOperationError> {
-        let (path, mut file) = self.verified_read_handle(relative, false, || {})
+        let (path, mut file) = self
+            .verified_read_handle(relative, false, || {})
             .map_err(FileOperationError::from)?;
         let before = file.metadata().map_err(map_file_read_error)?;
-        if !before.is_file() { return Err(FileOperationError::NotRegularFile); }
-        if before.len() > limit {
-            return Err(FileOperationError::Oversized { size: before.len(), limit });
+        if !before.is_file() {
+            return Err(FileOperationError::NotRegularFile);
         }
-        let sentinel = limit.checked_add(1).ok_or_else(|| FileOperationError::ReadFailed("history preview budget is exhausted".into()))?;
+        if before.len() > limit {
+            return Err(FileOperationError::Oversized {
+                size: before.len(),
+                limit,
+            });
+        }
+        let sentinel = limit.checked_add(1).ok_or_else(|| {
+            FileOperationError::ReadFailed("history preview budget is exhausted".into())
+        })?;
         let mut bytes = Vec::new();
-        Read::by_ref(&mut file).take(sentinel).read_to_end(&mut bytes).map_err(map_file_read_error)?;
+        Read::by_ref(&mut file)
+            .take(sentinel)
+            .read_to_end(&mut bytes)
+            .map_err(map_file_read_error)?;
         let after = file.metadata().map_err(map_file_read_error)?;
-        self.revalidate_read_handle(relative, &path, &file).map_err(FileOperationError::from)?;
+        self.revalidate_read_handle(relative, &path, &file)
+            .map_err(FileOperationError::from)?;
         if !same_snapshot(&before, &after) || !same_file(&before, &after) {
             return Err(FileOperationError::ChangedDuringOperation);
         }
         if bytes.len() as u64 > limit || after.len() > limit {
-            return Err(FileOperationError::Oversized { size: after.len().max(bytes.len() as u64), limit });
+            return Err(FileOperationError::Oversized {
+                size: after.len().max(bytes.len() as u64),
+                limit,
+            });
         }
         let identity = fingerprint(&after, &bytes);
         Ok((path, bytes, identity))

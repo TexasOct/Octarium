@@ -6,7 +6,8 @@ Use this contract when an asynchronous command must survive ordinary startup
 transitions of one retained session and reject a newly opened owner with an
 equal `SessionKey`. It covers the private canonical resource identity used by
 `EnsureSessionRuntime`. Broader B5, failure, timeout, replacement, publication,
-UI and desktop acceptance remain open. The bounded attachment, failure,
+UI and desktop acceptance are not established by the historical receipts below.
+The bounded attachment, failure,
 timeout and attached-close/reopen controls below do not accept those broader
 paths.
 
@@ -56,6 +57,32 @@ startup-attempt identity and worker token, and exact service/canonical lease
 checks. Compare the current canonical marker before accepting a pending
 attempt's outcome. Matching identity alone neither attaches a runtime nor proves
 semantic Running, settings confirmation or future transport readiness.
+
+### Close before attachment and late startup outcomes
+
+Preserve two distinct completion boundaries. An accepted generation-None close
+may remove the retained session and return `Applied { revision: 0 }` immediately;
+it need not keep the close observer Pending until a captured startup producer
+finishes. Applied establishes the immediate logical close, not physical runtime
+absence or a completed exact stop. An attached close instead retains its
+observer through exact release and returns `Released { lease }` only at that
+boundary. Existing preparation/lifecycle refusals remain authoritative; this
+distinction cannot bypass Starting or a stale approval.
+
+An outstanding producer and its eventual cleanup remain service-owned after
+logical close. Validate the original attempt/token and canonical ownership before
+attachment. An ineligible late result cannot attach to a reopened resource with
+the same SessionKey; cleanup targets only its exact generation. Share an already
+pending exact stop, never reattach a generation with a retained stop record, and
+do not introduce a new acknowledgement wait for a generation already proved
+reaped by a successful exact stop. A terminal failure is not that proof. Preserve
+an original timeout/refusal and retain uncertain cleanup custody rather than
+rewriting it as success.
+
+Direct generation-None close and late-producer cleanup still need dedicated
+end-to-end controls for that accepted immediate branch. This is a coverage
+obligation, not a requirement to replace Applied with a physically waiting close
+or a claim that source-bound attachment controls establish the whole chain.
 
 ## 4. Validation & Error Matrix
 
@@ -125,8 +152,9 @@ cannot stand in for Released.
 
 Required additional controls remain open: stale owner/attempt/token/lease
 rejection, wider failure/timeout cases, Busy publication retention, genuine
-retirement and direct pending-start cleanup. Preserve original observers and
-cleanup receipts; do not substitute a direct map replacement for the real
+retirement and direct pending-start cleanup under the immediate-close contract.
+Preserve original observers and cleanup receipts; do not substitute a direct map
+replacement for an actual producer or exact stop.
 Focused source-bound passes require separate combined
 regression and strict receipts before claiming those gates.
 

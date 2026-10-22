@@ -414,4 +414,3 @@ fn actual_upstream_import_is_unknown_until_adoption_and_invalid_upstream_is_reje
     reload(&registry, directory.path());
     assert!(registry.status().diagnostics.is_empty());
 }
-

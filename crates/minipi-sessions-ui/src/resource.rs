@@ -208,11 +208,20 @@ impl SessionResource {
     }
 
     pub fn has_active_work(&self) -> bool {
+        self.has_work_to_stop()
+            || (!self.is_read_only_history()
+                && self
+                    .settings()
+                    .is_some_and(|settings| settings.catalog_loading))
+    }
+
+    /// Read-only catalog/history loading does not require approval to stop a turn.
+    pub(crate) fn has_work_to_stop(&self) -> bool {
         if self.is_read_only_history() {
             return false;
         }
         self.settings()
-            .is_some_and(|settings| settings.operation.is_some() || settings.catalog_loading)
+            .is_some_and(|settings| settings.operation.is_some())
             || self.runtime_state().blocks_archive()
             || self
                 .conversation()

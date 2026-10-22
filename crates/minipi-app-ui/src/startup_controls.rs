@@ -188,7 +188,13 @@ fn root_held_startup_replacement_mismatch_and_drop(cx: &mut TestAppContext) {
                 cx,
             )
         });
-        AppView::<Resources>::new(shell, settings, window, cx)
+        AppView::<Resources>::new(
+            shell,
+            settings,
+            || minipi_domain::settings::locale::SupportedLocale::EnUs,
+            window,
+            cx,
+        )
     });
     let receipts = Arc::new(Mutex::new(Vec::new()));
     let scope = std::rc::Rc::new(());
@@ -339,7 +345,13 @@ fn root_held_startup_replacement_mismatch_and_drop(cx: &mut TestAppContext) {
                 cx,
             )
         });
-        AppView::<Resources>::new(shell, settings, window, cx)
+        AppView::<Resources>::new(
+            shell,
+            settings,
+            || minipi_domain::settings::locale::SupportedLocale::EnUs,
+            window,
+            cx,
+        )
     });
     let held = begin(6, &accepted, visual);
     release(held, resource(6), visual);

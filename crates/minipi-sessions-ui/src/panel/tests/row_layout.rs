@@ -10,7 +10,7 @@
 
 use super::{
     ContentBlock, ConversationPhase, MessageRole, NormalizedMessage, SessionPanel, SessionResource,
-    TestAppContext, TimelineItem, activate, json, message, paint, setup_source,
+    TestAppContext, TimelineItem, activate, json, message, paint_revealed as paint, setup_source,
 };
 use crate::domain::StreamingMessage;
 use crate::panel::{information, layout, rows};
@@ -69,6 +69,7 @@ fn click_header(
     block: usize,
     cx: &mut VisualTestContext,
 ) {
+    draw(panel, cx);
     let key = key(panel, source, block, cx);
     cx.update(|window, cx| window.click(format!("{key}-header"), cx));
 }
@@ -172,7 +173,6 @@ fn user_bubble_inner_text_matches_the_unboxed_right_edge(cx: &mut TestAppContext
                 let column = window.find("session-reading-column-0").bounds();
                 let text_left = column.left() + layout::TEXT_INSET;
                 let text_right = column.right() - layout::TEXT_INSET;
-                let text_width = text_right - text_left;
 
                 let short = window
                     .within("session-row-0")
@@ -223,14 +223,18 @@ fn user_bubble_inner_text_matches_the_unboxed_right_edge(cx: &mut TestAppContext
                 assert!(short.right() <= column.right());
                 assert!(long.right() <= column.right());
 
-                // Intrinsic short bubble; the long one is capped and wraps.
+                // Short bubbles remain intrinsic; long bubbles can use the
+                // complete row and reach the shared left text boundary.
                 assert!(short.size.width < long.size.width);
                 assert!(
-                    long.size.width <= (text_width * 0.8) + px(1.),
-                    "width {width}: long bubble {:?} past the 80% cap {:?}",
-                    long.size.width,
-                    text_width * 0.8
+                    long.left() >= text_left - px(1.),
+                    "width {width}: long bubble left {:?} before text left {:?}",
+                    long.left(),
+                    text_left
                 );
+                if width == 360. {
+                    assert!(long.size.width > (text_right - text_left) * 0.8);
+                }
                 assert!(long_text.size.height > short_text.size.height);
             });
         }

@@ -59,6 +59,9 @@ pub struct SessionSettings {
     pub levels_model: Option<ModelIdentity>,
     pub operation: Option<SettingsOperation>,
     pub failure: Option<SettingsFailure>,
+    /// Only the explicitly requested recovery of this exact settings context
+    /// may clear a settled uncertain setter outcome.
+    pub(crate) recovery_context: Option<u64>,
     pub catalog_loading: bool,
     pub catalog_error: Option<String>,
     pub catalog_loaded: bool,
@@ -114,7 +117,10 @@ impl SessionSettings {
     pub fn begin(&mut self, stage: SettingsStage, now: Instant) -> u64 {
         self.bootstrap_read = None;
         self.context = self.context.wrapping_add(1).max(1);
-        self.failure = None;
+        if !self.uncertain() {
+            self.failure = None;
+        }
+        self.recovery_context = None;
         self.operation = Some(SettingsOperation {
             stage,
             deadline: now + std::time::Duration::from_secs(30),
@@ -128,10 +134,32 @@ impl SessionSettings {
         self.bootstrap_read = None;
         self.operation = None;
         self.catalog_loading = false;
-        self.failure = Some(SettingsFailure {
-            kind,
-            detail: detail.into(),
-        });
+        self.recovery_context = None;
+        if !self.uncertain() {
+            self.failure = Some(SettingsFailure {
+                kind,
+                detail: detail.into(),
+            });
+        }
+    }
+    pub(crate) fn uncertain(&self) -> bool {
+        self.failure.as_ref().is_some_and(|failure| {
+            matches!(
+                failure.kind,
+                SettingsFailureKind::Sync | SettingsFailureKind::UnknownOutcome
+            )
+        })
+    }
+    pub(crate) fn arm_explicit_recovery(&mut self) {
+        if self.uncertain() && self.operation.is_some() {
+            self.recovery_context = Some(self.context);
+        }
+    }
+    pub(crate) fn finish_explicit_recovery(&mut self) {
+        if self.recovery_context == Some(self.context) {
+            self.failure = None;
+            self.recovery_context = None;
+        }
     }
     pub fn finish_if_ready(&mut self) {
         if self
@@ -139,6 +167,7 @@ impl SessionSettings {
             .as_ref()
             .is_some_and(|op| op.state_done && op.levels_done && op.history_done)
         {
+            self.finish_explicit_recovery();
             self.operation = None;
             self.bootstrap_read = None;
         }
@@ -168,6 +197,43 @@ impl SessionSettings {
 mod tests {
     use super::{SessionSettings, SettingsFailureKind, SettingsStage};
     use std::time::Instant;
+    #[test]
+    fn only_successful_explicit_current_context_recovers_uncertain_failure() {
+        for kind in [
+            SettingsFailureKind::Sync,
+            SettingsFailureKind::UnknownOutcome,
+        ] {
+            let mut s = SessionSettings::default();
+            s.fail(kind.clone(), "original accepted setter provenance");
+            s.begin(SettingsStage::Synchronizing, Instant::now());
+            s.arm_explicit_recovery();
+            assert_eq!(s.failure.as_ref().unwrap().kind, kind);
+            s.fail(SettingsFailureKind::Read, "failed recovery read");
+            assert_eq!(
+                s.failure.as_ref().unwrap().detail,
+                "original accepted setter provenance"
+            );
+            // A background operation is not authorized to discharge recovery.
+            s.begin(SettingsStage::Synchronizing, Instant::now());
+            let op = s.operation.as_mut().unwrap();
+            op.state_done = true;
+            op.levels_done = true;
+            op.history_done = true;
+            s.finish_if_ready();
+            assert!(s.uncertain());
+            s.begin(SettingsStage::Synchronizing, Instant::now());
+            s.arm_explicit_recovery();
+            let op = s.operation.as_mut().unwrap();
+            op.state_done = true;
+            op.levels_done = true;
+            s.finish_if_ready();
+            assert!(s.uncertain());
+            s.operation.as_mut().unwrap().history_done = true;
+            s.finish_if_ready();
+            assert!(s.failure.is_none());
+            assert!(s.recovery_context.is_none());
+        }
+    }
     #[test]
     fn synchronization_accounts_for_all_three_outcomes_and_exit_is_honest() {
         let mut s = SessionSettings::default();

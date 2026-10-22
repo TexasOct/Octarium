@@ -165,6 +165,24 @@ fn pump_backend(probe: &Probe) -> usize {
     probe.controller.borrow_mut().step()
 }
 
+/// Complete the real history/catalog reads before testing runtime admission.
+/// Tests that hold an opening job intentionally do not call this helper.
+fn settle_opening(probe: &Probe, id: &SessionId, cx: &mut VisualTestContext) {
+    for _ in 0..32 {
+        drain_all(probe, cx);
+        let ready = probe
+            .controller
+            .borrow()
+            .sessions
+            .get(id)
+            .is_some_and(|session| session.history_loaded && !session.history_loading);
+        if ready {
+            return;
+        }
+    }
+    panic!("the original opening reads settled for {id}");
+}
+
 /// Authority setup: the Backend owns the start request and its worker job.
 /// The bounded loop advances real worker steps until the adopted observation
 /// carries a runtime generation; nothing is fabricated.
@@ -195,8 +213,12 @@ fn answer_settings(probe: &Probe, id: &SessionId, cx: &mut VisualTestContext) {
         runtime
             .commands
             .iter()
+            .zip(&runtime.command_sessions)
             .rev()
-            .filter_map(|command| {
+            .filter_map(|(command, session)| {
+                if session != id {
+                    return None;
+                }
                 let kind = command["type"].as_str()?;
                 if !matches!(
                     kind,
@@ -241,6 +263,9 @@ fn answer_settings(probe: &Probe, id: &SessionId, cx: &mut VisualTestContext) {
 /// reports no settings work in flight.
 fn settle_settings(probe: &Probe, id: &SessionId, cx: &mut VisualTestContext) {
     for _ in 0..16 {
+        // A completed poll job still needs a worker pump to correlate its
+        // response and publish the next read, even when there is nothing to answer.
+        drain_all(probe, cx);
         let pending = resource_entity(probe, id).read_with(cx, |resource, _| {
             resource
                 .settings()
@@ -320,6 +345,25 @@ fn drain_all(probe: &Probe, cx: &mut VisualTestContext) -> DrainResult {
         .drain_with_budget(Duration::from_secs(10), Instant::now, cx)
 }
 
+fn settle_backend(probe: &Probe, cx: &mut VisualTestContext) -> DrainResult {
+    let mut total = DrainResult::default();
+    // A poll job completes after the pump that scheduled it. Its receipt needs
+    // a subsequent pump before the UI can adopt the resulting snapshot.
+    for _ in 0..4 {
+        pump_backend(probe);
+        let next = probe.controller.borrow_mut().drain_with_budget(
+            Duration::from_secs(10),
+            Instant::now,
+            cx,
+        );
+        total.processed += next.processed;
+        total.deferred = next.deferred;
+        total.needs_frame = next.needs_frame;
+        total.poll_scheduled |= next.poll_scheduled;
+    }
+    total
+}
+
 fn pi_event(session: &SessionId, generation: u64, event: PiEvent) -> RuntimeEvent {
     RuntimeEvent {
         session_id: session.clone(),
@@ -389,7 +433,7 @@ fn history(entries: Value, leaf: &str) -> Value {
 fn replace_generation(probe: &Probe, cx: &mut VisualTestContext, id: &SessionId) -> (u64, u64) {
     let first = generation(probe, id);
     push_event(probe, exited(id, first));
-    drain_all(probe, cx);
+    settle_backend(probe, cx);
     // The process table loses the exited process.
     probe
         .owner
@@ -407,8 +451,8 @@ fn replace_generation(probe: &Probe, cx: &mut VisualTestContext, id: &SessionId)
 #[cfg(test)]
 mod performance {
     use super::{
-        Duration, Instant, PiEvent, SessionId, TestAppContext, VisualTestContext, attach,
-        generation, json, open, pi_event, probe, resource_entity, run_jobs, run_next_job,
+        Duration, EVENT_QUOTA, Instant, PiEvent, SessionId, TestAppContext, VisualTestContext,
+        attach, drain_all, generation, json, open, pi_event, probe, resource_entity, run_next_job,
     };
     use gpui_kit::AppContext as _;
     use gpui_kit::component::dock::BasePanel as _;
@@ -429,6 +473,7 @@ mod polling;
 mod projection;
 mod queue_items;
 mod startup;
+mod startup_owner;
 mod stop;
 mod workspace;
 

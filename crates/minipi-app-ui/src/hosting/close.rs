@@ -9,6 +9,20 @@ use std::time::Instant;
 
 impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
     pub(crate) fn poll_hosting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A dismissed tab may still own preparation/stop receipts. Workspace
+        // selection must not pause those original best-effort cleanup requests.
+        for features in self
+            .selected
+            .iter_mut()
+            .chain(self.residents.values_mut().map(|r| &mut r.features))
+        {
+            let _ = features.sessions.try_drain(cx);
+            if let Ok(read) = features.sessions.try_read() {
+                features
+                    .background_closes
+                    .retain(|id, key| read.backend_close_key(id).as_ref() == Some(key));
+            }
+        }
         if self.switching {
             return;
         }
@@ -16,11 +30,16 @@ impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
             restore(self, window, cx);
         }
         self.drain_eligible(window, cx);
+        self.refresh_files_syntax(window, cx);
+        self.poll_file_hosting(window, cx);
         let Some(features) = self.selected.as_mut() else {
             return;
         };
         features.set_locale(
-            crate::hosting::preference_locale(self.settings.read(cx).preferences()),
+            crate::hosting::preference_locale(
+                self.settings.read(cx).preferences(),
+                self.system_locale.as_ref(),
+            ),
             window,
             cx,
         );
@@ -73,6 +92,7 @@ impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
                 continue;
             };
             match key.kind().as_str() {
+                "file" => features.request_file_close(request, registration, window, cx),
                 "session" => {
                     let id = minipi_domain::SessionId::new(key.id());
                     let result = features.sessions.request_close(&id, Instant::now(), cx);
@@ -83,6 +103,7 @@ impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
                             intent,
                             registration,
                             decision: result == minipi_sessions_ui::CloseRequest::AwaitDecision,
+                            dismiss: result != minipi_sessions_ui::CloseRequest::AwaitDecision,
                             completed: false,
                         });
                     } else {
@@ -147,9 +168,10 @@ impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
             let read = features.sessions.read();
             close.completed |= read.backend_close_completed(&close.intent);
             let completed = close.completed;
+            let dismiss = close.dismiss || completed;
             let status = read.backend_close_status(&close.intent);
             drop(read);
-            let resolution = if completed {
+            let resolution = if dismiss {
                 Some(CloseResolution::Accepted)
             } else {
                 match status {
@@ -167,10 +189,11 @@ impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
                 let resolved = features
                     .dock
                     .resolve_close(&close.request, resolution, window, cx);
-                if completed {
+                if dismiss {
                     // Layout replacement can prune the original request and
-                    // later remount this exact registration. The completed
-                    // original owner still authorizes retiring only that view.
+                    // later remount this exact registration. Local approval
+                    // authorizes retiring only that view; the Session owner
+                    // retains the original asynchronous cleanup receipts.
                     if !resolved
                         && features.dock.is_mounted(&close.registration, cx)
                         && let Some(current) = features.dock.request_close(&close.registration, cx)
@@ -187,7 +210,7 @@ impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
                         || features.dock.is_mounted(&close.registration, cx)
                     {
                         // Another exact close request may still fence removal.
-                        // Retain the completed owner's correlation and retry;
+                        // Retain the approved owner's correlation and retry;
                         // never turn a failed removal into forgotten cleanup.
                         pending.push(close);
                         continue;
@@ -198,6 +221,12 @@ impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
                         .is_some_and(|current| current.same_instance(&close.registration))
                     {
                         features.registrations.remove(close.registration.key());
+                    }
+                    if close.dismiss && !completed {
+                        features.background_closes.insert(
+                            minipi_domain::SessionId::new(close.registration.key().id()),
+                            close.intent.clone(),
+                        );
                     }
                 }
                 cx.notify();
@@ -275,17 +304,30 @@ impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
     }
 
     fn sync_subagents_launcher(&mut self, cx: &mut Context<Self>) {
-        let title = self
-            .selected
-            .as_ref()
-            .map(|features| features.chrome_title(cx))
-            .unwrap_or_else(|| "MiniPi".into());
+        let title = self.navigator.as_ref().map(|navigator| {
+            let navigator = navigator.read(cx);
+            navigator
+                .active_workspace()
+                .and_then(|id| {
+                    navigator
+                        .projects()
+                        .iter()
+                        .flat_map(|project| &project.workspaces)
+                        .find(|workspace| &workspace.id == id)
+                })
+                .map_or("MiniPi", |workspace| workspace.name.as_str())
+                .to_owned()
+        });
         let launcher = self
             .selected
             .as_ref()
             .and_then(|features| features.subagents_launcher(cx));
         self.shell.update(cx, |shell, cx| {
-            shell.set_chrome_title(title.into(), cx);
+            // The window navigator is hydrated from the registry on selection
+            // and rename. Retained feature-local navigators can be stale.
+            if let Some(title) = title {
+                shell.set_chrome_title(title.into(), cx);
+            }
             shell.set_subagents_launcher(launcher, cx);
         });
     }
@@ -321,13 +363,13 @@ impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
             return;
         }
         if accept {
-            if features
+            // The captured user decision closes the presentation even if
+            // best-effort backend cleanup is refused or later times out.
+            let _ = features
                 .sessions
-                .commit_close_intent(&close.intent, Instant::now(), cx)
-                .is_ok()
-            {
-                close.decision = false;
-            }
+                .commit_close_intent(&close.intent, Instant::now(), cx);
+            close.decision = false;
+            close.dismiss = true;
         } else if features.sessions.cancel_close_intent(&close.intent, cx) {
             close.decision = false;
         }

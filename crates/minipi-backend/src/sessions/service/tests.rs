@@ -8,7 +8,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::adapter::{WorkerJob, WorkerSpawner};
 use super::{
@@ -21,13 +21,15 @@ use crate::pi::runtime::{
     EventReadyWake, RuntimeCommandError, RuntimeEvent, RuntimeEventKind, RuntimeStatus,
     RuntimeStopOutcome,
 };
-use minipi_api::identity::{BackendId, ServiceId, WorkspaceKey};
+use minipi_api::identity::{BackendId, RuntimeLease, ServiceId, WorkspaceKey};
 use minipi_domain::workspace::WorkspaceId;
 
 type JobQueue = Arc<Mutex<VecDeque<WorkerJob>>>;
 
 mod controller_polling;
 mod controller_wake;
+mod intake_budget;
+mod queue_custody;
 
 fn typed_extension_reply() -> crate::pi::protocol::ExtensionUiResponse {
     crate::pi::protocol::ExtensionUiResponse::new(
@@ -321,13 +323,9 @@ fn extension_transport_refuses_authoritative_idle_release_start_queue_and_close_
         ErrorCode::Starting
     );
     h.service.sessions.get_mut(&id).unwrap().host.start_token = None;
-    h.service
-        .send_queue_phase(
-            &lease,
-            false,
-            std::time::Instant::now() + Duration::from_secs(30),
-        )
-        .unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let _owner = admitted_queue_owner(&mut h, &lease, deadline);
+    h.service.send_queue_phase(&lease, false, deadline).unwrap();
     assert_eq!(
         h.service
             .deliver_extension_response(&lease, typed_extension_reply(), None)
@@ -362,6 +360,7 @@ fn queue_control_transport_owns_exact_receipts_deadline_and_idle_protection() {
     let lease = h.service.lease(&id).unwrap();
     assert_eq!(lease.generation, generation);
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let _owner = admitted_queue_owner(&mut h, &lease, deadline);
     h.service.send_queue_phase(&lease, false, deadline).unwrap();
     let host = &h.service.sessions[&id].host;
     let issued = host
@@ -452,6 +451,7 @@ fn queue_control_transport_rechecks_actual_generation_and_refusal_inserts_no_rec
     let generation = h.run_start(&id);
     let lease = h.service.lease(&id).unwrap();
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let _owner = admitted_queue_owner(&mut h, &lease, deadline);
     let runtime = h.service.test_runtime();
     runtime.lock().unwrap().send_error = Some(RuntimeCommandError::Backpressure {
         session_id: id.clone(),
@@ -520,6 +520,37 @@ fn exact_stop_owns_one_operation_and_deadline_across_duplicate_scheduling() {
 }
 
 #[test]
+fn exact_stop_waits_up_to_ten_seconds_without_renewing_the_deadline() {
+    let mut h = Harness::new();
+    let id = SessionId::new("slow-stop");
+    h.open(&id.0);
+    let generation = h.run_start(&id);
+    let before = Instant::now();
+    h.service.stop_generation(id.clone(), generation);
+    let after = Instant::now();
+    let deadline = h.service.stops[&(id.clone(), generation)].deadline;
+    assert!(deadline >= before + Duration::from_secs(10));
+    assert!(deadline <= after + Duration::from_secs(10));
+
+    // Hold the worker: neither the old timeout nor a nearly exhausted budget
+    // may turn an outstanding stop into a terminal failure.
+    for remaining in [Duration::from_millis(9250), Duration::from_millis(1)] {
+        h.service.tick_releases(deadline - remaining);
+        assert!(h.service.release_result(&id, generation).is_none());
+    }
+    h.service.stop_generation(id.clone(), generation);
+    assert_eq!(
+        h.service.stops[&(id.clone(), generation)].deadline,
+        deadline
+    );
+    h.service.tick_releases(deadline);
+    assert!(
+        matches!(h.service.release_result(&id, generation), Some(Err(error)) if error.code == minipi_api::ErrorCode::DeadlineExceeded)
+    );
+    assert_eq!(h.service.generation(&id), Some(generation));
+}
+
+#[test]
 fn exact_stop_timeout_is_terminal_without_retry_or_late_success() {
     let mut h = Harness::new();
     let id = SessionId::new("timeout-stop");
@@ -551,6 +582,132 @@ fn exact_stop_timeout_is_terminal_without_retry_or_late_success() {
         matches!(h.service.release_result(&id, generation), Some(Err(error)) if error.code == minipi_api::ErrorCode::DeadlineExceeded)
     );
     assert_eq!(h.service.generation(&id), Some(generation));
+}
+
+#[test]
+fn retired_generation_attach_refusal_settles_attempt_and_preserves_recovery() {
+    for mode in [
+        "terminal-async",
+        "pending-async",
+        "terminal-sync",
+        "terminal-timeout-async",
+    ] {
+        let mut h = Harness::new();
+        let id = SessionId::new(mode);
+        h.open(mode);
+        let pending = mode == "pending-async";
+        let old = if pending { 7 } else { h.run_start(&id) };
+        h.service.stop_generation(id.clone(), old);
+        let held_stop = if pending {
+            Some(
+                h.jobs
+                    .lock()
+                    .unwrap()
+                    .pop_front()
+                    .expect("original stop job"),
+            )
+        } else {
+            h.run_jobs();
+            h.service.drain(Duration::from_millis(20));
+            assert!(matches!(h.service.release_result(&id, old), Some(Ok(()))));
+            None
+        };
+        let before_stops = h.service.test_runtime().lock().unwrap().stop_calls.len();
+        let mut timed_out_attempt = None;
+        if mode == "terminal-sync" {
+            h.service
+                .test_runtime()
+                .lock()
+                .unwrap()
+                .running
+                .insert(id.clone(), old);
+            assert_eq!(
+                h.service.ensure_runtime(&id, RecordedSelection::default()),
+                Err(ExecutionFeedback::Stopping)
+            );
+        } else {
+            let admitted_at = Instant::now();
+            assert_eq!(
+                h.service.ensure_runtime(&id, RecordedSelection::default()),
+                Ok(ExecutionReady::Starting)
+            );
+            if mode == "terminal-timeout-async" {
+                // Public first-observed admission bound, not a private stored
+                // deadline. The same original producer has not run yet.
+                h.service
+                    .tick_startups(admitted_at + Duration::from_secs(11));
+                let attempt = h.service.start_attempt(&id).unwrap().clone();
+                assert!(
+                    matches!(&attempt.terminal, Some(Err(super::StartAttemptFailure::Failed(message))) if message.contains("timed out"))
+                );
+                timed_out_attempt = Some(attempt);
+            }
+            {
+                let runtime = h.service.test_runtime();
+                let mut runtime = runtime.lock().unwrap();
+                runtime.running.insert(id.clone(), old);
+                runtime.next_generation = old;
+            }
+            assert!(h.run_next_job(), "same original start worker");
+            h.service.drain(Duration::from_millis(20));
+        }
+        assert_eq!(
+            h.service.generation(&id),
+            None,
+            "{mode}: cannot attach retired generation"
+        );
+        assert_eq!(h.service.start_reservation(&id), None);
+        if !pending {
+            assert_eq!(
+                h.service.retiring_for_test(&id),
+                None,
+                "{mode}: no permanent retirement without an outstanding stop"
+            );
+        }
+        if let Some(original) = timed_out_attempt {
+            assert_eq!(
+                h.service.start_attempt(&id),
+                Some(&original),
+                "late result cannot replace original timeout"
+            );
+        } else {
+            assert_eq!(
+                h.service.start_attempt(&id).unwrap().terminal,
+                Some(Err(super::StartAttemptFailure::Refused(
+                    ExecutionFeedback::Stopping
+                ))),
+                "{mode}: original attempt must terminate"
+            );
+        }
+        assert_eq!(
+            h.service.test_runtime().lock().unwrap().stop_calls.len(),
+            before_stops,
+            "no duplicate stop"
+        );
+        if let Some(stop) = held_stop {
+            assert_eq!(
+                h.service.retiring_for_test(&id),
+                Some(RetiringStart::Stopping(old))
+            );
+            assert_eq!(
+                h.service.ensure_runtime(&id, RecordedSelection::default()),
+                Err(ExecutionFeedback::Stopping)
+            );
+            stop();
+            h.service.drain(Duration::from_millis(20));
+            assert_eq!(h.service.retiring_for_test(&id), None);
+            assert!(matches!(h.service.release_result(&id, old), Some(Ok(()))));
+        }
+        let calls = h.service.test_runtime().lock().unwrap().stop_calls.clone();
+        h.service.test_runtime().lock().unwrap().running.remove(&id);
+        let fresh = h.run_start(&id);
+        assert_ne!(fresh, old);
+        assert_eq!(
+            h.service.start_attempt(&id).unwrap().terminal,
+            Some(Ok(fresh))
+        );
+        assert_eq!(h.service.test_runtime().lock().unwrap().stop_calls, calls);
+    }
 }
 
 #[test]
@@ -745,6 +902,11 @@ impl FakeRuntime {
 }
 
 impl super::RuntimeAdapter for FakeRuntime {
+    fn reserve_queue_response_custody(&mut self, id: &SessionId, generation: u64) -> bool {
+        // poll_batches is retained independently of running/reserved maps and
+        // is delivered unchanged after stop. This opt-in supplies no barrier.
+        self.running.get(id) == Some(&generation)
+    }
     fn set_event_ready_wake(&mut self, wake: Option<EventReadyWake>) {
         self.event_ready_wake = wake;
     }
@@ -858,6 +1020,23 @@ struct Harness {
     jobs: JobQueue,
     /// Owned session root so the start worker's directory creation succeeds.
     _root: tempfile::TempDir,
+}
+
+/// Service transport tests now register the actual ID of an admitted observer,
+/// matching production's pre-effect owner registration without inventing IDs.
+fn admitted_queue_owner(
+    h: &mut Harness,
+    lease: &RuntimeLease,
+    deadline: Instant,
+) -> minipi_api::requests::RequestHandle<()> {
+    let (queue, _receiver) = minipi_api::requests::RequestQueue::<(), ()>::bounded(
+        lease.service.clone(),
+        std::num::NonZeroUsize::new(1).unwrap(),
+    );
+    let (handle, _completion) = queue.admit(()).unwrap();
+    h.service
+        .own_queue_control(handle.id().clone(), lease.clone(), deadline);
+    handle
 }
 
 impl Harness {

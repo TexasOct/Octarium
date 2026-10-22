@@ -126,15 +126,21 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         key: &SessionKey,
     ) -> Result<SessionCapture, CaptureAttemptError> {
         self.validate_session(key)?;
-        if self.state.runtime.is_starting(&key.session) {
-            return Err(release_error(
-                key,
-                ErrorCode::Starting,
-                "session start owns preparation admission",
-            )
-            .into());
+        // A queued start can be captured and retired. A factory holding the
+        // runtime mutex cannot provide that proof until its original job settles.
+        match self.try_recapture_release_session(key) {
+            Err(CaptureAttemptError::MutexWouldBlock)
+                if self.state.runtime.is_starting(&key.session) =>
+            {
+                Err(release_error(
+                    key,
+                    ErrorCode::Starting,
+                    "session start owns preparation admission",
+                )
+                .into())
+            }
+            capture => capture,
         }
-        self.try_recapture_release_session(key)
     }
 
     fn try_recapture_release_session(
@@ -186,6 +192,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .runtime
             .release_capture(&key.session)
             .map_err(|mut error| {
+                if error.code == ErrorCode::Busy && self.state.runtime.is_starting(&key.session) {
+                    error.code = ErrorCode::Starting;
+                    error.detail = "session start owns preparation admission".into();
+                }
                 error.resource = Some(Box::new(minipi_api::identity::ResourceKey::Session(
                     key.clone(),
                 )));

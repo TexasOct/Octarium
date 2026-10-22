@@ -28,6 +28,8 @@ impl DiagnosticOrigin {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum TimelineItem {
+    /// Measured by the retained session owner, never inferred from message time.
+    WorkDuration(std::time::Duration),
     Message(NormalizedMessage),
     HistoryMessage(NormalizedMessage),
     Marker(TimelineMarker),
@@ -48,7 +50,10 @@ impl TimelineItem {
             Self::HistoryMessage(_) => true,
             Self::Marker(marker) => marker.source == TimelineSource::History,
             Self::Unknown(item) => item.source == TimelineSource::History,
-            Self::Message(_) | Self::Notification { .. } | Self::Diagnostic { .. } => false,
+            Self::Message(_)
+            | Self::Notification { .. }
+            | Self::Diagnostic { .. }
+            | Self::WorkDuration(_) => false,
         }
     }
 

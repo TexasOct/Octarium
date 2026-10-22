@@ -133,6 +133,7 @@ pub struct QueueItemSnapshot {
 }
 #[derive(Clone, Debug)]
 pub struct BackendSnapshot {
+    pub queue_recoveries: Vec<crate::commands::QueueRecoverySnapshot>,
     pub cursor: EventCursor,
     pub registry: RegistrySnapshot,
     pub sessions: Vec<SessionSnapshot>,

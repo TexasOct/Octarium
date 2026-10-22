@@ -40,12 +40,36 @@ pub fn compose_with_spawner<R: RuntimeAdapter + 'static>(
     registry: WorkspaceRegistryAdapter,
     initial: Option<minipi_domain::SessionSummary>,
 ) -> (LocalBackend, LocalBackendWorker<R>) {
+    let (backend, worker, _) = compose_with_spawner_and_runtime(
+        config,
+        adapter,
+        spawner,
+        session_root,
+        project,
+        registry,
+        initial,
+    );
+    (backend, worker)
+}
+
+/// Retains the actual service admission mutex for contention tests.
+#[allow(clippy::too_many_arguments)]
+pub fn compose_with_spawner_and_runtime<R: RuntimeAdapter + 'static>(
+    config: LocalBackendConfig,
+    adapter: R,
+    spawner: WorkerSpawner,
+    session_root: PathBuf,
+    project: &ProjectId,
+    registry: WorkspaceRegistryAdapter,
+    initial: Option<minipi_domain::SessionSummary>,
+) -> (LocalBackend, LocalBackendWorker<R>, Arc<Mutex<R>>) {
     let mut service = RuntimeService::with_runtime(
         minipi_backend::backend::allocate_service_id(config.backend_id.clone()),
         adapter,
         spawner,
         session_root,
     );
+    let runtime = service.test_runtime();
     if let Some(summary) = initial {
         let id = summary.id.clone();
         service.open(config.workspace.clone(), summary);
@@ -58,7 +82,8 @@ pub fn compose_with_spawner<R: RuntimeAdapter + 'static>(
             .unwrap(),
         config.workspace.clone(),
     );
-    LocalBackend::new(config, service, files, registry)
+    let (backend, worker) = LocalBackend::new(config, service, files, registry);
+    (backend, worker, runtime)
 }
 
 // Controlled public Backend for feature tests.
@@ -129,6 +154,7 @@ impl ControlledBackend {
         };
         let capacity = NonZeroUsize::new(capacity).expect("positive fixture capacity");
         let snapshot = BackendSnapshot {
+            queue_recoveries: Vec::new(),
             cursor: EventCursor {
                 service: service.clone(),
                 revision: 0,

@@ -45,6 +45,7 @@ mod preparation;
 mod preparation_admission;
 mod presentation;
 mod projection_history;
+mod prompt_ownership;
 mod queue_items;
 mod rename;
 mod request_producer;
@@ -3702,6 +3703,15 @@ fn first_prompt_transport_failures_are_terminal_and_retained_without_replay() {
             panic!("terminal refusal");
         };
         assert_eq!(error.code, code);
+        let diagnostics = |snapshot: &minipi_api::snapshots::SessionSnapshot| {
+            snapshot.conversation.timeline.iter()
+            .filter(|item| matches!(item, crate::domain::TimelineItem::Diagnostic { message, .. } if message == &error.detail)).count()
+        };
+        let snapshot = h.backend.snapshot_subscribe(vec![], None).unwrap().snapshot;
+        assert_eq!(
+            diagnostics(snapshot.sessions.iter().find(|s| s.key == key).unwrap()),
+            1
+        );
         assert!(matches!(
             prompt_outcome(&mut h, prompt.id()),
             minipi_api::requests::RetainedOutcome::Command(Err(_))
@@ -3710,6 +3720,11 @@ fn first_prompt_transport_failures_are_terminal_and_retained_without_replay() {
         h.drain_runtime();
         assert_eq!(h.command_count("prompt"), before);
         assert_eq!(h.worker.deferred_prompt_version(&key), None);
+        let snapshot = h.backend.snapshot_subscribe(vec![], None).unwrap().snapshot;
+        assert_eq!(
+            diagnostics(snapshot.sessions.iter().find(|s| s.key == key).unwrap()),
+            1
+        );
     }
 }
 
@@ -4252,6 +4267,19 @@ fn extension_expired_dialog_refuses_service_issued_queue_before_expiry() {
         let lease = h.worker.state.runtime.lease(&key.session).unwrap();
         let deadline = std::time::Instant::now() + Duration::from_secs(30);
         // Real service-issued correlation, independent of Backend's duplicate guard.
+        let owner = h
+            .backend
+            .command(Command::ClearQueue {
+                lease: lease.clone(),
+            })
+            .unwrap();
+        let admitted = h.worker.inner.command_rx.try_recv().unwrap();
+        assert_eq!(admitted.completion.id(), owner.id());
+        assert!(admitted.completion.begin_execution().unwrap());
+        h.worker
+            .state
+            .runtime
+            .own_queue_control(owner.id().clone(), lease.clone(), deadline);
         h.worker
             .state
             .runtime
@@ -4728,6 +4756,12 @@ struct FakeRuntime {
 }
 
 impl RuntimeAdapter for FakeRuntime {
+    fn reserve_queue_response_custody(&mut self, id: &SessionId, generation: u64) -> bool {
+        // This fixture's trace.events survives stop/replacement and poll takes
+        // every original frame without generation filtering. No join/drain
+        // proof is provided; the default false barrier remains in force.
+        self.running.get(id) == Some(&generation)
+    }
     fn set_event_ready_wake(&mut self, wake: Option<EventReadyWake>) {
         self.event_ready_wake = wake;
     }
@@ -6098,6 +6132,22 @@ fn saved_completion_rejects_reopened_identity_and_advanced_history() {
                     .as_deref(),
                 Some("New saved title")
             );
+            let conversation = h.worker.state.sessions[&key.session].conversation();
+            let expected: Vec<serde_json::Value> = fs::read_to_string(&path)
+                .unwrap()
+                .lines()
+                .skip(1)
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            assert_eq!(
+                conversation
+                    .history_entries
+                    .iter()
+                    .map(|e| e.raw.clone())
+                    .collect::<Vec<_>>(),
+                expected
+            );
+            assert_eq!(conversation.last_entry_id.as_deref(), Some("tail"));
         } else {
             let batch = crate::pi::history::entry::decode_history_batch(
                 serde_json::json!({"entries":[{"type":"future","id":"advanced","parentId":null}],"leafId":"advanced"}),
@@ -6128,6 +6178,13 @@ fn saved_completion_rejects_reopened_identity_and_advanced_history() {
                     .as_deref(),
                 Some("advanced")
             );
+            let conversation = h.worker.state.sessions[&key.session].conversation();
+            assert_eq!(conversation.history_entries.len(), 1);
+            assert_eq!(
+                conversation.history_entries[0].raw,
+                serde_json::json!({"type":"future","id":"advanced","parentId":null})
+            );
+            assert_eq!(fs::read(&path).unwrap(), bytes);
             assert!(matches!(
                 query.try_poll().unwrap(),
                 RequestPoll::Ready(Ok(_))
@@ -6454,6 +6511,14 @@ fn saved_retry_waits_for_current_catalog_in_both_orders_and_preserves_explicit_c
                 }
                 h.worker.inner.pump();
                 let settings = h.settings_snapshot(&key);
+                assert!(
+                    h.worker.state.sessions[&key.session]
+                        .conversation()
+                        .history_entries
+                        .iter()
+                        .any(|entry| entry.id.as_deref() == Some("user")),
+                    "catalog failure must not invalidate the matching saved history"
+                );
                 if explicit {
                     let selection = settings.local.as_ref().unwrap();
                     assert_eq!(selection.model.as_ref().unwrap().id, "a");
@@ -6470,6 +6535,16 @@ fn saved_retry_waits_for_current_catalog_in_both_orders_and_preserves_explicit_c
                         matches!(retry.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::ReadFailed)
                     );
                     assert_eq!(
+                        h.worker.state.sessions[&key.session]
+                            .conversation()
+                            .timeline
+                            .iter()
+                            .filter(|item| matches!(item, crate::domain::TimelineItem::Diagnostic { message, .. } if message == "current catalog failed"))
+                            .count(),
+                        1,
+                        "the deferred catalog diagnostic is retained exactly once"
+                    );
+                    assert_eq!(
                         settings.failure.as_ref().unwrap().detail,
                         "current catalog failed"
                     );
@@ -6481,6 +6556,110 @@ fn saved_retry_waits_for_current_catalog_in_both_orders_and_preserves_explicit_c
                     assert!(settings.failure.is_none());
                 }
                 assert_eq!(fs::read(path).unwrap(), bytes);
+                assert_eq!(h.trace.lock().unwrap().start_calls, 0);
+                assert!(h.trace.lock().unwrap().commands.is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn catalog_retry_preserves_deferred_diagnostics_while_original_history_is_pending() {
+    for history_first in [true, false] {
+        for history_failure in [true, false] {
+            for catalog_failure in [true, false] {
+                let mut h = harness();
+                let key = h.session_key("pending-history-retry");
+                let path = h._dir.path().join("sessions/pending-retry.jsonl");
+                let header = serde_json::json!({"type":"session","version":3,"id":key.session.0,"cwd":h.project_root});
+                let record = if history_failure {
+                    "invalid-json".to_owned()
+                } else {
+                    serde_json::json!({"type":"message","id":"saved-user","parentId":null,"message":{"role":"user","content":"Retained saved message"}}).to_string()
+                };
+                let bytes = format!("{header}\n{record}\n");
+                fs::write(&path, &bytes).unwrap();
+                h.worker.state.offline_reader = Arc::new(|_| Err("first catalog failed".into()));
+                let open = h
+                    .backend
+                    .command(Command::OpenSession {
+                        session: key.clone(),
+                    })
+                    .unwrap();
+                h.worker.inner.run_once();
+                let discover = h.jobs.lock().unwrap().pop_front().unwrap();
+                discover();
+                h.worker.inner.pump();
+                assert!(matches!(
+                    open.try_poll().unwrap(),
+                    RequestPoll::Ready(Ok(_))
+                ));
+                let catalog = h.jobs.lock().unwrap().pop_back().unwrap();
+                let history = h.jobs.lock().unwrap().pop_back().unwrap();
+                catalog();
+                h.worker.inner.pump();
+                assert!(
+                    h.worker
+                        .state
+                        .opening
+                        .snapshot(&key.session)
+                        .unwrap()
+                        .history_loading
+                );
+                h.worker.state.offline_reader = Arc::new(move |_| {
+                    if catalog_failure {
+                        Err("retry catalog failed".into())
+                    } else {
+                        Ok(local_catalog("b"))
+                    }
+                });
+                let retry = h
+                    .backend
+                    .command(Command::Settings {
+                        session: key.clone(),
+                        intent: minipi_api::commands::SettingsIntent::Retry,
+                    })
+                    .unwrap();
+                h.worker.inner.run_once();
+                let catalog = h.jobs.lock().unwrap().pop_back().unwrap();
+                if history_first {
+                    history();
+                    h.worker.inner.pump();
+                    catalog();
+                } else {
+                    catalog();
+                    h.worker.inner.pump();
+                    history();
+                }
+                for _ in 0..3 {
+                    h.worker.inner.pump();
+                }
+                let result = retry.try_poll().unwrap();
+                if catalog_failure {
+                    assert!(
+                        matches!(result, RequestPoll::Ready(Err(error)) if error.code == ErrorCode::ReadFailed)
+                    );
+                } else {
+                    assert!(
+                        matches!(result, RequestPoll::Ready(Ok(_))),
+                        "current catalog must remain eligible"
+                    );
+                }
+                let conversation = h.worker.state.sessions[&key.session].conversation();
+                assert_eq!(
+                    conversation
+                        .history_entries
+                        .iter()
+                        .any(|entry| entry.id.as_deref() == Some("saved-user")),
+                    !history_failure
+                );
+                for (detail, expected) in [
+                    ("first catalog failed", 1),
+                    ("retry catalog failed", usize::from(catalog_failure)),
+                ] {
+                    assert_eq!(conversation.timeline.iter().filter(|item| matches!(item, crate::domain::TimelineItem::Diagnostic { message, .. } if message == detail)).count(), expected);
+                }
+                assert_eq!(fs::read_to_string(path).unwrap(), bytes);
                 assert_eq!(h.trace.lock().unwrap().start_calls, 0);
                 assert!(h.trace.lock().unwrap().commands.is_empty());
             }

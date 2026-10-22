@@ -4,7 +4,9 @@
 
 The parent remains `planning` as the roadmap/integration owner. The structural
 child is archived with qualified acceptance and native gaps; Backend extraction
-is `in_progress`; four remote children remain planning. Do not restart the
+is `completed` by user acceptance of B1–B5; see the
+[archived PRD](../../../.archive/10-04-extract-backend-capabilities/prd.md#acceptance-criteria).
+Four remote children remain planning. Do not restart the
 delivered structural migration or create a duplicate Backend task.
 
 The [2026-10-15 supplement](research/modular-multi-agent-direction.md) records the
