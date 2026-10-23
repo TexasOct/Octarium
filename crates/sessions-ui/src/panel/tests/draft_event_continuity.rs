@@ -55,7 +55,7 @@ fn idle_background_presentation_keeps_send_and_hides_stop(cx: &mut TestAppContex
     assert_eq!(&*sent.borrow(), &["visible prompt \n\t".to_string()]);
     assert_eq!(visible_draft(&panel, cx), "");
     assert_eq!(
-        panel.read_with(cx, |p, _| p.draft_binding.slot()),
+        panel.read_with(cx, |p, _| p.composer_state.draft_binding.slot()),
         DraftSlot::Prompt
     );
 }
@@ -84,9 +84,9 @@ fn normalized_background_messages_keep_dirty_editor_identity_focus_and_selection
             });
             activate(&panel, true, cx);
             focus_composer(&panel, cx);
-            let slot = panel.read_with(cx, |p, _| p.draft_binding.slot());
+            let slot = panel.read_with(cx, |p, _| p.composer_state.draft_binding.slot());
             let original = visible_draft(&panel, cx);
-            let editor = panel.read_with(cx, |p, _| p.composer.entity_id());
+            let editor = panel.read_with(cx, |p, _| p.composer_state.composer.entity_id());
             for role in ["custom", "subagent", "system", "user", "toolResult"] {
                 let message =
                     json!({"role":role,"customType":"subagent","content":"background report"});
@@ -104,8 +104,14 @@ fn normalized_background_messages_keep_dirty_editor_identity_focus_and_selection
                 });
                 cx.run_until_parked();
                 paint(&panel, cx);
-                assert_eq!(panel.read_with(cx, |p, _| p.draft_binding.slot()), slot);
-                assert_eq!(panel.read_with(cx, |p, _| p.composer.entity_id()), editor);
+                assert_eq!(
+                    panel.read_with(cx, |p, _| p.composer_state.draft_binding.slot()),
+                    slot
+                );
+                assert_eq!(
+                    panel.read_with(cx, |p, _| p.composer_state.composer.entity_id()),
+                    editor
+                );
                 assert!(visible_draft(&panel, cx).contains(&original));
                 cx.update(|window, cx| {
                     assert!(panel.read(cx).composer_focus_handle(cx).is_focused(window))

@@ -20,6 +20,7 @@ mod resource;
 pub use minipi_domain::session::presentation::{
     ClosePhase, CloseRequest, ComposerMode, StopDirective,
 };
+use panel::transcript_input;
 pub use panel::{
     ComposerSnapshot, FileOpenSink, FileTarget, RowRenderObserver, SessionPanel,
     StreamPresentationSnapshot, StreamScrollSnapshot,

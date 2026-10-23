@@ -211,7 +211,7 @@ pub(super) fn clipboard_sources(item: &ClipboardItem) -> Vec<ImageSource> {
 impl SessionPanel {
     /// Only settlement moves unsent imports; explicit mode switches keep their owner.
     pub(super) fn transfer_pending_images(&mut self, source: DraftSlot) {
-        for job in &mut self.attachments.jobs {
+        for job in &mut self.composer_state.attachments.jobs {
             if job.slot == source && job.retained.is_none() {
                 job.slot = DraftSlot::Prompt;
             }
@@ -219,13 +219,15 @@ impl SessionPanel {
     }
 
     pub(super) fn attachments_loading(&self) -> bool {
-        self.attachments.jobs.iter().any(|job| {
-            job.slot == self.draft_binding.slot() && job.retained.is_none() && job.error.is_none()
+        self.composer_state.attachments.jobs.iter().any(|job| {
+            job.slot == self.composer_state.draft_binding.slot()
+                && job.retained.is_none()
+                && job.error.is_none()
         })
     }
 
     pub(super) fn select_images(&mut self, cx: &mut Context<Self>) {
-        let slot = self.draft_binding.slot();
+        let slot = self.composer_state.draft_binding.slot();
         let selection = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
             files: true,
             directories: false,
@@ -255,6 +257,7 @@ impl SessionPanel {
         for source in sources {
             let count = self.resource.read(cx).draft_images(slot.image_mode()).len()
                 + self
+                    .composer_state
                     .attachments
                     .jobs
                     .iter()
@@ -292,13 +295,13 @@ impl SessionPanel {
         name: String,
         cx: &mut Context<Self>,
     ) {
-        self.attachments.next += 1;
-        let id = self.attachments.next;
+        self.composer_state.attachments.next += 1;
+        let id = self.composer_state.attachments.next;
         let retained = match &source {
             ImageSource::Retained(payload) => Some(payload.clone()),
             _ => None,
         };
-        self.attachments.jobs.push(ImportJob {
+        self.composer_state.attachments.jobs.push(ImportJob {
             id,
             slot,
             name: name.clone(),
@@ -323,14 +326,23 @@ impl SessionPanel {
         result: Result<LoadedImage, MessageId>,
         cx: &mut Context<Self>,
     ) {
-        let Some(index) = self.attachments.jobs.iter().position(|job| job.id == id) else {
+        let Some(index) = self
+            .composer_state
+            .attachments
+            .jobs
+            .iter()
+            .position(|job| job.id == id)
+        else {
             return;
         };
-        let slot = self.attachments.jobs[index].slot;
+        let slot = self.composer_state.attachments.jobs[index].slot;
         match result {
             Ok(loaded) => {
-                if self.attachments.jobs[index].retained.is_some() {
-                    self.attachments.jobs.remove(index);
+                if self.composer_state.attachments.jobs[index]
+                    .retained
+                    .is_some()
+                {
+                    self.composer_state.attachments.jobs.remove(index);
                     if !self
                         .resource
                         .read(cx)
@@ -339,14 +351,15 @@ impl SessionPanel {
                     {
                         return;
                     }
-                    self.attachments
+                    self.composer_state
+                        .attachments
                         .previews
                         .push((loaded.payload, loaded.preview));
                 } else {
-                    self.attachments.jobs[index].loaded = Some(loaded);
+                    self.composer_state.attachments.jobs[index].loaded = Some(loaded);
                 }
             }
-            Err(reason) => self.attachments.jobs[index].error = Some(reason),
+            Err(reason) => self.composer_state.attachments.jobs[index].error = Some(reason),
         }
         self.flush_image_jobs(slot, cx);
         cx.notify();
@@ -355,22 +368,24 @@ impl SessionPanel {
     /// Commit successful imports in selection order, including after an earlier removal.
     fn flush_image_jobs(&mut self, slot: DraftSlot, cx: &mut Context<Self>) {
         while let Some(index) = self
+            .composer_state
             .attachments
             .jobs
             .iter()
             .position(|job| job.slot == slot && job.retained.is_none() && job.error.is_none())
         {
-            let Some(loaded) = self.attachments.jobs[index].loaded.take() else {
+            let Some(loaded) = self.composer_state.attachments.jobs[index].loaded.take() else {
                 break;
             };
-            self.attachments.jobs.remove(index);
+            self.composer_state.attachments.jobs.remove(index);
             self.resource.update(cx, |resource, cx| {
                 let mut images = resource.draft_images(slot.image_mode()).to_vec();
                 images.push(loaded.payload.clone());
                 resource.set_draft_images(slot.image_mode(), images);
                 cx.notify();
             });
-            self.attachments
+            self.composer_state
+                .attachments
                 .previews
                 .push((loaded.payload, loaded.preview));
         }
@@ -383,10 +398,11 @@ impl SessionPanel {
                 wanted.push((slot, payload.clone()));
             }
         }
-        self.attachments
+        self.composer_state
+            .attachments
             .previews
             .retain(|(payload, _)| wanted.iter().any(|(_, p)| p == payload));
-        self.attachments.jobs.retain(|job| {
+        self.composer_state.attachments.jobs.retain(|job| {
             job.retained.as_ref().is_none_or(|payload| {
                 wanted
                     .iter()
@@ -394,8 +410,14 @@ impl SessionPanel {
             })
         });
         for (slot, payload) in wanted {
-            if self.attachments.previews.iter().any(|(p, _)| p == &payload)
+            if self
+                .composer_state
+                .attachments
+                .previews
+                .iter()
+                .any(|(p, _)| p == &payload)
                 || self
+                    .composer_state
                     .attachments
                     .jobs
                     .iter()
@@ -416,9 +438,10 @@ impl SessionPanel {
         tokens: &crate::theme::MaterialTokens,
         cx: &mut Context<Self>,
     ) -> Option<gpui_kit::base::ObservedElement<gpui_kit::Stateful<gpui_kit::Div>>> {
-        let slot = self.draft_binding.slot();
+        let slot = self.composer_state.draft_binding.slot();
         let images = self.resource.read(cx).draft_images(slot.image_mode());
         let jobs: Vec<_> = self
+            .composer_state
             .attachments
             .jobs
             .iter()
@@ -428,6 +451,7 @@ impl SessionPanel {
             return None;
         }
         let rail_height = self
+            .transcript
             .pane_geometry
             .measured
             .get()
@@ -450,12 +474,14 @@ impl SessionPanel {
                 .clone()
                 .unwrap_or_else(|| self.text(MessageId::SessionImagePreview));
             let preview = self
+                .composer_state
                 .attachments
                 .previews
                 .iter()
                 .find(|(p, _)| p == payload)
                 .map(|(_, image)| image.clone());
             let error = self
+                .composer_state
                 .attachments
                 .jobs
                 .iter()
@@ -517,7 +543,11 @@ impl SessionPanel {
                     format!("session-image-import-remove-{id}"),
                     &job.name,
                     cx.listener(move |panel, _, _, cx| {
-                        panel.attachments.jobs.retain(|job| job.id != id);
+                        panel
+                            .composer_state
+                            .attachments
+                            .jobs
+                            .retain(|job| job.id != id);
                         panel.flush_image_jobs(slot, cx);
                         cx.notify();
                     }),
@@ -601,14 +631,14 @@ impl SessionPanel {
         if sources.is_empty() {
             return false;
         }
-        self.import_images(self.draft_binding.slot(), sources, cx);
+        self.import_images(self.composer_state.draft_binding.slot(), sources, cx);
         // Mixed clipboard text reaches the existing editor once.
         item.text().is_none()
     }
 
     pub(super) fn drop_images(&mut self, paths: &ExternalPaths, cx: &mut Context<Self>) {
         self.import_images(
-            self.draft_binding.slot(),
+            self.composer_state.draft_binding.slot(),
             paths
                 .paths()
                 .iter()

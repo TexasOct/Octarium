@@ -17,6 +17,7 @@ fn group_key(
 ) -> crate::panel::presentation::DisplayKey {
     panel.read_with(cx, |panel, _| {
         *panel
+            .transcript
             .activity_groups
             .borrow()
             .headers
@@ -54,7 +55,7 @@ fn action_chain_defaults_closed_updates_latest_and_retains_child_disclosure(
     draw(&panel, cx);
     let group = group_key(&panel, cx);
     assert_eq!(
-        panel.read_with(cx, |p, cx| p.scroller.read(cx).item_count()),
+        panel.read_with(cx, |p, cx| p.transcript.scroller.read(cx).item_count()),
         2
     );
     cx.update(|window, _| {
@@ -88,7 +89,7 @@ fn action_chain_defaults_closed_updates_latest_and_retains_child_disclosure(
     });
     click_group(&panel, cx);
     assert_eq!(
-        panel.read_with(cx, |p, cx| p.scroller.read(cx).item_count()),
+        panel.read_with(cx, |p, cx| p.transcript.scroller.read(cx).item_count()),
         2
     );
     click(&panel, 1, 0, cx);
@@ -129,13 +130,18 @@ fn action_groups_keep_prose_boundaries_and_paused_reader(cx: &mut TestAppContext
     );
     activate(&panel, true, cx);
     draw(&panel, cx);
-    let scroller = panel.read_with(cx, |p, _| p.scroller.entity_id());
+    let scroller = panel.read_with(cx, |p, _| p.transcript.scroller.entity_id());
     assert_eq!(
-        panel.read_with(cx, |p, _| p.activity_groups.borrow().headers.len()),
+        panel.read_with(cx, |p, _| p
+            .transcript
+            .activity_groups
+            .borrow()
+            .headers
+            .len()),
         2
     );
     panel.update(cx, |p, cx| {
-        p.scroller.update(cx, |s, cx| {
+        p.transcript.scroller.update(cx, |s, cx| {
             s.scroll_to(
                 gpui_kit::ListOffset {
                     item_ix: 1,
@@ -146,13 +152,15 @@ fn action_groups_keep_prose_boundaries_and_paused_reader(cx: &mut TestAppContext
         })
     });
     draw(&panel, cx);
-    let before = panel.read_with(cx, |p, cx| p.scroller.read(cx).logical_scroll_top());
-    let first_group = panel.read_with(cx, |p, _| p.activity_groups.borrow().rows[0].key);
+    let before = panel.read_with(cx, |p, cx| {
+        p.transcript.scroller.read(cx).logical_scroll_top()
+    });
+    let first_group = panel.read_with(cx, |p, _| p.transcript.activity_groups.borrow().rows[0].key);
     panel.update(cx, |p, cx| p.toggle_activity_group(first_group, cx));
     draw(&panel, cx);
     panel.read_with(cx, |p, cx| {
-        let state = p.scroller.read(cx);
-        assert_eq!(p.scroller.entity_id(), scroller);
+        let state = p.transcript.scroller.read(cx);
+        assert_eq!(p.transcript.scroller.entity_id(), scroller);
         let after = state.logical_scroll_top();
         assert_eq!(after.item_ix, before.item_ix);
         assert!((after.offset_in_item - before.offset_in_item).abs() < gpui_kit::px(1.));
@@ -173,7 +181,7 @@ fn action_header_tracks_live_tool_state_without_reformatting_history(cx: &mut Te
     draw(&panel, cx);
     let group = group_key(&panel, cx);
     let before = panel.read_with(cx, |p, _| {
-        let projection = p.presentation.borrow();
+        let projection = p.transcript.presentation.borrow();
         (projection.committed_visits, projection.formatted_atoms)
     });
     for (event, expected) in [
@@ -217,12 +225,12 @@ fn action_header_tracks_live_tool_state_without_reformatting_history(cx: &mut Te
         });
     }
     panel.read_with(cx, |p, _| {
-        let projection = p.presentation.borrow();
+        let projection = p.transcript.presentation.borrow();
         assert_eq!(
             (projection.committed_visits, projection.formatted_atoms),
             before
         );
-        let groups = p.activity_groups.borrow();
+        let groups = p.transcript.activity_groups.borrow();
         let crate::panel::presentation::DisplayBody::Information(info) = &groups.rows[0].body
         else {
             unreachable!()
@@ -263,21 +271,24 @@ fn action_chain_stays_virtualized_and_open_when_new_actions_arrive(cx: &mut Test
     draw(&panel, cx);
     let group = group_key(&panel, cx);
     assert_eq!(
-        panel.read_with(cx, |p, cx| p.scroller.read(cx).item_count()),
+        panel.read_with(cx, |p, cx| p.transcript.scroller.read(cx).item_count()),
         1
     );
     click_group(&panel, cx);
     panel.read_with(cx, |p, cx| {
-        assert_eq!(p.scroller.read(cx).item_count(), 1);
+        assert_eq!(p.transcript.scroller.read(cx).item_count(), 1);
         assert_eq!(
-            p.activity_groups.borrow().headers[&group]
+            p.transcript.activity_groups.borrow().headers[&group]
                 .scroll
                 .item_count(),
             300
         );
-        assert_eq!(p.scroller.read(cx).logical_scroll_top().item_ix, 0);
         assert_eq!(
-            p.activity_groups.borrow().headers[&group]
+            p.transcript.scroller.read(cx).logical_scroll_top().item_ix,
+            0
+        );
+        assert_eq!(
+            p.transcript.activity_groups.borrow().headers[&group]
                 .scroll
                 .logical_scroll_top()
                 .item_ix,
@@ -285,7 +296,7 @@ fn action_chain_stays_virtualized_and_open_when_new_actions_arrive(cx: &mut Test
         );
     });
     assert!(
-        panel.read_with(cx, |p, _| p.geometry.borrow().len()) < 60,
+        panel.read_with(cx, |p, _| p.transcript.geometry.borrow().len()) < 60,
         "only the viewport's children should be measured"
     );
     source
@@ -303,14 +314,14 @@ fn action_chain_stays_virtualized_and_open_when_new_actions_arrive(cx: &mut Test
     assert_eq!(group_key(&panel, cx), group);
     panel.read_with(cx, |p, cx| {
         assert!(p.resource.read(cx).is_expanded(&group.disclosure()));
-        assert_eq!(p.scroller.read(cx).item_count(), 1);
+        assert_eq!(p.transcript.scroller.read(cx).item_count(), 1);
         assert_eq!(
-            p.activity_groups.borrow().headers[&group]
+            p.transcript.activity_groups.borrow().headers[&group]
                 .scroll
                 .item_count(),
             301
         );
-        assert_eq!(p.presentation.borrow().rows.len(), 301);
+        assert_eq!(p.transcript.presentation.borrow().rows.len(), 301);
     });
     cx.update(|window, _| {
         assert!(
@@ -323,7 +334,7 @@ fn action_chain_stays_virtualized_and_open_when_new_actions_arrive(cx: &mut Test
     });
     click_group(&panel, cx);
     assert_eq!(
-        panel.read_with(cx, |p, cx| p.scroller.read(cx).item_count()),
+        panel.read_with(cx, |p, cx| p.transcript.scroller.read(cx).item_count()),
         1
     );
 }
@@ -346,9 +357,9 @@ fn action_chains_allow_interleaved_results_but_respect_hidden_records(cx: &mut T
     activate(&panel, true, cx);
     draw(&panel, cx);
     panel.read_with(cx, |p, cx| {
-        assert_eq!(p.presentation.borrow().rows.len(), 3);
-        assert_eq!(p.activity_groups.borrow().headers.len(), 1);
-        assert_eq!(p.scroller.read(cx).item_count(), 1);
+        assert_eq!(p.transcript.presentation.borrow().rows.len(), 3);
+        assert_eq!(p.transcript.activity_groups.borrow().headers.len(), 1);
+        assert_eq!(p.transcript.scroller.read(cx).item_count(), 1);
     });
     install_source(
         &mut source,
@@ -363,7 +374,7 @@ fn action_chains_allow_interleaved_results_but_respect_hidden_records(cx: &mut T
     );
     draw(&panel, cx);
     panel.read_with(cx, |p, _| {
-        assert_eq!(p.activity_groups.borrow().headers.len(), 2)
+        assert_eq!(p.transcript.activity_groups.borrow().headers.len(), 2)
     });
 }
 
@@ -456,9 +467,11 @@ fn action_chain_and_tool_detail_have_independent_bounded_scroll_regions(cx: &mut
         chain.size.height > gpui_kit::px(100.)
             && chain.size.height <= crate::panel::information::CHAIN_MAX_HEIGHT
     );
-    let outer = panel.read_with(cx, |p, cx| p.scroller.read(cx).logical_scroll_top());
+    let outer = panel.read_with(cx, |p, cx| {
+        p.transcript.scroller.read(cx).logical_scroll_top()
+    });
     let before = panel.read_with(cx, |p, _| {
-        p.activity_groups.borrow().headers[&group]
+        p.transcript.activity_groups.borrow().headers[&group]
             .scroll
             .logical_scroll_top()
     });
@@ -472,7 +485,7 @@ fn action_chain_and_tool_detail_have_independent_bounded_scroll_regions(cx: &mut
     });
     draw(&panel, cx);
     let after = panel.read_with(cx, |p, _| {
-        p.activity_groups.borrow().headers[&group]
+        p.transcript.activity_groups.borrow().headers[&group]
             .scroll
             .logical_scroll_top()
     });
@@ -482,11 +495,13 @@ fn action_chain_and_tool_detail_have_independent_bounded_scroll_regions(cx: &mut
         "wheel inside chain must scroll its own list"
     );
     assert_eq!(
-        position(panel.read_with(cx, |p, cx| p.scroller.read(cx).logical_scroll_top())),
+        position(panel.read_with(cx, |p, cx| {
+            p.transcript.scroller.read(cx).logical_scroll_top()
+        })),
         position(outer)
     );
     panel.update(cx, |p, cx| {
-        p.activity_groups.borrow().headers[&group]
+        p.transcript.activity_groups.borrow().headers[&group]
             .scroll
             .scroll_to(gpui_kit::ListOffset {
                 item_ix: 0,
@@ -504,12 +519,13 @@ fn action_chain_and_tool_detail_have_independent_bounded_scroll_regions(cx: &mut
             && detail.size.height <= crate::panel::information::DETAIL_MAX_HEIGHT
     );
     let inner_before = panel.read_with(cx, |p, _| {
-        p.activity_groups.borrow().headers[&group]
+        p.transcript.activity_groups.borrow().headers[&group]
             .scroll
             .logical_scroll_top()
     });
     let tool_before = panel.read_with(cx, |p, _| {
-        p.detail_scrolls.borrow()[&p.presentation.borrow().rows[0].key].offset()
+        p.transcript.detail_scrolls.borrow()[&p.transcript.presentation.borrow().rows[0].key]
+            .offset()
     });
     cx.simulate_event(gpui_kit::ScrollWheelEvent {
         position: detail.center(),
@@ -521,7 +537,8 @@ fn action_chain_and_tool_detail_have_independent_bounded_scroll_regions(cx: &mut
     });
     draw(&panel, cx);
     let tool_after = panel.read_with(cx, |p, _| {
-        p.detail_scrolls.borrow()[&p.presentation.borrow().rows[0].key].offset()
+        p.transcript.detail_scrolls.borrow()[&p.transcript.presentation.borrow().rows[0].key]
+            .offset()
     });
     assert_ne!(
         tool_after, tool_before,
@@ -529,14 +546,16 @@ fn action_chain_and_tool_detail_have_independent_bounded_scroll_regions(cx: &mut
     );
     assert_eq!(
         position(panel.read_with(cx, |p, _| {
-            p.activity_groups.borrow().headers[&group]
+            p.transcript.activity_groups.borrow().headers[&group]
                 .scroll
                 .logical_scroll_top()
         })),
         position(inner_before)
     );
     assert_eq!(
-        position(panel.read_with(cx, |p, cx| p.scroller.read(cx).logical_scroll_top())),
+        position(panel.read_with(cx, |p, cx| {
+            p.transcript.scroller.read(cx).logical_scroll_top()
+        })),
         position(outer)
     );
     let document = prepared_output(&panel, 0, cx);
@@ -544,14 +563,14 @@ fn action_chain_and_tool_detail_have_independent_bounded_scroll_regions(cx: &mut
     click_group(&panel, cx);
     click_group(&panel, cx);
     assert_eq!(
-        panel.read_with(cx, |p, _| p.detail_scrolls.borrow()
-            [&p.presentation.borrow().rows[0].key]
+        panel.read_with(cx, |p, _| p.transcript.detail_scrolls.borrow()
+            [&p.transcript.presentation.borrow().rows[0].key]
             .offset()),
         tool_after,
         "collapsing the chain must retain the tool's reading position"
     );
     panel.update(cx, |p, cx| {
-        p.activity_groups.borrow().headers[&group]
+        p.transcript.activity_groups.borrow().headers[&group]
             .scroll
             .scroll_to(gpui_kit::ListOffset {
                 item_ix: 15,
@@ -561,7 +580,7 @@ fn action_chain_and_tool_detail_have_independent_bounded_scroll_regions(cx: &mut
     });
     draw(&panel, cx);
     let preserved = panel.read_with(cx, |p, _| {
-        p.activity_groups.borrow().headers[&group]
+        p.transcript.activity_groups.borrow().headers[&group]
             .scroll
             .logical_scroll_top()
     });
@@ -571,7 +590,7 @@ fn action_chain_and_tool_detail_have_independent_bounded_scroll_regions(cx: &mut
     draw(&panel, cx);
     assert_eq!(
         position(panel.read_with(cx, |p, _| {
-            p.activity_groups.borrow().headers[&group]
+            p.transcript.activity_groups.borrow().headers[&group]
                 .scroll
                 .logical_scroll_top()
         })),
@@ -671,7 +690,7 @@ fn splitting_an_action_chain_transfers_its_scroll_state_only_to_the_readers_chai
     );
     activate(&panel, true, cx);
     draw(&panel, cx);
-    let canonical = panel.read_with(cx, |p, _| p.presentation.borrow().rows.clone());
+    let canonical = panel.read_with(cx, |p, _| p.transcript.presentation.borrow().rows.clone());
     assert_eq!(canonical.len(), 3);
     let mut groups = crate::panel::groups::ActivityGroups::default();
     groups.rebuild(&canonical, |_| true);
@@ -723,19 +742,21 @@ fn inner_wheel_releases_deferred_pair_without_moving_the_outer_reader(cx: &mut T
     activate(&panel, true, cx);
     draw(&panel, cx);
     panel.update(cx, |p, cx| {
-        p.scroller.update(cx, |s, cx| s.scroll_to_item(0, cx));
+        p.transcript
+            .scroller
+            .update(cx, |s, cx| s.scroll_to_item(0, cx));
     });
     draw(&panel, cx);
     click_group(&panel, cx);
     source.resource.conversation_mut().timeline[1] = result("arriving-result", "complete result");
     source.publish(&resource, cx);
     draw(&panel, cx);
-    assert!(panel.read_with(cx, |p, _| p.presentation.borrow().pending));
+    assert!(panel.read_with(cx, |p, _| p.transcript.presentation.borrow().pending));
     assert_ne!(key(&panel, 0, 0, cx), key(&panel, 1, 0, cx));
     let (outer, epoch) = panel.read_with(cx, |p, cx| {
         (
-            p.scroller.read(cx).logical_scroll_top(),
-            p.scroller.read(cx).navigation(),
+            p.transcript.scroller.read(cx).logical_scroll_top(),
+            p.transcript.scroller.read(cx).navigation(),
         )
     });
     let group = group_key(&panel, cx);
@@ -756,14 +777,87 @@ fn inner_wheel_releases_deferred_pair_without_moving_the_outer_reader(cx: &mut T
         draw(&panel, cx);
         cx.update(|window, cx| window.simulate_next_frame(cx));
     }
-    assert!(!panel.read_with(cx, |p, _| p.presentation.borrow().pending));
+    assert!(!panel.read_with(cx, |p, _| p.transcript.presentation.borrow().pending));
     assert_eq!(key(&panel, 0, 0, cx), key(&panel, 1, 0, cx));
     panel.read_with(cx, |p, cx| {
-        assert!(p.scroller.read(cx).navigation() > epoch);
+        assert!(p.transcript.scroller.read(cx).navigation() > epoch);
         assert_eq!(
-            position(p.scroller.read(cx).logical_scroll_top()),
+            position(p.transcript.scroller.read(cx).logical_scroll_top()),
             position(outer)
         );
-        assert!(p.restore_request.is_none());
+        assert!(p.transcript.restore_request.is_none());
     });
+}
+
+#[gpui_kit::test]
+fn execution_code_summary_expands_independently_and_retains_source(cx: &mut TestAppContext) {
+    let (mut source, resource, panel, cx) = setup_source(cx, 0);
+    let code = "```js\nconst runtime = await runs.run({ task: 'build' });\n```\n";
+    let invoke = TimelineItem::Message(NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![ContentBlock::ToolCall {
+            id: "workflow".into(),
+            name: "subagent".into(),
+            arguments: json!({"workflow":true,"code":"const runtime = await runs.run({ task: 'build' });"}),
+            argument_buffer: String::new(),
+        }],
+        json!({}),
+    ));
+    install_source(
+        &mut source,
+        &resource,
+        vec![thinking("Inspecting build targets"), message(code), invoke],
+        cx,
+    );
+    activate(&panel, true, cx);
+    draw(&panel, cx);
+    assert_eq!(
+        panel.read_with(cx, |p, _| p
+            .transcript
+            .activity_groups
+            .borrow()
+            .headers
+            .len()),
+        1
+    );
+    cx.update(|window, _| assert!(window.try_find("session-code-detail-content").is_none()));
+    click_group(&panel, cx);
+    assert!(!expanded(&panel, 1, 0, cx));
+    assert!(!expanded(&panel, 2, 0, cx));
+    click(&panel, 1, 0, cx);
+    draw(&panel, cx);
+    assert!(expanded(&panel, 1, 0, cx));
+    assert!(!expanded(&panel, 2, 0, cx));
+    cx.update(|window, _| assert!(window.try_find("session-code-detail-content").is_some()));
+    let code_key = key(&panel, 1, 0, cx);
+    source.resource.apply_pi_event(PiEvent::ToolStart {
+        tool_call_id: "workflow".into(),
+        tool_name: "subagent".into(),
+        args: json!({"workflow":true,"code":"const runtime = await runs.run({ task: 'build' });"}),
+    });
+    source.publish(&resource, cx);
+    draw(&panel, cx);
+    assert_eq!(key(&panel, 1, 0, cx), code_key);
+    assert!(expanded(&panel, 1, 0, cx));
+    click_group(&panel, cx);
+    click_group(&panel, cx);
+    assert!(expanded(&panel, 1, 0, cx));
+    click(&panel, 1, 0, cx);
+    draw(&panel, cx);
+    assert!(!expanded(&panel, 1, 0, cx));
+    assert!(!expanded(&panel, 2, 0, cx));
+    source.resource.conversation_mut().timeline.push(result(
+        "workflow",
+        "original execution output\n\tcomplete bytes\n",
+    ));
+    source.publish(&resource, cx);
+    draw(&panel, cx);
+    click(&panel, 2, 0, cx);
+    draw(&panel, cx);
+    assert!(expanded(&panel, 2, 0, cx));
+    assert!(!expanded(&panel, 1, 0, cx));
+    click(&panel, 1, 0, cx);
+    draw(&panel, cx);
+    assert!(expanded(&panel, 1, 0, cx));
+    assert!(expanded(&panel, 2, 0, cx));
 }

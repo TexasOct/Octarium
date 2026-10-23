@@ -9,47 +9,49 @@ use crate::domain::session::message::{
     ContentBlock, MessageRole, MessageVisibility, NormalizedMessage,
 };
 use crate::domain::{ActivityKind, ActivityState, ConversationPhase, TimelineItem};
-use crate::resource::{StoredRevision, TranscriptRead};
-#[cfg(test)]
-use crate::sessions::SessionResource;
+use crate::transcript_input::{StoredRevision, TranscriptRead};
 use minipi_domain::session::provenance::BlockIdentity;
 
 #[cfg(test)]
 #[path = "projection/tests.rs"]
 mod tests;
 
+#[path = "execution.rs"]
+mod execution;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) struct SourceKey(pub(super) u64);
+pub(in crate::panel) struct SourceKey(pub(in crate::panel) u64);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) struct DisplayKey(pub(super) u64);
+pub(in crate::panel) struct DisplayKey(pub(in crate::panel) u64);
 impl DisplayKey {
-    pub(super) fn disclosure(self) -> String {
+    pub(in crate::panel) fn disclosure(self) -> String {
         format!("session-display-{}", self.0)
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct SourceRef {
-    pub(super) key: SourceKey,
-    pub(super) timeline_index: Option<usize>,
-    pub(super) epoch: Option<u64>,
-    pub(super) block_index: usize,
+pub(in crate::panel) struct SourceRef {
+    pub(in crate::panel) key: SourceKey,
+    pub(in crate::panel) timeline_index: Option<usize>,
+    pub(in crate::panel) epoch: Option<u64>,
+    pub(in crate::panel) block_index: usize,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) enum SectionKind {
+pub(in crate::panel) enum SectionKind {
     Input,
     Output,
     Detail,
 }
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct DetailSection {
-    pub(super) kind: SectionKind,
-    pub(super) sources: Vec<SourceRef>,
-    pub(super) contents: Vec<Content>,
+pub(in crate::panel) struct DetailSection {
+    pub(in crate::panel) kind: SectionKind,
+    pub(in crate::panel) sources: Vec<SourceRef>,
+    pub(in crate::panel) contents: Vec<Content>,
 }
 #[derive(Clone, Debug, PartialEq)]
-pub(super) enum InformationKind {
+pub(in crate::panel) enum InformationKind {
     Tool,
+    ExecutionCode,
     Thinking,
     Terminal,
     Notice(crate::domain::session::message::ExtensionNotificationLevel),
@@ -64,25 +66,25 @@ pub(super) enum InformationKind {
     Message(MessageRole),
 }
 impl InformationKind {
-    pub(super) fn is_tool(&self) -> bool {
+    pub(in crate::panel) fn is_tool(&self) -> bool {
         matches!(self, Self::Tool | Self::Terminal)
     }
-    pub(super) fn supports_disclosure(&self) -> bool {
-        self.is_tool() || matches!(self, Self::Thinking)
+    pub(in crate::panel) fn supports_disclosure(&self) -> bool {
+        self.is_tool() || matches!(self, Self::Thinking | Self::ExecutionCode)
     }
 }
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct InformationModel {
-    pub(super) kind: InformationKind,
-    pub(super) label: Option<String>,
-    pub(super) summary: ToolSummary,
-    pub(super) sections: Vec<DetailSection>,
-    pub(super) expandable: bool,
-    pub(super) error: bool,
-    pub(super) state: Option<crate::domain::ActivityState>,
+pub(in crate::panel) struct InformationModel {
+    pub(in crate::panel) kind: InformationKind,
+    pub(in crate::panel) label: Option<String>,
+    pub(in crate::panel) summary: ToolSummary,
+    pub(in crate::panel) sections: Vec<DetailSection>,
+    pub(in crate::panel) expandable: bool,
+    pub(in crate::panel) error: bool,
+    pub(in crate::panel) state: Option<crate::domain::ActivityState>,
 }
 #[derive(Clone, Debug, PartialEq)]
-pub(super) enum DisplayBody {
+pub(in crate::panel) enum DisplayBody {
     Prose {
         role: MessageRole,
         blocks: Vec<ProseBlock>,
@@ -98,22 +100,24 @@ pub(super) enum DisplayBody {
 /// projection settles that once; the render path used to re-parse every block on
 /// every row render, which is what made expanding a large tool result stutter.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct ProseBlock {
-    pub(super) document: super::document::DocumentSlot,
+pub(in crate::panel) struct ProseBlock {
+    pub(in crate::panel) document: super::document::DocumentSlot,
     /// The block's own text, already shared. A repaint then clones a refcount
     /// instead of copying the payload, and one tool result in this workspace can
     /// hold tens of kilobytes. `None` for a block kind this row does not render.
-    pub(super) text: Option<gpui_kit::SharedString>,
-    pub(super) literal_json: bool,
-    pub(super) image: Option<content::PreparedImage>,
+    pub(in crate::panel) text: Option<gpui_kit::SharedString>,
+    pub(in crate::panel) literal_json: bool,
+    pub(in crate::panel) markdown_context: Option<gpui_kit::SharedString>,
+    pub(in crate::panel) image: Option<content::PreparedImage>,
 }
 
 /// Classify prose blocks once, while the row is being projected.
-pub(super) fn prose_blocks(blocks: &[ContentBlock]) -> Vec<ProseBlock> {
+pub(in crate::panel) fn prose_blocks(blocks: &[ContentBlock]) -> Vec<ProseBlock> {
     blocks
         .iter()
         .map(|block| match block {
             ContentBlock::Text(text) => ProseBlock {
+                markdown_context: None,
                 document: Default::default(),
                 literal_json: serde_json::from_str::<serde_json::Value>(text).is_ok(),
                 text: Some(gpui_kit::SharedString::from(text.as_str())),
@@ -122,6 +126,7 @@ pub(super) fn prose_blocks(blocks: &[ContentBlock]) -> Vec<ProseBlock> {
             ContentBlock::Image { .. } => {
                 let prepared = Content::blocks(std::slice::from_ref(block), false).remove(0);
                 ProseBlock {
+                    markdown_context: None,
                     document: Default::default(),
                     literal_json: false,
                     text: Some(prepared.text),
@@ -129,6 +134,7 @@ pub(super) fn prose_blocks(blocks: &[ContentBlock]) -> Vec<ProseBlock> {
                 }
             }
             _ => ProseBlock {
+                markdown_context: None,
                 document: Default::default(),
                 literal_json: false,
                 text: None,
@@ -138,10 +144,10 @@ pub(super) fn prose_blocks(blocks: &[ContentBlock]) -> Vec<ProseBlock> {
         .collect()
 }
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct DisplayRow {
-    pub(super) key: DisplayKey,
-    pub(super) sources: Vec<SourceRef>,
-    pub(super) body: DisplayBody,
+pub(in crate::panel) struct DisplayRow {
+    pub(in crate::panel) key: DisplayKey,
+    pub(in crate::panel) sources: Vec<SourceRef>,
+    pub(in crate::panel) body: DisplayBody,
 }
 #[derive(Clone, Debug, PartialEq)]
 enum Operation {
@@ -163,27 +169,37 @@ struct CachedItem {
     atoms: Vec<Atom>,
 }
 
+struct ExecutionProjection {
+    original: DisplayRow,
+    evidence: Vec<ContentBlock>,
+    workflow_blocks: Vec<ContentBlock>,
+    children: Vec<Atom>,
+}
+
 #[derive(Default)]
-pub(super) struct Presentation {
+pub(in crate::panel) struct Presentation {
     next: u64,
+    execution_keys: HashMap<(DisplayKey, usize), (SourceKey, DisplayKey)>,
+    folded_committed: Vec<Atom>,
+    execution_cache: HashMap<DisplayKey, ExecutionProjection>,
     source_revision: Option<StoredRevision>,
     stream_revision: Option<StoredRevision>,
     committed: Vec<CachedItem>,
     stream: Vec<Atom>,
     stream_epoch: Option<(u64, Option<u64>)>,
-    pub(super) rows: Vec<DisplayRow>,
+    pub(in crate::panel) rows: Vec<DisplayRow>,
     /// Current display indexes and their exact tool IDs. State-only events can
     /// refresh these headers without reformatting or rematching history.
     tool_rows: Vec<(usize, String, Option<ActivityState>)>,
     observed_tool_states: HashMap<String, ActivityState>,
     observed_phase: Option<ConversationPhase>,
-    pub(super) revision: u64,
-    pub(super) pending: bool,
+    pub(in crate::panel) revision: u64,
+    pub(in crate::panel) pending: bool,
     placeholder_key: Option<DisplayKey>,
     projected_sources: Option<StoredRevision>,
     stream_display: HashMap<SourceKey, usize>,
-    pub(super) previous_rows: Option<Vec<DisplayRow>>,
-    pub(super) changed_rows: Option<Vec<usize>>,
+    pub(in crate::panel) previous_rows: Option<Vec<DisplayRow>>,
+    pub(in crate::panel) changed_rows: Option<Vec<usize>>,
     stream_topology: Vec<(Operation, BlockIdentity, DisplayKey, bool)>,
     stream_call_ids: Vec<String>,
     projected_placeholder: bool,
@@ -192,11 +208,11 @@ pub(super) struct Presentation {
     result_counts: HashMap<String, usize>,
     stream_source_revision: Option<StoredRevision>,
     #[cfg(test)]
-    pub(super) committed_visits: usize,
+    pub(in crate::panel) committed_visits: usize,
     #[cfg(test)]
-    pub(super) formatted_atoms: usize,
+    pub(in crate::panel) formatted_atoms: usize,
     #[cfg(test)]
-    pub(super) matched_atoms: usize,
+    pub(in crate::panel) matched_atoms: usize,
 }
 
 fn message(item: &TimelineItem) -> Option<&NormalizedMessage> {
@@ -257,6 +273,28 @@ fn terminal_state(message: &NormalizedMessage) -> ActivityState {
 }
 
 impl Presentation {
+    #[cfg(test)]
+    pub(in crate::panel) fn test_committed_source(
+        &self,
+        index: usize,
+    ) -> (&TimelineItem, Vec<bool>) {
+        let item = &self.committed[index];
+        (
+            &item.value,
+            item.atoms.iter().map(|atom| atom.visible).collect(),
+        )
+    }
+
+    #[cfg(test)]
+    pub(in crate::panel) fn test_stream_rows(&self) -> Vec<&DisplayRow> {
+        self.stream.iter().map(|atom| &atom.row).collect()
+    }
+
+    #[cfg(test)]
+    pub(in crate::panel) fn test_projected_placeholder(&self) -> bool {
+        self.projected_placeholder
+    }
+
     fn append_output(input: &mut InformationModel, output: &InformationModel) {
         let mut sections = output.sections.clone();
         if !output.error {
@@ -359,7 +397,11 @@ impl Presentation {
                 (
                     DisplayBody::Prose {
                         role: role.clone(),
-                        blocks: prose_blocks(std::slice::from_ref(block)),
+                        blocks: if *role == MessageRole::User {
+                            super::skill::user_prose_blocks(std::slice::from_ref(block))
+                        } else {
+                            prose_blocks(std::slice::from_ref(block))
+                        },
                     },
                     Operation::Boundary,
                 )
@@ -598,7 +640,7 @@ impl Presentation {
                     0,
                     DisplayBody::Prose {
                         role: message.role.clone(),
-                        blocks: prose_blocks(&message.blocks),
+                        blocks: super::skill::user_prose_blocks(&message.blocks),
                     },
                     Operation::Boundary,
                     message
@@ -1042,18 +1084,7 @@ impl Presentation {
         self.stream_revision = Some(revision.stream.retain());
     }
 
-    /// Refresh cached payloads, then form only the pairs permitted by viewport
-    /// policy. Existing invalid pairs always disappear on this pass.
-    #[cfg(test)]
-    pub(super) fn update(
-        &mut self,
-        resource: &SessionResource,
-        may_form: impl Fn(&DisplayRow, &DisplayRow) -> bool,
-    ) -> bool {
-        self.update_read(TranscriptRead::from_legacy(resource), may_form)
-    }
-
-    pub(super) fn update_read(
+    pub(in crate::panel) fn update_read(
         &mut self,
         conversation: TranscriptRead<'_>,
         may_form: impl Fn(&DisplayRow, &DisplayRow) -> bool,
@@ -1063,10 +1094,30 @@ impl Presentation {
         let previous_source_revision = self.source_revision.clone();
         self.refresh_sources(conversation);
         self.refresh_stream(conversation);
+        let mut committed_fold_changed = false;
+        if previous_source_revision != self.source_revision {
+            let surviving = self.committed.iter().flat_map(|item| &item.atoms).chain(&self.stream).map(|atom| atom.row.key).collect::<HashSet<_>>();
+            self.execution_keys.retain(|(key, _), _| surviving.contains(key));
+            self.execution_cache.retain(|key, _| surviving.contains(key));
+            let atoms = self.committed.iter().flat_map(|item| item.atoms.iter().cloned()).collect();
+            self.folded_committed = self.fold_execution(atoms, conversation);
+        } else if let Some(last) = self.committed.last()
+            && last.atoms.iter().any(|atom| matches!(&atom.row.body, DisplayBody::Prose { blocks, .. } if blocks.iter().any(|block| block.text.as_ref().is_some_and(|text| text.contains("```")))))
+        {
+            // Only the final committed message can gain evidence from the live reply.
+            let atoms = last.atoms.clone();
+            let index = self.committed.len() - 1;
+            let folded = self.fold_execution(atoms, conversation);
+            let tail_start = self.folded_committed.iter().rposition(|atom| atom.row.sources.first().is_none_or(|source| source.timeline_index != Some(index))).map_or(0, |position| position + 1);
+            committed_fold_changed = self.folded_committed[tail_start..].iter().map(|atom| &atom.row).ne(folded.iter().map(|atom| &atom.row));
+            self.folded_committed.truncate(tail_start);
+            self.folded_committed.extend(folded);
+        }
+        let stream = self.fold_execution(self.stream.clone(), conversation);
         let placeholder = !conversation.streaming_hidden
             && conversation.work_started_at.is_none()
             && *conversation.phase == ConversationPhase::Streaming
-            && !self.stream.iter().any(|atom| match &atom.row.body {
+            && !stream.iter().any(|atom| match &atom.row.body {
                 DisplayBody::Information(info) if info.kind == InformationKind::Thinking => info
                     .sections
                     .iter()
@@ -1080,8 +1131,7 @@ impl Presentation {
                 }),
                 _ => true,
             });
-        let topology: Vec<_> = self
-            .stream
+        let topology: Vec<_> = stream
             .iter()
             .map(|a| {
                 (
@@ -1104,7 +1154,8 @@ impl Presentation {
             .collect();
         // Text/argument token updates alter only the cached tail. Matching and
         // committed payloads are untouched until operation topology changes.
-        if self.projected_sources == self.source_revision
+        if !committed_fold_changed
+            && self.projected_sources == self.source_revision
             && previous_source_revision == self.source_revision
             && topology == self.stream_topology
             && stream_call_ids == self.stream_call_ids
@@ -1117,7 +1168,7 @@ impl Presentation {
         {
             let mut changed = vec![];
             if !placeholder {
-                for atom in &self.stream {
+                for atom in &stream {
                     let Some(index) = self.stream_display.get(&atom.row.sources[0].key).copied()
                     else {
                         continue;
@@ -1162,12 +1213,7 @@ impl Presentation {
             }
             return false;
         }
-        let mut atoms: Vec<_> = self
-            .committed
-            .iter()
-            .flat_map(|c| c.atoms.iter())
-            .cloned()
-            .collect();
+        let mut atoms: Vec<_> = self.folded_committed.clone();
         // A stopped/crashed stream can retain an unfinished tail. The measured
         // boundary belongs after that tail, without fabricating a message_end.
         let stopped_duration = if conversation.work_started_at.is_none()
@@ -1194,7 +1240,7 @@ impl Presentation {
                 visible: true,
             });
         } else {
-            atoms.extend(self.stream.iter().cloned());
+            atoms.extend(stream.iter().cloned());
             self.placeholder_key = None;
         }
         atoms.extend(stopped_duration);
@@ -1314,6 +1360,177 @@ impl Presentation {
         true
     }
 
+    fn fold_execution(&mut self, atoms: Vec<Atom>, conversation: TranscriptRead<'_>) -> Vec<Atom> {
+        let mut output = Vec::with_capacity(atoms.len());
+        for atom in atoms {
+            let DisplayBody::Prose {
+                role: MessageRole::Assistant,
+                blocks,
+            } = &atom.row.body
+            else {
+                output.push(atom);
+                continue;
+            };
+            let Some(text) = blocks.first().and_then(|block| block.text.as_ref()) else {
+                output.push(atom);
+                continue;
+            };
+            if !text.contains("```") {
+                output.push(atom);
+                continue;
+            }
+            let source = &atom.row.sources[0];
+            let mut evidence = Vec::new();
+            if let Some(index) = source.timeline_index {
+                for candidate in [Some(index), index.checked_add(1)].into_iter().flatten() {
+                    if let Some(message) = conversation.timeline.get(candidate).and_then(message)
+                        && message.role == MessageRole::Assistant
+                        && message.visibility == MessageVisibility::Visible
+                    {
+                        evidence.extend(
+                            message
+                                .blocks
+                                .iter()
+                                .enumerate()
+                                .filter(|(position, _)| {
+                                    candidate != index || *position > source.block_index
+                                })
+                                .map(|(_, block)| block),
+                        );
+                    }
+                }
+                if index + 1 == conversation.timeline.len()
+                    && !conversation.streaming_hidden
+                    && let Some(stream) = conversation.streaming
+                {
+                    evidence.extend(stream.blocks.values());
+                }
+            } else if let Some(stream) = conversation.streaming {
+                evidence.extend(
+                    stream
+                        .blocks
+                        .iter()
+                        .filter(|(position, _)| **position > source.block_index)
+                        .map(|(_, block)| block),
+                );
+            }
+            evidence.retain(|block| matches!(block, ContentBlock::ToolCall { .. }));
+            let workflow_blocks = source
+                .timeline_index
+                .and_then(|index| conversation.timeline.get(index))
+                .and_then(message)
+                .filter(|message| {
+                    message.role == MessageRole::Assistant
+                        && message.visibility == MessageVisibility::Visible
+                })
+                .map(|message| message.blocks.as_slice())
+                .unwrap_or_default();
+            if let Some(cached) = self.execution_cache.get(&atom.row.key)
+                && cached.original == atom.row
+                && cached.workflow_blocks == workflow_blocks
+                && cached.evidence.iter().eq(evidence.iter().copied())
+            {
+                output.extend(cached.children.iter().cloned());
+                continue;
+            }
+            let mut ranges = execution::ranges(text, &evidence);
+            if let Some((block_index, range)) = execution::workflow_range(workflow_blocks)
+                && block_index == source.block_index
+            {
+                ranges.push(range);
+            }
+            ranges.sort_by_key(|range| range.start);
+            let mut merged: Vec<std::ops::Range<usize>> = Vec::new();
+            for range in ranges {
+                if let Some(previous) = merged.last_mut()
+                    && range.start < previous.end
+                {
+                    previous.end = previous.end.max(range.end);
+                } else {
+                    merged.push(range);
+                }
+            }
+            let ranges = merged;
+            let cached_evidence = evidence.into_iter().cloned().collect();
+            if ranges.is_empty() {
+                self.execution_cache.insert(
+                    atom.row.key,
+                    ExecutionProjection {
+                        original: atom.row.clone(),
+                        evidence: cached_evidence,
+                        workflow_blocks: workflow_blocks.to_vec(),
+                        children: vec![atom.clone()],
+                    },
+                );
+                output.push(atom);
+                continue;
+            }
+            let original = atom.row.clone();
+            let output_start = output.len();
+            let mut cursor = 0;
+            let mut parts = Vec::new();
+            for range in ranges {
+                if cursor < range.start {
+                    parts.push((cursor..range.start, false));
+                }
+                cursor = range.end;
+                parts.push((range, true));
+            }
+            if cursor < text.len() {
+                parts.push((cursor..text.len(), false));
+            }
+            for (ordinal, (range, code)) in parts.into_iter().enumerate() {
+                let mut child = atom.clone();
+                let (source_key, key) = if ordinal == 0 {
+                    (source.key, atom.row.key)
+                } else if let Some(keys) = self.execution_keys.get(&(atom.row.key, ordinal)) {
+                    *keys
+                } else {
+                    let keys = self.allocate();
+                    self.execution_keys.insert((atom.row.key, ordinal), keys);
+                    keys
+                };
+                child.row.key = key;
+                for source in &mut child.row.sources {
+                    source.key = source_key;
+                }
+                let slice = &text[range];
+                child.row.body = if code {
+                    let mut body = Self::info(
+                        InformationKind::ExecutionCode,
+                        None,
+                        execution::summary(slice),
+                        vec![Content::text(slice.to_owned())],
+                        SectionKind::Input,
+                        true,
+                    );
+                    if let DisplayBody::Information(info) = &mut body {
+                        info.sections[0].sources = child.row.sources.clone();
+                    }
+                    body
+                } else {
+                    let mut blocks = prose_blocks(&[ContentBlock::Text(slice.to_owned())]);
+                    blocks[0].markdown_context = Some(text.clone());
+                    DisplayBody::Prose {
+                        role: MessageRole::Assistant,
+                        blocks,
+                    }
+                };
+                output.push(child);
+            }
+            self.execution_cache.insert(
+                original.key,
+                ExecutionProjection {
+                    original,
+                    evidence: cached_evidence,
+                    workflow_blocks: workflow_blocks.to_vec(),
+                    children: output[output_start..].to_vec(),
+                },
+            );
+        }
+        output
+    }
+
     fn refresh_tool_states(
         &mut self,
         conversation: TranscriptRead<'_>,
@@ -1344,7 +1561,7 @@ impl Presentation {
         }
     }
 
-    pub(super) fn tool_states_changed(&self, conversation: TranscriptRead<'_>) -> bool {
+    pub(in crate::panel) fn tool_states_changed(&self, conversation: TranscriptRead<'_>) -> bool {
         let activities = || {
             conversation.activities.iter().filter(|(_, activity)| {
                 matches!(activity.kind, ActivityKind::Tool | ActivityKind::Bash)
@@ -1381,7 +1598,7 @@ impl Presentation {
             })
     }
 
-    pub(super) fn source_location(
+    pub(in crate::panel) fn source_location(
         &self,
         timeline_index: usize,
         block_index: usize,

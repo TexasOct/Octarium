@@ -110,23 +110,29 @@ pub(crate) fn normalize_saved(
 }
 
 fn run_helper(workspace: &Path, arguments: &[&std::ffi::OsStr]) -> Result<Vec<u8>, String> {
+    let mut command = crate::runtime_resolution::shared()?.helper_command();
+    command
+        .args([
+            "--input-type=module",
+            "--eval",
+            include_str!("offline-settings.mjs"),
+        ])
+        .arg("--")
+        .args(arguments)
+        .current_dir(workspace);
+    run_command(command)
+}
+
+/// Bounded one-shot Node execution shared by resolution and SDK reads.
+pub(crate) fn run_command(mut command: std::process::Command) -> Result<Vec<u8>, String> {
     use std::io::Read as _;
-    use std::process::{Command, Stdio};
-    let mut child =
-        Command::new(std::env::var_os("MINIPI_NODE_PATH").unwrap_or_else(|| "node".into()))
-            .args([
-                "--input-type=module",
-                "--eval",
-                include_str!("offline-settings.mjs"),
-            ])
-            .arg("--")
-            .args(arguments)
-            .current_dir(workspace)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("Could not start Pi SDK reader: {e}"))?;
+    use std::process::Stdio;
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Could not start Pi SDK reader: {e}"))?;
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
     let read = |pipe: Box<dyn std::io::Read + Send>| {
@@ -151,7 +157,7 @@ fn run_helper(workspace: &Path, arguments: &[&std::ffi::OsStr]) -> Result<Vec<u8
                 let _ = child.wait();
                 return Err(match result {
                     Err(e) => e.to_string(),
-                    _ => "Pi SDK catalog read timed out".into(),
+                    _ => "Pi SDK helper timed out".into(),
                 });
             }
         }

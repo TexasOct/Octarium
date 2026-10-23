@@ -21,7 +21,7 @@ use super::layout;
 type RowRenderer = Rc<RefCell<Box<dyn FnMut(usize, &mut Window, &mut App) -> AnyElement>>>;
 
 #[derive(Clone)]
-pub(super) struct TranscriptScrollbarHandle<H = ListState> {
+pub(in crate::panel) struct TranscriptScrollbarHandle<H = ListState> {
     list: H,
     navigation: Rc<Cell<u64>>,
     observer_pending: Rc<Cell<bool>>,
@@ -29,7 +29,7 @@ pub(super) struct TranscriptScrollbarHandle<H = ListState> {
 }
 
 impl<H: ScrollbarHandle + Clone> TranscriptScrollbarHandle<H> {
-    pub(super) fn for_handle<T: ScrollbarHandle + Clone>(
+    pub(in crate::panel) fn for_handle<T: ScrollbarHandle + Clone>(
         &self,
         handle: T,
     ) -> TranscriptScrollbarHandle<T> {
@@ -41,11 +41,11 @@ impl<H: ScrollbarHandle + Clone> TranscriptScrollbarHandle<H> {
         }
     }
 
-    pub(super) fn handle(&self) -> &H {
+    pub(in crate::panel) fn handle(&self) -> &H {
         &self.list
     }
 
-    pub(super) fn detached(handle: H) -> Self {
+    pub(in crate::panel) fn detached(handle: H) -> Self {
         Self {
             list: handle,
             navigation: Rc::default(),
@@ -89,7 +89,7 @@ impl<H: ScrollbarHandle + Clone> ScrollbarHandle for TranscriptScrollbarHandle<H
 }
 
 pub(crate) struct TranscriptScrollerState {
-    pub(super) list: ListState,
+    pub(in crate::panel) list: ListState,
     scrollbar: TranscriptScrollbarHandle,
     callback_pending: bool,
     renderer: Option<RowRenderer>,
@@ -102,15 +102,15 @@ pub(crate) struct TranscriptScrollerState {
     /// navigation epoch it belongs to, kept while the viewport is stable.
     last_anchor: Option<(ListOffset, u64)>,
     #[cfg(test)]
-    pub(super) scroll_notifications: usize,
+    pub(in crate::panel) scroll_notifications: usize,
     #[cfg(test)]
-    pub(super) viewport_changes: usize,
+    pub(in crate::panel) viewport_changes: usize,
 }
 impl TranscriptScrollerState {
-    pub(super) fn scrollbar_handle(&self) -> TranscriptScrollbarHandle {
+    pub(in crate::panel) fn scrollbar_handle(&self) -> TranscriptScrollbarHandle {
         self.scrollbar.clone()
     }
-    pub(super) fn new(count: usize, cx: &mut Context<Self>) -> Self {
+    pub(in crate::panel) fn new(count: usize, cx: &mut Context<Self>) -> Self {
         let list = ListState::new(count, ListAlignment::Top, px(400.));
         list.set_follow_mode(FollowMode::Tail);
         let weak = cx.weak_entity();
@@ -140,11 +140,11 @@ impl TranscriptScrollerState {
         }
     }
 
-    pub(super) fn navigation(&self) -> u64 {
+    pub(in crate::panel) fn navigation(&self) -> u64 {
         self.scrollbar.navigation.get()
     }
 
-    pub(super) fn record_navigation(&self) {
+    pub(in crate::panel) fn record_navigation(&self) {
         self.scrollbar.navigation.set(self.navigation() + 1);
     }
 
@@ -166,25 +166,25 @@ impl TranscriptScrollerState {
         });
     }
 
-    pub(super) fn item_count(&self) -> usize {
+    pub(in crate::panel) fn item_count(&self) -> usize {
         self.list.item_count()
     }
 
-    pub(super) fn is_following_tail(&self) -> bool {
+    pub(in crate::panel) fn is_following_tail(&self) -> bool {
         self.list.is_following_tail()
     }
 
-    pub(super) fn is_scrolled_up(&self) -> bool {
+    pub(in crate::panel) fn is_scrolled_up(&self) -> bool {
         self.list.max_offset_for_scrollbar().y > px(0.)
             && !self.list.is_following_tail()
             && !self.list.is_scrolled_to_end().unwrap_or(false)
     }
 
-    pub(super) fn logical_scroll_top(&self) -> ListOffset {
+    pub(in crate::panel) fn logical_scroll_top(&self) -> ListOffset {
         self.list.logical_scroll_top()
     }
 
-    pub(super) fn viewport_bounds(&self) -> Bounds<Pixels> {
+    pub(in crate::panel) fn viewport_bounds(&self) -> Bounds<Pixels> {
         self.list.viewport_bounds()
     }
 
@@ -193,12 +193,12 @@ impl TranscriptScrollerState {
     /// Consumers resolve the shared reading column from this value outside
     /// `ListState`'s row-render mutable borrow, so a row callback never reads
     /// list geometry while the list is mid-layout.
-    pub(super) fn viewport_size(&self) -> Size<Pixels> {
+    pub(in crate::panel) fn viewport_size(&self) -> Size<Pixels> {
         self.list.viewport_bounds().size
     }
 
     /// The shared reading column resolved against the actual pane viewport.
-    pub(super) fn reading_column(&self) -> layout::ReadingColumn {
+    pub(in crate::panel) fn reading_column(&self) -> layout::ReadingColumn {
         layout::ReadingColumn::for_pane(self.viewport_size().width)
     }
 
@@ -278,11 +278,11 @@ impl TranscriptScrollerState {
         true
     }
 
-    pub(super) fn bounds_for_item(&self, index: usize) -> Option<Bounds<Pixels>> {
+    pub(in crate::panel) fn bounds_for_item(&self, index: usize) -> Option<Bounds<Pixels>> {
         self.list.bounds_for_item(index)
     }
 
-    pub(super) fn splice(
+    pub(in crate::panel) fn splice(
         &mut self,
         range: Range<usize>,
         count: usize,
@@ -303,7 +303,11 @@ impl TranscriptScrollerState {
         true
     }
 
-    pub(super) fn remeasure_items(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> bool {
+    pub(in crate::panel) fn remeasure_items(
+        &mut self,
+        range: Range<usize>,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if range.start > range.end || range.end > self.item_count() {
             return false;
         }
@@ -312,7 +316,11 @@ impl TranscriptScrollerState {
         true
     }
 
-    pub(super) fn scroll_to(&mut self, mut offset: ListOffset, cx: &mut Context<Self>) -> bool {
+    pub(in crate::panel) fn scroll_to(
+        &mut self,
+        mut offset: ListOffset,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if offset.item_ix >= self.item_count() {
             return false;
         }
@@ -324,7 +332,11 @@ impl TranscriptScrollerState {
     }
 
     #[cfg(test)]
-    pub(super) fn scroll_to_item(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
+    pub(in crate::panel) fn scroll_to_item(
+        &mut self,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> bool {
         self.record_navigation();
         self.scroll_to(
             ListOffset {
@@ -335,7 +347,7 @@ impl TranscriptScrollerState {
         )
     }
 
-    pub(super) fn scroll_to_end(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::panel) fn scroll_to_end(&mut self, cx: &mut Context<Self>) {
         self.record_navigation();
         self.list.set_follow_mode(FollowMode::Tail);
         self.list.scroll_to_end();
@@ -343,7 +355,7 @@ impl TranscriptScrollerState {
     }
 }
 
-pub(super) fn render(
+pub(in crate::panel) fn render(
     state: Entity<TranscriptScrollerState>,
     jump_label: SharedString,
     renderer: impl FnMut(usize, &mut Window, &mut App) -> AnyElement + 'static,

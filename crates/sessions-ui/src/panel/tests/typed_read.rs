@@ -743,9 +743,9 @@ fn root_read_route_keeps_entities_keys_and_exact_virtual_copy(cx: &mut TestAppCo
     }
     let before = panel.read_with(cx, |panel, _| {
         (
-            panel.scroller.entity_id(),
-            panel.composer.entity_id(),
-            panel.presentation.borrow().rows.clone(),
+            panel.transcript.scroller.entity_id(),
+            panel.composer_state.composer.entity_id(),
+            panel.transcript.presentation.borrow().rows.clone(),
         )
     });
     panel.update_in(cx, |panel, window, cx| {
@@ -763,9 +763,9 @@ fn root_read_route_keeps_entities_keys_and_exact_virtual_copy(cx: &mut TestAppCo
     assert_eq!(
         before,
         panel.read_with(cx, |panel, _| (
-            panel.scroller.entity_id(),
-            panel.composer.entity_id(),
-            panel.presentation.borrow().rows.clone()
+            panel.transcript.scroller.entity_id(),
+            panel.composer_state.composer.entity_id(),
+            panel.transcript.presentation.borrow().rows.clone()
         ))
     );
     let bounds = cx.update(|window, _| {
@@ -821,6 +821,7 @@ fn root_read_route_preserves_disclosure_and_wheel_pause_across_theme(cx: &mut Te
     }
     let display = panel.read_with(cx, |panel, _| {
         panel
+            .transcript
             .presentation
             .borrow()
             .rows
@@ -834,7 +835,9 @@ fn root_read_route_preserves_disclosure_and_wheel_pause_across_theme(cx: &mut Te
         paint(&panel, cx);
     }
     assert!(resource.read_with(cx, |resource, _| resource.is_expanded(&display)));
-    let viewport = panel.read_with(cx, |panel, cx| panel.scroller.read(cx).viewport_bounds());
+    let viewport = panel.read_with(cx, |panel, cx| {
+        panel.transcript.scroller.read(cx).viewport_bounds()
+    });
     cx.simulate_event(gpui_kit::ScrollWheelEvent {
         position: viewport.center(),
         delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(800.))),
@@ -843,11 +846,13 @@ fn root_read_route_preserves_disclosure_and_wheel_pause_across_theme(cx: &mut Te
     for _ in 0..4 {
         paint(&panel, cx);
     }
-    assert!(!panel.read_with(cx, |panel, cx| panel.scroller.read(cx).is_following_tail()));
+    assert!(!panel.read_with(cx, |panel, cx| {
+        panel.transcript.scroller.read(cx).is_following_tail()
+    }));
     let before = panel.read_with(cx, |panel, cx| {
         (
-            panel.scroller.entity_id(),
-            panel.scroller.read(cx).navigation(),
+            panel.transcript.scroller.entity_id(),
+            panel.transcript.scroller.read(cx).navigation(),
         )
     });
     cx.update(|window, cx| {
@@ -865,10 +870,12 @@ fn root_read_route_preserves_disclosure_and_wheel_pause_across_theme(cx: &mut Te
     assert_eq!(
         before,
         panel.read_with(cx, |panel, cx| (
-            panel.scroller.entity_id(),
-            panel.scroller.read(cx).navigation()
+            panel.transcript.scroller.entity_id(),
+            panel.transcript.scroller.read(cx).navigation()
         ))
     );
-    assert!(!panel.read_with(cx, |panel, cx| panel.scroller.read(cx).is_following_tail()));
+    assert!(!panel.read_with(cx, |panel, cx| {
+        panel.transcript.scroller.read(cx).is_following_tail()
+    }));
     assert!(resource.read_with(cx, |resource, _| resource.is_expanded(&display)));
 }

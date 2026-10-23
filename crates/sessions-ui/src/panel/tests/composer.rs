@@ -149,7 +149,7 @@ fn focused_enter_sends_once_and_guards_refusal_busy_empty_and_ime(cx: &mut TestA
     });
     cx.update(|window, cx| window.press("enter", cx));
     assert_eq!(sent.borrow().len(), 2);
-    let editor = panel.read_with(cx, |panel, _| panel.composer.clone());
+    let editor = panel.read_with(cx, |panel, _| panel.composer_state.composer.clone());
     cx.update(|window, cx| {
         window.press("secondary-a", cx);
         let mut handler =
@@ -174,7 +174,7 @@ fn focused_enter_sends_once_and_guards_refusal_busy_empty_and_ime(cx: &mut TestA
     assert_eq!(sent.borrow().last().unwrap(), "中文");
     assert_eq!(visible_draft(&panel, cx), "");
     assert_eq!(
-        panel.read_with(cx, |panel, _| panel.composer.entity_id()),
+        panel.read_with(cx, |panel, _| panel.composer_state.composer.entity_id()),
         editor.entity_id()
     );
     cx.update(|window, cx| window.input("other focus", cx));
@@ -209,7 +209,7 @@ fn accepted_sink_preserves_newer_resource_draft_exact_bytes(cx: &mut TestAppCont
         "newer \n\t"
     );
     assert_eq!(
-        panel.read_with(cx, |panel, _| panel.draft_binding.slot()),
+        panel.read_with(cx, |panel, _| panel.composer_state.draft_binding.slot()),
         DraftSlot::Prompt
     );
 }
@@ -221,6 +221,7 @@ fn composer_draft_is_retained_by_the_resource_across_activation(cx: &mut TestApp
     paint(&panel, cx);
     let composer_focus = panel.read_with(cx, |panel, cx| {
         panel
+            .composer_state
             .composer
             .read(cx)
             .presentation()
@@ -239,7 +240,12 @@ fn composer_draft_is_retained_by_the_resource_across_activation(cx: &mut TestApp
     activate(&panel, false, cx);
     activate(&panel, true, cx);
     assert_eq!(
-        panel.read_with(cx, |panel, cx| panel.composer.read(cx).value().to_string()),
+        panel.read_with(cx, |panel, cx| panel
+            .composer_state
+            .composer
+            .read(cx)
+            .value()
+            .to_string()),
         "half typed prompt"
     );
     assert_eq!(
@@ -288,7 +294,7 @@ fn running_to_idle_preserves_both_slots_and_next_keystroke(cx: &mut TestAppConte
     focus_composer(&panel, cx);
     cx.update(|window, cx| window.input("steering", cx));
     assert_eq!(
-        panel.read_with(cx, |panel, _| panel.draft_binding.slot()),
+        panel.read_with(cx, |panel, _| panel.composer_state.draft_binding.slot()),
         DraftSlot::Steer
     );
 
@@ -299,7 +305,7 @@ fn running_to_idle_preserves_both_slots_and_next_keystroke(cx: &mut TestAppConte
     cx.run_until_parked();
     assert_eq!(visible_draft(&panel, cx), "steering\n\nsaved prompt");
     assert_eq!(
-        panel.read_with(cx, |panel, _| panel.draft_binding.slot()),
+        panel.read_with(cx, |panel, _| panel.composer_state.draft_binding.slot()),
         DraftSlot::Prompt
     );
     cx.update(|window, cx| window.input("!", cx));
@@ -364,7 +370,7 @@ fn accepted_sink_transition_clears_only_submitted_slot(cx: &mut TestAppContext) 
     activate(&panel, true, cx);
     focus_composer(&panel, cx);
     assert_eq!(
-        panel.read_with(cx, |panel, _| panel.draft_binding.slot()),
+        panel.read_with(cx, |panel, _| panel.composer_state.draft_binding.slot()),
         DraftSlot::Prompt
     );
     cx.update(|window, cx| window.input("send me", cx));
@@ -374,7 +380,7 @@ fn accepted_sink_transition_clears_only_submitted_slot(cx: &mut TestAppContext) 
     // stays on the prompt slot, the accepted text is gone, and the
     // preseeded steering draft is untouched.
     assert_eq!(
-        panel.read_with(cx, |panel, _| panel.draft_binding.slot()),
+        panel.read_with(cx, |panel, _| panel.composer_state.draft_binding.slot()),
         DraftSlot::Prompt
     );
     resource.read_with(cx, |resource, _| {
@@ -393,7 +399,7 @@ fn accepted_sink_transition_clears_only_submitted_slot(cx: &mut TestAppContext) 
     source.borrow_mut().publish(&resource, cx);
     cx.run_until_parked();
     assert_eq!(
-        panel.read_with(cx, |panel, _| panel.draft_binding.slot()),
+        panel.read_with(cx, |panel, _| panel.composer_state.draft_binding.slot()),
         DraftSlot::Steer
     );
     assert_eq!(visible_draft(&panel, cx), "keep this queued draft");
@@ -410,7 +416,7 @@ fn accepted_sink_transition_clears_only_submitted_slot(cx: &mut TestAppContext) 
     source.borrow_mut().publish(&resource, cx);
     cx.run_until_parked();
     assert_eq!(
-        panel.read_with(cx, |panel, _| panel.draft_binding.slot()),
+        panel.read_with(cx, |panel, _| panel.composer_state.draft_binding.slot()),
         DraftSlot::Prompt
     );
     assert_eq!(visible_draft(&panel, cx), "keep this queued draft");
@@ -467,6 +473,7 @@ fn submit_routes_through_the_shell_and_a_refusal_keeps_the_draft(cx: &mut TestAp
     paint(&panel, cx);
     let composer_focus = panel.read_with(cx, |panel, cx| {
         panel
+            .composer_state
             .composer
             .read(cx)
             .presentation()
@@ -487,7 +494,12 @@ fn submit_routes_through_the_shell_and_a_refusal_keeps_the_draft(cx: &mut TestAp
         ("session-probe".to_owned(), "run the tests".to_owned())
     );
     assert_eq!(
-        panel.read_with(cx, |panel, cx| panel.composer.read(cx).value().to_string()),
+        panel.read_with(cx, |panel, cx| panel
+            .composer_state
+            .composer
+            .read(cx)
+            .value()
+            .to_string()),
         "run the tests",
         "a refused command keeps the draft in the composer"
     );
@@ -501,7 +513,12 @@ fn submit_routes_through_the_shell_and_a_refusal_keeps_the_draft(cx: &mut TestAp
     cx.update(|window, cx| window.click("session-composer-send", cx));
     assert_eq!(submitted.borrow().len(), 2);
     assert_eq!(
-        panel.read_with(cx, |panel, cx| panel.composer.read(cx).value().to_string()),
+        panel.read_with(cx, |panel, cx| panel
+            .composer_state
+            .composer
+            .read(cx)
+            .value()
+            .to_string()),
         "",
         "an accepted command clears the composer"
     );

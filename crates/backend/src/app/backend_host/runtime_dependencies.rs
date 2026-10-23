@@ -185,7 +185,7 @@ impl RuntimeDependencies {
 impl Default for RuntimeDependencies {
     fn default() -> Self {
         Self::new(
-            || Box::new(RuntimeSupervisor::new(RuntimeSupervisor::default_pi_path())),
+            || Box::new(RuntimeSupervisor::with_shared_runtime()),
             Arc::new(crate::pi::offline::read_settings),
         )
     }

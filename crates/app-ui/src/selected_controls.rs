@@ -72,6 +72,7 @@ impl minipi_files_ui::client::FilePolicyFactory for Files {
 }
 #[derive(Default)]
 struct Spy {
+    workspace_captures: Vec<WorkspaceCapture>,
     syntax_directory: Option<std::path::PathBuf>,
     files: Option<Arc<dyn minipi_files_ui::client::FilePolicyFactory>>,
     empty_sessions: bool,
@@ -1489,7 +1490,8 @@ fn painted_idle_session_close_ignores_peer_and_metadata_loading(cx: &mut TestApp
             snapshot
         })
         .unwrap();
-    let (root, _, cx) = mounted_app(cx, backend.clone(), None);
+    let (root, spy, cx) = mounted_app(cx, backend.clone(), None);
+    root.update_in(cx, |root, window, cx| root.enable_native(window, cx));
     let panel = root.update_in(cx, |root, window, cx| {
         let f = root.selected.as_mut().unwrap();
         f.sessions
@@ -1525,8 +1527,18 @@ fn painted_idle_session_close_ignores_peer_and_metadata_loading(cx: &mut TestApp
     root.read_with(cx, |root, cx| {
         let f = root.selected.as_ref().unwrap();
         assert!(f.sessions.panel(&id).is_none());
+        assert!(!contains_slot(
+            &f.dock,
+            &minipi_domain::workspace::WorkspaceTabKey::session(id.clone()),
+            cx
+        ));
         let peer = minipi_domain::SessionId::new("anchor");
         assert!(f.sessions.panel(&peer).is_some());
+        assert!(contains_slot(
+            &f.dock,
+            &minipi_domain::workspace::WorkspaceTabKey::session(peer.clone()),
+            cx
+        ));
         assert!(
             f.sessions
                 .read()
@@ -1534,6 +1546,16 @@ fn painted_idle_session_close_ignores_peer_and_metadata_loading(cx: &mut TestApp
                 .unwrap()
                 .read_with(cx, |r, _| r.has_active_work())
         );
+    });
+    root.read_with(cx, |root, cx| {
+        let expected = root.selected.as_ref().unwrap().dock.capture(cx);
+        let spy = spy.lock().unwrap();
+        let capture = spy
+            .workspace_captures
+            .last()
+            .expect("accepted painted close schedules persistence");
+        assert_eq!(capture.layout.dock, expected);
+        assert_eq!(capture.layout.workspace, backend.workspace.workspace);
     });
     assert!(backend.pending.lock().unwrap().is_empty());
 }
@@ -1544,7 +1566,8 @@ fn painted_session_close_keeps_exact_intent_through_cancel_refuse_pending_and_ac
 ) {
     use gpui_kit::test::TestWindowExt as _;
     let backend = ClosingBackend::new(true);
-    let (root, _, cx) = mounted_app(cx, backend.clone(), None);
+    let (root, spy, cx) = mounted_app(cx, backend.clone(), None);
+    root.update_in(cx, |root, window, cx| root.enable_native(window, cx));
     let id = minipi_domain::SessionId::new("anchor");
     let (panel, resource) = root.read_with(cx, |root, _| {
         let sessions = &root.selected.as_ref().unwrap().sessions;
@@ -1634,6 +1657,10 @@ fn painted_session_close_keeps_exact_intent_through_cancel_refuse_pending_and_ac
             " exact\n draft\t"
         );
     });
+    assert!(
+        spy.lock().unwrap().workspace_captures.is_empty(),
+        "cancelled close must not schedule persistence"
+    );
     // A producer refusal keeps the same retained resource and permits another
     // explicit user attempt after its original cancellation settles.
     cx.update(|window, cx| window.click(("framework-tab-close", panel.entity_id()), cx));
@@ -1767,10 +1794,20 @@ fn without_terminal(state: &mut gpui_kit::component::dock::PanelState) {
 fn painted_terminal_close_waits_for_cleanup_reuses_entity_and_rejects_stale_completion(
     cx: &mut TestAppContext,
 ) {
+    painted_terminal_close_persistence(cx, false);
+}
+
+#[gpui_kit::test]
+fn terminal_close_during_native_cleanup_does_not_schedule_mutated_layout(cx: &mut TestAppContext) {
+    painted_terminal_close_persistence(cx, true);
+}
+
+fn painted_terminal_close_persistence(cx: &mut TestAppContext, native_cleanup: bool) {
     use std::sync::atomic::Ordering::SeqCst;
     let runtime = terminal_runtime();
     let backend = ClosingBackend::new(false);
     let (root, spy, cx) = mounted_app(cx, backend, Some(runtime.clone()));
+    root.update_in(cx, |root, window, cx| root.enable_native(window, cx));
     let id = minipi_domain::workspace::WorkspaceTerminalId::parse("real-terminal").unwrap();
     mount_test_terminal(&root, &id, cx);
     let panel = root.read_with(cx, |root, _| {
@@ -1836,8 +1873,26 @@ fn painted_terminal_close_waits_for_cleanup_reuses_entity_and_rejects_stale_comp
     poll_app(&root, cx);
     assert_eq!(runtime.requests.load(SeqCst), 1);
     root.read_with(cx, |root, _| assert_eq!(root.terminal_closes.len(), 1));
+    assert!(spy.lock().unwrap().workspace_captures.is_empty());
+    root.update(cx, |root, _| root.closing = native_cleanup);
     runtime.reaped.store(true, SeqCst);
     poll_app(&root, cx);
+    root.read_with(cx, |root, cx| {
+        let spy = spy.lock().unwrap();
+        if native_cleanup {
+            assert!(
+                spy.workspace_captures.is_empty(),
+                "native cleanup preserves the retained restart capture"
+            );
+        } else {
+            assert_eq!(spy.workspace_captures.len(), 1);
+            assert_eq!(
+                spy.workspace_captures[0].layout.dock,
+                root.selected.as_ref().unwrap().dock.capture(cx)
+            );
+        }
+    });
+    root.update(cx, |root, _| root.closing = false);
     root.read_with(cx, |root, cx| {
         assert!(root.terminal_closes.is_empty());
         assert!(
@@ -2861,7 +2916,8 @@ impl ClientWriteEvents for Resources {
     }
 }
 impl WorkspaceCaptureWriter for Resources {
-    fn schedule_workspace_capture(&mut self, _: WorkspaceCapture) -> Result<u64, String> {
+    fn schedule_workspace_capture(&mut self, capture: WorkspaceCapture) -> Result<u64, String> {
+        self.spy.lock().unwrap().workspace_captures.push(capture);
         Ok(1)
     }
 }

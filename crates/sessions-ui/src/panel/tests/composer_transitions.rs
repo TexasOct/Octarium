@@ -71,7 +71,7 @@ fn dirty_queue_editor_and_late_restoration_settle_into_prompt_without_loss(
         let expected = "newold \n\t\n\nreturned \n\t\n\nsaved prompt \n\t";
         assert_eq!(visible_draft(&panel, cx), expected);
         assert_eq!(
-            panel.read_with(cx, |p, _| p.draft_binding.slot()),
+            panel.read_with(cx, |p, _| p.composer_state.draft_binding.slot()),
             DraftSlot::Prompt
         );
         resource.read_with(cx, |r, _| {
@@ -148,7 +148,7 @@ fn text_only_stop_retains_exact_text_and_ordinary_prompt_delivery(cx: &mut TestA
         paint(&panel, cx);
         assert_eq!(visible_draft(&panel, cx), " exact unsent \n\t");
         assert_eq!(
-            panel.read_with(cx, |p, _| p.draft_binding.slot()),
+            panel.read_with(cx, |p, _| p.composer_state.draft_binding.slot()),
             DraftSlot::Prompt
         );
         cx.update(|w, cx| w.click("session-composer-send", cx));
@@ -285,7 +285,7 @@ fn stop_and_settlement_keep_both_queue_modes_visible_and_send_once(cx: &mut Test
                 }
                 assert_eq!(visible_draft(&panel, cx), expected);
                 assert_eq!(
-                    panel.read_with(cx, |p, _| p.draft_binding.slot()),
+                    panel.read_with(cx, |p, _| p.composer_state.draft_binding.slot()),
                     DraftSlot::Prompt
                 );
                 resource.read_with(cx, |r, _| {
@@ -313,7 +313,7 @@ fn stop_and_settlement_keep_both_queue_modes_visible_and_send_once(cx: &mut Test
                 presentation_source.borrow_mut().publish(&resource, cx);
                 cx.run_until_parked();
                 assert_eq!(
-                    panel.read_with(cx, |p, _| p.draft_binding.slot()),
+                    panel.read_with(cx, |p, _| p.composer_state.draft_binding.slot()),
                     DraftSlot::Prompt
                 );
                 presentation_source
@@ -379,7 +379,7 @@ fn settled_refusal_and_late_queue_reply_preserve_new_edits_and_slot_ownership(
         cx.run_until_parked();
         assert_eq!(visible_draft(&panel, cx), "unsent \n\tnew");
         assert_eq!(
-            panel.read_with(cx, |p, _| p.draft_binding.slot()),
+            panel.read_with(cx, |p, _| p.composer_state.draft_binding.slot()),
             DraftSlot::Prompt
         );
         resource.read_with(cx, |r, _| {

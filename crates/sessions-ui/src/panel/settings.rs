@@ -259,7 +259,11 @@ impl SessionPanel {
         self.model_open = false;
         self.clear_model_search_later(window, cx);
         self.thinking_open = false;
-        self.composer.read(cx).focus_handle(cx).focus(window, cx);
+        self.composer_state
+            .composer
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
         cx.notify();
     }
 
@@ -340,6 +344,7 @@ impl SessionPanel {
             .track_focus(&list.read(cx).focus_handle(cx))
             .trigger(
                 Button::new("session-model-context")
+                    .icon(gpui_kit::assets::IconName::Bot)
                     .custom(setting_trigger_variant(cx))
                     .small()
                     .label(value.clone())
@@ -454,6 +459,7 @@ impl SessionPanel {
             .overlay_closable(false)
             .trigger(
                 Button::new("session-thinking-level")
+                    .icon(gpui_kit::assets::IconName::Brain)
                     .custom(setting_trigger_variant(cx))
                     .small()
                     .label(value)

@@ -328,6 +328,7 @@ impl From<RuntimeHandle> for StoppingRuntime {
 #[derive(Debug)]
 pub struct RuntimeSupervisor {
     pi_path: PathBuf,
+    shared_runtime: bool,
     liveness_bridge: Option<Arc<LivenessBridge>>,
     runtimes: HashMap<SessionId, RuntimeHandle>,
     /// Reservations for processes not yet reaped OR whose readers have not
@@ -355,6 +356,7 @@ impl RuntimeSupervisor {
         let (event_tx, event_rx) = mpsc::sync_channel(CHANNEL_CAPACITY);
         Self {
             pi_path: pi_path.into(),
+            shared_runtime: false,
             liveness_bridge: None,
             runtimes: HashMap::new(),
             stopping: HashMap::new(),
@@ -371,6 +373,13 @@ impl RuntimeSupervisor {
             completions: HashMap::new(),
             queue_response_custody: HashMap::new(),
         }
+    }
+
+    /// Production construction remains lazy until actual prompt startup.
+    pub fn with_shared_runtime() -> Self {
+        let mut supervisor = Self::new("pi");
+        supervisor.shared_runtime = true;
+        supervisor
     }
 
     pub fn default_pi_path() -> PathBuf {
@@ -494,7 +503,14 @@ impl RuntimeSupervisor {
             ));
         }
         let liveness_bridge = Arc::clone(self.liveness_bridge.as_ref().expect("prepared bridge"));
-        let mut command = Command::new(&self.pi_path);
+        let mut command = if self.shared_runtime {
+            crate::runtime_resolution::shared()
+                .map_err(anyhow::Error::msg)?
+                .launch()
+                .command()
+        } else {
+            Command::new(&self.pi_path)
+        };
         command
             .arg("--mode")
             .arg("rpc")

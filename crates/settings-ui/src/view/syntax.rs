@@ -12,7 +12,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::base::input::EditorState;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::input::Editor;
-use gpui_kit::component::{Icon, StyledExt as _};
+use gpui_kit::component::{FocusableExt as _, Icon, StyledExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -191,12 +191,11 @@ pub(super) fn page(
                         .aria_label(label.clone())
                         .child(label.clone()),
                 )
-                .child(select(
-                    format!("syntax-{dark}"),
-                    &selector,
-                    selected_label,
-                    cx,
-                ))
+                .child(
+                    select(format!("syntax-{dark}"), &selector, selected_label, cx)
+                        .focus_ring(false)
+                        .bg(tokens.surface_container),
+                )
                 .when_some(unavailable, |field, id| {
                     field.child(
                         div()

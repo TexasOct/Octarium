@@ -83,6 +83,10 @@ pub fn js_whitespace(c: char) -> bool {
 }
 
 pub fn display_title(text: &str) -> String {
+    plain_title(&crate::display::user_text(text))
+}
+
+fn plain_title(text: &str) -> String {
     text.chars()
         .map(|c| {
             if c <= '\u{001f}' || c == '\u{007f}' {
@@ -123,6 +127,21 @@ pub fn first_user_text(message: &super::message::NormalizedMessage) -> Option<St
         .collect::<Vec<_>>()
         .join(" ");
     (!text.is_empty()).then_some(text)
+}
+
+/// Display projection of the first user turn; never feeds provider/history content.
+pub fn first_user_display_title(message: &super::message::NormalizedMessage) -> Option<String> {
+    first_user_text(message)?;
+    let text = message
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            super::message::ContentBlock::Text(text) => Some(crate::display::user_text(text)),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    Some(plain_title(&text))
 }
 
 #[derive(Clone, Debug, Default)]

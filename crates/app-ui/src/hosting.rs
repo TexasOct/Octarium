@@ -73,7 +73,7 @@ pub struct SelectedFeatures {
     /// locale change re-labels the retained rows instead of remounting them.
     navigator_entity: Option<gpui_kit::Entity<minipi_workspace_ui::navigation::Navigator>>,
     actions: DockActions,
-    callbacks: crate::client::MaterialCallbacks,
+    pub(crate) callbacks: crate::client::MaterialCallbacks,
     locale: Option<minipi_domain::settings::locale::SupportedLocale>,
     pub(crate) restores: Arc<Mutex<Vec<RestoreRequest>>>,
     pub(crate) close_requests: Arc<Mutex<Vec<CloseRequest>>>,

@@ -165,7 +165,7 @@ fn ordinary_stop_after_settled_root_appends_independent_payloads_once(cx: &mut T
             visual.update(|window, cx| window.click("session-composer-input", cx));
             visual.update(|window, cx| window.input(newer, cx));
             paint(&panel, visual);
-            let editor = panel.read_with(visual, |p, _| p.composer.entity_id());
+            let editor = panel.read_with(visual, |p, _| p.composer_state.composer.entity_id());
             let image = crate::domain::session::PromptImage {
                 mime_type: "image/png".into(),
                 data: "YWJj".into(),
@@ -224,7 +224,9 @@ fn ordinary_stop_after_settled_root_appends_independent_payloads_once(cx: &mut T
                 paint(&panel, visual);
             }
             assert!(!resource.read_with(visual, |r, _| r.uses_queue_drafts()));
-            let baseline = panel.read_with(visual, |p, cx| p.composer.read(cx).value().to_string());
+            let baseline = panel.read_with(visual, |p, cx| {
+                p.composer_state.composer.read(cx).value().to_string()
+            });
             assert!(baseline.contains(newer));
             assert!(baseline.contains("existing prompt \n"));
             assert_eq!(
@@ -239,7 +241,12 @@ fn ordinary_stop_after_settled_root_appends_independent_payloads_once(cx: &mut T
             }
             let expected = format!("{baseline}\n\n \nsame\n\t\n\n \nsame\n\t");
             assert_eq!(
-                panel.read_with(visual, |p, cx| p.composer.read(cx).value().to_string()),
+                panel.read_with(visual, |p, cx| p
+                    .composer_state
+                    .composer
+                    .read(cx)
+                    .value()
+                    .to_string()),
                 expected
             );
             assert_eq!(
@@ -247,7 +254,7 @@ fn ordinary_stop_after_settled_root_appends_independent_payloads_once(cx: &mut T
                 vec![image.clone(); 4]
             );
             assert_eq!(
-                panel.read_with(visual, |p, _| p.composer.entity_id()),
+                panel.read_with(visual, |p, _| p.composer_state.composer.entity_id()),
                 editor
             );
             visual.update(|window, cx| {

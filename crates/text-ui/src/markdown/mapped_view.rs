@@ -40,6 +40,7 @@ impl MappedTextView {
     pub(super) fn selection_format(mut self, format: SelectionFormat) -> Self {
         self.format = format;
         let tokens = self.tokens;
+        let typography = self.typography;
         let html_mono = self.mono.clone();
         let reference_mono = self.mono.clone();
         let html_host = self.file_host.clone();
@@ -53,6 +54,7 @@ impl MappedTextView {
                     &tokens,
                     html_mono.clone(),
                     format,
+                    typography,
                     html_host.clone(),
                 )
             })
@@ -62,6 +64,7 @@ impl MappedTextView {
                     &tokens,
                     reference_mono.clone(),
                     format,
+                    typography,
                     reference_host.clone(),
                 )
             });

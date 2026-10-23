@@ -2803,3 +2803,45 @@ fn backend_command_adapters_keep_images_exact_drafts_settings_queue_and_editor_o
     assert!(legacy.extension_calls.is_empty());
     assert!(legacy.stop_calls.is_empty());
 }
+
+#[gpui_kit::test]
+fn saved_dormant_rename_waits_for_attachment_then_uses_persistent_pi_rename(
+    cx: &mut TestAppContext,
+) {
+    use super::super::typed_client::tests::CommandBackend;
+    let backend = CommandBackend::new(16);
+    let (p, cx) = super::probe_with_backend(cx, backend.clone(), backend.workspace.clone());
+    let id = SessionId::new("saved-rename");
+    open(&p, cx, &id.0);
+    backend
+        .next()
+        .completion
+        .complete(Ok(CommandResult::SessionOpened(backend.session(&id.0))))
+        .unwrap();
+    p.controller.borrow_mut().drain(cx);
+    p.controller
+        .borrow_mut()
+        .inner
+        .rename_session(&id, "Persisted B".into(), true)
+        .unwrap();
+    let attach = backend.next();
+    assert!(
+        matches!(attach.payload, Command::EnsureSessionRuntime { ref session } if session == &backend.session(&id.0))
+    );
+    attach
+        .completion
+        .complete(Ok(CommandResult::RuntimeAttached {
+            lease: backend.lease(&id.0, 1),
+        }))
+        .unwrap();
+    p.controller.borrow_mut().drain(cx);
+    let rename = backend.next();
+    assert!(
+        matches!(rename.payload, Command::RenameSession { ref session, ref name } if session == &backend.session(&id.0) && name == "Persisted B")
+    );
+    rename
+        .completion
+        .complete(Ok(CommandResult::Applied { revision: 1 }))
+        .unwrap();
+    p.controller.borrow_mut().drain(cx);
+}

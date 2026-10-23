@@ -134,7 +134,7 @@ fn set_pane_width(harness: &Entity<PaneHarness>, width: f32, cx: &mut VisualTest
 }
 
 fn wheel(panel: &Entity<SessionPanel>, delta: f32, cx: &mut VisualTestContext) {
-    let viewport = panel.read_with(cx, |p, cx| p.scroller.read(cx).viewport_bounds());
+    let viewport = panel.read_with(cx, |p, cx| p.transcript.scroller.read(cx).viewport_bounds());
     cx.simulate_event(gpui_kit::ScrollWheelEvent {
         position: viewport.center(),
         delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
@@ -147,16 +147,20 @@ fn wheel(panel: &Entity<SessionPanel>, delta: f32, cx: &mut VisualTestContext) {
 }
 
 fn anchor(panel: &Entity<SessionPanel>, cx: &mut VisualTestContext) -> (usize, gpui_kit::Pixels) {
-    let top = panel.read_with(cx, |p, cx| p.scroller.read(cx).logical_scroll_top());
+    let top = panel.read_with(cx, |p, cx| {
+        p.transcript.scroller.read(cx).logical_scroll_top()
+    });
     (top.item_ix, top.offset_in_item)
 }
 
 fn viewport_changes(panel: &Entity<SessionPanel>, cx: &mut VisualTestContext) -> usize {
-    panel.read_with(cx, |p, cx| p.scroller.read(cx).viewport_changes)
+    panel.read_with(cx, |p, cx| p.transcript.scroller.read(cx).viewport_changes)
 }
 
 fn following_tail(panel: &Entity<SessionPanel>, cx: &mut VisualTestContext) -> bool {
-    panel.read_with(cx, |p, cx| p.scroller.read(cx).is_following_tail())
+    panel.read_with(cx, |p, cx| {
+        p.transcript.scroller.read(cx).is_following_tail()
+    })
 }
 
 #[gpui_kit::test]
@@ -250,7 +254,8 @@ fn paused_reader_keeps_its_source_row_across_a_fixed_window_pane_resize(cx: &mut
         "the fixed-window pane resize is observed as a viewport change"
     );
     let height = p.read_with(cx, |p, cx| {
-        p.scroller
+        p.transcript
+            .scroller
             .read(cx)
             .bounds_for_item(after.0)
             .map(|b| b.size.height)
@@ -288,10 +293,14 @@ fn pending_restore_remeasures_after_a_fixed_window_pane_resize(cx: &mut TestAppC
     presentation_source.publish(&resource, cx);
     cx.update(|window, cx| window.draw(cx).clear(cx));
     let key = panel.read_with(cx, |panel, _| {
-        let request = panel.restore_request.as_ref().expect("restore is queued");
+        let request = panel
+            .transcript
+            .restore_request
+            .as_ref()
+            .expect("restore is queued");
         let (key, width) = request.source_layout();
         assert_eq!(width, px(600.));
-        assert!(panel.verified_anchor.is_none());
+        assert!(panel.transcript.verified_anchor.is_none());
         key
     });
 
@@ -300,6 +309,7 @@ fn pending_restore_remeasures_after_a_fixed_window_pane_resize(cx: &mut TestAppC
     assert_eq!(cx.update(|window, _| window.viewport_size()), window_size);
     assert_eq!(
         panel.read_with(cx, |panel, cx| panel
+            .transcript
             .scroller
             .read(cx)
             .viewport_size()
@@ -309,13 +319,14 @@ fn pending_restore_remeasures_after_a_fixed_window_pane_resize(cx: &mut TestAppC
     cx.update(|window, cx| window.simulate_next_frame(cx));
     panel.read_with(cx, |panel, _| {
         let request = panel
+            .transcript
             .restore_request
             .as_ref()
             .expect("new-width geometry still needs a painted frame");
         let (restored_key, width) = request.source_layout();
         assert_eq!(restored_key, key, "the source identity survives");
         assert_eq!(width, px(360.));
-        if let Some(geometry) = panel.geometry.borrow().get(&key) {
+        if let Some(geometry) = panel.transcript.geometry.borrow().get(&key) {
             assert!(
                 (geometry.bounds.size.width - ReadingColumn::for_pane(px(360.)).width()).abs()
                     < px(1.),
@@ -327,15 +338,19 @@ fn pending_restore_remeasures_after_a_fixed_window_pane_resize(cx: &mut TestAppC
     settle(&panel, cx);
     panel.read_with(cx, |panel, cx| {
         let (verified_key, verified_offset) = panel
+            .transcript
             .verified_anchor
             .expect("restoration is verified against the painted narrow layout");
         assert_eq!(verified_key, key);
-        assert!(panel.restore_request.is_none());
-        let scroller = panel.scroller.read(cx);
+        assert!(panel.transcript.restore_request.is_none());
+        let scroller = panel.transcript.scroller.read(cx);
         let actual = scroller.logical_scroll_top();
         assert_eq!(actual.item_ix, verified_offset.item_ix);
         assert_eq!(actual.offset_in_item, verified_offset.offset_in_item);
-        assert_eq!(panel.activity_groups.borrow().rows[actual.item_ix].key, key);
+        assert_eq!(
+            panel.transcript.activity_groups.borrow().rows[actual.item_ix].key,
+            key
+        );
         assert_eq!(scroller.viewport_size().width, px(360.));
         assert!(!scroller.is_following_tail());
     });
@@ -348,7 +363,7 @@ fn pane_resize_clamps_an_out_of_range_offset_to_the_surviving_row(cx: &mut TestA
     activate(&p, true, cx);
     draw(&p, cx);
     p.update(cx, |p, cx| {
-        p.scroller.update(cx, |s, cx| {
+        p.transcript.scroller.update(cx, |s, cx| {
             s.scroll_to(
                 gpui_kit::ListOffset {
                     item_ix: 20,
@@ -360,14 +375,15 @@ fn pane_resize_clamps_an_out_of_range_offset_to_the_surviving_row(cx: &mut TestA
     });
     draw(&p, cx);
     let height = p.read_with(cx, |p, cx| {
-        p.scroller
+        p.transcript
+            .scroller
             .read(cx)
             .bounds_for_item(20)
             .map(|b| b.size.height)
     });
     // Force an offset past the row so the reflow clamp has work to do.
     p.update(cx, |p, cx| {
-        p.scroller.update(cx, |s, cx| {
+        p.transcript.scroller.update(cx, |s, cx| {
             s.scroll_to(
                 gpui_kit::ListOffset {
                     item_ix: 20,
@@ -445,12 +461,14 @@ fn expanded_section_anchor_survives_width_reflow(cx: &mut TestAppContext) {
     cx.run_until_parked();
     activate(&p, true, cx);
     draw(&p, cx);
-    let display = p.read_with(cx, |p, _| p.presentation.borrow().rows[0].key.disclosure());
+    let display = p.read_with(cx, |p, _| {
+        p.transcript.presentation.borrow().rows[0].key.disclosure()
+    });
     cx.update(|window, cx| window.click(format!("{display}-header"), cx));
     draw(&p, cx);
     assert!(r.read_with(cx, |r, _| r.is_expanded(&display)));
     p.update(cx, |p, cx| {
-        p.scroller.update(cx, |s, cx| {
+        p.transcript.scroller.update(cx, |s, cx| {
             s.scroll_to(
                 gpui_kit::ListOffset {
                     item_ix: 1,
@@ -488,7 +506,9 @@ fn available_viewport_height_change_keeps_the_paused_anchor(cx: &mut TestAppCont
     }
     draw(&p, cx);
     let before = anchor(&p, cx);
-    let tall = p.read_with(cx, |p, cx| p.scroller.read(cx).viewport_size().height);
+    let tall = p.read_with(cx, |p, cx| {
+        p.transcript.scroller.read(cx).viewport_size().height
+    });
     cx.simulate_resize(gpui_kit::size(px(1000.), px(520.)));
     settle(&p, cx);
     let after = anchor(&p, cx);
@@ -497,7 +517,9 @@ fn available_viewport_height_change_keeps_the_paused_anchor(cx: &mut TestAppCont
         "the anchor row survives a shorter viewport"
     );
     assert!(!following_tail(&p, cx));
-    let short = p.read_with(cx, |p, cx| p.scroller.read(cx).viewport_size().height);
+    let short = p.read_with(cx, |p, cx| {
+        p.transcript.scroller.read(cx).viewport_size().height
+    });
     assert!(
         short < tall,
         "the viewport actually shrank: {short:?} !< {tall:?}"

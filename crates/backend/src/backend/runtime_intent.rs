@@ -133,9 +133,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 "session is prepared for release",
             )));
         }
-        if let Err(feedback) = self.state.runtime.runtime_intent_guard(id) {
-            return Some(Err(feedback_error(key, feedback)));
-        }
+        let waiting_for_prompt = match self.state.runtime.runtime_intent_guard(id) {
+            Ok(()) => false,
+            Err(ExecutionFeedback::Starting) => true,
+            Err(feedback) => return Some(Err(feedback_error(key, feedback))),
+        };
         // The catalog fence protects selection capture. Canonical attachment
         // starts a new settings context without replacing this open owner.
         if self.state.runtime_intents[id].attempt.is_none()
@@ -181,6 +183,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     "startup reservation retired",
                 )));
             }
+        }
+        if waiting_for_prompt {
+            return None;
         }
         let failed_attempt = self.state.runtime_intents[id].attempt.is_some()
             && self
@@ -353,6 +358,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .attempt = Some(attempt.identity);
         }
         match result {
+            // An admitted first Prompt owns authorization until its reads settle.
+            // Join its startup after authorization instead of terminating this observer.
+            Err(ExecutionFeedback::Starting) => None,
             Ok(_) => self.advance_runtime_intent(id, key),
             Err(ExecutionFeedback::Busy) if self.state.runtime_intents[id].attempt.is_some() => {
                 None

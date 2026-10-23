@@ -33,9 +33,11 @@ fn asynchronous_saved_history_first_paints_tail_and_refresh_preserves_paused_rea
     let rows = paint(&panel, cx);
     assert!(rows.contains(&159));
     assert!(!rows.contains(&0));
-    assert!(panel.read_with(cx, |p, cx| p.scroller.read(cx).is_following_tail()));
+    assert!(panel.read_with(cx, |p, cx| {
+        p.transcript.scroller.read(cx).is_following_tail()
+    }));
     panel.update(cx, |p, cx| {
-        p.scroller.update(cx, |s, cx| {
+        p.transcript.scroller.update(cx, |s, cx| {
             assert!(s.scroll_to_item(50, cx));
         });
     });
@@ -62,7 +64,9 @@ fn asynchronous_saved_history_first_paints_tail_and_refresh_preserves_paused_rea
     let rows = paint(&panel, cx);
     assert!(rows.contains(&50));
     assert!(!rows.contains(&159));
-    assert!(!panel.read_with(cx, |p, cx| p.scroller.read(cx).is_following_tail()));
+    assert!(!panel.read_with(cx, |p, cx| {
+        p.transcript.scroller.read(cx).is_following_tail()
+    }));
     assert_eq!(std::fs::read_to_string(path).unwrap(), bytes);
 }
 

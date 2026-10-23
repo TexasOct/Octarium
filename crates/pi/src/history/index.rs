@@ -105,8 +105,8 @@ fn read_session_summary(path: &Path, workspace: &Path) -> Result<Option<SessionS
             let message = crate::pi::protocol::normalize_message(
                 value.get("message").cloned().unwrap_or(Value::Null),
             );
-            first_message = crate::domain::session::catalog::first_user_text(&message)
-                .map(|s| std::sync::Arc::from(crate::domain::session::catalog::display_title(&s)));
+            first_message = crate::domain::session::catalog::first_user_display_title(&message)
+                .map(std::sync::Arc::from);
         }
     }
 
@@ -137,6 +137,35 @@ mod tests {
     use super::{discover_sessions, session_file_identity};
     use crate::domain::SessionId;
     use serde_json::json;
+
+    #[test]
+    fn generated_skill_discovery_title_preserves_history_bytes() {
+        for suffix in ["", "\n\nActual request"] {
+            let workspace = tempfile::tempdir().unwrap();
+            let sessions = tempfile::tempdir().unwrap();
+            let text = format!(
+                "<skill name=\"design\" location=\"/tmp/design.md\">\nReferences are relative to /tmp.\n\nSECRET\n</skill>{suffix}"
+            );
+            let raw = json!({"role":"user", "content":text});
+            let bytes = format!(
+                "{}\n{}\n",
+                json!({"type":"session","id":"skill","cwd":workspace.path()}),
+                json!({"type":"message","message":raw})
+            );
+            let path = sessions.path().join("skill.jsonl");
+            std::fs::write(&path, &bytes).unwrap();
+            let summaries = discover_sessions(workspace.path(), sessions.path()).unwrap();
+            assert_eq!(
+                summaries[0].display_name_or("empty"),
+                if suffix.is_empty() {
+                    "/skill:design"
+                } else {
+                    "Actual request"
+                }
+            );
+            assert_eq!(std::fs::read_to_string(path).unwrap(), bytes);
+        }
+    }
 
     #[test]
     fn shared_sdk_title_fixtures_match_discovery_without_writes() {

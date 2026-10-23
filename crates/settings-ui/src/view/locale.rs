@@ -3,9 +3,9 @@ use super::SettingsView;
 use crate::SettingsIntent;
 #[cfg(test)]
 use gpui_kit::App;
-use gpui_kit::component::StyledExt as _;
 #[cfg(test)]
 use gpui_kit::component::select::SelectState;
+use gpui_kit::component::{FocusableExt as _, StyledExt as _};
 use gpui_kit::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, Window, div, px,
 };
@@ -69,6 +69,9 @@ pub(super) fn page(
     // The trigger itself owns focus; space opens the popup like a list box.
     let keyboard = cx.weak_entity();
     let trigger = div()
+        .w_full()
+        .max_w(px(360.))
+        .min_w_0()
         .on_key_down(move |event: &gpui_kit::KeyDownEvent, window, cx| {
             if event.keystroke.key == "space" {
                 let _ = keyboard.update(cx, |view, cx| {
@@ -82,7 +85,11 @@ pub(super) fn page(
         // Opening the popup dispatches Confirm at the trigger. It must not
         // reach the host dialog's default action.
         .on_action(|_: &gpui_kit::base::actions::Confirm, _, cx| cx.stop_propagation())
-        .child(select("locale-selector", &selector, accessibility, cx));
+        .child(
+            select("locale-selector", &selector, accessibility, cx)
+                .focus_ring(false)
+                .bg(minipi_ui::theme::MaterialTokens::current(cx).surface_container),
+        );
     div()
         .v_flex()
         .gap(px(20.))
@@ -91,6 +98,8 @@ pub(super) fn page(
         .child(trigger)
         .child(
             div()
+                .text_size(px(12.))
+                .line_height(px(18.))
                 .text_color(minipi_ui::theme::MaterialTokens::current(cx).on_surface_variant)
                 .child(note),
         )

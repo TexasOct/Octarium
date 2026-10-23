@@ -13,8 +13,9 @@ use minipi_api::snapshots::{SessionSnapshot, SettingsSnapshot};
 use minipi_domain::session::{DraftMode, PromptImage};
 
 pub(super) mod client;
-mod read;
-pub(crate) use read::{StoredRevision, TranscriptRead};
+#[cfg(test)]
+pub(crate) use crate::transcript_input::StoredRevision;
+pub(crate) use crate::transcript_input::TranscriptRead;
 mod observation;
 pub(crate) use observation::TypedObservation;
 
@@ -43,6 +44,12 @@ pub struct SessionResource {
 impl SessionResource {
     pub(crate) fn transcript_read(&self) -> Option<TranscriptRead<'_>> {
         self.presentation.transcript_read()
+    }
+
+    pub(crate) fn transcript_parts_mut(
+        &mut self,
+    ) -> Option<(TranscriptRead<'_>, &mut std::collections::HashSet<String>)> {
+        self.presentation.transcript_parts_mut()
     }
 
     pub(crate) fn new(summary: SessionSummary) -> Self {

@@ -8,7 +8,7 @@ use gpui_kit::component::{
         DragPanel, DropIndicator, NodeId, PaneRef, PanelHandle, PanelId, PanelState,
         TabGroupContext, TabGroupRenderer, ToggleZoom,
     },
-    menu::{DropdownMenu as _, PopupMenuItem},
+    menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -239,7 +239,7 @@ impl DockAreaRenderer for MaterialDockSkin {
     fn tab_group_renderer(&self) -> Rc<dyn TabGroupRenderer> {
         Rc::new(MaterialTabs {
             stock: self.stock.tab_group_renderer(),
-            bar: TabBar::new(self.actions.clone()),
+            bar: TabBar::new(self.actions.clone()).with_area(self.area.clone()),
             area: self.area.clone(),
             hosted: self.hosted.clone(),
         })
@@ -330,6 +330,7 @@ pub(crate) enum TabBarStyle {
 /// belong to the group, so a row drawn elsewhere selects, drags, drops and
 /// closes exactly as the dock's own copy would.
 pub(crate) struct TabBar {
+    area: Option<WeakEntity<DockArea>>,
     actions: DockActions,
     scroll: ScrollHandle,
     displayed: Cell<Option<PanelId>>,
@@ -338,9 +339,14 @@ impl TabBar {
     pub(crate) fn new(actions: DockActions) -> Self {
         Self {
             actions,
+            area: None,
             scroll: ScrollHandle::new(),
             displayed: Cell::new(None),
         }
+    }
+    fn with_area(mut self, area: Option<WeakEntity<DockArea>>) -> Self {
+        self.area = area;
+        self
     }
     pub(crate) fn render(
         &self,
@@ -442,6 +448,35 @@ impl TabBar {
                                 group.drop_item(item.clone(), None, window, cx);
                             }
                         })
+                    })
+                    .context_menu({
+                        let panel = (*panel).clone();
+                        let group = group.clone();
+                        let area = self.area.clone();
+                        move |menu, window, cx| {
+                            let menu = if let Some(handle) = PanelHandle::of(&panel) {
+                                handle.panel().dropdown_menu(menu, window, cx)
+                            } else {
+                                menu
+                            };
+                            let menu = split_menu(
+                                menu,
+                                area.clone(),
+                                panel.clone(),
+                                group.node(),
+                                group.panels().len() > 1,
+                                cx,
+                            );
+                            if let Some(close) = crate::panel::close_control(&panel, cx) {
+                                menu.separator().item(
+                                    PopupMenuItem::new(close.label)
+                                        .icon(IconName::Close)
+                                        .on_click(move |_, window, cx| (close.invoke)(window, cx)),
+                                )
+                            } else {
+                                menu
+                            }
+                        }
                     })
                     .into_any_element()
             })
@@ -609,16 +644,48 @@ fn toolbar(
                     }),
             )
         })
-        .when_some(primary, |bar, action| {
+        .when_some(primary.clone(), |bar, action| {
             let target = group.node();
+            if action.id.as_ref() != "new-session" {
+                return bar.child(
+                    Button::new(action.id.clone())
+                        .primary()
+                        .compact()
+                        .icon(action.icon.clone())
+                        .tooltip(action.label.clone())
+                        .accessibility_label(action.label.clone())
+                        .on_click(move |_, window, cx| (action.invoke)(target, window, cx)),
+                );
+            }
+            let create_actions = menu_actions
+                .iter()
+                .filter(|action| action.id.as_ref() == "new-terminal")
+                .cloned()
+                .collect::<Vec<_>>();
             bar.child(
                 Button::new(action.id.clone())
                     .primary()
                     .compact()
-                    .icon(action.icon)
+                    .icon(action.icon.clone())
                     .tooltip(action.label.clone())
-                    .accessibility_label(action.label)
-                    .on_click(move |_, window, cx| (action.invoke)(target, window, cx)),
+                    .accessibility_label(action.label.clone())
+                    .dropdown_menu(move |menu, _, _| {
+                        let invoke = action.invoke.clone();
+                        let mut menu = menu.item(
+                            PopupMenuItem::new(action.label.clone())
+                                .icon(action.icon.clone())
+                                .on_click(move |_, window, cx| invoke(target, window, cx)),
+                        );
+                        for action in &create_actions {
+                            let invoke = action.invoke.clone();
+                            menu = menu.item(
+                                PopupMenuItem::new(action.label.clone())
+                                    .icon(action.icon.clone())
+                                    .on_click(move |_, window, cx| invoke(target, window, cx)),
+                            );
+                        }
+                        menu
+                    }),
             )
         })
         .child(
@@ -632,10 +699,15 @@ fn toolbar(
                 .dropdown_menu({
                     let target = group.node();
                     move |mut menu, window, cx| {
-                        for action in &menu_actions {
+                        for action in primary
+                            .iter()
+                            .filter(|action| action.id.as_ref() == "new-session")
+                            .chain(menu_actions.iter())
+                        {
                             let invoke = action.invoke.clone();
                             menu = menu.item(
                                 PopupMenuItem::new(action.label.clone())
+                                    .icon(action.icon.clone())
                                     .on_click(move |_, window, cx| invoke(target, window, cx)),
                             );
                         }
@@ -643,14 +715,20 @@ fn toolbar(
                             panel.dropdown_menu(menu, window, cx)
                         })
                         .separator()
-                        .menu_with_disabled(
+                        .menu_with_icon_and_disabled(
                             menu_zoom_label.clone(),
+                            if zoomed {
+                                IconName::Minimize
+                            } else {
+                                IconName::Maximize
+                            },
                             Box::new(ToggleZoom),
                             !menu_zoom,
                         )
                         .when_some(close.clone(), |menu, close| {
                             menu.separator().item(
                                 PopupMenuItem::new(close.label)
+                                    .icon(IconName::Close)
                                     .on_click(move |_, window, cx| (close.invoke)(window, cx)),
                             )
                         })
@@ -678,5 +756,140 @@ impl Render for TabDragPreview {
             .text_size(theme::typography::LABEL_MEDIUM.size)
             .opacity(0.9)
             .child(panel_title(&self.panel, window, cx))
+    }
+}
+
+fn split_menu(
+    mut menu: PopupMenu,
+    area: Option<WeakEntity<DockArea>>,
+    panel: Arc<dyn BasePanelView>,
+    node: NodeId,
+    enabled: bool,
+    cx: &App,
+) -> PopupMenu {
+    let _ = cx;
+    for (label, placement) in [
+        ("Split right", gpui_kit::component::Placement::Right),
+        ("Split below", gpui_kit::component::Placement::Bottom),
+    ] {
+        let area = area.clone();
+        let panel = panel.clone();
+        let label = if enabled {
+            label.to_owned()
+        } else {
+            format!("{label} (requires another tab)")
+        };
+        let icon = if placement == gpui_kit::component::Placement::Right {
+            gpui_kit::assets::IconName::Columns2
+        } else {
+            gpui_kit::assets::IconName::Rows2
+        };
+        menu = menu.item(
+            PopupMenuItem::new(label)
+                .icon(icon)
+                .disabled(!enabled)
+                .on_click(move |_, window, cx| {
+                    let Some(area) = area.as_ref().and_then(WeakEntity::upgrade) else {
+                        return;
+                    };
+                    split_registered(&area, &panel, node, placement, window, cx);
+                }),
+        );
+    }
+    menu
+}
+
+fn split_registered(
+    area: &gpui_kit::Entity<DockArea>,
+    panel: &Arc<dyn BasePanelView>,
+    node: NodeId,
+    placement: gpui_kit::component::Placement,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let panel_id = panel.panel_id(cx);
+    let valid = area.read(cx).panel(panel_id).is_some_and(|current| Arc::ptr_eq(current, panel))
+        && area.read(cx).layout(DockPlacement::Center).is_some_and(|tree| {
+            tree.find_panel_node(panel_id) == Some(node)
+                && tree.find_node(node).is_some_and(|node| matches!(node.kind(), PaneRef::Tabs { panels, .. } if panels.len() > 1))
+        });
+    if valid {
+        area.update(cx, |area, cx| {
+            area.split_at(node, panel_id, placement, window, cx)
+        });
+    }
+}
+
+#[cfg(test)]
+mod split_tests {
+    use super::*;
+    use gpui_kit::component::dock::{BasePanel, DockLayout, Panel, PanelEvent};
+    use gpui_kit::{EventEmitter, FocusHandle, Focusable, TestAppContext};
+    struct Page(FocusHandle);
+    impl EventEmitter<PanelEvent> for Page {}
+    impl Focusable for Page {
+        fn focus_handle(&self, _: &App) -> FocusHandle {
+            self.0.clone()
+        }
+    }
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+    impl BasePanel for Page {
+        fn panel_name(&self) -> &'static str {
+            "SplitSample"
+        }
+    }
+    impl Panel for Page {}
+    #[gpui_kit::test]
+    fn splitting_inactive_registration_preserves_identity_and_rejects_singleton_and_stale_group(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let (area, cx) =
+            cx.add_window_view(|window, cx| DockArea::new("split-test", None, window, cx));
+        cx.update(|window, cx| {
+            for placement in [
+                gpui_kit::component::Placement::Right,
+                gpui_kit::component::Placement::Bottom,
+            ] {
+                let first = cx.new(|cx| Page(cx.focus_handle()));
+                let second = cx.new(|cx| Page(cx.focus_handle()));
+                let view = gpui_kit::component::dock::panel_handle(first.clone());
+                let focus = view.focus_handle(cx);
+                let id = view.panel_id(cx);
+                area.update(cx, |area, cx| {
+                    area.set_center(
+                        DockLayout::tabs()
+                            .panel_view(view.clone(), cx)
+                            .panel(second),
+                        window,
+                        cx,
+                    )
+                });
+                let origin = area
+                    .read(cx)
+                    .layout(DockPlacement::Center)
+                    .unwrap()
+                    .find_panel_node(id)
+                    .unwrap();
+                split_registered(&area, &view, origin, placement, window, cx);
+                let destination = area
+                    .read(cx)
+                    .layout(DockPlacement::Center)
+                    .unwrap()
+                    .find_panel_node(id)
+                    .unwrap();
+                assert_ne!(origin, destination);
+                assert!(Arc::ptr_eq(area.read(cx).panel(id).unwrap(), &view));
+                assert_eq!(view.focus_handle(cx), focus);
+                let before = area.read(cx).dump(cx);
+                split_registered(&area, &view, origin, placement, window, cx);
+                split_registered(&area, &view, destination, placement, window, cx);
+                assert_eq!(area.read(cx).dump(cx), before);
+            }
+        });
     }
 }

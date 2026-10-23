@@ -4269,6 +4269,7 @@ dependencies = [
  "minipi-domain",
  "minipi-i18n",
  "minipi-syntax",
+ "minipi-text-ui",
  "minipi-ui",
  "minipi-ui-framework",
  "tempfile",

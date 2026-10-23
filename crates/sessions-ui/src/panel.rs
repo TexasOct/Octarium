@@ -37,11 +37,11 @@ use serde_json::{Value, json};
 
 use crate::domain::settings::locale::SupportedLocale;
 use crate::domain::workspace::{SESSION_PANEL_NAME, WorkspacePanelPayload};
-use crate::domain::{ActivityState, ConversationPhase, MarkerKind, RuntimeState, SessionId};
+use crate::domain::{ConversationPhase, RuntimeState, SessionId};
 use crate::i18n::message::{MessageId, UiText};
 use crate::resource::{ComposerMode, SessionResource};
 use crate::theme::{self, MaterialTokens};
-use minipi_domain::session::message::{ExtensionMethod, ExtensionNotificationLevel, MessageRole};
+use minipi_domain::session::message::ExtensionMethod;
 
 /// Delivers one composer prompt to the shell's command path.
 ///
@@ -49,6 +49,9 @@ use minipi_domain::session::message::{ExtensionMethod, ExtensionNotificationLeve
 /// cannot accept the prompt yet, such as a full or disconnected runtime queue,
 /// so the panel keeps the draft instead of dropping it or replaying an accepted
 /// command.
+pub type NewSessionCompletion = Box<dyn FnOnce(Result<(), String>, &mut Window, &mut App)>;
+pub type NewSessionSink = Rc<dyn Fn(NewSessionCompletion, &mut Window, &mut App)>;
+
 pub(crate) type SubmitSink = Rc<dyn Fn(&SessionId, String, &mut App) -> bool>;
 pub(crate) type ImageSubmitSink =
     Rc<dyn Fn(&SessionId, String, Vec<minipi_domain::session::PromptImage>, &mut App) -> bool>;
@@ -85,6 +88,8 @@ enum NoticeLevel {
     Error,
 }
 
+pub(crate) type RenameSink = Rc<dyn Fn(&SessionId, String, &mut App) -> bool>;
+
 /// One session-scoped notice: a refused command, a refused extension reply, or
 /// a crashed runtime. Kept on the panel so it never leaks into another tab.
 #[derive(Clone, Debug, PartialEq)]
@@ -116,29 +121,10 @@ struct FallbackTitle {
     marked: SharedString,
 }
 
-/// Retained pane geometry for one session panel.
-///
-/// GPUI allocates this panel inside a dock pane, so the pane can change size
-/// while the window viewport stays fixed. A prepaint probe records the panel's
-/// actual bounds; the render pass consumes that measurement and only reuses the
-/// retained transcript composition while it still matches the size the last
-/// composition was built against. A disagreeing measurement requests one
-/// coalesced follow-up frame, so a pane resize reaches the composition even
-/// though nothing else dirties the panel.
-///
-/// The state is shared by reference-counted cells instead of being re-entered
-/// through the entity, so the prepaint probe and its follow-up callback never
-/// call back into the panel while a frame is being drawn.
-struct PaneGeometry {
-    /// Pane size measured during the most recent prepaint; `None` until the
-    /// probe has run at least once.
-    measured: Cell<Option<gpui_kit::Size<gpui_kit::Pixels>>>,
-    /// Size the retained composition was last built against. Before the first
-    /// pane measurement this holds the window viewport as a stand-in.
-    composed: Cell<Option<gpui_kit::Size<gpui_kit::Pixels>>>,
-    /// A changed measurement already requested its one follow-up refresh.
-    refresh_scheduled: Cell<bool>,
-}
+pub(crate) use stream::input as transcript_input;
+use stream::stream_owner;
+pub use stream_owner::RowRenderObserver;
+use stream_owner::{PaneGeometry, TranscriptState};
 
 pub use composer::ComposerSnapshot;
 use composer::DraftSlot;
@@ -153,45 +139,26 @@ pub struct StreamScrollSnapshot {
     pub following_tail: bool,
 }
 
-/// Receives each virtual display-row build, including repeated builds of the
-/// same index. This observes layout work, not final pixel visibility. The panel
-/// does not retain an event history; consumers choose how to collect events.
-pub type RowRenderObserver = Rc<dyn Fn(usize)>;
+/// Retained editor and local input jobs; draft payloads stay on the resource.
+struct ComposerState {
+    composer: Entity<TextareaState>,
+    completion: completion::Completion,
+    native_pending: bool,
+    attachments: attachments::Attachments,
+    /// Exact editor-to-slot synchronization; resource payloads remain authoritative.
+    draft_binding: draft_binding::DraftBinding,
+}
 
 pub struct SessionPanel {
+    transcript: TranscriptState,
+    composer_state: ComposerState,
     /// Shared with virtual row closures; each panel retains its own locale state.
     locale: locale::SessionLocale,
-    session_id: SessionId,
+    pub(crate) session_id: SessionId,
     resource: Entity<SessionResource>,
     fallback_title: std::cell::RefCell<Option<FallbackTitle>>,
-    /// Virtual-list bookkeeping for the conversation timeline.
-    ///
-    /// Retained by the panel entity so selection, locale, theme, and pane moves
-    /// re-render the same viewport instead of a new one, and so the resource
-    /// stays a non-GPUI type.
-    scroller: Entity<scroller::TranscriptScrollerState>,
-    presentation: Rc<std::cell::RefCell<presentation::Presentation>>,
-    activity_groups: Rc<std::cell::RefCell<groups::ActivityGroups>>,
-    detail_scrolls: Rc<
-        std::cell::RefCell<
-            std::collections::HashMap<presentation::DisplayKey, gpui_kit::ScrollHandle>,
-        >,
-    >,
-    geometry: information::Geometry,
-    mount_revision: u64,
-    tracked_disclosures: std::collections::HashSet<String>,
-    migrated_legacy: bool,
-    navigation_source: Option<(presentation::SourceKey, u64)>,
-    frame_pending: bool,
-    pane_geometry: Rc<PaneGeometry>,
-    render_inputs_dirty: bool,
-    synchronized_sources: Option<crate::resource::StoredRevision>,
-    synchronized_stream: Option<crate::resource::StoredRevision>,
-    synchronized_phase: Option<(ConversationPhase, bool, Option<std::time::Instant>)>,
-    restore_request: Option<transcript::RestoreRequest>,
-    verified_anchor: Option<(presentation::DisplayKey, gpui_kit::ListOffset)>,
-    composer: Entity<TextareaState>,
-    attachments: attachments::Attachments,
+    new_session_sink: Option<NewSessionSink>,
+    pub(crate) completion_backend: Option<(minipi_api::BackendHandle, minipi_api::SessionKey)>,
     model_list: Entity<settings::ModelList>,
     thinking_menu: Option<Entity<gpui_kit::component::menu::PopupMenu>>,
     thinking_subscription: Option<Subscription>,
@@ -200,6 +167,7 @@ pub struct SessionPanel {
     model_trigger_focus: FocusHandle,
     thinking_trigger_focus: FocusHandle,
     settings_sink: Option<SettingsSink>,
+    pub(crate) rename_sink: Option<RenameSink>,
     file_open_sink: Option<FileOpenSink>,
     /// Full-size image opened from an expanded payload thumbnail. The panel
     /// owns it, so a locale switch reformats the overlay and closing the session
@@ -214,8 +182,6 @@ pub struct SessionPanel {
     extension_editor: Entity<TextareaState>,
     /// Request identity and independent unsent answers for the retained widgets.
     extension_binding: extension_binding::ExtensionBinding,
-    /// Exact editor-to-slot synchronization; resource payloads remain authoritative.
-    draft_binding: draft_binding::DraftBinding,
     focus_handle: FocusHandle,
     active: bool,
     work_timer: Entity<work_time::WorkTimer>,
@@ -234,56 +200,35 @@ pub struct SessionPanel {
     _composer_focus_observers: [Subscription; 2],
     _scroller_observer: Subscription,
     _render_observer: Subscription,
-    row_render_observer: Rc<std::cell::RefCell<Option<RowRenderObserver>>>,
-    #[cfg(test)]
-    layout_renders: Rc<std::cell::Cell<usize>>,
-    #[cfg(any(test, feature = "test-support"))]
-    rendered_rows: Rc<std::cell::RefCell<Vec<usize>>>,
 }
 
 mod activity;
 mod attachments;
+mod completion;
 mod composer;
-#[path = "panel/messages/content.rs"]
-mod content;
-mod document;
+use stream::{content, groups, layout, locale, presentation, scroller, stream_render, work_time};
+#[cfg(test)]
+use stream::{information, rows};
 #[path = "panel/composer/draft_binding.rs"]
 mod draft_binding;
 #[path = "panel/extensions/binding.rs"]
 mod extension_binding;
 mod extensions;
-#[path = "panel/stream/groups.rs"]
-mod groups;
-mod image_tile;
 mod image_viewer;
-mod information;
-mod layout;
-mod locale;
+mod native_commands;
 use minipi_text_ui::markdown;
 mod queue;
-pub(crate) use markdown::FileOpenHost;
 pub use markdown::{FileOpenSink, FileTarget};
-#[path = "panel/stream/projection.rs"]
-mod presentation;
-#[path = "panel/messages/rows.rs"]
-mod rows;
-#[path = "panel/stream/scroller.rs"]
-mod scroller;
 mod setting_trigger;
 mod settings;
-#[path = "panel/stream/render.rs"]
-mod stream_render;
-#[path = "panel/tools/summary.rs"]
-mod tool_summary;
-#[path = "panel/stream/anchors.rs"]
+mod stream;
 mod transcript;
 mod view_state;
-mod work_time;
 pub use view_state::StreamPresentationSnapshot;
 
 impl SessionPanel {
     pub fn scroller_identity(&self) -> gpui_kit::EntityId {
-        self.scroller.entity_id()
+        self.transcript.scroller.entity_id()
     }
 
     /// Focuses this retained session panel after programmatic selection.
@@ -297,14 +242,15 @@ impl SessionPanel {
 
     /// Reads the current viewport without lending the mutable scroller entity.
     pub fn stream_viewport(&self, cx: &App) -> gpui_kit::Bounds<gpui_kit::Pixels> {
-        self.scroller.read(cx).viewport_bounds()
+        self.transcript.scroller.read(cx).viewport_bounds()
     }
 
     pub fn stream_scroll_snapshot(&self, cx: &App) -> StreamScrollSnapshot {
-        let state = self.scroller.read(cx);
+        let state = self.transcript.scroller.read(cx);
         let offset = state.logical_scroll_top();
         StreamScrollSnapshot {
             row_keys: self
+                .transcript
                 .activity_groups
                 .borrow()
                 .rows
@@ -319,7 +265,7 @@ impl SessionPanel {
 
     /// Current display identity for a source block, when it has been projected.
     pub fn disclosure_key(&self, source: usize, block: usize) -> Option<String> {
-        let projection = self.presentation.borrow();
+        let projection = self.transcript.presentation.borrow();
         let (index, _) = projection.source_location(source, block)?;
         projection.rows.get(index).map(|row| row.key.disclosure())
     }
@@ -328,7 +274,7 @@ impl SessionPanel {
     /// changing its scroll position. Existing row closures read this same slot.
     /// The callback has no mutable view context and should only record events.
     pub fn set_row_render_observer(&mut self, observer: Option<RowRenderObserver>) {
-        *self.row_render_observer.borrow_mut() = observer;
+        *self.transcript.row_render_observer.borrow_mut() = observer;
     }
 
     /// `resource` must be the retained resource for `session_id`.
@@ -387,14 +333,16 @@ impl SessionPanel {
             TextareaState::new(window, cx).default_value(initial_extension_values.editor)
         });
         let resource_observer = cx.observe_in(&resource, window, |panel, resource, window, cx| {
-            panel.render_inputs_dirty = true;
+            panel.transcript.render_inputs_dirty = true;
+            panel.sync_completion_runtime(cx);
             panel.sync_model_choices(window, cx);
             panel.sync_rows(cx);
             panel.sync_work_timer(cx);
             panel.observed_resource_change(&resource, window, cx);
         });
         let composer_observer = cx.observe(&composer, |panel, _, cx| {
-            panel.render_inputs_dirty = true;
+            panel.refresh_completion(cx);
+            panel.transcript.render_inputs_dirty = true;
             panel.store_draft(cx);
             cx.notify();
         });
@@ -421,42 +369,58 @@ impl SessionPanel {
             cx.on_blur(&composer_focus, window, |_, _, cx| cx.notify()),
         ];
         let scroller_observer = cx.observe_in(&scroller, window, |panel, _, window, cx| {
-            if panel.presentation.borrow().pending || panel.restore_request.is_some() {
+            if panel.transcript.presentation.borrow().pending
+                || panel.transcript.restore_request.is_some()
+            {
                 panel.sync_rows(cx);
                 panel.schedule_frame(window, cx);
             }
         });
         let render_observer = cx.observe(&cx.entity(), |panel, _, _| {
-            panel.render_inputs_dirty = true;
+            panel.transcript.render_inputs_dirty = true;
         });
         Self {
+            transcript: TranscriptState {
+                scroller,
+                presentation,
+                activity_groups,
+                detail_scrolls: Rc::default(),
+                geometry: Rc::default(),
+                mount_revision: 0,
+                tracked_disclosures: std::collections::HashSet::new(),
+                migrated_legacy: false,
+                navigation_source: None,
+                frame_pending: false,
+                pane_geometry: Rc::new(PaneGeometry {
+                    measured: Cell::new(None),
+                    composed: Cell::new(None),
+                    refresh_scheduled: Cell::new(false),
+                }),
+                render_inputs_dirty: true,
+                synchronized_sources: None,
+                synchronized_stream: None,
+                synchronized_phase: None,
+                restore_request: None,
+                verified_anchor: None,
+                row_render_observer: Rc::new(std::cell::RefCell::new(None)),
+                #[cfg(test)]
+                layout_renders: Rc::new(std::cell::Cell::new(0)),
+                #[cfg(any(test, feature = "test-support"))]
+                rendered_rows: Rc::new(std::cell::RefCell::new(Vec::new())),
+            },
+            composer_state: ComposerState {
+                composer,
+                completion: Default::default(),
+                native_pending: false,
+                attachments: attachments::Attachments::default(),
+                draft_binding: draft_binding::DraftBinding::new(initial_draft_slot, initial_draft),
+            },
             locale,
             session_id,
             resource,
             fallback_title: Default::default(),
-            scroller,
-            presentation,
-            activity_groups,
-            detail_scrolls: Rc::default(),
-            geometry: Rc::default(),
-            mount_revision: 0,
-            tracked_disclosures: std::collections::HashSet::new(),
-            migrated_legacy: false,
-            navigation_source: None,
-            frame_pending: false,
-            pane_geometry: Rc::new(PaneGeometry {
-                measured: Cell::new(None),
-                composed: Cell::new(None),
-                refresh_scheduled: Cell::new(false),
-            }),
-            render_inputs_dirty: true,
-            synchronized_sources: None,
-            synchronized_stream: None,
-            synchronized_phase: None,
-            restore_request: None,
-            verified_anchor: None,
-            composer,
-            attachments: attachments::Attachments::default(),
+            new_session_sink: None,
+            completion_backend: None,
             model_list: settings::new_model_list(cx.weak_entity(), window, cx),
             thinking_menu: None,
             thinking_subscription: None,
@@ -465,12 +429,12 @@ impl SessionPanel {
             model_trigger_focus: cx.focus_handle(),
             thinking_trigger_focus: cx.focus_handle(),
             settings_sink: None,
+            rename_sink: None,
             file_open_sink: None,
             image_viewer: None,
             extension_input,
             extension_editor,
             extension_binding,
-            draft_binding: draft_binding::DraftBinding::new(initial_draft_slot, initial_draft),
             focus_handle: cx.focus_handle(),
             active: false,
             work_timer,
@@ -488,11 +452,6 @@ impl SessionPanel {
             _composer_focus_observers: composer_focus_observers,
             _scroller_observer: scroller_observer,
             _render_observer: render_observer,
-            row_render_observer: Rc::new(std::cell::RefCell::new(None)),
-            #[cfg(test)]
-            layout_renders: Rc::new(std::cell::Cell::new(0)),
-            #[cfg(any(test, feature = "test-support"))]
-            rendered_rows: Rc::new(std::cell::RefCell::new(Vec::new())),
         }
     }
 
@@ -508,7 +467,7 @@ impl SessionPanel {
         self.close_thinking_popup(window, cx);
         self.sync_model_choices(window, cx);
         let placeholder = self.text(MessageId::SessionComposerPlaceholder);
-        self.composer.update(cx, |composer, cx| {
+        self.composer_state.composer.update(cx, |composer, cx| {
             composer.set_placeholder(placeholder, window, cx);
         });
         let pending = self
@@ -540,7 +499,7 @@ impl SessionPanel {
 
     pub fn set_file_open_sink(&mut self, sink: FileOpenSink) {
         self.file_open_sink = Some(sink);
-        self.render_inputs_dirty = true;
+        self.transcript.render_inputs_dirty = true;
     }
 
     /// Installs the shell's command path for extension-dialog replies.
@@ -562,25 +521,26 @@ impl SessionPanel {
     /// The panel's retained virtual-list state.
     #[cfg(test)]
     pub(crate) fn scroller(&self) -> &Entity<scroller::TranscriptScrollerState> {
-        &self.scroller
+        &self.transcript.scroller
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn opening_viewport(&self, cx: &App) -> gpui_kit::Bounds<gpui_kit::Pixels> {
-        self.scroller.read(cx).viewport_bounds()
+        self.transcript.scroller.read(cx).viewport_bounds()
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn opening_painted_rows(&self) -> Vec<usize> {
-        self.rendered_rows.borrow().clone()
+        self.transcript.rendered_rows.borrow().clone()
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn locale_stream_probe(&self, cx: &App) -> (Vec<u64>, usize, gpui_kit::Pixels, bool) {
-        let state = self.scroller.read(cx);
+        let state = self.transcript.scroller.read(cx);
         let offset = state.logical_scroll_top();
         (
-            self.activity_groups
+            self.transcript
+                .activity_groups
                 .borrow()
                 .rows
                 .iter()
@@ -594,7 +554,7 @@ impl SessionPanel {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn locale_disclosure_probe(&self, source: usize, block: usize) -> String {
-        let projection = self.presentation.borrow();
+        let projection = self.transcript.presentation.borrow();
         let (index, _) = projection
             .source_location(source, block)
             .expect("populated source");
@@ -603,7 +563,7 @@ impl SessionPanel {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn restored_composer_value(&self, cx: &App) -> String {
-        self.composer.read(cx).value().to_string()
+        self.composer_state.composer.read(cx).value().to_string()
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -612,9 +572,9 @@ impl SessionPanel {
         cx: &App,
     ) -> (gpui_kit::EntityId, std::ops::Range<usize>, usize) {
         (
-            self.composer.entity_id(),
-            self.composer.read(cx).selected_range(),
-            self.composer.read(cx).cursor(),
+            self.composer_state.composer.entity_id(),
+            self.composer_state.composer.read(cx).selected_range(),
+            self.composer_state.composer.read(cx).cursor(),
         )
     }
 
@@ -665,7 +625,7 @@ impl SessionPanel {
     /// The refresh is requested only while the measurement disagrees with the
     /// last composition, so stable frames never schedule another one.
     fn pane_geometry_probe(&self, cx: &Context<Self>) -> impl IntoElement {
-        let geometry = self.pane_geometry.clone();
+        let geometry = self.transcript.pane_geometry.clone();
         let entity_id = cx.entity_id();
         canvas(
             move |bounds, window, _cx| {
@@ -720,8 +680,8 @@ impl BasePanel for SessionPanel {
             self.clear_model_search_later(window, cx);
             self.close_thinking_popup(window, cx);
         }
-        self.mount_revision += 1;
-        self.geometry.borrow_mut().clear();
+        self.transcript.mount_revision += 1;
+        self.transcript.geometry.borrow_mut().clear();
         self.resource.update(cx, |resource, cx| {
             resource.set_active(active);
             cx.notify();
@@ -800,6 +760,22 @@ impl SessionPanel {
 }
 
 impl Panel for SessionPanel {
+    fn dropdown_menu(
+        &mut self,
+        menu: gpui_kit::component::menu::PopupMenu,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::component::menu::PopupMenu {
+        let weak = cx.weak_entity();
+        menu.item(
+            gpui_kit::component::menu::PopupMenuItem::new(self.text(MessageId::SessionRename))
+                .icon(gpui_kit::assets::IconName::Pencil)
+                .on_click(move |_, window, cx| {
+                    let _ = weak.update(cx, |panel, cx| panel.open_rename(window, cx));
+                }),
+        )
+    }
+
     fn tab_name(&self, cx: &App) -> Option<SharedString> {
         let summary = self.resource.read(cx).summary();
         Some(self.session_title(summary, summary.unread_activity))
@@ -868,33 +844,57 @@ impl Render for SessionPanel {
         // composition keys off the panel's own measured bounds; the viewport
         // only stands in until the first prepaint measurement arrives.
         let geometry_input = self
+            .transcript
             .pane_geometry
             .measured
             .get()
             .unwrap_or_else(|| window.viewport_size());
-        let geometry_changed = self.pane_geometry.composed.get() != Some(geometry_input);
-        let wheel_only = !self.render_inputs_dirty
+        let geometry_changed = self.transcript.pane_geometry.composed.get() != Some(geometry_input);
+        let wheel_only = !self.transcript.render_inputs_dirty
             && !geometry_changed
-            && !self.presentation.borrow().pending
-            && self.restore_request.is_none();
-        self.pane_geometry.composed.set(Some(geometry_input));
-        self.render_inputs_dirty = false;
+            && !self.transcript.presentation.borrow().pending
+            && self.transcript.restore_request.is_none();
+        self.transcript
+            .pane_geometry
+            .composed
+            .set(Some(geometry_input));
+        self.transcript.render_inputs_dirty = false;
         if !wheel_only {
             self.sync_rows(cx);
         }
         self.schedule_frame(window, cx);
         #[cfg(test)]
         if !wheel_only {
-            self.layout_renders.set(self.layout_renders.get() + 1);
+            self.transcript
+                .layout_renders
+                .set(self.transcript.layout_renders.get() + 1);
         }
 
         let resource = self.resource.clone();
         let mounts = resource.read(cx).mounts_conversation();
 
-        let body = transcript::render_conversation(
-            transcript::ConversationRender {
-                panel: self,
-                resource: &self.resource,
+        let body = stream::render_conversation(
+            stream::ConversationRender {
+                state: stream_render::TranscriptInput {
+                    scroller: &self.transcript.scroller,
+                    activity_groups: &self.transcript.activity_groups,
+                    geometry: &self.transcript.geometry,
+                    mount_revision: self.transcript.mount_revision,
+                    detail_scrolls: &self.transcript.detail_scrolls,
+                    row_render_observer: &self.transcript.row_render_observer,
+                    #[cfg(test)]
+                    rendered_rows: &self.transcript.rendered_rows,
+                },
+                locale: &self.locale,
+                focus: &self.focus_handle,
+                file_open: self.file_open_sink.as_ref(),
+                events: Self::transcript_events(cx),
+                expanded: self.transcript_disclosures(),
+                // Feedback only; command admission remains with the controller.
+                retry_enabled: resource
+                    .read(cx)
+                    .settings()
+                    .is_some_and(|settings| settings.operation.is_none()),
                 mounts,
                 refresh_renderer: !wheel_only,
                 tokens: &tokens,

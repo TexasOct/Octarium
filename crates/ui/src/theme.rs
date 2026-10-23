@@ -38,7 +38,7 @@ pub mod sizing {
     pub const SETTINGS_SYNTAX_SAMPLE_HEIGHT: Pixels = px(320.0);
     pub const SWATCH_SAMPLE: Pixels = px(28.0);
     pub const TEXTAREA_HEIGHT: Pixels = px(92.0);
-    pub const SESSION_CONTENT_MAX_WIDTH: Pixels = px(880.0);
+    pub const SESSION_CONTENT_MAX_WIDTH: Pixels = px(760.0);
     /// Outer gutter the stream and the composer each apply to their pane region
     /// on both sides, before the column that [`session_content_width`] resolves
     /// is centred inside them. It is the one expression both regions share, so

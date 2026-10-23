@@ -6,7 +6,10 @@ use crate::{
         RpcResponse,
         subagents::{has_inspection_command, inspection_command},
     },
-    sessions::{resource::ClosePhase, service::RuntimeAdapter},
+    sessions::{
+        resource::ClosePhase,
+        service::{InspectionAttemptError, RuntimeAdapter},
+    },
 };
 use minipi_api::{
     BackendError, CommandResult, ErrorCode,
@@ -440,5 +443,270 @@ fn inspection_capability(
         HiddenSubagentRequest::Steering(_) => {
             crate::pi::protocol::subagents::observation::has_steer_command(data)
         }
+    }
+}
+
+/// Original query completion remains bound to the exact runtime generation.
+pub(super) struct PendingCommandDiscovery {
+    catalog: bool,
+    lease: RuntimeLease,
+    receipt: Option<String>,
+    deadline: Instant,
+    completion: super::QueryCompletion,
+}
+
+impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+    pub(super) fn admit_command_discovery(
+        &mut self,
+        key: minipi_api::SessionKey,
+        catalog: bool,
+        completion: super::QueryCompletion,
+    ) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let admitted = self.validate_session(&key).and_then(|()| {
+            if self.state.command_discoveries.len() >= 64 {
+                return Err(BackendError::new(
+                    ErrorCode::Backpressure,
+                    "command discoveries are full",
+                ));
+            }
+            let lease = self.state.runtime.lease(&key.session).ok_or_else(|| {
+                BackendError::new(
+                    ErrorCode::NotRunning,
+                    "Start the session before discovering agent commands",
+                )
+            })?;
+            self.validate_command_discovery(&lease)?;
+            let receipt = match self.state.runtime.try_send_inspection_command(
+                &lease,
+                serde_json::json!({"type":"get_commands"}),
+                deadline,
+            ) {
+                Ok(receipt) => Some(receipt),
+                Err(InspectionAttemptError::MutexWouldBlock) => None,
+                Err(InspectionAttemptError::Refused(error)) => return Err(error),
+            };
+            Ok((lease, receipt))
+        });
+        match admitted {
+            Ok((lease, receipt)) => self
+                .state
+                .command_discoveries
+                .push(PendingCommandDiscovery {
+                    catalog,
+                    lease,
+                    receipt,
+                    deadline,
+                    completion,
+                }),
+            Err(error) => {
+                let _ = completion.complete(Err(error));
+            }
+        }
+    }
+
+    pub(super) fn validate_command_discovery(
+        &self,
+        lease: &RuntimeLease,
+    ) -> Result<(), BackendError> {
+        self.validate_lease(lease)?;
+        let resource = self
+            .state
+            .sessions
+            .get(&lease.session.session)
+            .ok_or_else(|| {
+                BackendError::new(ErrorCode::NotOpen, "command discovery session absent")
+            })?;
+        if self.opening_workspace_prepared(&lease.session.workspace)
+            || self
+                .state
+                .session_closes
+                .values()
+                .any(|p| p.session == lease.session)
+            || !matches!(resource.close_phase(), ClosePhase::Open)
+            || resource.workspace_switch_prepared()
+        {
+            return Err(BackendError::new(
+                ErrorCode::Stopping,
+                "command discovery owner is prepared",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Composer discovery must keep its host receipt until the matching reply.
+    /// Other inspection callers retain their existing response policy.
+    pub(super) fn command_discovery_response_matches(
+        &self,
+        id: &SessionId,
+        generation: u64,
+        receipt: &str,
+        command: Option<&str>,
+    ) -> bool {
+        !self.state.command_discoveries.iter().any(|pending| {
+            &pending.lease.session.session == id
+                && pending.lease.generation == generation
+                && pending.receipt.as_deref() == Some(receipt)
+        }) || command == Some("get_commands")
+    }
+
+    pub(super) fn complete_command_discovery(
+        &mut self,
+        id: &SessionId,
+        generation: u64,
+        receipt: &str,
+        response: &RpcResponse,
+    ) {
+        if response.command.as_deref() != Some("get_commands") {
+            return;
+        }
+        let Some(ix) = self.state.command_discoveries.iter().position(|p| {
+            &p.lease.session.session == id
+                && p.lease.generation == generation
+                && p.receipt.as_deref() == Some(receipt)
+        }) else {
+            return;
+        };
+        let pending = self.state.command_discoveries.remove(ix);
+        let result = self
+            .validate_command_discovery(&pending.lease)
+            .and_then(|()| {
+                if Instant::now() >= pending.deadline {
+                    return Err(BackendError::new(
+                        ErrorCode::DeadlineExceeded,
+                        "command discovery timed out",
+                    ));
+                }
+                if !response.success {
+                    return Err(BackendError::new(
+                        ErrorCode::Unsupported,
+                        response
+                            .error
+                            .clone()
+                            .unwrap_or_else(|| "command discovery failed".into()),
+                    ));
+                }
+                let data = response.data.as_ref().unwrap_or(&serde_json::Value::Null);
+                let names = parse_command_inventory(data)?;
+                if pending.catalog {
+                    let commands = data["commands"].as_array().expect("validated inventory");
+                    Ok(minipi_api::QueryResult::SessionCommandCatalog(
+                        names
+                            .into_iter()
+                            .map(|name| {
+                                let command = commands
+                                    .iter()
+                                    .find(|c| c["name"].as_str() == Some(&name))
+                                    .expect("validated name");
+                                minipi_api::queries::SessionCommand {
+                                    name,
+                                    description: command["description"].as_str().map(str::to_owned),
+                                    source: command["source"]
+                                        .as_str()
+                                        .unwrap_or("extension")
+                                        .to_owned(),
+                                }
+                            })
+                            .collect(),
+                    ))
+                } else {
+                    Ok(minipi_api::QueryResult::SessionCommands(names))
+                }
+            });
+        let _ = pending.completion.complete(result);
+    }
+
+    pub(super) fn expire_command_discoveries(&mut self) {
+        self.advance_command_discoveries(Instant::now());
+    }
+
+    pub(super) fn advance_command_discoveries(&mut self, now: Instant) {
+        let pending = std::mem::take(&mut self.state.command_discoveries);
+        for mut p in pending {
+            let result = self.validate_command_discovery(&p.lease).and_then(|()| {
+                if now >= p.deadline {
+                    return Err(BackendError::new(
+                        ErrorCode::DeadlineExceeded,
+                        "command discovery expired; retry",
+                    ));
+                }
+                if p.receipt.is_none() {
+                    match self.state.runtime.try_send_inspection_command(
+                        &p.lease,
+                        serde_json::json!({"type":"get_commands"}),
+                        p.deadline,
+                    ) {
+                        Ok(receipt) => p.receipt = Some(receipt),
+                        Err(InspectionAttemptError::MutexWouldBlock) => {}
+                        Err(InspectionAttemptError::Refused(error)) => return Err(error),
+                    }
+                }
+                Ok(())
+            });
+            if let Err(error) = result {
+                if let Some(receipt) = &p.receipt {
+                    self.state
+                        .runtime
+                        .forget_inspection_discovery(&p.lease.session.session, receipt);
+                }
+                let _ = p.completion.complete(Err(error));
+            } else {
+                self.state.command_discoveries.push(p);
+            }
+        }
+    }
+}
+
+fn parse_command_inventory(data: &serde_json::Value) -> Result<Vec<String>, BackendError> {
+    let invalid = || BackendError::new(ErrorCode::InvalidInput, "invalid agent command inventory");
+    let commands = data
+        .get("commands")
+        .and_then(serde_json::Value::as_array)
+        .filter(|v| v.len() <= 4096)
+        .ok_or_else(invalid)?;
+    let mut names = Vec::new();
+    for command in commands {
+        let name = command
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .filter(|name| {
+                !name.is_empty() && name.len() <= 512 && !name.chars().any(char::is_whitespace)
+            })
+            .ok_or_else(invalid)?;
+        names.push(name.to_owned());
+    }
+    names.sort();
+    names.dedup();
+    Ok(names)
+}
+
+impl PendingCommandDiscovery {
+    pub(super) fn retire(self) {
+        let _ = self.completion.complete(Err(super::retirement::closed()));
+    }
+}
+
+#[cfg(test)]
+mod command_inventory_tests {
+    use super::parse_command_inventory;
+    #[test]
+    fn discovered_commands_are_validated_sorted_and_deduplicated() {
+        assert_eq!(
+            parse_command_inventory(
+                &serde_json::json!({"commands":[{"name":"help"},{"name":"agent"},{"name":"help"}]})
+            )
+            .unwrap(),
+            vec!["agent", "help"]
+        );
+        assert!(
+            parse_command_inventory(&serde_json::json!({"commands":[{"name":"bad command"}]}))
+                .is_err()
+        );
+        assert!(parse_command_inventory(&serde_json::json!({})).is_err());
+        assert!(
+            parse_command_inventory(&serde_json::json!({"commands":[]}))
+                .unwrap()
+                .is_empty()
+        );
     }
 }

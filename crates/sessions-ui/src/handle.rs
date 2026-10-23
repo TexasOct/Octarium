@@ -223,11 +223,39 @@ impl SessionsHandle {
             let id = id.clone();
             cx.defer(move |cx| {
                 if let Some(owner) = owner.upgrade() {
-                    let _ = owner.borrow_mut().stop_queue_work(&id, cx);
+                    let failure = owner.borrow_mut().stop_queue_work(&id, cx).err();
+                    if let Some(error) = failure {
+                        let panel = owner.borrow().panel(&id).cloned();
+                        if let Some(panel) = panel {
+                            panel.update(cx, |panel, cx| {
+                                panel.show_command_failure(
+                                    format!("Could not stop session: {error:?}; retry /abort"),
+                                    cx,
+                                );
+                            });
+                        }
+                    }
                 }
             });
         });
+        let rename_owner = Rc::downgrade(&self.controller);
+        let rename = Rc::new(move |id: &SessionId, name: String, cx: &mut App| {
+            rename_owner.upgrade().is_some_and(|owner| {
+                let saved = owner
+                    .borrow()
+                    .resource(id)
+                    .is_some_and(|resource| resource.read(cx).summary().session_file.is_some());
+                owner.borrow_mut().rename_session(id, name, saved).is_ok()
+            })
+        });
         panel.update(cx, |panel, _| {
+            panel.rename_sink = Some(rename);
+            panel.completion_backend = {
+                let controller = self.controller.borrow();
+                controller
+                    .typed_backend_handle()
+                    .zip(controller.backend_key(&panel.session_id).ok())
+            };
             panel.set_submit_sink(submit);
             panel.set_image_submit_sink(images);
             panel.set_settings_sink(settings);

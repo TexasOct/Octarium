@@ -129,7 +129,7 @@ fn panel_prose_text_roots_use_the_reading_column_text_width(cx: &mut TestAppCont
         set_pane(&host, pane_width, cx);
         draw(cx);
         let prepared = panel.read_with(cx, |panel, _| {
-            let projection = panel.presentation.borrow();
+            let projection = panel.transcript.presentation.borrow();
             let (index, _) = projection.source_location(0, 0).unwrap();
             let super::super::presentation::DisplayBody::Prose { blocks, .. } =
                 &projection.rows[index].body

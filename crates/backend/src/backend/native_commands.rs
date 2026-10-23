@@ -1,0 +1,310 @@
+//! Manual compaction retains the exact lease and original completion until Pi replies.
+use super::*;
+use crate::sessions::service::{InspectionAttemptError, RuntimeAdapter};
+use minipi_api::identity::RuntimeLease;
+use std::time::{Duration, Instant};
+
+pub(super) struct PendingCompact {
+    lease: RuntimeLease,
+    owner: crate::sessions::resource::RetainedOwner,
+    // New native work invalidates settlement authority even on the same lease.
+    owns_work: bool,
+    // None retains only post-terminal refresh custody, never an observer deadline.
+    pub(super) observer: Option<CompactObserver>,
+}
+pub(super) struct CompactObserver {
+    receipt: String,
+    pub(super) deadline: Instant,
+    // Timeout consumes the observer once, while unknown native work remains owned.
+    completion: Option<CommandCompletion>,
+}
+impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+    pub(super) fn admit_compact(
+        &mut self,
+        lease: RuntimeLease,
+        instructions: Option<String>,
+        completion: CommandCompletion,
+    ) {
+        let deadline = Instant::now() + Duration::from_secs(300);
+        let result = self.validate_command_discovery(&lease).and_then(|()| {
+            let id = &lease.session.session;
+            if self.state.native_commands.contains_key(id)
+                || self.state.prompts.contains_key(id)
+                || self.state.runtime_intents.contains_key(id)
+                || !matches!(
+                    self.state.sessions[id].runtime_state(),
+                    crate::domain::RuntimeState::Idle
+                )
+                || !self.state.sessions[id].conversation().is_idle()
+                || self.state.sessions[id].settings.operation.is_some()
+                || !self.state.runtime.native_compact_idle(id)
+            {
+                return Err(BackendError::new(
+                    ErrorCode::Busy,
+                    "Stop current work with /abort before compacting",
+                ));
+            }
+            let mut command = serde_json::json!({"type":"compact"});
+            if let Some(text) = instructions {
+                command["customInstructions"] = text.into();
+            }
+            self.state
+                .runtime
+                .try_send_inspection_command(&lease, command, deadline)
+                .map_err(|e| match e {
+                    InspectionAttemptError::MutexWouldBlock => {
+                        BackendError::new(ErrorCode::Busy, "Runtime is busy; retry compaction")
+                    }
+                    InspectionAttemptError::Refused(error) => error,
+                })
+        });
+        match result {
+            Ok(receipt) => {
+                self.state.native_commands.insert(
+                    lease.session.session.clone(),
+                    PendingCompact {
+                        owner: self.state.sessions[&lease.session.session].retained_owner(),
+                        lease,
+                        owns_work: true,
+                        observer: Some(CompactObserver {
+                            receipt,
+                            deadline,
+                            completion: Some(completion),
+                        }),
+                    },
+                );
+            }
+            Err(error) => {
+                let id = completion.id().clone();
+                let _ = completion.complete(Err(error.clone()));
+                self.state.retain(id, RetainedOutcome::Command(Err(error)));
+            }
+        }
+    }
+    pub(super) fn observe_manual_compact(
+        &mut self,
+        id: &SessionId,
+        generation: u64,
+        event: &crate::pi::protocol::PiEvent,
+    ) {
+        use crate::pi::protocol::PiEvent;
+        let Some(owner) = self.state.sessions.get(id).map(|r| r.retained_owner()) else {
+            return;
+        };
+        let Some(pending) = self
+            .state
+            .native_commands
+            .get_mut(id)
+            .filter(|p| p.lease.generation == generation && p.owner.same_owner(&owner))
+        else {
+            return;
+        };
+        match event {
+            PiEvent::AgentStart | PiEvent::TurnStart | PiEvent::RetryStart { .. } => {
+                pending.owns_work = false
+            }
+            PiEvent::MessageStart { message }
+                if message.role == crate::pi::protocol::MessageRole::Assistant =>
+            {
+                pending.owns_work = false
+            }
+            PiEvent::CompactionEnd {
+                will_retry: false, ..
+            } if pending.owns_work => {
+                let lease = pending.lease.clone();
+                if self
+                    .state
+                    .native_commands
+                    .get(id)
+                    .is_some_and(|p| p.observer.as_ref().is_some_and(|o| o.completion.is_none()))
+                {
+                    self.state.native_commands.remove(id);
+                }
+                self.settle_manual_compact(&lease);
+            }
+            _ => {}
+        }
+    }
+    fn settle_manual_compact(&mut self, lease: &RuntimeLease) {
+        if self.validate_lease(lease).is_err() {
+            return;
+        }
+        let Some(resource) = self
+            .state
+            .sessions
+            .get_mut(&lease.session.session)
+            .filter(|r| r.runtime_generation() == Some(lease.generation))
+        else {
+            return;
+        };
+        resource.apply_pi_event(crate::pi::protocol::PiEvent::AgentSettled);
+        let id = lease.session.session.clone();
+        self.note_applied_settlement(&id, lease.generation, true, self.settled_now());
+    }
+    pub(super) fn native_response_matches(
+        &self,
+        id: &SessionId,
+        generation: u64,
+        receipt: &str,
+        command: Option<&str>,
+    ) -> bool {
+        !self.state.native_commands.get(id).is_some_and(|p| {
+            p.lease.generation == generation
+                && p.observer.as_ref().is_some_and(|o| o.receipt == receipt)
+        }) || command == Some("compact")
+    }
+    pub(super) fn complete_compact(
+        &mut self,
+        id: &SessionId,
+        generation: u64,
+        receipt: &str,
+        response: &crate::pi::protocol::RpcResponse,
+    ) {
+        if !self.state.native_commands.get(id).is_some_and(|p| {
+            p.lease.generation == generation
+                && p.observer.as_ref().is_some_and(|o| o.receipt == receipt)
+        }) {
+            return;
+        }
+        let mut pending = self
+            .state
+            .native_commands
+            .remove(id)
+            .expect("matched compaction");
+        let mut observer = pending.observer.take().expect("matched transport observer");
+        let result = self.validate_compact_owner(&pending).and_then(|()| {
+            if Instant::now() >= observer.deadline {
+                return Err(BackendError::new(
+                    ErrorCode::DeadlineExceeded,
+                    "Compaction timed out; use /abort before retrying",
+                ));
+            }
+            if response.success {
+                Ok(CommandResult::Applied { revision: 0 })
+            } else {
+                Err(BackendError::new(
+                    ErrorCode::Rejected,
+                    response
+                        .error
+                        .clone()
+                        .unwrap_or_else(|| "Compaction failed".into()),
+                ))
+            }
+        });
+        let owns_current_work = pending.owns_work && self.validate_compact_owner(&pending).is_ok();
+        if owns_current_work {
+            self.settle_manual_compact(&pending.lease);
+        }
+        if let Some(completion) = observer.completion.take() {
+            let request = completion.id().clone();
+            if completion.complete(result.clone()).unwrap_or(false) {
+                self.state
+                    .retain(request, RetainedOutcome::Command(result.map(Box::new)));
+            }
+        }
+        if response.success && owns_current_work {
+            // Even a refused read must pass through refresh reconciliation so
+            // settlement is rearmed after settings relinquishes its work.
+            let _ = self.refresh_attached_settings(&pending.lease.session);
+            self.state.native_commands.insert(id.clone(), pending);
+        }
+    }
+    fn validate_compact_owner(&self, pending: &PendingCompact) -> Result<(), BackendError> {
+        self.validate_command_discovery(&pending.lease)?;
+        let resource = &self.state.sessions[&pending.lease.session.session];
+        if !pending.owner.same_owner(&resource.retained_owner())
+            || resource.runtime_generation() != Some(pending.lease.generation)
+        {
+            return Err(BackendError::new(
+                ErrorCode::StaleGeneration,
+                "Compaction owner changed",
+            ));
+        }
+        Ok(())
+    }
+    pub(super) fn expire_native_commands(&mut self) {
+        self.advance_native_commands(Instant::now());
+    }
+    pub(super) fn advance_native_commands(&mut self, now: Instant) {
+        let pending = std::mem::take(&mut self.state.native_commands);
+        for (id, mut p) in pending {
+            let lifecycle = self.validate_compact_owner(&p);
+            let Some(observer) = p.observer.as_mut() else {
+                // Refresh has its own settings/history terminal state. Neither its
+                // completion nor refusal can rewrite the already terminal command.
+                if lifecycle.is_err() {
+                    continue;
+                }
+                if self
+                    .state
+                    .sessions
+                    .get(&id)
+                    .is_some_and(|r| r.settings.operation.is_none())
+                {
+                    if p.owns_work {
+                        self.settle_manual_compact(&p.lease);
+                        // Settings can fail before its accepted transport reads
+                        // terminate. Keep custody until service work also drains;
+                        // its own receipt deadlines remain authoritative.
+                        let now = self.settled_now();
+                        if !self
+                            .state
+                            .runtime
+                            .settled_idle_candidate(&id, now, Duration::ZERO)
+                        {
+                            self.state.native_commands.insert(id, p);
+                        }
+                    }
+                } else {
+                    self.state.native_commands.insert(id, p);
+                }
+                continue;
+            };
+            let error = lifecycle.err().or_else(|| {
+                (now >= observer.deadline).then(|| {
+                    BackendError::new(
+                        ErrorCode::DeadlineExceeded,
+                        "Compaction timed out; use /abort",
+                    )
+                })
+            });
+            if let Some(error) = error {
+                let retain_lifecycle = p.owns_work
+                    && self.validate_lease(&p.lease).is_ok()
+                    && self.state.sessions.get(&id).is_some_and(|r| {
+                        p.owner.same_owner(&r.retained_owner())
+                            && r.runtime_generation() == Some(p.lease.generation)
+                    });
+                if !retain_lifecycle {
+                    self.state
+                        .runtime
+                        .forget_inspection_discovery(&id, &observer.receipt);
+                }
+                if let Some(completion) = observer.completion.take() {
+                    let request = completion.id().clone();
+                    if completion.complete(Err(error.clone())).unwrap_or(false) {
+                        self.state
+                            .retain(request, RetainedOutcome::Command(Err(error)));
+                    }
+                }
+                if retain_lifecycle {
+                    self.state.native_commands.insert(id, p);
+                }
+            } else {
+                self.state.native_commands.insert(id, p);
+            }
+        }
+    }
+    pub(super) fn retire_native_commands(&mut self) {
+        for (id, p) in std::mem::take(&mut self.state.native_commands) {
+            if let Some(observer) = p.observer {
+                self.state
+                    .runtime
+                    .forget_inspection_discovery(&id, &observer.receipt);
+                if let Some(completion) = observer.completion {
+                    let _ = completion.complete(Err(super::retirement::closed()));
+                }
+            }
+        }
+    }
+}

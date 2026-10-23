@@ -598,3 +598,153 @@ fn original_screenshot_paragraph_reflows_and_copies_without_source_changes(
         }
     }
 }
+
+struct HeadingFixture {
+    document: crate::TextDocument,
+    body: crate::theme::TypeToken,
+}
+
+impl Render for HeadingFixture {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .w(px(600.))
+            .text_size(px(40.))
+            .line_height(px(60.))
+            .child(self.document.render_markdown(
+                &MaterialTokens::current(cx),
+                "Menlo".into(),
+                None,
+                self.body,
+            ))
+    }
+}
+
+#[gpui_kit::test]
+fn proportional_headings_render_all_levels_and_mapped_nested_paths(cx: &mut TestAppContext) {
+    crate::init_themed_app(cx);
+    let captured = Rc::new(RefCell::new(None));
+    let capture = captured.clone();
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        let fixture = cx.new(|_| HeadingFixture {
+            document: crate::TextDocument::new("heading-scale", "# Heading".into()),
+            body: typography::BODY_MEDIUM,
+        });
+        *capture.borrow_mut() = Some(fixture.clone());
+        gpui_kit::component::Root::new(fixture, window, cx)
+    });
+    let fixture = captured.borrow_mut().take().unwrap();
+    cx.simulate_resize(size(px(900.), px(1400.)));
+    // Tool output has a smaller font but deliberately retains 20px leading.
+    for (body_size, body_height) in [(14., 20.), (12., 20.), (18., 25.)] {
+        for level in 1..=6 {
+            let expected_size = body_size * [24., 20., 18., 16., 15., 14.][level - 1] / 14.;
+            let expected_height = body_height * [32., 28., 26., 24., 22., 20.][level - 1] / 20.;
+            for kind in [
+                "ordinary",
+                "reference",
+                "html",
+                "nested-reference",
+                "nested-html",
+            ] {
+                let label = match kind {
+                    "reference" | "nested-reference" => "[Heading][target]",
+                    "html" | "nested-html" => "Heading <b>literal</b>",
+                    _ => "Heading",
+                };
+                let heading = format!("{} {label}\n", "#".repeat(level));
+                let source = if kind.starts_with("nested") {
+                    format!("- outer\n  - inner\n\n    {heading}\n[target]: https://example.com\n")
+                } else {
+                    format!("{heading}\n[target]: https://example.com\n")
+                };
+                fixture.update(cx, |f, cx| {
+                    f.body = crate::theme::TypeToken {
+                        size: px(body_size),
+                        line_height: px(body_height),
+                    };
+                    f.document = crate::TextDocument::new("heading-scale", source.clone().into());
+                    cx.notify();
+                });
+                crate::markdown::clear_text_root_observations();
+                draw(cx);
+                if kind == "ordinary" {
+                    let height = cx.update(|window, _| {
+                        window.find("heading-scale-markdown-0").bounds().size.height
+                    });
+                    // Base headings include their 0.3rem bottom padding.
+                    assert!(
+                        (f32::from(height) - expected_height - 4.8).abs() < 1.1,
+                        "{kind} H{level} body={body_size}/{body_height}: {height:?} expected {expected_height}"
+                    );
+                } else {
+                    let roots = crate::markdown::text_root_observations();
+                    assert!(
+                        roots.iter().any(|root| {
+                            let size =
+                                f32::from(root.text_style.font_size.to_pixels(root.rem_size));
+                            let height = f32::from(
+                                root.text_style
+                                    .line_height
+                                    .to_pixels(root.text_style.font_size, root.rem_size),
+                            );
+                            (size - expected_size).abs() < 0.01
+                                && (height - expected_height).abs() < 0.01
+                        }),
+                        "{kind} H{level} body={body_size}/{body_height}: missing resolved heading {expected_size}/{expected_height}"
+                    );
+                }
+                assert_eq!(copy_all(cx), source, "{kind} H{level} source Copy");
+            }
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn retained_heading_body_change_reflows_chunks_without_reparsing(cx: &mut TestAppContext) {
+    crate::init_themed_app(cx);
+    let source = (1..=30)
+        .map(|i| format!("# Heading {i}\n\nBody text for chunk {i}.\n\n"))
+        .collect::<String>();
+    let captured = Rc::new(RefCell::new(None));
+    let capture = captured.clone();
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        let fixture = cx.new(|_| HeadingFixture {
+            document: crate::TextDocument::new("heading-reflow", source.into()),
+            body: typography::BODY_MEDIUM,
+        });
+        *capture.borrow_mut() = Some(fixture.clone());
+        gpui_kit::component::Root::new(fixture, window, cx)
+    });
+    let fixture = captured.borrow_mut().take().unwrap();
+    cx.simulate_resize(size(px(900.), px(1400.)));
+    draw(cx);
+    let before = crate::markdown::chunk_geometry_for("heading-reflow").unwrap();
+    let replacements = crate::markdown::document_state_replacements();
+    let fragments = crate::markdown::fragment_builds_for("heading-reflow");
+    assert!(before.heights.len() > 1);
+    fixture.update(cx, |f, cx| {
+        f.body = crate::theme::TypeToken {
+            size: px(18.),
+            line_height: px(25.),
+        };
+        cx.notify();
+    });
+    draw(cx);
+    let after = crate::markdown::chunk_geometry_for("heading-reflow").unwrap();
+    assert_ne!(before.key_fingerprint, after.key_fingerprint);
+    assert_ne!(before.heights[0], after.heights[0]);
+    assert!(after.current[0]);
+    assert_eq!(replacements, crate::markdown::document_state_replacements());
+    assert_eq!(
+        fragments,
+        crate::markdown::fragment_builds_for("heading-reflow")
+    );
+    fixture.update(cx, |f, cx| {
+        f.body = typography::BODY_MEDIUM;
+        cx.notify();
+    });
+    draw(cx);
+    let restored = crate::markdown::chunk_geometry_for("heading-reflow").unwrap();
+    assert_eq!(before.key_fingerprint, restored.key_fingerprint);
+    assert_eq!(before.heights[0], restored.heights[0]);
+}

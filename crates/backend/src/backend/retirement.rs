@@ -90,6 +90,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(crate) fn begin_retirement(&mut self) {
         self.state.runtime.begin_retirement();
         self.retire_runtime_intents();
+        self.retire_native_commands();
+        for pending in std::mem::take(&mut self.state.command_discoveries) {
+            pending.retire();
+        }
         self.retire_history_previews();
     }
     /// The fence and all original completion phases are checked together.
@@ -109,6 +113,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         self.run_once();
         self.retire_history_previews();
         self.retire_runtime_intents();
+        self.retire_native_commands();
+        for pending in std::mem::take(&mut self.state.command_discoveries) {
+            pending.retire();
+        }
         let opening_running = self.state.opening.retirement_producers_running();
         let runtime_running = self.state.runtime.retirement_producers_running();
         if matches!(opening_running, Ok(true)) || matches!(runtime_running, Ok(true)) {

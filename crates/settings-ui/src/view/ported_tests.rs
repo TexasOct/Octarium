@@ -54,6 +54,69 @@ fn page(view: &SettingsView) -> SettingsPage {
 }
 
 #[gpui_kit::test]
+async fn appearance_labels_jump_in_one_retained_list(cx: &mut TestAppContext) {
+    let (view, changes, cx) = fixture(cx);
+    for (width, height) in [1200., 760., 600., 390., 320.]
+        .into_iter()
+        .flat_map(|width| [600., 1000.].map(|height| (width, height)))
+    {
+        cx.simulate_resize(size(px(width), px(height)));
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            let chrome = (
+                window.find("settings-categories").bounds(),
+                window.find("settings-footer").bounds(),
+            );
+            for index in [2, 1, 0] {
+                assert!(
+                    window.find(format!("settings-section-{index}")).visible(),
+                    "navigation label hidden: width={width}, section={index}"
+                );
+                window.click(format!("settings-section-{index}"), cx);
+                window.render_frame(cx);
+                for id in [
+                    "appearance-page",
+                    "settings-syntax-page",
+                    "settings-fonts-page",
+                ] {
+                    assert!(window.try_find(id).is_some(), "{id} must remain mounted");
+                }
+                let content = window.find("settings-content").bounds();
+                let anchor = window.find(format!("settings-anchor-{index}")).bounds();
+                assert!(
+                    anchor.top() >= content.top() - px(1.),
+                    "width={width} section={index}: {anchor:?}, viewport={content:?}"
+                );
+                assert!(
+                    anchor.top() <= content.top() + px(if width < 600. { 13. } else { 25. }),
+                    "width={width} section={index}: {anchor:?}, viewport={content:?}"
+                );
+                if index > 0 {
+                    let previous = window.find(format!("settings-anchor-{}", index - 1)).bounds();
+                    assert!(previous.bottom() <= content.top() + px(1.),
+                        "previous section remains visible: width={width}, section={index}, {previous:?}");
+                }
+                assert_eq!(
+                    chrome,
+                    (
+                        window.find("settings-categories").bounds(),
+                        window.find("settings-footer").bounds(),
+                    )
+                );
+            }
+        });
+        assert_eq!(
+            view.read_with(cx, |view, _| view.content_scroll.offset().y),
+            px(0.)
+        );
+    }
+    assert!(
+        changes.borrow().is_empty(),
+        "anchor navigation must not change preferences"
+    );
+}
+
+#[gpui_kit::test]
 async fn appearance_page_paints_localized_sections_modes_presets_and_sample(
     cx: &mut TestAppContext,
 ) {
@@ -164,7 +227,7 @@ async fn painted_dialog_retains_live_pages_selectors_and_scoped_reset(cx: &mut T
     cx.update(|window, cx| {
         window.render_frame(cx);
         assert!(window.has_active_dialog(cx));
-        for index in 0..4 {
+        for index in 0..2 {
             assert_eq!(
                 window.find(format!("settings-page-{index}")).role(),
                 Some(gpui_kit::Role::Tab)
@@ -196,7 +259,7 @@ async fn painted_dialog_retains_live_pages_selectors_and_scoped_reset(cx: &mut T
     changes.borrow_mut().clear();
     cx.update(|window, cx| {
         window.render_frame(cx);
-        window.click("settings-page-3", cx);
+        window.click("settings-page-1", cx);
         window.render_frame(cx);
         window.click("locale-selector", cx);
         window.render_frame(cx);
@@ -225,7 +288,9 @@ async fn painted_dialog_retains_live_pages_selectors_and_scoped_reset(cx: &mut T
     });
     cx.update(|window, cx| {
         window.render_frame(cx);
-        window.click("settings-page-2", cx);
+        window.click("settings-page-0", cx);
+        window.render_frame(cx);
+        window.click("settings-section-2", cx);
         window.render_frame(cx);
         window.click("font-0", cx);
         window.render_frame(cx);
@@ -245,7 +310,9 @@ async fn painted_dialog_retains_live_pages_selectors_and_scoped_reset(cx: &mut T
     changes.borrow_mut().clear();
     cx.update(|window, cx| {
         window.render_frame(cx);
-        window.click("settings-page-1", cx);
+        window.click("settings-page-0", cx);
+        window.render_frame(cx);
+        window.click("settings-section-1", cx);
         window.render_frame(cx);
         window.click("settings-reset", cx);
     });
@@ -312,7 +379,7 @@ async fn painted_dialog_retains_live_pages_selectors_and_scoped_reset(cx: &mut T
     cx.update(|window, cx| window.render_frame(cx));
     assert_eq!(
         view.read_with(cx, |view, _| page(view)),
-        SettingsPage::Syntax
+        SettingsPage::Language
     );
     cx.simulate_keystrokes("end");
     cx.update(|window, cx| window.render_frame(cx));
@@ -326,6 +393,31 @@ async fn painted_dialog_retains_live_pages_selectors_and_scoped_reset(cx: &mut T
         view.read_with(cx, |view, _| page(view)),
         SettingsPage::Appearance
     );
+    for _ in 0..8 {
+        cx.simulate_keystrokes("tab");
+        cx.update(|window, cx| window.render_frame(cx));
+        if cx.update(|window, _| window.find("settings-section-0").focused() == Some(true)) {
+            break;
+        }
+    }
+    cx.update(|window, _| assert_eq!(window.find("settings-section-0").focused(), Some(true)));
+    for (key, expected, tab) in [
+        ("right", SettingsPage::Syntax, 1),
+        ("end", SettingsPage::Fonts, 2),
+        ("right", SettingsPage::Appearance, 0),
+        ("left", SettingsPage::Fonts, 2),
+        ("home", SettingsPage::Appearance, 0),
+    ] {
+        cx.simulate_keystrokes(key);
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            assert_eq!(view.read(cx).page, expected);
+            assert_eq!(
+                window.find(format!("settings-section-{tab}")).focused(),
+                Some(true)
+            );
+        });
+    }
 }
 
 #[gpui_kit::test]
@@ -336,7 +428,7 @@ async fn rework_open_language_menu_rebuilds_through_real_startup_adoption(cx: &m
     let (view, changes, cx) = fixture(cx);
     cx.update(|window, cx| {
         window.render_frame(cx);
-        window.click("settings-page-3", cx);
+        window.click("settings-page-1", cx);
         window.render_frame(cx);
         window.click("locale-selector", cx);
     });
@@ -481,14 +573,16 @@ async fn fonts_page_paints_hint_inheritance_and_saved_family_copy(cx: &mut TestA
     });
     cx.update(|window, cx| {
         window.render_frame(cx);
-        window.click("settings-page-2", cx);
+        window.click("settings-page-0", cx);
+        window.render_frame(cx);
+        window.click("settings-section-2", cx);
     });
     cx.update(|window, cx| {
         window.render_frame(cx);
         assert!(window.find("settings-fonts-page").visible());
         assert_eq!(
             window.find("settings-fonts-hint").label(),
-            Some("Each section uses its own font first, then the unified font, then the system default. Leave a choice unset to inherit. Terminal and File use the system monospace default when both choices are unset.")
+            Some("Unset choices inherit the unified font, then system defaults. Terminal and File fall back to monospace.")
         );
         // Inheritance is resolved per target: sections inherit unified first,
         // and a section's own family wins over the unified one.
@@ -628,7 +722,9 @@ async fn syntax_page_paints_theme_labels_inventory_status_and_missing_theme(
     view.update_in(cx, |view, window, cx| view.open(window, cx));
     cx.update(|window, cx| {
         window.render_frame(cx);
-        window.click("settings-page-1", cx);
+        window.click("settings-page-0", cx);
+        window.render_frame(cx);
+        window.click("settings-section-1", cx);
     });
     let (languages, revisions) = resources.read_with(cx, |resources, _| {
         let status = resources.status();
@@ -706,4 +802,147 @@ async fn syntax_page_paints_theme_labels_inventory_status_and_missing_theme(
         );
         assert!(window.try_find("syntax-missing-theme-0").is_none());
     });
+}
+
+#[gpui_kit::test]
+async fn appearance_sections_localize_and_reset_only_the_selected_leaf(cx: &mut TestAppContext) {
+    use minipi_domain::settings::{appearance::AppearancePreference, locale::SupportedLocale};
+    let (view, _, cx) = fixture(cx);
+    view.update(cx, |view, cx| {
+        let mut preferences = crate::SettingsPreferences {
+            appearance: AppearancePreference::Dark,
+            ..Default::default()
+        };
+        preferences.syntax.light = Some("missing:light".into());
+        preferences.syntax.dark = Some("missing:dark".into());
+        preferences.fonts.unified = Some("Font A".into());
+        preferences.locale_override = Some("zh-CN".into());
+        view.adopt_preferences(preferences, cx);
+        view.set_locale(SupportedLocale::ZhCn, cx);
+    });
+    for width in [1200., 390., 320.] {
+        cx.simulate_resize(size(px(width), px(1000.)));
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("settings-page-0").label(), Some("外观"));
+            assert_eq!(
+                window.find("settings-section-0").label(),
+                Some("主题与颜色")
+            );
+            let tabs = window.find("settings-appearance-children").bounds();
+            for index in 0..3 {
+                let tab = window.find(format!("settings-section-{index}")).bounds();
+                assert!(tab.size.width > px(0.));
+                assert!(tab.left() >= tabs.left() && tab.right() <= tabs.right());
+            }
+        });
+    }
+    cx.update(|window, cx| {
+        window.click("settings-section-1", cx);
+        window.render_frame(cx);
+        window.click("settings-reset", cx);
+    });
+    view.read_with(cx, |view, _| {
+        let preferences = view.preferences();
+        assert_eq!(preferences.syntax, Default::default());
+        assert_eq!(preferences.appearance, AppearancePreference::Dark);
+        assert_eq!(preferences.fonts.unified.as_deref(), Some("Font A"));
+        assert_eq!(preferences.locale_override.as_deref(), Some("zh-CN"));
+    });
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click("settings-page-1", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("settings-appearance-tabs").is_none());
+    });
+}
+
+#[gpui_kit::test]
+async fn navigation_search_expansion_and_responsive_content(cx: &mut TestAppContext) {
+    let (view, changes, cx) = fixture(cx);
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click("settings-section-2", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("settings-section-2").selected(), Some(true));
+        window.click("settings-toggle-0", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("settings-section-2").is_none());
+        assert!(window.find("settings-fonts-page").visible());
+        window.click("settings-page-0", cx);
+        window.render_frame(cx);
+        assert!(window.find("settings-section-0").visible());
+        assert!(window.find("appearance-page").visible());
+        window.click("settings-search", cx);
+        window.input("Terminal", cx);
+    });
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("settings-section-2").visible());
+        assert!(window.try_find("settings-section-0").is_none());
+        assert!(window.try_find("settings-page-1").is_none());
+        // Search filters navigation, without mutating preferences or the active leaf.
+        assert!(window.find("appearance-page").visible());
+    });
+    cx.simulate_keystrokes("cmd-a");
+    cx.update(|window, cx| window.input("no-setting-matches-this", cx));
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("settings-search-empty").label(),
+            Some("No matching settings")
+        );
+    });
+    view.update(cx, |view, cx| {
+        view.set_locale(minipi_domain::settings::locale::SupportedLocale::ZhCn, cx)
+    });
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("settings-search-empty").label(),
+            Some("没有匹配的设置")
+        );
+    });
+    cx.simulate_keystrokes("cmd-a");
+    cx.update(|window, cx| window.input("代码高亮", cx));
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("settings-section-1").visible());
+        assert!(window.try_find("settings-section-2").is_none());
+    });
+    cx.simulate_keystrokes("cmd-a backspace");
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("settings-section-0").visible());
+        assert!(window.find("settings-section-2").visible());
+        assert!(window.find("settings-language-leaf").visible());
+        window.click("settings-language-leaf", cx);
+        window.render_frame(cx);
+        assert_eq!(view.read(cx).page, SettingsPage::Language);
+        assert_eq!(window.find("settings-language-leaf").selected(), Some(true));
+        assert_eq!(window.find("settings-category-title").label(), Some("语言"));
+        window.click("settings-toggle-1", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("settings-language-leaf").is_none());
+        assert_eq!(view.read(cx).page, SettingsPage::Language);
+        window.click("settings-page-1", cx);
+        window.render_frame(cx);
+        assert!(window.find("settings-language-leaf").visible());
+    });
+    for width in [1200., 600., 599., 390., 320.] {
+        cx.simulate_resize(size(px(width), px(1000.)));
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            let nav = window.find("settings-categories").bounds();
+            let content = window.find("settings-content").bounds();
+            if width >= 600. {
+                assert_eq!(nav.size.width, px(210.));
+                assert!(nav.right() <= content.left());
+            } else {
+                assert!(nav.bottom() <= content.top());
+                assert!(content.size.height > px(100.));
+            }
+        });
+    }
+    assert!(changes.borrow().is_empty());
 }

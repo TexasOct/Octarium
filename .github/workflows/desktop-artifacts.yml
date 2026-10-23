@@ -1,0 +1,63 @@
+name: Internal desktop artifacts
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['packaging/**', '.github/workflows/desktop-artifacts.yml', 'Cargo.lock', 'Cargo.toml', 'apps/**', 'crates/**']
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            native: darwin-arm64
+          - runner: ubuntu-24.04
+            native: linux-x64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Linux build and packaging dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang cmake pkg-config libasound2-dev libfontconfig-dev libglib2.0-dev libssl-dev libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev libvulkan-dev libegl1-mesa-dev libzstd-dev dpkg-dev squashfs-tools desktop-file-utils
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install nightly-2026-09-21 --profile minimal
+          rustup override set nightly-2026-09-21
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - name: Runtime regression tests (fixture SDK; no user installation)
+        run: |
+          node --test crates/pi/src/offline-settings.test.mjs
+          cargo test -p minipi-pi --all-targets --locked -j1 -- --test-threads=1
+      - name: Packaging tests
+        run: python3 -m unittest discover -s packaging -p 'test_*.py' -v
+      - name: Native build and package (no release publication)
+        run: python3 packaging/distribute.py
+      - name: Linux extracted installation layout smoke
+        if: runner.os == 'Linux'
+        run: |
+          stage="$PWD/target/distribution/minipi-only/linux-x64"
+          dpkg-deb --extract "$stage"/MiniPi-*-linux-x86_64.deb "$stage/deb-smoke"
+          python3 packaging/distribute.py --verify "$stage/deb-smoke"
+          desktop-file-validate "$stage/deb-smoke/usr/share/applications/minipi.desktop"
+          mkdir "$stage/appimage-smoke"
+          cd "$stage/appimage-smoke"
+          "$stage"/MiniPi-*-linux-x86_64.AppImage --appimage-extract
+          python3 "$GITHUB_WORKSPACE/packaging/distribute.py" --verify squashfs-root
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: MiniPi-internal-${{ matrix.native }}
+          path: |
+            target/distribution/minipi-only/${{ matrix.native }}/*.dmg
+            target/distribution/minipi-only/${{ matrix.native }}/*.deb
+            target/distribution/minipi-only/${{ matrix.native }}/*.AppImage
+            target/distribution/minipi-only/${{ matrix.native }}/*SHA256SUMS
+            target/distribution/minipi-only/${{ matrix.native }}/build-provenance.json
+            target/distribution/minipi-only/${{ matrix.native }}/ldd.txt
+          if-no-files-found: warn

@@ -9,7 +9,7 @@ fn visible_frame_padding_acquires_the_retained_content_sized_editor(cx: &mut Tes
     for _ in 0..4 {
         paint(&panel, cx);
     }
-    let editor = panel.read_with(cx, |panel, _| panel.composer.clone());
+    let editor = panel.read_with(cx, |panel, _| panel.composer_state.composer.clone());
     let click = cx.update(|window, cx| {
         let frame = window.find("session-composer-column").bounds();
         let click = gpui_kit::point(frame.left() + px(24.), frame.top() + px(24.));
@@ -28,7 +28,10 @@ fn visible_frame_padding_acquires_the_retained_content_sized_editor(cx: &mut Tes
         assert!(panel.read(cx).composer_focus_handle(cx).is_focused(window));
         window.input("frame click", cx);
         assert_eq!(editor.read(cx).value(), "frame click");
-        assert_eq!(panel.read(cx).composer.entity_id(), editor.entity_id());
+        assert_eq!(
+            panel.read(cx).composer_state.composer.entity_id(),
+            editor.entity_id()
+        );
         let frame = window.find("session-composer-column").bounds();
         let first = editor.read(cx).range_to_bounds(&(0..0)).unwrap();
         assert!(first.top() - frame.top() <= px(16.));
@@ -42,7 +45,7 @@ fn newline_growth_caps_scrolls_and_shrinks_without_replacing_editor(cx: &mut Tes
     for _ in 0..4 {
         paint(&panel, cx);
     }
-    let editor = panel.read_with(cx, |panel, _| panel.composer.clone());
+    let editor = panel.read_with(cx, |panel, _| panel.composer_state.composer.clone());
     let target = gpui_kit::ElementId::from(("input", editor.entity_id()));
     cx.update(|window, cx| {
         window.click(target.clone(), cx);
@@ -70,7 +73,10 @@ fn newline_growth_caps_scrolls_and_shrinks_without_replacing_editor(cx: &mut Tes
         assert_eq!(window.find(target.clone()).bounds().size.height, initial);
         let frame = window.find("session-composer-column").bounds();
         assert!(editor.read(cx).input_bounds().top() - frame.top() <= px(16.));
-        assert_eq!(panel.read(cx).composer.entity_id(), editor.entity_id());
+        assert_eq!(
+            panel.read(cx).composer_state.composer.entity_id(),
+            editor.entity_id()
+        );
     });
 }
 
@@ -78,7 +84,7 @@ fn newline_growth_caps_scrolls_and_shrinks_without_replacing_editor(cx: &mut Tes
 fn long_tokens_reflow_at_real_pane_width_without_mutating_source(cx: &mut TestAppContext) {
     let (_, panel, cx) = setup(cx, 2);
     activate(&panel, true, cx);
-    let editor = panel.read_with(cx, |panel, _| panel.composer.clone());
+    let editor = panel.read_with(cx, |panel, _| panel.composer_state.composer.clone());
     let target = gpui_kit::ElementId::from(("input", editor.entity_id()));
     for value in ["x".repeat(160), "中文".repeat(80)] {
         for _ in 0..4 {
@@ -123,7 +129,10 @@ fn long_tokens_reflow_at_real_pane_width_without_mutating_source(cx: &mut TestAp
                     assert!(glyph.right() <= frame.right() - right + px(1.));
                 }
                 heights.push(window.find(target.clone()).bounds().size.height);
-                assert_eq!(panel.read(cx).composer.entity_id(), editor.entity_id());
+                assert_eq!(
+                    panel.read(cx).composer_state.composer.entity_id(),
+                    editor.entity_id()
+                );
             });
         }
         assert!(heights[1] > heights[0]);

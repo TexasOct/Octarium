@@ -41,6 +41,7 @@ mod controller_settings;
 mod history_preview;
 mod initialization;
 mod inspection;
+mod native_commands;
 mod preparation;
 mod preparation_admission;
 mod presentation;

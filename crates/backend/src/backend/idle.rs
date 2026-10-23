@@ -22,6 +22,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .sessions
             .get(id)
             .is_none_or(|resource| resource.has_retained_work())
+            || self.state.native_commands.contains_key(id)
             || self.state.prompts.contains_key(id)
             || self.state.preparations.owns_session(id)
             || self.state.queue_controls.contains_key(id)

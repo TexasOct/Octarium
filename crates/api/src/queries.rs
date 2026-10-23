@@ -4,6 +4,12 @@ use minipi_domain::workspace::WorkspaceFileId;
 #[derive(Clone, Debug)]
 pub enum Query {
     Registry,
+    SessionCommandCatalog {
+        session: SessionKey,
+    },
+    SessionCommands {
+        session: SessionKey,
+    },
     DiscoverSessions {
         workspace: WorkspaceKey,
     },
@@ -55,6 +61,8 @@ pub enum Query {
 #[derive(Clone, Debug)]
 pub enum QueryResult {
     Registry(RegistrySnapshot),
+    SessionCommands(Vec<String>),
+    SessionCommandCatalog(Vec<SessionCommand>),
     Sessions(Vec<SessionRecord>),
     Session(Box<SessionSnapshot>),
     History(minipi_domain::session::history::HistoryBatch),
@@ -76,4 +84,22 @@ pub enum QueryResult {
     ReleaseValidated(ReleasePreparation),
     ReleaseProgress(ReleaseProgress),
     RequestOutcome(crate::requests::RetainedOutcome),
+}
+
+/// Actual resource command metadata reported by Pi, without native UI actions.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SessionCommand {
+    pub name: String,
+    pub description: Option<String>,
+    pub source: String,
+}
+
+impl From<&str> for SessionCommand {
+    fn from(name: &str) -> Self {
+        Self {
+            name: name.into(),
+            description: None,
+            source: "extension".into(),
+        }
+    }
 }

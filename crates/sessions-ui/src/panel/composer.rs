@@ -5,12 +5,12 @@ use super::{
 };
 use super::{SessionNotice, SessionPanel};
 use crate::i18n::message::{MessageId, UiText};
-use gpui_kit::Focusable as _;
 use gpui_kit::component::StyledExt as _;
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::px;
+use gpui_kit::{Focusable as _, IntoElement as _};
 use gpui_kit::{InteractiveElement as _, ParentElement as _, Styled as _, TestSupportExt as _};
 use minipi_ui::components::controls::icon_action;
 
@@ -63,14 +63,14 @@ impl SessionPanel {
     /// keyboard routing. Callers use the panel's own focus method when making
     /// this handle active.
     pub fn composer_focus_handle(&self, cx: &gpui_kit::App) -> gpui_kit::FocusHandle {
-        self.composer.read(cx).focus_handle(cx)
+        self.composer_state.composer.read(cx).focus_handle(cx)
     }
 
     /// Reads the current editor without changing its focus or retained identity.
     pub fn composer_snapshot(&self, cx: &gpui_kit::App) -> super::ComposerSnapshot {
-        let composer = self.composer.read(cx);
+        let composer = self.composer_state.composer.read(cx);
         super::ComposerSnapshot {
-            identity: self.composer.entity_id(),
+            identity: self.composer_state.composer.entity_id(),
             text: composer.value().to_string(),
             selection: composer.selected_range(),
             cursor: composer.cursor(),
@@ -101,9 +101,11 @@ impl SessionPanel {
     /// Flushes only input that changed since the last resource synchronization.
     /// The write deliberately does not notify other observers on every keystroke.
     pub(super) fn store_draft(&mut self, cx: &mut Context<Self>) -> bool {
-        let value = self.composer.read(cx).value().to_string();
+        let value = self.composer_state.composer.read(cx).value().to_string();
         self.resource.update(cx, |resource, _| {
-            self.draft_binding.save(&value, resource.drafts_mut())
+            self.composer_state
+                .draft_binding
+                .save(&value, resource.drafts_mut())
         })
     }
 
@@ -113,8 +115,9 @@ impl SessionPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.composer.read(cx).value().as_ref() != value {
-            self.composer
+        if self.composer_state.composer.read(cx).value().as_ref() != value {
+            self.composer_state
+                .composer
                 .update(cx, |composer, cx| composer.set_value(value, window, cx));
         }
     }
@@ -123,13 +126,16 @@ impl SessionPanel {
     /// A pending user edit wins over an asynchronous update to the same slot.
     pub(super) fn load_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let slot = Self::draft_slot(self.resource.read(cx));
-        let source = self.draft_binding.slot();
-        let editor = self.composer.read(cx).value().to_string();
+        let source = self.composer_state.draft_binding.slot();
+        let editor = self.composer_state.composer.read(cx).value().to_string();
         let replacement = self.resource.update(cx, |resource, _| {
-            self.draft_binding
+            self.composer_state
+                .draft_binding
                 .reconcile(slot, &editor, resource.drafts_mut())
         });
-        if source != DraftSlot::Prompt && self.draft_binding.slot() == DraftSlot::Prompt {
+        if source != DraftSlot::Prompt
+            && self.composer_state.draft_binding.slot() == DraftSlot::Prompt
+        {
             self.transfer_pending_images(source);
         }
         if let Some(value) = replacement {
@@ -143,14 +149,18 @@ impl SessionPanel {
     /// and surfaces the refusal instead of silently discarding the text.
     pub(crate) fn submit_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.store_draft(cx);
-        let submitted_slot = self.draft_binding.slot();
-        let prompt = self.composer.read(cx).value().to_string();
+        let submitted_slot = self.composer_state.draft_binding.slot();
+        let prompt = self.composer_state.composer.read(cx).value().to_string();
         let images = self
             .resource
             .read(cx)
             .draft_images(submitted_slot.image_mode())
             .to_vec();
-        if self.queue_busy
+        if self.submit_native(&prompt, &images, window, cx) {
+            return;
+        }
+        if self.composer_state.native_pending
+            || self.queue_busy
             || self.attachments_loading()
             || (prompt.trim().is_empty() && images.is_empty())
         {
@@ -190,23 +200,27 @@ impl SessionPanel {
                     Vec::new(),
                 );
             });
-            let editor = self.composer.read(cx).value().to_string();
-            if let Some(value) = self
-                .draft_binding
-                .accepted(submitted_slot, &prompt, &editor)
+            let editor = self.composer_state.composer.read(cx).value().to_string();
+            if let Some(value) =
+                self.composer_state
+                    .draft_binding
+                    .accepted(submitted_slot, &prompt, &editor)
             {
                 self.set_composer_value(value, window, cx);
             }
             self.load_draft(window, cx);
         } else {
-            let editor = self.composer.read(cx).value().to_string();
+            let editor = self.composer_state.composer.read(cx).value().to_string();
             let restored = self.resource.update(cx, |resource, _| {
                 let drafts = resource.drafts_mut();
-                self.draft_binding.save(&editor, drafts);
+                self.composer_state.draft_binding.save(&editor, drafts);
                 drafts.restore_payload(submitted_slot.image_mode(), prompt.clone(), images.clone());
                 drafts.draft(submitted_slot.image_mode()).to_owned()
             });
-            let value = self.draft_binding.refused(submitted_slot, restored);
+            let value = self
+                .composer_state
+                .draft_binding
+                .refused(submitted_slot, restored);
             self.set_composer_value(value, window, cx);
             self.load_draft(window, cx);
             self.notice = Some(SessionNotice::error(UiText::message(
@@ -223,176 +237,459 @@ impl SessionPanel {
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
         let resource = self.resource.read(cx);
-        let focus = tokens.focus;
         // Transcript presentation can stream a background notification while
         // the parent is idle. Only runtime ownership authorizes Stop.
         let active_generation = resource.uses_queue_drafts();
         let attachments_loading = self.attachments_loading();
         let has_draft = attachments_loading
-            || !self.composer.read(cx).value().trim().is_empty()
+            || !self
+                .composer_state
+                .composer
+                .read(cx)
+                .value()
+                .trim()
+                .is_empty()
             || !resource
-                .draft_images(self.draft_binding.slot().image_mode())
+                .draft_images(self.composer_state.draft_binding.slot().image_mode())
                 .is_empty();
         let send_enabled = has_draft && !attachments_loading;
-        composer_spacing()
-            .v_flex()
-            .gap(theme::spacing::XS)
-            .child(self.render_queue_cards(tokens, cx))
-            .child(
-                composer_input_frame(tokens)
-                    .id("session-composer-column")
-                    .test_support()
-                    .on_drop::<gpui_kit::ExternalPaths>(
-                        cx.listener(|panel, paths, _, cx| panel.drop_images(paths, cx)),
-                    )
-                    .drag_over::<gpui_kit::ExternalPaths>(move |style, _, _, _| {
-                        style.border_color(focus)
-                    })
-                    .when(
-                        self.composer
-                            .read(cx)
-                            .presentation()
-                            .focus_handle()
-                            .is_focused(window),
-                        |frame| frame.border_color(tokens.focus),
-                    )
-                    .when_some(self.render_attachments(tokens, cx), |frame, attachments| {
-                        frame.child(attachments)
-                    })
-                    .child(
-                        // Observed so tests can measure the Kit input frame the
-                        // production composer actually mounts. The wrapper is a
-                        // plain full-width block, so it adds no layout of its own.
-                        div()
-                            .id("session-composer-input")
-                            .test_support()
-                            .capture_any_mouse_down(|_, window, cx| {
-                                minipi_ui::components::selector::dismiss_before_input(window, cx);
-                            })
-                            .on_mouse_down(
-                                gpui_kit::MouseButton::Left,
-                                cx.listener(|panel, _, window, cx| {
-                                    panel
-                                        .composer
-                                        .read(cx)
-                                        .presentation()
-                                        .focus_handle()
-                                        .focus(window, cx);
-                                }),
-                            )
-                            .w_full()
-                            .min_w_0()
-                            .child(
-                                Textarea::new(&self.composer)
-                                    .with_size(layout::COMPOSER_SIZE)
-                                    // Match wrapping and painted CoreText metrics,
-                                    // including after a live UI-font change.
-                                    .font_family(theme::fonts::reading_family(cx))
-                                    // Kit centers a content-sized editor in its
-                                    // minimum frame unless alignment is explicit.
-                                    .items_start()
-                                    .min_h(theme::sizing::TEXTAREA_HEIGHT)
-                                    .max_h(layout::COMPOSER_MAX_HEIGHT)
-                                    .w_full()
-                                    .min_w_0()
-                                    .pl(layout::composer_input_padding()
-                                        + layout::COMPOSER_WRAP_RESERVE / 2.)
-                                    .pr((layout::composer_input_padding()
-                                        - layout::COMPOSER_WRAP_RESERVE / 2.)
-                                        .max(px(0.)))
-                                    .appearance(false)
-                                    .bordered(false)
-                                    .on_paste({
-                                        let weak = cx.weak_entity();
-                                        move |item, _, cx| {
-                                            weak.update(cx, |panel, cx| {
-                                                panel.paste_images(item, cx)
-                                            })
-                                            .unwrap_or(false)
-                                        }
-                                    })
-                                    .aria_label(self.text(MessageId::SessionMessagePi)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .justify_between()
-                            .flex_wrap()
-                            .gap(theme::spacing::SM)
-                            .px(layout::composer_toolbar_padding())
-                            .pb(theme::spacing::SM)
-                            .child(
-                                div()
-                                    .h_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex_wrap()
-                                    .gap(theme::spacing::SM)
-                                    .child(
-                                        icon_action(
-                                            "session-attach-images",
-                                            gpui_kit::assets::IconName::Paperclip,
-                                            self.text(MessageId::SessionAttachImages),
-                                        )
-                                        .small()
-                                        .on_click(
-                                            cx.listener(|panel, _, _, cx| panel.select_images(cx)),
-                                        ),
-                                    )
-                                    .child(self.render_model_control(cx))
-                                    .child(self.render_thinking_control(cx))
-                                    .child(self.render_context_control(cx)),
-                            )
-                            .child(
-                                div()
-                                    .h_flex()
-                                    .flex_shrink_0()
-                                    .gap(theme::spacing::SM)
-                                    .when(active_generation, |this| {
-                                        this.child(
-                                            Button::new("session-stop")
-                                                .danger()
-                                                .outline()
-                                                .small()
-                                                .icon(IconName::Close)
-                                                .tooltip(self.text(MessageId::SessionStop))
-                                                .accessibility_label(
-                                                    self.text(MessageId::SessionStopAccessibility),
-                                                )
-                                                .on_click(cx.listener(|panel, _, _, cx| {
-                                                    panel.request_stop(cx)
-                                                })),
-                                        )
-                                    })
-                                    .when(has_draft || !active_generation, |actions| {
-                                        actions.child(
-                                            Button::new("session-composer-send")
-                                                .primary()
-                                                .outline()
-                                                .small()
-                                                .icon(IconName::ArrowUp)
-                                                .tooltip(self.text(if active_generation {
-                                                    MessageId::SessionQueueAddHint
-                                                } else {
-                                                    MessageId::SessionSendHint
-                                                }))
-                                                .accessibility_label(self.text(
-                                                    if active_generation {
-                                                        MessageId::SessionQueueAdd
-                                                    } else {
-                                                        MessageId::SessionSendAccessibility
-                                                    },
-                                                ))
-                                                .disabled(!send_enabled || self.queue_busy)
-                                                .on_click(cx.listener(|panel, _, window, cx| {
-                                                    panel.submit_draft(window, cx)
-                                                })),
-                                        )
-                                    }),
-                            ),
-                    ), // .child(self.render_settings_status(cx)),
+        render_composer(
+            ComposerRender {
+                editor: &self.composer_state.composer,
+                events: cx.weak_entity(),
+                locale: &self.locale,
+                active_generation,
+                has_draft,
+                send_enabled,
+                queue_busy: self.queue_busy,
+                completion: self.render_completion(tokens, cx).into_any_element(),
+                queue: self.render_queue_cards(tokens, cx).into_any_element(),
+                attachments: self
+                    .render_attachments(tokens, cx)
+                    .map(|view| view.into_any_element()),
+                model: self.render_model_control(cx).into_any_element(),
+                thinking: self.render_thinking_control(cx).into_any_element(),
+                context: self.render_context_control(cx),
+            },
+            tokens,
+            window,
+            cx,
+        )
+    }
+}
+
+impl SessionPanel {
+    pub(super) fn open_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use gpui_kit::{
+            AppContext as _,
+            component::{
+                WindowExt as _,
+                input::{Input, InputState},
+            },
+        };
+        if window.has_active_dialog(cx) {
+            return;
+        }
+        let input = cx.new(|cx| {
+            InputState::new(window, cx).default_value(
+                self.resource
+                    .read(cx)
+                    .summary()
+                    .name
+                    .clone()
+                    .unwrap_or_default(),
             )
+        });
+        let owner = cx.weak_entity();
+        let focus = self.composer_focus_handle(cx);
+        let input_focus = input.read(cx).focus_handle(cx);
+        let locale = self.locale.clone();
+        window.open_dialog(cx, move |dialog, window, cx| {
+            let tokens = MaterialTokens::current(cx);
+            let title = locale.text(MessageId::SessionRename);
+            let label = locale.text(MessageId::SessionRenameName);
+            let hint = locale.text(MessageId::SessionRenameHint);
+            let save_label = locale.text(MessageId::SessionRenameSave);
+            let cancel_label = locale.text(MessageId::SessionCancel);
+            input.update(cx, |input, cx| {
+                input.set_placeholder(
+                    locale.text(MessageId::AppSessionNamePlaceholder),
+                    window,
+                    cx,
+                );
+            });
+            let focused = input.read(cx).focus_handle(cx).is_focused(window);
+            let input = input.clone();
+            let input_for_dialog = input.clone();
+            let owner = owner.clone();
+            let focus = focus.clone();
+            let save_focus = focus.clone();
+            let cancel_focus = focus.clone();
+            type SaveRename = std::rc::Rc<dyn Fn(&mut Window, &mut gpui_kit::App) -> bool>;
+            let save: SaveRename = std::rc::Rc::new(move |_, cx| {
+                let name = input.read(cx).value().trim().to_owned();
+                if name.is_empty() {
+                    return false;
+                }
+                owner
+                    .update(cx, |panel, cx| {
+                        let accepted = panel
+                            .rename_sink
+                            .as_ref()
+                            .is_some_and(|sink| sink(&panel.session_id, name.clone(), cx));
+                        if !accepted {
+                            panel.notice = Some(SessionNotice::error(UiText::message(
+                                MessageId::SessionCommandRefused,
+                            )));
+                            cx.notify();
+                        }
+                        accepted
+                    })
+                    .unwrap_or(false)
+            });
+            let keyboard_save = save.clone();
+            let keyboard_focus = save_focus.clone();
+            let confirm_save = save.clone();
+            minipi_ui::components::dialog::surface(dialog, cx)
+                .w(px(440.))
+                .title(title)
+                // Default confirmation uses the same validation as the input
+                // and Save button, including refusal by the command owner.
+                .on_ok(move |_, window, cx| confirm_save(window, cx))
+                .on_close(move |_, window, cx| focus.focus(window, cx))
+                .child(
+                    div()
+                        .v_flex()
+                        .min_w_0()
+                        .gap(px(8.))
+                        .capture_action(move |action: &gpui_kit::base::input::Enter, window, cx| {
+                            if !action.shift {
+                                if keyboard_save(window, cx) {
+                                    window.close_dialog(cx);
+                                    keyboard_focus.focus(window, cx);
+                                }
+                                cx.stop_propagation();
+                            }
+                        })
+                        .child(div().text_size(px(13.)).font_medium().child(label.clone()))
+                        .child(
+                            Input::new(&input_for_dialog)
+                                .id("session-rename-input")
+                                .accessibility_id("session-rename-input")
+                                .aria_label(label)
+                                .appearance(false)
+                                .h(px(36.))
+                                .rounded(theme::shape::CONTROL)
+                                .border_1()
+                                .border_color(if focused {
+                                    tokens.primary
+                                } else {
+                                    tokens.outline_variant
+                                })
+                                .bg(tokens.surface_container)
+                                .text_color(tokens.on_surface),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .line_height(px(18.))
+                                .text_color(tokens.on_surface_variant)
+                                .child(hint),
+                        ),
+                )
+                .footer(
+                    div()
+                        .h_flex()
+                        .w_full()
+                        .justify_end()
+                        .gap(px(8.))
+                        .child(
+                            Button::new("cancel-session-rename")
+                                .ghost()
+                                .label(cancel_label)
+                                .on_click(move |_, window, cx| {
+                                    window.close_dialog(cx);
+                                    cancel_focus.focus(window, cx);
+                                }),
+                        )
+                        .child(
+                            Button::new("save-session-rename")
+                                .primary()
+                                .label(save_label)
+                                .on_click(move |_, window, cx| {
+                                    if save(window, cx) {
+                                        window.close_dialog(cx);
+                                        save_focus.focus(window, cx);
+                                    }
+                                }),
+                        ),
+                )
+        });
+        input_focus.focus(window, cx);
+    }
+}
+
+/// Borrowed editor input and already-composed auxiliary controls. Event listeners
+/// target the retained panel; submission keeps its single semantic owner.
+struct ComposerRender<'a> {
+    events: gpui_kit::WeakEntity<SessionPanel>,
+    editor: &'a gpui_kit::Entity<super::TextareaState>,
+    locale: &'a super::locale::SessionLocale,
+    active_generation: bool,
+    has_draft: bool,
+    send_enabled: bool,
+    queue_busy: bool,
+    completion: gpui_kit::AnyElement,
+    queue: gpui_kit::AnyElement,
+    attachments: Option<gpui_kit::AnyElement>,
+    model: gpui_kit::AnyElement,
+    thinking: gpui_kit::AnyElement,
+    context: gpui_kit::AnyElement,
+}
+
+fn render_composer(
+    input: ComposerRender<'_>,
+    tokens: &MaterialTokens,
+    window: &Window,
+    cx: &mut Context<SessionPanel>,
+) -> gpui_kit::Div {
+    let ComposerRender {
+        events,
+        editor,
+        locale,
+        active_generation,
+        has_draft,
+        send_enabled,
+        queue_busy,
+        completion,
+        queue,
+        attachments,
+        model,
+        thinking,
+        context,
+    } = input;
+    let focus = tokens.focus;
+    composer_spacing()
+        .v_flex()
+        .gap(theme::spacing::XS)
+        .capture_key_down(
+            cx.listener(|panel, event: &gpui_kit::KeyDownEvent, window, cx| {
+                panel.completion_key(event, window, cx)
+            }),
+        )
+        .capture_action(
+            cx.listener(|panel, _: &gpui_kit::base::input::MoveUp, window, cx| {
+                panel.completion_action("up", window, cx)
+            }),
+        )
+        .capture_action(
+            cx.listener(|panel, _: &gpui_kit::base::input::MoveDown, window, cx| {
+                panel.completion_action("down", window, cx)
+            }),
+        )
+        .capture_action(cx.listener(
+            |panel, _: &gpui_kit::base::input::IndentInline, window, cx| {
+                panel.completion_action("tab", window, cx)
+            },
+        ))
+        .capture_action(
+            cx.listener(|panel, _: &gpui_kit::base::input::Escape, window, cx| {
+                panel.completion_action("escape", window, cx)
+            }),
+        )
+        .capture_action(
+            cx.listener(|panel, action: &gpui_kit::base::input::Enter, window, cx| {
+                if !action.shift {
+                    panel.completion_action("enter", window, cx);
+                }
+            }),
+        )
+        .child(completion)
+        .child(queue)
+        .child(
+            composer_input_frame(tokens)
+                .id("session-composer-column")
+                .test_support()
+                .on_drop::<gpui_kit::ExternalPaths>(
+                    cx.listener(|panel, paths, _, cx| panel.drop_images(paths, cx)),
+                )
+                .drag_over::<gpui_kit::ExternalPaths>(move |style, _, _, _| {
+                    style.border_color(focus)
+                })
+                .when(
+                    editor
+                        .read(cx)
+                        .presentation()
+                        .focus_handle()
+                        .is_focused(window),
+                    |frame| frame.border_color(tokens.focus),
+                )
+                .when_some(attachments, |frame, attachments| frame.child(attachments))
+                .child(
+                    // Observed so tests can measure the Kit input frame the
+                    // production composer actually mounts. The wrapper is a
+                    // plain full-width block, so it adds no layout of its own.
+                    div()
+                        .id("session-composer-input")
+                        .test_support()
+                        .capture_any_mouse_down(|_, window, cx| {
+                            minipi_ui::components::selector::dismiss_before_input(window, cx);
+                        })
+                        .on_mouse_down(
+                            gpui_kit::MouseButton::Left,
+                            cx.listener(|panel, _, window, cx| {
+                                panel
+                                    .composer_state
+                                    .composer
+                                    .read(cx)
+                                    .presentation()
+                                    .focus_handle()
+                                    .focus(window, cx);
+                            }),
+                        )
+                        .w_full()
+                        .min_w_0()
+                        .child(
+                            Textarea::new(editor)
+                                .with_size(layout::COMPOSER_SIZE)
+                                // Match wrapping and painted CoreText metrics,
+                                // including after a live UI-font change.
+                                .font_family(theme::fonts::reading_family(cx))
+                                // Kit centers a content-sized editor in its
+                                // minimum frame unless alignment is explicit.
+                                .items_start()
+                                .min_h(theme::sizing::TEXTAREA_HEIGHT)
+                                .max_h(layout::COMPOSER_MAX_HEIGHT)
+                                .w_full()
+                                .min_w_0()
+                                .pl(layout::composer_input_padding()
+                                    + layout::COMPOSER_WRAP_RESERVE / 2.)
+                                .pr((layout::composer_input_padding()
+                                    - layout::COMPOSER_WRAP_RESERVE / 2.)
+                                    .max(px(0.)))
+                                .appearance(false)
+                                .bordered(false)
+                                .on_paste({
+                                    let weak = events;
+                                    move |item, _, cx| {
+                                        weak.update(cx, |panel, cx| panel.paste_images(item, cx))
+                                            .unwrap_or(false)
+                                    }
+                                })
+                                .aria_label(locale.text(MessageId::SessionMessagePi)),
+                        ),
+                )
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .justify_between()
+                        .flex_wrap()
+                        .gap(theme::spacing::SM)
+                        .px(layout::composer_toolbar_padding())
+                        .pb(theme::spacing::SM)
+                        .child(
+                            div()
+                                .h_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .flex_wrap()
+                                .gap(theme::spacing::SM)
+                                .child(
+                                    icon_action(
+                                        "session-attach-images",
+                                        gpui_kit::assets::IconName::Paperclip,
+                                        locale.text(MessageId::SessionAttachImages),
+                                    )
+                                    .small()
+                                    .on_click(cx.listener(
+                                        |panel, _, window, cx| {
+                                            panel.composer_event(ComposerEvent::Attach, window, cx)
+                                        },
+                                    )),
+                                )
+                                .child(model)
+                                .child(thinking)
+                                .child(context),
+                        )
+                        .child(
+                            div()
+                                .h_flex()
+                                .flex_shrink_0()
+                                .gap(theme::spacing::SM)
+                                .when(active_generation, |this| {
+                                    this.child(
+                                        Button::new("session-stop")
+                                            .danger()
+                                            .outline()
+                                            .small()
+                                            .icon(IconName::Close)
+                                            .tooltip(locale.text(MessageId::SessionStop))
+                                            .accessibility_label(
+                                                locale.text(MessageId::SessionStopAccessibility),
+                                            )
+                                            .on_click(cx.listener(|panel, _, window, cx| {
+                                                panel.composer_event(
+                                                    ComposerEvent::Stop,
+                                                    window,
+                                                    cx,
+                                                )
+                                            })),
+                                    )
+                                })
+                                .when(has_draft || !active_generation, |actions| {
+                                    actions.child(
+                                        Button::new("session-composer-send")
+                                            .primary()
+                                            .outline()
+                                            .small()
+                                            .icon(IconName::ArrowUp)
+                                            .tooltip(locale.text(if active_generation {
+                                                MessageId::SessionQueueAddHint
+                                            } else {
+                                                MessageId::SessionSendHint
+                                            }))
+                                            .accessibility_label(locale.text(
+                                                if active_generation {
+                                                    MessageId::SessionQueueAdd
+                                                } else {
+                                                    MessageId::SessionSendAccessibility
+                                                },
+                                            ))
+                                            .disabled(!send_enabled || queue_busy)
+                                            .on_click(cx.listener(|panel, _, window, cx| {
+                                                panel.composer_event(
+                                                    ComposerEvent::Submit,
+                                                    window,
+                                                    cx,
+                                                )
+                                            })),
+                                    )
+                                }),
+                        ),
+                ),
+        )
+}
+
+/// User intents from the composer surface. Admission and draft mutation remain
+/// with the retained panel rather than the borrowed render input.
+enum ComposerEvent {
+    Submit,
+    Stop,
+    Attach,
+}
+
+impl SessionPanel {
+    fn composer_event(
+        &mut self,
+        event: ComposerEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            ComposerEvent::Submit => self.submit_draft(window, cx),
+            ComposerEvent::Stop => self.request_stop(cx),
+            ComposerEvent::Attach => self.select_images(cx),
+        }
     }
 }

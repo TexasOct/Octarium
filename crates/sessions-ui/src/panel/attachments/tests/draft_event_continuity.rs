@@ -38,9 +38,15 @@ fn background_message_interleaving_keeps_pending_image_job_and_exact_payload_own
         cx.run_until_parked();
         paint(&panel, cx);
         panel.read_with(cx, |p, _| {
-            assert_eq!(p.draft_binding.slot(), DraftSlot::Prompt);
+            assert_eq!(p.composer_state.draft_binding.slot(), DraftSlot::Prompt);
             assert!(p.attachments_loading());
-            let job = p.attachments.jobs.iter().find(|job| job.id == id).unwrap();
+            let job = p
+                .composer_state
+                .attachments
+                .jobs
+                .iter()
+                .find(|job| job.id == id)
+                .unwrap();
             assert_eq!(job.slot, DraftSlot::Prompt);
             assert!(job.retained.is_none());
         });

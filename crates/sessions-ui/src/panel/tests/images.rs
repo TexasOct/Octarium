@@ -70,7 +70,9 @@ fn disclosure(
     cx: &mut VisualTestContext,
 ) -> String {
     panel.read_with(cx, |panel, _| {
-        panel.presentation.borrow().rows[index].key.disclosure()
+        panel.transcript.presentation.borrow().rows[index]
+            .key
+            .disclosure()
     })
 }
 
@@ -81,6 +83,7 @@ fn prepared_image(
     panel
         .read_with(cx, |panel, _| {
             panel
+                .transcript
                 .presentation
                 .borrow()
                 .rows
@@ -98,7 +101,9 @@ fn prepared_image(
 }
 
 fn wheel(panel: &Entity<super::SessionPanel>, delta: f32, cx: &mut VisualTestContext) {
-    let viewport = panel.read_with(cx, |panel, cx| panel.scroller.read(cx).viewport_bounds());
+    let viewport = panel.read_with(cx, |panel, cx| {
+        panel.transcript.scroller.read(cx).viewport_bounds()
+    });
     cx.simulate_event(gpui_kit::ScrollWheelEvent {
         position: viewport.center(),
         delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(

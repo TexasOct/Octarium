@@ -1,7 +1,14 @@
 /target
 
 # Local agent settings and session artifacts
-.agents/
+/.agents/*
+!/.agents/skills/
+/.agents/skills/*
+!/.agents/skills/gpui-kit/
+!/.agents/skills/gpui-kit-design-guides/
+!/.agents/skills/README.md
+!/.agents/skills/LICENSE-APACHE
+!/.agents/skills/LICENSE-DOCS.md
 .pi/
 
 /.pi/teams/state/
@@ -13,3 +20,15 @@
 !/.pi/teams/graphs/
 
 .DS_Store
+
+/packaging/__pycache__/
+
+/.crew/
+/.crew
+!.crew/artifacts/
+!.crew/graphs/
+!.crew/artifacts/.gitkeep
+!.crew/graphs/.gitkeep
+
+perf/
+bench/

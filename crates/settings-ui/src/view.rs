@@ -1,16 +1,17 @@
 use crate::{PreferenceChange, SettingsIntent, SettingsState};
+use gpui_kit::AppContext as _;
 use gpui_kit::StatefulInteractiveElement;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::input::EditorState;
 use gpui_kit::component::Icon;
-use gpui_kit::component::Selectable;
 use gpui_kit::component::StyledExt as _;
-use gpui_kit::component::WindowExt;
-use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{Sizable as _, WindowExt};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Context, InteractiveElement, IntoElement, ParentElement, Render, Styled, TestSupportExt,
-    Window, div, px,
+    BoxShadow, Context, Focusable as _, InteractiveElement, IntoElement, ParentElement, Render,
+    Styled, TestSupportExt, Window, div, px,
 };
 use gpui_kit::{Entity, Subscription};
 use minipi_domain::settings::appearance::AppearancePreference;
@@ -44,6 +45,7 @@ type PreferenceSink = Box<dyn FnMut(PreferenceChange, &mut Window, &mut Context<
 pub struct SettingsView {
     state: SettingsState,
     page: SettingsPage,
+    content_scroll: gpui_kit::ScrollHandle,
     fonts: [Selector<Option<String>>; 4],
     locale_selector: Selector<LocalePreference>,
     names: Option<Vec<String>>,
@@ -55,6 +57,10 @@ pub struct SettingsView {
     syntax_selectors: [Selector<Option<String>>; 2],
     preview: Option<(Entity<EditorState>, EditorSyntax)>,
     preview_key: Option<(SyntaxAppearance, u64, u64)>,
+    navigation_focus: Option<[gpui_kit::FocusHandle; 6]>,
+    expanded: [bool; 2],
+    search: Option<Entity<InputState>>,
+    search_observer: Option<Subscription>,
     sink: PreferenceSink,
 }
 
@@ -65,6 +71,7 @@ impl SettingsView {
         Self {
             state: SettingsState::default(),
             page: SettingsPage::default(),
+            content_scroll: gpui_kit::ScrollHandle::new(),
             fonts: Default::default(),
             locale_selector: Default::default(),
             names: None,
@@ -76,6 +83,10 @@ impl SettingsView {
             syntax_selectors: Default::default(),
             preview: None,
             preview_key: None,
+            navigation_focus: None,
+            expanded: [true; 2],
+            search: None,
+            search_observer: None,
             sink: Box::new(sink),
         }
     }
@@ -134,6 +145,10 @@ impl SettingsView {
         // Each host-opened session starts at the first category; the previous
         // session's page does not leak into the next one.
         self.page = SettingsPage::default();
+        self.content_scroll = gpui_kit::ScrollHandle::new();
+        self.expanded = [true; 2];
+        self.search = None;
+        self.search_observer = None;
         self.prior_focus = window.focused(cx);
         let entity = cx.entity();
         let weak = cx.weak_entity();
@@ -195,6 +210,82 @@ impl SettingsView {
         });
     }
 
+    /// Appearance labels select a reset scope and jump within the shared list.
+    fn navigate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.page = match index {
+            0 | 2 => SettingsPage::Appearance,
+            1 | 5 => SettingsPage::Language,
+            3 => SettingsPage::Syntax,
+            4 => SettingsPage::Fonts,
+            _ => return,
+        };
+        self.expanded[usize::from(self.page == SettingsPage::Language)] = true;
+        match self.page {
+            SettingsPage::Appearance | SettingsPage::Language => {
+                self.content_scroll.set_offset(Default::default());
+            }
+            SettingsPage::Syntax => self.content_scroll.scroll_to_top_of_item(1),
+            SettingsPage::Fonts => self.content_scroll.scroll_to_top_of_item(2),
+        }
+        if let Some(focus) = &self.navigation_focus {
+            focus[index].focus(window, cx);
+        }
+        window.refresh();
+        cx.notify();
+    }
+
+    fn matches_search(&mut self, page: SettingsPage, query: &str) -> bool {
+        let keys: &[MessageId] = match page {
+            SettingsPage::Appearance => &[
+                MessageId::SettingsThemeColors,
+                MessageId::SettingsAppearanceHint,
+                MessageId::AppearanceHeading,
+                MessageId::AppearanceColorHeading,
+                MessageId::AppearanceLight,
+                MessageId::AppearanceDark,
+                MessageId::AppearanceSystem,
+                MessageId::ThemePresetTeal,
+                MessageId::ThemePresetCyan,
+                MessageId::ThemePresetBlue,
+                MessageId::ThemePresetIndigo,
+                MessageId::ThemePresetViolet,
+                MessageId::ThemePresetRose,
+                MessageId::ThemePresetAmber,
+                MessageId::ThemePresetGreen,
+            ],
+            SettingsPage::Syntax => &[
+                MessageId::SettingsCodeHighlighting,
+                MessageId::SettingsSyntaxHint,
+                MessageId::SyntaxLightTheme,
+                MessageId::SyntaxDarkTheme,
+                MessageId::SettingsSyntaxResources,
+                MessageId::SettingsSyntaxImport,
+                MessageId::SettingsSyntaxReload,
+            ],
+            SettingsPage::Fonts => &[
+                MessageId::SettingsFonts,
+                MessageId::SettingsFontsHint,
+                MessageId::SettingsFontUnified,
+                MessageId::SettingsFontUi,
+                MessageId::SettingsFontTerminal,
+                MessageId::SettingsFontFile,
+                MessageId::SettingsFontSystem,
+                MessageId::SettingsFontInherit,
+            ],
+            SettingsPage::Language => &[
+                MessageId::LocaleAccessibility,
+                MessageId::SettingsLanguageHint,
+                MessageId::LocaleSystemDefault,
+                MessageId::LocaleEnglish,
+                MessageId::LocaleChinese,
+            ],
+        };
+        query.is_empty()
+            || keys
+                .iter()
+                .any(|key| self.i18n.tr(*key, &[]).to_lowercase().contains(query))
+    }
+
     fn select(&mut self, intent: SettingsIntent, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(change) = self.state.select(intent) {
             (self.sink)(change, window, cx);
@@ -202,7 +293,7 @@ impl SettingsView {
         }
     }
 
-    /// "Reset page" clears only the current category's choices.
+    /// "Reset page" clears only the current leaf's choices.
     fn reset_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.page {
             SettingsPage::Appearance => {
@@ -285,123 +376,330 @@ impl Drop for SettingsView {
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = MaterialTokens::current(cx);
-        // Below 600 px the rail becomes a compact row above the page; the
+        // Below 600 px the rail stacks above the page; the
         // dialog itself keeps shrinking with the viewport.
         let narrow = window.viewport_size().width < px(600.);
+        // Explicit focus handles carry their own tab-stop metadata. Each level
+        // exposes only its selected tab to Tab; arrows move selection and focus.
+        let focus = self
+            .navigation_focus
+            .get_or_insert_with(|| std::array::from_fn(|_| cx.focus_handle()))
+            .clone();
+        let search_label = self.i18n.tr(MessageId::SettingsSearch, &[]);
+        if self.search.is_none() {
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder(search_label.clone()));
+            self.search_observer = Some(cx.subscribe(&input, |view, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    view.expanded = [true; 2];
+                    cx.notify();
+                }
+            }));
+            self.search = Some(input);
+        }
+        let search = self.search.as_ref().unwrap().clone();
+        search.update(cx, |input, cx| {
+            input.set_placeholder(search_label.clone(), window, cx)
+        });
+        let query = search.read(cx).value().trim().to_lowercase();
+        let search_focused = search.read(cx).focus_handle(cx).is_focused(window);
         let mut nav = div()
             .id("settings-categories")
             .test_support()
-            .role(gpui_kit::Role::TabList)
+            .v_flex()
             .gap(px(4.))
-            .p(px(12.))
+            .p(px(if narrow { 4. } else { 12. }))
             .bg(tokens.surface_container_low)
-            .when(narrow, |nav| nav.h_flex().w_full())
-            .when(!narrow, |nav| nav.v_flex().w(px(176.)).flex_none())
-            .on_key_down(
-                cx.listener(|view, event: &gpui_kit::KeyDownEvent, window, cx| {
-                    let pages = [
-                        SettingsPage::Appearance,
-                        SettingsPage::Syntax,
-                        SettingsPage::Fonts,
-                        SettingsPage::Language,
-                    ];
-                    let index = pages
-                        .iter()
-                        .position(|page| *page == view.page)
-                        .unwrap_or(0);
-                    let next = match event.keystroke.key.as_str() {
-                        "right" | "down" => (index + 1) % 4,
-                        "left" | "up" => (index + 3) % 4,
-                        "home" => 0,
-                        "end" => 3,
-                        _ => return,
-                    };
-                    view.page = pages[next];
-                    cx.stop_propagation();
-                    window.refresh();
-                    cx.notify();
-                }),
-            );
-        for (index, (page, key, icon)) in [
-            (
-                SettingsPage::Appearance,
-                MessageId::AppearanceHeading,
-                IconName::Palette,
-            ),
-            (
-                SettingsPage::Syntax,
-                MessageId::SettingsCodeHighlighting,
-                IconName::CodeXml,
-            ),
-            (
-                SettingsPage::Fonts,
-                MessageId::SettingsFonts,
-                IconName::Type,
-            ),
-            (
-                SettingsPage::Language,
-                MessageId::LocaleAccessibility,
-                IconName::Globe,
-            ),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let label = self.i18n.tr(key, &[]);
-            let selected = self.page == page;
-            nav = nav.child(
-                Button::new(format!("settings-page-{index}"))
-                    .role(gpui_kit::Role::Tab)
-                    .custom(
-                        ButtonCustomVariant::new(cx)
-                            .foreground(if selected {
-                                tokens.on_primary_container
-                            } else {
-                                tokens.on_surface
-                            })
-                            .hover(tokens.hover)
-                            .active(tokens.primary_container),
-                    )
-                    .accessibility_label(label.clone())
-                    // Kit centers a Button's own icon/label row. The category
-                    // menu starts both at the item's left padding instead, like
-                    // the design's `.settings-tab`, so this row carries the
-                    // content and stays full width to start at that edge in
-                    // both the vertical rail and the narrow horizontal row.
+            .flex_none()
+            .when(narrow, |nav| {
+                nav.w_full()
+                    .max_h(px(if window.viewport_size().height < px(400.) {
+                        80.
+                    } else {
+                        140.
+                    }))
+                    .overflow_y_scroll()
+            })
+            .when(!narrow, |nav| nav.w(px(210.)).h_full().overflow_y_scroll())
+            .child(
+                div()
+                    .id("settings-search")
+                    .test_support()
+                    .aria_label(search_label)
+                    .w_full()
+                    .min_w_0()
+                    .mb(px(if narrow { 0. } else { 8. }))
+                    .rounded(theme::shape::CONTROL)
+                    .bg(tokens.surface_container_high.alpha(0.35))
+                    .hover(|field| field.bg(tokens.surface_container_high.alpha(0.55)))
                     .child(
+                        Styled::h(
+                            Input::new(&search).small().appearance(false),
+                            px(if narrow { 32. } else { 36. }),
+                        )
+                        .px(px(10.))
+                        .rounded(theme::shape::CONTROL)
+                        .border_1()
+                        .border_color(if search_focused {
+                            tokens.primary
+                        } else {
+                            tokens.outline_variant.alpha(0.)
+                        })
+                        .text_color(tokens.on_surface)
+                        .prefix(
+                            Icon::new(IconName::Search)
+                                .size(px(13.))
+                                .text_color(tokens.on_surface_variant),
+                        )
+                        .cleanable(true),
+                    ),
+            );
+        let mut groups = div()
+            .w_full()
+            .min_w_0()
+            .gap(px(4.))
+            .when(narrow, |groups| groups.h_flex().items_start())
+            .when(!narrow, |groups| groups.v_flex());
+        let mut any_matches = false;
+        for (index, key, icon) in [
+            (0, MessageId::SettingsAppearance, IconName::Palette),
+            (1, MessageId::LocaleAccessibility, IconName::Globe),
+        ] {
+            let category_index = index;
+            let leaves: &[SettingsPage] = if index == 0 {
+                &[
+                    SettingsPage::Appearance,
+                    SettingsPage::Syntax,
+                    SettingsPage::Fonts,
+                ]
+            } else {
+                &[SettingsPage::Language]
+            };
+            if !leaves.iter().any(|leaf| self.matches_search(*leaf, &query)) {
+                continue;
+            }
+            any_matches = true;
+            let label = self.i18n.tr(key, &[]);
+            let selected = (self.page == SettingsPage::Language) == (index == 1);
+            let category = div()
+                .id(format!("settings-page-{index}"))
+                .test_support()
+                .role(gpui_kit::Role::Tab)
+                .aria_label(label.clone())
+                .aria_selected(selected)
+                .track_focus(&focus[index].clone().tab_index(0).tab_stop(selected))
+                .tab_index(0)
+                .tab_stop(selected)
+                .cursor_pointer()
+                .h_flex()
+                .items_center()
+                .h(px(if narrow { 28. } else { 44. }))
+                .px(px(12.))
+                .rounded(theme::shape::CONTROL)
+                .text_color(tokens.on_surface)
+                .hover(|tab| tab.bg(tokens.hover))
+                .when(
+                    focus[index].is_focused(window) && window.last_input_was_keyboard(),
+                    |tab| {
+                        tab.shadow(vec![
+                            BoxShadow::new(px(0.), px(0.), tokens.primary)
+                                .spread_radius(px(1.))
+                                .inset(),
+                        ])
+                    },
+                )
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .id(format!("settings-page-{index}-content"))
+                        .test_support()
+                        .h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .items_center()
+                        .gap(px(12.))
+                        .child(Icon::new(icon).size(px(18.)))
+                        .child(
+                            div()
+                                .id(format!("settings-page-{index}-label"))
+                                .test_support()
+                                .min_w_0()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .text_size(px(13.))
+                                .font_medium()
+                                .child(label),
+                        ),
+                )
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    view.navigate(index, window, cx);
+                }))
+                .on_key_down(cx.listener(
+                    move |view, event: &gpui_kit::KeyDownEvent, window, cx| {
+                        let next = match event.keystroke.key.as_str() {
+                            "right" | "down" | "left" | "up" => 1 - index,
+                            "home" => 0,
+                            "end" => 1,
+                            "enter" | "space" => index,
+                            _ => return,
+                        };
+                        view.navigate(next, window, cx);
+                        cx.stop_propagation();
+                    },
+                ));
+            let expanded = self.expanded[index];
+            let toggle_label = self.i18n.tr(
+                if expanded {
+                    MessageId::SettingsCollapse
+                } else {
+                    MessageId::SettingsExpand
+                },
+                &[],
+            );
+            let mut group = div()
+                .v_flex()
+                .min_w_0()
+                .when(narrow, |group| group.flex_1())
+                .child(
+                    div().h_flex().items_center().child(category).child(
+                        Button::new(format!("settings-toggle-{index}"))
+                            .ghost()
+                            .icon(if expanded {
+                                IconName::ChevronDown
+                            } else {
+                                IconName::ChevronRight
+                            })
+                            .accessibility_label(toggle_label)
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                view.expanded[index] = !view.expanded[index];
+                                cx.notify();
+                            })),
+                    ),
+                );
+            if !expanded {
+                groups = groups.child(group);
+                continue;
+            }
+            let mut sections = div()
+                .id(if index == 0 {
+                    "settings-appearance-children"
+                } else {
+                    "settings-language-children"
+                })
+                .test_support()
+                .role(gpui_kit::Role::TabList)
+                .v_flex()
+                .w_full()
+                .min_w_0()
+                .gap(px(2.));
+            for (index, key, leaf) in [
+                (2, MessageId::SettingsThemeColors, SettingsPage::Appearance),
+                (3, MessageId::SettingsCodeHighlighting, SettingsPage::Syntax),
+                (4, MessageId::SettingsFonts, SettingsPage::Fonts),
+                (5, MessageId::LocaleAccessibility, SettingsPage::Language),
+            ] {
+                if (index == 5) != (category_index == 1) || !self.matches_search(leaf, &query) {
+                    continue;
+                }
+                let selected = self.page == leaf;
+                let label = self.i18n.tr(key, &[]);
+                sections =
+                    sections.child(
                         div()
-                            .id(format!("settings-page-{index}-content"))
+                            .id(if index == 5 {
+                                "settings-language-leaf".to_owned()
+                            } else {
+                                format!("settings-section-{}", index - 2)
+                            })
                             .test_support()
-                            .h_flex()
+                            .role(gpui_kit::Role::Tab)
+                            .aria_label(label.clone())
+                            .aria_selected(selected)
+                            .track_focus(&focus[index].clone().tab_index(0).tab_stop(selected))
+                            .tab_index(0)
+                            .tab_stop(selected)
+                            .cursor_pointer()
                             .w_full()
                             .min_w_0()
-                            .items_center()
-                            .justify_start()
-                            .gap(px(12.))
-                            .child(Icon::new(icon).size(px(18.)))
-                            .child(
-                                div()
-                                    .id(format!("settings-page-{index}-label"))
-                                    .test_support()
-                                    .min_w_0()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    .text_size(px(13.))
-                                    .when(selected, |label| label.font_medium())
-                                    .child(label.clone()),
-                            ),
-                    )
-                    .h(px(44.))
-                    .px(px(12.))
-                    .rounded(theme::shape::CONTROL)
-                    .when(!narrow, |button| button.w_full())
-                    .when(narrow, |button| button.flex_1().min_w_0())
-                    .selected(selected)
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.page = page;
-                        window.refresh();
-                        cx.notify();
-                    })),
+                            .pl(px(30.))
+                            .pr(px(8.))
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .py(px(if narrow { 2. } else { 6. }))
+                            .rounded(theme::shape::CONTROL)
+                            .text_size(px(if narrow { 12. } else { 13. }))
+                            .when(narrow, |tab| tab.line_height(px(14.)))
+                            .text_color(tokens.on_surface_variant)
+                            .hover(|tab| tab.bg(tokens.hover))
+                            .when(
+                                focus[index].is_focused(window) && window.last_input_was_keyboard(),
+                                |tab| {
+                                    tab.shadow(vec![
+                                        BoxShadow::new(px(0.), px(0.), tokens.primary)
+                                            .spread_radius(px(1.))
+                                            .inset(),
+                                    ])
+                                },
+                            )
+                            .child(label)
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                view.navigate(index, window, cx)
+                            }))
+                            .on_key_down(cx.listener(
+                                move |view, event: &gpui_kit::KeyDownEvent, window, cx| {
+                                    let query = view
+                                        .search
+                                        .as_ref()
+                                        .map(|search| search.read(cx).value().trim().to_lowercase())
+                                        .unwrap_or_default();
+                                    let visible: Vec<usize> = [
+                                        (2, SettingsPage::Appearance),
+                                        (3, SettingsPage::Syntax),
+                                        (4, SettingsPage::Fonts),
+                                        (5, SettingsPage::Language),
+                                    ]
+                                    .into_iter()
+                                    .filter(|(candidate, leaf)| {
+                                        (*candidate == 5) == (index == 5)
+                                            && view.matches_search(*leaf, &query)
+                                    })
+                                    .map(|(candidate, _)| candidate)
+                                    .collect();
+                                    let Some(position) =
+                                        visible.iter().position(|candidate| *candidate == index)
+                                    else {
+                                        return;
+                                    };
+                                    let next = match event.keystroke.key.as_str() {
+                                        "right" | "down" => visible[(position + 1) % visible.len()],
+                                        "left" | "up" => {
+                                            visible[(position + visible.len() - 1) % visible.len()]
+                                        }
+                                        "home" => visible[0],
+                                        "end" => *visible.last().unwrap(),
+                                        "enter" | "space" => index,
+                                        _ => return,
+                                    };
+                                    view.navigate(next, window, cx);
+                                    cx.stop_propagation();
+                                },
+                            )),
+                    );
+            }
+            group = group.child(sections);
+            groups = groups.child(group);
+        }
+        nav = nav.child(groups);
+        if !any_matches {
+            let empty = self.i18n.tr(MessageId::SettingsSearchEmpty, &[]);
+            nav = nav.child(
+                div()
+                    .id("settings-search-empty")
+                    .test_support()
+                    .aria_label(empty.clone())
+                    .p(theme::spacing::SM)
+                    .text_color(tokens.on_surface_variant)
+                    .child(empty),
             );
         }
         let mut page = div()
@@ -410,14 +708,94 @@ impl Render for SettingsView {
             .flex_1()
             .min_w_0()
             .min_h_0()
+            .v_flex()
             .overflow_y_scroll()
-            .p(px(24.));
-        page = page.child(match self.page {
-            SettingsPage::Appearance => appearance::page(self, window, cx).into_any_element(),
-            SettingsPage::Syntax => syntax::page(self, window, cx).into_any_element(),
-            SettingsPage::Fonts => fonts::page(self, window, cx).into_any_element(),
-            SettingsPage::Language => locale::page(self, window, cx).into_any_element(),
-        });
+            .track_scroll(&self.content_scroll)
+            .p(px(if narrow { 12. } else { 24. }));
+        let category_title = self.i18n.tr(
+            if self.page == SettingsPage::Language {
+                MessageId::LocaleAccessibility
+            } else {
+                MessageId::SettingsAppearance
+            },
+            &[],
+        );
+        let mut category_heading = Some(
+            div()
+                .id("settings-category-title")
+                .test_support()
+                .role(gpui_kit::Role::Heading)
+                .aria_label(category_title.clone())
+                .text_size(theme::typography::TITLE_MEDIUM.size)
+                .font_semibold()
+                .pb(theme::spacing::MD)
+                .mb(theme::spacing::MD)
+                .border_b_1()
+                .border_color(tokens.outline_variant)
+                .child(category_title),
+        );
+        if self.page == SettingsPage::Language {
+            page = page.children(category_heading.take());
+            page = page.child(locale::page(self, window, cx));
+        } else {
+            // Direct scroll children are stable anchors. Every appearance leaf
+            // stays mounted, including its retained selectors and code preview.
+            for (index, title_key) in [
+                MessageId::SettingsThemeColors,
+                MessageId::SettingsCodeHighlighting,
+                MessageId::SettingsFonts,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let title = self.i18n.tr(title_key, &[]);
+                let mut section = div()
+                    .id(format!("settings-anchor-{index}"))
+                    .test_support()
+                    .v_flex()
+                    .flex_none()
+                    .w_full()
+                    .min_w_0()
+                    .when(index < 2, |section| {
+                        section
+                            .mb(px(24.))
+                            .pb(px(24.))
+                            .border_b_1()
+                            .border_color(tokens.outline_variant)
+                    })
+                    .when(index == 2, |section| {
+                        // Leave room for the last heading to reach the top too;
+                        // otherwise the scroll limit exposes the preceding leaf.
+                        section.min_h(gpui_kit::relative(1.))
+                    });
+                if index == 0 {
+                    section = section.children(category_heading.take());
+                }
+                if index != 1 {
+                    section = section.child(
+                        div()
+                            .id(if index == 0 {
+                                "settings-leaf-title"
+                            } else {
+                                "settings-fonts-title"
+                            })
+                            .test_support()
+                            .role(gpui_kit::Role::Heading)
+                            .aria_label(title.clone())
+                            .text_size(theme::typography::TITLE_MEDIUM.size)
+                            .font_semibold()
+                            .mb(theme::spacing::SM)
+                            .child(title),
+                    );
+                }
+                section = section.child(match index {
+                    0 => appearance::page(self, window, cx).into_any_element(),
+                    1 => syntax::page(self, window, cx).into_any_element(),
+                    _ => fonts::page(self, window, cx).into_any_element(),
+                });
+                page = page.child(section);
+            }
+        }
         if let Some(error) = &self.state.error {
             page = page.child(error.clone());
         }
@@ -433,6 +811,6 @@ impl Render for SettingsView {
             // page take its content height instead of the dialog body.
             .when(!narrow, |body| body.h_flex().items_stretch())
             .child(nav)
-            .child(page)
+            .child(div().v_flex().flex_1().min_w_0().min_h_0().child(page))
     }
 }

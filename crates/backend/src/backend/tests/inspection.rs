@@ -737,3 +737,406 @@ fn control_rechecks_epoch_before_dispatch_and_receipt_query_can_read_a_removed_n
         matches!(handle.try_poll().unwrap(), RequestPoll::Ready(Ok(CommandResult::ChildSteeringDispatched { request: returned, .. })) if returned == request)
     );
 }
+
+#[test]
+fn composer_command_discovery_is_a_real_generation_bound_read() {
+    let mut h = harness();
+    let key = open_and_attach(&mut h, "composer-commands");
+    seed(&mut h, &key);
+    let lease = h.worker.state.runtime.lease(&key.session).unwrap();
+    let before = h.command_count("prompt");
+    let handle = h
+        .backend
+        .query(Query::SessionCommands {
+            session: key.clone(),
+        })
+        .unwrap();
+    h.worker.run_once();
+    assert!(matches!(handle.try_poll().unwrap(), RequestPoll::Pending));
+    let receipt = h.issued("get_commands");
+    let raw = serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"agent","source":"extension"},{"name":"help","source":"prompt"}]}});
+    h.trace.lock().unwrap().events.push(RuntimeEvent {
+        session_id: key.session.clone(),
+        generation: lease.generation,
+        kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
+    });
+    h.drain_runtime();
+    assert!(
+        matches!(handle.try_poll().unwrap(), RequestPoll::Ready(Ok(QueryResult::SessionCommands(names))) if names == vec!["agent", "help"])
+    );
+    assert_eq!(h.command_count("prompt"), before);
+    let failure = h
+        .backend
+        .query(Query::SessionCommands {
+            session: key.clone(),
+        })
+        .unwrap();
+    h.worker.run_once();
+    h.worker.expire_command_discoveries();
+    h.worker.begin_retirement();
+    assert!(matches!(
+        failure.try_poll().unwrap(),
+        RequestPoll::Ready(Err(BackendError {
+            code: ErrorCode::Closed,
+            ..
+        }))
+    ));
+}
+
+#[test]
+fn composer_command_discovery_retries_runtime_contention_without_duplicate_dispatch() {
+    let mut h = harness();
+    let key = open_and_attach(&mut h, "composer-contention");
+    seed(&mut h, &key);
+    let runtime = h.worker.state.runtime.test_runtime();
+    let held = runtime.lock().unwrap();
+    let handle = h
+        .backend
+        .query(Query::SessionCommands {
+            session: key.clone(),
+        })
+        .unwrap();
+    h.worker.run_once();
+    assert!(matches!(handle.try_poll().unwrap(), RequestPoll::Pending));
+    assert_eq!(h.command_count("get_commands"), 0);
+    drop(held);
+    h.worker.expire_command_discoveries();
+    assert_eq!(h.command_count("get_commands"), 1);
+    h.worker.expire_command_discoveries();
+    assert_eq!(h.command_count("get_commands"), 1);
+    let lease = h.worker.state.runtime.lease(&key.session).unwrap();
+    let receipt = h.issued("get_commands");
+    let response = crate::pi::protocol::decode_record(
+        serde_json::json!({"type":"response", "id":receipt, "command":"get_commands", "success":true, "data":{"commands":[{"name":"skill:actual"}]}}),
+    );
+    h.trace.lock().unwrap().events.push(RuntimeEvent {
+        session_id: key.session.clone(),
+        generation: lease.generation,
+        kind: crate::pi::runtime::RuntimeEventKind::Record(response),
+    });
+    h.drain_runtime();
+    assert!(
+        matches!(handle.try_poll().unwrap(), RequestPoll::Ready(Ok(QueryResult::SessionCommands(names))) if names == vec!["skill:actual"])
+    );
+    assert_eq!(h.command_count("get_commands"), 1);
+}
+
+#[test]
+fn composer_command_discovery_contention_deadline_and_retirement_never_send_late() {
+    for retire in [false, true] {
+        let mut h = harness();
+        let key = open_and_attach(&mut h, "composer-expiry");
+        seed(&mut h, &key);
+        let runtime = h.worker.state.runtime.test_runtime();
+        let held = runtime.lock().unwrap();
+        let handle = h
+            .backend
+            .query(Query::SessionCommands { session: key })
+            .unwrap();
+        h.worker.run_once();
+        assert!(matches!(handle.try_poll().unwrap(), RequestPoll::Pending));
+        if retire {
+            h.worker.begin_retirement();
+        } else {
+            h.worker
+                .advance_command_discoveries(std::time::Instant::now() + Duration::from_secs(11));
+        }
+        let expected = if retire {
+            ErrorCode::Closed
+        } else {
+            ErrorCode::DeadlineExceeded
+        };
+        assert!(
+            matches!(handle.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == expected)
+        );
+        drop(held);
+        h.worker.expire_command_discoveries();
+        assert_eq!(h.command_count("get_commands"), 0);
+    }
+}
+
+#[test]
+fn composer_command_discovery_rechecks_actual_generation_before_retry() {
+    let mut h = harness();
+    let key = open_and_attach(&mut h, "composer-generation");
+    seed(&mut h, &key);
+    let runtime = h.worker.state.runtime.test_runtime();
+    let mut held = runtime.lock().unwrap();
+    let handle = h
+        .backend
+        .query(Query::SessionCommands {
+            session: key.clone(),
+        })
+        .unwrap();
+    h.worker.run_once();
+    assert!(matches!(handle.try_poll().unwrap(), RequestPoll::Pending));
+    *held.running.get_mut(&key.session).unwrap() += 1;
+    drop(held);
+    h.worker.expire_command_discoveries();
+    assert!(
+        matches!(handle.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::StaleGeneration)
+    );
+    assert_eq!(h.command_count("get_commands"), 0);
+}
+
+#[test]
+fn composer_command_discovery_ignores_foreign_generation_receipt_and_command() {
+    let mut h = harness();
+    let key = open_and_attach(&mut h, "composer-correlation");
+    seed(&mut h, &key);
+    let lease = h.worker.state.runtime.lease(&key.session).unwrap();
+    let handle = h
+        .backend
+        .query(Query::SessionCommands {
+            session: key.clone(),
+        })
+        .unwrap();
+    h.worker.run_once();
+    let receipt = h.issued("get_commands");
+    let response = |command| {
+        let crate::pi::protocol::DecodedRecord::Response(response) =
+            crate::pi::protocol::decode_record(
+                serde_json::json!({"type":"response", "id":receipt, "command":command, "success":true, "data":{"commands":[{"name":"actual"}]}}),
+            )
+        else {
+            panic!("response")
+        };
+        response
+    };
+    let actual = response("get_commands");
+    h.worker
+        .complete_command_discovery(&key.session, lease.generation + 1, &receipt, &actual);
+    h.worker.complete_command_discovery(
+        &SessionId("foreign".into()),
+        lease.generation,
+        &receipt,
+        &actual,
+    );
+    h.worker
+        .complete_command_discovery(&key.session, lease.generation, "foreign-receipt", &actual);
+    h.worker.complete_command_discovery(
+        &key.session,
+        lease.generation,
+        &receipt,
+        &response("get_state"),
+    );
+    assert!(matches!(handle.try_poll().unwrap(), RequestPoll::Pending));
+    h.worker
+        .complete_command_discovery(&key.session, lease.generation, &receipt, &actual);
+    assert!(
+        matches!(handle.try_poll().unwrap(), RequestPoll::Ready(Ok(QueryResult::SessionCommands(names))) if names == vec!["actual"])
+    );
+    h.worker
+        .complete_command_discovery(&key.session, lease.generation, &receipt, &actual);
+    assert_eq!(h.command_count("get_commands"), 1);
+}
+
+#[test]
+fn composer_command_discovery_mutation_busy_and_poison_are_terminal() {
+    for poison in [false, true] {
+        let mut h = harness();
+        let key = open_and_attach(&mut h, "composer-terminal");
+        if poison {
+            seed(&mut h, &key);
+            let runtime = h.worker.state.runtime.test_runtime();
+            let _ = std::thread::spawn(move || {
+                let _held = runtime.lock().unwrap();
+                panic!("poison fixture");
+            })
+            .join();
+        } // Without seed the initial prompt still owns the session.
+        let handle = h
+            .backend
+            .query(Query::SessionCommands { session: key })
+            .unwrap();
+        h.worker.run_once();
+        let expected = if poison {
+            ErrorCode::WorkerFailed
+        } else {
+            ErrorCode::Busy
+        };
+        assert!(
+            matches!(handle.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == expected)
+        );
+        h.worker.expire_command_discoveries();
+        assert_eq!(h.command_count("get_commands"), 0);
+    }
+}
+
+#[test]
+fn composer_command_discovery_contention_has_bounded_capacity() {
+    let mut h = harness();
+    let key = open_and_attach(&mut h, "composer-capacity");
+    seed(&mut h, &key);
+    let runtime = h.worker.state.runtime.test_runtime();
+    let held = runtime.lock().unwrap();
+    let mut handles = Vec::new();
+    for _ in 0..64 {
+        let handle = h
+            .backend
+            .query(Query::SessionCommands {
+                session: key.clone(),
+            })
+            .unwrap();
+        h.worker.run_once();
+        assert!(matches!(handle.try_poll().unwrap(), RequestPoll::Pending));
+        handles.push(handle);
+    }
+    let overflow = h
+        .backend
+        .query(Query::SessionCommands { session: key })
+        .unwrap();
+    h.worker.run_once();
+    assert!(
+        matches!(overflow.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Backpressure)
+    );
+    h.worker.begin_retirement();
+    drop(held);
+    h.worker.expire_command_discoveries();
+    assert_eq!(h.command_count("get_commands"), 0);
+}
+
+#[test]
+fn composer_command_discovery_retry_rechecks_lifecycle_and_transport_refusal() {
+    for close in [false, true] {
+        let mut h = harness();
+        let key = open_and_attach(&mut h, "composer-retry-refusal");
+        seed(&mut h, &key);
+        let lease = h.worker.state.runtime.lease(&key.session).unwrap();
+        let runtime = h.worker.state.runtime.test_runtime();
+        let mut held = runtime.lock().unwrap();
+        let handle = h
+            .backend
+            .query(Query::SessionCommands {
+                session: key.clone(),
+            })
+            .unwrap();
+        h.worker.run_once();
+        assert!(matches!(handle.try_poll().unwrap(), RequestPoll::Pending));
+        if close {
+            h.worker
+                .state
+                .runtime
+                .close_session(&key.session, Some(lease.generation));
+        } else {
+            held.send_error = Some(RuntimeCommandError::Backpressure {
+                session_id: key.session.clone(),
+                capacity: 1,
+            });
+        }
+        drop(held);
+        h.worker.expire_command_discoveries();
+        let expected = if close {
+            ErrorCode::Stopping
+        } else {
+            ErrorCode::Backpressure
+        };
+        assert!(
+            matches!(handle.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == expected)
+        );
+        runtime.lock().unwrap().send_error = None;
+        h.worker.expire_command_discoveries();
+        assert_eq!(h.command_count("get_commands"), 0);
+    }
+}
+
+#[test]
+fn composer_command_discovery_preserves_host_receipt_for_wrong_command_runtime_event() {
+    let mut h = harness();
+    let key = open_and_attach(&mut h, "composer-runtime-correlation");
+    seed(&mut h, &key);
+    let lease = h.worker.state.runtime.lease(&key.session).unwrap();
+    let handle = h
+        .backend
+        .query(Query::SessionCommands {
+            session: key.clone(),
+        })
+        .unwrap();
+    h.worker.run_once();
+    let receipt = h.issued("get_commands");
+    for command in [Some("get_state"), None] {
+        h.trace.lock().unwrap().events.push(RuntimeEvent {
+            session_id: key.session.clone(),
+            generation: lease.generation,
+            kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
+                serde_json::json!({"type":"response", "id":receipt, "command":command, "success":true, "data":{"commands":[{"name":"wrong"}]}}),
+            )),
+        });
+        h.drain_runtime();
+        assert!(matches!(handle.try_poll().unwrap(), RequestPoll::Pending));
+        assert!(
+            h.worker
+                .state
+                .runtime
+                .test_pending_command(&key.session, &receipt)
+                .is_some(),
+            "wrong command consumed discovery host receipt"
+        );
+        assert_eq!(h.command_count("get_commands"), 1);
+    }
+    let response = crate::pi::protocol::decode_record(
+        serde_json::json!({"type":"response", "id":receipt, "command":"get_commands", "success":true, "data":{"commands":[{"name":"skill:actual"}]}}),
+    );
+    for _ in 0..2 {
+        h.trace.lock().unwrap().events.push(RuntimeEvent {
+            session_id: key.session.clone(),
+            generation: lease.generation,
+            kind: crate::pi::runtime::RuntimeEventKind::Record(response.clone()),
+        });
+        h.drain_runtime();
+        assert!(
+            matches!(handle.try_poll().unwrap(), RequestPoll::Ready(Ok(QueryResult::SessionCommands(names))) if names == vec!["skill:actual"])
+        );
+        assert!(
+            h.worker
+                .state
+                .runtime
+                .test_pending_command(&key.session, &receipt)
+                .is_none()
+        );
+        assert_eq!(h.command_count("get_commands"), 1);
+    }
+}
+
+#[test]
+fn legacy_inspection_wrong_command_runtime_event_retains_terminal_policy() {
+    let mut h = harness();
+    let key = open_and_attach(&mut h, "legacy-runtime-correlation");
+    seed(&mut h, &key);
+    let lease = h.worker.state.runtime.lease(&key.session).unwrap();
+    let request = crate::pi::protocol::subagents::new_inspection_request(
+        "run".into(),
+        Some("step:0".into()),
+        100,
+    )
+    .unwrap();
+    let handle = h
+        .backend
+        .command(Command::InspectSubagent {
+            lease: lease.clone(),
+            request,
+        })
+        .unwrap();
+    h.worker.run_once();
+    let receipt = h.issued("get_commands");
+    let before = h.command_count("prompt");
+    h.trace.lock().unwrap().events.push(RuntimeEvent {
+        session_id: key.session.clone(),
+        generation: lease.generation,
+        kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
+            serde_json::json!({"type":"response", "id":receipt, "command":"get_state", "success":true, "data":{"commands":[{"name":"subagents-inspect-rpc"}]}}),
+        )),
+    });
+    h.drain_runtime();
+    assert!(
+        matches!(handle.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Unsupported)
+    );
+    assert!(
+        h.worker
+            .state
+            .runtime
+            .test_pending_command(&key.session, &receipt)
+            .is_none()
+    );
+    assert_eq!(h.command_count("prompt"), before);
+}

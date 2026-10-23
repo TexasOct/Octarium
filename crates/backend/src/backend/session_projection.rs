@@ -153,6 +153,17 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         {
             return false;
         }
+        if !self.native_response_matches(id, generation, request, response.command.as_deref()) {
+            return false;
+        }
+        if !self.command_discovery_response_matches(
+            id,
+            generation,
+            request,
+            response.command.as_deref(),
+        ) {
+            return false;
+        }
         let Some(receipt) = self.state.runtime.correlate(id, request) else {
             return false;
         };
@@ -167,7 +178,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             self.project_queue_response(id, generation, receipt, response);
             return true;
         }
+        if receipt.kind == "compact" {
+            self.complete_compact(id, generation, request, &response);
+            return true;
+        }
         if receipt.kind == "get_commands" {
+            self.complete_command_discovery(id, generation, request, &response);
             self.complete_inspection_discovery(id, generation, request, &response);
             return false;
         }

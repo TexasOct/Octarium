@@ -15,6 +15,8 @@ use gpui_kit::{
     canvas, div, px, rems, size,
 };
 
+#[path = "markdown/anchors.rs"]
+mod anchors;
 #[path = "markdown/chunk_layout.rs"]
 pub(super) mod chunk_layout;
 #[path = "markdown/file_targets.rs"]
@@ -241,6 +243,12 @@ fn activate_target_with_file_host(
     window: &mut Window,
     cx: &mut App,
 ) {
+    if let Some(fragment) = target.strip_prefix('#')
+        && let Some(anchor) = host.as_ref().and_then(|host| host.anchor.as_ref())
+        && anchor(fragment, cx)
+    {
+        return;
+    }
     match link_policy(target) {
         LinkPolicy::External => cx.open_url(target),
         LinkPolicy::CopyTarget => {
@@ -302,16 +310,29 @@ fn copy_selection(_: &gpui_kit::base::input::Copy, window: &mut Window, cx: &mut
     }
 }
 
+/// Resolve headings from the document body, never from inherited heading text.
+fn heading_typography(body: theme::TypeToken, level: u8) -> theme::TypeToken {
+    let index = usize::from(level.clamp(1, 6) - 1);
+    theme::TypeToken {
+        size: body.size * ([24., 20., 18., 16., 15., 14.][index] / 14.),
+        line_height: body.line_height * ([32., 28., 26., 24., 22., 20.][index] / 20.),
+    }
+}
+
+fn code_typography(body: theme::TypeToken) -> theme::TypeToken {
+    if body.size < theme::typography::BODY_SMALL.size {
+        body
+    } else {
+        theme::typography::BODY_SMALL
+    }
+}
+
 fn text_style(
     tokens: &theme::MaterialTokens,
     mono: SharedString,
     typography: theme::TypeToken,
 ) -> TextViewStyle {
-    let code_typography = if typography.size < theme::typography::BODY_SMALL.size {
-        typography
-    } else {
-        theme::typography::BODY_SMALL
-    };
+    let code_typography = code_typography(typography);
     let mut code = div()
         .rounded(theme::shape::ROW)
         .px(theme::spacing::SM)
@@ -339,12 +360,11 @@ fn text_style(
         .with_border(tokens.outline_variant)
         .with_dark(tokens.surface.l < tokens.on_surface.l)
         .with_paragraph_gap(rems(PARAGRAPH_GAP_REMS))
-        .with_heading(|level| {
-            gpui_kit::StyleRefinement::default().text_size(if level <= 2 {
-                theme::typography::TITLE_MEDIUM.size
-            } else {
-                theme::typography::TITLE_SMALL.size
-            })
+        .with_heading(move |level| {
+            let heading = heading_typography(typography, level);
+            gpui_kit::StyleRefinement::default()
+                .text_size(heading.size)
+                .line_height(heading.line_height)
         })
         .with_code_block(code.style().clone())
         .with_inline_code(HighlightStyle {
@@ -400,8 +420,15 @@ struct ListItem {
 }
 #[derive(Clone)]
 enum ListChild {
-    Markdown { source: String, offset: usize },
-    Code { code: CodeContent, offset: usize },
+    Markdown {
+        source: String,
+        offset: usize,
+        heading: bool,
+    },
+    Code {
+        code: CodeContent,
+        offset: usize,
+    },
     List(Vec<ListItem>),
 }
 
@@ -427,11 +454,7 @@ fn render_code(
     typography: theme::TypeToken,
 ) -> gpui_kit::Div {
     let id: SharedString = id.into();
-    let code_typography = if typography.size < theme::typography::BODY_SMALL.size {
-        typography
-    } else {
-        theme::typography::BODY_SMALL
-    };
+    let code_typography = code_typography(typography);
     div()
         .v_flex()
         .w_full()
@@ -457,7 +480,6 @@ fn render_code(
 
 type Definitions = std::sync::Arc<std::sync::Mutex<references::DocumentDefinitions>>;
 
-#[cfg(test)]
 fn definitions(source: &str) -> Definitions {
     std::sync::Arc::new(std::sync::Mutex::new(definition_sources(source)))
 }
@@ -536,12 +558,10 @@ fn document_plan(source: &str) -> (references::DocumentDefinitions, Vec<std::ops
     (definitions, chunk_ranges(source.len(), &boundaries))
 }
 
-#[cfg(test)]
 fn definition_sources(source: &str) -> references::DocumentDefinitions {
     document_plan(source).0
 }
 
-#[cfg(test)]
 fn definitions_revision(definitions: &Definitions) -> u64 {
     use std::hash::{Hash as _, Hasher as _};
     let mut hash = std::hash::DefaultHasher::new();
@@ -640,6 +660,7 @@ struct MarkdownRenderContext {
     references: html_literals::ReferenceTargets,
     fragments: FragmentCache,
     file_host: Option<FileOpenHost>,
+    anchors: Option<anchors::Anchors>,
 }
 
 /// The id-less registry nested TextViews reuse. Filled once per document
@@ -680,6 +701,7 @@ fn list_items(node: &Node, cx: &MarkdownParseContext<'_>) -> Option<Vec<ListItem
                             Some(ListChild::Markdown {
                                 source: cx.node_source(child)?.to_owned(),
                                 offset: cx.offset() + child.position()?.start.offset,
+                                heading: matches!(child, Node::Heading(_)),
                             })
                         }
                     })
@@ -713,7 +735,11 @@ fn render_list(
                     context.typography,
                 )
                 .into_any_element(),
-                ListChild::Markdown { source, offset } => {
+                ListChild::Markdown {
+                    source,
+                    offset,
+                    heading,
+                } => {
                     let view = styled_rich_text(
                         TextView::markdown(
                             format!("list-content-{offset}"),
@@ -727,7 +753,20 @@ fn render_list(
                         Some(nested) => view.markdown_extensions(nested.clone()),
                         None => view,
                     };
-                    view.file_host(context.file_host.clone()).into_any_element()
+                    let anchor = context.anchors.clone().filter(|_| *heading);
+                    let offset = *offset;
+                    div()
+                        .id(format!("list-heading-{offset}"))
+                        .test_support()
+                        .min_w_0()
+                        .w_full()
+                        .on_prepaint(move |bounds, _, cx| {
+                            if let Some(anchor) = &anchor {
+                                anchor.prepaint(offset, bounds, cx);
+                            }
+                        })
+                        .child(view.file_host(context.file_host.clone()))
+                        .into_any_element()
                 }
                 ListChild::List(items) => div()
                     .id(("nested-list", child_index))
@@ -811,6 +850,24 @@ fn build_extensions(
                 return literal_node("minipi-literal-block", node, cx);
             }
             let index = block_positions_index(node, cx);
+            if observe && parser_context.anchors.is_some() && matches!(node, Node::Heading(_)) {
+                let source = cx.node_source(node)?.to_owned();
+                return Some(
+                    MarkdownNode::new(
+                        "minipi-observed-block",
+                        ObservedBlock {
+                            source_offset: cx.offset() + node.position()?.start.offset,
+                            index: index?,
+                            source: source.clone(),
+                            label: inline_label(node),
+                            definitions: parser_context.definitions.clone(),
+                            code: code_content(node),
+                        },
+                    )
+                    .text(source.clone())
+                    .markdown(source),
+                );
+            }
             // HTML owns mixed blocks so its maintained multiline-code and Plain
             // range conventions remain explicit. Each block has one participant.
             if let Some(mut block) = html_literals::parse(node, cx, &parser_context.references) {
@@ -856,6 +913,7 @@ fn build_extensions(
                     MarkdownNode::new(
                         "minipi-observed-block",
                         ObservedBlock {
+                            source_offset: cx.offset() + node.position()?.start.offset,
                             index,
                             source: source.clone(),
                             label: inline_label(node),
@@ -886,6 +944,7 @@ fn build_extensions(
                 &html_context.tokens,
                 html_context.mono.clone(),
                 SelectionFormat::Source,
+                html_context.typography,
             )
         })
         .block_renderer(references::NAME, move |node, _, _| {
@@ -894,6 +953,7 @@ fn build_extensions(
                 &reference_context.tokens,
                 reference_context.mono.clone(),
                 SelectionFormat::Source,
+                reference_context.typography,
             )
         })
         .block_renderer("minipi-literal-block", |node, _, _| {
@@ -934,7 +994,14 @@ fn build_extensions(
             let block = node
                 .data::<ObservedBlock>()
                 .expect("observed block parser data");
+            let anchor = observed_context.anchors.clone();
+            let index = block.source_offset;
             div()
+                .on_prepaint(move |bounds, _, cx| {
+                    if let Some(anchor) = &anchor {
+                        anchor.prepaint(index, bounds, cx);
+                    }
+                })
                 .id(format!(
                     "{}-markdown-{}",
                     id.as_deref().unwrap_or("markdown"),
@@ -1026,6 +1093,7 @@ impl BlockPositions {
 
 #[derive(Clone)]
 struct ObservedBlock {
+    source_offset: usize,
     index: usize,
     source: String,
     label: String,
@@ -1063,6 +1131,7 @@ fn rich_text(
         definitions,
         fragments: FragmentCache::default(),
         file_host: None,
+        anchors: None,
     };
     let nested = std::sync::Arc::new(std::sync::OnceLock::new());
     let extensions = build_extensions(
@@ -1095,6 +1164,7 @@ fn configured_extensions_with_reference_targets(
         definitions,
         fragments: FragmentCache::default(),
         file_host: None,
+        anchors: None,
     };
     let nested = std::sync::Arc::new(std::sync::OnceLock::new());
     let extensions = build_extensions(
@@ -1171,6 +1241,8 @@ pub fn render_literal(
     mono: SharedString,
 ) -> impl IntoElement {
     MarkdownView {
+        preview_scroll: None,
+        reference_source: None,
         id: id.into(),
         source: SharedString::from(text),
         tokens: *tokens,
@@ -1200,6 +1272,8 @@ pub fn render_literal_shared(
     mono: SharedString,
 ) -> impl IntoElement {
     MarkdownView {
+        preview_scroll: None,
+        reference_source: None,
         id: id.into(),
         source,
         tokens: *tokens,
@@ -1218,6 +1292,30 @@ pub fn render_shared_with_file_host(
     file_host: Option<FileOpenHost>,
 ) -> impl IntoElement {
     MarkdownView {
+        preview_scroll: None,
+        reference_source: None,
+        id: id.into(),
+        source,
+        tokens: *tokens,
+        mono,
+        literal: false,
+        file_host,
+        typography: BODY_TYPOGRAPHY,
+    }
+}
+
+/// File preview with document-local heading navigation in the owning scroll area.
+pub fn render_preview_shared(
+    id: impl Into<String>,
+    source: SharedString,
+    tokens: &theme::MaterialTokens,
+    mono: SharedString,
+    file_host: Option<FileOpenHost>,
+    scroll: gpui_kit::ScrollHandle,
+) -> impl IntoElement {
+    MarkdownView {
+        preview_scroll: Some(scroll),
+        reference_source: None,
         id: id.into(),
         source,
         tokens: *tokens,
@@ -1238,8 +1336,35 @@ pub fn render_tool_shared(
     typography: theme::TypeToken,
 ) -> impl IntoElement {
     MarkdownView {
+        preview_scroll: None,
+        reference_source: None,
         id: id.into(),
         source,
+        tokens: *tokens,
+        mono,
+        literal: false,
+        file_host,
+        typography,
+    }
+}
+
+/// Display a source fragment with reference definitions from its original document.
+/// Selection and Copy continue to address only `source`.
+#[allow(clippy::too_many_arguments)]
+pub fn render_fragment_shared(
+    id: impl Into<String>,
+    source: SharedString,
+    reference_source: SharedString,
+    tokens: &theme::MaterialTokens,
+    mono: SharedString,
+    file_host: Option<FileOpenHost>,
+    typography: theme::TypeToken,
+) -> impl IntoElement {
+    MarkdownView {
+        id: id.into(),
+        source,
+        preview_scroll: None,
+        reference_source: Some(reference_source),
         tokens: *tokens,
         mono,
         literal: false,
@@ -1321,6 +1446,8 @@ impl RenderOnce for ChunkView {
 
 #[derive(IntoElement)]
 struct MarkdownView {
+    preview_scroll: Option<gpui_kit::ScrollHandle>,
+    reference_source: Option<SharedString>,
     id: String,
     source: SharedString,
     tokens: theme::MaterialTokens,
@@ -1332,7 +1459,55 @@ struct MarkdownView {
 
 impl RenderOnce for MarkdownView {
     #[allow(clippy::too_many_lines)]
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let navigation = self.preview_scroll.clone().map(|scroll| {
+            let pending = window.use_keyed_state(format!("{}-anchor", self.id), cx, |_, _| {
+                std::sync::Arc::new(std::sync::Mutex::new(None))
+            });
+            let pending = pending.read(cx).clone();
+            let heading_source = self.source.clone();
+            let headings = window.use_keyed_state(format!("{}-headings", self.id), cx, |_, _| {
+                (
+                    heading_source.clone(),
+                    std::sync::Arc::new(anchors::destinations(&heading_source)),
+                )
+            });
+            let destinations = headings.update(cx, |headings, _| {
+                if headings.0 != self.source {
+                    *headings = (
+                        self.source.clone(),
+                        std::sync::Arc::new(anchors::destinations(&self.source)),
+                    );
+                    *pending.lock().unwrap() = None;
+                }
+                headings.1.clone()
+            });
+            let request = pending.clone();
+            let host = self.file_host.get_or_insert_with(|| FileOpenHost {
+                label: "Open file".into(),
+                open: std::sync::Arc::new(|_, _, _| false),
+                anchor: None,
+            });
+            host.anchor = Some(std::sync::Arc::new(move |fragment, cx| {
+                let Some(fragment) = anchors::decode_fragment(fragment) else {
+                    return false;
+                };
+                let Some(&offset) = destinations.get(&fragment) else {
+                    return false;
+                };
+                *request.lock().unwrap() = Some(offset);
+                cx.refresh_windows();
+                true
+            }));
+            let scroll =
+                window
+                    .use_keyed_state(format!("{}-anchor-scroll", self.id), cx, move |_, _| scroll);
+            anchors::Anchors {
+                pending,
+                scroll: scroll.downgrade(),
+                offset: 0,
+            }
+        });
         let source = self.source.clone();
         let owner = self.id.clone();
         let state =
@@ -1348,7 +1523,7 @@ impl RenderOnce for MarkdownView {
                     select_all: None,
                 }
             });
-        let (view, definitions, revision, fragments, chunks) = state.update(cx, |state, cx| {
+        let (view, definitions, _revision, fragments, chunks) = state.update(cx, |state, cx| {
             let update = state.updates.update(self.source.clone());
             if update.compared {
                 #[cfg(test)]
@@ -1382,6 +1557,25 @@ impl RenderOnce for MarkdownView {
                 state.updates.chunks.clone(),
             )
         });
+        let definitions = if let Some(source) = self.reference_source {
+            let initial = source.clone();
+            let shared = window.use_keyed_state(
+                format!("{}-reference-context", self.id),
+                cx,
+                move |_, _| (initial.clone(), self::definitions(&initial)),
+            );
+            shared.update(cx, |(previous, definitions), _| {
+                if previous.as_ptr() != source.as_ptr() || previous.len() != source.len() {
+                    *definitions = self::definitions(&source);
+                    *previous = source;
+                    fragments.clear();
+                }
+                definitions.clone()
+            })
+        } else {
+            definitions
+        };
+        let revision = definitions_revision(&definitions);
         let context = MarkdownRenderContext {
             #[cfg(test)]
             owner: self.id.clone(),
@@ -1392,6 +1586,7 @@ impl RenderOnce for MarkdownView {
             definitions,
             fragments,
             file_host: self.file_host.clone(),
+            anchors: navigation.clone(),
         };
         let select_view = view.clone();
         // Only a multi-block document is windowed. A single chunk keeps the
@@ -1463,11 +1658,7 @@ impl RenderOnce for MarkdownView {
         // The first chunk keeps the document's own observation ids so existing
         // heading/code selectors stay stable; later chunks are namespaced.
         let document_id = self.id.clone();
-        let metrics = chunk_layout::TextMetrics {
-            body_size: self.typography.size,
-            body_line_height: self.typography.line_height,
-            ..chunk_layout::TextMetrics::theme(window.rem_size())
-        };
+        let metrics = chunk_layout::TextMetrics::for_body(window.rem_size(), self.typography);
         let mono = context.mono.clone();
         let body_font = theme::fonts::reading_family(cx);
         let root_focus = view.read(cx).focus_handle().clone();
@@ -1493,7 +1684,13 @@ impl RenderOnce for MarkdownView {
             // estimate) renders a spacer. Only a chunk that lays out real
             // content may report a measurement, so an old spacer height can
             // never be adopted as a new-width measurement.
-            let reserve = if layout.needs_layout(index) {
+            let reserve = if navigation.as_ref().is_some_and(|nav| {
+                nav.pending
+                    .lock()
+                    .unwrap()
+                    .is_some_and(|offset| range.contains(&offset))
+            }) || layout.needs_layout(index)
+            {
                 None
             } else {
                 layout.height(index)
@@ -1515,7 +1712,13 @@ impl RenderOnce for MarkdownView {
                         extensions_id,
                         fragment,
                         revision,
-                        context: context.clone(),
+                        context: {
+                            let mut context = context.clone();
+                            if let Some(nav) = &mut context.anchors {
+                                nav.offset = range.start;
+                            }
+                            context
+                        },
                     }
                     .into_any_element()
                 }

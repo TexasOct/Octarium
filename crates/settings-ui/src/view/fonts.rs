@@ -2,10 +2,11 @@
 use super::SettingsView;
 use crate::SettingsIntent;
 use gpui_kit::StatefulInteractiveElement as _;
-use gpui_kit::component::StyledExt as _;
+use gpui_kit::component::{FocusableExt as _, StyledExt as _};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
-    TestSupportExt as _, Window, div,
+    TestSupportExt as _, Window, div, px,
 };
 use minipi_domain::settings::fonts::FontTarget;
 use minipi_i18n::message::MessageId;
@@ -19,6 +20,7 @@ pub(super) fn page(
     cx: &mut Context<SettingsView>,
 ) -> impl IntoElement + use<> {
     let tokens = MaterialTokens::current(cx);
+    let narrow = window.viewport_size().width < px(900.);
     let hint = view.i18n.tr(MessageId::SettingsFontsHint, &[]);
     let names = view
         .names
@@ -40,6 +42,9 @@ pub(super) fn page(
                 .id("settings-fonts-hint")
                 .test_support()
                 .aria_label(hint.clone())
+                .text_size(px(12.))
+                .line_height(px(18.))
+                .max_w(px(520.))
                 .text_color(tokens.on_surface_variant)
                 .child(hint),
         );
@@ -89,7 +94,7 @@ pub(super) fn page(
             cx,
         );
         // Each section uses its own family, then the unified one, then the
-        // active theme's system family; the sample and copy show that value.
+        // target's system default; the sample and copy show that value.
         let effective = view
             .preferences()
             .fonts
@@ -102,41 +107,61 @@ pub(super) fn page(
                 .min_w_0()
                 .v_flex()
                 .gap(theme::spacing::SM)
+                .py(theme::spacing::SM)
                 .child(
                     div()
-                        .h_flex()
-                        .justify_between()
+                        .w_full()
+                        .min_w_0()
+                        .when(narrow, |row| row.v_flex())
+                        .when(!narrow, |row| row.h_flex().items_center())
                         .gap(theme::spacing::SM)
                         .child(
                             div()
-                                .text_size(theme::typography::LABEL_MEDIUM.size)
-                                .font_medium()
-                                .child(label.clone()),
+                                .v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap(px(4.))
+                                .child(div().text_size(px(13.)).font_medium().child(label.clone()))
+                                .child(
+                                    div()
+                                        .id(format!("font-effective-{}", target.index()))
+                                        .test_support()
+                                        .min_w_0()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .text_size(theme::typography::LABEL_SMALL.size)
+                                        .text_color(tokens.on_surface_variant)
+                                        .aria_label(format!("{effective_label}: {effective}"))
+                                        .child(format!("{effective_label}: {effective}")),
+                                ),
                         )
                         .child(
                             div()
-                                .id(format!("font-effective-{}", target.index()))
-                                .test_support()
-                                .text_size(theme::typography::LABEL_SMALL.size)
-                                .text_color(tokens.on_surface_variant)
-                                .aria_label(format!("{effective_label}: {effective}"))
-                                .child(format!("{effective_label}: {effective}")),
+                                .min_w_0()
+                                .when(narrow, |control| control.w_full())
+                                .when(!narrow, |control| control.w(px(260.)).flex_none())
+                                .child(
+                                    select(
+                                        format!("font-{}", target.index()),
+                                        &selector,
+                                        label,
+                                        cx,
+                                    )
+                                    .focus_ring(false)
+                                    .bg(tokens.surface_container),
+                                ),
                         ),
                 )
-                .child(select(
-                    format!("font-{}", target.index()),
-                    &selector,
-                    label,
-                    cx,
-                ))
                 .child(
                     div()
                         .id(format!("font-sample-{}", target.index()))
                         .test_support()
                         .w_full()
-                        .p(theme::spacing::MD)
-                        .rounded(theme::shape::CONTROL)
-                        .bg(tokens.surface_container_low)
+                        .min_w_0()
+                        .py(px(4.))
+                        .text_size(px(13.))
+                        .line_height(px(22.))
+                        .text_color(tokens.on_surface_variant)
                         .font_family(effective)
                         .child(sample),
                 ),

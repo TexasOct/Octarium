@@ -11,6 +11,13 @@ AC-B1–AC-B5 均通过**，见 [已归档 PRD](../../.archive/10-04-extract-bac
 已完成并验收的任务统一放入项目根目录的 [`.archive/`](../../.archive/README.md)，
 活动计划仍保留在本目录。研究资料按用户指定的排除范围处理，不自动恢复。
 
+新增发行规划：[桌面三平台打包与发行方案](desktop-distribution/design.md)（提案，尚未实施）。
+
+Session UI 拆分的当前源码进度与后续边界见
+[Session UI 拆分实施记录](session-ui-split/implementation.md)。状态归属已整理，
+借用输入与事件边界已建立，stream 展示依赖及测试归属已收口，宿主适配独立；
+完整回归仍有三项失败，crate 提取按当前要求放到最后。
+
 各目录保留原始需求（`prd.md`）、已有设计（`design.md`）、实施计划
 （`implement.md`）以及直接的研究文档。验收清单和未完成项保留在原文中。
 旧文档里的工作流命令、历史路径和执行记录仅作历史背景；继续任务时按当前

@@ -90,8 +90,7 @@ impl Focusable for FilePanel {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         self.editor
             .read(cx)
-            .editor()
-            .map(|editor| editor.focus_handle(cx))
+            .focus_handle(cx)
             .unwrap_or_else(|| self.loading_focus.clone())
     }
 }

@@ -27,3 +27,9 @@ cargo test --workspace --all-targets --locked --offline -j1 -- --test-threads=1
 ```
 
 Offline commands require the locked dependencies in the Cargo cache. SDK discovery tests require Node, either on `PATH` or selected with `MINIPI_NODE_PATH`. UI acceptance tests use GPUI virtual windows; native OS interaction requires separate verification.
+
+Build internal macOS arm64 `.app`/`.dmg` and Linux x86_64 `.deb`/`.AppImage` with
+`python3 packaging/distribute.py` on the native target. Packages contain MiniPi only;
+users supply compatible Node, Pi agent newer than 1.2.0, and plugins. See the
+[packaging runbook](docs/plans/desktop-distribution/packaging.md) for prerequisites,
+manual upgrades, signing, artifact CI and outstanding native acceptance.

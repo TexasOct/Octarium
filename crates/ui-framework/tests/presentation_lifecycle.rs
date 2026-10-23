@@ -393,6 +393,80 @@ fn painted_controls_do_not_retain_a_dropped_host(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn targeted_open_preserves_other_groups_selection(cx: &mut TestAppContext) {
+    use gpui_kit::component::dock::PaneRef;
+
+    cx.update(gpui_kit::init);
+    let (area, cx) = cx.add_window_view(|window, cx| {
+        DockArea::new("targeted-selection", Some(1), window, cx).with_renderer(DockSkin::new(cx))
+    });
+    cx.update(|window, cx| {
+        let mut host = DockHost::from_area(area.clone(), registry(None));
+        let mut registrations = Vec::new();
+        for id in ["left-first", "left-middle", "left-last", "right"] {
+            let (_, registration) = page(&host, id, PanelPresentation::new(id), cx);
+            host.open(registration.clone(), window, cx).unwrap();
+            registrations.push(registration);
+        }
+        let middle = host
+            .registry()
+            .get(registrations[1].key())
+            .unwrap()
+            .panel_id(cx);
+        let right_panel = host
+            .registry()
+            .get(registrations[3].key())
+            .unwrap()
+            .panel_id(cx);
+        let left = area
+            .read(cx)
+            .layout(DockPlacement::Center)
+            .unwrap()
+            .find_panel_node(middle)
+            .unwrap();
+        area.update(cx, |area, cx| {
+            area.move_panel(
+                right_panel,
+                InsertTarget::Split {
+                    node: left,
+                    placement: gpui_kit::base::Placement::Right,
+                    size: None,
+                },
+                window,
+                cx,
+            )
+        });
+        let right = area
+            .read(cx)
+            .layout(DockPlacement::Center)
+            .unwrap()
+            .find_panel_node(right_panel)
+            .unwrap();
+        host.select(registrations[1].key(), window, cx);
+        host.select(registrations[3].key(), window, cx);
+        let (content, new) = page(&host, "new", PanelPresentation::new("New"), cx);
+        host.open_at(new.clone(), right, window, cx).unwrap();
+        let tree = area.read(cx).layout(DockPlacement::Center).unwrap();
+        let PaneRef::Tabs { panels, active_ix } = tree.find_node(left).unwrap().kind() else {
+            panic!("left group must remain tabs");
+        };
+        assert_eq!(
+            active_ix, 1,
+            "opening in right must preserve left selection"
+        );
+        assert_eq!(panels.get(active_ix), Some(&middle));
+        let PaneRef::Tabs { panels, active_ix } = tree.find_node(right).unwrap().kind() else {
+            panic!("right group must remain tabs");
+        };
+        assert_eq!(
+            panels.get(active_ix),
+            Some(&host.registry().get(new.key()).unwrap().panel_id(cx))
+        );
+        assert!(content.read(cx).focus.is_focused(window));
+    });
+}
+
+#[gpui_kit::test]
 fn targeted_open_uses_original_group_and_refuses_foreign_or_retired_targets(
     cx: &mut TestAppContext,
 ) {

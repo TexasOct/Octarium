@@ -45,6 +45,7 @@ enum Purpose {
         slot: crate::domain::session::DraftMode,
     },
     Mutation,
+    RenameAfterStart(String),
     QueueItem,
     Queue {
         stop: bool,
@@ -321,7 +322,7 @@ impl SessionController {
         Ok(())
     }
 
-    fn backend_key(&self, id: &SessionId) -> Result<SessionKey, CommandFeedback> {
+    pub(crate) fn backend_key(&self, id: &SessionId) -> Result<SessionKey, CommandFeedback> {
         if !self.sessions.contains_key(id) {
             return Err(CommandFeedback::NotOpen);
         }
@@ -520,6 +521,37 @@ impl SessionController {
         });
         if let Err(error) = result {
             self.backend_failure(id, &error, false, cx);
+        }
+    }
+
+    pub(crate) fn rename_session(
+        &mut self,
+        id: &SessionId,
+        name: String,
+        saved: bool,
+    ) -> Result<(), CommandFeedback> {
+        if self
+            .backend_authority
+            .as_ref()
+            .is_some_and(|authority| authority.leases.contains_key(id))
+        {
+            let session = self.backend_key(id)?;
+            self.retain_backend_command(
+                id,
+                Command::RenameSession { session, name },
+                Purpose::Mutation,
+            )?;
+            Ok(())
+        } else if saved {
+            let session = self.backend_key(id)?;
+            self.retain_backend_command(
+                id,
+                Command::EnsureSessionRuntime { session },
+                Purpose::RenameAfterStart(name),
+            )?;
+            Ok(())
+        } else {
+            self.set_session_title(id, Some(name))
         }
     }
 
@@ -939,6 +971,25 @@ impl SessionController {
                 .get(&pending.session)
                 .is_some_and(|owned| owned.open_token == pending.incarnation)
             {
+                continue;
+            }
+            if let Purpose::RenameAfterStart(name) = &pending.purpose
+                && outcome.result.is_ok()
+            {
+                let result = self.backend_key(&pending.session).and_then(|session| {
+                    self.retain_backend_command(
+                        &pending.session,
+                        Command::RenameSession {
+                            session,
+                            name: name.clone(),
+                        },
+                        Purpose::Mutation,
+                    )
+                });
+                if let Err(error) = result {
+                    self.backend_failure(&pending.session, &error, false, cx);
+                }
+                changed = true;
                 continue;
             }
             let _owner = outcome.owner;

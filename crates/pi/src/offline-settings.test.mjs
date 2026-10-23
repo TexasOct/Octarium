@@ -481,3 +481,125 @@ test('live OAuth discovery preserves rotated credentials through the native auth
   }, unrelated });
   assert(!JSON.stringify(data).includes('fixture-access'), 'OAuth credentials escaped the helper');
 });
+
+// Runtime identity probing never constructs settings, sessions or credentials.
+function runtimeProbe(f, env) {
+  return spawnSync(process.execPath,
+    ['--input-type=module', '--eval', source, '--', '--runtime'],
+    { cwd: f.cwd, env: { HOME: f.home, PATH: '', ...env }, encoding: 'utf8', timeout: 5000 });
+}
+
+test('runtime explicit CLI failure cannot fall back to valid home', (t) => {
+  const f = fixture(t);
+  f.managed(f.install, 'fallback');
+  const binary = f.launcher(path.join(f.root, 'bad/bin/pi'));
+  const result = runtimeProbe(f, { MINIPI_PI_PATH: binary });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /ENOENT|Cannot locate/);
+  assert.equal(fs.existsSync(path.join(f.root, 'launcher-executed')), false);
+});
+
+test('runtime rejects independently selected CLI and SDK installations', (t) => {
+  const f = fixture(t);
+  const sdk = f.sdk(path.join(f.root, 'selected sdk'), 'selected');
+  const other = f.sdk(path.join(f.root, 'another sdk'), 'other');
+  const binary = f.launcher(path.join(other, 'dist/cli.js'));
+  const result = runtimeProbe(f, { MINIPI_PI_SDK_PATH: sdk, MINIPI_PI_PATH: binary });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /different Pi installations/);
+});
+
+test('installed runtime probe reads bin metadata and dependency identity without state writes', installedOptions, (t) => {
+  const f = fixture(t);
+  const result = runtimeProbe(f, { MINIPI_PI_SDK_PATH: installedSdk });
+  assert.equal(result.status, 0, result.stderr);
+  const runtime = JSON.parse(result.stdout);
+  const pkg = JSON.parse(fs.readFileSync(path.join(installedSdk, 'package.json'), 'utf8'));
+  assert.equal(runtime.entrypoint, fs.realpathSync(path.join(installedSdk, pkg.bin.pi)));
+  assert.equal(runtime.pi_version, pkg.version);
+  assert.match(runtime.pi_ai_version, /^\d+\.\d+\.\d+/);
+  assert.equal(runtime.node_version, process.versions.node);
+  assert.deepEqual(fs.readdirSync(f.home), []);
+});
+
+test('runtime rejects incompatible Node engines and incomplete package metadata', installedOptions, (t) => {
+  const f = fixture(t);
+  const sdk = f.sdk(path.join(f.root, 'invalid runtime'), 'invalid');
+  fs.symlinkSync(path.resolve(installedSdk, '../..'), path.join(sdk, 'node_modules'));
+  const pkg = { name: packageName, version: '1.4.0', engines: { node: '>=999.0.0' } };
+  const manifest = path.join(sdk, 'package.json');
+  fs.writeFileSync(manifest, JSON.stringify(pkg));
+  let result = runtimeProbe(f, { MINIPI_PI_SDK_PATH: sdk });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /does not satisfy/);
+  pkg.engines.node = '>=22.19.0';
+  fs.writeFileSync(manifest, JSON.stringify(pkg));
+  result = runtimeProbe(f, { MINIPI_PI_SDK_PATH: sdk });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /bin.pi entrypoint/);
+  pkg.dependencies = { '@earendil-works/pi-ai': '999.0.0' };
+  fs.writeFileSync(manifest, JSON.stringify(pkg));
+  result = runtimeProbe(f, { MINIPI_PI_SDK_PATH: sdk });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Incompatible @earendil-works\/pi-ai/);
+});
+
+// npm's SemVer library lets these compatibility fixtures run without any Pi SDK.
+const testSemver = path.resolve(path.dirname(process.execPath), '../lib/node_modules/npm/node_modules/semver');
+function compatibleRuntime(t) {
+  const f = fixture(t);
+  const sdk = f.sdk(path.join(f.root, 'runtime'), 'runtime');
+  const modules = path.join(sdk, 'node_modules');
+  fs.mkdirSync(modules);
+  fs.symlinkSync(testSemver, path.join(modules, 'semver'));
+  const pkg = { name: packageName, type: 'module', version: '1.4.0', engines: { node: '>=22.19.0' },
+    bin: { pi: 'dist/cli.js' }, dependencies: { '@earendil-works/pi-ai': '^1.3.0' } };
+  const manifest = () => f.write(path.join(sdk, 'package.json'), JSON.stringify(pkg));
+  manifest();
+  const functions = {
+    'core/session-manager': ['migrateSessionEntries'],
+    'core/agent-session-services': ['createAgentSessionServices'],
+    'core/model-runtime': ['ModelRuntime'], 'core/settings-manager': ['SettingsManager'],
+    'core/auth-storage': ['AuthStorage', 'ReadOnlyAuthStorage'],
+    'core/models-store': ['InMemoryCodingAgentModelsStore'],
+    'core/model-resolver': ['findInitialModel'], 'core/project-trust': ['resolveProjectTrusted'],
+    'utils/paths': ['canonicalizePath', 'resolvePath'], 'config': ['getAgentDir'],
+  };
+  for (const [file, names] of Object.entries(functions))
+    f.write(path.join(sdk, 'dist', file + '.js'), names.map(name => `export function ${name}() {}`).join('\n'));
+  f.write(path.join(sdk, 'dist/extensions/index.js'), 'export const builtInExtensions = [];');
+  f.write(path.join(sdk, 'dist/cli.js'), 'console.log("--mode <mode> text json rpc\\n--session-dir <dir>");');
+  const ai = path.join(modules, '@earendil-works/pi-ai');
+  f.write(path.join(ai, 'package.json'), JSON.stringify({ name: '@earendil-works/pi-ai', version: '1.3.1', type: 'module' }));
+  f.write(path.join(ai, 'dist/models.js'), 'export function getSupportedThinkingLevels() {}\nexport function clampThinkingLevel() {}');
+  return { ...f, sdk, pkg, manifest, probe: () => runtimeProbe(f, { MINIPI_PI_SDK_PATH: sdk }) };
+}
+for (const [version, accepted] of [
+  ['1.1.0', false], ['1.2.0', false], ['1.2.0+build', false], ['1.2.0-rc.1', false],
+  ['1.2.1', true], ['1.3.0-rc.1', true], ['2.0.0+build.7', true], ['invalid', false],
+]) {
+  test(`runtime SemVer precedence ${version}: ${accepted ? 'accepted' : 'rejected'}`, (t) => {
+    const f = compatibleRuntime(t);
+    f.pkg.version = version;
+    f.manifest();
+    f.managed(f.install, 'must-not-fall-back');
+    const before = fs.statSync(path.join(f.install, 'current-version')).mtimeMs;
+    const result = f.probe();
+    assert.equal(result.status, accepted ? 0 : 1, result.stderr);
+    if (!accepted) assert.match(result.stderr, /strictly newer than 1.2.0/);
+    assert.deepEqual(fs.readdirSync(f.home), ['.pi']);
+    assert.equal(fs.statSync(path.join(f.install, 'current-version')).mtimeMs, before);
+  });
+}
+for (const broken of ['missing export', 'broken import', 'not a CLI']) {
+  test(`runtime rejects ${broken} without an installed Pi`, (t) => {
+    const f = compatibleRuntime(t);
+    if (broken === 'missing export') f.write(path.join(f.sdk, 'dist/core/session-manager.js'), 'export {};');
+    if (broken === 'broken import') f.write(path.join(f.sdk, 'dist/core/session-manager.js'), 'import "missing-dependency";');
+    if (broken === 'not a CLI') f.write(path.join(f.sdk, 'dist/cli.js'), 'export {};');
+    const result = f.probe();
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /missing capability|missing-dependency|lacks required RPC options/);
+    assert.deepEqual(fs.readdirSync(f.home), []);
+  });
+}

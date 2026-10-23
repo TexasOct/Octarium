@@ -55,7 +55,7 @@ fn key(
     cx: &mut VisualTestContext,
 ) -> String {
     panel.read_with(cx, |panel, _| {
-        let projection = panel.presentation.borrow();
+        let projection = panel.transcript.presentation.borrow();
         let (index, _) = projection
             .source_location(source, block)
             .expect("visible source location");

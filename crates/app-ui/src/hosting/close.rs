@@ -9,6 +9,18 @@ use std::time::Instant;
 
 impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
     pub(crate) fn poll_hosting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.poll_hosting_closes(window, cx);
+        // Coalesce accepted removals, including file closes before an early return.
+        // Native teardown must keep its original restart capture.
+        if std::mem::take(&mut self.dock_close_removed)
+            && !self.closing
+            && let Some(persist) = self.persist_dock_close
+        {
+            persist(self, cx);
+        }
+    }
+
+    fn poll_hosting_closes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // A dismissed tab may still own preparation/stop receipts. Workspace
         // selection must not pause those original best-effort cleanup requests.
         for features in self
@@ -77,9 +89,10 @@ impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
                 continue;
             }
             if request.is_unavailable() {
-                features
-                    .dock
-                    .resolve_close(&request, CloseResolution::Accepted, window, cx);
+                self.dock_close_removed |=
+                    features
+                        .dock
+                        .resolve_close(&request, CloseResolution::Accepted, window, cx);
                 continue;
             }
             let Some(key) = request.key().cloned() else {
@@ -142,7 +155,7 @@ impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
                     // View-only: the exact retained registration is removed by
                     // the original request. Session and accepted steering owners survive.
                     if features.dock.is_mounted(&registration, cx) {
-                        features.dock.resolve_close(
+                        self.dock_close_removed |= features.dock.resolve_close(
                             &request,
                             CloseResolution::Accepted,
                             window,
@@ -189,6 +202,7 @@ impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
                 let resolved = features
                     .dock
                     .resolve_close(&close.request, resolution, window, cx);
+                self.dock_close_removed |= resolved && resolution == CloseResolution::Accepted;
                 if dismiss {
                     // Layout replacement can prune the original request and
                     // later remount this exact registration. Local approval
@@ -198,7 +212,7 @@ impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
                         && features.dock.is_mounted(&close.registration, cx)
                         && let Some(current) = features.dock.request_close(&close.registration, cx)
                     {
-                        features.dock.resolve_close(
+                        self.dock_close_removed |= features.dock.resolve_close(
                             &current,
                             CloseResolution::Accepted,
                             window,
@@ -273,18 +287,20 @@ impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
                 return true;
             }
             if let Some(request) = &close.request {
-                features
-                    .dock
-                    .resolve_close(request, CloseResolution::Accepted, window, cx);
+                self.dock_close_removed |=
+                    features
+                        .dock
+                        .resolve_close(request, CloseResolution::Accepted, window, cx);
             }
             // A layout restore may remount the exact settling registration.
             // Its original owner has finished; remove only that exact instance.
             if features.dock.is_mounted(&close.registration, cx)
                 && let Some(request) = features.dock.request_close(&close.registration, cx)
             {
-                features
-                    .dock
-                    .resolve_close(&request, CloseResolution::Accepted, window, cx);
+                self.dock_close_removed |=
+                    features
+                        .dock
+                        .resolve_close(&request, CloseResolution::Accepted, window, cx);
             }
             features.dock.retire_detached(&close.registration, cx);
             if features

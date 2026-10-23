@@ -57,7 +57,21 @@ Use `MaterialTokens` for foreground, secondary text, links, selection, borders a
 at 14 px / 20 px: the previous 12 px leading is halved to 6 px, and the block
 gap is reduced by the same 6 px from 26 px to 20 px.
 Rich tool output retains its secondary font size with the same 20 px line height.
-Code blocks retain their existing typography. Keep these consumers
+All six Markdown heading tokens resolve from the actual document body token,
+including tool output: font size is `body.size * [24,20,18,16,15,14] / 14`
+and line height is `body.line_height * [32,28,26,24,22,20] / 20` for H1–H6.
+Ordinary, reference, literal HTML and nested-list headings share this resolver.
+Pass the document body explicitly; inherited heading typography must never be
+scaled again. Thus the default 14/20 body yields headings 24/32 through 14/20,
+while tool output at 12/20 scales heading fonts and retains the same leading.
+No settings UI is required by this contract; future body-token changes reflow
+existing documents. The reading-column cap remains 760 px.
+Code uses BODY_SMALL unless the resolved body font is smaller, in which case
+it uses that body's size and line height. Chunk layout keys include all six
+heading sizes and line heights, the resolved body/code metrics and font families.
+A metric change retires measured heights to estimates until real content is
+laid out under the new key; estimates are never promoted as measurements.
+Keep these consumers
 together when tuning spacing so chunk boundaries match the document and cached
 heights use the same geometry. Scroll fixtures derive their gap from the metrics.
 
@@ -242,3 +256,36 @@ Run `cargo test -p minipi-ui --locked --offline -j1 --lib stream_file_opening_ -
 ### 7. Wrong versus correct
 
 Wrong: dispatch from a Root overlay assuming sibling SessionPanel/AppView action ancestry, re-enter a held Window with synchronous update_in, recreate an editor to focus it, or treat passive restoration as explicit selection. Correct: use WeakEntity::update with the callback-supplied Window, retain existing asynchronous update_in where appropriate, carry opening intent and test the actual click-to-editor path.
+
+## Markdown file preview navigation
+
+The retained file editor uses the shared centered 760 px reading-column recipe.
+Preview HTTP/HTTPS/mail links retain the shared external URL policy. Local links
+resolve from the source file's directory through the AppView file host, which
+checks the window, selected owner, exact current editor, mounted Dock registration
+and close cutoff before using FilesSurface's existing asynchronous resolver.
+
+Preview TOC links to top-level headings and headings in lists (including nested
+lists) use AST text labels, lowercase slugs,
+whitespace replaced with hyphens, punctuation removed, and numeric suffixes for
+duplicate slugs. Unicode letters remain intact. The document index retains source
+offsets, so navigation can materialize an offscreen destination chunk and scroll
+the owning preview to its actual heading bounds. It does not alter source text or
+the retained source editor's selection and undo history. Fragment lookup decodes
+percent escapes once with strict escape and UTF-8 validation; `+` stays literal.
+Malformed escapes, invalid UTF-8, decoded control characters, unknown fragments,
+headings inside quotes and cross-file fragments retain the exact-target Copy
+fallback. Conversation fragments retain the existing fallback policy.
+
+Quote descendants currently lack heading observation bounds. Cross-file fragment
+navigation requires carrying a request identity and fragment through asynchronous
+file resolution/alias completion, then validating the destination resource and
+activating its retained preview. The current FilesSurface selection event exposes
+the canonical resource, without the originating link request or fragment; the
+preview host therefore continues to refuse such targets before opening a file.
+
+Regression controls live in `text-ui/src/markdown/anchors.rs` and
+`app-ui/src/selected_controls/files.rs`: real short/chunked heading activation,
+file-versus-browser routing, centered width, sibling-file Dock opening and refusal
+after the owning AppView starts closing. The retained Files preview regression
+continues to cover draft text, source selection, scroll and undo across toggles.

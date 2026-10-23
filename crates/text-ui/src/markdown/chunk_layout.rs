@@ -34,8 +34,8 @@ use crate::theme;
 pub(crate) struct TextMetrics {
     pub(crate) body_size: Pixels,
     pub(crate) body_line_height: Pixels,
-    pub(crate) heading_medium_size: Pixels,
-    pub(crate) heading_small_size: Pixels,
+    pub(crate) heading_sizes: [Pixels; 6],
+    pub(crate) heading_line_heights: [Pixels; 6],
     pub(crate) code_size: Pixels,
     pub(crate) code_line_height: Pixels,
     pub(crate) rem_size: Pixels,
@@ -48,14 +48,21 @@ impl TextMetrics {
     /// Metrics the current theme resolves for `rem_size`. `rem_size` comes from
     /// the window, since the paragraph gap and the chunk stack gap are
     /// rem-relative.
+    #[cfg(test)]
     pub(crate) fn theme(rem_size: Pixels) -> Self {
+        Self::for_body(rem_size, super::BODY_TYPOGRAPHY)
+    }
+
+    pub(crate) fn for_body(rem_size: Pixels, body: theme::TypeToken) -> Self {
+        let headings = [1, 2, 3, 4, 5, 6].map(|level| super::heading_typography(body, level));
+        let code = super::code_typography(body);
         Self {
-            body_size: super::BODY_TYPOGRAPHY.size,
-            body_line_height: super::BODY_TYPOGRAPHY.line_height,
-            heading_medium_size: theme::typography::TITLE_MEDIUM.size,
-            heading_small_size: theme::typography::TITLE_SMALL.size,
-            code_size: theme::typography::BODY_SMALL.size,
-            code_line_height: theme::typography::BODY_SMALL.line_height,
+            body_size: body.size,
+            body_line_height: body.line_height,
+            heading_sizes: headings.map(|heading| heading.size),
+            heading_line_heights: headings.map(|heading| heading.line_height),
+            code_size: code.size,
+            code_line_height: code.line_height,
             rem_size,
             paragraph_gap_rems: super::PARAGRAPH_GAP_REMS,
             code_padding: theme::spacing::SM,
@@ -76,8 +83,8 @@ pub(crate) struct LayoutKey {
     width_bits: u32,
     body_size_bits: u32,
     body_line_height_bits: u32,
-    heading_medium_bits: u32,
-    heading_small_bits: u32,
+    heading_size_bits: [u32; 6],
+    heading_line_height_bits: [u32; 6],
     code_size_bits: u32,
     code_line_height_bits: u32,
     rem_bits: u32,
@@ -93,8 +100,8 @@ impl std::hash::Hash for LayoutKey {
         self.width_bits.hash(state);
         self.body_size_bits.hash(state);
         self.body_line_height_bits.hash(state);
-        self.heading_medium_bits.hash(state);
-        self.heading_small_bits.hash(state);
+        self.heading_size_bits.hash(state);
+        self.heading_line_height_bits.hash(state);
         self.code_size_bits.hash(state);
         self.code_line_height_bits.hash(state);
         self.rem_bits.hash(state);
@@ -116,8 +123,8 @@ impl LayoutKey {
             width_bits: bits(width),
             body_size_bits: bits(metrics.body_size),
             body_line_height_bits: bits(metrics.body_line_height),
-            heading_medium_bits: bits(metrics.heading_medium_size),
-            heading_small_bits: bits(metrics.heading_small_size),
+            heading_size_bits: metrics.heading_sizes.map(bits),
+            heading_line_height_bits: metrics.heading_line_heights.map(bits),
             code_size_bits: bits(metrics.code_size),
             code_line_height_bits: bits(metrics.code_line_height),
             rem_bits: bits(metrics.rem_size),

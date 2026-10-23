@@ -32,7 +32,7 @@ fn work_time_pause_keeps_tool_pairing_and_its_record_outside_the_action_chain(
     draw(&panel, cx);
     panel.read_with(cx, |p, _| {
         use crate::panel::presentation::{DisplayBody, SectionKind};
-        let projection = p.presentation.borrow();
+        let projection = p.transcript.presentation.borrow();
         assert_eq!(projection.rows.len(), 2);
         let DisplayBody::Information(info) = &projection.rows[0].body else {
             panic!("paired tool missing")
@@ -57,7 +57,7 @@ fn work_time_pause_keeps_tool_pairing_and_its_record_outside_the_action_chain(
                 .collect::<Vec<_>>(),
             vec![0, 2]
         );
-        let groups = p.activity_groups.borrow();
+        let groups = p.transcript.activity_groups.borrow();
         assert_eq!(groups.headers.len(), 1);
         assert_eq!(groups.headers.values().next().unwrap().children.len(), 1);
         assert_eq!(groups.rows.len(), 2);
@@ -178,8 +178,8 @@ fn work_time_is_continuous_through_content_ticks_without_reformatting_and_reopen
     }
     let before = panel.read_with(cx, |p, _| {
         (
-            p.layout_renders.get(),
-            p.presentation.borrow().formatted_atoms,
+            p.transcript.layout_renders.get(),
+            p.transcript.presentation.borrow().formatted_atoms,
         )
     });
     cx.run_until_parked();
@@ -194,8 +194,8 @@ fn work_time_is_continuous_through_content_ticks_without_reformatting_and_reopen
     });
     assert_eq!(
         panel.read_with(cx, |p, _| (
-            p.layout_renders.get(),
-            p.presentation.borrow().formatted_atoms
+            p.transcript.layout_renders.get(),
+            p.transcript.presentation.borrow().formatted_atoms
         )),
         before
     );
@@ -266,7 +266,8 @@ fn work_time_is_continuous_through_content_ticks_without_reformatting_and_reopen
     source.publish(&resource, cx);
     draw(&panel, cx);
     let rows = panel.read_with(cx, |p, _| {
-        p.activity_groups
+        p.transcript
+            .activity_groups
             .borrow()
             .rows
             .iter()
@@ -313,7 +314,7 @@ fn stopped_partial_stream_keeps_its_duration_after_the_unfinished_content(cx: &m
     activate(&panel, true, cx);
     draw(&panel, cx);
     panel.read_with(cx, |p, _| {
-        let rows = p.activity_groups.borrow();
+        let rows = p.transcript.activity_groups.borrow();
         assert!(matches!(
             rows.rows[0].body,
             crate::panel::presentation::DisplayBody::Prose { .. }

@@ -75,8 +75,9 @@ impl SessionResource {
         message: &crate::domain::session::message::NormalizedMessage,
     ) {
         if self.summary.first_message.is_none() {
-            self.summary.first_message = crate::domain::session::catalog::first_user_text(message)
-                .map(|s| std::sync::Arc::from(crate::domain::session::catalog::display_title(&s)));
+            self.summary.first_message =
+                crate::domain::session::catalog::first_user_display_title(message)
+                    .map(std::sync::Arc::from);
         }
     }
 

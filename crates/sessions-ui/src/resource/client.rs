@@ -185,6 +185,18 @@ impl ClientPresentation {
         self.snapshot.as_ref().map(TranscriptRead::from_snapshot)
     }
 
+    /// Split immutable observations from the actual mutable disclosure owner.
+    pub(crate) fn transcript_parts_mut(
+        &mut self,
+    ) -> Option<(TranscriptRead<'_>, &mut HashSet<String>)> {
+        let read = if let Some(Ok(preview)) = &self.preview {
+            TranscriptRead::from_preview(&preview.request, &preview.value)
+        } else {
+            TranscriptRead::from_snapshot(self.snapshot.as_ref()?)
+        };
+        Some((read, &mut self.expanded))
+    }
+
     pub(crate) fn conversation(&self) -> Option<&minipi_domain::ConversationSnapshot> {
         if let Some(Ok(preview)) = &self.preview {
             return Some(&preview.value.conversation);

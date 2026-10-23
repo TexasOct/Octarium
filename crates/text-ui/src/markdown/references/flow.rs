@@ -728,8 +728,9 @@ pub(in super::super) fn render(
     tokens: &theme::MaterialTokens,
     mono: SharedString,
     format: SelectionFormat,
+    typography: theme::TypeToken,
 ) -> impl IntoElement + use<> {
-    render_with_file_host(node, tokens, mono, format, None)
+    render_with_file_host(node, tokens, mono, format, typography, None)
 }
 
 pub(in super::super) fn render_with_file_host(
@@ -737,6 +738,7 @@ pub(in super::super) fn render_with_file_host(
     tokens: &theme::MaterialTokens,
     mono: SharedString,
     format: SelectionFormat,
+    typography: theme::TypeToken,
     file_host: Option<super::super::FileOpenHost>,
 ) -> impl IntoElement + use<> {
     #[cfg(test)]
@@ -751,6 +753,7 @@ pub(in super::super) fn render_with_file_host(
             .expect("reference block parser data")
             .clone(),
         tokens: *tokens,
+        typography,
         mono,
         format,
         file_host,
@@ -762,6 +765,7 @@ struct Flow {
     id: String,
     block: ReferenceBlock,
     tokens: theme::MaterialTokens,
+    typography: theme::TypeToken,
     mono: SharedString,
     format: SelectionFormat,
     file_host: Option<super::super::FileOpenHost>,
@@ -831,6 +835,7 @@ impl RenderOnce for Flow {
             scope = scope.aria_label(label.clone());
         }
         if let Some(depth) = self.block.heading {
+            let heading = super::super::heading_typography(self.typography, depth);
             let weight = match depth {
                 1 => FontWeight::BOLD,
                 2..=5 => FontWeight::SEMIBOLD,
@@ -839,11 +844,8 @@ impl RenderOnce for Flow {
             scope = scope
                 .font_weight(weight)
                 .pb(rems(0.3))
-                .text_size(if depth <= 2 {
-                    theme::typography::TITLE_MEDIUM.size
-                } else {
-                    theme::typography::TITLE_SMALL.size
-                });
+                .text_size(heading.size)
+                .line_height(heading.line_height);
         }
         scope.child(
             div()
@@ -906,6 +908,12 @@ impl Element for MappedText {
     ) -> Hitbox {
         self.styled
             .prepaint(id, inspector, bounds, &mut (), window, cx);
+        #[cfg(test)]
+        super::super::text_layout::record(super::super::text_layout::TextRoot {
+            content_width: bounds.size.width,
+            rem_size: window.rem_size(),
+            text_style: window.text_style(),
+        });
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         let layout = self.styled.layout().clone();
         let handle = self.state.update(cx, |state, _| {

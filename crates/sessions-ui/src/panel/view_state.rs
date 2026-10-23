@@ -29,7 +29,7 @@ impl SessionPanel {
     }
 
     pub fn presentation_snapshot(&self) -> StreamPresentationSnapshot {
-        StreamPresentationSnapshot(self.activity_groups.borrow().rows.clone())
+        StreamPresentationSnapshot(self.transcript.activity_groups.borrow().rows.clone())
     }
 
     /// Current disclosure state owned by this panel's retained resource.
@@ -39,13 +39,14 @@ impl SessionPanel {
 
     /// Complete navigation epoch of the actual retained scroller.
     pub fn stream_navigation(&self, cx: &App) -> u64 {
-        self.scroller.read(cx).navigation()
+        self.transcript.scroller.read(cx).navigation()
     }
 
     /// Positions the retained viewport at an existing display row. This is a
     /// programmatic scroll, without an additional user-navigation event.
     pub fn scroll_to_stream(&mut self, offset: ListOffset, cx: &mut Context<Self>) -> bool {
-        self.scroller
+        self.transcript
+            .scroller
             .update(cx, |state, cx| state.scroll_to(offset, cx))
     }
 

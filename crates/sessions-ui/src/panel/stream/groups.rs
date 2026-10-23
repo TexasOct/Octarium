@@ -8,25 +8,25 @@ use std::ops::Range;
 mod summary;
 
 #[derive(Default)]
-pub(super) struct ActivityGroups {
-    pub(super) rows: Vec<DisplayRow>,
-    pub(super) revision: u64,
-    pub(super) headers: HashMap<DisplayKey, Group>,
-    pub(super) hidden: HashSet<DisplayKey>,
+pub(in crate::panel) struct ActivityGroups {
+    pub(in crate::panel) rows: Vec<DisplayRow>,
+    pub(in crate::panel) revision: u64,
+    pub(in crate::panel) headers: HashMap<DisplayKey, Group>,
+    pub(in crate::panel) hidden: HashSet<DisplayKey>,
     locations: Vec<Vec<usize>>,
 }
 
-pub(super) struct Group {
-    pub(super) range: Range<usize>,
+pub(in crate::panel) struct Group {
+    pub(in crate::panel) range: Range<usize>,
     pub(super) summary: summary::Summary,
-    pub(super) children: Vec<DisplayRow>,
-    pub(super) scroll: gpui_kit::ListState,
-    pub(super) anchor_source: Option<super::presentation::SourceKey>,
+    pub(in crate::panel) children: Vec<DisplayRow>,
+    pub(in crate::panel) scroll: gpui_kit::ListState,
+    pub(in crate::panel) anchor_source: Option<super::presentation::SourceKey>,
     errors: HashSet<usize>,
 }
 
 impl ActivityGroups {
-    pub(super) fn is_header(key: DisplayKey) -> bool {
+    pub(in crate::panel) fn is_header(key: DisplayKey) -> bool {
         key.0 & (1 << 63) != 0
     }
 
@@ -38,7 +38,7 @@ impl ActivityGroups {
     }
 
     #[cfg(test)]
-    pub(super) fn parent(&self, canonical: usize) -> Option<DisplayKey> {
+    pub(in crate::panel) fn parent(&self, canonical: usize) -> Option<DisplayKey> {
         self.headers
             .iter()
             .find(|(_, group)| group.range.contains(&canonical))
@@ -46,11 +46,11 @@ impl ActivityGroups {
     }
 
     #[cfg(test)]
-    pub(super) fn location(&self, canonical: usize) -> Option<usize> {
+    pub(in crate::panel) fn location(&self, canonical: usize) -> Option<usize> {
         self.locations.get(canonical)?.last().copied()
     }
 
-    pub(super) fn rebuild(
+    pub(in crate::panel) fn rebuild(
         &mut self,
         canonical: &[DisplayRow],
         expanded: impl Fn(DisplayKey) -> bool,
@@ -70,9 +70,11 @@ impl ActivityGroups {
         let surviving_keys = canonical.iter().map(|row| row.key).collect::<HashSet<_>>();
         self.hidden.clear();
         self.locations = vec![Vec::new(); canonical.len()];
+        let has_code = canonical.iter().any(|row| matches!(&row.body, DisplayBody::Information(info) if info.kind == super::presentation::InformationKind::ExecutionCode));
+        let eligible = |row: &DisplayRow| matches!(&row.body, DisplayBody::Information(info) if !has_code || info.kind != super::presentation::InformationKind::Thinking);
         let mut index = 0;
         while index < canonical.len() {
-            if !matches!(canonical[index].body, DisplayBody::Information(_)) {
+            if !eligible(&canonical[index]) {
                 self.locations[index].push(self.rows.len());
                 self.rows.push(canonical[index].clone());
                 index += 1;
@@ -82,7 +84,7 @@ impl ActivityGroups {
             let mut covered_end = source_end(&canonical[start]);
             index += 1;
             while index < canonical.len()
-                && matches!(canonical[index].body, DisplayBody::Information(_))
+                && eligible(&canonical[index])
                 && !hidden_boundary(covered_end, &canonical[index])
             {
                 covered_end = covered_end.max(source_end(&canonical[index]));
@@ -157,7 +159,7 @@ impl ActivityGroups {
                 });
             if let Some(previous) = previous {
                 let offset = scroll.logical_scroll_top();
-                let restored = super::transcript::restored_anchor(
+                let restored = super::restored_anchor(
                     &previous.children,
                     &children,
                     offset,
@@ -214,7 +216,11 @@ impl ActivityGroups {
 
     /// Token/state updates touch only affected children and their header. No
     /// history traversal, regrouping, parsing or payload preparation here.
-    pub(super) fn refresh(&mut self, canonical: &[DisplayRow], changed: &[usize]) -> Vec<usize> {
+    pub(in crate::panel) fn refresh(
+        &mut self,
+        canonical: &[DisplayRow],
+        changed: &[usize],
+    ) -> Vec<usize> {
         let mut dirty = HashSet::new();
         for &child in changed {
             for &visible in &self.locations[child] {
@@ -250,7 +256,10 @@ fn failed(row: &DisplayRow) -> bool {
         if info.error || info.state == Some(crate::domain::ActivityState::Failed))
 }
 
-pub(super) fn viewport_height(scroll: &gpui_kit::ListState, count: usize) -> gpui_kit::Pixels {
+pub(in crate::panel) fn viewport_height(
+    scroll: &gpui_kit::ListState,
+    count: usize,
+) -> gpui_kit::Pixels {
     let mut height = gpui_kit::px(0.);
     for index in 0..count {
         height += scroll

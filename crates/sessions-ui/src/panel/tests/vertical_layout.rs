@@ -114,7 +114,9 @@ fn settle(panel: &Entity<SessionPanel>, cx: &mut VisualTestContext) {
 }
 
 fn stream_viewport(panel: &Entity<SessionPanel>, cx: &mut VisualTestContext) -> Bounds<Pixels> {
-    panel.read_with(cx, |panel, cx| panel.scroller.read(cx).viewport_bounds())
+    panel.read_with(cx, |panel, cx| {
+        panel.transcript.scroller.read(cx).viewport_bounds()
+    })
 }
 
 #[gpui_kit::test]
@@ -127,7 +129,7 @@ fn pane_resize_recomposes_the_stream_while_the_window_stays_fixed(cx: &mut TestA
     let window_before = cx.update(|window, _| window.viewport_size());
     let wide = stream_viewport(&panel, cx);
     assert!(wide.size.width > px(0.));
-    let compositions_before = panel.read_with(cx, |panel, _| panel.layout_renders.get());
+    let compositions_before = panel.read_with(cx, |panel, _| panel.transcript.layout_renders.get());
 
     set_pane(&root, 600., 720., cx);
     settle(&panel, cx);
@@ -138,7 +140,8 @@ fn pane_resize_recomposes_the_stream_while_the_window_stays_fixed(cx: &mut TestA
         "the window viewport must stay fixed while the pane resizes"
     );
     assert!(
-        panel.read_with(cx, |panel, _| panel.layout_renders.get()) - compositions_before >= 1,
+        panel.read_with(cx, |panel, _| panel.transcript.layout_renders.get()) - compositions_before
+            >= 1,
         "the pane measurement must reach the retained composition"
     );
 
@@ -263,7 +266,7 @@ fn geometry_only_change_does_not_reparse_or_reconcile_the_projection(cx: &mut Te
     let updates = metrics.scroller_updates.get();
     let prepared = |cx: &VisualTestContext| {
         panel.read_with(cx, |panel, _| {
-            let projection = panel.presentation.borrow();
+            let projection = panel.transcript.presentation.borrow();
             let super::super::presentation::DisplayBody::Prose { blocks, .. } =
                 &projection.rows[0].body
             else {
@@ -278,6 +281,7 @@ fn geometry_only_change_does_not_reparse_or_reconcile_the_projection(cx: &mut Te
     let document = prepared(cx);
     let rows: Vec<u64> = panel.read_with(cx, |panel, _| {
         panel
+            .transcript
             .presentation
             .borrow()
             .rows
@@ -285,13 +289,14 @@ fn geometry_only_change_does_not_reparse_or_reconcile_the_projection(cx: &mut Te
             .map(|row| row.key.0)
             .collect()
     });
-    let compositions = panel.read_with(cx, |panel, _| panel.layout_renders.get());
+    let compositions = panel.read_with(cx, |panel, _| panel.transcript.layout_renders.get());
 
     set_pane(&root, 660., 700., cx);
     settle(&panel, cx);
 
     let rows_after: Vec<u64> = panel.read_with(cx, |panel, _| {
         panel
+            .transcript
             .presentation
             .borrow()
             .rows
@@ -315,7 +320,7 @@ fn geometry_only_change_does_not_reparse_or_reconcile_the_projection(cx: &mut Te
     assert_eq!(document.key(), after.key());
     assert_eq!(document.source(), after.source());
     assert!(
-        panel.read_with(cx, |panel, _| panel.layout_renders.get()) - compositions >= 1,
+        panel.read_with(cx, |panel, _| panel.transcript.layout_renders.get()) - compositions >= 1,
         "the pane change must reach the retained composition"
     );
 }
@@ -329,7 +334,7 @@ fn stable_wheel_frames_reuse_the_retained_composition(cx: &mut TestAppContext) {
 
     let metrics = resource.read_with(cx, |resource, _| resource.performance());
     let updates = metrics.scroller_updates.get();
-    let compositions = panel.read_with(cx, |panel, _| panel.layout_renders.get());
+    let compositions = panel.read_with(cx, |panel, _| panel.transcript.layout_renders.get());
     let viewport = stream_viewport(&panel, cx);
 
     for _ in 0..24 {
@@ -342,7 +347,7 @@ fn stable_wheel_frames_reuse_the_retained_composition(cx: &mut TestAppContext) {
     }
 
     assert_eq!(
-        panel.read_with(cx, |panel, _| panel.layout_renders.get()) - compositions,
+        panel.read_with(cx, |panel, _| panel.transcript.layout_renders.get()) - compositions,
         0,
         "stable geometry must reuse the retained transcript composition on wheel frames"
     );

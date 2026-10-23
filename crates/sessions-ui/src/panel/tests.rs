@@ -45,6 +45,8 @@ mod retry;
 mod row_layout;
 mod scroll_layout;
 mod settings;
+mod stream_adapters;
+mod stream_projection;
 mod text_layout;
 mod transcript;
 mod vertical_layout;
@@ -282,17 +284,22 @@ fn setup_with_source(
 
 /// Clears the row trace, paints one frame, and reports which rows painted.
 pub(super) fn paint(panel: &Entity<SessionPanel>, cx: &mut VisualTestContext) -> Vec<usize> {
-    panel.update(cx, |panel, _| panel.rendered_rows.borrow_mut().clear());
+    panel.update(cx, |panel, _| {
+        panel.transcript.rendered_rows.borrow_mut().clear()
+    });
     cx.update(|window, cx| window.render_frame(cx));
-    panel.read_with(cx, |panel, _| panel.rendered_rows.borrow().clone())
+    panel.read_with(cx, |panel, _| {
+        panel.transcript.rendered_rows.borrow().clone()
+    })
 }
 
 /// Child-renderer regressions explicitly open the new outer disclosure. Keep
 /// `paint` itself at production defaults for the action-group interaction tests.
 pub(super) fn reveal_activity_groups(panel: &Entity<SessionPanel>, cx: &mut VisualTestContext) {
     panel.update(cx, |panel, cx| {
-        let following = panel.scroller.read(cx).is_following_tail();
+        let following = panel.transcript.scroller.read(cx).is_following_tail();
         let keys = panel
+            .transcript
             .activity_groups
             .borrow()
             .headers
@@ -306,6 +313,7 @@ pub(super) fn reveal_activity_groups(panel: &Entity<SessionPanel>, cx: &mut Visu
         }
         if following {
             panel
+                .transcript
                 .scroller
                 .update(cx, |state, _| state.list.scroll_to_end());
         }
@@ -328,6 +336,7 @@ pub(super) fn focus_composer(panel: &Entity<SessionPanel>, cx: &mut VisualTestCo
     paint(panel, cx);
     let focus = panel.read_with(cx, |panel, cx| {
         panel
+            .composer_state
             .composer
             .read(cx)
             .presentation()
@@ -338,7 +347,9 @@ pub(super) fn focus_composer(panel: &Entity<SessionPanel>, cx: &mut VisualTestCo
 }
 
 fn visible_draft(panel: &Entity<SessionPanel>, cx: &mut VisualTestContext) -> String {
-    panel.read_with(cx, |panel, cx| panel.composer.read(cx).value().to_string())
+    panel.read_with(cx, |panel, cx| {
+        panel.composer_state.composer.read(cx).value().to_string()
+    })
 }
 
 /// Two independently retained session panels in one window.

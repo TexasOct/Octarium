@@ -235,6 +235,21 @@ impl DockHost {
         cx: &mut App,
     ) {
         self.area.update(cx, |area, cx| {
+            // Kit inserts into the first tab group before we move to the
+            // captured target. Removing that temporary active tab otherwise
+            // selects a neighbour instead of the source's original tab.
+            let previous = target.and_then(|target| {
+                let tree = area.layout(DockPlacement::Center)?;
+                tree.node_ids()
+                    .into_iter()
+                    .find_map(|node| match tree.find_node(node)?.kind() {
+                        PaneRef::Tabs { panels, active_ix } => {
+                            Some((node, panels.get(active_ix).copied()))
+                        }
+                        _ => None,
+                    })
+                    .and_then(|(node, panel)| (node != target).then_some(panel).flatten())
+            });
             let empty_target = area.is_empty(DockPlacement::Center, cx)
                 && area
                     .layout(DockPlacement::Center)
@@ -252,6 +267,13 @@ impl DockHost {
                     window,
                     cx,
                 );
+                if area
+                    .layout(DockPlacement::Center)
+                    .is_some_and(|tree| tree.find_panel_node(id) == Some(node))
+                    && let Some(previous) = previous
+                {
+                    area.select_panel(previous, window, cx);
+                }
             }
         });
     }

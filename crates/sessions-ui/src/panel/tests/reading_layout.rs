@@ -42,12 +42,12 @@ fn column_arithmetic_clamps_and_caps() {
     );
     assert_eq!(narrow.origin_x(), layout::GUTTER);
 
-    // The 880..912 px band is where the cap and the gutter disagree: the pane is
+    // The 760..792 px band is where the cap and the gutter disagree: the pane is
     // wider than the cap but not by a full pair of gutters.
-    let below = ReadingColumn::for_pane(px(896.));
+    let below = ReadingColumn::for_pane(px(776.));
     assert!(below.width() < layout::MAX_COLUMN_WIDTH);
-    assert_eq!(below.width(), px(896.) - layout::GUTTER * 2.);
-    let at_cap = ReadingColumn::for_pane(px(912.));
+    assert_eq!(below.width(), px(776.) - layout::GUTTER * 2.);
+    let at_cap = ReadingColumn::for_pane(px(792.));
     assert_eq!(at_cap.width(), layout::MAX_COLUMN_WIDTH);
     let above = ReadingColumn::for_pane(px(1200.));
     assert_eq!(above.width(), layout::MAX_COLUMN_WIDTH);
@@ -90,7 +90,7 @@ fn composer_insets_reach_the_shared_text_boundary() {
 fn rendered_column_and_composer_track_the_resolved_column(cx: &mut TestAppContext) {
     let (_, panel, cx) = setup(cx, 4);
     activate(&panel, true, cx);
-    for pane_width in [1200., 912., 900., 896., 590., 470., 361., 360., 100.] {
+    for pane_width in [1200., 792., 780., 776., 590., 470., 361., 360., 100.] {
         resize(cx, pane_width, 800.);
         draw(&panel, cx);
         cx.update(|window, _| {
@@ -117,8 +117,8 @@ fn column_caps_at_the_maximum_and_shrinks_below_it(cx: &mut TestAppContext) {
     activate(&panel, true, cx);
     for (pane_width, capped) in [
         (1200., true),
-        (912., true),
-        (896., false),
+        (792., true),
+        (776., false),
         (470., false),
         (360., false),
     ] {
@@ -240,7 +240,7 @@ fn composer_draft_start_uses_the_committed_editor_layout(cx: &mut TestAppContext
             });
             draw(&panel, cx);
             let start = panel.read_with(cx, |panel, cx| {
-                let editor = panel.composer.read(cx);
+                let editor = panel.composer_state.composer.read(cx);
                 assert_eq!(editor.value().as_ref(), "draft 起点");
                 editor
                     .range_to_bounds(&(0..0))

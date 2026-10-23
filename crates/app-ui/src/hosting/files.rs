@@ -11,6 +11,7 @@ pub(crate) struct FileHosting {
     identity: Arc<()>,
     bound: HashMap<SessionId, EntityId>,
     panels: HashMap<WorkspaceFileId, Entity<FilePanel>>,
+    preview_bound: HashMap<WorkspaceFileId, EntityId>,
     events: Rc<RefCell<Vec<FilesEvent>>>,
     closes: Vec<(CloseRequest, PanelRegistration, Entity<FilePanel>)>,
     error: Option<String>,
@@ -29,6 +30,7 @@ impl FileHosting {
             identity: Arc::new(()),
             bound: HashMap::new(),
             panels: HashMap::new(),
+            preview_bound: HashMap::new(),
             events,
             closes: Vec::new(),
             error: None,
@@ -127,7 +129,33 @@ impl<R: Send + 'static, T: minipi_terminal_ui::runtime::TerminalRuntime> AppView
             let owner = Arc::downgrade(&features.file_host.identity);
             let host_window = window.window_handle();
             let captured = id.clone();
+            let new_weak = weak.clone();
+            let new_owner = owner.clone();
+            let new_id = captured.clone();
             panel.update(cx, |panel, cx| {
+                panel.set_new_session_sink(Rc::new(move |done, window, cx| {
+                    if window.window_handle() != host_window {
+                        window.defer(cx, move |window,cx| done(Err("Session belongs to another window".into()),window,cx));
+                        return;
+                    }
+                    let weak = new_weak.clone(); let owner = new_owner.clone(); let source = new_id.clone();
+                    window.defer(cx, move |window, cx| {
+                        let result = weak.update(cx, |root, cx| {
+                            if root.closing || root.switching { return Err("Workspace is closing or switching; session was not created".into()); }
+                            let features = root.selected.as_ref().ok_or("Workspace is unavailable")?;
+                            if !owner.upgrade().is_some_and(|owner| Arc::ptr_eq(&owner, &features.file_host.identity)) { return Err("Workspace owner changed; session was not created".into()); }
+                            if features.sessions.panel(&source).is_none_or(|panel| panel.entity_id() != entity) { return Err("Source session was replaced".into()); }
+                            if features.sessions.read().observe_resource(&source, cx, |r| matches!(r.close_phase(), minipi_sessions_ui::ClosePhase::Open)) != Some(true) { return Err("Source session is closing".into()); }
+                            let key = minipi_sessions_ui::session_key(features.dock.registry().scope(), &source)?;
+                            let registration = features.registrations.get(&key).ok_or("Source session is no longer registered")?;
+                            if !features.dock.is_mounted(registration,cx) { return Err("Source session is no longer mounted".into()); }
+                            let area = features.dock.mount().downcast::<gpui_kit::component::dock::DockArea>().map_err(|_| "Session dock is unavailable")?;
+                            let target = area.read(cx).layout(gpui_kit::component::dock::DockPlacement::Center).and_then(|tree| tree.find_panel_node(entity.into())).ok_or("Source session group is retired")?;
+                            root.native_create_at.ok_or("Session creation is unavailable")?(root,target,window,cx)
+                        }).unwrap_or_else(|_| Err("Session window is unavailable".into()));
+                        done(result,window,cx);
+                    });
+                }));
                 panel.set_file_open_sink(Arc::new(move |target, window, cx| {
                     if window.window_handle() != host_window {
                         return false;
@@ -194,6 +222,91 @@ impl<R: Send + 'static, T: minipi_terminal_ui::runtime::TerminalRuntime> AppView
             features.file_host.bound.insert(id, entity);
         }
 
+        // Bind each retained editor once. The callback revalidates its exact Dock owner.
+        for (file, panel) in &features.file_host.panels {
+            if features.file_host.preview_bound.get(file) == Some(&panel.entity_id()) {
+                continue;
+            }
+            features
+                .file_host
+                .preview_bound
+                .insert(file.clone(), panel.entity_id());
+            let weak = cx.weak_entity();
+            let owner = Arc::downgrade(&features.file_host.identity);
+            let source = file.clone();
+            let entity = panel.entity_id();
+            let host_window = window.window_handle();
+            panel.read(cx).editor().clone().update(cx, |editor, cx| {
+                editor.set_file_open_host(
+                    minipi_files_ui::editor::FileOpenHost {
+                        anchor: None,
+                        label: "Open file".into(),
+                        open: Arc::new(move |target, window, cx| {
+                            if window.window_handle() != host_window {
+                                return false;
+                            }
+                            weak.update(cx, |root, cx| {
+                                if root.closing || root.switching {
+                                    return false;
+                                }
+                                let Some(features) = root.selected.as_ref() else {
+                                    return false;
+                                };
+                                if !owner.upgrade().is_some_and(|owner| {
+                                    Arc::ptr_eq(&owner, &features.file_host.identity)
+                                }) {
+                                    return false;
+                                }
+                                let Some(panel) = features.file_host.panels.get(&source) else {
+                                    return false;
+                                };
+                                if panel.entity_id() != entity || !panel.read(cx).is_current(cx) {
+                                    return false;
+                                }
+                                let Ok(key) = minipi_files_ui::host::file_key(
+                                    features.dock.registry().scope(),
+                                    &source,
+                                ) else {
+                                    return false;
+                                };
+                                if !features
+                                    .registrations
+                                    .get(&key)
+                                    .is_some_and(|r| features.dock.is_mounted(r, cx))
+                                    || features
+                                        .file_host
+                                        .closes
+                                        .iter()
+                                        .any(|(_, r, _)| r.key() == &key)
+                                {
+                                    return false;
+                                }
+                                let path = source
+                                    .as_path()
+                                    .parent()
+                                    .unwrap_or(std::path::Path::new(""))
+                                    .join(&target.path);
+                                let file = if path.is_absolute() {
+                                    WorkspaceFileId::from_absolute_path(path)
+                                } else if let Some((root, _)) = &features.syntax_binding {
+                                    WorkspaceFileId::from_absolute_path(root.join(path))
+                                } else {
+                                    WorkspaceFileId::new(path.to_string_lossy().as_ref())
+                                };
+                                let Ok(file) = file else {
+                                    return false;
+                                };
+                                features.files.open(file, window, cx);
+                                true
+                            })
+                            .unwrap_or(false)
+                        }),
+                    },
+                    cx,
+                );
+            });
+        }
+
         for (request, registration, panel) in std::mem::take(&mut features.file_host.closes) {
             if !features.dock.is_close_current(&request, cx) {
                 panel.update(cx, |panel, cx| {
@@ -220,6 +333,7 @@ impl<R: Send + 'static, T: minipi_terminal_ui::runtime::TerminalRuntime> AppView
                 .resolve_close(&request, resolution, window, cx)
                 && resolution == CloseResolution::Accepted
             {
+                self.dock_close_removed = true;
                 features.registrations.remove(registration.key());
                 features.file_host.panels.remove(panel.read(cx).file());
             }

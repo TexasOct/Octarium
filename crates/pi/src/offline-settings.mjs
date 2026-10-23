@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 
@@ -64,7 +65,9 @@ function resolveSdk() {
   if (process.env.MINIPI_PI_PATH) {
     try {
       return executablePackageRoot(process.env.MINIPI_PI_PATH);
-    } catch {}
+    } catch (error) {
+      if (process.argv[1] === "--runtime") throw error;
+    }
   }
   for (const directory of (process.env.PATH ?? "").split(path.delimiter)) {
     const binary = path.join(
@@ -118,6 +121,97 @@ function checkSettingsErrors(manager, settingsPaths) {
 
 try {
   const root = resolveSdk();
+  if (process.argv[1] === "--runtime") {
+    const canonicalRoot = fs.realpathSync(root);
+    if (process.env.MINIPI_PI_PATH &&
+        fs.realpathSync(executablePackageRoot(process.env.MINIPI_PI_PATH)) !== canonicalRoot) {
+      throw new Error("MINIPI_PI_PATH and MINIPI_PI_SDK_PATH select different Pi installations");
+    }
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+    const require = createRequire(path.join(root, "package.json"));
+    const semver = require("semver");
+    if (!semver.valid(pkg.version) || !semver.gt(pkg.version, "1.2.0")) {
+      throw new Error(`Incompatible Pi version ${pkg.version}: MiniPi requires SemVer strictly newer than 1.2.0`);
+    }
+    if (!semver.satisfies(process.versions.node, pkg.engines?.node ?? ">=22.19.0")) {
+      throw new Error(`Node ${process.versions.node} does not satisfy Pi ${pkg.version} engines ${pkg.engines?.node}`);
+    }
+    const dependencyRoot = (name) => {
+      const directory = require.resolve.paths(name)
+        .map((base) => path.join(base, name))
+        .find((base) => fs.existsSync(path.join(base, "package.json")));
+      if (!directory) throw new Error(`Pi runtime missing dependency ${name}`);
+      return directory;
+    };
+    for (const [name, version] of Object.entries(pkg.dependencies ?? {})) {
+      if (!name.startsWith("@earendil-works/")) continue;
+      const actual = JSON.parse(fs.readFileSync(path.join(dependencyRoot(name), "package.json"), "utf8"));
+      if (!semver.satisfies(actual.version, version)) {
+        throw new Error(`Incompatible ${name}: expected ${version}, found ${actual.version}`);
+      }
+    }
+    const required = ["dist/core/session-manager.js", "dist/core/agent-session-services.js",
+      "dist/extensions/index.js", "dist/core/model-runtime.js", "dist/core/settings-manager.js",
+      "dist/core/auth-storage.js", "dist/core/models-store.js", "dist/core/model-resolver.js",
+      "dist/core/project-trust.js", "dist/utils/paths.js", "dist/config.js"];
+    const entry = typeof pkg.bin === "string" ? pkg.bin : pkg.bin?.pi;
+    if (!entry || path.isAbsolute(entry)) throw new Error("Pi package has no relative bin.pi entrypoint");
+    const entrypoint = fs.realpathSync(path.join(root, entry));
+    if (!entrypoint.startsWith(canonicalRoot + path.sep)) throw new Error("Pi entrypoint escapes package");
+    for (const relative of required) {
+      if (!fs.statSync(path.join(root, relative)).isFile()) throw new Error(`Pi SDK missing ${relative}`);
+    }
+    const ai = dependencyRoot("@earendil-works/pi-ai");
+    if (!fs.statSync(path.join(ai, "dist/models.js")).isFile()) throw new Error("Pi AI models SDK is missing");
+    // Import only SDK definitions; never construct services, sessions or extensions.
+    globalThis.fetch = async () => { throw new Error("Network disabled during runtime probe"); };
+    const capabilities = {
+      "dist/core/session-manager.js": ["migrateSessionEntries"],
+      "dist/core/agent-session-services.js": ["createAgentSessionServices"],
+      "dist/core/model-runtime.js": ["ModelRuntime"],
+      "dist/core/settings-manager.js": ["SettingsManager"],
+      "dist/core/auth-storage.js": ["AuthStorage", "ReadOnlyAuthStorage"],
+      "dist/core/models-store.js": ["InMemoryCodingAgentModelsStore"],
+      "dist/core/model-resolver.js": ["findInitialModel"],
+      "dist/core/project-trust.js": ["resolveProjectTrusted"],
+      "dist/utils/paths.js": ["canonicalizePath", "resolvePath"],
+      "dist/config.js": ["getAgentDir"],
+    };
+    for (const [relative, names] of Object.entries(capabilities)) {
+      const module = await import(pathToFileURL(path.join(root, relative)).href);
+      for (const name of names) {
+        if (typeof module[name] !== "function") throw new Error(`Pi SDK missing capability ${relative}: ${name}`);
+      }
+    }
+    const extensions = await import(pathToFileURL(path.join(root, "dist/extensions/index.js")).href);
+    if (!Array.isArray(extensions.builtInExtensions)) throw new Error("Pi SDK missing builtInExtensions array");
+    const models = await import(pathToFileURL(path.join(ai, "dist/models.js")).href);
+    for (const name of ["getSupportedThinkingLevels", "clampThinkingLevel"]) {
+      if (typeof models[name] !== "function") throw new Error(`Pi AI SDK missing capability ${name}`);
+    }
+    // Help is the CLI compatibility criterion; isolate config and disable compile
+    // cache so probing cannot touch the user's auth/history/plugin installation.
+    const probeHome = fs.mkdtempSync(path.join(os.tmpdir(), "minipi-cli-probe-"));
+    try {
+      const help = spawnSync(process.execPath, [entrypoint, "--help"], {
+        cwd: probeHome,
+        env: { HOME: probeHome, USERPROFILE: probeHome, PATH: path.dirname(process.execPath),
+          PI_CODING_AGENT_DIR: probeHome, PI_OFFLINE: "1", NODE_DISABLE_COMPILE_CACHE: "1",
+          XDG_CACHE_HOME: probeHome, XDG_CONFIG_HOME: probeHome, XDG_DATA_HOME: probeHome },
+        encoding: "utf8", timeout: 5000, maxBuffer: 1024 * 1024,
+      });
+      if (help.error || help.status !== 0 || !/--mode[^\n]*\brpc\b/.test(help.stdout) ||
+          !help.stdout.includes("--session-dir")) {
+        throw new Error(`Pi CLI lacks required RPC options (--mode rpc, --session-dir): ${help.error?.message ?? help.stderr}`);
+      }
+    } finally {
+      fs.rmSync(probeHome, { recursive: true, force: true });
+    }
+    const aiPkg = JSON.parse(fs.readFileSync(path.join(ai, "package.json"), "utf8"));
+    process.stdout.write(JSON.stringify({node: process.execPath, package: canonicalRoot, entrypoint,
+      node_version: process.versions.node, pi_version: pkg.version, pi_ai_version: aiPkg.version}));
+    process.exit(0);
+  }
   const load = (relative) =>
     import(pathToFileURL(path.join(root, relative)).href);
   if (process.argv[1] === "--history") {

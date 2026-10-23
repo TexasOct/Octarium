@@ -605,3 +605,36 @@ fn a_single_chunk_document_keeps_the_original_path(cx: &mut TestAppContext) {
         "the one-chunk path still copies source"
     );
 }
+
+#[test]
+fn heading_and_small_code_metrics_invalidate_every_layout_input() {
+    let base = metrics();
+    let key_for = |metrics| LayoutKey::for_render(px(400.), &SharedString::from(MONO), metrics);
+    for level in 0..6 {
+        let mut changed = base;
+        changed.heading_sizes[level] += px(1.);
+        assert_ne!(key_for(base), key_for(changed));
+        changed = base;
+        changed.heading_line_heights[level] += px(1.);
+        assert_ne!(key_for(base), key_for(changed));
+    }
+    let small = TextMetrics::for_body(
+        px(16.),
+        crate::theme::TypeToken {
+            size: px(10.),
+            line_height: px(17.),
+        },
+    );
+    assert_eq!(small.code_size, px(10.));
+    assert_eq!(small.code_line_height, px(17.));
+    for mutate in [0, 1] {
+        let mut changed = small;
+        if mutate == 0 {
+            changed.code_size += px(1.);
+        } else {
+            changed.code_line_height += px(1.);
+        }
+        assert_ne!(key_for(small), key_for(changed));
+    }
+    assert_ne!(key_for(base), key_for(small));
+}

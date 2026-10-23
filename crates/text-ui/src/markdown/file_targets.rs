@@ -11,10 +11,13 @@ pub struct FileTarget {
 
 pub type FileOpenSink = Arc<dyn Fn(&FileTarget, &mut Window, &mut App) -> bool + Send + Sync>;
 
+pub type AnchorOpenSink = Arc<dyn Fn(&str, &mut App) -> bool + Send + Sync>;
+
 #[derive(Clone)]
 pub struct FileOpenHost {
     pub label: SharedString,
     pub open: FileOpenSink,
+    pub anchor: Option<AnchorOpenSink>,
 }
 
 pub fn parse_file_target(target: &str) -> Option<FileTarget> {

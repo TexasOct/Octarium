@@ -859,3 +859,50 @@ fn runtime_intent_public_timeout_preserves_failure_before_late_success() {
     assert_eq!(h.command_count("prompt"), 0);
     assert_eq!(h.command_count("set_session_name"), 0);
 }
+
+#[test]
+fn runtime_intent_concurrent_first_prompt_shares_start_and_delivers_once() {
+    for ensure_first in [false, true] {
+        let mut h = harness();
+        h.worker.state.offline_reader = Arc::new(|_| Ok(local_catalog("b")));
+        let key = h.session_key("slash-with-first-message");
+        let (path, bytes) = h.saved_fixture(&key.session.0);
+        h.held_saved_open(&key);
+        h.run_held_job(0);
+        let reads = std::mem::take(&mut *h.jobs.lock().unwrap());
+        assert_eq!(reads.len(), 2);
+        let (ensure, prompt) = if ensure_first {
+            let ensure = admit(&mut h, &key);
+            (
+                ensure,
+                admit_test_prompt(&mut h, &key, "actual user message\n"),
+            )
+        } else {
+            let prompt = admit_test_prompt(&mut h, &key, "actual user message\n");
+            (admit(&mut h, &key), prompt)
+        };
+        assert!(matches!(ensure.try_poll().unwrap(), RequestPoll::Pending));
+        assert!(matches!(prompt.try_poll().unwrap(), RequestPoll::Pending));
+        assert_eq!(h.trace.lock().unwrap().start_calls, 0);
+        assert_eq!(h.command_count("prompt"), 0);
+        for read in reads {
+            read();
+            h.worker.inner.pump();
+        }
+        h.settle_start(&key.session);
+        let delivered = delivered_test_prompt(&prompt);
+        h.drain_runtime();
+        let ensured = ensure.try_poll().unwrap();
+        assert!(
+            matches!(&ensured, RequestPoll::Ready(Ok(CommandResult::RuntimeAttached { lease })) if lease == &delivered.lease),
+            "{ensured:?}"
+        );
+        assert_eq!(h.trace.lock().unwrap().start_calls, 1);
+        assert_eq!(h.command_count("prompt"), 1);
+        assert_eq!(h.command_count("set_session_name"), 0);
+        h.worker.inner.pump();
+        h.drain_runtime();
+        assert_eq!(h.command_count("prompt"), 1);
+        assert_eq!(fs::read(path).unwrap(), bytes);
+    }
+}

@@ -104,6 +104,8 @@ struct BackendState<A: RuntimeAdapter + 'static> {
     queue_terminal_order: VecDeque<RequestId>,
     extensions: extension::ExtensionState,
     editor_text: editor_text::EditorTextState,
+    command_discoveries: Vec<inspection::PendingCommandDiscovery>,
+    native_commands: HashMap<SessionId, native_commands::PendingCompact>,
     inspections: HashMap<(SessionId, String), inspection::PendingInspection>,
     preparations: preparation_admission::PreparationAdmission,
 }
@@ -254,6 +256,8 @@ impl LocalBackend {
             queue_terminal_order: VecDeque::new(),
             extensions: extension::ExtensionState::default(),
             editor_text: editor_text::EditorTextState::default(),
+            command_discoveries: Vec::new(),
+            native_commands: HashMap::new(),
             inspections: HashMap::new(),
             preparations: Default::default(),
         };
@@ -499,8 +503,17 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             },
                             _ => None,
                         };
+                        let manual_event = match &event.kind {
+                            crate::pi::runtime::RuntimeEventKind::Record(
+                                crate::pi::protocol::DecodedRecord::Event(pi_event),
+                            ) => Some(pi_event.as_ref().clone()),
+                            _ => None,
+                        };
                         let routed = resource.route_runtime_event(event);
                         if matches!(routed, crate::sessions::resource::RoutedEvent::Applied) {
+                            if let Some(event) = manual_event {
+                                self.observe_manual_compact(&id, generation, &event);
+                            }
                             if let Some(request) = consumed_request {
                                 self.state.runtime.consume_prompt_images(&id, &request);
                             }
@@ -581,6 +594,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         self.check_prompt_ownership();
         self.state.runtime.pause_prompt_delivery(false);
         self.advance_prompts(std::time::Instant::now());
+        // Capture a Prompt-owned attempt before synchronization advances its opening fence.
+        self.advance_runtime_intents();
         self.collect_prompt_delivery();
         for id in self.sync_session_runtimes() {
             if !changed.contains(&id) {
@@ -589,6 +604,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
         self.reconcile_extensions();
         self.expire_inspections(std::time::Instant::now());
+        self.expire_command_discoveries();
+        self.expire_native_commands();
         for id in self.reconcile_editor_text() {
             if !changed.contains(&id) {
                 changed.push(id);
@@ -738,6 +755,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             self.admit_child_steering(lease, request, completion);
             return;
         }
+        if let Command::CompactSession {
+            lease,
+            custom_instructions,
+        } = payload
+        {
+            self.admit_compact(lease, custom_instructions, completion);
+            return;
+        }
         if let Command::EnsureSessionRuntime { session } = payload {
             self.admit_runtime_intent(session, completion);
             return;
@@ -797,6 +822,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             }
         }
         if self.defer_opening_query(&payload, completion.clone()) {
+            return;
+        }
+        if let Query::SessionCommands { session } = payload {
+            self.admit_command_discovery(session, false, completion);
+            return;
+        }
+        if let Query::SessionCommandCatalog { session } = payload {
+            self.admit_command_discovery(session, true, completion);
             return;
         }
         match self.apply_query(payload) {
@@ -876,6 +909,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 "runtime intent requires its admitted completion",
             )),
             Command::Settings { session, intent } => self.settings(session, intent),
+            Command::CompactSession { .. } => Err(BackendError::new(
+                ErrorCode::InvalidInput,
+                "compact requires original completion",
+            )),
             Command::ClearQueue { lease } => self.clear_queue(lease),
             Command::StopWork { lease } => self.stop_work(lease),
             Command::ChangeQueueItem { .. } => Err(BackendError::new(
@@ -994,6 +1031,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
 
     fn apply_query(&mut self, query: Query) -> Result<QueryResult, BackendError> {
         match query {
+            Query::SessionCommands { .. } | Query::SessionCommandCatalog { .. } => {
+                Err(BackendError::new(
+                    ErrorCode::InvalidInput,
+                    "command discovery requires retained completion",
+                ))
+            }
             Query::Registry => Ok(QueryResult::Registry(self.state.registry.snapshot())),
             Query::Session { session } => {
                 self.inner
@@ -1389,6 +1432,7 @@ mod extension;
 mod history_preview;
 mod idle;
 mod inspection;
+mod native_commands;
 mod opening;
 mod preparation_admission;
 mod prompt;

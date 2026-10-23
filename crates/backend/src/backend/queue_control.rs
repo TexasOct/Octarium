@@ -416,6 +416,20 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
 
     /// Block competing mutations before their existing admission owners act.
     pub(super) fn queue_mutation_guard(&self, command: &Command) -> Result<(), BackendError> {
+        let compact_key = match command {
+            Command::Prompt { session, .. }
+            | Command::PromptWithImages { session, .. }
+            | Command::Settings { session, .. }
+            | Command::RenameSession { session, .. } => Some(session),
+            Command::CompactSession { lease, .. } => Some(&lease.session),
+            _ => None,
+        };
+        if compact_key.is_some_and(|key| self.state.native_commands.contains_key(&key.session)) {
+            return Err(BackendError::new(
+                ErrorCode::Busy,
+                "Compaction is running; wait or use /abort",
+            ));
+        }
         let key = match command {
             Command::ClearQueue { .. }
             | Command::StopWork { .. }
@@ -433,9 +447,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             | Command::PrepareSessionCloseAtBy { session, .. }
             | Command::ArchiveSession { session, .. }
             | Command::RestoreSession { session } => Some(session),
-            Command::ReleaseSession { lease } | Command::RespondToExtension { lease, .. } => {
-                Some(&lease.session)
-            }
+            Command::CompactSession { lease, .. }
+            | Command::ReleaseSession { lease }
+            | Command::RespondToExtension { lease, .. } => Some(&lease.session),
             Command::PrepareWorkspaceRelease { workspace }
             | Command::PrepareWorkspaceReleaseBy { workspace, .. }
             | Command::RemoveWorkspace { workspace }

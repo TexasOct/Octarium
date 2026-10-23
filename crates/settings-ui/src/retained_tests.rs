@@ -35,7 +35,9 @@ async fn fonts_controls_apply_inheritance_and_reset_through_host_theme(cx: &mut 
     });
     cx.update(|window, cx| {
         window.render_frame(cx);
-        window.click("settings-page-2", cx);
+        window.click("settings-page-0", cx);
+        window.render_frame(cx);
+        window.click("settings-section-2", cx);
     });
     for (target, choice) in [
         (0, "font-option-0"),
@@ -116,7 +118,9 @@ async fn rework_long_external_and_missing_labels_keep_real_chevron_reserve(
     view.update_in(cx, |view, window, cx| view.open(window, cx));
     cx.update(|window, cx| {
         window.render_frame(cx);
-        window.click("settings-page-1", cx);
+        window.click("settings-page-0", cx);
+        window.render_frame(cx);
+        window.click("settings-section-1", cx);
     });
     for width in [1200., 760., 390., 320.] {
         cx.simulate_resize(size(px(width), px(1000.)));
@@ -164,9 +168,13 @@ async fn rework_long_external_and_missing_labels_keep_real_chevron_reserve(
     for width in [1200., 760., 390., 320.] {
         cx.simulate_resize(size(px(width), px(1000.)));
         geometry(cx, "syntax-false", &long_name);
-        cx.update(|window, cx| window.click("settings-page-3", cx));
-        geometry(cx, "locale-selector", "English (United States)");
         cx.update(|window, cx| window.click("settings-page-1", cx));
+        geometry(cx, "locale-selector", "English (United States)");
+        cx.update(|window, cx| {
+            window.click("settings-page-0", cx);
+            window.render_frame(cx);
+            window.click("settings-section-1", cx);
+        });
     }
 }
 
@@ -235,7 +243,9 @@ async fn pending_import_respects_close_then_real_worker_accepts_retry(cx: &mut T
     view.update_in(cx, |view, window, cx| view.open(window, cx));
     cx.update(|window, cx| {
         window.render_frame(cx);
-        window.click("settings-page-1", cx);
+        window.click("settings-page-0", cx);
+        window.render_frame(cx);
+        window.click("settings-section-1", cx);
     });
     cx.update(|window, cx| window.render_frame(cx));
     let retained = view.read_with(cx, |view, cx| {
@@ -641,7 +651,7 @@ fn reveal(cx: &mut gpui_kit::VisualTestContext, id: &str) -> usize {
             window.find("settings-footer").bounds(),
         )
     });
-    for step in 0..32 {
+    for step in 0..192 {
         let (target, content, visible) = cx.update(|window, cx| {
             window.render_frame(cx);
             assert_eq!(
@@ -669,19 +679,24 @@ fn reveal(cx: &mut gpui_kit::VisualTestContext, id: &str) -> usize {
             position: point(content.right() - px(8.), content.center().y),
             delta: gpui_kit::ScrollDelta::Pixels(point(
                 px(0.),
-                // A step narrower than the shortest real viewport keeps the
-                // reveal converging instead of overshooting a 40 px control in
-                // the few rows a 320 px-tall dialog leaves visible.
+                // Small steps reach a 40 px control even when both navigation
+                // levels leave only a few rows in a 320 px-tall dialog.
                 if target.top() < content.top() + px(8.) {
-                    px(40.)
+                    px(4.)
                 } else {
-                    px(-40.)
+                    px(-4.)
                 },
             )),
             ..Default::default()
         });
     }
-    panic!("{id} did not become reachable through real wheel input");
+    let bounds = cx.update(|window, _| {
+        (
+            window.find(id.to_owned()).bounds(),
+            window.find("settings-content").bounds(),
+        )
+    });
+    panic!("{id} did not become reachable through real wheel input: {bounds:?}");
 }
 
 #[gpui_kit::test]
@@ -703,7 +718,9 @@ async fn rework_fixed_footer_wheel_reveals_retained_font_controls(cx: &mut TestA
     view.update_in(cx, |view, window, cx| view.open(window, cx));
     cx.update(|window, cx| {
         window.render_frame(cx);
-        window.click("settings-page-2", cx);
+        window.click("settings-page-0", cx);
+        window.render_frame(cx);
+        window.click("settings-section-2", cx);
     });
     let mut wheels = 0;
     for width in [1200., 760., 390., 320.] {
@@ -754,7 +771,7 @@ async fn owned_dialog_opens_and_closes_without_replacing_entity(cx: &mut TestApp
     });
     cx.update(|window, cx| {
         window.render_frame(cx);
-        window.click("settings-page-3", cx);
+        window.click("settings-page-1", cx);
     });
     view.read_with(cx, |view, _| {
         assert!(
@@ -806,7 +823,9 @@ async fn owned_dialog_opens_and_closes_without_replacing_entity(cx: &mut TestApp
     });
     cx.update(|window, cx| {
         window.render_frame(cx);
-        window.click("settings-page-2", cx);
+        window.click("settings-page-0", cx);
+        window.render_frame(cx);
+        window.click("settings-section-2", cx);
     });
     view.update(cx, |view, _| {
         view.names = Some(vec!["Font A".into(), "Font B".into()])
@@ -863,7 +882,7 @@ async fn painted_shell_keeps_material_rail_and_footer_alignment(cx: &mut TestApp
         let content = window.find("settings-content").bounds();
         assert_eq!(
             rail.size.width,
-            px(176.),
+            px(210.),
             "categories are a fixed rail, not a wrapping row of chips"
         );
         assert!(
@@ -871,7 +890,7 @@ async fn painted_shell_keeps_material_rail_and_footer_alignment(cx: &mut TestApp
             "the rail sits beside the page rather than above it"
         );
         let mut previous_bottom = None;
-        for index in 0..4 {
+        for index in 0..2 {
             let tab = window.find(format!("settings-page-{index}")).bounds();
             assert_eq!(
                 tab.size.height,
@@ -930,10 +949,8 @@ async fn painted_category_menu_starts_every_icon_and_label_at_the_left_edge(
             window.render_frame(cx);
             // The announced names are the catalog's English copy for each tab.
             for (index, name) in [
-                (0, "APPEARANCE"),
-                (1, "Code highlighting"),
-                (2, "Fonts"),
-                (3, "Language"),
+                (0, "Appearance"),
+                (1, "Language"),
             ] {
                 // Replacing Kit's own content row keeps the tab's announced
                 // name and role: the row is presentation, not the control.
@@ -1018,7 +1035,9 @@ async fn painted_syntax_page_names_the_effective_palette_and_places_each_section
     view.update_in(cx, |view, window, cx| view.open(window, cx));
     cx.update(|window, cx| {
         window.render_frame(cx);
-        window.click("settings-page-1", cx);
+        window.click("settings-page-0", cx);
+        window.render_frame(cx);
+        window.click("settings-section-1", cx);
         window.render_frame(cx);
         let title = window.find("settings-syntax-title");
         assert_eq!(title.role(), Some(gpui_kit::Role::Heading));
@@ -1090,7 +1109,9 @@ async fn painted_syntax_page_names_the_effective_palette_and_places_each_section
         window.render_frame(cx);
         window.click("appearance-mode-dark", cx);
         window.render_frame(cx);
-        window.click("settings-page-1", cx);
+        window.click("settings-page-0", cx);
+        window.render_frame(cx);
+        window.click("settings-section-1", cx);
         window.render_frame(cx);
         assert_eq!(
             window.find("settings-syntax-preview-theme").label(),

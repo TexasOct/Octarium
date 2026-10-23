@@ -65,6 +65,7 @@ impl SessionPanel {
         cx: &mut Context<Self>,
     ) -> impl gpui_kit::IntoElement {
         let pane_height = self
+            .transcript
             .pane_geometry
             .composed
             .get()

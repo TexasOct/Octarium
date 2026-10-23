@@ -30,5 +30,14 @@
 
 ## Scope and Dependencies
 
-- 依赖 [已归档语言资源子任务](../archive/2026-10/10-12-file-language-resources/prd.md) 的稳定资源与样式接口；本任务仍为 planning，前置归档不等于预览已实现。
+- 依赖 [已归档语言资源子任务](../archive/2026-10/10-12-file-language-resources/prd.md) 的稳定资源与样式接口；本任务正在实现，前置归档不等于预览已通过验收。
 - 数学公式、网络图片自动加载、其他 DSL、会话图表渲染及官方 Mermaid 完整兼容不属于本批。
+
+## Implementation progress — 2026-10-22
+
+- 已接入 Markdown 文件（`.md`、`.markdown`、`.mdown`、`.mkd`，扩展名大小写不敏感）的源码 / 预览切换，默认源码。预览复用 `minipi-text-ui`，读取保留编辑器中的未保存草稿；切换不替换文本或重建编辑器。
+- 预览使用独立焦点，隐藏源码期间不接收文本输入或源码查找 / 替换；返回源码恢复编辑器焦点。缓存仅在需要预览时物化，并在用户修改及 policy 文本替换时失效。
+- 已新增并通过 GPUI 窗口回归 `markdown_preview_retains_live_draft_selection_scroll_and_undo`，覆盖未保存草稿、Markdown 标题、反复切换、编辑器身份、选区、滚动、撤销和预览期间 reload。Files UI 44 项、Text UI 126 项、国际化 17 项库测试全部通过（187 项）。测试命令：`cargo test -p minipi-files-ui -p minipi-text-ui -p minipi-i18n --lib --no-fail-fast --locked --offline -j1 -- --test-threads=1`。
+- 验证使用基于 `b2e23ce` 的临时 worktree，仅复制本轮修改文件，并隔离构建目录，避免主工作区其他并发任务的源码 / 构建产物影响结果。已复制的八个源码 / manifest / lock 文件与主工作区逐字节一致；不将隔离结果视为含其他并发修改的主工作区整体通过。
+- 同一隔离源码通过 `cargo fmt --all -- --check`、`cargo check --workspace --all-targets --locked --offline -j1`，以及三个受影响包的 `cargo clippy ... --all-targets --all-features --locked --offline -j1 -- -D warnings`。这是 GPUI 虚拟窗口证据，尚未覆盖原生桌面交互验收。
+- 这只是 P1 的基础实现，P1–P5 暂不勾选。Mermaid 实际渲染、本地图片、相对文件链接 host、错误 / 旧结果标记、逐文件模式持久化，以及异步渲染过期结果拒绝仍待后续实现与验收。会话 Markdown 的原有图片 / Mermaid 字面回退策略保持不变。

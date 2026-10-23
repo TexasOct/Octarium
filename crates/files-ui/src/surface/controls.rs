@@ -1513,3 +1513,132 @@ fn stock_root_open_alias_mounts_same_input_and_accepts_real_typing(cx: &mut Test
         files.set_event_sink(None, cx);
     });
 }
+
+#[gpui_kit::test]
+fn markdown_preview_retains_live_draft_selection_scroll_and_undo(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let workspace = WorkspaceId::new();
+    let scope = DraftDeliveryScope::new();
+    let output = Rc::new(std::cell::RefCell::new(None));
+    let out = output.clone();
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let files = FilesSurface::new(
+            crate::WorkspaceService::new(workspace.clone(), |_| Ok(Vec::new())),
+            Arc::new(RestoreFactory(scope.clone())),
+            "workspace".into(),
+            Vec::new(),
+            window,
+            cx,
+        )
+        .unwrap();
+        out.replace(Some(files.clone()));
+        let host = cx.new(|cx| {
+            let observer = cx.observe(&files.owner, |_, _, cx| cx.notify());
+            Host {
+                files,
+                _observer: observer,
+            }
+        });
+        gpui_kit::component::Root::new(host, window, cx)
+    });
+    let files = output.borrow().as_ref().unwrap().clone();
+    let file = WorkspaceFileId::new("draft.md").unwrap();
+    cx.update(|window, cx| {
+        files
+            .hydrate(
+                WorkspaceDrafts {
+                    workspace: workspace.clone(),
+                    drafts: vec![Box::new(RestoreTicket {
+                        scope,
+                        workspace,
+                        file: file.clone(),
+                    })],
+                    warnings: Vec::new(),
+                },
+                Some(file.clone()),
+                window,
+                cx,
+            )
+            .unwrap();
+    });
+    cx.run_until_parked();
+    let resource = files
+        .owner
+        .read_with(cx, |owner, _| owner.resources[&file].clone());
+    let editor = resource.read_with(cx, |resource, _| resource.editor().unwrap().clone());
+    let source = format!("# 草稿 Ω\n\n{}", "long paragraph\n\n".repeat(150));
+    cx.update(|window, cx| {
+        files.focus(&file, window, cx);
+        window.render_frame(cx);
+        window.press("cmd-a", cx);
+        window.input(&source, cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.set_selected_range(2..4, cx);
+            editor.set_scroll_offset(gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(-120.)), cx);
+        });
+        window.render_frame(cx);
+    });
+    let scroll = editor.read_with(cx, |editor, _| editor.scroll_offset());
+    let selection = editor.read_with(cx, |editor, _| editor.selected_range());
+    let markdown_id = format!("file-preview-{}", resource.entity_id());
+    assert!(scroll.y < gpui_kit::px(0.));
+    for _ in 0..3 {
+        cx.update(|window, cx| {
+            window.click("file-toggle-preview", cx);
+            window.render_frame(cx);
+            assert!(window.find("file-preview").visible());
+            assert_eq!(
+                window.find(markdown_id.clone()).label(),
+                Some(source.as_str())
+            );
+            assert_eq!(
+                window.find(format!("{markdown_id}-markdown-0")).label(),
+                Some("草稿 Ω")
+            );
+            assert!(!editor.read(cx).focus_handle(cx).is_focused(window));
+            window.input("must not edit hidden source", cx);
+            assert_eq!(editor.read(cx).text().to_string(), source);
+            window.click("file-toggle-preview", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("file-preview").is_none());
+            assert!(editor.read(cx).focus_handle(cx).is_focused(window));
+            assert_eq!(editor.read(cx).selected_range(), selection);
+            assert_eq!(editor.read(cx).scroll_offset(), scroll);
+            assert_eq!(
+                resource.read(cx).editor().unwrap().entity_id(),
+                editor.entity_id()
+            );
+        });
+        cx.run_until_parked();
+    }
+    cx.update(|window, cx| window.press("cmd-z", cx));
+    cx.run_until_parked();
+    assert_eq!(
+        editor.read_with(cx, |editor, _| editor.text().to_string()),
+        source.strip_suffix('\n').unwrap(),
+        "the final typed newline remains undoable after switching modes"
+    );
+    cx.update(|window, cx| {
+        window.click("file-toggle-preview", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find(markdown_id.clone()).label(),
+            source.strip_suffix('\n')
+        );
+        // Policy-driven reload while Preview is mounted must also invalidate its snapshot.
+        resource.update(cx, |resource, cx| {
+            resource.install_text("# Reloaded\n".into(), window, cx)
+        });
+        window.render_frame(cx);
+        assert_eq!(
+            window.find(markdown_id.clone()).label(),
+            Some("# Reloaded\n")
+        );
+        window.click("file-toggle-preview", cx);
+        window.render_frame(cx);
+        assert_eq!(editor.read(cx).text().to_string(), "# Reloaded\n");
+    });
+}

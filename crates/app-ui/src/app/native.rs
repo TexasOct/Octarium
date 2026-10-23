@@ -71,8 +71,26 @@ where
                 minipi_ui::theme::apply_theme(p.theme_preset, p.appearance, window, cx);
                 view.refresh_files_syntax(window, cx);
             }));
+        self.persist_dock_close = Some(Self::persist_dock_close);
         self.native_tick = Some(Self::poll_native);
         self.navigation_request = Some(Self::request_navigation);
+    }
+    fn persist_dock_close(&mut self, cx: &mut Context<Self>) {
+        let Some(capture) = self.selected_capture(cx) else {
+            return;
+        };
+        let Some(resources) = self
+            .startup
+            .as_mut()
+            .and_then(|s| s.resources_mut())
+            .and_then(|s| s.resources.as_mut())
+        else {
+            return;
+        };
+        if let Err(error) = resources.schedule_workspace_capture(capture) {
+            self.settings
+                .update(cx, |settings, cx| settings.save_failed(error, cx));
+        }
     }
     pub fn apply_native_preferences(
         &mut self,

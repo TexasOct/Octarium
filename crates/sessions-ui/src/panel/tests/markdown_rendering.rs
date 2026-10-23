@@ -75,7 +75,9 @@ fn ordinary_output_routes_inline_references_setext_and_optional_pipe_tables(
             paint(&panel, cx);
         }
         let display = panel.read_with(cx, |panel, _| {
-            panel.presentation.borrow().rows[0].key.disclosure()
+            panel.transcript.presentation.borrow().rows[0]
+                .key
+                .disclosure()
         });
         let expanded = resource.read_with(cx, |resource, _| resource.is_expanded(&display));
         if !expanded {
@@ -92,5 +94,109 @@ fn ordinary_output_routes_inline_references_setext_and_optional_pipe_tables(
                 "must mount actual Markdown for {source:?}"
             );
         });
+    }
+}
+
+#[gpui_kit::test]
+fn execution_split_preserves_cross_fence_reference_activation(cx: &mut TestAppContext) {
+    let (mut source, resource, panel, cx) = setup_source(cx, 0);
+    let text = "[guide][g]\n\n```js\nrunBuild();\n```\n\n[g]: https://example.com\n";
+    source.resource.conversation_mut().timeline = vec![
+        TimelineItem::Message(NormalizedMessage::new(
+            MessageRole::Assistant,
+            vec![ContentBlock::Text(text.into())],
+            json!({}),
+        )),
+        TimelineItem::Message(NormalizedMessage::new(
+            MessageRole::Assistant,
+            vec![ContentBlock::ToolCall {
+                id: "build".into(),
+                name: "execute".into(),
+                arguments: json!({"code":"runBuild();"}),
+                argument_buffer: String::new(),
+            }],
+            json!({}),
+        )),
+    ];
+    source.publish(&resource, cx);
+    activate(&panel, true, cx);
+    for _ in 0..4 {
+        paint(&panel, cx);
+    }
+    let bounds = cx.update(|window, _| window.find("reference-link").bounds());
+    cx.simulate_click(
+        bounds.origin + point(px(12.), px(10.)),
+        gpui_kit::Modifiers::default(),
+    );
+    assert_eq!(cx.opened_url(), Some("https://example.com".to_owned()));
+    cx.simulate_keystrokes("cmd-a");
+    for _ in 0..4 {
+        paint(&panel, cx);
+    }
+    cx.simulate_keystrokes("cmd-c");
+    assert_eq!(
+        cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text())),
+        Some("[guide][g]\n\n".to_owned())
+    );
+    panel.read_with(cx, |panel, _| {
+        let p = panel.transcript.presentation.borrow();
+        let crate::panel::presentation::DisplayBody::Prose { blocks, .. } = &p.rows[0].body else {
+            panic!("prose range")
+        };
+        assert_eq!(blocks[0].text.as_deref(), Some("[guide][g]\n\n"));
+        assert_eq!(blocks[0].markdown_context.as_deref(), Some(text));
+    });
+}
+
+#[gpui_kit::test]
+fn generated_skill_payload_never_mounts_and_visible_height_is_bounded(cx: &mut TestAppContext) {
+    let wrapper = format!(
+        "<skill name=\"design\" location=\"/tmp/design.md\">\nReferences are relative to /tmp.\n\n{}\n</skill>",
+        "SECRET instruction\n".repeat(1000)
+    );
+    let (mut source, resource, panel, cx) = setup_source(cx, 0);
+    activate(&panel, true, cx);
+    for suffix in ["", "\n\nPlease design this."] {
+        let text = format!("{wrapper}{suffix}");
+        source.resource.conversation_mut().timeline =
+            vec![TimelineItem::Message(NormalizedMessage::new(
+                MessageRole::User,
+                vec![ContentBlock::Text(text.clone())],
+                json!({"role":"user", "content":text}),
+            ))];
+        source.publish(&resource, cx);
+        for _ in 0..4 {
+            paint(&panel, cx);
+        }
+        cx.update(|window, _| {
+            let row = window.within("session-row-0");
+            assert!(row.try_find("session-skill").is_none());
+            assert!(row.try_find("session-skill-toggle").is_none());
+            assert!(row.try_find("session-skill-detail").is_none());
+            assert!(row.find("session-message-content").bounds().size.height < px(150.));
+        });
+        panel.read_with(cx, |panel, _| {
+            let p = panel.transcript.presentation.borrow();
+            let crate::panel::presentation::DisplayBody::Prose { blocks, .. } = &p.rows[0].body
+            else {
+                panic!("user prose");
+            };
+            assert_eq!(
+                blocks[0].text.as_deref(),
+                Some(if suffix.is_empty() {
+                    "/skill:design"
+                } else {
+                    "Please design this."
+                })
+            );
+        });
+        assert_eq!(
+            source.resource.conversation_mut().timeline[0],
+            TimelineItem::Message(NormalizedMessage::new(
+                MessageRole::User,
+                vec![ContentBlock::Text(text.clone())],
+                json!({"role":"user", "content":text}),
+            ))
+        );
     }
 }

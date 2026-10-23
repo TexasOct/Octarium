@@ -51,7 +51,9 @@ fn provider_errors_are_directly_visible_and_copy_exactly_in_live_and_saved_strea
                 cx.simulate_resize(gpui_kit::size(gpui_kit::px(width * 2.), gpui_kit::px(800.)));
                 paint(&panel, cx);
                 let key = panel.read_with(cx, |panel, _| {
-                    panel.presentation.borrow().rows[0].key.disclosure()
+                    panel.transcript.presentation.borrow().rows[0]
+                        .key
+                        .disclosure()
                 });
                 cx.update(|window, cx| {
                     let row = window.within(key.clone());
@@ -180,7 +182,7 @@ fn install_diagnostic(
 /// retry control is built from.
 fn row_key(panel: &Entity<SessionPanel>, cx: &mut VisualTestContext) -> String {
     panel.read_with(cx, |panel, _| {
-        let projection = panel.presentation.borrow();
+        let projection = panel.transcript.presentation.borrow();
         let (index, _) = projection
             .source_location(0, 0)
             .expect("visible source location");

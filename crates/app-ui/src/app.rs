@@ -18,6 +18,13 @@ mod terminals;
 type WindowNavigationRequest<V> =
     fn(&mut V, minipi_workspace_ui::navigation::NavigationIntent, &mut Window, &mut Context<V>);
 
+type NativeCreateAt<V> = fn(
+    &mut V,
+    gpui_kit::component::dock::NodeId,
+    &mut Window,
+    &mut Context<V>,
+) -> Result<(), String>;
+
 pub struct AppView<R: Send + 'static = (), T: minipi_terminal_ui::runtime::TerminalRuntime = minipi_terminal_ui::runtime::NoTerminalRuntime> {
     shell: Entity<ShellView>,
     settings: Entity<SettingsView>,
@@ -40,10 +47,13 @@ pub struct AppView<R: Send + 'static = (), T: minipi_terminal_ui::runtime::Termi
     unowned_sessions: Vec<minipi_domain::SessionSummary>,
     pending_catalog: Vec<(std::rc::Rc<()>, crate::client::DiscoveredCatalog)>,
     discovery: Option<DiscoveryOwner<R>>,
+    dock_close_removed: bool,
+    persist_dock_close: Option<fn(&mut Self, &mut Context<Self>)>,
     restore_selected_terminals: Option<fn(&mut Self, &mut Window, &mut Context<Self>)>,
     /// Owner-side create for the band's action. Set once the selected features
     /// exist, because the request needs the binding's own callbacks.
     create_selected: Option<fn(&mut Self, &mut Window, &mut Context<Self>)>,
+    pub(super) native_create_at: Option<NativeCreateAt<Self>>,
     pending_eligible: Vec<(std::rc::Rc<()>, Vec<crate::client::SessionCapture>)>,
     native_close: Option<native::Closing>,
     native_tick: Option<fn(&mut Self, &mut Window, &mut Context<Self>)>,
@@ -136,8 +146,11 @@ impl<R: Send + 'static, T: minipi_terminal_ui::runtime::TerminalRuntime> AppView
             native_preferences: Vec::new(),
             native_presented: None,
             syntax_resources: None,
+            dock_close_removed: false,
+            persist_dock_close: None,
             restore_selected_terminals: None,
             create_selected: None,
+            native_create_at: None,
         }
     }
 
@@ -709,54 +722,59 @@ where
             }
             return;
         }
-        let result = (|| -> Result<(), String> {
-            let Some(features) = self.selected.as_mut() else {
-                return Ok(());
-            };
-            let Some(resources) = self
-                .startup
-                .as_mut()
-                .and_then(|publication| publication.resources_mut())
-                .and_then(|owner| owner.resources.as_mut())
-            else {
-                return Ok(());
-            };
-            match intent {
-                crate::client::MaterialIntent::NewSession { target } => {
-                    if !features.dock.has_target(target, cx) {
-                        return Err("dock insertion target is retired".into());
-                    }
-                    let (workspace, occupied) = {
-                        let read = features.sessions.read();
-                        let workspace = read
-                            .typed_client_scope()
-                            .ok_or("session scope unavailable")?
-                            .0
-                            .clone();
-                        (
-                            workspace,
-                            self.catalog.sessions.keys().cloned().collect::<Vec<_>>(),
-                        )
-                    };
-                    let summary = resources.register_new_session(&workspace, &occupied)?;
-                    let id = summary.id.clone();
-                    self.catalog.insert_new(summary.clone());
-                    features
-                        .sessions
-                        .open_retained(summary, None, window, cx)
-                        .map_err(|error| format!("Could not open session: {error:?}"))?;
-                    features.open_session(&id, Some(target), window, cx)?;
-                }
-                crate::client::MaterialIntent::NewTerminal { .. }
-                | crate::client::MaterialIntent::Navigation(_) => unreachable!(),
+        let result = match intent {
+            crate::client::MaterialIntent::NewSession { target } => {
+                self.create_session_at(target, window, cx)
             }
-            Ok(())
-        })();
+            _ => unreachable!(),
+        };
         if let Err(error) = result {
             self.shell.update(cx, |shell, cx| {
                 shell.show_notice(minipi_shell_ui::NoticeKind::Error, error, cx)
             });
         }
+    }
+    pub(super) fn create_session_at(
+        &mut self,
+        target: gpui_kit::component::dock::NodeId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let Some(features) = self.selected.as_mut() else {
+            return Err("Session creation owner unavailable".into());
+        };
+        let Some(resources) = self
+            .startup
+            .as_mut()
+            .and_then(|publication| publication.resources_mut())
+            .and_then(|owner| owner.resources.as_mut())
+        else {
+            return Err("Session creation owner unavailable".into());
+        };
+        if !features.dock.has_target(target, cx) {
+            return Err("dock insertion target is retired".into());
+        }
+        let (workspace, occupied) = {
+            let read = features.sessions.read();
+            let workspace = read
+                .typed_client_scope()
+                .ok_or("session scope unavailable")?
+                .0
+                .clone();
+            (
+                workspace,
+                self.catalog.sessions.keys().cloned().collect::<Vec<_>>(),
+            )
+        };
+        let summary = resources.register_new_session(&workspace, &occupied)?;
+        let id = summary.id.clone();
+        self.catalog.insert_new(summary.clone());
+        features
+            .sessions
+            .open_retained(summary, None, window, cx)
+            .map_err(|error| format!("Could not open session: {error:?}"))?;
+        features.open_session(&id, Some(target), window, cx)?;
+        Ok(())
     }
     pub fn begin_startup<S: crate::ports::StartupPort<Resources = R>>(
         &mut self,
@@ -775,6 +793,7 @@ where
         self.residents.clear();
         self.restore_selected_terminals = Some(Self::restore_terminals);
         self.create_selected = Some(Self::create_selected_session);
+        self.native_create_at = Some(Self::create_session_at);
         self.selected_scope = None;
         self.discovery = None;
         self.startup.take();

@@ -96,7 +96,7 @@ fn setup_with_source<'a>(
     super::reveal_activity_groups(&panel, cx);
     draw(cx);
     let key = panel.read_with(cx, |panel, _| {
-        let projection = panel.presentation.borrow();
+        let projection = panel.transcript.presentation.borrow();
         let (index, _) = projection
             .source_location(1, 0)
             .expect("read Output exists");
@@ -116,7 +116,9 @@ fn setup_with_source<'a>(
             ..Default::default()
         });
         draw(cx);
-        let top = panel.read_with(cx, |panel, cx| panel.scroller.read(cx).logical_scroll_top());
+        let top = panel.read_with(cx, |panel, cx| {
+            panel.transcript.scroller.read(cx).logical_scroll_top()
+        });
         if top.item_ix == 0 && top.offset_in_item == px(0.) {
             break;
         }
@@ -125,7 +127,9 @@ fn setup_with_source<'a>(
 }
 
 fn viewport(panel: &Entity<SessionPanel>, cx: &mut VisualTestContext) -> Bounds<Pixels> {
-    panel.read_with(cx, |panel, cx| panel.scroller.read(cx).viewport_bounds())
+    panel.read_with(cx, |panel, cx| {
+        panel.transcript.scroller.read(cx).viewport_bounds()
+    })
 }
 
 fn output_bounds(key: &str, cx: &mut VisualTestContext) -> Bounds<Pixels> {
@@ -142,7 +146,7 @@ fn rendered_output_document(
     cx: &VisualTestContext,
 ) -> minipi_text_ui::TextDocument {
     panel.read_with(cx, |panel, _| {
-        let projection = panel.presentation.borrow();
+        let projection = panel.transcript.presentation.borrow();
         let (index, _) = projection.source_location(1, 0).unwrap();
         let super::super::presentation::DisplayBody::Information(info) =
             &projection.rows[index].body
@@ -173,8 +177,12 @@ fn prepared_provider_documents_render_exact_plain_and_skill_sources_through_whee
         let document = rendered_output_document(&panel, visual);
         assert_eq!(document.source().as_ref(), body);
         assert!(output_bounds(&key, visual).size.height > viewport(&panel, visual).size.height);
-        let navigation = panel.read_with(visual, |panel, cx| panel.scroller.read(cx).navigation());
-        panel.update(visual, |panel, _| panel.rendered_rows.borrow_mut().clear());
+        let navigation = panel.read_with(visual, |panel, cx| {
+            panel.transcript.scroller.read(cx).navigation()
+        });
+        panel.update(visual, |panel, _| {
+            panel.transcript.rendered_rows.borrow_mut().clear()
+        });
         for _ in 0..30 {
             let bounds = viewport(&panel, visual);
             visual.simulate_event(gpui_kit::ScrollWheelEvent {
@@ -185,11 +193,19 @@ fn prepared_provider_documents_render_exact_plain_and_skill_sources_through_whee
             draw(visual);
         }
         assert_eq!(
-            panel.read_with(visual, |panel, cx| panel.scroller.read(cx).navigation()),
+            panel.read_with(visual, |panel, cx| panel
+                .transcript
+                .scroller
+                .read(cx)
+                .navigation()),
             navigation + 30
         );
         assert!(
-            !panel.read_with(visual, |panel, _| panel.rendered_rows.borrow().is_empty()),
+            !panel.read_with(visual, |panel, _| panel
+                .transcript
+                .rendered_rows
+                .borrow()
+                .is_empty()),
             "real virtual rows rendered during wheels"
         );
         let retained = rendered_output_document(&panel, visual);
@@ -310,7 +326,12 @@ fn expanded_plain_read_desktop_select_all_copies_exact_offscreen_source(cx: &mut
     );
     assert!(panel.read_with(cx, |panel, cx| panel.resource.read(cx).is_expanded(&key)));
     assert_eq!(
-        panel.read_with(cx, |panel, cx| panel.composer.read(cx).value().to_string()),
+        panel.read_with(cx, |panel, cx| panel
+            .composer_state
+            .composer
+            .read(cx)
+            .value()
+            .to_string()),
         DRAFT
     );
 }
@@ -421,7 +442,12 @@ fn composer_desktop_select_all_copies_draft_without_body_selection(cx: &mut Test
         "composer keys must leave transcript unselected"
     );
     assert_eq!(
-        panel.read_with(cx, |panel, cx| panel.composer.read(cx).value().to_string()),
+        panel.read_with(cx, |panel, cx| panel
+            .composer_state
+            .composer
+            .read(cx)
+            .value()
+            .to_string()),
         DRAFT
     );
     assert!(panel.read_with(cx, |panel, cx| panel.resource.read(cx).is_expanded(&key)));

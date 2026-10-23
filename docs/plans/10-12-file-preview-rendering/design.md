@@ -1,6 +1,6 @@
 # Retained file-preview design
 
-Ready for final planning review. Shared design: [parent](../10-12-file-preview-git/design.md).
+Implementation has started with the retained Markdown source / preview path; the renderer, resource policy and persistence work below remains planned. Current evidence and remaining acceptance are tracked in [PRD](prd.md). Shared design: [parent](../10-12-file-preview-git/design.md).
 
 ## Draft and document ownership
 

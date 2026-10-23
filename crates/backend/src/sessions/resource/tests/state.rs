@@ -208,3 +208,29 @@ fn catalog_identity_is_read_only_while_mutable_fields_have_setters() {
         PathBuf::from("/workspace")
     );
 }
+
+#[test]
+fn generated_skill_live_title_matches_history_and_retains_raw_prompt() {
+    for suffix in ["", "\n\nActual request"] {
+        let mut resource = resource("skill");
+        let text = format!(
+            "<skill name=\"design\" location=\"/tmp/design.md\">\nReferences are relative to /tmp.\n\nSECRET\n</skill>{suffix}"
+        );
+        let raw = serde_json::json!({"role":"user", "content":text});
+        let message = crate::pi::protocol::normalize_message(raw.clone());
+        resource.cache_first_message(&message);
+        assert_eq!(
+            resource.summary().display_name_or("empty"),
+            if suffix.is_empty() {
+                "/skill:design"
+            } else {
+                "Actual request"
+            }
+        );
+        assert_eq!(message.raw, raw);
+        assert_eq!(
+            crate::domain::session::catalog::first_user_text(&message).as_deref(),
+            Some(text.as_str())
+        );
+    }
+}

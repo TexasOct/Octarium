@@ -3,6 +3,7 @@ use gpui_kit::base::input::{EditorState, InputEvent};
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription, Window};
 use std::sync::Arc;
 pub mod batch;
+pub use minipi_text_ui::markdown::{FileOpenHost, FileOpenSink};
 mod language;
 mod search;
 pub use search::FilesSearchCopy;
@@ -11,6 +12,8 @@ use crate::client::{CloseState, EditorEffect, FileIntent, FilePolicy};
 #[derive(Clone)]
 pub struct FilesPanelCopy {
     pub save: String,
+    pub source: String,
+    pub preview: String,
     pub search: FilesSearchCopy,
     pub status: std::rc::Rc<dyn Fn(&crate::client::EditorStatus) -> String>,
 }
@@ -21,6 +24,8 @@ impl FilesPanelCopy {
         let mut i18n = minipi_i18n::I18n::new(locale);
         Self {
             save: i18n.tr(MessageId::FileSave, &[]),
+            source: i18n.tr(MessageId::FileShowSource, &[]),
+            preview: i18n.tr(MessageId::FileShowPreview, &[]),
             search: FilesSearchCopy::localized(locale),
             status: std::rc::Rc::new(move |status| {
                 use crate::client::EditorStatus;
@@ -45,6 +50,8 @@ impl Default for FilesPanelCopy {
     fn default() -> Self {
         Self {
             save: "Save file".into(),
+            source: "Source".into(),
+            preview: "Preview".into(),
             search: FilesSearchCopy::default(),
             status: std::rc::Rc::new(|status| {
                 match status {
@@ -84,6 +91,11 @@ pub struct RetainedEditor {
     language_selector: language::LanguageChooser,
     applied_language: Option<String>,
     editor: Option<Entity<EditorState>>,
+    preview: bool,
+    preview_scroll: gpui_kit::ScrollHandle,
+    file_host: Option<FileOpenHost>,
+    preview_focus: gpui_kit::FocusHandle,
+    preview_source: Option<gpui_kit::SharedString>,
     search_bar: Option<Entity<search::SearchBar>>,
     policy: Box<dyn FilePolicy>,
     subscription: Option<Subscription>,
@@ -169,6 +181,11 @@ impl RetainedEditor {
             language_selector: Default::default(),
             applied_language: None,
             editor: None,
+            preview: false,
+            preview_scroll: gpui_kit::ScrollHandle::new(),
+            file_host: None,
+            preview_focus: cx.focus_handle(),
+            preview_source: None,
             search_bar: None,
             policy,
             subscription: None,
@@ -183,6 +200,11 @@ impl RetainedEditor {
             syntax_dispatch: None,
             syntax_config: None,
         }
+    }
+
+    pub fn set_file_open_host(&mut self, host: FileOpenHost, cx: &mut Context<Self>) {
+        self.file_host = Some(host);
+        cx.notify();
     }
 
     pub fn status(&self) -> crate::client::EditorRead {
@@ -401,8 +423,39 @@ impl RetainedEditor {
     pub fn edit_revision(&self) -> u64 {
         self.edit_revision
     }
+    fn supports_preview(&self) -> bool {
+        std::path::Path::new(&self.file_label)
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| {
+                ["md", "markdown", "mdown", "mkd"]
+                    .iter()
+                    .any(|candidate| extension.eq_ignore_ascii_case(candidate))
+            })
+    }
+
+    pub(crate) fn focus_handle(&self, cx: &App) -> Option<gpui_kit::FocusHandle> {
+        use gpui_kit::Focusable as _;
+        if self.preview {
+            Some(self.preview_focus.clone())
+        } else {
+            self.editor.as_ref().map(|editor| editor.focus_handle(cx))
+        }
+    }
+
+    fn toggle_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editor.is_none() || !self.supports_preview() {
+            return;
+        }
+        self.preview = !self.preview;
+        self.focus(window, cx);
+        cx.notify();
+    }
+
     pub(crate) fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(editor) = self.editor.clone() {
+        if self.preview {
+            self.preview_focus.focus(window, cx);
+        } else if let Some(editor) = self.editor.clone() {
             editor.update(cx, |editor, cx| editor.focus(window, cx));
         } else {
             self.pending_focus = Some(window.focused(cx));
@@ -414,6 +467,7 @@ impl RetainedEditor {
 
     /// Called only for a text replacement admitted by the policy owner.
     pub fn install_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.preview_source = None;
         match self.editor.clone() {
             Some(editor) => editor.update(cx, |state, cx| state.set_value(text, window, cx)),
             None => {
@@ -427,6 +481,7 @@ impl RetainedEditor {
                     Some(
                         cx.subscribe_in(&editor, window, |this, _, event: &InputEvent, _, cx| {
                             if matches!(event, InputEvent::Change) {
+                                this.preview_source = None;
                                 this.edit_revision = this.edit_revision.saturating_add(1);
                                 this.observe_change(cx);
                                 cx.notify();
@@ -490,9 +545,13 @@ impl gpui_kit::Render for RetainedEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::TestSupportExt as _;
         use gpui_kit::base::Disableable as _;
         use gpui_kit::component::Sizable as _;
-        use gpui_kit::{Focusable as _, InteractiveElement as _, ParentElement as _, Styled as _};
+        use gpui_kit::{
+            Focusable as _, InteractiveElement as _, ParentElement as _,
+            StatefulInteractiveElement as _, Styled as _,
+        };
         use minipi_ui::theme::{self, MaterialTokens};
         let tokens = MaterialTokens::current(cx);
         let read = self.policy.read();
@@ -582,6 +641,28 @@ impl gpui_kit::Render for RetainedEditor {
                     ),
             );
         }
+        if self.supports_preview() {
+            header = header.child(
+                minipi_ui::components::controls::icon_action(
+                    "file-toggle-preview",
+                    if self.preview {
+                        gpui_kit::assets::IconName::Code
+                    } else {
+                        gpui_kit::assets::IconName::Eye
+                    },
+                    if self.preview {
+                        self.panel_copy.source.clone()
+                    } else {
+                        self.panel_copy.preview.clone()
+                    },
+                )
+                .small()
+                .disabled(self.editor.is_none())
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.toggle_preview(window, cx);
+                })),
+            );
+        }
         let mut body = gpui_kit::div()
             .size_full()
             .min_w_0()
@@ -592,23 +673,61 @@ impl gpui_kit::Render for RetainedEditor {
             .text_color(tokens.on_surface)
             .on_action(
                 cx.listener(|this, _: &gpui_kit::base::input::Search, window, cx| {
-                    if let Some(bar) = &this.search_bar {
+                    if !this.preview
+                        && let Some(bar) = &this.search_bar
+                    {
                         bar.update(cx, |bar, cx| bar.show(false, window, cx));
                     }
                 }),
             )
             .on_action(
                 cx.listener(|this, _: &gpui_kit::base::input::Replace, window, cx| {
-                    if let Some(bar) = &this.search_bar {
+                    if !this.preview
+                        && let Some(bar) = &this.search_bar
+                    {
                         bar.update(cx, |bar, cx| bar.show(true, window, cx));
                     }
                 }),
             )
             .child(header);
-        if let Some(bar) = &self.search_bar {
+        if !self.preview
+            && let Some(bar) = &self.search_bar
+        {
             body = body.child(bar.clone());
         }
-        if let Some(editor) = self.editor.as_ref() {
+        if self.preview {
+            if let Some(editor) = &self.editor {
+                let source = self
+                    .preview_source
+                    .get_or_insert_with(|| editor.read(cx).text().to_string().into())
+                    .clone();
+                body = body
+                    .track_focus(&self.preview_focus)
+                    .on_action(cx.listener(|this, _: &crate::SaveActiveFile, window, cx| {
+                        this.save(window, cx)
+                    }))
+                    .child(
+                        gpui_kit::div()
+                            .id("file-preview")
+                            .test_support()
+                            .flex_1()
+                            .min_h(gpui_kit::px(0.))
+                            .overflow_y_scroll()
+                            .track_scroll(&self.preview_scroll)
+                            .p(theme::spacing::MD)
+                            .child(theme::sizing::session_content_box().child(
+                                minipi_text_ui::markdown::render_preview_shared(
+                                    format!("file-preview-{}", cx.entity_id()),
+                                    source,
+                                    &tokens,
+                                    theme::fonts::family(theme::fonts::FontTarget::File, cx),
+                                    self.file_host.clone(),
+                                    self.preview_scroll.clone(),
+                                ),
+                            )),
+                    );
+            }
+        } else if let Some(editor) = self.editor.as_ref() {
             body =
                 body.track_focus(&editor.focus_handle(cx))
                     .on_action(cx.listener(|this, _: &crate::SaveActiveFile, window, cx| {

@@ -79,9 +79,9 @@ fn held_import(
     let pending = result.clone();
     let pending_wake = wake.clone();
     let id = panel.update(cx, |p, cx| {
-        p.attachments.next += 1;
-        let id = p.attachments.next;
-        p.attachments.jobs.push(super::ImportJob {
+        p.composer_state.attachments.next += 1;
+        let id = p.composer_state.attachments.next;
+        p.composer_state.attachments.jobs.push(super::ImportJob {
             id,
             slot,
             name: "held.png".into(),
@@ -181,7 +181,7 @@ fn pending_queue_imports_follow_settlement_but_keep_sibling_and_cancelled_owners
             paint(&panel, cx);
             assert!(panel.read_with(cx, |p, _| p.attachments_loading()));
             assert_eq!(
-                panel.read_with(cx, |p, _| p.draft_binding.slot()),
+                panel.read_with(cx, |p, _| p.composer_state.draft_binding.slot()),
                 DraftSlot::Prompt
             );
             cx.update(|w, _| {
@@ -243,7 +243,7 @@ fn explicit_queue_switch_does_not_retarget_a_held_import(cx: &mut TestAppContext
     cx.run_until_parked();
     paint(&panel, cx);
     assert_eq!(
-        panel.read_with(cx, |p, _| p.draft_binding.slot()),
+        panel.read_with(cx, |p, _| p.composer_state.draft_binding.slot()),
         DraftSlot::FollowUp
     );
     cx.update(|w, _| assert!(w.try_find(format!("session-image-import-{id}")).is_none()));
@@ -478,8 +478,8 @@ fn imports_keep_selection_order_and_removed_jobs_never_revive(cx: &mut TestAppCo
             ],
             cx,
         );
-        let first = p.attachments.jobs[0].id;
-        let second = p.attachments.jobs[1].id;
+        let first = p.composer_state.attachments.jobs[0].id;
+        let second = p.composer_state.attachments.jobs[1].id;
         p.finish_image_job(second, Ok(loaded(B)), cx);
         assert!(p.attachments_loading());
         (first, second)
@@ -515,15 +515,17 @@ fn reverse_completions_append_in_order_to_the_original_mode(cx: &mut TestAppCont
             ],
             cx,
         );
-        let first = p.attachments.jobs[0].id;
-        let second = p.attachments.jobs[1].id;
-        let editor = p.composer.read(cx).value().to_string();
+        let first = p.composer_state.attachments.jobs[0].id;
+        let second = p.composer_state.attachments.jobs[1].id;
+        let editor = p.composer_state.composer.read(cx).value().to_string();
         p.resource.update(cx, |resource, _| {
-            let _ = p
-                .draft_binding
-                .rebind(DraftSlot::FollowUp, &editor, resource.drafts_mut());
+            let _ = p.composer_state.draft_binding.rebind(
+                DraftSlot::FollowUp,
+                &editor,
+                resource.drafts_mut(),
+            );
         });
-        assert_eq!(p.draft_binding.slot(), DraftSlot::FollowUp);
+        assert_eq!(p.composer_state.draft_binding.slot(), DraftSlot::FollowUp);
         p.finish_image_job(second, Ok(loaded(B)), cx);
         p.finish_image_job(first, Ok(loaded(A)), cx);
     });
@@ -558,7 +560,12 @@ fn native_paste_imports_an_image_and_plain_text_once(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("cmd-v");
     cx.run_until_parked();
     assert_eq!(
-        panel.read_with(cx, |p, cx| p.composer.read(cx).value().to_string()),
+        panel.read_with(cx, |p, cx| p
+            .composer_state
+            .composer
+            .read(cx)
+            .value()
+            .to_string()),
         "plain text"
     );
     let mut mixed = ClipboardItem::new_string(" + mixed".into());
@@ -569,7 +576,12 @@ fn native_paste_imports_an_image_and_plain_text_once(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("cmd-v");
     cx.run_until_parked();
     assert_eq!(
-        panel.read_with(cx, |p, cx| p.composer.read(cx).value().to_string()),
+        panel.read_with(cx, |p, cx| p
+            .composer_state
+            .composer
+            .read(cx)
+            .value()
+            .to_string()),
         "plain text + mixed"
     );
     assert_eq!(
@@ -685,7 +697,7 @@ fn user_gallery_shares_one_bubble_and_opens_the_selected_original(cx: &mut TestA
     source.publish(&resource, cx);
     cx.run_until_parked();
     assert_eq!(
-        panel.read_with(cx, |p, _| p.presentation.borrow().rows.len()),
+        panel.read_with(cx, |p, _| p.transcript.presentation.borrow().rows.len()),
         1
     );
     for appearance in [

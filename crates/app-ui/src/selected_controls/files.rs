@@ -266,7 +266,9 @@ fn startup_supplies_syntax_settings_and_retained_file_themes(cx: &mut TestAppCon
     });
     visual.update(|window, cx| {
         window.render_frame(cx);
-        window.click("settings-page-1", cx);
+        window.click("settings-page-0", cx);
+        window.render_frame(cx);
+        window.click("settings-section-1", cx);
     });
     visual.update(|window, cx| {
         window.render_frame(cx);
@@ -436,4 +438,321 @@ fn saved_clean_file_slot_restores_passively_then_link_selects_the_same_slot(
         assert_eq!(f.files.opened(cx), vec![file]);
     });
     assert_eq!(binds.load(Ordering::SeqCst), 1);
+}
+
+#[gpui_kit::test]
+fn markdown_preview_links_open_siblings_in_dock_and_refuse_closed_owner(cx: &mut TestAppContext) {
+    let backend = ClosingBackend::new(false);
+    let binds = Arc::new(AtomicUsize::new(0));
+    let (root, _, _, mut visual) = mounted_native_app_with_files(
+        cx,
+        backend.clone(),
+        None,
+        Some(Arc::new(Factory(binds.clone()))),
+    );
+    feed(&backend, "[open][file]\n\n[file]: docs/source.md\n");
+    for _ in 0..3 {
+        visual.run_until_parked();
+        poll_app(&root, &mut visual);
+    }
+    let bounds = visual.update(|window, _| window.find("reference-link").bounds());
+    visual.simulate_click(bounds.center(), gpui_kit::Modifiers::default());
+    for _ in 0..3 {
+        visual.run_until_parked();
+        poll_app(&root, &mut visual);
+    }
+    let file = WorkspaceFileId::new("docs/source.md").unwrap();
+    let files = root.read_with(&visual, |root, _| {
+        root.selected.as_ref().unwrap().files.clone()
+    });
+    let editor = visual.update(|_, cx| {
+        files
+            .panel(&file, cx)
+            .unwrap()
+            .downcast::<minipi_files_ui::editor::RetainedEditor>()
+            .ok()
+            .unwrap()
+    });
+    visual.simulate_resize(gpui_kit::size(gpui_kit::px(1600.), gpui_kit::px(900.)));
+    visual.update(|window, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.install_text("[Sibling][s]\n\n[s]: sibling.rs\n".into(), window, cx)
+        });
+        window.render_frame(cx);
+        window.click("file-toggle-preview", cx);
+    });
+    for _ in 0..3 {
+        visual.run_until_parked();
+        poll_app(&root, &mut visual);
+    }
+    let markdown_id = format!("file-preview-{}", editor.entity_id());
+    let bounds = visual.update(|window, _| {
+        let viewport = window.find("file-preview").bounds();
+        let content = window.find(markdown_id.clone()).bounds();
+        assert!(content.size.width <= gpui_kit::px(880.));
+        assert!((content.center().x - viewport.center().x).abs() < gpui_kit::px(2.));
+        window
+            .within("file-preview")
+            .find("reference-link")
+            .bounds()
+    });
+    visual.simulate_click(bounds.center(), gpui_kit::Modifiers::default());
+    for _ in 0..3 {
+        visual.run_until_parked();
+        poll_app(&root, &mut visual);
+    }
+    let sibling = WorkspaceFileId::new("docs/sibling.rs").unwrap();
+    root.read_with(&visual, |root, cx| {
+        let features = root.selected.as_ref().unwrap();
+        assert_eq!(files.selected(cx), Some(sibling.clone()));
+        let key =
+            minipi_files_ui::host::file_key(features.dock.registry().scope(), &sibling).unwrap();
+        assert!(
+            features
+                .dock
+                .is_mounted(features.registrations.get(&key).unwrap(), cx)
+        );
+        assert_eq!(binds.load(Ordering::SeqCst), 2);
+    });
+    visual.update(|window, cx| files.open(file.clone(), window, cx));
+    for _ in 0..3 {
+        visual.run_until_parked();
+        poll_app(&root, &mut visual);
+    }
+    root.update_in(&mut visual, |root, _, _| root.closing = true);
+    let bounds = visual.update(|window, _| {
+        window
+            .within("file-preview")
+            .find("reference-link")
+            .bounds()
+    });
+    visual.simulate_click(bounds.center(), gpui_kit::Modifiers::default());
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("markdown-link-target").label(),
+            Some("sibling.rs")
+        );
+        assert_eq!(files.selected(cx), Some(file));
+        assert_eq!(binds.load(Ordering::SeqCst), 2);
+    });
+}
+
+#[gpui_kit::test]
+fn native_clear_submits_existing_new_session_action_and_retains_old_panel(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt as _;
+    let backend = ClosingBackend::new(false);
+    let (root, _, _, mut visual) = mounted_native_app_with_files(cx, backend, None, None);
+    poll_app(&root, &mut visual);
+    let panel = root.read_with(&visual, |root, _| {
+        root.selected
+            .as_ref()
+            .unwrap()
+            .sessions
+            .panel(&minipi_domain::SessionId::new("anchor"))
+            .unwrap()
+    });
+    let before = root.read_with(&visual, |root, _| {
+        root.selected
+            .as_ref()
+            .unwrap()
+            .sessions
+            .read()
+            .open_ids()
+            .len()
+    });
+    visual.update(|window, cx| {
+        panel.read(cx).composer_focus_handle(cx).focus(window, cx);
+        window.input("/clear ", cx);
+    });
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        window.press("escape", cx);
+        window.press("enter", cx);
+    });
+    visual.run_until_parked();
+    poll_app(&root, &mut visual);
+    root.read_with(&visual, |root, _| {
+        let sessions = &root.selected.as_ref().unwrap().sessions;
+        assert_eq!(sessions.read().open_ids().len(), before + 1);
+        assert_eq!(
+            sessions
+                .panel(&minipi_domain::SessionId::new("anchor"))
+                .unwrap()
+                .entity_id(),
+            panel.entity_id()
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn native_clear_registration_failure_keeps_exact_draft(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt as _;
+    let (root, _, spy, mut visual) =
+        mounted_native_app_with_files(cx, ClosingBackend::new(false), None, None);
+    poll_app(&root, &mut visual);
+    spy.lock().unwrap().fail = true;
+    let panel = root.read_with(&visual, |r, _| {
+        r.selected
+            .as_ref()
+            .unwrap()
+            .sessions
+            .panel(&minipi_domain::SessionId::new("anchor"))
+            .unwrap()
+    });
+    visual.update(|w, cx| {
+        panel.read(cx).composer_focus_handle(cx).focus(w, cx);
+        w.input("/clear  ", cx);
+    });
+    visual.run_until_parked();
+    visual.update(|w, cx| {
+        w.press("escape", cx);
+        w.press("enter", cx);
+    });
+    visual.run_until_parked();
+    panel.read_with(&visual, |p, cx| {
+        assert_eq!(p.composer_snapshot(cx).text, "/clear  ")
+    });
+}
+
+#[gpui_kit::test]
+fn native_clear_uses_each_invoking_split_group(cx: &mut TestAppContext) {
+    use gpui_kit::{
+        component::dock::{DockArea, DockPlacement, InsertTarget},
+        test::TestWindowExt as _,
+    };
+    for source in ["anchor", "B"] {
+        let (root, _, _, mut visual) =
+            mounted_native_app_with_files(cx, ClosingBackend::new(false), None, None);
+        let (area, target, panel) = root.update_in(&mut visual, |r, w, cx| {
+            let f = r.selected.as_mut().unwrap();
+            let b = minipi_domain::SessionId::new("B");
+            f.sessions.open_retained(summary("B"), None, w, cx).unwrap();
+            f.open_session(&b, None, w, cx).unwrap();
+            let a = f
+                .sessions
+                .panel(&minipi_domain::SessionId::new("anchor"))
+                .unwrap();
+            let b = f.sessions.panel(&b).unwrap();
+            let area = f.dock.mount().downcast::<DockArea>().ok().unwrap();
+            let left = area
+                .read(cx)
+                .layout(DockPlacement::Center)
+                .unwrap()
+                .find_panel_node(a.entity_id().into())
+                .unwrap();
+            area.update(cx, |area, cx| {
+                area.move_panel(
+                    b.entity_id().into(),
+                    InsertTarget::Split {
+                        node: left,
+                        placement: gpui_kit::base::Placement::Right,
+                        size: None,
+                    },
+                    w,
+                    cx,
+                )
+            });
+            let panel = if source == "anchor" { a } else { b };
+            let target = area
+                .read(cx)
+                .layout(DockPlacement::Center)
+                .unwrap()
+                .find_panel_node(panel.entity_id().into())
+                .unwrap();
+            (area, target, panel)
+        });
+        visual.run_until_parked();
+        poll_app(&root, &mut visual);
+        visual.update(|w, cx| {
+            panel.read(cx).composer_focus_handle(cx).focus(w, cx);
+            w.input("/clear ", cx);
+        });
+        visual.run_until_parked();
+        visual.update(|w, cx| {
+            w.press("escape", cx);
+            w.press("enter", cx);
+        });
+        visual.run_until_parked();
+        poll_app(&root, &mut visual);
+        root.read_with(&visual, |r, cx| {
+            let created = r
+                .selected
+                .as_ref()
+                .unwrap()
+                .sessions
+                .panel(&minipi_domain::SessionId::new("created"))
+                .expect("created session");
+            assert_eq!(
+                area.read(cx)
+                    .layout(DockPlacement::Center)
+                    .unwrap()
+                    .find_panel_node(created.entity_id().into()),
+                Some(target)
+            );
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn native_clear_deferred_owner_refusal_preserves_newer_edit(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt as _;
+    let (root, _, spy, mut visual) =
+        mounted_native_app_with_files(cx, ClosingBackend::new(false), None, None);
+    poll_app(&root, &mut visual);
+    spy.lock().unwrap().fail = true;
+    let panel = root.read_with(&visual, |r, _| {
+        r.selected
+            .as_ref()
+            .unwrap()
+            .sessions
+            .panel(&minipi_domain::SessionId::new("anchor"))
+            .unwrap()
+    });
+    visual.update(|w, cx| {
+        panel.read(cx).composer_focus_handle(cx).focus(w, cx);
+        w.input("/clear ", cx);
+    });
+    visual.run_until_parked();
+    visual.update(|w, cx| {
+        w.press("escape", cx);
+        w.press("enter", cx);
+        w.input("latest", cx);
+    });
+    visual.run_until_parked();
+    panel.read_with(&visual, |p, cx| {
+        assert_eq!(p.composer_snapshot(cx).text, "/clear latest")
+    });
+}
+
+#[gpui_kit::test]
+fn native_clear_deferred_close_guard_refuses_without_consuming_draft(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt as _;
+    let (root, _, spy, mut visual) =
+        mounted_native_app_with_files(cx, ClosingBackend::new(false), None, None);
+    poll_app(&root, &mut visual);
+    let panel = root.read_with(&visual, |r, _| {
+        r.selected
+            .as_ref()
+            .unwrap()
+            .sessions
+            .panel(&minipi_domain::SessionId::new("anchor"))
+            .unwrap()
+    });
+    visual.update(|w, cx| {
+        panel.read(cx).composer_focus_handle(cx).focus(w, cx);
+        w.input("/clear ", cx);
+    });
+    visual.run_until_parked();
+    visual.update(|w, cx| {
+        w.press("escape", cx);
+        w.press("enter", cx);
+        root.update(cx, |r, _| r.closing = true);
+    });
+    visual.run_until_parked();
+    panel.read_with(&visual, |p, cx| {
+        assert_eq!(p.composer_snapshot(cx).text, "/clear ")
+    });
+    assert!(spy.lock().unwrap().inputs.is_empty());
 }

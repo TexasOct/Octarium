@@ -118,6 +118,11 @@ pub enum Command {
         session: SessionKey,
         intent: SettingsIntent,
     },
+    /// Manual compaction is admitted only while the exact runtime is idle.
+    CompactSession {
+        lease: RuntimeLease,
+        custom_instructions: Option<String>,
+    },
     ClearQueue {
         lease: RuntimeLease,
     },

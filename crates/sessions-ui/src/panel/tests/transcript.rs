@@ -23,7 +23,7 @@ fn key(
     cx: &mut VisualTestContext,
 ) -> String {
     panel.read_with(cx, |panel, _| {
-        let projection = panel.presentation.borrow();
+        let projection = panel.transcript.presentation.borrow();
         let (index, _) = projection
             .source_location(source, block)
             .expect("visible source location");
@@ -55,12 +55,13 @@ fn reveal_child(
 ) {
     panel.update(cx, |panel, cx| {
         let index = panel
+            .transcript
             .presentation
             .borrow()
             .source_location(source, block)
             .unwrap()
             .0;
-        let groups = panel.activity_groups.borrow();
+        let groups = panel.transcript.activity_groups.borrow();
         let group = &groups.headers[&groups.parent(index).unwrap()];
         group.scroll.scroll_to(gpui_kit::ListOffset {
             item_ix: index - group.range.start,
@@ -135,7 +136,7 @@ fn theme(appearance: crate::theme::AppearancePreference, cx: &mut VisualTestCont
 }
 
 fn wheel(panel: &Entity<SessionPanel>, delta: f32, cx: &mut VisualTestContext) {
-    let viewport = panel.read_with(cx, |p, cx| p.scroller.read(cx).viewport_bounds());
+    let viewport = panel.read_with(cx, |p, cx| p.transcript.scroller.read(cx).viewport_bounds());
     cx.simulate_event(gpui_kit::ScrollWheelEvent {
         position: viewport.center(),
         delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
@@ -150,7 +151,9 @@ fn wheel(panel: &Entity<SessionPanel>, delta: f32, cx: &mut VisualTestContext) {
 fn wheel_to_top(panel: &Entity<SessionPanel>, cx: &mut VisualTestContext) {
     for _ in 0..40 {
         wheel(panel, 100_000., cx);
-        let top = panel.read_with(cx, |p, cx| p.scroller.read(cx).logical_scroll_top());
+        let top = panel.read_with(cx, |p, cx| {
+            p.transcript.scroller.read(cx).logical_scroll_top()
+        });
         if top.item_ix == 0 && top.offset_in_item == gpui_kit::px(0.) {
             return;
         }
@@ -169,17 +172,19 @@ fn wheel_motion_keeps_virtualized_work_bounded(cx: &mut TestAppContext) {
         metrics.row_projections.get(),
         metrics.scroller_updates.get(),
     );
-    let viewport = p.read_with(cx, |p, cx| p.scroller.read(cx).viewport_bounds());
-    let navigation = p.read_with(cx, |p, cx| p.scroller.read(cx).navigation());
-    let compositions = p.read_with(cx, |p, _| p.layout_renders.get());
-    let notifications = p.read_with(cx, |p, cx| p.scroller.read(cx).scroll_notifications);
+    let viewport = p.read_with(cx, |p, cx| p.transcript.scroller.read(cx).viewport_bounds());
+    let navigation = p.read_with(cx, |p, cx| p.transcript.scroller.read(cx).navigation());
+    let compositions = p.read_with(cx, |p, _| p.transcript.layout_renders.get());
+    let notifications = p.read_with(cx, |p, cx| {
+        p.transcript.scroller.read(cx).scroll_notifications
+    });
     let mut max_rows = 0;
     let mut max_visible_rows = 0;
     for _ in 0..60 {
-        p.update(cx, |p, _| p.rendered_rows.borrow_mut().clear());
+        p.update(cx, |p, _| p.transcript.rendered_rows.borrow_mut().clear());
         wheel(&p, 48., cx);
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        let rows = p.read_with(cx, |p, _| p.rendered_rows.borrow().clone());
+        let rows = p.read_with(cx, |p, _| p.transcript.rendered_rows.borrow().clone());
         let unique = rows
             .iter()
             .copied()
@@ -187,7 +192,7 @@ fn wheel_motion_keeps_virtualized_work_bounded(cx: &mut TestAppContext) {
             .len();
         max_rows = max_rows.max(unique);
         let visible = p.read_with(cx, |p, cx| {
-            let state = p.scroller.read(cx);
+            let state = p.transcript.scroller.read(cx);
             rows.iter()
                 .copied()
                 .collect::<std::collections::BTreeSet<_>>()
@@ -202,18 +207,19 @@ fn wheel_motion_keeps_virtualized_work_bounded(cx: &mut TestAppContext) {
         max_visible_rows = max_visible_rows.max(visible);
         assert!(unique < 60, "virtual list projected {unique} distinct rows");
         assert_eq!(
-            p.read_with(cx, |p, cx| p.scroller.read(cx).viewport_bounds()),
+            p.read_with(cx, |p, cx| p.transcript.scroller.read(cx).viewport_bounds()),
             viewport
         );
     }
     let parent = metrics.active_renders.get() - before.0;
     let rows = metrics.row_projections.get() - before.1;
     let updates = metrics.scroller_updates.get() - before.2;
-    let compositions = p.read_with(cx, |p, _| p.layout_renders.get()) - compositions;
-    let notifications =
-        p.read_with(cx, |p, cx| p.scroller.read(cx).scroll_notifications) - notifications;
+    let compositions = p.read_with(cx, |p, _| p.transcript.layout_renders.get()) - compositions;
+    let notifications = p.read_with(cx, |p, cx| {
+        p.transcript.scroller.read(cx).scroll_notifications
+    }) - notifications;
     assert_eq!(
-        p.read_with(cx, |p, cx| p.scroller.read(cx).navigation()),
+        p.read_with(cx, |p, cx| p.transcript.scroller.read(cx).navigation()),
         navigation + 60
     );
     assert_eq!(
@@ -234,23 +240,26 @@ fn wheel_motion_keeps_virtualized_work_bounded(cx: &mut TestAppContext) {
     // installed list, transcript and wheel input. This is a work-count control,
     // not a timing benchmark.
     p.update(cx, |p, cx| {
-        p.scroller.update(cx, |s, cx| s.scroll_to_end(cx))
+        p.transcript
+            .scroller
+            .update(cx, |s, cx| s.scroll_to_end(cx))
     });
     draw(&p, cx);
     let control_before = (
         metrics.active_renders.get(),
         metrics.row_projections.get(),
-        p.read_with(cx, |p, _| p.layout_renders.get()),
+        p.read_with(cx, |p, _| p.transcript.layout_renders.get()),
     );
     let mut control_max_rows = 0;
     for _ in 0..60 {
-        p.update(cx, |p, _| p.rendered_rows.borrow_mut().clear());
+        p.update(cx, |p, _| p.transcript.rendered_rows.borrow_mut().clear());
         wheel(&p, 48., cx);
         p.update(cx, |_, cx| cx.notify());
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
         control_max_rows = control_max_rows.max(p.read_with(cx, |p, _| {
-            p.rendered_rows
+            p.transcript
+                .rendered_rows
                 .borrow()
                 .iter()
                 .copied()
@@ -260,14 +269,15 @@ fn wheel_motion_keeps_virtualized_work_bounded(cx: &mut TestAppContext) {
     }
     let control_parent = metrics.active_renders.get() - control_before.0;
     let control_rows = metrics.row_projections.get() - control_before.1;
-    let control_compositions = p.read_with(cx, |p, _| p.layout_renders.get()) - control_before.2;
+    let control_compositions =
+        p.read_with(cx, |p, _| p.transcript.layout_renders.get()) - control_before.2;
     assert!(control_compositions >= 60);
     assert!(compositions < control_compositions);
     eprintln!(
         "wheel notification-policy control: events=60 forced_parent_notifications=60 parent_shell_renders={control_parent} parent_transcript_compositions={control_compositions} row_projections={control_rows} max_distinct_rows_per_event={control_max_rows} total_rows=600"
     );
     let (navigation, notifications) = p.read_with(cx, |p, cx| {
-        let state = p.scroller.read(cx);
+        let state = p.transcript.scroller.read(cx);
         (state.navigation(), state.scroll_notifications)
     });
     cx.update(|window, cx| {
@@ -287,7 +297,7 @@ fn wheel_motion_keeps_virtualized_work_bounded(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     p.read_with(cx, |p, cx| {
-        let state = p.scroller.read(cx);
+        let state = p.transcript.scroller.read(cx);
         assert_eq!(state.navigation() - navigation, 20);
         assert_eq!(state.scroll_notifications - notifications, 1);
     });
@@ -309,7 +319,7 @@ fn prepared_output(
     cx: &VisualTestContext,
 ) -> minipi_text_ui::TextDocument {
     panel.read_with(cx, |panel, _| {
-        let projection = panel.presentation.borrow();
+        let projection = panel.transcript.presentation.borrow();
         let (index, _) = projection.source_location(source, 0).unwrap();
         let super::super::presentation::DisplayBody::Information(info) =
             &projection.rows[index].body
@@ -346,7 +356,9 @@ fn expanded_long_plain_read_output_reuses_retained_selectable_text_through_wheel
     click(&p, 2, 0, cx);
     draw(&p, cx);
     let document = prepared_output(&p, 2, cx);
-    p.update(cx, |panel, _| panel.rendered_rows.borrow_mut().clear());
+    p.update(cx, |panel, _| {
+        panel.transcript.rendered_rows.borrow_mut().clear()
+    });
     for _ in 0..30 {
         wheel(&p, 48., cx);
     }
@@ -354,7 +366,9 @@ fn expanded_long_plain_read_output_reuses_retained_selectable_text_through_wheel
     // and viewport_controls; this half proves the mounted consumer actually renders.
     assert!(document.same_document(&prepared_output(&p, 2, cx)));
     assert_eq!(document.source().as_ref(), body);
-    assert!(!p.read_with(cx, |panel, _| panel.rendered_rows.borrow().is_empty()));
+    assert!(!p.read_with(cx, |panel, _| {
+        panel.transcript.rendered_rows.borrow().is_empty()
+    }));
 }
 
 #[gpui_kit::test]
@@ -381,7 +395,7 @@ fn expanded_long_skill_read_output_reuses_retained_markdown_state_through_wheels
     draw(&p, cx);
     let document = prepared_output(&p, 2, cx);
     let document_id = format!("{}-payload-1-0", key(&p, 2, 0, cx));
-    let navigation = p.read_with(cx, |p, cx| p.scroller.read(cx).navigation());
+    let navigation = p.read_with(cx, |p, cx| p.transcript.scroller.read(cx).navigation());
     for _ in 0..20 {
         wheel(&p, 48., cx);
     }
@@ -390,11 +404,11 @@ fn expanded_long_skill_read_output_reuses_retained_markdown_state_through_wheels
     assert_eq!(document.key(), document_id);
     assert_eq!(document.source().as_ref(), body);
     assert_eq!(
-        p.read_with(cx, |p, cx| p.scroller.read(cx).navigation()),
+        p.read_with(cx, |p, cx| p.transcript.scroller.read(cx).navigation()),
         navigation + 20
     );
     let copy_skill = |cx: &mut VisualTestContext| {
-        let viewport = p.read_with(cx, |p, cx| p.scroller.read(cx).viewport_bounds());
+        let viewport = p.read_with(cx, |p, cx| p.transcript.scroller.read(cx).viewport_bounds());
         let text_point = cx.update(|window, _| {
             gpui_kit::base::test_support::snapshots(window)
                 .into_iter()
@@ -482,6 +496,7 @@ fn expanded_skill_measures_remaining_full_document_traversal(cx: &mut TestAppCon
         );
         p.update(cx, |panel, cx| {
             panel
+                .transcript
                 .scroller
                 .update(cx, |state, cx| state.scroll_to_end(cx))
         });
@@ -626,9 +641,9 @@ fn multiple_markdown_code_blocks_copy_independently_through_wheels_and_mutation(
         let leaf =
             cx.update(|window, _| window.find(format!("{document}-markdown-{index}")).bounds());
         p.update(cx, |panel, cx| {
-            let projection = panel.presentation.borrow();
+            let projection = panel.transcript.presentation.borrow();
             let row = &projection.rows[projection.source_location(2, 0).unwrap().0];
-            let scrolls = panel.detail_scrolls.borrow();
+            let scrolls = panel.transcript.detail_scrolls.borrow();
             let scroll = &scrolls[&row.key];
             let shift = scroll.bounds().center().y - leaf.center().y;
             scroll.set_offset(scroll.offset() + gpui_kit::point(gpui_kit::px(0.), shift));
@@ -648,8 +663,8 @@ fn multiple_markdown_code_blocks_copy_independently_through_wheels_and_mutation(
             bounds.bottom() - gpui_kit::px(8.),
         );
         let visible = p.read_with(cx, |panel, _| {
-            let projection = panel.presentation.borrow();
-            panel.detail_scrolls.borrow()
+            let projection = panel.transcript.presentation.borrow();
+            panel.transcript.detail_scrolls.borrow()
                 [&projection.rows[projection.source_location(2, 0).unwrap().0].key]
                 .bounds()
         });
@@ -699,6 +714,7 @@ fn multiple_markdown_code_blocks_copy_independently_through_wheels_and_mutation(
     install_source(&mut presentation_source, &r, items, cx);
     p.update(cx, |panel, cx| {
         panel
+            .transcript
             .scroller
             .update(cx, |state, cx| state.scroll_to_end(cx))
     });
@@ -736,11 +752,12 @@ fn jump_navigation_overlays_stable_viewport_and_disappears_at_tail(cx: &mut Test
             history.push(message("latest navigation target"));
             install_source(&mut presentation_source, &r, history, cx);
             draw(&p, cx);
-            let original_viewport = p.read_with(cx, |p, cx| p.scroller.read(cx).viewport_bounds());
+            let original_viewport =
+                p.read_with(cx, |p, cx| p.transcript.scroller.read(cx).viewport_bounds());
             wheel_to_top(&p, cx);
             draw(&p, cx);
             assert_eq!(
-                p.read_with(cx, |p, cx| p.scroller.read(cx).viewport_bounds()),
+                p.read_with(cx, |p, cx| p.transcript.scroller.read(cx).viewport_bounds()),
                 original_viewport
             );
             if !expanded(&p, 0, 0, cx) {
@@ -752,7 +769,7 @@ fn jump_navigation_overlays_stable_viewport_and_disappears_at_tail(cx: &mut Test
             cx.run_until_parked();
             draw(&p, cx);
             let (viewport, anchor) = p.read_with(cx, |p, cx| {
-                let state = p.scroller.read(cx);
+                let state = p.transcript.scroller.read(cx);
                 assert!(!state.is_following_tail());
                 (state.viewport_bounds(), state.logical_scroll_top())
             });
@@ -776,16 +793,19 @@ fn jump_navigation_overlays_stable_viewport_and_disappears_at_tail(cx: &mut Test
                 w.click(button_id.clone(), cx);
             });
             draw(&p, cx);
-            assert!(p.read_with(cx, |p, cx| p.scroller.read(cx).is_following_tail()));
+            assert!(p.read_with(cx, |p, cx| {
+                p.transcript.scroller.read(cx).is_following_tail()
+            }));
             assert_eq!(
-                p.read_with(cx, |p, cx| p.scroller.read(cx).viewport_bounds()),
+                p.read_with(cx, |p, cx| p.transcript.scroller.read(cx).viewport_bounds()),
                 viewport
             );
             cx.executor()
                 .advance_clock(std::time::Duration::from_millis(250));
             cx.run_until_parked();
             draw(&p, cx);
-            let tail_viewport = p.read_with(cx, |p, cx| p.scroller.read(cx).viewport_bounds());
+            let tail_viewport =
+                p.read_with(cx, |p, cx| p.transcript.scroller.read(cx).viewport_bounds());
             cx.update(|w, _| {
                 assert!(w.try_find(button_id.clone()).is_none());
                 assert!(w.try_find("session-conversation-navigation").is_none());
@@ -798,7 +818,9 @@ fn jump_navigation_overlays_stable_viewport_and_disappears_at_tail(cx: &mut Test
                 .push(message("appended after Jump latest"));
             presentation_source.publish(&r, cx);
             draw(&p, cx);
-            assert!(p.read_with(cx, |p, cx| p.scroller.read(cx).is_following_tail()));
+            assert!(p.read_with(cx, |p, cx| {
+                p.transcript.scroller.read(cx).is_following_tail()
+            }));
             cx.update(|w, _| assert!(w.find("session-row-82").bounds().intersects(&tail_viewport)));
             assert_eq!(anchor.item_ix, 0);
             install_source(&mut presentation_source, &r, vec![thinking(" \n\t")], cx);
@@ -914,7 +936,8 @@ fn tool_only_stream_replaces_thinking_placeholder_when_action_arrives(cx: &mut T
         assert!(w.try_find("session-tool-detail-content").is_some());
     });
     assert_eq!(
-        p.read_with(cx, |p, _| p.presentation.borrow().rows[0].sources[0]
+        p.read_with(cx, |p, _| p.transcript.presentation.borrow().rows[0]
+            .sources[0]
             .block_index),
         7
     );
@@ -1064,9 +1087,9 @@ fn scroller_position_survives_pane_switch_and_append(cx: &mut TestAppContext) {
     draw(&p, cx);
     let panel_id = p.entity_id();
     let resource_id = r.entity_id();
-    let scroller_id = p.read_with(cx, |p, _| p.scroller.entity_id());
+    let scroller_id = p.read_with(cx, |p, _| p.transcript.scroller.entity_id());
     p.update(cx, |p, cx| {
-        p.scroller.update(cx, |s, cx| {
+        p.transcript.scroller.update(cx, |s, cx| {
             assert!(s.scroll_to_item(700, cx));
         });
     });
@@ -1117,8 +1140,13 @@ fn scroller_position_survives_pane_switch_and_append(cx: &mut TestAppContext) {
     assert!(!rows.contains(&2000));
     assert_eq!(p.entity_id(), panel_id);
     assert_eq!(r.entity_id(), resource_id);
-    assert_eq!(p.read_with(cx, |p, _| p.scroller.entity_id()), scroller_id);
-    assert!(!p.read_with(cx, |p, cx| p.scroller.read(cx).is_following_tail()));
+    assert_eq!(
+        p.read_with(cx, |p, _| p.transcript.scroller.entity_id()),
+        scroller_id
+    );
+    assert!(!p.read_with(cx, |p, cx| {
+        p.transcript.scroller.read(cx).is_following_tail()
+    }));
 }
 
 #[gpui_kit::test]
@@ -1130,7 +1158,9 @@ fn long_transcripts_paint_only_the_rows_the_viewport_needs(cx: &mut TestAppConte
     assert!(rows.len() < 200);
     assert!(rows.contains(&1999));
     assert!(!rows.contains(&0));
-    assert!(p.read_with(cx, |p, cx| p.scroller.read(cx).is_following_tail()));
+    assert!(p.read_with(cx, |p, cx| {
+        p.transcript.scroller.read(cx).is_following_tail()
+    }));
     source
         .resource
         .conversation_mut()
@@ -1141,7 +1171,7 @@ fn long_transcripts_paint_only_the_rows_the_viewport_needs(cx: &mut TestAppConte
     assert!(rows.len() < 200);
     assert!(rows.contains(&2000));
     assert_eq!(
-        p.read_with(cx, |p, cx| p.scroller.read(cx).item_count()),
+        p.read_with(cx, |p, cx| p.transcript.scroller.read(cx).item_count()),
         2001
     );
 }
@@ -1300,9 +1330,13 @@ fn matched_tool_call_and_result_align_while_unmatched_result_stays_standalone(
     );
     activate(&p, true, cx);
     draw(&p, cx);
-    assert_eq!(p.read_with(cx, |p, cx| p.scroller.read(cx).item_count()), 1);
+    assert_eq!(
+        p.read_with(cx, |p, cx| p.transcript.scroller.read(cx).item_count()),
+        1
+    );
     assert_eq!(
         p.read_with(cx, |p, _| p
+            .transcript
             .activity_groups
             .borrow()
             .headers
@@ -1357,6 +1391,7 @@ fn marker_rows_render_from_the_retained_timeline(cx: &mut TestAppContext) {
     assert_eq!(rendered, vec![0]);
     assert_eq!(
         p.read_with(cx, |p, _| p
+            .transcript
             .activity_groups
             .borrow()
             .headers
@@ -1838,7 +1873,9 @@ fn empty_history_thinking_has_no_controls_rows_or_extra_gaps(cx: &mut TestAppCon
             cx.simulate_resize(gpui_kit::size(gpui_kit::px(width), gpui_kit::px(900.)));
             install_source(&mut source, &r, vec![thinking(""), thinking(" \n\t")], cx);
             draw(&p, cx);
-            assert!(p.read_with(cx, |p, _| p.presentation.borrow().rows.is_empty()));
+            assert!(p.read_with(cx, |p, _| {
+                p.transcript.presentation.borrow().rows.is_empty()
+            }));
             cx.update(|w, _| {
                 assert!(w.try_find("session-reading-column-0").is_none());
                 assert!(w.try_find("session-thinking-placeholder").is_none());
@@ -1865,7 +1902,7 @@ fn empty_history_thinking_has_no_controls_rows_or_extra_gaps(cx: &mut TestAppCon
             );
             draw(&p, cx);
             p.read_with(cx, |p, _| {
-                let projection = p.presentation.borrow();
+                let projection = p.transcript.presentation.borrow();
                 assert_eq!(projection.rows.len(), 3);
                 for index in [0, 2, 4] {
                     assert!(projection.source_location(0, index).is_none());
@@ -1941,7 +1978,7 @@ fn mixed_stream_empty_thinking_transitions_and_waiting_progress_render(cx: &mut 
                 });
             presentation_source.publish(&r, cx);
             draw(&p, cx);
-            let prose = p.read_with(cx, |p, _| p.presentation.borrow().rows[0].key);
+            let prose = p.read_with(cx, |p, _| p.transcript.presentation.borrow().rows[0].key);
             for text in [
                 " \n\t",
                 "real streamed thought",
@@ -1961,7 +1998,7 @@ fn mixed_stream_empty_thinking_transitions_and_waiting_progress_render(cx: &mut 
                 draw(&p, cx);
                 let visible = !text.trim().is_empty();
                 let id = p.read_with(cx, |p, _| {
-                    let projection = p.presentation.borrow();
+                    let projection = p.transcript.presentation.borrow();
                     assert_eq!(projection.rows.len(), if visible { 2 } else { 1 });
                     assert_eq!(projection.rows[0].key, prose);
                     projection.rows.get(1).map(|row| {
@@ -2007,10 +2044,10 @@ fn mixed_stream_empty_thinking_transitions_and_waiting_progress_render(cx: &mut 
             });
             draw(&p, cx);
             p.read_with(cx, |p, _| {
-                let projection = p.presentation.borrow();
+                let projection = p.transcript.presentation.borrow();
                 assert!(projection.rows.is_empty());
-                assert!(p.activity_groups.borrow().headers.is_empty());
-                assert!(p.tracked_disclosures.is_empty());
+                assert!(p.transcript.activity_groups.borrow().headers.is_empty());
+                assert!(p.transcript.tracked_disclosures.is_empty());
             });
             for hidden in [true, false] {
                 presentation_source
@@ -2019,7 +2056,9 @@ fn mixed_stream_empty_thinking_transitions_and_waiting_progress_render(cx: &mut 
                     .streaming_hidden = hidden;
                 presentation_source.publish(&r, cx);
                 draw(&p, cx);
-                assert!(p.read_with(cx, |p, _| p.presentation.borrow().rows.is_empty()));
+                assert!(p.read_with(cx, |p, _| {
+                    p.transcript.presentation.borrow().rows.is_empty()
+                }));
                 cx.update(|w, _| {
                     assert!(w.try_find("session-thinking-placeholder").is_none());
                     assert!(w.try_find("session-working-time").is_some());
@@ -2031,7 +2070,7 @@ fn mixed_stream_empty_thinking_transitions_and_waiting_progress_render(cx: &mut 
             presentation_source.publish(&r, cx);
             draw(&p, cx);
             p.read_with(cx, |p, cx| {
-                let projection = p.presentation.borrow();
+                let projection = p.transcript.presentation.borrow();
                 assert_eq!(projection.rows.len(), 1);
                 assert!(matches!(
                     projection.rows[0].body,
@@ -2091,7 +2130,7 @@ fn legacy_clockless_thinking_placeholder_keeps_disclosure_and_hidden_controls(
             });
             draw(&panel, cx);
             panel.read_with(cx, |p, cx| {
-                let projection = p.presentation.borrow();
+                let projection = p.transcript.presentation.borrow();
                 assert_eq!(projection.rows.len(), 1);
                 assert!(matches!(
                     projection.rows[0].body,
@@ -2119,7 +2158,9 @@ fn legacy_clockless_thinking_placeholder_keeps_disclosure_and_hidden_controls(
                 }
                 source.publish(&resource, cx);
                 draw(&panel, cx);
-                assert!(panel.read_with(cx, |p, _| p.presentation.borrow().rows.is_empty()));
+                assert!(panel.read_with(cx, |p, _| {
+                    p.transcript.presentation.borrow().rows.is_empty()
+                }));
                 cx.update(|w, _| assert!(w.try_find("session-thinking-placeholder").is_none()));
             }
         }
@@ -2152,7 +2193,8 @@ fn mixed_stream_rows_have_compact_rendered_gaps(cx: &mut TestAppContext) {
         theme(appearance, cx);
         draw(&p, cx);
         let children = p.read_with(cx, |p, _| {
-            p.activity_groups
+            p.transcript
+                .activity_groups
                 .borrow()
                 .headers
                 .values()
@@ -2725,7 +2767,7 @@ fn row_roots_and_nested_details_have_no_persistent_card_style(cx: &mut TestAppCo
     activate(&p, true, cx);
     draw(&p, cx);
     let locale = p.read_with(cx, |p, _| p.locale.clone());
-    let rows = p.read_with(cx, |p, _| p.presentation.borrow().rows.clone());
+    let rows = p.read_with(cx, |p, _| p.transcript.presentation.borrow().rows.clone());
     cx.update(|_, cx| {
         let tokens = crate::theme::MaterialTokens::current(cx);
         let mut plain = gpui_kit::div();
@@ -3360,7 +3402,7 @@ fn rich_tool_output_stays_secondary_to_prose_and_copies_its_source(cx: &mut Test
             // Observe caller inputs only after the actual provider render call.
             // Provider-private paired controls separately verify these inputs paint.
             p.read_with(cx, |panel, _| {
-                let projection = panel.presentation.borrow();
+                let projection = panel.transcript.presentation.borrow();
                 let (prose, _) = projection.source_location(0, 0).unwrap();
                 let super::super::presentation::DisplayBody::Prose { blocks, .. } =
                     &projection.rows[prose].body
@@ -3661,7 +3703,7 @@ fn paused_reader_defers_new_pair_and_jump_latest_applies_it(cx: &mut TestAppCont
     activate(&p, true, cx);
     draw(&p, cx);
     p.update(cx, |p, cx| {
-        p.scroller.update(cx, |s, cx| {
+        p.transcript.scroller.update(cx, |s, cx| {
             s.scroll_to_item(0, cx);
         });
     });
@@ -3675,15 +3717,21 @@ fn paused_reader_defers_new_pair_and_jump_latest_applies_it(cx: &mut TestAppCont
     source.publish(&r, cx);
     draw(&p, cx);
     assert_ne!(key(&p, 0, 0, cx), key(&p, 1, 0, cx));
-    assert!(p.read_with(cx, |p, _| p.presentation.borrow().pending));
-    assert!(!p.read_with(cx, |p, cx| p.scroller.read(cx).is_following_tail()));
+    assert!(p.read_with(cx, |p, _| p.transcript.presentation.borrow().pending));
+    assert!(!p.read_with(cx, |p, cx| {
+        p.transcript.scroller.read(cx).is_following_tail()
+    }));
     p.update(cx, |p, cx| {
-        p.scroller.update(cx, |s, cx| s.scroll_to_end(cx))
+        p.transcript
+            .scroller
+            .update(cx, |s, cx| s.scroll_to_end(cx))
     });
     draw(&p, cx);
     assert_eq!(key(&p, 0, 0, cx), key(&p, 1, 0, cx));
-    assert!(!p.read_with(cx, |p, _| p.presentation.borrow().pending));
-    assert!(p.read_with(cx, |p, cx| p.scroller.read(cx).is_following_tail()));
+    assert!(!p.read_with(cx, |p, _| p.transcript.presentation.borrow().pending));
+    assert!(p.read_with(cx, |p, cx| {
+        p.transcript.scroller.read(cx).is_following_tail()
+    }));
 }
 
 #[gpui_kit::test]
@@ -3698,7 +3746,7 @@ fn wheel_applies_pending_pair_after_its_visible_span_leaves(cx: &mut TestAppCont
     source.resource.conversation_mut().timeline[1] = result("wheel-pair", "complete output");
     source.publish(&r, cx);
     draw(&p, cx);
-    assert!(p.read_with(cx, |p, _| p.presentation.borrow().pending));
+    assert!(p.read_with(cx, |p, _| p.transcript.presentation.borrow().pending));
     assert_ne!(key(&p, 0, 0, cx), key(&p, 1, 0, cx));
     wheel(&p, -1200., cx);
     draw(&p, cx);
@@ -3706,9 +3754,11 @@ fn wheel_applies_pending_pair_after_its_visible_span_leaves(cx: &mut TestAppCont
         cx.update(|window, cx| window.simulate_next_frame(cx));
         draw(&p, cx);
     }
-    assert!(!p.read_with(cx, |p, _| p.presentation.borrow().pending));
+    assert!(!p.read_with(cx, |p, _| p.transcript.presentation.borrow().pending));
     assert_eq!(key(&p, 0, 0, cx), key(&p, 1, 0, cx));
-    assert!(!p.read_with(cx, |p, cx| p.scroller.read(cx).is_following_tail()));
+    assert!(!p.read_with(cx, |p, cx| {
+        p.transcript.scroller.read(cx).is_following_tail()
+    }));
 }
 
 #[gpui_kit::test]
@@ -3723,9 +3773,9 @@ fn scrollbar_applies_pending_pair_after_its_visible_span_leaves(cx: &mut TestApp
     source.resource.conversation_mut().timeline[1] = result("scrollbar-pair", "complete output");
     source.publish(&r, cx);
     draw(&p, cx);
-    assert!(p.read_with(cx, |p, _| p.presentation.borrow().pending));
+    assert!(p.read_with(cx, |p, _| p.transcript.presentation.borrow().pending));
     assert_ne!(key(&p, 0, 0, cx), key(&p, 1, 0, cx));
-    let viewport = p.read_with(cx, |p, cx| p.scroller.read(cx).viewport_bounds());
+    let viewport = p.read_with(cx, |p, cx| p.transcript.scroller.read(cx).viewport_bounds());
     let target = gpui_kit::point(viewport.right() - gpui_kit::px(3.), viewport.center().y);
     cx.simulate_mouse_move(target, None, gpui_kit::Modifiers::default());
     draw(&p, cx);
@@ -3739,17 +3789,19 @@ fn scrollbar_applies_pending_pair_after_its_visible_span_leaves(cx: &mut TestApp
         gpui_kit::MouseButton::Left,
         gpui_kit::Modifiers::default(),
     );
-    assert!(
-        p.read_with(cx, |p, cx| p.scroller.read(cx).logical_scroll_top().item_ix
-            > 1)
-    );
+    assert!(p.read_with(
+        cx,
+        |p, cx| p.transcript.scroller.read(cx).logical_scroll_top().item_ix > 1
+    ));
     for _ in 0..4 {
         cx.update(|window, cx| window.simulate_next_frame(cx));
         draw(&p, cx);
     }
-    assert!(!p.read_with(cx, |p, _| p.presentation.borrow().pending));
+    assert!(!p.read_with(cx, |p, _| p.transcript.presentation.borrow().pending));
     assert_eq!(key(&p, 0, 0, cx), key(&p, 1, 0, cx));
-    assert!(!p.read_with(cx, |p, cx| p.scroller.read(cx).is_following_tail()));
+    assert!(!p.read_with(cx, |p, cx| {
+        p.transcript.scroller.read(cx).is_following_tail()
+    }));
 }
 
 #[gpui_kit::test]
@@ -3782,14 +3834,28 @@ fn late_duplicate_splits_pair_while_paused_and_restores_known_output_header(
     assert_ne!(key(&p, 0, 0, cx), key(&p, 1, 0, cx));
     assert!(expanded(&p, 0, 0, cx));
     assert!(expanded(&p, 1, 0, cx));
-    let offset = p.read_with(cx, |p, cx| p.scroller.read(cx).logical_scroll_top());
+    let offset = p.read_with(cx, |p, cx| {
+        p.transcript.scroller.read(cx).logical_scroll_top()
+    });
     let output_index = p.read_with(cx, |p, _| {
-        let canonical = p.presentation.borrow().source_location(1, 0).unwrap().0;
-        p.activity_groups.borrow().location(canonical).unwrap()
+        let canonical = p
+            .transcript
+            .presentation
+            .borrow()
+            .source_location(1, 0)
+            .unwrap()
+            .0;
+        p.transcript
+            .activity_groups
+            .borrow()
+            .location(canonical)
+            .unwrap()
     });
     assert_eq!(offset.item_ix, output_index);
     assert_eq!(offset.offset_in_item, gpui_kit::px(0.));
-    assert!(!p.read_with(cx, |p, cx| p.scroller.read(cx).is_following_tail()));
+    assert!(!p.read_with(cx, |p, cx| {
+        p.transcript.scroller.read(cx).is_following_tail()
+    }));
 }
 
 #[gpui_kit::test]
@@ -3798,7 +3864,7 @@ fn nonzero_survivor_offset_splice_same_count_growth_and_dormant_resize(cx: &mut 
     activate(&p, true, cx);
     draw(&p, cx);
     p.update(cx, |p, cx| {
-        p.scroller.update(cx, |s, cx| {
+        p.transcript.scroller.update(cx, |s, cx| {
             s.scroll_to(
                 gpui_kit::ListOffset {
                     item_ix: 70,
@@ -3810,7 +3876,9 @@ fn nonzero_survivor_offset_splice_same_count_growth_and_dormant_resize(cx: &mut 
     });
     draw(&p, cx);
     let source = key(&p, 70, 0, cx);
-    let before = p.read_with(cx, |p, cx| p.scroller.read(cx).logical_scroll_top());
+    let before = p.read_with(cx, |p, cx| {
+        p.transcript.scroller.read(cx).logical_scroll_top()
+    });
     presentation_source
         .resource
         .conversation_mut()
@@ -3818,7 +3886,9 @@ fn nonzero_survivor_offset_splice_same_count_growth_and_dormant_resize(cx: &mut 
         .insert(5, message("inserted middle"));
     presentation_source.publish(&r, cx);
     draw(&p, cx);
-    let after = p.read_with(cx, |p, cx| p.scroller.read(cx).logical_scroll_top());
+    let after = p.read_with(cx, |p, cx| {
+        p.transcript.scroller.read(cx).logical_scroll_top()
+    });
     assert_eq!(key(&p, 71, 0, cx), source);
     assert_eq!(after.item_ix, before.item_ix + 1);
     assert_eq!(after.offset_in_item, before.offset_in_item);
@@ -3826,7 +3896,9 @@ fn nonzero_survivor_offset_splice_same_count_growth_and_dormant_resize(cx: &mut 
         message("changed and growing ".repeat(20).as_str());
     presentation_source.publish(&r, cx);
     draw(&p, cx);
-    let offset = p.read_with(cx, |p, cx| p.scroller.read(cx).logical_scroll_top());
+    let offset = p.read_with(cx, |p, cx| {
+        p.transcript.scroller.read(cx).logical_scroll_top()
+    });
     assert_eq!(
         offset.item_ix, 72,
         "removed source uses next surviving source header"
@@ -3838,11 +3910,17 @@ fn nonzero_survivor_offset_splice_same_count_growth_and_dormant_resize(cx: &mut 
     activate(&p, true, cx);
     draw(&p, cx);
     assert_eq!(
-        p.read_with(cx, |p, cx| p.scroller.read(cx).logical_scroll_top())
+        p.read_with(cx, |p, cx| p
+            .transcript
+            .scroller
+            .read(cx)
+            .logical_scroll_top())
             .item_ix,
         72
     );
-    assert!(!p.read_with(cx, |p, cx| p.scroller.read(cx).is_following_tail()));
+    assert!(!p.read_with(cx, |p, cx| {
+        p.transcript.scroller.read(cx).is_following_tail()
+    }));
 }
 
 #[gpui_kit::test]
@@ -3859,18 +3937,21 @@ fn actual_geometry_probes_share_row_frame_and_respect_top_padding(cx: &mut TestA
     click(&p, 0, 0, cx);
     draw(&p, cx);
     p.read_with(cx, |p, cx| {
-        let projection = p.presentation.borrow();
+        let projection = p.transcript.presentation.borrow();
         let row = &projection.rows[0];
-        let geometry = p.geometry.borrow();
+        let geometry = p.transcript.geometry.borrow();
         let measured = geometry.get(&row.key).unwrap();
-        assert_eq!(measured.stamp.revision, p.activity_groups.borrow().revision);
+        assert_eq!(
+            measured.stamp.revision,
+            p.transcript.activity_groups.borrow().revision
+        );
         assert!(measured.expanded);
-        let viewport = p.scroller.read(cx).viewport_bounds();
-        let groups = p.activity_groups.borrow();
+        let viewport = p.transcript.scroller.read(cx).viewport_bounds();
+        let groups = p.transcript.activity_groups.borrow();
         let (group_key, group) = groups.headers.iter().next().unwrap();
         let raw = group.scroll.bounds_for_item(0).unwrap();
         assert_eq!(measured.bounds.origin.y, raw.origin.y);
-        let outer = p.scroller.read(cx).bounds_for_item(0).unwrap();
+        let outer = p.transcript.scroller.read(cx).bounds_for_item(0).unwrap();
         assert_eq!(
             geometry[group_key].bounds.top() - outer.top(),
             gpui_kit::px(8.)
@@ -3989,7 +4070,9 @@ fn thinking_stream_updates_completion_and_remount_preserve_disclosure(cx: &mut T
         });
     presentation_source.publish(&r, cx);
     draw(&p, cx);
-    let display = p.read_with(cx, |p, _| p.presentation.borrow().rows[0].key.disclosure());
+    let display = p.read_with(cx, |p, _| {
+        p.transcript.presentation.borrow().rows[0].key.disclosure()
+    });
     assert!(!r.read_with(cx, |r, _| r.is_expanded(&display)));
     cx.update(|w, _| {
         let row = w.within(display.clone());
@@ -4013,7 +4096,9 @@ fn thinking_stream_updates_completion_and_remount_preserve_disclosure(cx: &mut T
     activate(&p, true, cx);
     draw(&p, cx);
     assert_eq!(
-        p.read_with(cx, |p, _| p.presentation.borrow().rows[0].key.disclosure()),
+        p.read_with(cx, |p, _| p.transcript.presentation.borrow().rows[0]
+            .key
+            .disclosure()),
         display
     );
     cx.update(|w, _| {
@@ -4065,7 +4150,9 @@ fn observed_stream_disclosure_survives_batched_completion_and_next_epoch(cx: &mu
         });
     presentation_source.publish(&r, cx);
     draw(&p, cx);
-    let display = p.read_with(cx, |p, _| p.presentation.borrow().rows[0].key.disclosure());
+    let display = p.read_with(cx, |p, _| {
+        p.transcript.presentation.borrow().rows[0].key.disclosure()
+    });
     cx.update(|w, cx| w.click(format!("{display}-header"), cx));
     draw(&p, cx);
     for event in [
@@ -4115,7 +4202,7 @@ fn restore_is_verified_after_layout_and_user_navigation_cancels_old_request(
     activate(&p, true, cx);
     draw(&p, cx);
     p.update(cx, |p, cx| {
-        p.scroller.update(cx, |s, cx| {
+        p.transcript.scroller.update(cx, |s, cx| {
             s.scroll_to(
                 gpui_kit::ListOffset {
                     item_ix: 30,
@@ -4133,35 +4220,41 @@ fn restore_is_verified_after_layout_and_user_navigation_cancels_old_request(
         .insert(0, diagnostic("inserted", DiagnosticOrigin::Unspecified));
     presentation_source.publish(&r, cx);
     cx.update(|w, cx| w.draw(cx).clear(cx));
-    assert!(p.read_with(cx, |p, _| p.restore_request.is_some()));
-    assert!(p.read_with(cx, |p, _| p.verified_anchor.is_none()));
+    assert!(p.read_with(cx, |p, _| p.transcript.restore_request.is_some()));
+    assert!(p.read_with(cx, |p, _| p.transcript.verified_anchor.is_none()));
     // A cached layout may not have published a probe for the current mount yet.
-    p.update(cx, |p, _| p.geometry.borrow_mut().clear());
+    p.update(cx, |p, _| p.transcript.geometry.borrow_mut().clear());
     cx.update(|w, cx| {
         w.simulate_next_frame(cx);
     });
-    assert!(p.read_with(cx, |p, _| p.restore_request.is_some()));
-    assert!(p.read_with(cx, |p, _| p.verified_anchor.is_none()));
+    assert!(p.read_with(cx, |p, _| p.transcript.restore_request.is_some()));
+    assert!(p.read_with(cx, |p, _| p.transcript.verified_anchor.is_none()));
     draw(&p, cx);
     cx.update(|w, cx| {
         w.simulate_next_frame(cx);
     });
     p.read_with(cx, |p, cx| {
-        let (key, actual) = p.verified_anchor.expect("verified from painted geometry");
-        let geometry = p.geometry.borrow();
+        let (key, actual) = p
+            .transcript
+            .verified_anchor
+            .expect("verified from painted geometry");
+        let geometry = p.transcript.geometry.borrow();
         let measured = &geometry[&key];
-        let state = p.scroller.read(cx);
+        let state = p.transcript.scroller.read(cx);
         let top = state.logical_scroll_top();
         assert_eq!(actual.item_ix, top.item_ix);
         assert_eq!(actual.offset_in_item, top.offset_in_item);
-        assert_eq!(measured.stamp.revision, p.activity_groups.borrow().revision);
+        assert_eq!(
+            measured.stamp.revision,
+            p.transcript.activity_groups.borrow().revision
+        );
         assert_eq!(measured.stamp.navigation, state.navigation());
-        assert_eq!(measured.stamp.mount, p.mount_revision);
+        assert_eq!(measured.stamp.mount, p.transcript.mount_revision);
         assert_eq!(
             measured.bounds.top() - state.viewport_bounds().top(),
             gpui_kit::px(8.) - actual.offset_in_item
         );
-        assert!(p.restore_request.is_none());
+        assert!(p.transcript.restore_request.is_none());
     });
     presentation_source
         .resource
@@ -4173,15 +4266,19 @@ fn restore_is_verified_after_layout_and_user_navigation_cancels_old_request(
         );
     presentation_source.publish(&r, cx);
     cx.update(|w, cx| w.draw(cx).clear(cx));
-    assert!(p.read_with(cx, |p, _| p.restore_request.is_some()));
+    assert!(p.read_with(cx, |p, _| p.transcript.restore_request.is_some()));
     wheel(&p, -500., cx);
-    let wheel_top = p.read_with(cx, |p, cx| p.scroller.read(cx).logical_scroll_top());
+    let wheel_top = p.read_with(cx, |p, cx| {
+        p.transcript.scroller.read(cx).logical_scroll_top()
+    });
     cx.update(|w, cx| {
         w.simulate_next_frame(cx);
     });
-    assert!(p.read_with(cx, |p, _| p.verified_anchor.is_none()));
-    assert!(p.read_with(cx, |p, _| p.restore_request.is_none()));
-    let actual = p.read_with(cx, |p, cx| p.scroller.read(cx).logical_scroll_top());
+    assert!(p.read_with(cx, |p, _| p.transcript.verified_anchor.is_none()));
+    assert!(p.read_with(cx, |p, _| p.transcript.restore_request.is_none()));
+    let actual = p.read_with(cx, |p, cx| {
+        p.transcript.scroller.read(cx).logical_scroll_top()
+    });
     assert_eq!(actual.item_ix, wheel_top.item_ix);
     assert_eq!(actual.offset_in_item, wheel_top.offset_in_item);
 }
@@ -4196,7 +4293,7 @@ fn scrollbar_restore_race(cx: &mut TestAppContext, drag: bool) {
     wheel_to_top(&p, cx);
     draw(&p, cx);
     p.update(cx, |p, cx| {
-        p.scroller.update(cx, |s, cx| {
+        p.transcript.scroller.update(cx, |s, cx| {
             s.scroll_to(
                 gpui_kit::ListOffset {
                     item_ix: 0,
@@ -4207,7 +4304,7 @@ fn scrollbar_restore_race(cx: &mut TestAppContext, drag: bool) {
         });
     });
     draw(&p, cx);
-    let viewport = p.read_with(cx, |p, cx| p.scroller.read(cx).viewport_bounds());
+    let viewport = p.read_with(cx, |p, cx| p.transcript.scroller.read(cx).viewport_bounds());
     let thumb = gpui_kit::point(
         viewport.right() - gpui_kit::px(6.),
         viewport.top() + gpui_kit::px(20.),
@@ -4221,9 +4318,9 @@ fn scrollbar_restore_race(cx: &mut TestAppContext, drag: bool) {
         .insert(0, diagnostic("inserted", DiagnosticOrigin::Unspecified));
     presentation_source.publish(&r, cx);
     cx.update(|w, cx| w.draw(cx).clear(cx));
-    assert!(p.read_with(cx, |p, _| p.restore_request.is_some()));
+    assert!(p.read_with(cx, |p, _| p.transcript.restore_request.is_some()));
     let (before, epoch, notifications) = p.read_with(cx, |p, cx| {
-        let s = p.scroller.read(cx);
+        let s = p.transcript.scroller.read(cx);
         (
             s.logical_scroll_top(),
             s.navigation(),
@@ -4241,7 +4338,7 @@ fn scrollbar_restore_race(cx: &mut TestAppContext, drag: bool) {
         gpui_kit::Modifiers::default(),
     );
     assert_eq!(
-        p.read_with(cx, |p, cx| p.scroller.read(cx).navigation()),
+        p.read_with(cx, |p, cx| p.transcript.scroller.read(cx).navigation()),
         epoch + 1
     );
     if drag {
@@ -4252,7 +4349,7 @@ fn scrollbar_restore_race(cx: &mut TestAppContext, drag: bool) {
         );
     }
     let moved = p.read_with(cx, |p, cx| {
-        let s = p.scroller.read(cx);
+        let s = p.transcript.scroller.read(cx);
         assert!(
             s.navigation() == epoch + if drag { 2 } else { 1 },
             "actual scrollbar input advances before next frame"
@@ -4276,17 +4373,19 @@ fn scrollbar_restore_race(cx: &mut TestAppContext, drag: bool) {
         gpui_kit::Modifiers::default(),
     );
     assert_eq!(
-        p.read_with(cx, |p, cx| p.scroller.read(cx).navigation()),
+        p.read_with(cx, |p, cx| p.transcript.scroller.read(cx).navigation()),
         epoch + if drag { 3 } else { 1 }
     );
-    let released = p.read_with(cx, |p, cx| p.scroller.read(cx).logical_scroll_top());
+    let released = p.read_with(cx, |p, cx| {
+        p.transcript.scroller.read(cx).logical_scroll_top()
+    });
     for _ in 0..4 {
         cx.update(|w, cx| w.simulate_next_frame(cx));
         draw(&p, cx);
     }
     p.read_with(cx, |p, cx| {
-        assert!(p.restore_request.is_none());
-        let s = p.scroller.read(cx);
+        assert!(p.transcript.restore_request.is_none());
+        let s = p.transcript.scroller.read(cx);
         assert!(
             s.scroll_notifications > notifications,
             "notified retained scroller consumes the observer flag"
@@ -4318,11 +4417,11 @@ fn scroller_rejects_invalid_indexes_sanitizes_offsets_and_clamps_collapse(cx: &m
     activate(&p, true, cx);
     draw(&p, cx);
     p.update(cx, |p, cx| {
-        let key = p.presentation.borrow().rows[0].key;
+        let key = p.transcript.presentation.borrow().rows[0].key;
         p.resource
             .update(cx, |r, _| r.set_expanded(key.disclosure(), true));
         p.remeasure_information(key, cx);
-        p.scroller.update(cx, |s, cx| {
+        p.transcript.scroller.update(cx, |s, cx| {
             s.remeasure_items(0..1, cx);
             assert!(s.scroll_to_item(0, cx));
         });
@@ -4330,16 +4429,16 @@ fn scroller_rejects_invalid_indexes_sanitizes_offsets_and_clamps_collapse(cx: &m
     draw(&p, cx);
     assert!(expanded(&p, 0, 0, cx));
     p.read_with(cx, |p, cx| {
-        let viewport = p.scroller.read(cx).viewport_bounds();
-        let geometry = p.geometry.borrow();
-        let key = p.presentation.borrow().rows[0].key;
+        let viewport = p.transcript.scroller.read(cx).viewport_bounds();
+        let geometry = p.transcript.geometry.borrow();
+        let key = p.transcript.presentation.borrow().rows[0].key;
         let row = &geometry[&key];
         assert!(row.expanded);
         assert!(row.bounds.intersects(&viewport));
         assert!(row.bounds.size.height > super::super::information::HEADER_HEIGHT);
     });
     p.update(cx, |p, cx| {
-        p.scroller.update(cx, |s, cx| {
+        p.transcript.scroller.update(cx, |s, cx| {
             assert!(!s.scroll_to(
                 gpui_kit::ListOffset {
                     item_ix: s.item_count(),
@@ -4368,14 +4467,14 @@ fn scroller_rejects_invalid_indexes_sanitizes_offsets_and_clamps_collapse(cx: &m
     });
     draw(&p, cx);
     p.update(cx, |p, cx| {
-        let k = p.presentation.borrow().rows[0].key;
+        let k = p.transcript.presentation.borrow().rows[0].key;
         p.resource
             .update(cx, |r, _| r.set_expanded(k.disclosure(), false));
         p.remeasure_information(k, cx);
     });
     draw(&p, cx);
     p.read_with(cx, |p, _| {
-        let groups = p.activity_groups.borrow();
+        let groups = p.transcript.activity_groups.borrow();
         let group = &groups.headers[&groups.parent(0).unwrap()];
         assert_eq!(
             group.scroll.bounds_for_item(0).unwrap().size.height,
@@ -4383,16 +4482,19 @@ fn scroller_rejects_invalid_indexes_sanitizes_offsets_and_clamps_collapse(cx: &m
         );
     });
     p.update(cx, |p, cx| {
-        let group = p.activity_groups.borrow().parent(0).unwrap();
+        let group = p.transcript.activity_groups.borrow().parent(0).unwrap();
         p.toggle_activity_group(group, cx);
     });
     for _ in 0..4 {
         super::paint(&p, cx);
         cx.update(|window, cx| window.simulate_next_frame(cx));
     }
-    let offset = p.read_with(cx, |p, cx| p.scroller.read(cx).logical_scroll_top());
+    let offset = p.read_with(cx, |p, cx| {
+        p.transcript.scroller.read(cx).logical_scroll_top()
+    });
     let measured = p.read_with(cx, |p, cx| {
-        p.scroller
+        p.transcript
+            .scroller
             .read(cx)
             .bounds_for_item(offset.item_ix)
             .unwrap()
@@ -4405,12 +4507,17 @@ fn scroller_rejects_invalid_indexes_sanitizes_offsets_and_clamps_collapse(cx: &m
         super::super::information::DISCLOSURE_HEADER_HEIGHT + crate::theme::spacing::XS
     );
     assert!(offset.offset_in_item <= measured);
-    assert!(!p.read_with(cx, |p, cx| p.scroller.read(cx).is_following_tail()));
+    assert!(!p.read_with(cx, |p, cx| {
+        p.transcript.scroller.read(cx).is_following_tail()
+    }));
     install_source(&mut presentation_source, &r, vec![], cx);
     draw(&p, cx);
-    assert_eq!(p.read_with(cx, |p, cx| p.scroller.read(cx).item_count()), 0);
+    assert_eq!(
+        p.read_with(cx, |p, cx| p.transcript.scroller.read(cx).item_count()),
+        0
+    );
     p.read_with(cx, |p, cx| {
-        let state = p.scroller.read(cx);
+        let state = p.transcript.scroller.read(cx);
         assert_eq!(state.logical_scroll_top().item_ix, 0);
         assert_eq!(state.logical_scroll_top().offset_in_item, gpui_kit::px(0.));
         assert!(state.is_following_tail());
@@ -4458,7 +4565,7 @@ fn valid_legacy_source_expansion_migrates_to_grouped_operation_and_stream_childr
     assert_eq!(key(&p, 0, 0, cx), key(&p, 1, 0, cx));
     assert!(expanded(&p, 0, 0, cx));
     let stream = p.read_with(cx, |p, cx| {
-        let rows = &p.presentation.borrow().rows;
+        let rows = &p.transcript.presentation.borrow().rows;
         let stream = &rows[rows.len() - 1];
         p.resource.read(cx).is_expanded(&stream.key.disclosure())
     });
@@ -4487,7 +4594,7 @@ fn measured_output_with_metadata_splits_to_its_header_without_explicit_navigatio
     activate(&p, true, cx);
     draw(&p, cx);
     p.update(cx, |p, cx| {
-        p.scroller.update(cx, |s, cx| {
+        p.transcript.scroller.update(cx, |s, cx| {
             s.scroll_to_item(0, cx);
         })
     });
@@ -4495,7 +4602,7 @@ fn measured_output_with_metadata_splits_to_its_header_without_explicit_navigatio
     click(&p, 0, 0, cx);
     draw(&p, cx);
     let offset = p.read_with(cx, |p, _| {
-        let rows = p.presentation.borrow();
+        let rows = p.transcript.presentation.borrow();
         let row = &rows.rows[0];
         let output = row
             .sources
@@ -4503,20 +4610,24 @@ fn measured_output_with_metadata_splits_to_its_header_without_explicit_navigatio
             .find(|source| source.timeline_index == Some(1))
             .unwrap()
             .key;
-        let measurements = p.geometry.borrow();
+        let measurements = p.transcript.geometry.borrow();
         let measured = measurements.get(&row.key).unwrap();
-        measured.sections[&output].origin.y - p.detail_scrolls.borrow()[&row.key].bounds().top()
+        measured.sections[&output].origin.y
+            - p.transcript.detail_scrolls.borrow()[&row.key]
+                .bounds()
+                .top()
             + gpui_kit::px(20.)
     });
     p.update(cx, |p, cx| {
-        let key = p.presentation.borrow().rows[0].key;
-        p.detail_scrolls.borrow()[&key].set_offset(gpui_kit::point(gpui_kit::px(0.), -offset));
+        let key = p.transcript.presentation.borrow().rows[0].key;
+        p.transcript.detail_scrolls.borrow()[&key]
+            .set_offset(gpui_kit::point(gpui_kit::px(0.), -offset));
         cx.notify();
     });
     draw(&p, cx);
-    assert!(p.read_with(cx, |p, _| p.navigation_source.is_none()));
+    assert!(p.read_with(cx, |p, _| p.transcript.navigation_source.is_none()));
     p.read_with(cx, |p, _| {
-        let projection = p.presentation.borrow();
+        let projection = p.transcript.presentation.borrow();
         let row = &projection.rows[0];
         let source = row
             .sources
@@ -4524,8 +4635,10 @@ fn measured_output_with_metadata_splits_to_its_header_without_explicit_navigatio
             .find(|s| s.timeline_index == Some(1))
             .unwrap()
             .key;
-        let geometry = p.geometry.borrow();
-        let boundary = p.detail_scrolls.borrow()[&row.key].bounds().top();
+        let geometry = p.transcript.geometry.borrow();
+        let boundary = p.transcript.detail_scrolls.borrow()[&row.key]
+            .bounds()
+            .top();
         assert!(geometry[&row.key].sections[&source].top() <= boundary);
         assert!(geometry[&row.key].sections[&source].bottom() > boundary);
     });
@@ -4537,16 +4650,34 @@ fn measured_output_with_metadata_splits_to_its_header_without_explicit_navigatio
     presentation_source.publish(&r, cx);
     draw(&p, cx);
     let location = p.read_with(cx, |p, _| {
-        let canonical = p.presentation.borrow().source_location(1, 0).unwrap().0;
-        p.activity_groups.borrow().location(canonical).unwrap()
+        let canonical = p
+            .transcript
+            .presentation
+            .borrow()
+            .source_location(1, 0)
+            .unwrap()
+            .0;
+        p.transcript
+            .activity_groups
+            .borrow()
+            .location(canonical)
+            .unwrap()
     });
-    let top = p.read_with(cx, |p, cx| p.scroller.read(cx).logical_scroll_top());
+    let top = p.read_with(cx, |p, cx| {
+        p.transcript.scroller.read(cx).logical_scroll_top()
+    });
     assert_eq!(top.item_ix, location);
     assert_eq!(top.offset_in_item, gpui_kit::px(0.));
     assert!(expanded(&p, 1, 0, cx));
     p.read_with(cx, |p, _| {
-        let index = p.presentation.borrow().source_location(1, 0).unwrap().0;
-        let groups = p.activity_groups.borrow();
+        let index = p
+            .transcript
+            .presentation
+            .borrow()
+            .source_location(1, 0)
+            .unwrap()
+            .0;
+        let groups = p.transcript.activity_groups.borrow();
         let group = &groups.headers[&groups.parent(index).unwrap()];
         let inner = group.scroll.viewport_bounds();
         let result = group

@@ -96,7 +96,7 @@ struct SampleCopy {
 
 pub(super) fn page(
     view: &mut SettingsView,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut Context<SettingsView>,
 ) -> impl IntoElement + use<> {
     let copy = AppearanceCopy::resolve(&mut view.i18n);
@@ -138,10 +138,21 @@ pub(super) fn page(
                 .child(section(
                     "colors",
                     copy.color_heading.clone(),
-                    swatches(cx, tokens, &copy, theme_preset, weak),
+                    swatches(
+                        cx,
+                        tokens,
+                        &copy,
+                        theme_preset,
+                        weak,
+                        window.viewport_size().width < px(900.),
+                    ),
                     tokens,
                 ))
-                .child(sample_page(tokens, &sample)),
+                .child(sample_page(
+                    tokens,
+                    &sample,
+                    window.viewport_size().width < px(600.),
+                )),
         )
 }
 
@@ -153,7 +164,11 @@ fn modes(
     appearance: AppearancePreference,
     weak: WeakEntity<SettingsView>,
 ) -> impl IntoElement + use<> {
-    let mut modes = div().h_flex().w_full().gap(theme::spacing::XS);
+    let mut modes = div()
+        .h_flex()
+        .w_full()
+        .max_w(px(500.))
+        .gap(theme::spacing::SM);
     for (mode, label, accessibility) in &copy.modes {
         let selected = appearance == *mode;
         let preview = match mode {
@@ -236,14 +251,14 @@ fn modes(
                     .color(tokens.surface_container)
                     .foreground(tokens.on_surface)
                     .hover(tokens.hover)
-                    .active(tokens.primary_container),
+                    .active(tokens.surface_container),
             )
             .flex_1()
             .min_w_0()
             .h(theme::sizing::APPEARANCE_PREVIEW_HEIGHT)
             .p(theme::spacing::XS)
-            .rounded(theme::shape::PREVIEW_TILE)
-            .border_2()
+            .rounded(theme::shape::CONTROL)
+            .border_1()
             .border_color(if selected {
                 tokens.primary
             } else {
@@ -267,7 +282,7 @@ fn modes(
                             .text_size(theme::typography::LABEL_SMALL.size)
                             .line_height(theme::typography::LABEL_SMALL.line_height)
                             .text_color(if selected {
-                                tokens.on_primary_container
+                                tokens.primary
                             } else {
                                 tokens.on_surface_variant
                             })
@@ -293,6 +308,7 @@ fn swatches(
     copy: &AppearanceCopy,
     theme_preset: ThemePreset,
     weak: WeakEntity<SettingsView>,
+    narrow: bool,
 ) -> impl IntoElement + use<> {
     let mut swatches = div().flex().flex_wrap().gap(theme::spacing::XS);
     for (preset, label, accessibility) in &copy.presets {
@@ -305,13 +321,13 @@ fn swatches(
                         .color(tokens.surface_container)
                         .foreground(tokens.on_surface)
                         .hover(tokens.hover)
-                        .active(tokens.primary_container),
+                        .active(tokens.surface_container),
                 )
-                .w(gpui_kit::relative(0.23))
-                .h(px(44.))
+                .w(gpui_kit::relative(if narrow { 0.47 } else { 0.23 }))
+                .h(px(40.))
                 .p(theme::spacing::XS)
-                .rounded(theme::shape::PREVIEW_TILE)
-                .border_2()
+                .rounded(theme::shape::CONTROL)
+                .border_1()
                 .border_color(if selected {
                     tokens.primary
                 } else {
@@ -332,7 +348,7 @@ fn swatches(
                         .text_color(preset.swatch_foreground())
                         .when(selected, |sample| sample.child(IconName::Check)),
                 )
-                .child(label.clone())
+                .label(label.clone())
                 .on_click({
                     let weak = weak.clone();
                     move |_, window, cx| {
@@ -346,7 +362,11 @@ fn swatches(
     swatches
 }
 
-fn sample_page(tokens: MaterialTokens, copy: &SampleCopy) -> impl IntoElement + use<> {
+fn sample_page(
+    tokens: MaterialTokens,
+    copy: &SampleCopy,
+    narrow: bool,
+) -> impl IntoElement + use<> {
     div()
         .id("settings-appearance-sample")
         .test_support()
@@ -363,7 +383,7 @@ fn sample_page(tokens: MaterialTokens, copy: &SampleCopy) -> impl IntoElement + 
         .text_size(px(12.))
         .child(
             div()
-                .w(px(124.))
+                .w(px(if narrow { 72. } else { 112. }))
                 .flex_none()
                 .v_flex()
                 .gap(px(12.))
@@ -437,6 +457,9 @@ fn section(
     div()
         .v_flex()
         .gap(theme::spacing::SM)
+        .pb(theme::spacing::MD)
+        .border_b_1()
+        .border_color(tokens.outline_variant)
         .child(
             div()
                 .id(format!("appearance-section-{id}"))
