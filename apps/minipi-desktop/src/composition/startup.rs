@@ -2,11 +2,11 @@
 #[path = "startup/request_wait.rs"]
 mod request_wait;
 use crate::{persistence::LocalClientWriter, workspaces::LocalWorkspaces};
-use minipi_app_ui::ports::{StartupPort, StartupResources, StartupScope};
 use minipi_backend::{
     app::{AppServices, LocalBackendOwner},
     persistence::*,
 };
+use minipi_ui_app::ports::{StartupPort, StartupResources, StartupScope};
 use std::{
     num::NonZeroUsize,
     time::{Duration, Instant},
@@ -48,7 +48,7 @@ struct ResolverState {
     session_root_override: Option<std::path::PathBuf>,
     runtime_dependencies: minipi_backend::app::RuntimeDependencies,
 }
-impl minipi_app_ui::ports::StartupRecovery for LocalStartupRecovery {
+impl minipi_ui_app::ports::StartupRecovery for LocalStartupRecovery {
     type Resources = LocalStartupResources;
     fn resolve_repaired(self, resources: Self::Resources) -> Self::Resources {
         if resources.owner.is_some()
@@ -81,12 +81,12 @@ pub struct StartupWriters {
     pub legacy: LocalClientWriter,
     pub activated: Option<ClientPreferenceCoordinator>,
 }
-impl minipi_app_ui::persistence::PairedCloseWriters for StartupWriters {
+impl minipi_ui_app::persistence::PairedCloseWriters for StartupWriters {
     fn retire_until(
         self,
         executor: gpui_kit::BackgroundExecutor,
         deadline: Instant,
-    ) -> std::sync::mpsc::Receiver<minipi_app_ui::persistence::CloseFlushOutcome> {
+    ) -> std::sync::mpsc::Receiver<minipi_ui_app::persistence::CloseFlushOutcome> {
         self.retire_close_writers(executor, deadline)
     }
 }
@@ -172,8 +172,8 @@ impl StartupWriters {
         self,
         executor: gpui_kit::BackgroundExecutor,
         deadline: Instant,
-    ) -> std::sync::mpsc::Receiver<minipi_app_ui::persistence::CloseFlushOutcome> {
-        minipi_app_ui::persistence::retire_close_writers(
+    ) -> std::sync::mpsc::Receiver<minipi_ui_app::persistence::CloseFlushOutcome> {
+        minipi_ui_app::persistence::retire_close_writers(
             executor,
             self.activated
                 .map(crate::persistence::LocalPreferenceWriter),
@@ -189,7 +189,7 @@ impl StartupWriters {
         PersistenceFinalization,
         Option<ClientPreferenceFinalization>,
     ) {
-        use minipi_app_ui::ports::ClientWriterPort;
+        use minipi_ui_app::ports::ClientWriterPort;
         let legacy = self.legacy.begin_finalization(deadline);
         let activated = self
             .activated
@@ -258,7 +258,7 @@ impl NativeSelectedDescriptor {
     pub fn directory_service(
         &self,
         resources: &NativeStartupResources,
-    ) -> Result<minipi_files_ui::WorkspaceService, String> {
+    ) -> Result<minipi_ui_files::WorkspaceService, String> {
         self.validate(resources)?;
         resources.directory_service(&self.workspace)
     }
@@ -271,7 +271,7 @@ impl NativeSelectedDescriptor {
         resources.terminal_factory(&self.workspace, terminal.clone())
     }
 }
-impl minipi_app_ui::client::SessionRegistration for NativeStartupResources {
+impl minipi_ui_app::client::SessionRegistration for NativeStartupResources {
     fn register_new_session(
         &mut self,
         workspace: &minipi_api::WorkspaceKey,
@@ -328,32 +328,32 @@ pub struct LocalStartupView {
     pub(crate) file_delivery: crate::draft_delivery::DraftDelivery,
     restored: std::collections::HashMap<
         minipi_domain::workspace::WorkspaceId,
-        minipi_app_ui::client::RestoredWorkspace,
+        minipi_ui_app::client::RestoredWorkspace,
     >,
-    preferences: minipi_app_ui::client::StartupPreferences,
-    workspaces: minipi_app_ui::client::StartupWorkspaces,
+    preferences: minipi_ui_app::client::StartupPreferences,
+    workspaces: minipi_ui_app::client::StartupWorkspaces,
 }
-impl minipi_app_ui::client::StartupView for LocalStartupView {
+impl minipi_ui_app::client::StartupView for LocalStartupView {
     fn syntax_resource_directory(&self) -> Option<std::path::PathBuf> {
         Some(self.syntax_directory.clone())
     }
     fn restored_workspace(
         &self,
         workspace: &minipi_domain::workspace::WorkspaceId,
-    ) -> Option<&minipi_app_ui::client::RestoredWorkspace> {
+    ) -> Option<&minipi_ui_app::client::RestoredWorkspace> {
         self.restored.get(workspace)
     }
-    fn preferences(&self) -> &minipi_app_ui::client::StartupPreferences {
+    fn preferences(&self) -> &minipi_ui_app::client::StartupPreferences {
         &self.preferences
     }
-    fn workspaces(&self) -> &minipi_app_ui::client::StartupWorkspaces {
+    fn workspaces(&self) -> &minipi_ui_app::client::StartupWorkspaces {
         &self.workspaces
     }
 }
 
-impl minipi_app_ui::client::ClientWriteEvents for StartupWriters {
-    fn drain_client_events(&mut self) -> Vec<minipi_app_ui::client::ClientWriteEvent> {
-        use minipi_app_ui::client::ClientWriteEvent;
+impl minipi_ui_app::client::ClientWriteEvents for StartupWriters {
+    fn drain_client_events(&mut self) -> Vec<minipi_ui_app::client::ClientWriteEvent> {
+        use minipi_ui_app::client::ClientWriteEvent;
         let mut events = Vec::new();
         if let Some(writer) = &self.activated {
             while let Some(event) = writer.try_recv() {
@@ -568,8 +568,8 @@ fn resolve_native(
             file_service,
             file_delivery: Default::default(),
             restored: restored_readback,
-            preferences: minipi_app_ui::client::StartupPreferences {
-                preferences: minipi_app_ui::client::Preferences {
+            preferences: minipi_ui_app::client::StartupPreferences {
+                preferences: minipi_ui_app::client::Preferences {
                     appearance: restored.load.metadata.appearance,
                     theme_preset: restored.load.metadata.theme_preset,
                     locale_override: restored.load.metadata.locale_override.clone(),
@@ -583,7 +583,7 @@ fn resolve_native(
                     .map(|diagnostic| diagnostic.message.clone()),
                 metadata_changed: restored.load.metadata_changed,
             },
-            workspaces: minipi_app_ui::client::StartupWorkspaces {
+            workspaces: minipi_ui_app::client::StartupWorkspaces {
                 projects: restored.load.metadata.projects.values().cloned().collect(),
                 workspaces: restored
                     .load
@@ -592,7 +592,7 @@ fn resolve_native(
                     .values()
                     .cloned()
                     .collect(),
-                navigation: minipi_app_ui::client::Navigation {
+                navigation: minipi_ui_app::client::Navigation {
                     project_order: restored.load.metadata.project_order.clone(),
                     workspace_order: restored.load.metadata.workspace_order.clone(),
                     active_workspace: restored.load.metadata.active_workspace.clone(),
@@ -608,10 +608,10 @@ fn resolve_native(
     }
 }
 
-impl minipi_app_ui::client::WorkspaceCaptureWriter for StartupWriters {
+impl minipi_ui_app::client::WorkspaceCaptureWriter for StartupWriters {
     fn schedule_workspace_capture(
         &mut self,
-        capture: minipi_app_ui::client::WorkspaceCapture,
+        capture: minipi_ui_app::client::WorkspaceCapture,
     ) -> Result<u64, String> {
         if self.layout_authority.is_none() || self.backend_id.is_none() {
             return Err("activated workspace layout owner is unavailable".into());
@@ -639,10 +639,10 @@ impl minipi_app_ui::client::WorkspaceCaptureWriter for StartupWriters {
     }
 }
 
-impl minipi_app_ui::client::ClientPreferencesWriter for StartupWriters {
+impl minipi_ui_app::client::ClientPreferencesWriter for StartupWriters {
     fn schedule_preferences(
         &mut self,
-        preferences: minipi_app_ui::client::Preferences,
+        preferences: minipi_ui_app::client::Preferences,
     ) -> Result<u64, String> {
         self.activated
             .as_mut()
@@ -673,7 +673,7 @@ impl minipi_app_ui::client::ClientPreferencesWriter for StartupWriters {
     }
     fn schedule_navigation(
         &mut self,
-        navigation: minipi_app_ui::client::Navigation,
+        navigation: minipi_ui_app::client::Navigation,
     ) -> Result<u64, String> {
         let backend_id = self
             .backend_id
@@ -707,32 +707,5 @@ impl minipi_app_ui::client::ClientPreferencesWriter for StartupWriters {
 }
 
 #[cfg(test)]
-mod registration_tests {
-    use super::*;
-    #[test]
-    fn original_id_loop_rejects_both_live_catalog_and_canonical_ownership_collisions() {
-        use minipi_domain::{SessionId, workspace::*};
-        let catalog = SessionId("catalog".into());
-        let owned = SessionId("owned".into());
-        let fresh = SessionId("fresh".into());
-        let mut metadata = UiStateV3::default();
-        let workspace = WorkspaceId::parse("owner").unwrap();
-        metadata.workspaces.insert(
-            workspace.clone(),
-            WorkspaceDefinition {
-                id: workspace,
-                project_id: ProjectId::from_persisted_path(&std::env::current_dir().unwrap())
-                    .unwrap(),
-                name: "owner".into(),
-                session_ids: vec![owned.clone()],
-            },
-        );
-        let occupied = std::collections::HashSet::from([catalog.clone()]);
-        let mut candidates = vec![catalog, owned, fresh.clone()].into_iter();
-        assert_eq!(
-            available_session_id(&metadata, &occupied, || candidates.next().unwrap()),
-            fresh
-        );
-        assert!(candidates.next().is_none());
-    }
-}
+#[path = "startup/tests.rs"]
+mod tests;

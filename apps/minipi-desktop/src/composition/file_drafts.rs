@@ -1,7 +1,7 @@
 //! Opaque receipts own original draft values; storage executes in background jobs.
 use minipi_backend::persistence::{DraftStore, FileDraft};
 use minipi_domain::workspace::{WorkspaceFileId, WorkspaceId};
-use minipi_files_ui::client::{DraftCapture, DraftPersisted, DraftRetirement, FileDraftStore};
+use minipi_ui_files::client::{DraftCapture, DraftPersisted, DraftRetirement, FileDraftStore};
 
 pub struct LocalFileDraftStore(pub DraftStore);
 pub struct LocalDraftCapture {

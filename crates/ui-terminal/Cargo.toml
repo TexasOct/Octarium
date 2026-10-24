@@ -1,0 +1,16 @@
+[package]
+name = "minipi-ui-terminal"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+minipi-domain.workspace = true
+minipi-ui-framework.workspace = true
+minipi-i18n.workspace = true
+minipi-ui-theme.workspace = true
+gpui-kit.workspace = true
+alacritty_terminal.workspace = true
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
+minipi-ui-workspace.workspace = true

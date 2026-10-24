@@ -6,7 +6,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Context, IntoElement, ParentElement as _, Render, Styled as _, TestSupportExt as _, div, px,
 };
-use minipi_ui::theme::{self, MaterialTokens};
+use minipi_ui_theme::{self as theme, MaterialTokens};
 
 pub fn center_placeholder_card(
     title: impl Into<gpui_kit::SharedString>,

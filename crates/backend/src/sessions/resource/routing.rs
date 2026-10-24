@@ -13,6 +13,14 @@ impl SessionResource {
     /// and projection, and this resource never decodes one.
     pub fn route_runtime_event(&mut self, event: RuntimeEvent) -> RoutedEvent {
         if let Some(rejection) = self.rejection_for(&event.session_id, event.generation) {
+            if let RuntimeEventKind::Record(DecodedRecord::Event(pi_event)) = &event.kind
+                && let Some(mut fields) = minipi_pi::process::diagnostics::event_fields(pi_event)
+            {
+                fields["stage"] = serde_json::json!("resource_rejected");
+                fields["rejection"] = serde_json::json!(format!("{rejection:?}"));
+                fields["current_generation"] = serde_json::json!(self.runtime_generation());
+                minipi_pi::process::diagnostics::emit(&event.session_id, event.generation, fields);
+            }
             return RoutedEvent::Rejected(rejection);
         }
 
@@ -187,7 +195,18 @@ impl SessionResource {
             }
             _ => None,
         };
-        self.summary.runtime_state = runtime_state_after(&pi_event, &self.summary.runtime_state);
+        let next_state = runtime_state_after(&pi_event, &self.summary.runtime_state);
+        if let Some(mut fields) = minipi_pi::process::diagnostics::event_fields(&pi_event) {
+            fields["stage"] = serde_json::json!("resource_applied");
+            fields["before"] = serde_json::json!(state_label(&self.summary.runtime_state));
+            fields["after"] = serde_json::json!(state_label(&next_state));
+            minipi_pi::process::diagnostics::emit(
+                &self.summary.id,
+                self.runtime.generation,
+                fields,
+            );
+        }
+        self.summary.runtime_state = next_state;
         self.conversation.apply(pi_event);
         if source_len != self.conversation.timeline.len() {
             self.transcript_revision.sources += 1;
@@ -283,5 +302,61 @@ pub(super) fn runtime_state_after(event: &PiEvent, current: &RuntimeState) -> Ru
         PiEvent::ExtensionRequest(_) => RuntimeState::WaitingForInput,
         PiEvent::ExtensionError { .. } => current.clone(),
         _ => current.clone(),
+    }
+}
+
+// Never format Crashed.reason: it can contain provider or extension payloads.
+fn state_label(state: &RuntimeState) -> &'static str {
+    match state {
+        RuntimeState::Dormant => "dormant",
+        RuntimeState::Starting => "starting",
+        RuntimeState::Idle => "idle",
+        RuntimeState::Running => "running",
+        RuntimeState::Retrying => "retrying",
+        RuntimeState::Compacting => "compacting",
+        RuntimeState::WaitingForInput => "waiting_for_input",
+        RuntimeState::Stopping => "stopping",
+        RuntimeState::Crashed { .. } => "crashed",
+    }
+}
+
+#[cfg(test)]
+mod diagnostics_tests {
+    use super::*;
+    #[test]
+    fn error_end_and_compaction_preserve_busy_until_settlement_without_reason_payloads() {
+        let mut state = RuntimeState::Running;
+        for event in [
+            PiEvent::AgentEnd { will_retry: false },
+            PiEvent::CompactionStart {
+                raw: serde_json::json!({"secret":"BODY"}),
+            },
+            PiEvent::CompactionEnd {
+                result: None,
+                aborted: false,
+                will_retry: false,
+                error_message: None,
+                raw: serde_json::Value::Null,
+            },
+            PiEvent::AgentSettled,
+        ] {
+            let fields = minipi_pi::process::diagnostics::event_fields(&event).unwrap();
+            assert!(!fields.to_string().contains("BODY"));
+            state = runtime_state_after(&event, &state);
+        }
+        assert_eq!(state_label(&state), "idle");
+        assert_eq!(
+            state_label(&RuntimeState::Crashed {
+                reason: "SECRET".into()
+            }),
+            "crashed"
+        );
+        assert_eq!(
+            runtime_state_after(
+                &PiEvent::AgentEnd { will_retry: false },
+                &RuntimeState::Running
+            ),
+            RuntimeState::Running
+        );
     }
 }

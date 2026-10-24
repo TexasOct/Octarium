@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["apps/minipi-desktop", "crates/api", "crates/domain", "crates/pi", "crates/i18n", "crates/backend", "crates/syntax", "crates/ui", "crates/ui-framework", "crates/text-ui", "crates/terminal-ui", "crates/shell-ui", "crates/sessions-ui", "crates/workspace-ui", "crates/files-ui", "crates/settings-ui", "crates/subagents-ui", "crates/app-ui", "crates/test-support"]
+members = ["apps/*", "crates/*"]
 default-members = ["apps/minipi-desktop"]
 
 [workspace.package]
@@ -14,19 +14,22 @@ minipi-api = { path = "crates/api" }
 minipi-pi = { path = "crates/pi" }
 minipi-i18n = { path = "crates/i18n" }
 minipi-backend = { path = "crates/backend" }
-minipi-ui = { path = "crates/ui" }
-minipi-workspace-ui = { path = "crates/workspace-ui" }
-minipi-sessions-ui = { path = "crates/sessions-ui" }
-minipi-syntax = { path = "crates/syntax" }
-minipi-text-ui = { path = "crates/text-ui" }
-minipi-terminal-ui = { path = "crates/terminal-ui" }
-minipi-shell-ui = { path = "crates/shell-ui" }
-minipi-files-ui = { path = "crates/files-ui" }
-minipi-settings-ui = { path = "crates/settings-ui" }
-minipi-subagents-ui = { path = "crates/subagents-ui" }
-minipi-app-ui = { path = "crates/app-ui" }
+minipi-ui-theme = { path = "crates/ui-theme" }
+minipi-component = { path = "crates/ui-component" }
+minipi-ui-workspace = { path = "crates/ui-workspace" }
+minipi-ui-message = { path = "crates/ui-message" }
+minipi-ui-sessions = { path = "crates/ui-sessions" }
+minipi-ui-syntax = { path = "crates/ui-syntax" }
+minipi-ui-text = { path = "crates/ui-text" }
+minipi-ui-terminal = { path = "crates/ui-terminal" }
+minipi-ui-shell = { path = "crates/ui-shell" }
+minipi-ui-files = { path = "crates/ui-files" }
+minipi-ui-settings = { path = "crates/ui-settings" }
+minipi-ui-subagents = { path = "crates/ui-subagents" }
+minipi-ui-app = { path = "crates/ui-app" }
 minipi-test-support = { path = "crates/test-support" }
 
+mermaid-rs-renderer = "=0.3.1"
 gpui-kit = "0.7.0"
 markdown = "=1.0.0"
 anyhow = "1.0"

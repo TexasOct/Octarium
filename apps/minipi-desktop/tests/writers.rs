@@ -1,18 +1,18 @@
-use minipi_app_ui::{
-    persistence::{CloseFlushOutcome, CloseWriter, WriterFinalization, WriterOutcome},
-    ports::StartupPort,
-};
 use minipi_backend::{
     app::{AppServices, StartupConfig},
     persistence::{PersistenceCoordinator, UiMetadataStore, UiStateV3},
 };
 use minipi_desktop::{persistence::LocalClientWriter, startup::LocalStartup};
+use minipi_ui_app::{
+    persistence::{CloseFlushOutcome, CloseWriter, WriterFinalization, WriterOutcome},
+    ports::StartupPort,
+};
 use std::time::{Duration, Instant};
 
 #[gpui_kit::test]
 fn actual_paired_writers_retire_through_app(cx: &mut gpui_kit::TestAppContext) {
-    use minipi_app_ui::client::ClientPreferencesWriter;
-    use minipi_app_ui::persistence::PairedCloseWriters;
+    use minipi_ui_app::client::ClientPreferencesWriter;
+    use minipi_ui_app::persistence::PairedCloseWriters;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("metadata.json");
     let mut resources = LocalStartup(AppServices::from_config(StartupConfig {
@@ -32,7 +32,7 @@ fn actual_paired_writers_retire_through_app(cx: &mut gpui_kit::TestAppContext) {
     preferences.locale_override = Some("zh-CN".into());
     resources
         .writer
-        .schedule_preferences(minipi_app_ui::client::Preferences {
+        .schedule_preferences(minipi_ui_app::client::Preferences {
             appearance: preferences.appearance,
             theme_preset: preferences.theme_preset,
             locale_override: preferences.locale_override.clone(),
@@ -48,7 +48,7 @@ fn actual_paired_writers_retire_through_app(cx: &mut gpui_kit::TestAppContext) {
         .unwrap();
     resources
         .writer
-        .schedule_navigation(minipi_app_ui::client::Navigation {
+        .schedule_navigation(minipi_ui_app::client::Navigation {
             project_order: vec![],
             workspace_order: vec![],
             active_workspace: None,
@@ -144,7 +144,7 @@ fn real_store_failure_and_expired_deadline_remain_terminal_until_physical_join()
 
 #[gpui_kit::test]
 fn paired_capability_preserves_supplied_expired_deadline(cx: &mut gpui_kit::TestAppContext) {
-    use minipi_app_ui::persistence::PairedCloseWriters;
+    use minipi_ui_app::persistence::PairedCloseWriters;
     let dir = tempfile::tempdir().unwrap();
     let resources = LocalStartup(AppServices::from_config(StartupConfig {
         metadata_path: dir.path().join("metadata.json"),
@@ -188,7 +188,7 @@ fn app_delivery_reports_actual_store_failure_and_expiry(cx: &mut gpui_kit::TestA
         } else {
             Instant::now() + Duration::from_secs(2)
         };
-        let result = minipi_app_ui::persistence::retire_close_writers(
+        let result = minipi_ui_app::persistence::retire_close_writers(
             cx.background_executor.clone(),
             None::<minipi_desktop::persistence::LocalPreferenceWriter>,
             LocalClientWriter(writer),

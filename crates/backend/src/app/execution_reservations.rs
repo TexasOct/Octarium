@@ -584,6 +584,3 @@ fn busy(held: &Record) -> BackendError {
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod startup_tests;

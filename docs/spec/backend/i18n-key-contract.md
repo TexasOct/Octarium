@@ -99,7 +99,7 @@ falls back to English. That test cannot establish Chinese catalog coverage.
 
 Registry unit tests belong next to the macro. Strict resource checks and
 their in-memory negative fixtures belong in the normal test child module
-`crates/i18n/src/catalog/contract_tests.rs`. They run through ordinary
+`crates/i18n/src/catalog/tests/contract.rs`. They run through ordinary
 `cargo test -p minipi-i18n`
 without GUI startup, ignored tests, or a custom test feature.
 

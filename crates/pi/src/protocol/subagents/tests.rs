@@ -281,3 +281,184 @@ fn request_correlation_rejects_foreign_child_run_and_old_request() {
     });
     assert!(request.matches(&response));
 }
+
+#[test]
+fn full_snapshot_accepts_large_tree_and_rejects_omission_and_errors() {
+    let mut value = snapshot();
+    value["projection"] = json!("full");
+    value["omitted"] = json!({"runs":0,"children":0,"byteLimitExceeded":false});
+    value["runs"] = json!((0..1100).map(|i| json!({"id":format!("r{i}"),"label":"x".repeat(100),"kind":"subagent","state":"running"})).collect::<Vec<_>>());
+    assert!(matches!(
+        widget(STATUS_WIDGET_KEY, Some(&value)),
+        PiEvent::Subagents(SubagentEvent::Snapshot(Some(_)))
+    ));
+    value["omitted"]["runs"] = json!(1);
+    malformed(STATUS_WIDGET_KEY, &value);
+    value["omitted"]["runs"] = json!(0);
+    value["projectionError"] = json!("overflow");
+    malformed(STATUS_WIDGET_KEY, &value);
+}
+
+#[test]
+fn full_depth_bound_is_root_zero_and_inspection_bound_is_unchanged() {
+    let mut value = snapshot();
+    value["projection"] = json!("full");
+    value["omitted"] = json!({"runs":0,"children":0,"byteLimitExceeded":false});
+    let leaf = json!({"id":"deep","kind":"step","label":"deep","state":"running"});
+    let mut node = leaf.clone();
+    for _ in 0..48 {
+        node = json!({"id":"parent","kind":"step","label":"parent","state":"running","children":[node]});
+    }
+    value["runs"] = json!([node]);
+    assert!(matches!(
+        widget(STATUS_WIDGET_KEY, Some(&value)),
+        PiEvent::Subagents(SubagentEvent::Snapshot(Some(_)))
+    ));
+    value["runs"][0] = json!({"id":"overflow","kind":"step","label":"parent","state":"running","children":[value["runs"][0].clone()]});
+    malformed(STATUS_WIDGET_KEY, &value);
+    let mut detail = reply();
+    detail["future"] = json!("x".repeat(65536));
+    malformed(INSPECT_WIDGET_KEY, &detail);
+    value["projection"] = json!("other");
+    malformed(STATUS_WIDGET_KEY, &value);
+}
+
+#[test]
+fn child_history_uses_parent_decoder_and_preserves_raw_entries() {
+    let entries = json!([
+        {"type":"message","id":"u","parentId":null,"timestamp":"2026-10-23T00:00:00Z","message":{"role":"user","content":[{"type":"text","text":"**hello**"},{"type":"image","mimeType":"image/png","data":"aGVsbG8="}]}},
+        {"type":"message","id":"a","parentId":"u","message":{"role":"assistant","content":[{"type":"thinking","thinking":"reason"},{"type":"text","text":"```rust\nlet a=1;\n```"},{"type":"toolCall","id":"call","name":"read","arguments":{"path":"a"}}]}},
+        {"type":"message","id":"t","parentId":"a","message":{"role":"toolResult","toolCallId":"call","toolName":"read","isError":true,"details":{"x":1},"content":[{"type":"text","text":"failure"}]}},
+        {"type":"future","id":"f","parentId":"t","opaque":{"kept":true}}
+    ]);
+    let mut value = reply();
+    value["history"] = json!({"version":1,"sessionId":"child","leafId":"f","entries":entries,"truncated":{"earlier":false,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}});
+    let PiEvent::Subagents(SubagentEvent::Inspection(Some(child))) =
+        widget(INSPECT_WIDGET_KEY, Some(&value))
+    else {
+        panic!("inspection")
+    };
+    let expected =
+        crate::pi::history::entry::decode_history_batch(json!({"entries":entries,"leafId":"f"}));
+    assert_eq!(child.history.as_ref(), Some(&expected));
+    let mut parent = ConversationState::default();
+    let mut actual = ConversationState::default();
+    let _ = parent.apply_history_batch(expected, minipi_domain::HistoryApplyMode::Full);
+    let _ = actual.apply_history_batch(
+        child.history.unwrap(),
+        minipi_domain::HistoryApplyMode::Full,
+    );
+    assert_eq!(parent.timeline, actual.timeline);
+    assert_eq!(parent.history_entries, actual.history_entries);
+    value["history"]["version"] = json!(2);
+    malformed(INSPECT_WIDGET_KEY, &value);
+}
+
+#[test]
+fn unsupported_history_differs_from_successful_empty_history() {
+    let value = reply();
+    let PiEvent::Subagents(SubagentEvent::Inspection(Some(unsupported))) =
+        widget(INSPECT_WIDGET_KEY, Some(&value))
+    else {
+        panic!("inspection")
+    };
+    assert!(unsupported.history.is_none());
+    let mut value = value;
+    value["history"] = json!({"version":1,"sessionId":"child","leafId":null,"entries":[],"truncated":{"earlier":false,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}});
+    let PiEvent::Subagents(SubagentEvent::Inspection(Some(empty))) =
+        widget(INSPECT_WIDGET_KEY, Some(&value))
+    else {
+        panic!("inspection")
+    };
+    assert!(empty.history.unwrap().entries.is_empty());
+    value["history"]["entries"] =
+        json!([{"type":"message","message":{"role":"assistant","content":"no original id"}}]);
+    malformed(INSPECT_WIDGET_KEY, &value);
+}
+
+#[test]
+fn child_history_selects_exact_active_branch_before_parent_replay() {
+    let mut value = reply();
+    let root = json!({"type":"message","id":"u","parentId":null,"message":{"role":"user","content":"task"}});
+    let abandoned = json!({"type":"message","id":"a","parentId":"u","message":{"role":"assistant","content":[{"type":"toolCall","id":"wrong","name":"read","arguments":{}}]}});
+    let leaf = json!({"type":"message","id":"b","parentId":"u","message":{"role":"toolResult","toolCallId":"wrong","content":"replacement"}});
+    value["history"] = json!({"version":1,"leafId":"b","entries":[root,abandoned,leaf],"truncated":{"earlier":false,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}});
+    let PiEvent::Subagents(SubagentEvent::Inspection(Some(child))) =
+        widget(INSPECT_WIDGET_KEY, Some(&value))
+    else {
+        panic!("inspection")
+    };
+    let expected = crate::pi::history::entry::decode_history_batch(
+        json!({"leafId":"b","entries":[root,leaf]}),
+    );
+    assert_eq!(child.history.as_ref(), Some(&expected));
+    let mut actual = ConversationState::default();
+    let mut parent = ConversationState::default();
+    actual.apply_history_batch(
+        child.history.unwrap(),
+        minipi_domain::HistoryApplyMode::Full,
+    );
+    parent.apply_history_batch(expected, minipi_domain::HistoryApplyMode::Full);
+    assert_eq!(actual.timeline, parent.timeline);
+    assert_eq!(actual.history_entries, parent.history_entries);
+}
+
+#[test]
+fn child_ancestry_unknown_partial_metadata_and_invalid_graphs() {
+    let base = json!({"version":1,"leafId":"leaf","entries":[],"truncated":{"earlier":false,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}});
+    let parse = |entries: Value, leaf: Value| {
+        let mut value = base.clone();
+        value["entries"] = entries;
+        value["leafId"] = leaf;
+        serde_json::from_value::<ChildSessionHistory>(value).unwrap()
+    };
+    let suffix =
+        json!({"type":"custom","id":"leaf","parentId":"missing","opaque":{"original":true}});
+    let mut partial = parse(json!([suffix]), json!("leaf"));
+    let batch = decode_child_history(Some(&mut partial)).unwrap().unwrap();
+    assert_eq!(batch.entries[0].meta.raw, suffix);
+    assert!(partial.truncated.earlier);
+    for leaf in [Value::Null, json!("absent")] {
+        let mut unknown = parse(json!([suffix]), leaf);
+        assert!(
+            decode_child_history(Some(&mut unknown))
+                .unwrap()
+                .unwrap()
+                .entries
+                .is_empty()
+        );
+        assert!(unknown.error.is_some());
+    }
+    for entries in [
+        json!([suffix, suffix]),
+        json!([{"type":"custom","id":"leaf","parentId":"leaf"}]),
+        json!([{"type":"custom","id":"leaf","parentId":42}]),
+        json!([{"type":"custom","id":"leaf"}]),
+    ] {
+        assert!(decode_child_history(Some(&mut parse(entries, json!("leaf")))).is_err());
+    }
+    let entries = json!([
+        {"type":"session","id":"header"},
+        {"type":"message","id":"root","parentId":null,"message":{"role":"user","content":"root"}},
+        {"type":"message","id":"abandoned","parentId":"root","message":{"role":"assistant","content":"WRONG"}},
+        {"type":"branch_summary","id":"branch","parentId":"root","summary":"selected"},
+        {"type":"compaction","id":"compaction","parentId":"branch","summary":"compacted","firstKeptEntryId":"root"},
+        {"type":"future","id":"leaf","parentId":"compaction","opaque":true}
+    ]);
+    let batch = decode_child_history(Some(&mut parse(entries.clone(), json!("leaf"))))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        batch
+            .entries
+            .iter()
+            .map(|entry| entry.meta.raw.clone())
+            .collect::<Vec<_>>(),
+        vec![
+            entries[1].clone(),
+            entries[3].clone(),
+            entries[4].clone(),
+            entries[5].clone()
+        ]
+    );
+}

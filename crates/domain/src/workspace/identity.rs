@@ -197,6 +197,51 @@ impl<'de> Deserialize<'de> for WorkspaceFileId {
     }
 }
 
+/// Persistent child identity. Legacy producers have no observation provider or epoch.
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum AgentIdentity {
+    Observed(crate::session::subagents::observation::ObservationIdentity),
+    Legacy(LegacyAgentIdentity),
+}
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LegacyAgentIdentity {
+    owner_session_uuid: String,
+    async_id: String,
+    child_id: String,
+}
+impl AgentIdentity {
+    pub fn legacy(owner: &SessionId, async_id: String, child_id: String) -> Self {
+        Self::Legacy(LegacyAgentIdentity {
+            owner_session_uuid: owner.0.clone(),
+            async_id,
+            child_id,
+        })
+    }
+    pub fn observed(&self) -> Option<&crate::session::subagents::observation::ObservationIdentity> {
+        match self {
+            Self::Observed(identity) => Some(identity),
+            Self::Legacy(_) => None,
+        }
+    }
+    pub fn node_id(&self) -> &str {
+        match self {
+            Self::Observed(identity) => &identity.node_id,
+            Self::Legacy(identity) => &identity.child_id,
+        }
+    }
+    pub fn matches_legacy(&self, owner: &SessionId, run: &str, child: Option<&str>) -> bool {
+        matches!(self, Self::Legacy(identity) if identity.owner_session_uuid == owner.0 && identity.async_id == run && Some(identity.child_id.as_str()) == child)
+    }
+}
+impl From<crate::session::subagents::observation::ObservationIdentity> for AgentIdentity {
+    fn from(identity: crate::session::subagents::observation::ObservationIdentity) -> Self {
+        Self::Observed(identity)
+    }
+}
+
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WorkspaceTabKey {
@@ -212,7 +257,7 @@ pub enum WorkspaceTabKey {
     Agent {
         #[serde(rename = "sessionId")]
         session_id: SessionId,
-        identity: crate::session::subagents::observation::ObservationIdentity,
+        identity: AgentIdentity,
     },
     File {
         path: WorkspaceFileId,
@@ -232,10 +277,7 @@ impl WorkspaceTabKey {
         Self::Subagents { session_id }
     }
 
-    pub fn agent(
-        session_id: SessionId,
-        identity: crate::session::subagents::observation::ObservationIdentity,
-    ) -> Self {
+    pub fn agent(session_id: SessionId, identity: AgentIdentity) -> Self {
         Self::Agent {
             session_id,
             identity,

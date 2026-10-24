@@ -139,6 +139,36 @@ distinct from byte-exact live RPC source. Box observation history inside
 
 ## Verification boundaries
 
+### Complete local child conversations
+
+When a live legacy or observed inspection supplies an exact absolute
+`history.sessionFile` and session ID, the backend hydrates its complete
+current-format session file on the existing opening worker pool. Verified file
+capture and header validation precede replay; owner, runtime lease, exact target
+and (for observed targets) epoch admission are checked before scheduling and
+again before adopting results. No runtime is started for history loading.
+The producer authorizes the path against its artifact roots; the native reader
+uses that exact path and never infers a filename from an agent label.
+
+Each retained inspection is tracked independently so multiple child windows can
+follow appended records. Successful reads replace the validated history batch;
+failed or partial reads retain the previous successful conversation. Both child
+protocols use the shared session transcript renderer. Its update evidence and
+Copy source include the actual validated batch, independently of the bounded
+wire tail. Replay selects the active ancestry and preserves original record IDs
+and JSON; it does not present abandoned branches as the current conversation.
+
+The toolbar combines a secondary owner label with compact Refresh and Copy
+commands. Notices share one content inset, while the conversation owns the
+remaining height and its scroll region. Complete local history supersedes wire
+message-tail omissions; actual history errors and task/output omissions remain
+visible. Missing path evidence, unsupported saved formats and dormant owners
+retain the existing bounded or unavailable-history presentation.
+
+The updated 0.81.0 producer patch exposes the verified session path in both
+source and shipped bundle. Already-running Pi processes retain cached modules;
+new processes are required to adopt that producer change and the embedded bridge.
+
 Required checks include source-pinned producer tests, actual native scripted
 children through public RPC, app-bridge frames through the Rust decoder, backend
 owner/generation routing, controller refusal/rechecks, retained GPUI pointer/Copy
@@ -279,14 +309,18 @@ without an exact observation identity do not invent a child target.
 
 ### 2. Signatures
 
-`minipi_sessions_ui::render_subagent_stream(id: &str,
+`minipi_ui_subagents::render_subagent_stream(id: &str,
 inspection: &ObservationInspection, locale: SupportedLocale, cx: &App) -> AnyElement`
-is a read-only renderer beside the existing Stream Markdown code. Workspace UI
-retains the Agent Dock surface, scroll, polling, input and control receipts.
+is a read-only renderer using the shared Markdown implementation.
+`minipi_ui_subagents` retains the Agent surface, scroll, polling, input and control
+receipts; app UI composes it into the current workspace Dock.
 
 ### 3. Contracts
 
-The button routes through `open_agent_panel` and reuses `WorkspaceTabKey::Agent`.
+The button calls the exact-target `OpenAgentSink`, which routes through app UI
+`Intent::Agent` → `SelectedFeatures::open_agent` →
+`minipi_ui_subagents::host::agent_key` and the current workspace Dock, reusing
+`WorkspaceTabKey::Agent` with the full owner/provider/run/node identity.
 The child view renders returned structured messages directly, with user bubbles,
 assistant Markdown and attributed tool messages. Structured messages take
 precedence over an alternative plain transcript for both display and Copy.
@@ -315,13 +349,14 @@ SessionPanel or start a replacement runtime to make a child view look active.
 
 ### 6. Tests required
 
-`sessions-ui/tests/subagent_stream.rs` uses normal-library production
+`ui-subagents/tests/subagent_stream.rs` uses normal-library production
 rendering under stock Root: pointer/keyboard source Copy, tool attribution and
-history-to-message refresh. Workspace tests cover the actual Open conversation
-button and exact Dock reuse. Existing close/steering tests remain required;
-the current extracted workspace library test target has unresolved legacy
-private-controller/handle references, so its compile failure must not be reported
-as a passing Dock/control regression run.
+history-to-message refresh. Subagents surface tests cover Task-only inspectors,
+source Copy, real text selection, scroll and rehosting. The model regression
+checks structured-message Copy precedence and literal fallback. App UI
+`rework_agent_real_open_event_keeps_label_and_updates_same_surface` covers the
+labelled Open conversation button and exact Dock reuse. Existing close/steering
+tests remain required.
 
 ### 7. Wrong vs correct
 
@@ -329,3 +364,61 @@ Wrong: poll clears the visible transcript on each unrelated resource update, or
 the child input calls parent Send. Correct: adopt only a correlated new reply,
 observe the child draft for button refresh, and retain exact child steering with
 its original receipt and lifecycle owners.
+
+## Desktop full async-status compatibility (pi-subagents 0.81.0)
+
+The desktop supervisor sets `MINIPI_SUBAGENTS_FULL_TREE=1` in the Pi child
+environment before extensions load or nested events are ingested. The bridge
+does not mutate the environment when contexts change. Plain TUI launches retain
+the bounded defaults.
+The local 0.81.0 patch advertises `ping.capabilities.asyncStatusSnapshot.fullTree=1`.
+When `runObservation.version=1` is available the bridge continues to prefer that
+separate protocol. Otherwise it samples `status` with `{projection:"full"}` and
+publishes `asyncSnapshot` on `subagent-async` using `PI_SUBAGENT_ASYNC_JSON:`.
+Retraction and duplicate suppression are independent of observed snapshots.
+The bridge watches writes to this shared widget. After a valid full snapshot is
+published, the bridge owns publication: renderer writes request a refresh instead
+of replacing the complete list with the renderer's shorter list. The latest
+renderer value is retained for fallback on capability loss, sampling failure or
+shutdown. Before full publication, renderer revisions still fence outstanding
+status replies. The wrapper is removed when the context stops.
+
+`projectAsyncStatusSnapshot` defaults to `projection:"bounded"`; terminal limits
+remain 20 roots, 8 children, depth 3, and 32 KiB. Full ingestion retains nested steps, sibling runs, children and paths before
+projection, under the existing materialized lane identities, or rejects the
+complete snapshot. Its limits are 4 MiB of UTF-8 JSON, 100000 nodes, and depth 48 (root 0).
+Full snapshots carry `projection:"full"` and zero omission counters. String
+sanitization, host metadata validation, and serde JSON recursion checks remain.
+Nested status events and registries receive the same rejection-only byte, node
+and depth protections. Strings remain bounded; event-file cursors still retain
+1000 filenames and remove evicted immutable records after the registry is durable.
+Full events and registries carry provenance. Existing unmarked or bounded
+registries/events cannot establish completeness and explicitly reject full
+projection; the patch cannot recover facts discarded by older ingestion. A
+nested refresh failure marks the job incomplete even when its tracker catches
+the error; full projection refuses that job until ingestion succeeds again.
+Because some upstream launchers catch writer errors, a failed full event write
+also persists `.minipi-full-tree-incomplete.json` on its validated route. That
+route remains rejected: the failed write may contain facts that were never saved.
+No execution, artifact recovery, inspection, or observation limits are widened.
+RPC projection errors use the existing error reply; renderer errors publish an
+explicit `projectionError` widget. Rust reports these as malformed status data.
+Inspection and bounded snapshots retain their 64 KiB transport limit.
+
+Install with `node scripts/patch-pi-subagents-full-tree.mjs [package-directory]`;
+restore with the same command plus `--restore`. The script verifies version
+0.81.0 and exact SHA-256 file hashes and replacement counts before edits, backs up
+all nine targets under `.minipi-full-tree-backup`, and supports repeated calls.
+It patches shipped JS source, declaration, and the four runtime chunks because
+the installed package lacks the TypeScript build checkout. `bundle/index.js`
+already imports those chunks. Unknown package versions or modified targets fail
+closed. Already-patched files also require a valid original backup before a
+no-op install is accepted. Recognized prior patched hashes can upgrade only via
+the validated original backup. Literal replacement preserves dollar sequences
+in shipped JavaScript. Plugin upgrades require a reviewed new patch, not bypassing these guards.
+
+The files on disk are updated immediately; already loaded Node modules remain
+cached. A fresh desktop Pi process is required to adopt the plugin and embedded
+bridge changes. Applying this patch does not restart or terminate user sessions.
+Verification imports the shipped projection and renderer exports, resolving SDK
+peers from the installed coding-agent package when plain Node cannot find them.

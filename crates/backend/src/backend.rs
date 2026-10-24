@@ -107,6 +107,7 @@ struct BackendState<A: RuntimeAdapter + 'static> {
     command_discoveries: Vec<inspection::PendingCommandDiscovery>,
     native_commands: HashMap<SessionId, native_commands::PendingCompact>,
     inspections: HashMap<(SessionId, String), inspection::PendingInspection>,
+    child_history: child_history::ChildHistoryState,
     preparations: preparation_admission::PreparationAdmission,
 }
 
@@ -259,6 +260,7 @@ impl LocalBackend {
             command_discoveries: Vec::new(),
             native_commands: HashMap::new(),
             inspections: HashMap::new(),
+            child_history: Default::default(),
             preparations: Default::default(),
         };
         let worker = LocalBackendWorker {
@@ -604,6 +606,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
         self.reconcile_extensions();
         self.expire_inspections(std::time::Instant::now());
+        self.tick_child_history(&mut changed);
         self.expire_command_discoveries();
         self.expire_native_commands();
         for id in self.reconcile_editor_text() {
@@ -1423,10 +1426,7 @@ fn allocate_service_epoch(
 #[cfg(test)]
 mod tests;
 
-#[cfg(test)]
-#[path = "backend/idle/tests.rs"]
-pub(crate) mod settled_idle_tests;
-
+mod child_history;
 mod editor_text;
 mod extension;
 mod history_preview;

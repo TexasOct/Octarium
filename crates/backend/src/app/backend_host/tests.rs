@@ -11,6 +11,8 @@ use crate::persistence::{
     DraftStore, SplitStorePaths, UiMetadataStore, UiStateV3, load_activation, read_generation,
 };
 
+mod idle;
+
 /// A workspace root that the platform's persisted project identity accepts.
 fn project_root(dir: &Path) -> PathBuf {
     let root = dir.join("project");

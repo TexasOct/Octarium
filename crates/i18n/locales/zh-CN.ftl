@@ -471,3 +471,6 @@ settings-search = 搜索设置
 settings-search-empty = 没有匹配的设置
 settings-expand = 展开分类
 settings-collapse = 收起分类
+
+subagents-history-evidence = 原始记录证据 · 标准会话记录不可用
+subagents-history-tail = 这里只显示有界的会话尾部记录。较早或无法读取的记录已省略，当前分支的祖先记录可能不完整。

@@ -139,3 +139,6 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         drop(admission);
     }
 }
+
+#[cfg(test)]
+mod tests;

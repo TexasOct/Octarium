@@ -1,3 +1,4 @@
+pub mod diagnostics;
 mod lifecycle;
 mod liveness_bridge;
 mod supervisor;

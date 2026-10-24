@@ -230,3 +230,6 @@ impl SessionCatalog {
         archived.into_iter().map(|(id, _)| id.clone()).collect()
     }
 }
+
+#[cfg(test)]
+mod tests;

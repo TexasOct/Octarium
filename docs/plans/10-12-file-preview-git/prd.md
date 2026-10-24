@@ -4,12 +4,12 @@
 
 让用户在工作区内按语言阅读和编辑文件、直接检查文档与图表的渲染效果，并直观看到 Git 分支关系及当前修改范围。
 
-用户已确认三轮全部推荐方案。本父任务记录共同需求、子任务映射及跨交付验收，保持 planning；语言资源子任务已实现并归档，文件效果预览和 Git 只读追踪仍待各自实施评审。
+用户已确认三轮全部推荐方案。本父任务记录共同需求、子任务映射及跨交付验收，保持活动、整体验收开放。语言资源子任务被历史记录称为已实现归档，但归档正文缺失；文件效果预览在本轮 Mermaid 渲染与样式测试后按用户要求归档，不代表预览全部验收通过。Git 只读追踪仍为活动规划，待实施评审。
 
 ## Confirmed Context
 
-- 当前 Files 已接入语言高亮与动态资源；原始规划时只有按文件保留的编辑器。语言资源子任务的归档记录保留其验收范围，本父任务不据此自动勾选跨交付条件。
-- 当前 Markdown 渲染主要服务会话内容；会话内 Mermaid 按既有规范显示原始代码。
+- 当前 Files 已接入语言高亮与动态资源；原始规划时只有按文件保留的编辑器。语言资源的历史归档正文未找到，版本与验收范围待核实，本父任务不据历史声明自动勾选跨交付条件。
+- Files Markdown / Mermaid 预览已交付部分实现并按用户要求归档；会话内 Mermaid 仍按既有规范显示原始代码。
 - 当前产品尚无 Git 分支、提交图、worktree 或修改状态功能。
 - 现有编辑文件准入限制为 UTF-8、最大 1 MiB、最多 50,000 逻辑行；本批需求未要求扩大限制。
 
@@ -102,8 +102,8 @@
 
 | Child task | Requirements | Acceptance | Dependency |
 | --- | --- | --- | --- |
-| [动态语言与高亮主题](../archive/2026-10/10-12-file-language-resources/prd.md) | R1 | AC1, AC2, AC7, AC12 | First implementation delivery |
-| [文件效果预览](../10-12-file-preview-rendering/prd.md) | R2 | AC3, AC4, AC8, AC13, AC14 | Uses the accepted language/theme boundary |
+| 动态语言与高亮主题（历史称已归档，正文及验收证据缺失） | R1 | AC1, AC2, AC7, AC12 | First implementation delivery |
+| [文件效果预览（用户要求归档，剩余验收开放）](../../../.archive/10-12-file-preview-rendering/prd.md) | R2 | AC3, AC4, AC8, AC13, AC14 | Uses the accepted language/theme boundary |
 | [Git 只读追踪](../10-12-git-readonly-tracking/prd.md) | R3 | AC5, AC6, AC9, AC10, AC11, AC15, AC16 | Backend reads can be developed independently; UI integration follows prior deliveries |
 
 AC17 belongs to this parent task's final integration review. Dependencies are explicit implementation ordering, not inferred from the parent/child links.

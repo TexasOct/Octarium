@@ -13,13 +13,14 @@ owners below; completed migration receipts are separate from foundation fixtures
 
 ## 2. Signatures and owners
 
-Paths below are relative to `crates/ui/src/ui/`.
+The shared component paths below are relative to `crates/ui-component/src/`; the
+retained session-panel helper paths are relative to `crates/ui-sessions/src/panel/`.
 
 | Owner | Interface |
 | --- | --- |
-| `components/pane_tabs.rs` | `pane_header(id) -> Stateful<Div>`, `pane_tabs(id) -> Tabs`, `pane_tab(id, name, &App) -> Tab`, `pane_tab_icon(icon) -> Icon` |
-| `components/controls.rs` | `icon_action(id: impl Into<ElementId>, icon: impl Into<Icon>, label: impl Into<SharedString>) -> Button` |
-| `components/selector.rs` | `Choice<V>::new(id, value, label)`, `Selector<V>::sync(choices, selected, searchable, choose, window, cx) -> Entity<SelectState<Choices<V>>>`, `select(id, state, label, &App) -> Select<D>`, `dismiss_before_input(window, cx)` |
+| `pane_tabs.rs` | `pane_header(id) -> Stateful<Div>`, `pane_tabs(id) -> Tabs`, `pane_tab(id, name, &App) -> Tab`, `pane_tab_icon(icon) -> Icon` |
+| `controls.rs` | `icon_action(id: impl Into<ElementId>, icon: impl Into<Icon>, label: impl Into<SharedString>) -> Button` |
+| `selector.rs` | `Choice<V>::new(id, value, label)`, `Selector<V>::sync(choices, selected, searchable, choose, window, cx) -> Entity<SelectState<Choices<V>>>`, `select(id, state, label, &App) -> Select<D>`, `dismiss_before_input(window, cx)` |
 | `sessions/panel/image_tile.rs` | `ImageTile::new(id, Arc<Image>, label, fallback, Presentation)`, `on_open(description, ImageOpenSink) -> Self`, `inherit_fallback_tone() -> Self`, `render(&MaterialTokens) -> ObservedElement<Stateful<Div>>` |
 | `sessions/panel/setting_trigger.rs` | `setting_trigger(id, name, expanded, &FocusHandle, control, confirm) -> Stateful<Div>` |
 | `sessions/panel/extension_binding.rs` | `ExtensionBinding::sync(Option<&ExtensionRequest>, input: &str, editor: &str) -> Option<DialogValues>`, `answer_eligible(request_id, pending) -> bool`, `answer_result(request_id, accepted)` |
@@ -144,19 +145,19 @@ test pass.
 Run serial locked/offline Cargo checks with one target owner:
 
 ```sh
-cargo +stable check -p minipi-ui --all-targets --locked --offline -j1
-cargo +stable test -p minipi-ui --lib ui::components --locked --offline -j1 -- --test-threads=1
-cargo +stable test -p minipi-ui --lib ui::sessions::panel::image_tile --locked --offline -j1 -- --test-threads=1
-cargo +stable test -p minipi-ui --lib ui::sessions::panel::setting_trigger --locked --offline -j1 -- --test-threads=1
-cargo +stable test -p minipi-ui --lib ui::sessions::panel::extension_binding --locked --offline -j1 -- --test-threads=1
-cargo +stable test -p minipi-ui --lib ui::sessions::panel::draft_binding --locked --offline -j1 -- --test-threads=1
-cargo +stable test -p minipi-ui --test ui_architecture --locked --offline -j1 -- --test-threads=1
-cargo +stable clippy -p minipi-ui --lib --tests --locked --offline -j1 -- -D warnings
+cargo +stable check --workspace --all-targets --locked --offline -j1
+cargo +stable test -p minipi-component --lib --locked --offline -j1 -- --test-threads=1
+cargo +stable test -p minipi-component --lib controls --locked --offline -j1 -- --test-threads=1
+cargo +stable test -p minipi-component --lib pane_tabs --locked --offline -j1 -- --test-threads=1
+cargo +stable test -p minipi-ui-sessions --lib panel::tests --locked --offline -j1 -- --test-threads=1
+cargo +stable test -p minipi-ui-framework --test ui_architecture --locked --offline -j1 -- --test-threads=1
+cargo +stable clippy --workspace --all-targets --all-features --locked --offline -j1 -- -D warnings
 ```
 
-For value selector changes, also run the serial `--lib` filters
-`ui::app::tests::locale`, `ui::settings::`,
-`ui::sessions::panel::tests::settings`, `ui::files::` and `ui::subagents::`.
+For value selector changes, also run each adopter's serial `--lib` tests:
+`minipi-ui-app` (`app::tests`), `minipi-ui-settings` (`view::tests`),
+`minipi-ui-sessions` (`panel::tests`), `minipi-ui-files` and
+`minipi-ui-subagents`.
 Assert rendered option IDs, actual pointer/search/keyboard actions, exact drafts,
 originating command effects, dynamic filtering, retained entities and focus.
 

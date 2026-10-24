@@ -14,9 +14,32 @@ const sameTarget = (a, b) => a && b && TARGET_FIELDS.every(field => a[field] ===
 /** Observation remains read-only; explicit child control uses a separate exact-target method. */
 export default function subagentsBridge(pi) {
   let current, generation = 0, capable = false, controlCapable = false, lastSource;
-  let sampler, debounce, observePending, pingPending;
+  let sampler, debounce, observePending, pingPending, fullPending, fullCapable = false, lastFullSource;
   const pending = new Map();
   const subscriptions = [];
+  let restoreWidget, publishingFull = false, ownsFull = false, rendererRevision = 0, rendererArgs;
+  const watchWidget = ctx => {
+    const original = ctx.ui.setWidget;
+    const wrapped = function(key, ...args) {
+      if (key === "subagent-async") {
+        if (!publishingFull) {
+          rendererArgs = args;
+          if (ownsFull) { refresh(); return; }
+          lastFullSource = undefined;
+          rendererRevision++;
+        }
+        ownsFull = publishingFull;
+      }
+      return original.call(this, key, ...args);
+    };
+    ctx.ui.setWidget = wrapped;
+    restoreWidget = () => { if (ctx.ui.setWidget === wrapped) ctx.ui.setWidget = original; };
+  };
+  const publishFull = (...args) => {
+    publishingFull = true;
+    try { current.ui.setWidget("subagent-async", ...args); }
+    finally { publishingFull = false; }
+  };
   const owner = () => current?.sessionManager.getSessionId();
   const validContext = ctx => current && ctx.mode === "rpc" && ctx.sessionManager.getSessionId() === owner();
   const request = (method, params, controlRequestId) => new Promise((resolve, reject) => {
@@ -81,16 +104,39 @@ export default function subagentsBridge(pi) {
     observePending = operation;
     return operation;
   };
+  const retractFull = () => {
+    if (current && ownsFull && lastFullSource !== undefined) publishFull(...(rendererArgs ?? [undefined]));
+    ownsFull = false;
+    lastFullSource = undefined;
+  };
+  const fullStatus = () => {
+    if (!current || capable || !fullCapable || fullPending) return fullPending;
+    const lease = generation, expectedOwner = owner(), rendererAtRequest = rendererRevision;
+    const operation = request("status", { projection: "full" }).then(data => {
+      if (lease !== generation || expectedOwner !== owner() || capable || !fullCapable || rendererAtRequest !== rendererRevision) return;
+      const snapshot = data?.asyncSnapshot;
+      if (snapshot?.projection !== "full" || snapshot.projectionError || snapshot.version !== 1) throw new Error("Invalid full snapshot");
+      const source = JSON.stringify(snapshot);
+      if (Buffer.byteLength(source) > 4 * 1024 * 1024) throw new Error("Full snapshot exceeds transport bound");
+      if (source !== lastFullSource) publishFull([`PI_SUBAGENT_ASYNC_JSON:${source}`]);
+      lastFullSource = source;
+    }).catch(() => { if (lease === generation && expectedOwner === owner()) retractFull(); })
+      .finally(() => { if (fullPending === operation) fullPending = undefined; });
+    fullPending = operation;
+    return operation;
+  };
   const refresh = () => {
     if (!current || debounce) return;
-    debounce = setTimeout(() => { debounce = undefined; void observe()?.catch(() => {}); }, 100);
+    debounce = setTimeout(() => { debounce = undefined; if (capable) void observe()?.catch(() => {}); else void fullStatus(); }, 100);
     debounce.unref?.();
   };
   const adoptCapability = data => {
     capable = data?.capabilities?.runObservation?.version === 1;
     controlCapable = data?.capabilities?.observedAgentControl?.version === 1;
-    if (capable) refresh();
-    else retract();
+    fullCapable = data?.capabilities?.asyncStatusSnapshot?.fullTree === 1;
+    if (capable || !fullCapable) retractFull();
+    if (!capable) retract();
+    if (capable || fullCapable) refresh();
   };
   const discover = () => {
     if (!current || pingPending) return;
@@ -100,25 +146,27 @@ export default function subagentsBridge(pi) {
     pingPending = operation;
   };
   const stop = () => {
-    try { retract(); } catch { /* Cleanup still revokes every subscription. */ }
+    try { retract(); retractFull(); } catch { /* Cleanup still revokes every subscription. */ }
+    restoreWidget?.(); restoreWidget = undefined; ownsFull = false; rendererArgs = undefined;
     generation++;
     clearInterval(sampler); clearTimeout(debounce);
     sampler = undefined; debounce = undefined;
     for (const subscription of subscriptions.splice(0)) subscription();
     for (const query of [...pending.values()]) query.cancel();
-    observePending = undefined; pingPending = undefined;
+    observePending = undefined; pingPending = undefined; fullPending = undefined; fullCapable = false;
     current = undefined; capable = false; controlCapable = false; lastSource = undefined;
   };
   pi.on("session_start", (_event, ctx) => {
     stop();
     if (ctx.mode !== "rpc") return;
     current = ctx;
+    watchWidget(ctx);
     subscriptions.push(pi.events.on(READY, adoptCapability));
     subscriptions.push(pi.events.on(CHANGED, hint => {
       if (hint?.version === 1 && hint.ownerSessionUuid === owner()) refresh();
     }));
     discover();
-    sampler = setInterval(() => { if (capable) void observe()?.catch(() => {}); else discover(); }, 1000);
+    sampler = setInterval(() => { if (capable) void observe()?.catch(() => {}); else if (fullCapable) void fullStatus(); else discover(); }, 1000);
     sampler.unref?.();
   });
   pi.on("session_shutdown", stop);

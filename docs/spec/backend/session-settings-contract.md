@@ -12,7 +12,7 @@ storage and Pi extension/provider discovery.
 `crates/backend/src/sessions/resource/settings.rs` owns transient local
 choices, recorded ancestry settings and runtime confirmation separately;
 `crates/backend/src/sessions/runtime/host.rs` owns accepted receipts and
-unsent work. Under `crates/ui/src/ui/sessions/`, `controller/opening.rs`
+unsent work. Under `crates/ui-sessions/src/`, `controller/opening.rs`
 loads history and catalogs independently, `controller/settings.rs` coordinates
 local intents and attached-runtime requests, `panel/settings.rs` renders the
 retained controls, and `resource.rs` remains a compatibility facade.

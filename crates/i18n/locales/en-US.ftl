@@ -501,3 +501,6 @@ settings-search = Search settings
 settings-search-empty = No matching settings
 settings-expand = Expand category
 settings-collapse = Collapse category
+
+subagents-history-evidence = Original transcript evidence · canonical session history is unavailable
+subagents-history-tail = This is a bounded history tail. Earlier or unreadable records were omitted; active ancestry may be incomplete.

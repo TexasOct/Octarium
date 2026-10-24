@@ -1,717 +1,341 @@
-use super::super::runtime_dependencies::RuntimeDependencies;
+//! Production wrapper composition around a recording boundary. Injected inner
+//! barrier answers establish forwarding, not native reader/reap acceptance.
+//! Stage3 supervisor controls separately exercise the actual bounded sender,
+//! reader thread, refcounts, old generation and join/drain implementation.
 use super::*;
-use crate::domain::SessionId;
-use crate::domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
-use crate::persistence::{DraftStore, UiMetadataStore, UiStateV3, paths_for_metadata_store};
-use crate::pi::history::saved::RecordedSelection;
-use crate::pi::protocol::ExtensionUiResponse;
-use crate::pi::protocol::ExtensionUiResponsePayload;
+use crate::pi::protocol::{DecodedRecord, decode_record};
 use crate::pi::runtime::RuntimeEventKind;
-use crate::pi::runtime::{
-    EventReadyWake, RuntimeCommandError, RuntimeEvent, RuntimeStatus, RuntimeStopOutcome,
-};
-use crate::sessions::RuntimeAdapter;
-use minipi_api::{Command, CommandResult, Query, QueryResult, RequestPoll, WorkspaceKey};
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Instant;
 
 #[derive(Default)]
 struct Trace {
-    starts: Vec<(usize, SessionId, PathBuf, PathBuf)>,
-    stops: Vec<(usize, SessionId, Duration)>,
-    polls: Vec<usize>,
-    readers: Vec<PathBuf>,
+    generation: Option<u64>,
+    starts: u64,
+    issued: u64,
+    pins: HashMap<(SessionId, u64), usize>,
+    barriers: HashSet<(SessionId, u64)>,
+    queries: Vec<(SessionId, u64)>,
+    releases: Vec<(SessionId, u64)>,
+    reservations: Vec<(SessionId, u64)>,
+    effects: Vec<(SessionId, u64, String)>,
+    frames: VecDeque<RuntimeEvent>,
 }
 
-struct Runtime {
-    index: usize,
-    trace: Arc<Mutex<Trace>>,
-    running: std::collections::HashSet<SessionId>,
-}
-
-impl RuntimeAdapter for Runtime {
-    fn status(&self, id: &SessionId) -> RuntimeStatus {
-        if self.running.contains(id) {
-            RuntimeStatus::Running { generation: 41 }
-        } else {
-            RuntimeStatus::NotRunning
+struct Recording(Arc<Mutex<Trace>>);
+impl RuntimeAdapter for Recording {
+    fn reserve_queue_response_custody(&mut self, id: &SessionId, generation: u64) -> bool {
+        let mut trace = self.0.lock().unwrap();
+        trace.reservations.push((id.clone(), generation));
+        if trace.generation != Some(generation) {
+            return false;
         }
+        *trace.pins.entry((id.clone(), generation)).or_default() += 1;
+        true
+    }
+    fn queue_responses_drained(&self, id: &SessionId, generation: u64) -> bool {
+        let mut trace = self.0.lock().unwrap();
+        trace.queries.push((id.clone(), generation));
+        trace.barriers.contains(&(id.clone(), generation))
+    }
+    fn release_queue_response_custody(&mut self, id: &SessionId, generation: u64) {
+        let mut trace = self.0.lock().unwrap();
+        trace.releases.push((id.clone(), generation));
+        let key = (id.clone(), generation);
+        if let Some(count) = trace.pins.get_mut(&key) {
+            *count -= 1;
+            if *count == 0 {
+                trace.pins.remove(&key);
+            }
+        }
+    }
+    fn status(&self, _: &SessionId) -> RuntimeStatus {
+        self.0
+            .lock()
+            .unwrap()
+            .generation
+            .map_or(RuntimeStatus::NotRunning, |generation| {
+                RuntimeStatus::Running { generation }
+            })
     }
     fn start_selected(
         &mut self,
-        id: SessionId,
-        workspace: &Path,
-        root: &Path,
-        file: Option<&Path>,
+        _: SessionId,
+        _: &Path,
+        _: &Path,
+        _: Option<&Path>,
         _: &RecordedSelection,
     ) -> anyhow::Result<u64> {
-        assert!(file.is_none());
-        self.trace.lock().unwrap().starts.push((
-            self.index,
-            id.clone(),
-            workspace.to_path_buf(),
-            root.to_path_buf(),
-        ));
-        self.running.insert(id);
-        Ok(41)
+        let mut trace = self.0.lock().unwrap();
+        trace.starts += 1;
+        let generation = trace.starts;
+        trace.generation = Some(generation);
+        Ok(generation)
     }
     fn send_command(
         &mut self,
-        _: &SessionId,
-        _: serde_json::Value,
+        id: &SessionId,
+        command: serde_json::Value,
     ) -> Result<String, RuntimeCommandError> {
-        Ok("supplied-receipt".into())
+        let mut trace = self.0.lock().unwrap();
+        let generation = trace.generation.expect("started recording source");
+        assert!(
+            trace
+                .pins
+                .get(&(id.clone(), generation))
+                .is_some_and(|count| *count > 0),
+            "custody reached the source before destructive send"
+        );
+        trace.issued += 1;
+        let issued = format!("recorded-{}", trace.issued);
+        trace.effects.push((id.clone(), generation, issued.clone()));
+        trace.frames.push_back(RuntimeEvent { session_id: id.clone(), generation, kind: RuntimeEventKind::Record(decode_record(serde_json::json!({"type":"response","id":issued,"command":command["type"],"success":true,"data":{"steering":[],"followUp":[]}}))) });
+        Ok(issued)
     }
     fn extension_response_typed(
         &mut self,
         _: &SessionId,
         _: ExtensionUiResponse,
     ) -> Result<(), RuntimeCommandError> {
-        Ok(())
+        unreachable!("not an extension control")
     }
-    fn stop(&mut self, id: &SessionId, timeout: Duration) -> RuntimeStopOutcome {
-        self.trace
+    fn stop(&mut self, id: &SessionId, _: Duration) -> RuntimeStopOutcome {
+        let generation = self
+            .0
             .lock()
             .unwrap()
-            .stops
-            .push((self.index, id.clone(), timeout));
-        assert!(self.running.remove(id));
+            .generation
+            .take()
+            .expect("started recording source");
         RuntimeStopOutcome::Stopped {
             session_id: id.clone(),
-            generation: 41,
+            generation,
             code: Some(0),
         }
     }
     fn poll(&mut self) -> Vec<RuntimeEvent> {
-        self.trace.lock().unwrap().polls.push(self.index);
-        Vec::new()
+        self.0.lock().unwrap().frames.drain(..).collect()
     }
-}
-
-fn policy(trace: &Arc<Mutex<Trace>>, count: &Arc<AtomicUsize>) -> RuntimeDependencies {
-    let runtime_trace = Arc::clone(trace);
-    let count = Arc::clone(count);
-    let reader_trace = Arc::clone(trace);
-    RuntimeDependencies::new(
-        move || {
-            Box::new(Runtime {
-                index: count.fetch_add(1, Ordering::SeqCst),
-                trace: Arc::clone(&runtime_trace),
-                running: Default::default(),
-            })
-        },
-        Arc::new(move |root| {
-            reader_trace
-                .lock()
-                .unwrap()
-                .readers
-                .push(root.to_path_buf());
-            serde_json::from_value(serde_json::json!({
-                "models":[{"provider":"isolated","id":"model","name":"Injected","reasoning":false}],
-                "capabilities":[],
-                "default":{"model":{"provider":"isolated","modelId":"model"},"thinking":"off"}
-            }))
-            .map_err(|error| error.to_string())
-        }),
-    )
-}
-
-struct Fixture {
-    _directory: tempfile::TempDir,
-    store: UiMetadataStore,
-    drafts: DraftStore,
-    roots: [PathBuf; 2],
-    keys: [WorkspaceKey; 2],
-    rollback: Vec<u8>,
-}
-
-fn fixture() -> Fixture {
-    let directory = tempfile::tempdir().unwrap();
-    let roots = [
-        directory.path().join("project-a"),
-        directory.path().join("project-b"),
-    ];
-    let mut state = UiStateV3::default();
-    let mut ids = Vec::new();
-    for (index, root) in roots.iter().enumerate() {
-        std::fs::create_dir(root).unwrap();
-        let project = ProjectId::from_persisted_path(&root.canonicalize().unwrap()).unwrap();
-        let id = WorkspaceId::parse(format!("injected-{index}")).unwrap();
-        state.project_order.push(project.clone());
-        state.projects.insert(
-            project.clone(),
-            ProjectMetadata {
-                id: project.clone(),
-                display_name: format!("Project {index}"),
-                description: None,
-            },
-        );
-        state.workspace_order.push(id.clone());
-        state.workspaces.insert(
-            id.clone(),
-            WorkspaceDefinition {
-                id: id.clone(),
-                project_id: project,
-                name: format!("Workspace {index}"),
-                session_ids: vec![],
-            },
-        );
-        state.snapshots.insert(
-            id.clone(),
-            crate::workspaces::dock::WorkspaceSnapshot::for_workspace(
-                id.clone(),
-                &root.canonicalize().unwrap(),
-            ),
-        );
-        ids.push(id);
-    }
-    let store = UiMetadataStore::new(directory.path().join("metadata.json"));
-    store.save(&state).unwrap();
-    let rollback = std::fs::read(store.path()).unwrap();
-    let drafts = DraftStore::for_metadata_path(store.path());
-    let adopted = activate(&paths_for_metadata_store(&store), &store, &drafts).unwrap();
-    let keys = std::array::from_fn(|index| WorkspaceKey {
-        backend: adopted.backend_id.clone(),
-        workspace: ids[index].clone(),
-    });
-    Fixture {
-        _directory: directory,
-        store,
-        drafts,
-        roots: roots.map(|root| root.canonicalize().unwrap()),
-        keys,
-        rollback,
-    }
-}
-
-fn observe(
-    host: &mut LocalBackendHost,
-    token: &HostTransition,
-    done: impl Fn(&HostRebindPoll) -> bool,
-) -> HostRebindPoll {
-    let deadline = Instant::now() + Duration::from_secs(3);
-    loop {
-        let value = host.poll_rebind(token).unwrap();
-        if done(&value) {
-            return value;
-        }
-        assert!(Instant::now() < deadline, "transition stalled: {value:?}");
-        std::thread::sleep(Duration::from_millis(2));
-    }
-}
-
-fn attach(host: &LocalBackendHost) -> minipi_api::SessionKey {
-    let handle = host.handle().unwrap();
-    let RequestPoll::Ready(Ok(CommandResult::SessionCreated(key))) = handle
-        .command(Command::CreateSession {
-            workspace: host.workspace().unwrap().clone(),
-        })
-        .unwrap()
-        .wait_timeout(Duration::from_secs(2))
-        .unwrap()
-    else {
-        panic!("create did not complete")
-    };
-    let deadline = Instant::now() + Duration::from_secs(2);
-    loop {
-        let RequestPoll::Ready(Ok(QueryResult::Settings(settings))) = handle
-            .query(Query::Settings {
-                session: key.clone(),
-            })
-            .unwrap()
-            .wait_timeout(Duration::from_secs(2))
-            .unwrap()
-        else {
-            panic!("settings query did not complete")
-        };
-        if settings.catalog_loaded {
-            assert_eq!(settings.models[0].name, "Injected");
-            break;
-        }
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    assert!(matches!(
-        handle
-            .command(Command::Prompt {
-                session: key.clone(),
-                text: "isolated prompt".into(),
-                mode: minipi_api::commands::PromptMode::Prompt
-            })
-            .unwrap()
-            .wait_timeout(Duration::from_secs(2))
-            .unwrap(),
-        RequestPoll::Ready(Ok(CommandResult::Delivered(_)))
-    ));
-    key
-}
-
-fn release_scoped_runtime(host: &LocalBackendHost, session: minipi_api::SessionKey) {
-    let handle = host.handle().unwrap();
-    let request = handle
-        .command(Command::ReleaseSession {
-            lease: minipi_api::identity::RuntimeLease {
-                service: handle.identity(),
-                session,
-                generation: 41,
-            },
-        })
-        .unwrap();
-    assert!(matches!(
-        request.wait_timeout(Duration::from_secs(2)).unwrap(),
-        RequestPoll::Ready(Ok(CommandResult::Released { .. }))
-    ));
 }
 
 #[test]
-fn production_initial_candidate_and_rebound_keep_policy_roots_identities_and_release() {
-    for explicit in [false, true] {
-        let f = fixture();
+fn scoped_boxed_and_reserved_compositions_forward_original_custody_after_claim_loss() {
+    for reserved in [false, true] {
         let trace = Arc::new(Mutex::new(Trace::default()));
-        let count = Arc::new(AtomicUsize::new(0));
-        let raw = explicit.then(|| f._directory.path().join("raw-policy/../sessions"));
-        let mut host = LocalBackendHost::open_with_runtime_dependencies(
-            &f.store,
-            &f.drafts,
-            Some(f.keys[0].clone()),
-            raw.clone(),
-            policy(&trace, &count),
+        let source = Arc::clone(&trace);
+        let mut policy = RuntimeDependencies::new(
+            move || Box::new(Recording(Arc::clone(&source))),
+            Arc::new(|_| Err("unused offline reader".into())),
+        );
+        if reserved {
+            policy =
+                policy.with_reservations(super::super::execution::ExecutionReservations::default());
+        }
+        let service = crate::backend::try_allocate_service_id(
+            minipi_api::BackendId::parse("composed-custody").unwrap(),
         )
         .unwrap();
-        assert!(host.factory.is_none());
-        let drafts = host.session_drafts();
-        let source = host.binding();
-        let initial = host.service_id().unwrap();
-        assert_eq!(host.handle().unwrap().identity(), initial);
-        let first = attach(&host);
-        let token = host
-            .prepare_rebind(&source, Some(f.keys[1].clone()))
+        let mut runtime = policy.scoped_runtime(service);
+        let directory = tempfile::tempdir().unwrap();
+        let id = SessionId::new("owned-source");
+        let original = runtime
+            .start_selected(
+                id.clone(),
+                directory.path(),
+                directory.path(),
+                None,
+                &RecordedSelection::default(),
+            )
             .unwrap();
-        assert_eq!(count.load(Ordering::SeqCst), 2);
-        let candidate = host
-            .transition
-            .as_ref()
-            .unwrap()
-            .candidate
-            .as_ref()
-            .unwrap();
-        assert!(candidate.factory.is_none());
-        let next = candidate.service_id().unwrap();
-        assert_ne!(initial, next);
-        assert_eq!(next.backend, initial.backend);
-        assert_eq!(candidate.session_root_override, raw);
-        assert!(Arc::ptr_eq(&drafts, &candidate.session_drafts()));
-        observe(&mut host, &token, |value| {
-            matches!(value, HostRebindPoll::Prepared(_))
-        });
-        host.approve_rebind(&token).unwrap();
-        observe(&mut host, &token, |value| {
-            matches!(value, HostRebindPoll::Approved(_))
-        });
-        host.commit_rebind(&token, Duration::from_secs(2)).unwrap();
-        assert!(matches!(
-            observe(&mut host, &token, |value| matches!(
-                value,
-                HostRebindPoll::Rebound(_) | HostRebindPoll::Failed { .. }
-            )),
-            HostRebindPoll::Rebound(_)
-        ));
-        assert_eq!(host.service_id(), Some(next));
-        assert_eq!(host.workspace(), Some(&f.keys[1]));
-        assert!(Arc::ptr_eq(&drafts, &host.session_drafts()));
-        let state = host.transition.as_ref().unwrap();
-        assert_eq!(state.original_commands.len(), 3);
-        assert!(
-            state
-                .original_commands
-                .iter()
-                .all(|request| matches!(request.try_poll().unwrap(), RequestPoll::Ready(Ok(_))))
-        );
-        assert_eq!(state.progress.as_ref().unwrap().released[0].session, first);
-        assert!(state.validation.is_none());
-        let rebound_session = attach(&host);
-        release_scoped_runtime(&host, rebound_session);
-        host.shutdown(Duration::from_secs(2)).unwrap();
-        assert!(host.worker.is_none());
-        let trace = trace.lock().unwrap();
-        assert_eq!(trace.starts.len(), 2);
-        for (index, (_, _, workspace, root)) in trace.starts.iter().enumerate() {
-            assert_eq!(workspace, &f.roots[index]);
-            assert_eq!(
-                root,
-                &raw.clone()
-                    .unwrap_or_else(|| super::super::default_session_root(&f.roots[index]))
-            );
-            assert!(trace.polls.contains(&index));
-        }
-        assert_eq!(trace.readers, f.roots);
-        assert_eq!(trace.stops.len(), 2);
-        assert_eq!(std::fs::read(f.store.path()).unwrap(), f.rollback);
-    }
-}
-
-#[test]
-fn none_and_invalid_targets_invoke_neither_boundary_and_defaults_are_lazy() {
-    let f = fixture();
-    let defaults = RuntimeDependencies::default();
-    let _clone = defaults.clone();
-    let trace = Arc::new(Mutex::new(Trace::default()));
-    let count = Arc::new(AtomicUsize::new(0));
-    let raw = Some(PathBuf::from("unresolved/../raw"));
-    let mut host = LocalBackendHost::open_with_runtime_dependencies(
-        &f.store,
-        &f.drafts,
-        None,
-        raw.clone(),
-        policy(&trace, &count),
-    )
-    .unwrap();
-    assert_eq!(host.session_root_override, raw);
-    assert!(host.handle().is_none());
-    assert!(host.service_id().is_none());
-    let foreign = WorkspaceKey {
-        backend: minipi_api::BackendId::parse("foreign").unwrap(),
-        workspace: f.keys[0].workspace.clone(),
-    };
-    assert!(host.prepare_rebind(&host.binding(), Some(foreign)).is_err());
-    let missing = WorkspaceKey {
-        backend: f.keys[0].backend.clone(),
-        workspace: WorkspaceId::parse("missing").unwrap(),
-    };
-    assert!(host.prepare_rebind(&host.binding(), Some(missing)).is_err());
-    assert_eq!(count.load(Ordering::SeqCst), 0);
-    assert!(trace.lock().unwrap().readers.is_empty());
-    host.shutdown(Duration::from_secs(2)).unwrap();
-    assert_eq!(std::fs::read(f.store.path()).unwrap(), f.rollback);
-}
-
-#[test]
-fn production_recovery_uses_fresh_adapter_after_actual_failed_candidate_join() {
-    let f = fixture();
-    let trace = Arc::new(Mutex::new(Trace::default()));
-    let count = Arc::new(AtomicUsize::new(0));
-    let raw = Some(f._directory.path().join("retained-policy"));
-    let mut host = LocalBackendHost::open_with_runtime_dependencies(
-        &f.store,
-        &f.drafts,
-        Some(f.keys[0].clone()),
-        raw.clone(),
-        policy(&trace, &count),
-    )
-    .unwrap();
-    let drafts = host.session_drafts();
-    attach(&host);
-    let initial = host.service_id().unwrap();
-    let token = host
-        .prepare_rebind(&host.binding(), Some(f.keys[1].clone()))
-        .unwrap();
-    let candidate_id = host
-        .transition
-        .as_ref()
-        .unwrap()
-        .candidate
-        .as_ref()
-        .unwrap()
-        .service_id()
-        .unwrap();
-    observe(&mut host, &token, |value| {
-        matches!(value, HostRebindPoll::Prepared(_))
-    });
-    host.approve_rebind(&token).unwrap();
-    observe(&mut host, &token, |value| {
-        matches!(value, HostRebindPoll::Approved(_))
-    });
-    host.commit_rebind(&token, Duration::from_secs(2)).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(2);
-    loop {
-        host.poll_rebind(&token).unwrap();
-        if host.transition.as_ref().unwrap().phase == HostRebindPhase::Retiring {
-            break;
-        }
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    std::fs::remove_dir(&f.roots[1]).unwrap();
-    let failed = observe(&mut host, &token, |value| {
-        matches!(value, HostRebindPoll::Failed { .. })
-    });
-    assert!(matches!(
-        failed,
-        HostRebindPoll::Failed {
-            phase: HostRebindPhase::Publishing,
-            ..
-        }
-    ));
-    let release_ids: Vec<_> = host
-        .transition
-        .as_ref()
-        .unwrap()
-        .original_commands
-        .iter()
-        .map(|request| request.id().clone())
-        .collect();
-    while host
-        .transition
-        .as_ref()
-        .unwrap()
-        .candidate
-        .as_ref()
-        .unwrap()
-        .worker
-        .is_some()
-    {
+        assert!(!runtime.reserve_queue_response_custody(&id, original + 1));
         assert_eq!(
-            format!("{:?}", host.poll_rebind(&token).unwrap()),
-            format!("{failed:?}")
+            trace.lock().unwrap().reservations.len(),
+            if reserved { 0 } else { 1 },
+            "reserved source guard precedes inner admission"
         );
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    assert!(host.worker.is_none());
-    std::fs::create_dir(&f.roots[1]).unwrap();
-    let recovery = host
-        .recover_rebind(&token, Some(f.keys[1].clone()), Duration::from_secs(2))
-        .unwrap();
-    assert_eq!(count.load(Ordering::SeqCst), 3);
-    let candidate = host
-        .transition
-        .as_ref()
-        .unwrap()
-        .candidate
-        .as_ref()
-        .unwrap();
-    let recovered = candidate.service_id().unwrap();
-    assert_ne!(recovered, candidate_id);
-    assert_ne!(recovered, initial);
-    assert_eq!(candidate.session_root_override, raw);
-    assert!(Arc::ptr_eq(&drafts, &candidate.session_drafts()));
-    assert!(candidate.factory.is_none());
-    assert!(matches!(
-        observe(&mut host, &recovery, |value| matches!(
-            value,
-            HostRebindPoll::Rebound(_) | HostRebindPoll::Failed { .. }
-        )),
-        HostRebindPoll::Rebound(_)
-    ));
-    assert_eq!(host.service_id(), Some(recovered));
-    assert_eq!(
-        host.transition
-            .as_ref()
-            .unwrap()
-            .original_commands
-            .iter()
-            .map(|request| request.id().clone())
-            .collect::<Vec<_>>(),
-        release_ids
-    );
-    assert_eq!(
-        format!("{:?}", host.poll_rebind(&token).unwrap()),
-        format!("{failed:?}")
-    );
-    let recovered_session = attach(&host);
-    release_scoped_runtime(&host, recovered_session);
-    host.shutdown(Duration::from_secs(2)).unwrap();
-    assert_eq!(
+        assert!(trace.lock().unwrap().pins.is_empty());
+        assert!(runtime.reserve_queue_response_custody(&id, original));
+        assert!(runtime.reserve_queue_response_custody(&id, original));
+        let request = runtime
+            .send_command(&id, serde_json::json!({"type":"clear_queue"}))
+            .unwrap();
+        assert_eq!(
+            trace.lock().unwrap().effects,
+            vec![(id.clone(), original, request.clone())]
+        );
+        runtime.stop(&id, Duration::ZERO);
+        if reserved {
+            let before = trace.lock().unwrap().reservations.len();
+            assert!(!runtime.reserve_queue_response_custody(&id, original));
+            assert_eq!(trace.lock().unwrap().reservations.len(), before);
+            assert!(
+                runtime
+                    .send_command(&id, serde_json::json!({"type":"clear_queue"}))
+                    .is_err()
+            );
+            assert_eq!(trace.lock().unwrap().effects.len(), 1);
+        }
+        // ReservedRuntime has released its execution claim; source custody is
+        // still independently reachable and neither status nor claim loss is a barrier.
+        assert!(!runtime.queue_responses_drained(&id, original));
+        runtime.release_queue_response_custody(&id, original);
+        assert_eq!(trace.lock().unwrap().pins[&(id.clone(), original)], 1);
+        let replacement = runtime
+            .start_selected(
+                id.clone(),
+                directory.path(),
+                directory.path(),
+                None,
+                &RecordedSelection::default(),
+            )
+            .unwrap();
+        assert_ne!(replacement, original);
+        let frames = runtime.poll();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].generation, original);
+        assert!(
+            matches!(&frames[0].kind, RuntimeEventKind::Record(DecodedRecord::Response(response)) if response.id.as_deref() == Some(request.as_str()) && response.command.as_deref() == Some("clear_queue"))
+        );
+        assert!(!runtime.queue_responses_drained(&id, original));
+        // An explicitly supplied boundary answer, not a native completion.
         trace
             .lock()
             .unwrap()
-            .starts
-            .iter()
-            .map(|row| row.0)
-            .collect::<Vec<_>>(),
-        [0, 2]
-    );
-    assert_eq!(trace.lock().unwrap().stops.len(), 2);
-    assert_eq!(std::fs::read(f.store.path()).unwrap(), f.rollback);
+            .barriers
+            .insert((id.clone(), original));
+        assert!(runtime.queue_responses_drained(&id, original));
+        assert!(!runtime.queue_responses_drained(&id, replacement));
+        runtime.release_queue_response_custody(&id, original);
+        let trace = trace.lock().unwrap();
+        assert!(trace.pins.is_empty());
+        assert_eq!(
+            trace.releases,
+            vec![(id.clone(), original), (id.clone(), original)]
+        );
+        assert!(trace.queries.contains(&(id.clone(), original)));
+    }
+}
+
+struct Unsupported;
+impl RuntimeAdapter for Unsupported {
+    fn status(&self, _: &SessionId) -> RuntimeStatus {
+        unreachable!("no status evidence in this default-method control")
+    }
+    fn start_selected(
+        &mut self,
+        _: SessionId,
+        _: &Path,
+        _: &Path,
+        _: Option<&Path>,
+        _: &RecordedSelection,
+    ) -> anyhow::Result<u64> {
+        unreachable!("no physical source")
+    }
+    fn send_command(
+        &mut self,
+        _: &SessionId,
+        _: serde_json::Value,
+    ) -> Result<String, RuntimeCommandError> {
+        unreachable!("custody must refuse before a send")
+    }
+    fn extension_response_typed(
+        &mut self,
+        _: &SessionId,
+        _: ExtensionUiResponse,
+    ) -> Result<(), RuntimeCommandError> {
+        unreachable!()
+    }
+    fn stop(&mut self, _: &SessionId, _: Duration) -> RuntimeStopOutcome {
+        unreachable!()
+    }
+    fn poll(&mut self) -> Vec<RuntimeEvent> {
+        unreachable!()
+    }
 }
 
 #[test]
-fn boxed_delegate_preserves_every_payload_wake_receipt_and_error_category() {
-    #[derive(Default)]
-    struct DelegateTrace {
-        calls: Vec<String>,
-        error: Option<RuntimeCommandError>,
-    }
-    struct Delegate(Arc<Mutex<DelegateTrace>>);
-    impl RuntimeAdapter for Delegate {
-        fn set_event_ready_wake(&mut self, wake: Option<EventReadyWake>) {
-            self.0
-                .lock()
-                .unwrap()
-                .calls
-                .push(format!("wake:{}", wake.is_some()));
-            if let Some(wake) = wake {
-                wake();
-            }
+fn boxed_unsupported_adapter_cannot_claim_custody_or_a_drain_barrier() {
+    let policy =
+        RuntimeDependencies::new(|| Box::new(Unsupported), Arc::new(|_| Err("unused".into())));
+    let mut runtime = policy.runtime();
+    let id = SessionId::new("unowned-source");
+    assert!(!runtime.reserve_queue_response_custody(&id, 1));
+    assert!(!runtime.queue_responses_drained(&id, 1));
+    runtime.release_queue_response_custody(&id, 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn native_supervisor_compositions_forward_custody_reservation_drain_and_release() {
+    use std::os::unix::fs::PermissionsExt as _;
+    use std::time::Instant;
+
+    for reserved in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let script = directory.path().join("custody-runtime");
+        // A real local pipe/process owner, with no Pi SDK, model or network.
+        std::fs::write(
+            &script,
+            "#!/bin/sh\nwhile IFS= read -r command; do :; done\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut policy = RuntimeDependencies::new(
+            move || Box::new(RuntimeSupervisor::new(script.clone())),
+            Arc::new(|_| Err("unused offline reader".into())),
+        );
+        if reserved {
+            policy =
+                policy.with_reservations(super::super::execution::ExecutionReservations::default());
         }
-        fn status(&self, id: &SessionId) -> RuntimeStatus {
-            self.0
-                .lock()
-                .unwrap()
-                .calls
-                .push(format!("status:{}", id.0));
-            RuntimeStatus::Stopping { generation: 73 }
-        }
-        fn start_selected(
-            &mut self,
-            id: SessionId,
-            workspace: &Path,
-            root: &Path,
-            file: Option<&Path>,
-            selection: &RecordedSelection,
-        ) -> anyhow::Result<u64> {
-            self.0.lock().unwrap().calls.push(format!(
-                "start:{id}:{workspace:?}:{root:?}:{file:?}:{selection:?}"
-            ));
-            Ok(73)
-        }
-        fn send_command(
-            &mut self,
-            id: &SessionId,
-            command: serde_json::Value,
-        ) -> Result<String, RuntimeCommandError> {
-            let mut trace = self.0.lock().unwrap();
-            trace.calls.push(format!("command:{id}:{command}"));
-            trace
-                .error
-                .clone()
-                .map_or_else(|| Ok("original-receipt".into()), Err)
-        }
-        fn extension_response_typed(
-            &mut self,
-            id: &SessionId,
-            response: ExtensionUiResponse,
-        ) -> Result<(), RuntimeCommandError> {
-            let mut trace = self.0.lock().unwrap();
-            trace.calls.push(format!("extension:{id}:{response:?}"));
-            trace.error.clone().map_or(Ok(()), Err)
-        }
-        fn stop(&mut self, id: &SessionId, timeout: Duration) -> RuntimeStopOutcome {
-            self.0
-                .lock()
-                .unwrap()
-                .calls
-                .push(format!("stop:{id}:{timeout:?}"));
-            RuntimeStopOutcome::Forced {
-                session_id: id.clone(),
-                generation: 73,
-                code: Some(9),
-            }
-        }
-        fn poll(&mut self) -> Vec<RuntimeEvent> {
-            self.0.lock().unwrap().calls.push("poll".into());
-            vec![RuntimeEvent {
-                session_id: SessionId("delegate".into()),
-                generation: 73,
-                kind: RuntimeEventKind::Stderr("verbatim".into()),
-            }]
-        }
-    }
-    let trace = Arc::new(Mutex::new(DelegateTrace::default()));
-    let factory_trace = Arc::clone(&trace);
-    let dependencies = RuntimeDependencies::new(
-        move || Box::new(Delegate(Arc::clone(&factory_trace))),
-        Arc::new(|_| panic!("delegate control must not read settings")),
-    );
-    let mut adapter = dependencies.runtime();
-    let wakes = Arc::new(AtomicUsize::new(0));
-    let invoked = Arc::clone(&wakes);
-    adapter.set_event_ready_wake(Some(Arc::new(move || {
-        invoked.fetch_add(1, Ordering::SeqCst);
-    })));
-    adapter.set_event_ready_wake(None);
-    assert_eq!(wakes.load(Ordering::SeqCst), 1);
-    let id = SessionId("delegate".into());
-    assert_eq!(
-        adapter.status(&id),
-        RuntimeStatus::Stopping { generation: 73 }
-    );
-    let selection = RecordedSelection {
-        thinking: Some(crate::pi::protocol::ThinkingLevel::High),
-        has_messages: true,
-        ..Default::default()
-    };
-    assert_eq!(
-        adapter
+        let service = crate::backend::try_allocate_service_id(
+            minipi_api::BackendId::parse("native-custody").unwrap(),
+        )
+        .unwrap();
+        let mut runtime = policy.scoped_runtime(service);
+        let id = SessionId::new("native-custody");
+        let generation = runtime
             .start_selected(
                 id.clone(),
-                Path::new("workspace"),
-                Path::new("raw/../root"),
-                Some(Path::new("file")),
-                &selection
+                directory.path(),
+                directory.path(),
+                None,
+                &RecordedSelection::default(),
             )
-            .unwrap(),
-        73
-    );
-    let command = serde_json::json!({"type":"verbatim","id":"client","payload":[1,2]});
-    assert_eq!(
-        adapter.send_command(&id, command.clone()).unwrap(),
-        "original-receipt"
-    );
-    let response = ExtensionUiResponse::new(
-        "original-extension",
-        ExtensionUiResponsePayload::Confirm { confirmed: false },
-    );
-    adapter
-        .extension_response_typed(&id, response.clone())
-        .unwrap();
-    for error in [
-        RuntimeCommandError::NotRunning {
-            session_id: id.clone(),
-        },
-        RuntimeCommandError::Stopping {
-            session_id: id.clone(),
-        },
-        RuntimeCommandError::Backpressure {
-            session_id: id.clone(),
-            capacity: 17,
-        },
-        RuntimeCommandError::Disconnected {
-            session_id: id.clone(),
-        },
-        RuntimeCommandError::InvalidCommand,
-    ] {
-        trace.lock().unwrap().error = Some(error.clone());
-        assert_eq!(
-            adapter.send_command(&id, command.clone()),
-            Err(error.clone())
+            .unwrap();
+        let wrong_generation = runtime.reserve_queue_response_custody(&id, generation + 1);
+        let first = runtime.reserve_queue_response_custody(&id, generation);
+        let second = runtime.reserve_queue_response_custody(&id, generation);
+        let live_drained = runtime.queue_responses_drained(&id, generation);
+        // Always settle the child before an assertion, including the red run.
+        let outcome = runtime.stop(&id, Duration::from_secs(2));
+        assert!(!wrong_generation);
+        assert!(
+            first && second,
+            "reserved={reserved}: native adapter refused available custody"
         );
-        assert_eq!(
-            adapter.extension_response_typed(&id, response.clone()),
-            Err(error)
+        assert!(!live_drained, "a running producer is not drain evidence");
+        assert!(matches!(outcome, RuntimeStopOutcome::Stopped { .. }));
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !runtime.queue_responses_drained(&id, generation) && Instant::now() < deadline {
+            runtime.poll();
+            std::thread::yield_now();
+        }
+        assert!(
+            runtime.queue_responses_drained(&id, generation),
+            "native drain barrier must cross the adapter"
+        );
+        assert!(!runtime.queue_responses_drained(&id, generation + 1));
+        runtime.release_queue_response_custody(&id, generation);
+        assert!(
+            runtime.queue_responses_drained(&id, generation),
+            "one original pin remains"
+        );
+        runtime.release_queue_response_custody(&id, generation);
+        assert!(
+            !runtime.queue_responses_drained(&id, generation),
+            "last release removes the native custody entry"
         );
     }
-    assert_eq!(
-        adapter.stop(&id, Duration::from_millis(321)),
-        RuntimeStopOutcome::Forced {
-            session_id: id.clone(),
-            generation: 73,
-            code: Some(9)
-        }
-    );
-    assert_eq!(
-        adapter.poll(),
-        [RuntimeEvent {
-            session_id: id.clone(),
-            generation: 73,
-            kind: RuntimeEventKind::Stderr("verbatim".into())
-        }]
-    );
-    let calls = &trace.lock().unwrap().calls;
-    assert_eq!(&calls[..3], ["wake:true", "wake:false", "status:delegate"]);
-    assert_eq!(
-        calls[3],
-        format!(
-            "start:{id}:{:?}:{:?}:{:?}:{selection:?}",
-            Path::new("workspace"),
-            Path::new("raw/../root"),
-            Some(Path::new("file"))
-        )
-    );
-    assert_eq!(calls[4], format!("command:{id}:{command}"));
-    assert_eq!(calls[5], format!("extension:{id}:{response:?}"));
-    assert_eq!(calls.len(), 18);
-    assert_eq!(&calls[16..], ["stop:delegate:321ms", "poll"]);
 }

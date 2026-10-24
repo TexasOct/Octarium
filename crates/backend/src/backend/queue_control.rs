@@ -26,7 +26,7 @@ use crate::sessions::service::RuntimeAdapter;
 pub(super) const QUEUE_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[cfg(test)]
-mod inventory_tests;
+mod tests;
 
 pub(super) struct PendingQueueControl {
     lease: RuntimeLease,

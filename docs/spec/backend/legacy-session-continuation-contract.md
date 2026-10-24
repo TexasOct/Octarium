@@ -32,8 +32,9 @@ semantics from demonstrated coverage.
 
 ## 2. Signatures
 
-Historical signatures; the former controller methods lived under
-`crates/ui/src/ui/sessions/controller/`:
+Historical signatures; the former controller methods lived under the retired
+package's `crates/ui/src/ui/sessions/controller/` (the surviving controller is
+`crates/ui-sessions/src/controller/`):
 
 ```rust
 SessionController::submit_prompt<C: AppContext>(

@@ -2,12 +2,21 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
+// The component package directory does not follow the `minipi-` prefix strip,
+// so every manifest this file reads maps through here explicitly.
+fn member_dir(member: &str) -> &str {
+    match member {
+        "minipi-component" => "ui-component",
+        other => other.strip_prefix("minipi-").unwrap_or(other),
+    }
+}
+
 /// Guard this crate's direct production declarations. The acceptance metadata
 /// receipt separately checks Cargo's resolved names/versions; dev-only backend
 /// fixtures do not expand the framework's production boundary.
 #[test]
 fn framework_declares_only_shared_production_layers() {
-    let allowed = BTreeSet::from(["gpui-kit", "minipi-domain", "minipi-ui", "serde_json"]);
+    let allowed = BTreeSet::from(["gpui-kit", "minipi-domain", "minipi-ui-theme", "serde_json"]);
     let mut declared = BTreeSet::new();
     let mut section = "";
     for line in include_str!("../Cargo.toml").lines().map(str::trim) {
@@ -81,31 +90,25 @@ fn production_dependencies(manifest: &str) -> BTreeSet<String> {
 
 #[test]
 fn shared_production_paths_cannot_point_back_to_framework_or_features() {
-    // Follow the current local production closure, including minipi-syntax
+    // Follow the current local production closure, including minipi-ui-syntax
     // behind shared UI. Dev-only backend fixtures intentionally stay outside.
     let owners: &[(&str, &[&str])] = &[
         (
             "minipi-ui-framework",
-            &["gpui-kit", "minipi-domain", "minipi-ui", "serde_json"],
+            &["gpui-kit", "minipi-domain", "minipi-ui-theme", "serde_json"],
         ),
         (
-            "minipi-ui",
-            &[
-                "gpui-kit",
-                "minipi-domain",
-                "minipi-syntax",
-                "serde",
-                "serde_json",
-                "syntect",
-            ],
+            "minipi-ui-theme",
+            &["gpui-kit", "minipi-domain", "serde", "serde_json"],
         ),
+        ("minipi-component", &["gpui-kit", "minipi-ui-theme"]),
         ("minipi-domain", &["serde", "serde_json"]),
-        ("minipi-syntax", &["gpui-kit", "syntect"]),
+        ("minipi-ui-syntax", &["gpui-kit", "syntect"]),
     ];
     for (owner, allowed) in owners {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("..")
-            .join(owner.strip_prefix("minipi-").unwrap_or(owner))
+            .join(member_dir(owner))
             .join("Cargo.toml");
         let manifest = fs::read_to_string(&path).unwrap();
         let declared = production_dependencies(&manifest);
@@ -128,13 +131,13 @@ minipi-ui.workspace = true
 [build-dependencies]
 minipi-domain.workspace = true
 [target.'cfg(unix)'.dependencies]
-minipi-sessions-ui.workspace = true
+minipi-ui-sessions.workspace = true
 [target.'cfg(windows)'.build-dependencies]
-minipi-app-ui.workspace = true
+minipi-ui-app.workspace = true
 [dev-dependencies]
 minipi-backend.workspace = true
 [target.'cfg(unix)'.dev-dependencies]
-minipi-terminal-ui.workspace = true
+minipi-ui-terminal.workspace = true
 "#,
     );
     assert_eq!(
@@ -142,14 +145,14 @@ minipi-terminal-ui.workspace = true
         BTreeSet::from([
             "minipi-ui".into(),
             "minipi-domain".into(),
-            "minipi-sessions-ui".into(),
-            "minipi-app-ui".into(),
+            "minipi-ui-sessions".into(),
+            "minipi-ui-app".into(),
         ])
     );
     for hidden in [
-        "[dependencies]\nshared = { package = \"minipi-sessions-ui\", version = \"*\" }",
-        "[dependencies.shared]\npackage = \"minipi-sessions-ui\"",
-        "[dependencies]\nshared = {\npackage = \"minipi-sessions-ui\"\n}",
+        "[dependencies]\nshared = { package = \"minipi-ui-sessions\", version = \"*\" }",
+        "[dependencies.shared]\npackage = \"minipi-ui-sessions\"",
+        "[dependencies]\nshared = {\npackage = \"minipi-ui-sessions\"\n}",
     ] {
         assert!(std::panic::catch_unwind(|| production_dependencies(hidden)).is_err());
     }

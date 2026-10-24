@@ -1,7 +1,7 @@
 # Runtime dependency composition contract
 
 This document records a historical composition increment. Source ownership has
-since moved: current entry points are [AppView](../../../crates/app-ui/src/app.rs)
+since moved: current entry points are [AppView](../../../crates/ui-app/src/app.rs)
 and [desktop startup composition](../../../apps/minipi-desktop/src/composition/startup.rs).
 The test inventory and results below describe the original source version.
 
@@ -133,8 +133,11 @@ before asynchronous startup. Adoption uses `StartupMetadataResult.metadata_store
 the captured raw override, and `saved.runtime_dependencies.clone()`. A stale
 request or active/pending workspace switch returns before adoption. The
 `test_with_services` constructor enters production `with_services`; an isolated
-old helper would not prove this route. Original source locations were
-`crates/ui/src/ui/app.rs` and `crates/ui/src/ui/shell/persistence.rs`.
+old helper would not prove this route. Original source locations were the former
+`crates/ui/src/ui/app.rs` and `crates/ui/src/ui/shell/persistence.rs`; their
+surviving owners are `crates/ui-app/src/app.rs` and
+`crates/ui-app/src/persistence.rs` (dock-close flush in
+`crates/ui-app/src/app/native.rs`).
 
 ## 4. Validation & Error Matrix
 
@@ -175,10 +178,11 @@ The seven additive controls assert the production route and forwarding:
 | `stock_root_async_startup_forwards_dependencies_to_public_backend_catalog` | Initialized GPUI Kit stock Root, production asynchronous adoption, actual result metadata store and saved dependencies, public Backend catalog. |
 | `stock_root_async_none_invokes_neither_supplied_boundary` | Asynchronous None startup invokes neither supplied boundary. |
 
-Controls live in [host tests](../../../crates/backend/src/app/backend_host/runtime_dependencies/tests.rs),
-[services tests](../../../crates/backend/src/app/services/runtime_dependencies_tests.rs),
-and the historical `crates/ui/src/ui/app/runtime_dependencies_tests.rs`.
-Current related controls are in [UI startup controls](../../../crates/app-ui/src/startup_controls.rs)
+Controls live in [host binding tests](../../../crates/backend/src/app/backend_host/binding/tests/runtime_dependencies.rs),
+[services tests](../../../crates/backend/src/app/services/tests/runtime_dependencies.rs),
+and the former `crates/ui/src/ui/app/runtime_dependencies_tests.rs` from the
+retired package.
+Current related controls are in [UI startup controls](../../../crates/ui-app/src/app/tests/startup_controls.rs)
 and [desktop startup tests](../../../apps/minipi-desktop/tests/startup.rs); these
 links do not imply preservation of the two original `stock_root_async_*` tests.
 The sole insertion in `binding/tests.rs::stepped_fixture` is the lazy

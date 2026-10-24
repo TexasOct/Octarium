@@ -29,3 +29,6 @@ impl std::fmt::Display for SessionId {
         f.write_str(&self.0)
     }
 }
+
+#[cfg(test)]
+mod tests;

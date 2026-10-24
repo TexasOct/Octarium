@@ -163,7 +163,7 @@ fn open(cx: &mut TestAppContext) -> (WindowHost, Entity<Page>, VisualTestContext
 fn init(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui::theme::register_themes(cx);
+        minipi_ui_theme::register_themes(cx);
         cx.set_reduce_motion(true);
     });
 }

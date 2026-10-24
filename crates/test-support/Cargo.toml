@@ -6,12 +6,13 @@ publish = false
 
 [features]
 default = []
-ui = ["dep:minipi-ui", "dep:gpui-kit"]
+ui = ["dep:minipi-ui-theme", "dep:minipi-component", "dep:gpui-kit"]
 
 [dependencies]
 minipi-api.workspace = true
 minipi-domain.workspace = true
 minipi-pi.workspace = true
 minipi-backend = { workspace = true, features = ["test-support"] }
-minipi-ui = { workspace = true, optional = true }
+minipi-ui-theme = { workspace = true, optional = true }
+minipi-component = { workspace = true, optional = true }
 gpui-kit = { workspace = true, features = ["test-support"], optional = true }

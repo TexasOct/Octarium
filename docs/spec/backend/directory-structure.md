@@ -10,41 +10,47 @@ members; the root owns shared dependency declarations and the lockfile.
 Current B5 work supersedes that historical six-member inventory: actual Cargo
 and the historical [decomposition plan](../../../.archive/10-04-extract-backend-capabilities/prd.md)
 govern the feature split. The user-directed shared test library adds the eighteenth
-member after the seventeen-package feature extraction. A later concurrent
-`minipi-ui-framework` registration brings observed membership to19; re-read Cargo
-metadata rather than hard-coding either count. Do not recreate historical
+member after the seventeen-package feature extraction. Later registrations of
+`minipi-ui-framework`, `minipi-ui-theme` and `minipi-component` extend that historical
+inventory; re-read Cargo metadata rather than hard-coding a member count. Do not recreate historical
 UI facades below to repair intentionally deferred production Desktop assembly.
 
 ## 2. Packages and entry points
 
 | Package | Location | Responsibility |
 | --- | --- | --- |
-| `minipi-desktop` | `apps/minipi-desktop` | `minipi-ui` binary, GPUI initialization, native Markdown example |
+| `minipi-desktop` | `apps/minipi-desktop` | `minipi-ui` binary, GPUI initialization, window/native launch wiring |
 | `minipi-domain` | `crates/domain` | Session projections, workspace identities/restore traits, persisted appearance identities |
 | `minipi-pi` | `crates/pi` | Protocol decoding, subprocess I/O, saved history, embedded SDK helper |
 | `minipi-backend` | `crates/backend` | File I/O and resource policy, retained sessions/runtime receipts, persistence, workspaces, startup config/services |
 | `minipi-i18n` | `crates/i18n` | Typed messages, formatting, embedded Fluent catalogs |
-| `minipi-ui` | `crates/ui` | `minipi_ui` library, GPUI composition, retained views/controllers, theme helpers, UI tests |
+| `minipi-ui-theme` | `crates/ui-theme` | Material theme identity, embedded theme set, design tokens, font preferences |
+| `minipi-component` | `crates/ui-component` | Shared widgets built on `gpui-kit` and `minipi-ui-theme` |
+| `minipi-ui-framework` | `crates/ui-framework` | Dock hosting, panel registry, lossless layout adaptation, shared panel codec |
+| `minipi-ui-syntax` | `crates/ui-syntax` | Syntax resources, worker-local incremental parsing, retained editor highlight adapter |
+| `minipi-ui-files` | `crates/ui-files` | Retained file navigator/editor surfaces and the `SaveActiveFile` action |
 
 The desktop is the sole default member. Preserve these commands and entry points:
 
 ```sh
 cargo run --locked --bin minipi-ui
 cargo build --bin minipi-ui --locked --offline -j1
-cargo check -p minipi-desktop --example markdown-native-fixture --locked --offline -j1
+cargo test -p minipi-ui-theme --test native_markdown_width --locked --offline -j1
+cargo test -p minipi-ui-theme --test native_input_width --locked --offline -j1
 ```
 
 ```rust
 // Desktop initializes Kit and themes before constructing the window.
 gpui_kit::init(cx);
-minipi_ui::theme::register_themes(cx);
-minipi_ui::app::open_app(cx); // pub fn open_app(cx: &mut gpui_kit::App)
+minipi_ui_theme::register_themes(cx);
+minipi_ui_app::launch::open_app(cx, close, build); // ui-app owns the window seam
 ```
 
-`minipi_ui::app::open_app` delegates to the preserved `minipi_ui::ui::open_app`
-facade. UI descendants keep their existing `crate::ui` ancestry and restricted
-visibility. Backend feature modules export selected neutral types through their
-facades; private implementation paths are not a cross-package API.
+`minipi_ui_app::launch::open_app` is the application-owned seam onto the retained
+`AppView`; the framework installs the root and intercepts window close. UI
+descendants keep their restricted visibility. Backend feature modules export
+selected neutral types through their facades; private implementation paths are
+not a cross-package API.
 
 ## 3. Dependency, module and resource contracts
 
@@ -54,27 +60,34 @@ facades; private implementation paths are not a cross-package API.
   build and dev dependency graphs.
 - Files, drafts, persistence and workspace validation remain together in
   backend. The retained GPUI editor/controller lives in
-  `crates/ui/src/ui/files/editor/`; backend owns file resource policy
+  `crates/ui-files/src/editor.rs`; backend owns file resource policy
   and `crates/backend/src/files/editor/io.rs`.
 - Persisted `AppearancePreference` and `ThemePreset` identities live in
-  `crates/domain/src/settings/appearance.rs`. UI traits supply palette
-  and presentation helpers. Preserve their serde values, defaults and
-  backend `UiStateV3` (`METADATA_VERSION = 3`). Dock wire types remain in
-  backend and GPUI conversion remains in UI.
+  `crates/domain/src/settings/appearance.rs`. The `minipi-ui-theme` traits supply
+  palette and presentation helpers, and `minipi-component` retains the shared
+  widgets; feature crates depend on both directly, with no re-export facade.
+  Preserve their serde values, defaults and backend `UiStateV3`
+  (`METADATA_VERSION = 3`). Dock wire types remain in backend and GPUI
+  conversion remains in UI.
 - Declare owned modules with `foo.rs` and optional `foo/` children, including
   test modules. Do not introduce `src/**/mod.rs`, duplicate source copies,
-  empty forwarding crates, or production `include!` fragments.
+  empty forwarding crates, or production `include!` fragments. New and
+  relocated test placement follows [Test organization](./testing-guidelines.md).
 - Catalogs live in `crates/i18n/locales/`. The paired SDK `.mjs` files
   live in `crates/pi/src/`; the Rust regression driver addresses
   `/src/offline-settings.test.mjs` relative to that member's manifest.
 - Pi/domain integration tests live in `crates/pi/tests/`, including
-  the saved-entry and session-title fixtures. UI architecture, humanizer and
-  performance fixtures live in `crates/ui/tests/`.
+  the saved-entry and session-title fixtures. UI architecture checks live in
+  `crates/ui-framework/tests/`; humanizer fixture data is owned by
+  `crates/ui-text/tests/fixtures/` and `crates/ui-sessions/tests/fixtures/`, and
+  the performance fixture data by `crates/ui-sessions/tests/fixtures/`.
 - The sole performance `include!` exception remains the exact
   `CARGO_MANIFEST_DIR` plus `/tests/fixtures/session_performance_fixture.rs`
-  expression under the UI controller's test-only performance module.
-- The native example belongs to desktop and references the UI renderer
-  through a relative module path. Preserve its source/width/theme inputs.
+  expression under the test-only performance module in
+  `crates/ui-sessions/src/controller/tests.rs`; do not add another.
+- The `native_markdown_width` and `native_input_width` targets belong to
+  `minipi-ui-theme` with `harness = false` and read their source/width/theme inputs
+  from `crates/ui-theme/tests/`. Preserve those inputs.
 - Inherit existing runtime dependencies from the workspace without changing
   versions or features. UI's dev GPUI dependency stays exactly `=0.7.0` with
   `test-support`; registry GPUI Base 0.7.0 stays unpatched. Update only local
@@ -91,6 +104,8 @@ its feature consumers, and production normal/build consumer graphs must exclude
 it. Preserve GPUI-free Domain/API/Pi/Backend/i18n normal/build/dev graphs.
 Owner-private observation methods stay with their actual types; do not add
 production accessors or hidden features merely to externalize a test fixture.
+Helper reuse scopes and fixture placement follow
+[Test organization](./testing-guidelines.md).
 
 A dependency does not inherit its consumer's `cfg(test)`. Backend's production
 `SessionRuntimeHost<F>` and `PendingIntent` remain concrete; `DeferredIntent`
@@ -115,7 +130,7 @@ exposing synthetic scroll state as production API.
 | Consumer needs a dependency's `cfg(test)` item | Give compatibility behavior to the consumer test harness; preserve assertions |
 | Fixture/catalog/helper path is absent after a move | Migration is incomplete; attach the original resource to its owning member |
 | Lock refresh changes an external record or checksum | Restore the accepted external resolution and update local records only |
-| Native example compiles or virtual UI tests pass | Compilation/virtual evidence only; native launch and OS behavior remain separate |
+| Native width targets execute or virtual UI tests pass | Compilation/virtual evidence only; native launch and OS behavior remain separate |
 
 ## 5. Good, base and bad cases
 
@@ -138,8 +153,8 @@ cargo tree -p minipi-domain -e normal,build,dev --locked --offline
 cargo tree -p minipi-pi -e normal,build,dev --locked --offline
 cargo tree -p minipi-backend -e normal,build,dev --locked --offline
 cargo tree -p minipi-i18n -e normal,build,dev --locked --offline
-cargo test -p minipi-ui --test ui_architecture --locked --offline -j1 -- --test-threads=1
-cargo test -p minipi-ui --lib ui::sessions::controller::tests::deferred --locked --offline -j1 -- --test-threads=1
+cargo test -p minipi-ui-framework --test ui_architecture --locked --offline -j1 -- --test-threads=1
+cargo test -p minipi-ui-sessions --lib controller::tests --locked --offline -j1 -- --test-threads=1
 cargo test -p minipi-pi --lib installed_sdk_discovery_regressions --locked --offline -j1 -- --test-threads=1
 node --test crates/pi/src/offline-settings.test.mjs
 ```

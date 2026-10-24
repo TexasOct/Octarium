@@ -5,6 +5,7 @@ use gpui_kit::px;
 
 use minipi_domain::workspace::{
     DockSidePlacement, DockSnapshot, PanelSnapshot, PanelSnapshotInfo, SideDockSnapshot,
+    WorkspacePanelPayload, encode_panel_payload,
 };
 
 pub fn dock_from_gpui(state: &DockAreaState) -> DockSnapshot {
@@ -24,6 +25,16 @@ pub fn dock_to_gpui(snapshot: &DockSnapshot) -> DockAreaState {
         left_dock: snapshot.left_dock.as_ref().map(side_to_gpui),
         right_dock: snapshot.right_dock.as_ref().map(side_to_gpui),
         bottom_dock: snapshot.bottom_dock.as_ref().map(side_to_gpui),
+    }
+}
+
+/// Encodes a resource leaf using the domain's persisted name and payload.
+/// Recursive dock layout conversion stays with the workspace owner.
+pub fn encode_panel_state(payload: &WorkspacePanelPayload) -> PanelState {
+    PanelState {
+        panel_name: payload.panel_name().to_owned(),
+        children: Vec::new(),
+        info: PanelInfo::Panel(encode_panel_payload(payload)),
     }
 }
 

@@ -2,7 +2,7 @@
 
 ## Scope and entry points
 
-Apply this contract to `crates/ui/src/ui/sessions/panel/markdown.rs` and conversational text routing. `rows.rs::message_row` renders ordinary user/assistant prose through the Markdown adapter. Strictly valid authored JSON uses literal selectable text. `information/sections.rs` admits only `ContentKind::Text` with Markdown syntax; JSON, incomplete JSON, terminal, source code and actual Thinking keep their literal selection paths.
+Apply this contract to the retained Markdown adapter in `crates/ui-text/src/markdown.rs` and its `crates/ui-text/src/markdown/` children, plus conversational text routing. `crates/ui-message/src/rows.rs::message_row` renders ordinary user/assistant prose through the Markdown adapter. Strictly valid authored JSON uses literal selectable text. `crates/ui-message/src/information/sections.rs` admits only `ContentKind::Text` with Markdown syntax; JSON, incomplete JSON, terminal, source code and actual Thinking keep their literal selection paths.
 
 The presentation, provenance, source navigation and scroller owners retain their existing contracts. Markdown does not decode protocol records or mutate normalized source data.
 
@@ -112,8 +112,8 @@ verification does not apply.
 Run both controls:
 
 ```sh
-cargo test -p minipi-ui --test native_markdown_width --locked --offline -j1
-cargo test -p minipi-ui --lib ui::sessions::panel::tests::text_layout:: --locked --offline -j1 -- --test-threads=1
+cargo test -p minipi-ui-theme --test native_markdown_width --locked --offline -j1
+cargo test -p minipi-ui-text --lib original_screenshot_paragraph_reflows_and_copies_without_source_changes --locked --offline -j1 -- --test-threads=1
 ```
 
 The private adapter regression checks resolved font/size/width, painted ordinary
@@ -188,7 +188,7 @@ Good: compare stock and configured managed TextView controls, record callback ta
 
 ### 6. Required executed checks
 
-Use `cargo test -p minipi-ui --locked --offline -j1 --lib ui::sessions::panel::markdown::tests:: -- --test-threads=1` as the original regression loop. Keep all17 original tests and exact failures intact. Minimal controls may isolate stock/configured/plugin behavior, but their pass count must remain separate. Verify actual `TextViewState::push_str`, cumulative replacement, complete/unfinished literal inputs, callback targets, current painted bounds and Source/Plain Copy. Remove temporary probes after retaining their source and raw results.
+Use `cargo test -p minipi-ui-text --lib markdown::tests:: --locked --offline -j1 -- --test-threads=1` as the original regression loop. Keep all17 original tests and exact failures intact. Minimal controls may isolate stock/configured/plugin behavior, but their pass count must remain separate. Verify actual `TextViewState::push_str`, cumulative replacement, complete/unfinished literal inputs, callback targets, current painted bounds and Source/Plain Copy. Remove temporary probes after retaining their source and raw results.
 
 Verify host-filtered metadata separately from all-platform offline metadata. An uncached dependency failure remains a raw failed metadata command. Preserve dependency source fingerprints and shared staging. If raw index stat-cache bytes change while logical/staged entries remain equal, record both snapshots and the exact field exception; do not claim byte-identical preservation or infer its writer.
 
@@ -215,7 +215,7 @@ An unclosed candidate is also local. A missing closing bracket must not terminat
 | Paired HTML beside a reference | Literal delimiters retained and shared reference definitions resolved |
 | Full or partial selection after updates | Original source bytes and semantic Plain text remain distinct and exact |
 
-Run `cargo test -p minipi-ui --locked --offline -j1 --lib reference_label_ast_boundaries -- --test-threads=1` for these six ordinary/mixed controls. They draw the public Markdown path with stock Root, click painted text, drag specific characters, and assert target plus range/document Source/Plain Copy. The full Markdown loop must also retain all17 original tests, direct append and cumulative-update controls, widths/themes and selection leases. Changing product source requires final-source gate receipts; pre-repair passing receipts retain their earlier scope.
+Run `cargo test -p minipi-ui-text --lib reference_label_ast_boundaries --locked --offline -j1 -- --test-threads=1` for these six ordinary/mixed controls. They draw the public Markdown path with stock Root, click painted text, drag specific characters, and assert target plus range/document Source/Plain Copy. The full Markdown loop must also retain all17 original tests, direct append and cumulative-update controls, widths/themes and selection leases. Changing product source requires final-source gate receipts; pre-repair passing receipts retain their earlier scope.
 
 Wrong: count raw brackets through code spans, recover an outer reference around an existing link, or reject an outer candidate by skipping its whole label. Correct: use maintained AST intervals and emitted reference bounds, reject invalid outer links and continue scanning for eligible inner references.
 
@@ -251,7 +251,7 @@ Positive `:line` and `:line:column` suffixes identify the file and do not positi
 
 ### 6. Required executed checks
 
-Run `cargo test -p minipi-ui --locked --offline -j1 --lib stream_file_opening_ -- --test-threads=1`. Use actual stock Root links/buttons and observe FilesSurface/dock, editor identity, dirty text, Copy and immediate keyboard input. Include saved-slot explicit selection, passive restore, mixed reference, relative/absolute/location targets, external-file information notices, distinct same-name files, stale/closed owners and invalid paths. Backend `explicit_external_file_opens_saves_and_restores_without_widening_the_tree` verifies external load/save/conflict, foreign-owner refusal, recreation and dock restoration; `external_editor_language_patch_roundtrips_in_its_owning_workspace` verifies persisted language keys. Final-source original17, Markdown, related panel/selection and all-target gates remain required.
+Run `cargo test -p minipi-ui-app --lib file_controls --locked --offline -j1 -- --test-threads=1` and `cargo test -p minipi-ui-sessions --lib retained_markdown_file_link --locked --offline -j1 -- --test-threads=1`. Use actual stock Root links/buttons and observe FilesSurface/dock, editor identity, dirty text, Copy and immediate keyboard input. Include saved-slot explicit selection, passive restore, mixed reference, relative/absolute/location targets, external-file information notices, distinct same-name files, stale/closed owners and invalid paths. Backend `explicit_external_file_opens_saves_and_restores_without_widening_the_tree` verifies external load/save/conflict, foreign-owner refusal, recreation and dock restoration; `external_editor_language_patch_roundtrips_in_its_owning_workspace` verifies persisted language keys. Final-source original17, Markdown, related panel/selection and all-target gates remain required.
 
 ### 7. Wrong versus correct
 
@@ -284,8 +284,8 @@ activating its retained preview. The current FilesSurface selection event expose
 the canonical resource, without the originating link request or fragment; the
 preview host therefore continues to refuse such targets before opening a file.
 
-Regression controls live in `text-ui/src/markdown/anchors.rs` and
-`app-ui/src/selected_controls/files.rs`: real short/chunked heading activation,
+Regression controls live in `ui-text/src/markdown/anchors/tests.rs` and
+`ui-app/src/app/tests/selected_controls/file_controls.rs`: real short/chunked heading activation,
 file-versus-browser routing, centered width, sibling-file Dock opening and refusal
 after the owning AppView starts closing. The retained Files preview regression
 continues to cover draft text, source selection, scroll and undo across toggles.

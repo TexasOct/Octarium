@@ -9,8 +9,8 @@ The contract keeps these owners separate:
 - Pi owns session JSONL and conversation history.
 - `crates/pi/src/` owns subprocess I/O and raw protocol decoding.
 - `crates/domain/src/session/` owns replayable GUI projections and state transitions.
-- `crates/backend/src/files/` owns containment, the tree model, file resource policy and background I/O. The retained GPUI editor lives in `crates/ui/src/ui/files/editor/`.
-- `crates/ui/src/ui/` renders typed state and dispatches commands through its `app`, `shell`, `workspace`, and `sessions` modules; `crates/ui/src/ui.rs` remains the UI facade. Desktop uses `minipi_ui::app::open_app`, delegating to this UI entry point.
+- `crates/backend/src/files/` owns containment, the tree model, file resource policy and background I/O. The retained GPUI editor lives in `crates/ui-files/src/editor.rs`.
+- Feature crates render typed state and dispatch commands: `crates/ui-app/src/` composes the application (`app`, `launch`, `hosting`), while `crates/ui-shell/src/`, `crates/ui-workspace/src/` and `crates/ui-sessions/src/` own their views. Desktop uses `minipi_ui_app::launch::open_app`, the application-owned window seam.
 
 ## 2. Signatures
 
@@ -75,9 +75,10 @@ implementation modules stay crate-internal. `WorkspaceService` and its
 containment/platform-write internals live in `files/service.rs`, the path-indexed
 tree model in `files/tree.rs`, the neutral resource state machine in
 `files/resource.rs`, and background I/O in `files/editor/io.rs`, all within
-backend's `src/`. Retained GPUI input, save-action routing and editor close
-coordination stay in `crates/ui/src/ui/files/editor/`. Do not widen nested
-implementation paths instead of adding a selected facade export.
+backend's `src/`. Retained GPUI input and save-action routing stay in
+`crates/ui-files/src/editor.rs` (action in `crates/ui-files/src/save.rs`), and
+editor close coordination stays in `crates/ui-files/src/surface.rs`. Do not
+widen nested implementation paths instead of adding a selected facade export.
 
 ## 3. Contracts
 

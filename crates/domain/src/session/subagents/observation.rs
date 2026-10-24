@@ -148,6 +148,8 @@ pub struct ObservationTruncated {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ObservationInspectReply {
+    #[serde(default)]
+    pub history: Option<super::ChildSessionHistory>,
     pub kind: String,
     pub version: u32,
     pub request_id: String,
@@ -169,6 +171,7 @@ pub struct ObservationInspectReply {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct ObservationInspection {
+    pub history: Option<crate::session::history::HistoryBatch>,
     pub reply: ObservationInspectReply,
     /// Exact received JSON, including compatible future fields.
     pub source: String,

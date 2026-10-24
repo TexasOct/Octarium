@@ -189,3 +189,148 @@ test("control capability is separate and a mismatched control reply remains unkn
     assert.equal(writes, 1);
   } finally { producer(); f.stop(); }
 });
+
+test('legacy fullTree status fallback negotiates full projection; observe remains preferred', async () => {
+ for (const observed of [false,true]) {
+  const f=fixture();
+  const producer=f.events.on(requestEvent,request=>{
+   if(request.method==='ping') f.reply(request,{capabilities:{asyncStatusSnapshot:{fullTree:1},...(observed?{runObservation:{version:1}}:{})}});
+   if(request.method==='observe') f.reply(request,snapshot);
+   if(request.method==='status') {assert.deepEqual(request.params,{projection:'full'});f.reply(request,{asyncSnapshot:{kind:'pi-subagents.async-status-snapshot',version:1,projection:'full',runs:[],omitted:{runs:0,children:0,byteLimitExceeded:false}}});}
+  });
+  try {f.handlers.get('session_start')({},f.ctx);await wait(()=>f.widgets.length>0);assert.equal(f.widgets[0].key,observed?'minipi-subagents':'subagent-async');assert.equal(f.calls.some(c=>c.method==='status'),!observed);}
+  finally {producer();f.stop();}
+ }
+});
+
+test('full status independently deduplicates, retracts on rejection, and republishes',async()=>{
+ const f=fixture();let fail=false;
+ const full={kind:'pi-subagents.async-status-snapshot',version:1,projection:'full',runs:[],omitted:{runs:0,children:0,byteLimitExceeded:false}};
+ const producer=f.events.on(requestEvent,request=>{
+  if(request.method==='ping')f.reply(request,{capabilities:{asyncStatusSnapshot:{fullTree:1}}});
+  if(request.method==='status')f.reply(request,{asyncSnapshot:fail?{projection:'full',projectionError:'overflow',version:1}:full});
+ });
+ try {
+  f.handlers.get('session_start')({},f.ctx);await wait(()=>f.widgets.length===1);
+  f.events.emit(changedEvent,{version:1,ownerSessionUuid:'owner'});await new Promise(resolve=>setTimeout(resolve,140));assert.equal(f.widgets.length,1);
+  fail=true;f.events.emit(changedEvent,{version:1,ownerSessionUuid:'owner'});await wait(()=>f.widgets.length===2);assert.equal(f.widgets[1].key,'subagent-async');assert.equal(f.widgets[1].lines,undefined);
+  fail=false;f.events.emit(changedEvent,{version:1,ownerSessionUuid:'owner'});await wait(()=>f.widgets.length===3);assert.ok(f.widgets[2].lines);
+ }finally{producer();f.stop();}
+});
+
+test('suppressed renderer write is restored on sampler failure and capability adoption',async()=>{
+ const f=fixture();let fail=false;
+ const producer=f.events.on(requestEvent,r=>{if(r.method==='ping')f.reply(r,{capabilities:{asyncStatusSnapshot:{fullTree:1}}});if(r.method==='status')f.reply(r,{asyncSnapshot:fail?{projection:'full',projectionError:'overflow',version:1}:{projection:'full',version:1,runs:[]}});});
+ try {
+  f.handlers.get('session_start')({},f.ctx);await wait(()=>f.widgets.length===1);
+  f.ctx.ui.setWidget('subagent-async',['healthy-renderer']);assert.equal(f.widgets.length,1);fail=true;
+  f.events.emit(changedEvent,{version:1,ownerSessionUuid:'owner'});await new Promise(r=>setTimeout(r,150));
+  assert.deepEqual(f.widgets.at(-1).lines,['healthy-renderer']);
+  f.events.emit(readyEvent,{capabilities:{runObservation:{version:1}}});assert.deepEqual(f.widgets.at(-1).lines,['healthy-renderer']);
+ }finally{producer();f.stop();}
+});
+
+test('renderer update during status request wins over its late reply; bridge leaves environment unchanged',async()=>{
+ const f=fixture();const saved=process.env.MINIPI_SUBAGENTS_FULL_TREE;
+ const producer=f.events.on(requestEvent,r=>{if(r.method==='ping')f.reply(r,{capabilities:{asyncStatusSnapshot:{fullTree:1}}});});
+ try {
+  f.handlers.get('session_start')({},f.ctx);assert.equal(process.env.MINIPI_SUBAGENTS_FULL_TREE,saved);
+  await wait(()=>f.calls.some(r=>r.method==='status'));const request=f.calls.find(r=>r.method==='status');
+  f.ctx.ui.setWidget('subagent-async',['healthy-newer']);
+  f.reply(request,{asyncSnapshot:{projection:'full',version:1,runs:[]}});await new Promise(r=>setTimeout(r,10));
+  assert.deepEqual(f.widgets.at(-1).lines,['healthy-newer']);
+  f.events.emit(readyEvent,{capabilities:{runObservation:{version:1}}});assert.deepEqual(f.widgets.at(-1).lines,['healthy-newer']);
+ }finally{producer();f.stop();}
+ assert.deepEqual(f.widgets.at(-1).lines,['healthy-newer']);
+});
+
+
+test('full projection keeps completed jobs across renderer writes, refreshes and pending replies', async () => {
+ const f = fixture();
+ const full = { version: 1, projection: 'full', runs: [{ id: 'running', status: 'running' }, { id: 'completed', status: 'completed' }] };
+ const producer = f.events.on(requestEvent, r => {
+  if (r.method === 'ping') f.reply(r, { capabilities: { asyncStatusSnapshot: { fullTree: 1 } } });
+ });
+ try {
+  f.handlers.get('session_start')({}, f.ctx);
+  await wait(() => f.calls.some(r => r.method === 'status'));
+  f.reply(f.calls.at(-1), { asyncSnapshot: full });
+  await wait(() => f.widgets.length === 1);
+  for (let n = 0; n < 3; n++) {
+   const before = f.calls.filter(r => r.method === 'status').length;
+   f.ctx.ui.setWidget('subagent-async', ['running-only']);
+   // Renderer writes request a refresh but cannot publish their partial list.
+   assert.equal(f.widgets.length, 1);
+   await wait(() => f.calls.filter(r => r.method === 'status').length > before);
+   const request = f.calls.at(-1);
+   f.ctx.ui.setWidget('subagent-async', undefined);
+   f.reply(request, { asyncSnapshot: full });
+   await new Promise(resolve => setTimeout(resolve, 10));
+   assert.equal(f.widgets.length, 1);
+   assert.deepEqual(JSON.parse(f.widgets[0].lines[0].slice('PI_SUBAGENT_ASYNC_JSON:'.length)).runs, full.runs);
+  }
+ } finally { producer(); f.stop(); }
+});
+
+test('capability loss and shutdown restore renderer fallback and the original widget function', async () => {
+ for (const end of ['capability', 'observation', 'shutdown']) {
+  const f = fixture(), original = f.ctx.ui.setWidget;
+  const producer = f.events.on(requestEvent, r => {
+   if (r.method === 'ping') f.reply(r, { capabilities: { asyncStatusSnapshot: { fullTree: 1 } } });
+   if (r.method === 'status') f.reply(r, { asyncSnapshot: { version: 1, projection: 'full', runs: [] } });
+  });
+  try {
+   f.handlers.get('session_start')({}, f.ctx);
+   await wait(() => f.widgets.length === 1);
+   f.ctx.ui.setWidget('subagent-async', ['latest-renderer'], { placement: 'belowEditor' });
+   assert.equal(f.widgets.length, 1);
+   if (end === 'shutdown') f.handlers.get('session_shutdown')({}, f.ctx);
+   else f.events.emit(readyEvent, { capabilities: end === 'observation' ? { runObservation: { version: 1 } } : {} });
+   assert.deepEqual(f.widgets.at(-1).lines, ['latest-renderer']);
+   if (end === 'shutdown') assert.equal(f.ctx.ui.setWidget, original);
+   f.ctx.ui.setWidget('subagent-async', ['fallback-update']);
+   assert.deepEqual(f.widgets.at(-1).lines, ['fallback-update']);
+  } finally { producer(); f.stop(); }
+  assert.equal(f.ctx.ui.setWidget, original);
+  assert.equal(f.listeners.size, 0);
+ }
+});
+
+test('full status replies cannot publish after capability revocation or session replacement', async () => {
+ for (const end of ['capability', 'replacement']) {
+  const f = fixture();
+  const producer = f.events.on(requestEvent, r => {
+   if (r.method === 'ping') f.reply(r, { capabilities: { asyncStatusSnapshot: { fullTree: 1 } } });
+  });
+  try {
+   f.handlers.get('session_start')({}, f.ctx);
+   await wait(() => f.calls.some(r => r.method === 'status'));
+   const request = f.calls.find(r => r.method === 'status');
+   if (end === 'capability') f.events.emit(readyEvent, { capabilities: {} });
+   else f.handlers.get('session_start')({}, { ...f.ctx, sessionManager: { getSessionId: () => 'replacement' } });
+   f.reply(request, { asyncSnapshot: { version: 1, projection: 'full', runs: [] } });
+   await new Promise(resolve => setTimeout(resolve, 10));
+   assert.equal(f.widgets.length, 0);
+  } finally { producer(); f.stop(); }
+ }
+});
+
+
+test('periodic sampler does not alternate the full list with renderer output', async () => {
+ const f = fixture();
+ const full = { version: 1, projection: 'full', runs: [{ id: 'completed', status: 'completed' }] };
+ const producer = f.events.on(requestEvent, r => {
+  if (r.method === 'ping') f.reply(r, { capabilities: { asyncStatusSnapshot: { fullTree: 1 } } });
+  if (r.method === 'status') f.reply(r, { asyncSnapshot: full });
+ });
+ try {
+  f.handlers.get('session_start')({}, f.ctx);
+  await wait(() => f.widgets.length === 1);
+  f.ctx.ui.setWidget('subagent-async', ['renderer-without-completed']);
+  await wait(() => f.calls.filter(r => r.method === 'status').length >= 2);
+  const count = f.calls.filter(r => r.method === 'status').length;
+  await wait(() => f.calls.filter(r => r.method === 'status').length > count);
+  assert.equal(f.widgets.length, 1);
+  assert.deepEqual(JSON.parse(f.widgets[0].lines[0].slice('PI_SUBAGENT_ASYNC_JSON:'.length)).runs, full.runs);
+ } finally { producer(); f.stop(); }
+});

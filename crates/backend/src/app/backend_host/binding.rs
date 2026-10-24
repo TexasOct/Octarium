@@ -1117,7 +1117,3 @@ impl LocalBackendHost {
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-#[path = "runtime_dependencies/tests.rs"]
-mod runtime_dependencies_tests;

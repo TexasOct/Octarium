@@ -1,30 +1,30 @@
 //! Consuming transfer keeps the original writer and absolute deadline.
-use minipi_app_ui::ports::ClientWriterPort;
 use minipi_backend::persistence::{
     PersistenceCoordinator, PersistenceEvent, PersistenceFinalization, UiStateV3,
 };
+use minipi_ui_app::ports::ClientWriterPort;
 use std::time::Instant;
 pub struct LocalClientWriter(pub PersistenceCoordinator);
 pub struct LocalPreferenceWriter(pub minipi_backend::persistence::ClientPreferenceCoordinator);
 pub struct LocalMetadataFinalization(PersistenceFinalization);
 pub struct LocalPreferenceFinalization(minipi_backend::persistence::ClientPreferenceFinalization);
 
-impl minipi_app_ui::persistence::CloseWriter for LocalClientWriter {
+impl minipi_ui_app::persistence::CloseWriter for LocalClientWriter {
     type Finalization = LocalMetadataFinalization;
     fn begin_finalization(self, deadline: Instant) -> Self::Finalization {
         LocalMetadataFinalization(self.0.begin_finalization(deadline))
     }
 }
-impl minipi_app_ui::persistence::CloseWriter for LocalPreferenceWriter {
+impl minipi_ui_app::persistence::CloseWriter for LocalPreferenceWriter {
     type Finalization = LocalPreferenceFinalization;
     fn begin_finalization(self, deadline: Instant) -> Self::Finalization {
         LocalPreferenceFinalization(self.0.begin_finalization(deadline))
     }
 }
-impl minipi_app_ui::persistence::WriterFinalization for LocalMetadataFinalization {
-    fn poll(&mut self) -> Option<minipi_app_ui::persistence::WriterOutcome> {
-        use minipi_app_ui::persistence::WriterOutcome;
+impl minipi_ui_app::persistence::WriterFinalization for LocalMetadataFinalization {
+    fn poll(&mut self) -> Option<minipi_ui_app::persistence::WriterOutcome> {
         use minipi_backend::persistence::PersistenceFinalizeOutcome as Native;
+        use minipi_ui_app::persistence::WriterOutcome;
         self.0.poll().map(|outcome| match outcome {
             Native::Persisted { revision } => WriterOutcome::Persisted { revision },
             Native::Failed { error } => WriterOutcome::Failed { error },
@@ -35,10 +35,10 @@ impl minipi_app_ui::persistence::WriterFinalization for LocalMetadataFinalizatio
         self.0.retirement_complete()
     }
 }
-impl minipi_app_ui::persistence::WriterFinalization for LocalPreferenceFinalization {
-    fn poll(&mut self) -> Option<minipi_app_ui::persistence::WriterOutcome> {
-        use minipi_app_ui::persistence::WriterOutcome;
+impl minipi_ui_app::persistence::WriterFinalization for LocalPreferenceFinalization {
+    fn poll(&mut self) -> Option<minipi_ui_app::persistence::WriterOutcome> {
         use minipi_backend::persistence::ClientPreferenceFinalizeOutcome as Native;
+        use minipi_ui_app::persistence::WriterOutcome;
         self.0.poll().map(|outcome| match outcome {
             Native::Persisted { revision } => WriterOutcome::Persisted { revision },
             Native::Failed { error } => WriterOutcome::Failed { error },

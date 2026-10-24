@@ -9,19 +9,19 @@ path = "src/main.rs"
 
 [dependencies]
 minipi-backend.workspace = true
-minipi-app-ui.workspace = true
+minipi-ui-app.workspace = true
 minipi-ui-framework.workspace = true
-minipi-settings-ui.workspace = true
-minipi-shell-ui.workspace = true
+minipi-ui-settings.workspace = true
+minipi-ui-shell.workspace = true
 minipi-api.workspace = true
 minipi-domain.workspace = true
 minipi-pi.workspace = true
-minipi-terminal-ui.workspace = true
-minipi-files-ui.workspace = true
+minipi-ui-terminal.workspace = true
+minipi-ui-files.workspace = true
 alacritty_terminal.workspace = true
-minipi-ui.workspace = true
-minipi-workspace-ui.workspace = true
-minipi-sessions-ui.workspace = true
+minipi-ui-theme.workspace = true
+minipi-ui-workspace.workspace = true
+minipi-ui-sessions.workspace = true
 gpui-kit.workspace = true
 markdown.workspace = true
 

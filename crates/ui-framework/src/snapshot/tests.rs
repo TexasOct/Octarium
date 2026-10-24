@@ -1,9 +1,9 @@
 use super::{dock_from_gpui, dock_to_gpui};
-use crate::workspaces::dock::{
+use gpui_kit::component::dock::DockAreaState;
+use minipi_backend::workspaces::dock::{
     DockSnapshot, PanelSnapshotInfo, WorkspaceRestoreError, WorkspaceSnapshot,
     WorkspaceSnapshotAdapter, empty_dock_state,
 };
-use gpui_kit::component::dock::DockAreaState;
 use serde_json::{Value, json};
 
 // Frozen gpui-base 0.6.4 fixture data, kept here independently of the Cargo cache.
@@ -117,7 +117,7 @@ fn workspace(dock: DockSnapshot) -> WorkspaceSnapshot {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().canonicalize().unwrap();
     let mut snapshot =
-        WorkspaceSnapshot::for_workspace(crate::domain::workspace::WorkspaceId::new(), &root);
+        WorkspaceSnapshot::for_workspace(minipi_domain::workspace::WorkspaceId::new(), &root);
     snapshot.dock = dock;
     snapshot
 }
@@ -180,7 +180,7 @@ fn nested_order_indexes_fractional_sizes_and_arbitrary_payloads_are_preserved() 
 #[test]
 fn accepted_nested_workspace_keeps_known_and_future_restore_descriptors() {
     let directory = tempfile::tempdir().unwrap();
-    let service = crate::files::WorkspaceService::new(directory.path()).unwrap();
+    let service = minipi_backend::files::WorkspaceService::new(directory.path()).unwrap();
     let mut raw: Value = serde_json::from_str(NESTED).unwrap();
     let tabs = &mut raw["center"]["children"][0]["children"][0];
     tabs["children"] = json!([
@@ -205,9 +205,9 @@ fn accepted_nested_workspace_keeps_known_and_future_restore_descriptors() {
     assert_eq!(validated.tabs().len(), 5);
     assert!(matches!(
         validated.tabs()[0],
-        crate::workspaces::dock::RestoredTabDescriptor::Available(_)
+        minipi_backend::workspaces::dock::RestoredTabDescriptor::Available(_)
     ));
-    let crate::workspaces::dock::RestoredTabDescriptor::Unavailable(descriptor) =
+    let minipi_backend::workspaces::dock::RestoredTabDescriptor::Unavailable(descriptor) =
         &validated.tabs()[2]
     else {
         panic!("future panel must remain unavailable");
@@ -401,10 +401,10 @@ fn invalid_geometry_survives_conversion_and_keeps_validation_errors() {
 
 #[test]
 fn shared_panel_codec_preserves_every_existing_leaf_and_exact_wire_bytes() {
-    use crate::domain::SessionId;
-    use crate::domain::session::subagents::observation::ObservationIdentity;
-    use crate::domain::workspace::{WorkspaceFileId, WorkspacePanelPayload, WorkspaceTerminalId};
-    use crate::workspaces::dock::encode_panel_snapshot;
+    use minipi_backend::workspaces::dock::encode_panel_snapshot;
+    use minipi_domain::SessionId;
+    use minipi_domain::session::subagents::observation::ObservationIdentity;
+    use minipi_domain::workspace::{WorkspaceFileId, WorkspacePanelPayload, WorkspaceTerminalId};
 
     let session = SessionId::new("saved-会話");
     for payload in [
@@ -417,7 +417,8 @@ fn shared_panel_codec_preserves_every_existing_leaf_and_exact_wire_bytes() {
                 provider_id: "pi-subagents".into(),
                 run_id: "opaque run / 空格".into(),
                 node_id: "child:0".into(),
-            },
+            }
+            .into(),
         },
         WorkspacePanelPayload::File(WorkspaceFileId::new("./src/会話.rs").unwrap()),
         WorkspacePanelPayload::File(
@@ -427,7 +428,7 @@ fn shared_panel_codec_preserves_every_existing_leaf_and_exact_wire_bytes() {
     ] {
         let persisted = encode_panel_snapshot(&payload);
         let previous = super::panel_to_gpui(&persisted);
-        let shared = minipi_ui::panel::encode_panel_state(&payload);
+        let shared = super::encode_panel_state(&payload);
         assert_eq!(shared, previous);
         assert_eq!(super::panel_from_gpui(&shared), persisted);
         assert_eq!(

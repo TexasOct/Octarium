@@ -1,10 +1,3 @@
-use minipi_app_ui::{
-    client::{
-        SessionDiscovery, StartupView, WorkspaceCapture, WorkspaceCaptureWriter,
-        WorkspaceLayoutCapture,
-    },
-    ports::StartupPort,
-};
 use minipi_backend::{
     app::{AppServices, StartupConfig},
     persistence::*,
@@ -12,6 +5,13 @@ use minipi_backend::{
 };
 use minipi_desktop::startup::LocalStartup;
 use minipi_domain::workspace::*;
+use minipi_ui_app::{
+    client::{
+        SessionDiscovery, StartupView, WorkspaceCapture, WorkspaceCaptureWriter,
+        WorkspaceLayoutCapture,
+    },
+    ports::StartupPort,
+};
 use std::time::Duration;
 
 #[test]
@@ -307,7 +307,7 @@ fn canonical_registered_capture_persists_geometry_to_original_generation() {
     }
     let mut foreign = key.clone();
     foreign.workspace = WorkspaceId::parse("foreign").unwrap();
-    use minipi_files_ui::client::{EditorEffect, EditorStatus, FileIntent, FilePolicyFactory};
+    use minipi_ui_files::client::{EditorEffect, EditorStatus, FileIntent, FilePolicyFactory};
     assert!(native.file_factory(&foreign).is_err());
     let source = "native λ\r\nsecond\r\n";
     std::fs::write(root.join("native-source.txt"), source).unwrap();
@@ -344,7 +344,7 @@ fn canonical_registered_capture_persists_geometry_to_original_generation() {
         std::fs::read(root.join("native-source.txt")).unwrap(),
         source.as_bytes()
     );
-    use minipi_terminal_ui::runtime::{TerminalFactory, TerminalRuntime};
+    use minipi_ui_terminal::runtime::{TerminalFactory, TerminalRuntime};
     let terminal = WorkspaceTerminalId::parse("scoped-pty").unwrap();
     assert!(native.terminal_factory(&foreign, terminal.clone()).is_err());
     assert!(

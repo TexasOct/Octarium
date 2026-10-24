@@ -733,9 +733,6 @@ pub fn desktop_capabilities() -> minipi_api::Capabilities {
 #[cfg(test)]
 mod tests;
 
-#[cfg(test)]
-mod idle_tests;
-
 mod binding;
 pub use binding::{HostBinding, HostRebindPhase, HostRebindPoll, HostTransition};
 

@@ -10,3 +10,6 @@ pub mod sessions;
 pub mod settings;
 pub mod terminal;
 pub mod workspaces;
+
+#[cfg(test)]
+mod test_support;

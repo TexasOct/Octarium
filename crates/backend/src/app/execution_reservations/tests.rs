@@ -9,6 +9,8 @@ use minipi_api::BackendId;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+mod startup;
+
 struct Fixture {
     _dir: tempfile::TempDir,
     projects: [PathBuf; 2],

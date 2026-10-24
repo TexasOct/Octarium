@@ -1504,6 +1504,15 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                     BackendError::new(code, format!("{error:?}"))
                 })?
         };
+        if abort {
+            minipi_pi::process::diagnostics::emit(
+                id,
+                lease.generation,
+                serde_json::json!({
+                "event":"cancel_accepted", "source":"queue_control_after_clear",
+                "abort_signal_aborted":null}),
+            );
+        }
         let host = &mut self.sessions.get_mut(id).expect("admitted session").host;
         host.accepted(request.clone(), kind.into(), false);
         host.pending
@@ -2816,12 +2825,28 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             }
             return RoutedExecutionEvent::Rejected;
         }
+        let reject_diagnostic = |reason: &str| {
+            if let RuntimeEventKind::Record(minipi_pi::protocol::DecodedRecord::Event(pi_event)) =
+                &event.kind
+                && let Some(mut fields) = minipi_pi::process::diagnostics::event_fields(pi_event)
+            {
+                fields["stage"] = serde_json::json!("service_rejected");
+                fields["reason"] = serde_json::json!(reason);
+                minipi_pi::process::diagnostics::emit(&event.session_id, event.generation, fields);
+            }
+        };
         let Some(owned) = self.sessions.get(&event.session_id) else {
+            reject_diagnostic("session_not_owned");
             return RoutedExecutionEvent::Rejected;
         };
         if owned.generation != Some(event.generation)
             || owned.host.quarantined == Some(event.generation)
         {
+            reject_diagnostic(if owned.host.quarantined == Some(event.generation) {
+                "quarantined"
+            } else {
+                "stale_generation"
+            });
             return RoutedExecutionEvent::Rejected;
         }
         RoutedExecutionEvent::Delivered(Box::new(event))

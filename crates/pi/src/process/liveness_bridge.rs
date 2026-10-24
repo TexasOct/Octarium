@@ -65,35 +65,4 @@ impl Drop for LivenessBridge {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::Arc;
-
-    #[test]
-    fn bridge_source_is_private_and_owned_until_the_last_process_lease() {
-        let bridge = Arc::new(LivenessBridge::create().unwrap());
-        let extension = bridge.path().to_path_buf();
-        let directory = bridge.directory.clone();
-        assert!(extension.is_file());
-        assert!(directory.join("liveness.ts").is_file());
-        assert!(directory.join("subagents_bridge.ts").is_file());
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            assert_eq!(
-                std::fs::metadata(&directory).unwrap().permissions().mode() & 0o777,
-                0o700
-            );
-            assert_eq!(
-                std::fs::metadata(&extension).unwrap().permissions().mode() & 0o777,
-                0o600
-            );
-        }
-        let process_lease = Arc::clone(&bridge);
-        drop(bridge);
-        assert!(extension.is_file());
-        drop(process_lease);
-        assert!(!extension.exists());
-        assert!(!directory.exists());
-    }
-}
+mod tests;

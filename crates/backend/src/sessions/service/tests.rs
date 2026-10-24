@@ -2132,5 +2132,4 @@ mod unsubmitted_exact_stop {
     }
 }
 
-#[path = "tests/readiness_tests.rs"]
-mod readiness_tests;
+mod readiness;

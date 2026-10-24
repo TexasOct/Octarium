@@ -7,99 +7,55 @@ module renders typed state and dispatches commands. Pi process/protocol work
 belongs to `crates/pi/src/`; replayable projections and workspace identities
 belong to `crates/domain/src/`; file policy, retained sessions, persistence
 and neutral workspace contracts belong to `crates/backend/src/`. Theme
-tokens and retained GPUI editor/controller code stay in `crates/ui/src/`.
-See [Directory Structure](./directory-structure.md) for the six package owners.
-GPUI dock conversions and panel construction live in
-`crates/ui/src/ui/workspace/snapshot.rs`; follow
-[Workspace Dock Snapshot](./workspace-dock-snapshot-contract.md) for that boundary.
+definitions and tokens belong to `crates/ui-theme/src/`; feature-independent
+widgets belong to `crates/ui-component/src/`. The retained editor highlight
+adapter and its resource service belong to `crates/ui-syntax/src/editor.rs` and
+`editor/`, and docking/hosting belongs to `crates/ui-framework/src/`.
+See [Directory Structure](./directory-structure.md) for current package owners and
+[Workspace Dock Snapshot](./workspace-dock-snapshot-contract.md) for GPUI dock
+conversions and panel construction.
 
-Keep `minipi_ui::app::open_app(cx)` and its delegated `crate::ui::open_app(cx)`
-entry point. `crates/ui/src/ui.rs` is the facade and should contain module
-declarations and narrowly selected exports, not implementation. Keep child
+Feature crates own their application entry points and GPUI state. Each consumer
+depends on `minipi-ui-theme` and `minipi-component` directly and keeps any local
+`theme` alias; there is no shared facade crate to import through, and the
+implementations live only in `minipi-ui-theme` and `minipi-component`. Keep child
 modules private by default. Add `pub(super)` or `pub(crate)` only when a real
 sibling or crate-level caller requires it. Do not expose nested UI paths as
-public API.
+public API unless they are an intentional shared capability with real callers.
 
-## Target hierarchy
+## Shared UI ownership
+
+The shared implementation roots are below. Feature-internal module trees and
+their package owners are listed in [Directory Structure](./directory-structure.md).
 
 ```text
-crates/ui/src/
-├── ui.rs                         # facade and public open_app boundary
-└── ui/
-    ├── app.rs                    # AppView state and composition
-    ├── launch.rs                 # app startup, window options, close-handler setup
-    ├── shell.rs                  # shell module root
-    ├── shell/
-    │   ├── layout.rs             # outer shell regions and render composition
-    │   ├── chrome.rs             # title-bar placement, drag regions, native controls
-    │   ├── background.rs         # background events, catalog load, foreground drain
-    │   ├── close.rs              # file/session/window close sequencing and flush
-    │   ├── persistence.rs        # snapshot capture, restore coordination, scheduling
-    │   └── notices.rs            # floating error toasts, close decisions
-    ├── workspace.rs              # workspace module root
-    ├── workspace/
-    │   ├── navigator.rs          # projects and workspace navigation UI
-    │   ├── switch.rs             # prepare, confirm, commit, cancel transitions
-    │   ├── dock.rs               # recursive dock restore and panel registration
-    │   ├── dock/
-    │   │   ├── presentation.rs   # panel titles and resource-aware close controls
-    │   │   └── skin.rs           # Material dock/tab appearance over stock behavior
-    │   ├── snapshot.rs           # neutral snapshot / GPUI conversion and panel encoding
-    │   └── files.rs              # FilesSurface mounting and file panel coordination
-    ├── files.rs                  # Files surface, retained editor and panel facade
-    ├── files/
-    │   ├── editor.rs             # retained GPUI editor facade
-    │   ├── editor/
-    │   │   ├── controller.rs     # input, background I/O and close coordination
-    │   │   └── resource.rs       # retained input entity plus backend FileResource
-    │   ├── navigator.rs          # tree presentation and interaction
-    │   ├── panel.rs              # dock-facing editor panel
-    │   └── surface.rs            # file resource and panel coordination
-    ├── sessions.rs               # session UI module root
-    ├── sessions/
-    │   ├── catalog.rs            # session discovery and catalog presentation data
-    │   ├── sidebar.rs            # session rows, reorder, status and age presentation
-    │   ├── commands.rs           # shell-to-controller actions and panel sinks
-    │   ├── controller.rs         # SessionId command/lifecycle facade
-    │   ├── controller/
-    │   │   ├── backend.rs        # injected runtime adapter and worker spawning
-    │   │   ├── commands.rs       # command dispatch and feedback
-    │   │   ├── opening.rs        # independent saved history/catalog loading
-    │   │   ├── settings.rs       # model/thinking intent coordination
-    │   │   ├── runtime.rs        # runtime polling and generation checks
-    │   │   ├── lifecycle.rs      # stop, end, close and release transitions
-    │   │   └── projection.rs     # typed response/event projection
-    │   ├── resource.rs           # facade for backend's retained session state
-    │   ├── panel.rs              # dock-facing retained session panel facade
-    │   └── panel/
-    │       ├── transcript.rs     # transcript composition and virtualization
-    │       ├── presentation.rs   # cached display/source identities and exact-ID pairing
-    │       ├── information.rs    # common header/disclosure and section geometry
-    │       ├── content.rs        # typed detail payloads and selectable text
-    │       ├── tool_summary.rs   # bounded tool-family summaries
-    │       ├── scroller.rs       # feature-private adapter over the existing ListState
-    │       ├── rows.rs           # message, marker, diagnostic and streaming rows
-    │       ├── composer.rs       # draft, input and submission UI
-    │       ├── activity.rs       # session status indicator in Dock titles
-    │       └── extensions.rs     # extension dialogs and replies
-    ├── settings.rs               # appearance settings module root
-    ├── settings/
-    │   └── appearance.rs         # appearance selection and pending overrides
-    ├── components.rs             # shared widget module root
-    ├── components/
-    │   └── controls.rs           # repeated feature-agnostic notice actions
-    ├── test_support.rs           # test-only shared fixtures
-    └── test_support/
-        ├── app.rs                # themed app/window setup
-        ├── pi.rs                 # session summary test fixture
-        └── performance.rs        # GPUI-neutral performance counters/samples
+crates/
+├── theme/src/
+│   ├── lib.rs                    # theme definitions, tokens and registration
+│   ├── apply.rs                  # theme application
+│   ├── fonts.rs                  # retained font resolution
+│   ├── palette.rs                # palette derivation
+│   └── preset.rs                 # theme presets
+├── component/src/
+│   ├── lib.rs                    # shared component module declarations
+│   ├── controls.rs               # compact outline and icon actions
+│   ├── dialog.rs                 # dialog surfaces and confirmations
+│   ├── pane_tabs.rs              # pane headers and tabs
+│   ├── selection.rs              # selection registration and probes
+│   ├── selector.rs               # retained selectors
+│   ├── settings.rs               # shared settings action
+│   └── test_support.rs           # cfg(test) themed setup for component tests
+└── ui/src/
+    ├── lib.rs                    # residual declarations and transition reexports
+    ├── file_editor.rs            # editor adapter awaiting extraction
+    ├── panel.rs                  # panel adapter awaiting extraction
+    └── syntax.rs                 # GPUI syntax adapter awaiting extraction
 ```
 
-This tree shows the main production boundaries and reused test support. App,
-controller and panel tests stay with the UI implementation. Pure retained-session
-resource tests live under `crates/backend/src/sessions/resource/tests/`.
-File fixtures remain in UI's `app/tests.rs` because only the app integration tests
-consume them. Use `foo.rs` module roots with `foo/` children throughout owned
+App, controller and panel tests stay beside their implementation in their owning
+feature crates. Keep fixtures in the lowest actual reuse scope described by
+[Testing Guidelines](./testing-guidelines.md). Use `foo.rs` module roots with
+`foo/` children throughout owned
 source. Create a submodule when it isolates a cohesive concern, has meaningful
 callers, or enables focused tests. Avoid empty placeholder modules or moving code
 solely to hit a file-size target.
@@ -110,8 +66,8 @@ solely to hit a file-size target.
 - `shell` owns the application frame, platform chrome, global background events, close sequencing, and UI persistence orchestration. It does not decode raw Pi protocol or own filesystem containment.
 - `workspace` coordinates workspace navigation, dock state, and file surfaces. It consumes identities from `domain::workspace`, validated snapshots from `workspaces::dock`, open-tab registration from `workspaces::registry`, and file operations from `files`.
 - `sessions` coordinates session presentation and lifecycle. It consumes typed runtime/projection contracts from `pi` and `domain`; it must not duplicate protocol decoding.
-- `settings` owns appearance preference UI. Theme definitions and token ownership stay in `theme`.
-- `components` contains feature-agnostic widgets with multiple real call sites. A single-use widget stays with its feature until reuse is demonstrated. In the current tree, session status and shell notice chrome stay in their feature modules; `components/controls.rs` contains only a compact outline action with callers in shell, workspace, and sessions.
+- `settings` owns appearance preference UI. Theme definitions and token ownership stay in `minipi-ui-theme`.
+- `minipi-component` contains feature-agnostic widgets with multiple real call sites. A single-use widget stays with its feature until reuse is demonstrated. Session status and shell notice chrome stay in their feature modules; `component/src/controls.rs` owns shared compact outline and icon actions.
 - A Rust descendant may access its ancestor's private items; a sibling cannot. Moving `AppView` to `app.rs` changes that relationship. Keep fields private and define narrow accessors or grouped state contracts for cross-feature coordination. Methods defined in a child module need an explicit restricted visibility when called from its parent. Do not expose every field or add a forwarding method solely to mask a wrong boundary.
 - `test_support` exists only under test configuration and is not a production API.
 
@@ -121,7 +77,7 @@ Dependencies point from app/features to shared UI components and existing servic
 
 Font settings live in workspace UI's `settings/fonts.rs`, with the optional
 family model in `minipi-domain::settings::fonts` and live font resolution in
-`minipi-ui::theme::fonts`. Keep all four choices optional and use the retained
+`minipi_ui_theme::fonts`. Keep all four choices optional and use the retained
 searchable Select for the installed font catalogue. UI font changes apply to
 the theme, composer and Markdown; Terminal/File each resolve their own area.
 `theme::fonts::reading_family` shares the existing macOS Helvetica Neue
@@ -145,7 +101,7 @@ Current examples:
 - `shell/notices.rs::notice_bar` stays private to that module; only the derived background-input notice renders it now.
 
 The shell's notice surface is a floating toast stack, not an inline bar. `ShellState::notices` keeps entries oldest first; `push_banner` records an error and collapses a duplicate message already on the stack. `push_notice(NoticeKind::Info, ...)` records nonblocking reminders, including explicit file opens outside the current workspace. `AppView::render_toasts` renders the stack as the last child of the app root, absolutely anchored `bottom(spacing::LG)`/`right(spacing::LG)` at `px(380.)` wide (capped at `relative(0.92)`) with a `shape::PANEL` radius over `surface_container_high`, so no pane's `overflow_hidden` can clip it. Error toasts carry an error accent/CircleX; information toasts use primary/Info. Each has a compact ghost Close button that calls `ShellState::dismiss_notice`. An outstanding project-removal decision renders as the bottom card of the same stack with Retry/Cancel. `render_background_notice` and `render_session_close_decision` stay inline because they are state projections or blocking decisions, not accumulated errors. Do not reintroduce a single `banner: Option<String>`; that field is gone and the shell owns the stack.
-- `test_support::app::init_themed_app` is reused by app and dock tests. `test_support::pi::session_summary` supplies UI session fixtures, while `test_support::performance` supplies UI observations only in test builds. Backend resource tests own their independent neutral fixtures.
+- `crates/ui-component/src/test_support.rs::init_themed_app` is reused by controls and pane-tab tests. It stays under `#[cfg(test)]` and is not a cross-crate fixture API. Feature and backend tests own their own fixtures at their actual reuse scope.
 
 Do not add fake consumers to justify a shared module or create generic wrappers without repeated, meaningful project behavior.
 
@@ -275,7 +231,7 @@ drag reorder, menu zoom and restore, plus the existing app close/switch tests.
 
 One gear opens the stock Root-hosted settings dialog from the rail or, when
 collapsed, the conversation header. Cmd+, / Ctrl+, opens the same surface.
-`crates/settings-ui/src/view.rs` retains the selected section and syntax preview; its registered
+`crates/ui-settings/src/view.rs` retains the selected section and syntax preview; its registered
 builder resolves current appearance, locale and resource state on every render.
 Appearance, Code highlighting and Language use existing setters and the activated
 preference writer. Reset affects only the selected page. Scheduling is not durable
@@ -518,15 +474,34 @@ Use `snake_case` Rust module names that describe the responsibility, such as `ch
 
 ## Tests
 
-Place focused model and rendering tests with the implementation they verify. Keep app lifecycle, persistence ordering, workspace switching, native close, and cross-feature interaction tests at the shell/app integration boundary. Put shared fixtures in `test_support` only when multiple test modules genuinely reuse them.
+Test placement for new and relocated tests follows
+[Test organization](./testing-guidelines.md): unit tests are external child
+modules beside their owning implementation, package integration targets stay at
+`tests/<contract>.rs`, and helpers sit at the reuse scope that needs them. Keep
+app lifecycle, persistence ordering, workspace switching, native close, and
+cross-feature interaction tests at the shell/app composition boundary; keep each
+feature's public contract with that feature crate.
 
-Tests use normal Rust submodules. The sole `include!` exception is the member-relative `/tests/fixtures/session_performance_fixture.rs`, now owned by `crates/ui/tests/fixtures/`, included under an explicit `#[cfg(test)]` performance module in `sessions/controller/tests.rs`. This shares a pre-existing measurement fixture with its controller harness; it is not a production module or arbitrary test shard. `crates/ui/tests/ui_architecture.rs` scans all UI source files and permits only that exact expression and test scope. Its lexical checks do not substitute for Rust name resolution or native interaction tests. Cross-package test configuration and deferred rename compatibility follow [Directory Structure](./directory-structure.md).
+The sole `include!` exception remains the exact member-relative
+`/tests/fixtures/session_performance_fixture.rs` expression, included under an
+explicit `#[cfg(test)]` performance module in
+`crates/ui-sessions/src/controller/tests.rs` and read from
+`crates/ui-sessions/tests/fixtures/session_performance_fixture.rs`. It shares a
+pre-existing measurement fixture with that controller harness; it is not a
+production module or arbitrary test shard, and
+[Test organization](./testing-guidelines.md) records it as the only named
+exception. `crates/ui-framework/tests/ui_architecture.rs` scans all UI source
+files and permits only that exact expression and test scope. Its lexical checks
+do not substitute for Rust name resolution or native interaction tests. Cross-package
+test configuration and deferred rename compatibility follow
+[Directory Structure](./directory-structure.md).
 
 Follow the GPUI testing rules in `quality-guidelines.md`: avoid `use super::*` under `gpui_kit::*` wildcard imports when Rust's `#[test]` could be shadowed; honor render/paint frame boundaries; scope workspace-shell selectors by named product region; drive background tasks to an observable result with bounded waits. Preserve assertions when moving tests.
 
 ## Forbidden patterns
 
-- Growing `crates/ui/src/ui.rs` with feature implementation. Keep it as facade.
+- Reintroducing a catch-all UI facade crate, or a `theme`/`components` re-export
+  shim, instead of depending on the owning crate.
 - Making broad fields or nested modules public to bypass an unclear boundary.
 - Importing raw Pi protocol or JSON decoding into presentation modules.
 - Moving file containment, workspace identity, persistence schema, or theme ownership into UI modules.

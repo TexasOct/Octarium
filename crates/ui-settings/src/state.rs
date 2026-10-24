@@ -1,0 +1,153 @@
+use minipi_domain::settings::{
+    appearance::{AppearancePreference, ThemePreset},
+    fonts::{FontPreferences, FontTarget},
+    locale::LocalePreference,
+    syntax::SyntaxThemePreferences,
+};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SettingsPreferences {
+    pub appearance: AppearancePreference,
+    pub theme_preset: ThemePreset,
+    pub fonts: FontPreferences,
+    pub locale_override: Option<String>,
+    pub syntax: SyntaxThemePreferences,
+}
+
+#[derive(Clone, Debug)]
+pub enum SettingsIntent {
+    Appearance(AppearancePreference),
+    ThemePreset(ThemePreset),
+    Font(FontTarget, Option<String>),
+    ResetFonts,
+    Locale(LocalePreference),
+    SyntaxTheme { dark: bool, id: Option<String> },
+}
+
+/// Apply this snapshot to live UI and schedule through the existing writer.
+#[derive(Clone, Debug)]
+pub struct PreferenceChange {
+    pub intent: SettingsIntent,
+    pub preferences: SettingsPreferences,
+}
+
+#[derive(Default)]
+pub struct SettingsState {
+    preferences: SettingsPreferences,
+    pending: PendingOverrides,
+    pub error: Option<String>,
+    closing: bool,
+}
+
+impl SettingsState {
+    pub fn preferences(&self) -> &SettingsPreferences {
+        &self.preferences
+    }
+
+    pub fn set_closing(&mut self, closing: bool) {
+        self.closing = closing;
+    }
+
+    pub(crate) fn is_closing(&self) -> bool {
+        self.closing
+    }
+
+    /// Early choices, including explicit System/inherit, win over late loads.
+    pub fn adopt(&mut self, mut loaded: SettingsPreferences) {
+        self.pending.merge(&mut loaded);
+        self.preferences = loaded;
+    }
+
+    pub fn select(&mut self, intent: SettingsIntent) -> Option<PreferenceChange> {
+        if self.closing {
+            return None;
+        }
+        let mut preferences = self.preferences.clone();
+        apply(&mut preferences, &intent);
+        if !preferences.fonts.is_valid() || !preferences.syntax.is_valid() {
+            return None;
+        }
+        self.preferences = preferences.clone();
+        self.pending.record(&intent, &preferences);
+        Some(PreferenceChange {
+            intent,
+            preferences,
+        })
+    }
+
+    pub fn save_failed(&mut self, error: String) {
+        self.error = Some(error);
+    }
+}
+
+#[derive(Default)]
+struct PendingOverrides {
+    appearance: Option<AppearancePreference>,
+    preset: Option<ThemePreset>,
+    fonts: [Option<Option<String>>; 4],
+    locale: Option<Option<String>>,
+    syntax: [Option<Option<String>>; 2],
+}
+
+impl PendingOverrides {
+    fn record(&mut self, intent: &SettingsIntent, preferences: &SettingsPreferences) {
+        match intent {
+            SettingsIntent::Appearance(value) => self.appearance = Some(*value),
+            SettingsIntent::ThemePreset(value) => self.preset = Some(*value),
+            SettingsIntent::Font(target, _) => {
+                self.fonts[target.index()] =
+                    Some(preferences.fonts.get(*target).map(str::to_owned));
+            }
+            SettingsIntent::ResetFonts => self.fonts = std::array::from_fn(|_| Some(None)),
+            SettingsIntent::Locale(_) => self.locale = Some(preferences.locale_override.clone()),
+            SettingsIntent::SyntaxTheme { dark, id } => {
+                self.syntax[usize::from(*dark)] = Some(id.clone())
+            }
+        }
+    }
+
+    fn merge(&self, preferences: &mut SettingsPreferences) {
+        if let Some(value) = self.appearance {
+            preferences.appearance = value;
+        }
+        if let Some(value) = self.preset {
+            preferences.theme_preset = value;
+        }
+        for target in FontTarget::ALL {
+            if let Some(value) = &self.fonts[target.index()] {
+                preferences.fonts.set(target, value.clone());
+            }
+        }
+        if let Some(value) = &self.locale {
+            preferences.locale_override = value.clone();
+        }
+        if let Some(value) = &self.syntax[0] {
+            preferences.syntax.light = value.clone();
+        }
+        if let Some(value) = &self.syntax[1] {
+            preferences.syntax.dark = value.clone();
+        }
+    }
+}
+
+fn apply(preferences: &mut SettingsPreferences, intent: &SettingsIntent) {
+    match intent {
+        SettingsIntent::Appearance(value) => preferences.appearance = *value,
+        SettingsIntent::ThemePreset(value) => preferences.theme_preset = *value,
+        SettingsIntent::Font(target, family) => preferences.fonts.set(*target, family.clone()),
+        SettingsIntent::ResetFonts => preferences.fonts = FontPreferences::default(),
+        SettingsIntent::Locale(value) => {
+            preferences.locale_override = value.persisted_override().map(str::to_owned);
+        }
+        SettingsIntent::SyntaxTheme { dark, id } => {
+            if *dark {
+                preferences.syntax.dark = id.clone();
+            } else {
+                preferences.syntax.light = id.clone();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

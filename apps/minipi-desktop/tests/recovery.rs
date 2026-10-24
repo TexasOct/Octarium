@@ -1,9 +1,9 @@
-use minipi_app_ui::ports::{StartupPort, StartupRecovery};
 use minipi_backend::{
     app::{AppServices, StartupConfig},
     persistence::*,
 };
 use minipi_desktop::startup::{LocalStartup, LocalStartupRecovery};
+use minipi_ui_app::ports::{StartupPort, StartupRecovery};
 use std::time::{Duration, Instant};
 
 #[test]
@@ -85,7 +85,7 @@ fn no_repair_and_repaired_pair_keep_original_writer_admission_and_retirement() {
 
 #[test]
 fn retained_activated_writer_cannot_gain_different_repaired_store_layout_authority() {
-    use minipi_app_ui::client::{
+    use minipi_ui_app::client::{
         ClientPreferencesWriter, WorkspaceCapture, WorkspaceCaptureWriter, WorkspaceLayoutCapture,
     };
     let original = tempfile::tempdir().unwrap();
@@ -161,7 +161,7 @@ fn retained_activated_writer_cannot_gain_different_repaired_store_layout_authori
 
 #[test]
 fn existing_owner_recovery_returns_same_activated_writer_sequence() {
-    use minipi_app_ui::client::ClientPreferencesWriter;
+    use minipi_ui_app::client::ClientPreferencesWriter;
     let dir = tempfile::tempdir().unwrap();
     let services = AppServices::from_config(StartupConfig {
         metadata_path: dir.path().join("metadata.json"),

@@ -20,9 +20,4 @@ pub use dock::strip::DockTabStrip;
 pub use identity::{HostScope, PanelKey, PanelKind};
 pub use panel::{PanelPresentation, PanelRegistration};
 pub use registry::{PanelFactory, PanelRegistry};
-pub use snapshot::{dock_from_gpui, dock_to_gpui};
-
-#[cfg(test)]
-use minipi_backend::{files, workspaces};
-#[cfg(test)]
-use minipi_domain as domain;
+pub use snapshot::{dock_from_gpui, dock_to_gpui, encode_panel_state};

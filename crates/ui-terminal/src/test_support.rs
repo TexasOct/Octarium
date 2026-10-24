@@ -1,0 +1,111 @@
+//! Terminal runtime double shared by this crate's unit-test modules.
+use crate::runtime::{TerminalRuntime, TerminalSize};
+use alacritty_terminal::{
+    Term,
+    event::{Event, EventListener},
+    term::Config,
+    vte::ansi::Rgb,
+};
+use std::{
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+    time::Instant,
+};
+
+pub(crate) struct Events;
+impl EventListener for Events {
+    fn send_event(&self, _: Event) {}
+}
+pub(crate) struct Fixture {
+    term: Mutex<Term<Events>>,
+    closing: AtomicBool,
+    reaped: AtomicBool,
+    requests: AtomicUsize,
+    changed: AtomicBool,
+    shutdown_deadlines: Mutex<Vec<Instant>>,
+    shutdown_failure: Mutex<Option<String>>,
+}
+impl Fixture {
+    pub(crate) fn new() -> Self {
+        Self {
+            term: Mutex::new(Term::new(
+                Config::default(),
+                &TerminalSize::default(),
+                Events,
+            )),
+            closing: AtomicBool::new(false),
+            reaped: AtomicBool::new(false),
+            requests: AtomicUsize::new(0),
+            changed: AtomicBool::new(false),
+            shutdown_deadlines: Mutex::new(Vec::new()),
+            shutdown_failure: Mutex::new(None),
+        }
+    }
+    pub(crate) fn reap(&self) {
+        self.reaped.store(true, Ordering::SeqCst);
+    }
+    pub(crate) fn closing(&self) -> bool {
+        self.closing.load(Ordering::SeqCst)
+    }
+    pub(crate) fn requests(&self) -> usize {
+        self.requests.load(Ordering::SeqCst)
+    }
+    pub(crate) fn mark_changed(&self) {
+        self.changed.store(true, Ordering::SeqCst);
+    }
+    pub(crate) fn shutdown_deadlines(&self) -> Vec<Instant> {
+        self.shutdown_deadlines.lock().unwrap().clone()
+    }
+    pub(crate) fn fail_shutdown(&self, failure: &str) {
+        *self.shutdown_failure.lock().unwrap() = Some(failure.into());
+    }
+}
+impl TerminalRuntime for Fixture {
+    type Events = Events;
+    fn with_term<T>(&self, read: impl FnOnce(&mut Term<Events>) -> T) -> T {
+        read(&mut self.term.lock().unwrap())
+    }
+    fn take_changed(&self) -> bool {
+        self.changed.swap(false, Ordering::SeqCst)
+    }
+    fn title(&self) -> String {
+        String::new()
+    }
+    fn set_default_colors(&self, _: Rgb, _: Rgb) {}
+    fn default_color(_: usize, defaults: [Rgb; 2]) -> Rgb {
+        defaults[0]
+    }
+    fn error(&self) -> Option<String> {
+        None
+    }
+    fn exited(&self) -> bool {
+        self.reaped.load(Ordering::SeqCst)
+    }
+    fn cleanup_finished(&self) -> bool {
+        self.reaped.load(Ordering::SeqCst)
+    }
+    fn write(&self, _: Vec<u8>) -> Result<(), String> {
+        Ok(())
+    }
+    fn resize(&self, _: TerminalSize) -> Result<(), String> {
+        Ok(())
+    }
+    fn request_shutdown(&self) {
+        self.requests.fetch_add(1, Ordering::SeqCst);
+        self.closing.store(true, Ordering::SeqCst);
+    }
+    fn shutdown_until(&self, deadline: Instant) -> Result<(), String> {
+        self.shutdown_deadlines.lock().unwrap().push(deadline);
+        self.request_shutdown();
+        if let Some(failure) = self.shutdown_failure.lock().unwrap().clone() {
+            return Err(failure);
+        }
+        if self.cleanup_finished() {
+            Ok(())
+        } else {
+            Err("not reaped".into())
+        }
+    }
+}

@@ -13,6 +13,3 @@ pub mod provenance;
 pub mod subagents;
 
 pub use prompt::{DraftMode, PromptImage};
-
-#[cfg(test)]
-mod tests;

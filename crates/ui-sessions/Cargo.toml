@@ -1,0 +1,31 @@
+[package]
+name = "minipi-ui-sessions"
+version.workspace = true
+edition.workspace = true
+
+[features]
+# Exposes retained-view test probes to dependent feature crates under `cfg(test)`.
+test-support = ["minipi-ui-message/test-support"]
+
+[dependencies]
+minipi-component.workspace = true
+minipi-ui-message.workspace = true
+minipi-ui-theme.workspace = true
+minipi-ui-framework.workspace = true
+minipi-ui-text.workspace = true
+minipi-api.workspace = true
+minipi-domain.workspace = true
+minipi-i18n.workspace = true
+gpui-kit.workspace = true
+base64.workspace = true
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff"] }
+serde_json.workspace = true
+
+[dev-dependencies]
+minipi-ui-message = { workspace = true, features = ["test-support"] }
+anyhow.workspace = true
+minipi-test-support = { workspace = true, features = ["ui"] }
+minipi-backend = { workspace = true, features = ["test-support"] }
+minipi-pi.workspace = true
+gpui-kit = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true

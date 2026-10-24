@@ -4,6 +4,9 @@ pub mod diagnostics;
 pub mod format;
 pub mod message;
 
+#[cfg(test)]
+mod test_support;
+
 use catalog::Catalog;
 use message::{MessageId, UiText, UiValue};
 use minipi_domain::settings::locale::SupportedLocale;

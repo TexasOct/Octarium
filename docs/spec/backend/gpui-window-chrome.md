@@ -2,7 +2,7 @@
 
 ## Scope
 
-Use this contract when changing native window options or shell controls in `crates/shell-ui/src/chrome.rs` and `crates/shell-ui/src/view.rs`. The shell owns the workspace controls inside the center resizable column; Dock tabs stay with their panes. The unified HTML reference is `docs/previews/index.html` with `workspace-m3.css`.
+Use this contract when changing native window options or shell controls in `crates/ui-shell/src/chrome.rs` and `crates/ui-shell/src/view.rs`. The shell owns the workspace controls inside the center resizable column; Dock tabs stay with their panes. The unified HTML reference is `docs/previews/index.html` with `workspace-m3.css`.
 
 The project currently locks `gpui-kit`, `gpui-component` and registry `gpui-base`
 to 0.7.0, and `gpui-pre` to 0.3.7. Preserve the exact UI dev dependency with

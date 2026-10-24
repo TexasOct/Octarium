@@ -276,7 +276,7 @@ Pinned Base 0.7.0 keeps general parsed blocks and its built-in block renderer pr
 
 ### Live language changes
 
-`minipi-app-ui::AppView::new` requires a host-supplied callable system-locale
+`minipi-ui-app::AppView::new` requires a host-supplied callable system-locale
 resolver. Desktop supplies fresh OS discovery through its local composition;
 App has no direct concrete Backend dependency. `preference_locale` applies the
 explicit persisted preference first, calling the injected resolver only for
@@ -305,6 +305,60 @@ An empty successful AXWindows result does not prove a missing application window
 Information sections expose actual Input, Output and Detail content. Omit secondary metadata headings, envelopes and metadata-only visual gaps, including the Structured details fallback label. Keep authored JSON, complete Skill content and primary unknown/custom payloads. An unproven primary envelope appears once; independent metadata details must not become another visible payload.
 
 This is a presentation rule. Preserve `NormalizedMessage.raw`, `.details`, content blocks, resource history and source mappings. Omitted original messages still retain their boundaries so information groups cannot merge across a hidden record. Typed session-name metadata continues to use its guarded domain path without becoming a stream row.
+
+### Capturing stream/abort lifecycle diagnostics
+
+Launch MiniPi from a terminal to capture its application stderr. From the repository
+root, use `cargo run --locked --bin minipi-ui 2>minipi-runtime.stderr.log`; for an
+installed macOS app use `/Applications/MiniPi.app/Contents/MacOS/minipi-ui 2>minipi-runtime.stderr.log`
+(adjust the installation path).
+A Linux installation can use `minipi-ui 2>minipi-runtime.stderr.log`.
+Capture from startup through the fault and stop/release. GUI launches do not
+provide a guaranteed persistent capture location. No setting or SDK change is required.
+
+The file may contain other stderr output. Extract the structured records with:
+
+```sh
+jq -Rc 'fromjson? | select(.diagnostic == "minipi.runtime")' minipi-runtime.stderr.log
+```
+
+Each JSON record has `diagnostic`, `timestamp_ms` (wall clock), `elapsed_ms`
+(monotonic time since the first diagnostic envelope in this host process),
+`host_pid`, `session`, `generation`, and `fields`. Correlate by
+`host_pid/session/generation`, then by time and recognized `gui-N` request IDs.
+Wall clock can jump; elapsed time is local to one process. `fields.event` identifies
+lifecycle metadata (`agent_start/end/settled`, message end, compaction, retry,
+get_state), commands (`command_admission`, `command_write`), process spawn/exit
+and stop requests/results, or accepted cancellation. `fields.stage` distinguishes
+`stdout_received`, `supervisor_stale_discard`, `service_rejected`,
+`resource_rejected` and `resource_applied`; rejections include a fixed reason,
+and application includes runtime `before`/`after` labels. Application records
+can also originate from synthetic events and alone do not prove stdout receipt.
+Command admission is an attempt before queue delivery; command write reports
+success and duration at stdin, not provider HTTP timing.
+
+Selected fields include stop reason/error presence, retry attempt/delay, compaction
+aborted/will-retry, get_state booleans/counts, exit code/forced status, child PID,
+and the actual cached launch paths/Node/Pi versions at spawn. Unknown/custom
+launch identity may be null. Messages, tool arguments/results, raw provider errors,
+stacks, environment values and full get_state bodies are excluded. Local paths
+and session IDs remain identifying metadata. `abort_signal_aborted=null` means
+unobservable, never false; RPC does not expose provider attempts or internal signals.
+`agent_end` and message errors do not settle runtime state; `agent_settled` does.
+Cancellation sources identify an observed entry point, not the ultimate UI or
+provider cause.
+
+Delivery is best effort: one detached standard-library writer serves a process-wide
+queue of **256 pending records plus at most one being written**. Producers only
+try to enqueue; a full/disconnected queue drops new records silently. Writer startup
+failure disables the sink; a write error ends the writer and subsequent records
+are discarded. No retry, dropped-record counter, flush guarantee or shutdown join
+is provided. A slow or permanently blocked stderr can lose any later lifecycle
+record, including settlement and exit, and shutdown may discard queued records.
+Missing diagnostics are therefore not evidence that an event did not happen.
+The bound counts records, not bytes; callers must keep metadata small and payload-free.
+Serialization and stderr IO run on the writer; runtime admission, stdout forwarding,
+settlement application, stop/reap and process shutdown never wait for that IO.
 
 ## 4. Validation and error matrix
 

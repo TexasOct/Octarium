@@ -13,7 +13,8 @@ pub use dock::{
     decode_panel_payload, encode_panel_payload,
 };
 pub use identity::{
-    IdentityError, ProjectId, WorkspaceFileId, WorkspaceId, WorkspaceTabKey, WorkspaceTerminalId,
+    AgentIdentity, IdentityError, LegacyAgentIdentity, ProjectId, WorkspaceFileId, WorkspaceId,
+    WorkspaceTabKey, WorkspaceTerminalId,
 };
 pub use layout::{
     DOCK_STATE_VERSION, DockSidePlacement, DockSnapshot, PanelSnapshot, PanelSnapshotInfo,

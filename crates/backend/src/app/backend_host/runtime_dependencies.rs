@@ -194,7 +194,7 @@ impl Default for RuntimeDependencies {
 pub(super) struct BoxedRuntimeAdapter(Box<dyn RuntimeAdapter>);
 
 #[cfg(test)]
-mod custody_tests;
+mod tests;
 
 impl RuntimeAdapter for BoxedRuntimeAdapter {
     fn reserve_queue_response_custody(&mut self, id: &SessionId, generation: u64) -> bool {

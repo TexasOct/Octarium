@@ -53,7 +53,7 @@ These are recommendations, not already implemented product guarantees.
 | Non-Unix terminal environment returns an explicit unsupported error | [terminal environment](../../../crates/backend/src/terminal/environment.rs) | Windows feature parity requires real implementation and acceptance. |
 | Default session discovery reads HOME | [history index](../../../crates/pi/src/history/index.rs) | Add Windows home discovery and verify the same Pi data root is used throughout. |
 | UI persistence has platform branches and environment overrides | [store](../../../crates/backend/src/persistence/store.rs) | Retain existing storage identities; no writes under installation directories. |
-| Bridge scripts, localization, syntax assets already have embedded sources | [bridge](../../../crates/pi/src/process/liveness_bridge.rs), [catalog](../../../crates/i18n/src/catalog.rs), [syntax](../../../crates/syntax/src/bundled.rs) | Verify release-mode installed resource behavior, including bridge extraction. |
+| Bridge scripts, localization, syntax assets already have embedded sources | [bridge](../../../crates/pi/src/process/liveness_bridge.rs), [catalog](../../../crates/i18n/src/catalog.rs), [syntax](../../../crates/ui-syntax/src/bundled.rs) | Verify release-mode installed resource behavior, including bridge extraction. |
 | GPUI tests use virtual windows | README | Native installation, rendering, focus, clipboard, and terminal acceptance remain necessary. |
 
 GPUI Kit advertises all three desktop platforms, but its versioned README does

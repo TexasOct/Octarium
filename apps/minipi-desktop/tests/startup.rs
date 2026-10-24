@@ -1,6 +1,6 @@
-use minipi_app_ui::ports::StartupPort;
 use minipi_backend::app::{AppServices, StartupConfig};
 use minipi_desktop::startup::LocalStartup;
+use minipi_ui_app::ports::StartupPort;
 #[test]
 fn unselected_startup_activates_without_process_directory_scope() {
     let dir = tempfile::tempdir().unwrap();
@@ -17,8 +17,8 @@ fn unselected_startup_activates_without_process_directory_scope() {
 }
 #[test]
 fn activation_failure_keeps_legacy_resources_and_error() {
-    use minipi_app_ui::client::ClientPreferencesWriter;
-    use minipi_app_ui::client::ClientWriteEvents;
+    use minipi_ui_app::client::ClientPreferencesWriter;
+    use minipi_ui_app::client::ClientWriteEvents;
     let dir = tempfile::tempdir().unwrap();
     let blocked = dir.path().join("blocked");
     std::fs::write(&blocked, "not a directory").unwrap();
@@ -39,7 +39,7 @@ fn activation_failure_keeps_legacy_resources_and_error() {
     assert!(
         result
             .writer
-            .schedule_preferences(minipi_app_ui::client::Preferences {
+            .schedule_preferences(minipi_ui_app::client::Preferences {
                 appearance: defaults.appearance,
                 theme_preset: defaults.theme_preset,
                 locale_override: None
@@ -58,7 +58,7 @@ fn activation_failure_keeps_legacy_resources_and_error() {
     assert!(
         result
             .writer
-            .schedule_navigation(minipi_app_ui::client::Navigation {
+            .schedule_navigation(minipi_ui_app::client::Navigation {
                 project_order: vec![],
                 workspace_order: vec![],
                 active_workspace: None
@@ -69,7 +69,7 @@ fn activation_failure_keeps_legacy_resources_and_error() {
 
 #[test]
 fn original_coordinator_shutdown_refuses_new_admission() {
-    use minipi_app_ui::{client::ClientPreferencesWriter, ports::StartupPort};
+    use minipi_ui_app::{client::ClientPreferencesWriter, ports::StartupPort};
     let dir = tempfile::tempdir().unwrap();
     let mut result = LocalStartup(AppServices::from_config(StartupConfig {
         metadata_path: dir.path().join("metadata.json"),
@@ -87,7 +87,7 @@ fn original_coordinator_shutdown_refuses_new_admission() {
     assert!(
         result
             .writer
-            .schedule_navigation(minipi_app_ui::client::Navigation {
+            .schedule_navigation(minipi_ui_app::client::Navigation {
                 project_order: vec![],
                 workspace_order: vec![],
                 active_workspace: None

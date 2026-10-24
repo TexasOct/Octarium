@@ -5,7 +5,7 @@ use minipi_backend::{
     persistence::{DraftSourceState, DraftStore, FileDraft},
 };
 use minipi_domain::workspace::{WorkspaceFileId, WorkspaceId};
-use minipi_files_ui::client::*;
+use minipi_ui_files::client::*;
 use std::sync::{Arc, Mutex, mpsc};
 
 pub struct LocalFileFactory {
@@ -29,9 +29,9 @@ impl crate::startup::NativeStartupResources {
     pub fn directory_service(
         &self,
         workspace: &minipi_api::WorkspaceKey,
-    ) -> Result<minipi_files_ui::WorkspaceService, String> {
+    ) -> Result<minipi_ui_files::WorkspaceService, String> {
         let factory = self.file_factory(workspace)?;
-        Ok(minipi_files_ui::WorkspaceService::new(
+        Ok(minipi_ui_files::WorkspaceService::new(
             workspace.workspace.clone(),
             move |path| {
                 factory
@@ -40,7 +40,7 @@ impl crate::startup::NativeStartupResources {
                     .map(|nodes| {
                         nodes
                             .into_iter()
-                            .map(|node| minipi_files_ui::WorkspaceNode {
+                            .map(|node| minipi_ui_files::WorkspaceNode {
                                 name: node.name,
                                 relative_path: node.relative_path,
                                 is_directory: node.is_directory,
@@ -51,10 +51,10 @@ impl crate::startup::NativeStartupResources {
                             .collect()
                     })
                     .map_err(|error| match error {
-                        WorkspaceError::Denied => minipi_files_ui::WorkspaceError::Denied,
-                        WorkspaceError::Missing => minipi_files_ui::WorkspaceError::Missing,
+                        WorkspaceError::Denied => minipi_ui_files::WorkspaceError::Denied,
+                        WorkspaceError::Missing => minipi_ui_files::WorkspaceError::Missing,
                         WorkspaceError::Unreadable(detail) => {
-                            minipi_files_ui::WorkspaceError::Unreadable(detail)
+                            minipi_ui_files::WorkspaceError::Unreadable(detail)
                         }
                     })
             },

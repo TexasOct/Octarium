@@ -170,12 +170,12 @@ An index stat-cache change is separate from a changed staged blob; never restore
 an older index over concurrent staging. Do not attribute a disappearance from
 timing alone.
 
-An isolated fixture needs rebuilt desktop and UI package artifacts. A shared
+An isolated fixture needs rebuilt desktop package artifacts. A shared
 Cargo target can reuse the normal application despite source-copy hooks. Clone
 dependency artifacts into a private target and invalidate the exact
-`minipi-desktop` and `minipi-ui` package artifacts there, including their own
-`debug/build/` directories when present. Check the fixture switch in the resulting
-binary before native capture. Keep the normal product target intact. Build
+`minipi-desktop` package artifacts there (the package whose bin target is
+`minipi-ui`), including their own `debug/build/` directories when present. Check
+the fixture switch in the resulting binary before native capture. Keep the normal product target intact. Build
 success alone does not establish which source ran. Package and target ownership
 follow [Directory Structure](./directory-structure.md).
 
@@ -192,6 +192,11 @@ the entry, and return an explicit skip path when it does not.
 ---
 
 ## Testing Requirements
+
+Where tests, test helpers and fixture data live is governed separately by
+[Test organization](./testing-guidelines.md). The requirements below keep their
+own scope: runtime behavior, GPUI frame and action boundaries, and behavior
+assertions rather than appearance descriptions.
 
 ### Include test builds in Rust warning cleanup and module moves
 

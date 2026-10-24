@@ -1,0 +1,58 @@
+//! Desktop supplies the concrete PTY adapter. Cleanup must observe actual runtime completion.
+use alacritty_terminal::{Term, event::EventListener, vte::ansi::Rgb};
+use std::{path::Path, sync::Arc, time::Instant};
+mod absent;
+pub use absent::{NoTerminalEvents, NoTerminalRuntime};
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TerminalSize {
+    pub rows: u16,
+    pub columns: u16,
+    pub cell_width: u16,
+    pub cell_height: u16,
+}
+
+impl Default for TerminalSize {
+    fn default() -> Self {
+        Self {
+            rows: 24,
+            columns: 80,
+            cell_width: 8,
+            cell_height: 18,
+        }
+    }
+}
+
+impl alacritty_terminal::grid::Dimensions for TerminalSize {
+    fn total_lines(&self) -> usize {
+        self.rows as usize
+    }
+    fn screen_lines(&self) -> usize {
+        self.rows as usize
+    }
+    fn columns(&self) -> usize {
+        self.columns as usize
+    }
+}
+
+pub trait TerminalFactory: Send + 'static {
+    type Runtime: TerminalRuntime;
+    fn spawn(self, root: &Path) -> Result<Arc<Self::Runtime>, String>;
+}
+pub trait TerminalRuntime: Send + Sync + 'static {
+    type Events: EventListener;
+    fn with_term<T>(&self, read: impl FnOnce(&mut Term<Self::Events>) -> T) -> T;
+    fn take_changed(&self) -> bool;
+    fn title(&self) -> String;
+    fn set_default_colors(&self, foreground: Rgb, background: Rgb);
+    fn default_color(index: usize, defaults: [Rgb; 2]) -> Rgb;
+    fn error(&self) -> Option<String>;
+    fn exited(&self) -> bool;
+    fn cleanup_finished(&self) -> bool;
+    fn write(&self, bytes: Vec<u8>) -> Result<(), String>;
+    fn resize(&self, size: TerminalSize) -> Result<(), String>;
+    fn request_shutdown(&self);
+    fn shutdown_until(&self, deadline: Instant) -> Result<(), String>;
+}
+
+#[cfg(test)]
+mod tests;

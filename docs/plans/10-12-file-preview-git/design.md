@@ -1,6 +1,6 @@
 # File highlighting, preview and Git observation design
 
-Status: ready for final planning review. All product decisions are resolved in `prd.md`; this document defines implementation boundaries and required evidence, not completed runtime behavior.
+Status at 2026-10-23: this parent remains active with final integration acceptance open. Preview has partial Markdown/Mermaid delivery and is archived at the user’s request, with remaining acceptance open; Git remains active planning. Historical language-resource archive evidence is missing. The boundaries below define required behavior/evidence, not completed runtime acceptance.
 
 ## Ownership
 
@@ -99,6 +99,6 @@ flowchart LR
 
 Preserve current UTF-8 / size / logical-line admission, canonical editor identity, file save/conflict handling and neutral dock persistence. Additive view preferences must tolerate absent data in existing snapshots.
 
-The three child tasks are `10-12-file-language-resources`, `10-12-file-preview-rendering` and `10-12-git-readonly-tracking`. Language resources precede preview. Git backend reads can be developed independently; integrate Git UI after the first two deliveries because sidebar/dock/persistence surfaces overlap. This parent owns AC17 and the final cross-delivery review.
+The three child tasks are `10-12-file-language-resources`, `10-12-file-preview-rendering` and `10-12-git-readonly-tracking`. Language resources precede preview. Git backend reads can be developed independently; integrate Git UI after the first two deliveries because sidebar/dock/persistence surfaces overlap. Preview archive status does not close its remaining acceptance or block independent Git backend preparation. This parent owns AC17 and the final cross-delivery review.
 
 Implementation checkpoints verify selected library versions, compatible grammar licenses, PNG/font fidelity and installed Git capabilities. Failures remain genuine failed checkpoints; they do not authorize replacing requested behavior with source-only diagrams or synthetic Git snapshots. If a checkpoint changes product scope, return to design review; a library/API fix preserving scope can proceed within the accepted plan.

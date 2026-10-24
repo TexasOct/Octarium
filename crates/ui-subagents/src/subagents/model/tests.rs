@@ -1,0 +1,134 @@
+use super::*;
+fn node(id: &str, label: &str, kind: SubagentNodeKind, nested: Vec<SubagentNode>) -> SubagentNode {
+    SubagentNode {
+        id: id.into(),
+        label: label.into(),
+        kind,
+        state: SubagentState::Running,
+        started_at: None,
+        updated_at: None,
+        ended_at: None,
+        activity: None,
+        host_step: None,
+        children: nested,
+    }
+}
+#[test]
+fn observation_copy_prefers_messages_and_preserves_literal_fallback() {
+    let mut inspection: ObservationInspection = ObservationInspection {
+        history: None,
+        source: "exact widget source".into(),
+        reply: serde_json::from_value(serde_json::json!({
+            "kind":"minipi.subagents.inspect-reply", "version":1, "requestId":"copy",
+            "target":{"ownerSessionUuid":"owner", "providerId":"provider",
+                "runId":"run", "nodeId":"child", "epoch":"epoch"}, "revision":1,
+            "messages":[{"role":"assistant", "kind":"text", "text":"structured 😀"},
+                {"role":"tool", "kind":"toolResult", "text":"tool evidence"}],
+            "transcript":"  conflicting literal 😀 \n",
+            "fields":{"task":"absent", "transcript":"available", "output":"absent"},
+            "truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false}
+        }))
+        .unwrap(),
+    };
+    assert_eq!(
+        observation_source(&inspection, DetailTab::Transcript).as_deref(),
+        Some("structured 😀\n\ntool evidence")
+    );
+    inspection.reply.messages.clear();
+    assert_eq!(
+        observation_source(&inspection, DetailTab::Transcript).as_deref(),
+        Some("  conflicting literal 😀 \n")
+    );
+    inspection.reply.transcript = None;
+    assert_eq!(observation_source(&inspection, DetailTab::Transcript), None);
+}
+
+#[test]
+fn child_identity_is_scoped_and_single_step_fold_does_not_duplicate_nodes() {
+    let fixture: SubagentSnapshot = serde_json::from_value(serde_json::json!({
+        "kind":"pi-subagents.async-status-snapshot", "version":1, "generatedAt":1,
+        "caps":{"maxRuns":20,"maxChildrenPerNode":8,"maxDepth":3,"maxStringLength":160,"maxSerializedBytes":32768},
+        "omitted":{"runs":0,"children":0,"byteLimitExceeded":false},"runs":[]
+    })).unwrap();
+    let mut snapshot = fixture;
+    snapshot.runs = vec![
+        node(
+            "one",
+            "one",
+            SubagentNodeKind::Subagent,
+            vec![node("step:0", "one", SubagentNodeKind::Step, vec![])],
+        ),
+        node(
+            "two",
+            "two",
+            SubagentNodeKind::Workflow,
+            vec![node("step:0", "different", SubagentNodeKind::Step, vec![])],
+        ),
+        node(
+            "three",
+            "three",
+            SubagentNodeKind::Workflow,
+            vec![node("step:0", "different", SubagentNodeKind::Step, vec![])],
+        ),
+    ];
+    let result = rows(&snapshot, &HashSet::new());
+    assert_eq!(result.len(), 5);
+    assert_ne!(result[2].key, result[4].key);
+    assert_eq!(result[2].run, "two");
+    assert_eq!(result[4].run, "three");
+    let collapsed = HashSet::from([result[1].key.clone()]);
+    assert_eq!(rows(&snapshot, &collapsed).len(), 4);
+    snapshot.runs[0].children[0].state = SubagentState::Failed;
+    assert_eq!(rows(&snapshot, &HashSet::new()).len(), 6);
+}
+
+#[test]
+fn folded_step_preserves_supplied_activity_without_adding_parent_counts() {
+    let mut child = node(
+        "step:0",
+        "Build",
+        SubagentNodeKind::Step,
+        vec![node("next", "Check", SubagentNodeKind::Step, vec![])],
+    );
+    child.activity = Some(
+        serde_json::from_value(
+            serde_json::json!({"turnCount":5,"toolCount":2,"currentTool":"cargo"}),
+        )
+        .unwrap(),
+    );
+    let mut parent = node("run", "Build", SubagentNodeKind::Subagent, vec![child]);
+    parent.activity =
+        Some(serde_json::from_value(serde_json::json!({"turnCount":7,"state":"working"})).unwrap());
+    let folded = activity(&parent).unwrap();
+    assert_eq!(folded.turn_count, Some(7));
+    assert_eq!(folded.tool_count, Some(2));
+    assert_eq!(folded.current_tool.as_deref(), Some("cargo"));
+    assert_eq!(folded.state.as_deref(), Some("working"));
+    assert_eq!(children(&parent).len(), 1);
+}
+
+#[test]
+fn copy_uses_validated_batch_active_branch_and_original_unknown_records() {
+    use serde_json::json;
+    let records = json!([
+        {"type":"message","id":"root","parentId":null,"message":{"role":"user","content":"original"}},
+        {"type":"message","id":"abandoned","parentId":"root","message":{"role":"user","content":"excluded"}},
+        {"type":"future","id":"selected","parentId":"root","opaque":{"preserve":[1,true,"literal"]}}
+    ]);
+    let mut inspection = SubagentInspection {
+        source: "wire tail".into(),
+        reply: serde_json::from_value(json!({"kind":"pi-subagents.inspect-reply","version":1,
+            "requestId":"copy","asyncId":"run","messages":[]}))
+        .unwrap(),
+        history: Some(minipi_pi::history::entry::decode_history_batch(
+            json!({"entries":records,"leafId":"selected"}),
+        )),
+    };
+    assert_eq!(
+        source(&inspection, DetailTab::Transcript),
+        Some(format!("{}\n{}", records[0], records[2]))
+    );
+    let duplicate = inspection.history.as_ref().unwrap().entries[0].clone();
+    inspection.history.as_mut().unwrap().entries.push(duplicate);
+    assert_eq!(source(&inspection, DetailTab::Transcript), None);
+}

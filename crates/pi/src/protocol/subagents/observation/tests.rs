@@ -426,3 +426,25 @@ fn control_receipts_are_correlated_and_retraction_does_not_clear_or_grant_livene
     );
     assert!(!state.has_retained_extension_work());
 }
+
+#[test]
+fn observed_external_history_selects_active_branch_and_copy_records() {
+    let entries = json!([
+        {"type":"message","id":"u","parentId":null,"message":{"role":"user","content":"task"}},
+        {"type":"message","id":"a","parentId":"u","message":{"role":"assistant","content":"abandoned"}},
+        {"type":"custom","id":"b","parentId":"u","opaque":{"kept":true}}
+    ]);
+    let detail = json!({"kind":OBSERVATION_INSPECTION_KIND,"version":1,"requestId":"inspect","target":{"epoch":"epoch-a","ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"run","nodeId":"node"},"revision":2,"nodeKind":"agent","messages":[],"fields":{"task":"absent","transcript":"available","output":"absent"},"truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false},"history":{"version":1,"leafId":"b","entries":entries,"truncated":{"earlier":false,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}}});
+    let event = decode_widget(&json!({"widgetKey":OBSERVATION_INSPECT_WIDGET_KEY,"widgetLines":[format!("{OBSERVATION_INSPECT_WIDGET_PREFIX}{detail}")]})).unwrap();
+    let SubagentEvent::Observation(ObservationEvent::Inspection(Some(child))) = event else {
+        panic!("{event:?}")
+    };
+    assert_eq!(
+        child.reply.history.unwrap().entries,
+        vec![entries[0].clone(), entries[2].clone()]
+    );
+    let expected = crate::history::entry::decode_history_batch(
+        json!({"leafId":"b","entries":[entries[0],entries[2]]}),
+    );
+    assert_eq!(child.history, Some(expected));
+}

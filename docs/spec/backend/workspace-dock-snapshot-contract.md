@@ -2,9 +2,9 @@
 
 ## 1. Scope and trigger
 
-Use this contract when changing workspace layout persistence, dock state types, panel encoding, or the boundary between `crates/backend/src/workspaces/`, `crates/backend/src/persistence/`, and `crates/ui/src/ui/workspace/`.
+Use this contract when changing workspace layout persistence, dock state types, panel encoding, or the boundary between `crates/backend/src/workspaces/`, `crates/backend/src/persistence/`, and `crates/ui-workspace/src/`.
 
-Workspace and persistence code own data and validation. GPUI Kit adapters belong in `crates/ui/src/ui/workspace/snapshot.rs`; mounted layout and retained panels belong in `crates/ui/src/ui/workspace/dock.rs`.
+Workspace and persistence code own data and validation. GPUI Kit adapters belong in `crates/ui-workspace/src/snapshot.rs`; mounted layout and retained panels belong in `crates/ui-workspace/src/dock.rs`. The neutral leaf codec lives in `crates/ui-framework/src/snapshot.rs`.
 
 ## 2. Signatures
 
@@ -93,7 +93,7 @@ Compatibility tests belong under the UI snapshot adapter so neutral workspace te
 
 Retain workspace/persistence validation tests and recursive UI restore tests for unavailable placeholders, active indexes, asynchronous saved-slot replacement, live snapshot capture, and unchanged mounted layout after invalid input.
 
-`crates/ui/tests/ui_architecture.rs` scans backend workspace and persistence sources, including tests, for GPUI and UI dependencies. It also tests the scanner against ordinary, grouped, aliased, and qualified imports. The lexical check complements compilation and behavior tests.
+`crates/ui-framework/tests/ui_architecture.rs` scans backend workspace and persistence sources, including tests, for GPUI and UI dependencies. It also tests the scanner against ordinary, grouped, aliased, and qualified imports. The lexical check complements compilation and behavior tests.
 
 Run the workspace formatting, all-target compilation, strict Clippy and all-target tests in [Directory Structure](./directory-structure.md) after changing this boundary.
 

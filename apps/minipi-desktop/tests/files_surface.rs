@@ -2,7 +2,6 @@ use gpui_kit::{
     AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _, TestAppContext,
     Window, test::TestWindowExt as _,
 };
-use minipi_app_ui::ports::StartupPort;
 use minipi_backend::{
     app::{AppServices, StartupConfig},
     persistence::*,
@@ -10,7 +9,8 @@ use minipi_backend::{
 };
 use minipi_desktop::startup::{LocalStartup, NativeStartupResources};
 use minipi_domain::workspace::*;
-use minipi_files_ui::{FilesSurface, client::EditorStatus};
+use minipi_ui_app::ports::StartupPort;
+use minipi_ui_files::{FilesSurface, client::EditorStatus};
 use std::{
     cell::RefCell,
     rc::Rc,
@@ -145,7 +145,7 @@ fn original_native_factory_directory_and_painted_input_preserve_crlf(cx: &mut Te
         std::fs::read(root.join("source.txt")).unwrap(),
         bytes.as_bytes()
     );
-    use minipi_files_ui::client::WorkspaceDraftSource;
+    use minipi_ui_files::client::WorkspaceDraftSource;
     let unsaved = "unsaved λ\r\nretained\r\n";
     cx.update(|window, cx| {
         files.focus(&file, window, cx);

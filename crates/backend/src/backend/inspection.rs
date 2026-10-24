@@ -46,6 +46,13 @@ impl HiddenSubagentRequest {
 }
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+    pub(super) fn validate_child_inspection(
+        &self,
+        lease: &RuntimeLease,
+        request: &SubagentInspectionRequest,
+    ) -> Result<(), BackendError> {
+        self.validate_inspection(lease, &HiddenSubagentRequest::Inspection(request.clone()))
+    }
     pub(super) fn cancel_inspection_discovery(
         &mut self,
         lease: RuntimeLease,
@@ -687,26 +694,4 @@ impl PendingCommandDiscovery {
 }
 
 #[cfg(test)]
-mod command_inventory_tests {
-    use super::parse_command_inventory;
-    #[test]
-    fn discovered_commands_are_validated_sorted_and_deduplicated() {
-        assert_eq!(
-            parse_command_inventory(
-                &serde_json::json!({"commands":[{"name":"help"},{"name":"agent"},{"name":"help"}]})
-            )
-            .unwrap(),
-            vec!["agent", "help"]
-        );
-        assert!(
-            parse_command_inventory(&serde_json::json!({"commands":[{"name":"bad command"}]}))
-                .is_err()
-        );
-        assert!(parse_command_inventory(&serde_json::json!({})).is_err());
-        assert!(
-            parse_command_inventory(&serde_json::json!({"commands":[]}))
-                .unwrap()
-                .is_empty()
-        );
-    }
-}
+mod tests;

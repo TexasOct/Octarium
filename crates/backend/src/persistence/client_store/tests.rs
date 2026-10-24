@@ -1,0 +1,133 @@
+use super::{ClientPreferenceStore, ClientPreferences};
+use crate::persistence::{
+    BackendStateV1, ClientPreferenceCoordinator, ClientStateV4, DraftStore, MigrationRequest,
+    UiMetadataStore, UiStateV3, migrate, paths_for_metadata_store,
+};
+use crate::workspaces::dock::{
+    PanelSnapshot, PanelSnapshotInfo, WorkspaceSnapshot, encode_panel_snapshot,
+};
+use minipi_domain::SessionId;
+use minipi_domain::settings::appearance::{AppearancePreference, ThemePreset};
+use minipi_domain::workspace::{ProjectId, ProjectMetadata, WorkspacePanelPayload};
+use std::time::Duration;
+
+#[test]
+fn workspace_and_preference_patches_coalesce_in_either_order() {
+    for preferences_last in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(directory.path()).unwrap();
+        let service = crate::files::WorkspaceService::new(&root).unwrap();
+        let mut metadata = UiStateV3::default();
+        let id = metadata
+            .register_project(ProjectMetadata {
+                id: ProjectId::from_persisted_path(&root).unwrap(),
+                display_name: "Fixture".into(),
+                description: None,
+            })
+            .unwrap();
+        let second = metadata
+            .create_workspace(
+                &metadata.workspaces[&id].project_id.clone(),
+                "Second".into(),
+            )
+            .unwrap();
+        let mut first_snapshot = WorkspaceSnapshot::empty(&service).unwrap();
+        first_snapshot.workspace_id = id.clone();
+        metadata.update_snapshot(first_snapshot.clone()).unwrap();
+        let store = UiMetadataStore::new(root.join("state.json"));
+        store.save(&metadata).unwrap();
+        let paths = paths_for_metadata_store(&store);
+        let generation = "gen-snapshot-test";
+        migrate(MigrationRequest {
+            metadata_store: &store,
+            draft_store: &DraftStore::for_metadata_path(store.path()),
+            paths: paths.clone(),
+            generation: generation.into(),
+            backend_id: minipi_api::BackendId::parse("local-snapshot-test").unwrap(),
+        })
+        .unwrap();
+        let rollback = std::fs::read(store.path()).unwrap();
+        let mut coordinator = ClientPreferenceCoordinator::with_debounce(
+            ClientPreferenceStore::new(paths.clone(), generation),
+            Duration::from_secs(30),
+        );
+        let preferences = ClientPreferences::new(
+            AppearancePreference::Light,
+            ThemePreset::Amber,
+            Some("en-US".into()),
+        );
+        if !preferences_last {
+            coordinator.schedule(preferences.clone()).unwrap();
+        }
+        let session = SessionId::new("new-dormant");
+        first_snapshot.dock.center.children = vec![PanelSnapshot {
+            panel_name: "TabPanel".into(),
+            children: vec![encode_panel_snapshot(&WorkspacePanelPayload::Session(
+                session.clone(),
+            ))],
+            info: PanelSnapshotInfo::Tabs { active_index: 0 },
+        }];
+        first_snapshot.dock.center.info = PanelSnapshotInfo::Stack {
+            sizes: vec![600.],
+            axis: 0,
+        };
+        coordinator
+            .schedule_workspace_snapshot(first_snapshot.clone(), vec![session.clone()])
+            .unwrap();
+        let mut second_snapshot = first_snapshot.clone();
+        second_snapshot.workspace_id = second.clone();
+        second_snapshot.dock = crate::workspaces::dock::empty_dock_state();
+        coordinator
+            .schedule_workspace_snapshot(second_snapshot.clone(), vec![])
+            .unwrap();
+        if preferences_last {
+            coordinator.schedule(preferences.clone()).unwrap();
+        }
+        coordinator.flush(Duration::from_secs(2)).unwrap();
+        let client: ClientStateV4 =
+            serde_json::from_slice(&std::fs::read(paths.client_state_path(generation)).unwrap())
+                .unwrap();
+        assert_eq!(client.backends[0].snapshots[&id], first_snapshot);
+        assert_eq!(client.backends[0].snapshots[&second], second_snapshot);
+        assert_eq!(
+            ClientPreferenceStore::new(paths.clone(), generation)
+                .load()
+                .unwrap(),
+            preferences
+        );
+        let backend: BackendStateV1 =
+            serde_json::from_slice(&std::fs::read(paths.backend_state_path(generation)).unwrap())
+                .unwrap();
+        assert_eq!(backend.session_owner(&session), Some(&id));
+        client.validate_against_registry(&backend).unwrap();
+        // A later close replaces only this workspace, dropping its saved
+        // session state while retaining history membership and preferences.
+        first_snapshot.dock = crate::workspaces::dock::empty_dock_state();
+        coordinator
+            .schedule_workspace_snapshot(first_snapshot.clone(), vec![session])
+            .unwrap();
+        coordinator.flush(Duration::from_secs(2)).unwrap();
+        let client: ClientStateV4 =
+            serde_json::from_slice(&std::fs::read(paths.client_state_path(generation)).unwrap())
+                .unwrap();
+        assert_eq!(client.backends[0].snapshots[&id], first_snapshot);
+        assert_eq!(client.backends[0].snapshots[&second], second_snapshot);
+        assert_eq!(std::fs::read(store.path()).unwrap(), rollback);
+        let backend_bytes = std::fs::read(paths.backend_state_path(generation)).unwrap();
+        let client_bytes = std::fs::read(paths.client_state_path(generation)).unwrap();
+        let mut invalid = first_snapshot;
+        invalid.dock.version = Some(99);
+        coordinator
+            .schedule_workspace_snapshot(invalid, vec![SessionId::new("must-not-be-added")])
+            .unwrap();
+        assert!(coordinator.flush(Duration::from_secs(2)).is_err());
+        assert_eq!(
+            std::fs::read(paths.backend_state_path(generation)).unwrap(),
+            backend_bytes
+        );
+        assert_eq!(
+            std::fs::read(paths.client_state_path(generation)).unwrap(),
+            client_bytes
+        );
+    }
+}

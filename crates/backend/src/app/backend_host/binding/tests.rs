@@ -3,6 +3,8 @@ use crate::domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, 
 use crate::persistence::{DraftStore, UiMetadataStore, UiStateV3};
 use tempfile::TempDir;
 
+mod runtime_dependencies;
+
 #[test]
 fn controlled_attachment_settings_initialization_requires_runtime_availability() {
     for hold_runtime in [true, false] {

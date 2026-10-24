@@ -1,10 +1,12 @@
 # Execution plan
 
-Status at 2026-10-15 maintenance: the language-resource child is delivered and
-archived. Preview and Git children remain planning; obtain their implementation
-review before starting them. This parent remains the integration owner and its
-AC17 is open. The original planning checklist below is historical and does not
-require repeating the completed language-resource implementation.
+Status at 2026-10-23 archive maintenance: historical records call the language-resource
+child delivered/archived, but its archive body and acceptance evidence are missing.
+Preview has Markdown/Mermaid implementation and was archived at the user’s request
+after this round of rendering/style testing; P1–P5 remain open. Git remains an active
+planning child requiring implementation review. This parent stays active as the
+integration owner, with AC1–AC17 unchecked. The original planning checklist and
+sequence below are historical, not a new requirement to repeat delivered work.
 
 ## Planning preflight
 
@@ -23,8 +25,8 @@ Order from lowest to highest total implementation complexity. Scores are relativ
 
 | Order | Child | Relative complexity | Main reason |
 | --- | --- | --- | --- |
-| 1 | [Language and highlight resources](../archive/2026-10/10-12-file-language-resources/prd.md) | 3 / 5 | Reuses Syntect and the existing GPUI highlighter/editor/preference seams; new work is mostly the registry, retained-editor adapter, resource management and hot-reload correctness. |
-| 2 | [File preview](../10-12-file-preview-rendering/prd.md) | 4 / 5 | Adds shared Markdown extraction, draft-bound preview jobs, Mermaid/raster/font integration, contained assets and persisted mode while retaining existing conversational behavior. |
+| 1 | Language and highlight resources (historical archive body/evidence missing) | 3 / 5 | Reuses Syntect and the existing GPUI highlighter/editor/preference seams; new work is mostly the registry, retained-editor adapter, resource management and hot-reload correctness. |
+| 2 | [File preview (archived by user request; remaining acceptance open)](../../../.archive/10-12-file-preview-rendering/prd.md) | 4 / 5 | Adds shared Markdown extraction, draft-bound preview jobs, Mermaid/raster/font integration, contained assets and persisted mode while retaining existing conversational behavior. |
 | 3 | [Read-only Git tracking](../10-12-git-readonly-tracking/prd.md) | 5 / 5 | Introduces the broadest backend/API/UI subsystem: repository/process parsing, layered status, multi-worktree observations, paginated graph, diffs, tree/sidebar/dock integration and real-repository verification. |
 
 The smallest task is still substantial: unknown-language imports and hot reload must preserve exact text/history/selection and reject stale results. The sharpest localized uncertainty is the preview renderer's PNG/font/display-scale checkpoint; Git has the largest total scope and the widest edge-case matrix.
@@ -35,9 +37,9 @@ This ordering agrees with the dependency sequence below. Preview uses the accept
 
 1. Preserve current source/index inputs; load relevant specs and bind the active child task to the actual session.
 2. Implement `10-12-file-language-resources`: existing language/theme loader, retained-editor adapter, independent appearance selections and state-preserving hot reload.
-3. Implement `10-12-file-preview-rendering`: explicit Files document policy, retained Source / Preview, contained assets and native offline Mermaid raster presentation.
+3. Preview `10-12-file-preview-rendering` is archived by user request after partial delivery. Retain open contained assets/links, per-file mode persistence and native acceptance as follow-up scope; do not treat archive status as permission to mark P1–P5 complete.
 4. Implement `10-12-git-readonly-tracking`: neutral Git observations, accurate layered status, changes/tree/branches/worktrees, graph and unified read-only diff navigation.
-5. Git backend query/parsing work can precede step 3, but shared sidebar/dock/persistence UI integration is sequential. Parent/child links do not schedule this ordering.
+5. Git backend query/parsing work remains independently possible. Coordinate shared sidebar/dock/persistence UI integration with the archived preview boundary and any follow-up work; archive status does not satisfy missing integration evidence. Parent/child links do not schedule this ordering.
 6. Verify cross-delivery behavior, persistence/restoration and workspace-switch ownership against final acceptance.
 
 ## Required evidence shape

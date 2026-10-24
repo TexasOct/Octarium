@@ -195,9 +195,32 @@ pub struct InspectionError {
     pub code: InspectionErrorCode,
     pub message: String,
 }
+/// Original Pi JSONL records. Absence means unsupported; an empty entries array
+/// is a successful read. A bounded tail does not prove complete ancestry.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChildSessionHistory {
+    pub version: u32,
+    pub session_id: Option<String>,
+    pub leaf_id: Option<String>,
+    pub entries: Vec<serde_json::Value>,
+    pub truncated: ChildHistoryTruncated,
+    pub error: Option<String>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChildHistoryTruncated {
+    pub earlier: bool,
+    pub oversized_records: u64,
+    pub malformed_records: u64,
+    pub partial_records: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubagentInspectReply {
+    #[serde(default)]
+    pub history: Option<ChildSessionHistory>,
     pub kind: String,
     pub version: u32,
     pub request_id: String,
@@ -214,8 +237,9 @@ pub struct SubagentInspectReply {
 }
 
 /// Exact JSON after the widget prefix, including compatible unknown fields.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SubagentInspection {
+    pub history: Option<super::history::HistoryBatch>,
     pub reply: SubagentInspectReply,
     pub source: String,
 }
@@ -281,160 +305,4 @@ impl SubagentInspectionRequest {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::session::event::SessionEvent;
-    use crate::{ConversationPhase, ConversationState};
-    use serde_json::json;
-
-    fn snapshot(runs: serde_json::Value) -> SubagentSnapshot {
-        serde_json::from_value(json!({
-            "kind":STATUS_KIND, "version":1, "generatedAt":1,
-            "caps":{"maxRuns":20,"maxChildrenPerNode":8,"maxDepth":3,
-                "maxStringLength":160,"maxSerializedBytes":32768},
-            "omitted":{"runs":0,"children":0,"byteLimitExceeded":false},
-            "runs":runs
-        }))
-        .unwrap()
-    }
-
-    fn settled_with_snapshot(observation: SubagentSnapshot) -> ConversationState {
-        let mut state = ConversationState::default();
-        state.apply(SessionEvent::Subagents(SubagentEvent::Snapshot(Some(
-            Box::new(observation),
-        ))));
-        assert_eq!(state.phase, ConversationPhase::Settled);
-        state
-    }
-
-    #[test]
-    fn live_descendants_retain_settled_parent_and_require_a_close_decision() {
-        for status in ["queued", "running"] {
-            for nested in [false, true] {
-                let child = json!({
-                    "id":"child", "kind":"subagent", "label":"child",
-                    "state":status, "children":[]
-                });
-                let node = if nested {
-                    json!({"id":"workflow", "kind":"workflow", "label":"workflow",
-                        "state":"complete", "children":[child]})
-                } else {
-                    child
-                };
-                let state = settled_with_snapshot(snapshot(json!([node])));
-                assert!(state.activities.is_empty());
-                assert!(state.is_idle(), "the parent remains settled");
-                assert!(
-                    state.has_retained_extension_work(),
-                    "{status}, nested={nested}"
-                );
-                assert!(state.blocks_archive(), "{status}, nested={nested}");
-            }
-        }
-    }
-
-    #[test]
-    fn terminal_status_trees_allow_normal_idle_retirement() {
-        for status in [
-            "complete", "failed", "partial", "paused", "stopped", "rejected",
-        ] {
-            let state = settled_with_snapshot(snapshot(json!([{
-                "id":"run", "kind":"subagent", "label":"run",
-                "state":status, "children":[]
-            }])));
-            assert!(state.is_idle(), "{status}");
-            assert!(!state.blocks_archive(), "{status}");
-        }
-    }
-
-    #[test]
-    fn omitted_status_work_cannot_admit_parent_retirement() {
-        let empty = snapshot(json!([]));
-        assert!(!empty.blocks_parent_retirement());
-        for field in ["runs", "children", "bytes"] {
-            let mut bounded = empty.clone();
-            match field {
-                "runs" => bounded.omitted.runs = 1,
-                "children" => bounded.omitted.children = 1,
-                "bytes" => bounded.omitted.byte_limit_exceeded = true,
-                _ => unreachable!(),
-            }
-            assert!(bounded.blocks_parent_retirement(), "{field}");
-        }
-    }
-
-    #[test]
-    fn pending_host_monitor_retains_a_completed_outer_step() {
-        for status in ["pending", "running", "done", "cancelled", "error"] {
-            let observation = snapshot(json!([{
-                "id":"host", "kind":"host-step", "label":"host", "state":"complete",
-                "hostStep":{"kind":"command","state":status}, "children":[]
-            }]));
-            assert_eq!(
-                observation.blocks_parent_retirement(),
-                matches!(status, "pending" | "running"),
-                "{status}"
-            );
-        }
-    }
-
-    #[test]
-    fn provider_owns_notices_and_can_settle_a_bounded_status_tree() {
-        let mut bounded = snapshot(json!([]));
-        bounded.omitted.runs = 97;
-        let mut state = settled_with_snapshot(bounded);
-        state.apply(SessionEvent::SessionLiveness(SessionLiveness {
-            active: true,
-            subagents_registered: true,
-        }));
-        assert!(state.is_idle());
-        assert!(state.has_retained_extension_work());
-        assert!(state.blocks_archive());
-        state.apply(SessionEvent::SessionLiveness(SessionLiveness {
-            active: false,
-            subagents_registered: false,
-        }));
-        assert!(
-            state.has_retained_extension_work(),
-            "an absent provider cannot settle omitted work"
-        );
-        state.apply(SessionEvent::SessionLiveness(SessionLiveness {
-            active: false,
-            subagents_registered: true,
-        }));
-        assert!(state.is_idle());
-        assert!(!state.has_retained_extension_work());
-        assert!(!state.blocks_archive());
-        state.apply(SessionEvent::QueueUpdate {
-            steering: vec!["next prompt".into()],
-            follow_up: vec![],
-        });
-        assert!(
-            !state.is_idle(),
-            "provider quiescence does not settle queued prompts"
-        );
-    }
-
-    #[test]
-    fn a_malformed_status_keeps_unknown_work_live_until_it_is_reconciled() {
-        let mut state = settled_with_snapshot(snapshot(json!([])));
-        state.apply(SessionEvent::Subagents(SubagentEvent::Malformed {
-            widget_key: "subagent-async".into(),
-            message: "bad status".into(),
-        }));
-        assert!(state.subagents.is_none());
-        assert!(state.has_retained_extension_work());
-        state.apply(SessionEvent::Subagents(SubagentEvent::Snapshot(Some(
-            Box::new(snapshot(json!([]))),
-        ))));
-        assert!(!state.has_retained_extension_work());
-        state.apply(SessionEvent::Subagents(SubagentEvent::Malformed {
-            widget_key: "subagent-inspect".into(),
-            message: "bad inspection".into(),
-        }));
-        assert!(
-            !state.has_retained_extension_work(),
-            "inspection errors do not represent execution work"
-        );
-    }
-}
+mod tests;

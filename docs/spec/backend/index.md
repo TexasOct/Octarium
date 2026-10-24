@@ -19,6 +19,7 @@ the workspace ownership guide before changing packages or cross-package seams.
 | [Database Guidelines](./database-guidelines.md) | ORM patterns, queries, migrations | To fill |
 | [Error Handling](./error-handling.md) | Error types, handling strategies | To fill |
 | [Quality Guidelines](./quality-guidelines.md) | Rust/GPUI virtual-window acceptance, frame/action boundaries and shared verification ownership | Active |
+| [Test Organization](./testing-guidelines.md) | Adopted placement contract for unit-test child modules, `tests/<contract>.rs` targets, helper reuse scopes and fixture data | Active; existing layouts pending migration |
 | [Logging Guidelines](./logging-guidelines.md) | Structured logging, log levels | To fill |
 | [Pi RPC GUI Contract](./pi-rpc-gui-contract.md) | Pi subprocess, JSONL, session, extension, and workspace boundaries | Active |
 | [Subagent Observation](./subagent-observation-contract.md) | Local all-run bridge, exact identity/admission, dormant inline history and retained UI; runner/lifecycle/desktop acceptance open | Implemented, acceptance open |

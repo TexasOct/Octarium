@@ -7,7 +7,7 @@ use minipi_desktop::{
     files::LocalFileFactory,
 };
 use minipi_domain::workspace::{WorkspaceFileId, WorkspaceId};
-use minipi_files_ui::client::*;
+use minipi_ui_files::client::*;
 
 #[test]
 fn original_deleted_draft_restores_same_policy_and_refuses_live_overwrite() {

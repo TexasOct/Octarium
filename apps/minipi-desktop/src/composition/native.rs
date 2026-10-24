@@ -1,7 +1,7 @@
 //! Native composition over the one acquired resource bundle and retained AppView.
 use crate::startup::{LocalStartup, NativeSelectedDescriptor, NativeStartupResources};
 use gpui_kit::{App, AppContext as _, Context, Entity, IntoElement, Render, Window};
-use minipi_app_ui::{client::*, ports::StartupPort};
+use minipi_ui_app::{client::*, ports::StartupPort};
 use std::{
     rc::Rc,
     sync::{Arc, mpsc},
@@ -32,7 +32,7 @@ impl StartupView for NativeStartupResources {
         self.0.metadata.restored_workspace(workspace)
     }
 }
-impl minipi_app_ui::RootStartupResources for NativeStartupResources {
+impl minipi_ui_app::RootStartupResources for NativeStartupResources {
     type Binding = NativeSelectedDescriptor;
     fn request_id(&self) -> u64 {
         self.0.request_id
@@ -76,13 +76,13 @@ impl SelectedBinding<NativeStartupResources> for NativeSelectedDescriptor {
             .selected
             .as_ref()
             .ok_or("selected acquisition unavailable")?;
-        let sessions = minipi_sessions_ui::SessionsHandle::from_backend(
+        let sessions = minipi_ui_sessions::SessionsHandle::from_backend(
             scope.handle.clone(),
             scope.workspace.clone(),
             None,
         )
         .map_err(|e| e.to_string())?;
-        let files = minipi_files_ui::FilesSurface::new(
+        let files = minipi_ui_files::FilesSurface::new(
             self.directory_service(resources)?,
             Arc::new(self.file_factory(resources)?),
             self.workspace_root().display().to_string(),
@@ -100,7 +100,7 @@ impl SelectedBinding<NativeStartupResources> for NativeSelectedDescriptor {
             .project_order
             .iter()
             .filter_map(|id| view.projects.iter().find(|p| &p.id == id))
-            .map(|project| minipi_workspace_ui::navigation::ProjectRow {
+            .map(|project| minipi_ui_workspace::navigation::ProjectRow {
                 id: project.id.clone(),
                 display_name: project.display_name.clone(),
                 workspaces: view
@@ -112,7 +112,7 @@ impl SelectedBinding<NativeStartupResources> for NativeSelectedDescriptor {
                             .iter()
                             .find(|w| &w.id == id && w.project_id == project.id)
                     })
-                    .map(|w| minipi_workspace_ui::navigation::WorkspaceRow {
+                    .map(|w| minipi_ui_workspace::navigation::WorkspaceRow {
                         id: w.id.clone(),
                         name: w.name.clone(),
                     })
@@ -120,7 +120,7 @@ impl SelectedBinding<NativeStartupResources> for NativeSelectedDescriptor {
             })
             .collect();
         let navigator = cx.new(|_| {
-            minipi_workspace_ui::navigation::Navigator::new(
+            minipi_ui_workspace::navigation::Navigator::new(
                 rows,
                 view.navigation.active_workspace.clone(),
             )
@@ -207,7 +207,7 @@ impl NativeWindowResources for NativeStartupResources {
         &mut self,
         request: &NavigationRemoval,
         deadline: Instant,
-    ) -> Result<(), minipi_app_ui::client::NavigationRemovalFailure> {
+    ) -> Result<(), minipi_ui_app::client::NavigationRemovalFailure> {
         self.remove_navigation_captured(request, deadline)
     }
     fn hold_close_admission(&mut self, deadline: Instant) -> Result<(), String> {
@@ -252,7 +252,7 @@ impl NativeWindowResources for NativeStartupResources {
                     if flush_result.is_none() {
                         match flush.try_recv() {
                             Ok(outcome) => {
-                                if let minipi_app_ui::persistence::CloseFlushOutcome::Failed {
+                                if let minipi_ui_app::persistence::CloseFlushOutcome::Failed {
                                     reason,
                                 } = &outcome
                                 {
@@ -263,7 +263,7 @@ impl NativeWindowResources for NativeStartupResources {
                             Err(mpsc::TryRecvError::Disconnected) => {
                                 errors.push("writer finalization disconnected".into());
                                 flush_result =
-                                    Some(minipi_app_ui::persistence::CloseFlushOutcome::Failed {
+                                    Some(minipi_ui_app::persistence::CloseFlushOutcome::Failed {
                                         reason: "writer finalization disconnected".into(),
                                     });
                             }
@@ -314,25 +314,25 @@ impl NativeWindowResources for NativeStartupResources {
 struct StartupPane;
 impl Render for StartupPane {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        minipi_shell_ui::ShellView::placeholder("MiniPi".into(), "Loading workspace…".into())
+        minipi_ui_shell::ShellView::placeholder("MiniPi".into(), "Loading workspace…".into())
     }
 }
 pub fn open(
     cx: &mut App,
 ) -> gpui_kit::Result<(
-    minipi_app_ui::launch::WindowHost,
-    Entity<minipi_app_ui::AppView<NativeStartupResources, crate::LocalTerminalRuntime>>,
+    minipi_ui_app::launch::WindowHost,
+    Entity<minipi_ui_app::AppView<NativeStartupResources, crate::LocalTerminalRuntime>>,
 )> {
-    type NativeApp = minipi_app_ui::AppView<NativeStartupResources, crate::LocalTerminalRuntime>;
+    type NativeApp = minipi_ui_app::AppView<NativeStartupResources, crate::LocalTerminalRuntime>;
     let original = Rc::new(std::cell::RefCell::new(
         None::<(
-            minipi_app_ui::launch::WindowHost,
+            minipi_ui_app::launch::WindowHost,
             gpui_kit::WeakEntity<NativeApp>,
         )>,
     ));
     let sink = original.clone();
     let settings_owner = original.clone();
-    let opened = minipi_app_ui::launch::open_app(
+    let opened = minipi_ui_app::launch::open_app(
         cx,
         Rc::new(move |request, window, cx| {
             if let Some((host, app)) = sink.borrow().as_ref() {
@@ -343,7 +343,7 @@ pub fn open(
         }),
         move |_, window, cx| {
             let settings = cx.new(|_| {
-                minipi_settings_ui::SettingsView::new(move |change, window, cx| {
+                minipi_ui_settings::SettingsView::new(move |change, window, cx| {
                     if let Some((_, app)) = settings_owner.borrow().as_ref() {
                         let _ = app.update(cx, |app, cx| {
                             app.apply_native_preferences(change, window, cx)
@@ -353,13 +353,13 @@ pub fn open(
             });
             let pane = cx.new(|_| StartupPane);
             let shell = cx.new(|cx| {
-                minipi_shell_ui::ShellView::new(
-                    minipi_shell_ui::ShellSlots {
+                minipi_ui_shell::ShellView::new(
+                    minipi_ui_shell::ShellSlots {
                         navigator: pane.clone().into(),
                         center: pane.into(),
                         workspace: None,
                     },
-                    minipi_shell_ui::ShellLabels {
+                    minipi_ui_shell::ShellLabels {
                         sessions: "Sessions".into(),
                         files: "Files".into(),
                         settings: "Settings".into(),

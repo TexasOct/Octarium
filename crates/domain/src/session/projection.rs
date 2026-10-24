@@ -799,7 +799,11 @@ impl ConversationState {
                 };
             }
             SessionEvent::MessageStart { message } => {
-                self.phase = ConversationPhase::Streaming;
+                // Out-of-turn notifications and echoed messages do not restart
+                // the parent agent or interrupt its retry/compaction phase.
+                if message.role == MessageRole::Assistant {
+                    self.phase = ConversationPhase::Streaming;
+                }
                 self.streaming_hidden = message.visibility == MessageVisibility::Hidden;
                 self.streaming = Some(StreamingMessage {
                     blocks: message
@@ -1112,24 +1116,4 @@ impl ConversationState {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::context_tokens_from_usage;
-    use serde_json::json;
-
-    #[test]
-    fn context_tokens_prefer_the_prompt_over_total() {
-        // `input + cacheRead + cacheWrite` is the context the provider read.
-        assert_eq!(
-            context_tokens_from_usage(&json!({
-                "usage": {"input": 256, "cacheRead": 46976, "cacheWrite": 0, "totalTokens": 47598}
-            })),
-            Some(47232)
-        );
-        // Without the split fields, the reported total is the only signal.
-        assert_eq!(
-            context_tokens_from_usage(&json!({"usage": {"totalTokens": 900}})),
-            Some(900)
-        );
-        assert_eq!(context_tokens_from_usage(&json!({"role": "user"})), None);
-    }
-}
+mod tests;

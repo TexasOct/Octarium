@@ -258,10 +258,12 @@ pub(super) fn decode_widget(raw: &Value) -> Option<SubagentEvent> {
             snapshot(&value)?;
             Ok(event(ObservationEvent::Snapshot(Some(Box::new(value)))))
         } else {
-            let value: ObservationInspectReply = super::parse(source, OBSERVATION_INSPECTION_KIND)?;
+            let mut value: ObservationInspectReply =
+                super::parse(source, OBSERVATION_INSPECTION_KIND)?;
             reply(&value)?;
             Ok(event(ObservationEvent::Inspection(Some(Box::new(
                 ObservationInspection {
+                    history: super::decode_child_history(value.history.as_mut())?,
                     reply: value,
                     source: source.to_owned(),
                 },

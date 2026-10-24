@@ -1,12 +1,12 @@
-use minipi_app_ui::{
-    client::{ClientPreferencesWriter, ClientWriteEvent, ClientWriteEvents},
-    ports::StartupPort,
-};
 use minipi_backend::{
     app::{AppServices, StartupConfig},
     persistence::*,
 };
 use minipi_desktop::startup::LocalStartup;
+use minipi_ui_app::{
+    client::{ClientPreferencesWriter, ClientWriteEvent, ClientWriteEvents},
+    ports::StartupPort,
+};
 use std::time::{Duration, Instant};
 
 #[test]

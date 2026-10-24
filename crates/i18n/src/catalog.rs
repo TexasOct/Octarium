@@ -11,7 +11,7 @@ const ENGLISH_RESOURCE: &str = include_str!("../locales/en-US.ftl");
 const CHINESE_RESOURCE: &str = include_str!("../locales/zh-CN.ftl");
 
 #[cfg(test)]
-mod contract_tests;
+mod tests;
 
 pub struct Catalog {
     english: FluentBundle<FluentResource>,
@@ -137,49 +137,4 @@ fn format_message(
         return None;
     }
     Some(value)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Catalog;
-    use crate::message::{MessageId, UiText, UiValue};
-    use minipi_domain::settings::locale::SupportedLocale;
-
-    #[test]
-    fn external_text_is_not_looked_up_or_modified() {
-        let mut catalog = Catalog::new();
-        let payload = "用户 /tmp/🦀\nraw: { $not-a-key }";
-        assert_eq!(
-            catalog.render(SupportedLocale::ZhCn, &UiText::verbatim(payload)),
-            payload
-        );
-        let wrapped = UiText::message(MessageId::CoreReadFailed)
-            .with_arg("path", UiValue::Text(payload.into()))
-            .with_arg("reason", UiValue::Text("ENOENT".into()));
-        assert!(
-            catalog
-                .render(SupportedLocale::ZhCn, &wrapped)
-                .contains(payload)
-        );
-    }
-
-    #[test]
-    fn deduplicates_fallback_diagnostics() {
-        let mut catalog = Catalog::new();
-        catalog.chinese = super::load(SupportedLocale::ZhCn, "", &mut catalog.diagnostics);
-        for _ in 0..2 {
-            assert_eq!(
-                catalog.tr(SupportedLocale::ZhCn, MessageId::LocaleTooltip, &[]),
-                "Choose language"
-            );
-        }
-        assert_eq!(
-            catalog
-                .diagnostics()
-                .iter()
-                .filter(|d| d.key == "locale-tooltip")
-                .count(),
-            1
-        );
-    }
 }

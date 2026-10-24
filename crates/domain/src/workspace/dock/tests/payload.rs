@@ -1,0 +1,190 @@
+use super::super::{
+    DecodedPanelPayload, MAX_PANEL_PAYLOAD_BYTES, PanelPayloadError, PanelPayloadWire,
+    WorkspacePanelPayload, decode_panel_payload, encode_panel_payload,
+};
+use crate::SessionId;
+use crate::workspace::{WorkspaceFileId, WorkspaceTerminalId};
+use serde_json::{Value, json};
+
+#[test]
+fn panel_payload_wire_preserves_known_encoding_and_path_normalization() {
+    for (payload, expected) in [
+        (
+            WorkspacePanelPayload::Session(SessionId::new("s-1")),
+            json!({"kind": "session", "sessionId": "s-1"}),
+        ),
+        (
+            WorkspacePanelPayload::Subagents(SessionId::new("s-1")),
+            json!({"kind": "subagents", "sessionId": "s-1"}),
+        ),
+        (
+            WorkspacePanelPayload::File(WorkspaceFileId::new("./src/main.rs").unwrap()),
+            json!({"kind": "file", "path": "src/main.rs"}),
+        ),
+        (
+            WorkspacePanelPayload::File(
+                WorkspaceFileId::from_absolute_path(std::env::temp_dir().join("outside.log"))
+                    .unwrap(),
+            ),
+            json!({"kind": "file", "path": std::env::temp_dir().join("outside.log")}),
+        ),
+        (
+            WorkspacePanelPayload::Terminal(WorkspaceTerminalId::parse("terminal-one").unwrap()),
+            json!({"kind": "terminal", "id": "terminal-one"}),
+        ),
+    ] {
+        assert_eq!(encode_panel_payload(&payload), expected);
+        assert_eq!(
+            decode_panel_payload(&expected),
+            Ok(DecodedPanelPayload::Known(payload))
+        );
+        let wire: PanelPayloadWire = serde_json::from_value(expected.clone()).unwrap();
+        assert!(matches!(wire, PanelPayloadWire::Known(_)));
+        assert_eq!(serde_json::to_value(wire).unwrap(), expected);
+    }
+}
+
+#[test]
+fn panel_payload_errors_keep_wrong_types_extras_and_precedence() {
+    for invalid in [Value::Null, json!(42), json!([])] {
+        assert_eq!(
+            decode_panel_payload(&invalid),
+            Err(PanelPayloadError::NotAnObject)
+        );
+    }
+    for kind in [
+        Value::Null,
+        json!(42),
+        json!(""),
+        json!("\n"),
+        json!("x".repeat(65)),
+    ] {
+        assert_eq!(
+            decode_panel_payload(&json!({"kind": kind, "extra": 1})),
+            Err(PanelPayloadError::MissingKind)
+        );
+    }
+    for invalid in [
+        Value::Null,
+        json!(false),
+        json!(1),
+        json!([]),
+        json!({}),
+        json!(""),
+        json!("\n"),
+        json!("x".repeat(513)),
+    ] {
+        assert_eq!(
+            decode_panel_payload(&json!({"kind": "session", "sessionId": invalid})),
+            Err(PanelPayloadError::InvalidSessionId)
+        );
+        assert_eq!(
+            decode_panel_payload(&json!({"kind": "future", "id": invalid})),
+            Err(PanelPayloadError::InvalidSessionId)
+        );
+    }
+    for kind in ["session", "file", "future"] {
+        assert_eq!(
+            decode_panel_payload(&json!({"kind": kind, "extra": null})),
+            Err(PanelPayloadError::UnexpectedField("extra".into()))
+        );
+    }
+    for kind in ["file", "future"] {
+        assert_eq!(
+            decode_panel_payload(&json!({"kind": kind, "path": null})),
+            Err(PanelPayloadError::InvalidFilePath(
+                "path is not a string".into()
+            ))
+        );
+        let error = WorkspaceFileId::new("../escape").unwrap_err().to_string();
+        assert_eq!(
+            decode_panel_payload(&json!({"kind": kind, "path": "../escape"})),
+            Err(PanelPayloadError::InvalidFilePath(error))
+        );
+    }
+    assert_eq!(
+        decode_panel_payload(&json!({"kind": "future", "id": null, "path": null})),
+        Err(PanelPayloadError::InvalidSessionId)
+    );
+    assert_eq!(
+        decode_panel_payload(&json!({"kind": "session"})),
+        Err(PanelPayloadError::InvalidSessionId)
+    );
+    assert_eq!(
+        decode_panel_payload(&json!({"kind": "file"})),
+        Err(PanelPayloadError::InvalidFilePath(
+            "path is not a string".into()
+        ))
+    );
+}
+
+#[test]
+fn panel_payload_future_leaf_retains_original_value_and_absence() {
+    for raw in [
+        json!({"kind": "future"}),
+        json!({"kind": "future", "id": "42", "path": "./src//main.rs"}),
+    ] {
+        assert_eq!(
+            decode_panel_payload(&raw),
+            Ok(DecodedPanelPayload::Unknown {
+                kind: "future".into(),
+                raw: raw.clone()
+            })
+        );
+        let wire: PanelPayloadWire = serde_json::from_value(raw.clone()).unwrap();
+        assert_eq!(wire, PanelPayloadWire::Unknown(raw.clone()));
+        assert_eq!(serde_json::to_value(wire).unwrap(), raw);
+    }
+    for raw in [
+        json!({}),
+        json!({"kind": null}),
+        json!({"kind": 42}),
+        json!([]),
+    ] {
+        let wire: PanelPayloadWire = serde_json::from_value(raw.clone()).unwrap();
+        assert_eq!(wire, PanelPayloadWire::Unknown(raw));
+    }
+}
+
+#[test]
+fn panel_payload_size_limit_precedes_kind_and_object_checks() {
+    let raw = json!("x".repeat(MAX_PANEL_PAYLOAD_BYTES - 2));
+    assert_eq!(
+        serde_json::to_vec(&raw).unwrap().len(),
+        MAX_PANEL_PAYLOAD_BYTES
+    );
+    assert_eq!(
+        decode_panel_payload(&raw),
+        Err(PanelPayloadError::NotAnObject)
+    );
+    let oversized = json!("x".repeat(MAX_PANEL_PAYLOAD_BYTES - 1));
+    assert_eq!(
+        decode_panel_payload(&oversized),
+        Err(PanelPayloadError::TooLarge)
+    );
+}
+
+#[test]
+fn terminal_payload_rejects_missing_invalid_identity_and_unexpected_fields() {
+    for id in [
+        Value::Null,
+        json!(42),
+        json!(""),
+        json!("with space"),
+        json!("\n"),
+        json!("x".repeat(129)),
+    ] {
+        assert_eq!(
+            decode_panel_payload(&json!({"kind": "terminal", "id": id})),
+            Err(PanelPayloadError::InvalidTerminalId)
+        );
+    }
+    assert_eq!(
+        decode_panel_payload(&json!({"kind": "terminal"})),
+        Err(PanelPayloadError::InvalidTerminalId)
+    );
+    assert_eq!(
+        decode_panel_payload(&json!({"kind": "terminal", "id": "one", "shell": "/bin/zsh"})),
+        Err(PanelPayloadError::UnexpectedField("shell".into()))
+    );
+}

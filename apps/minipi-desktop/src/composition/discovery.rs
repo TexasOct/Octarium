@@ -11,20 +11,20 @@ pub struct SeedDiscovery {
     cancelled: bool,
     settled: bool,
 }
-pub use minipi_app_ui::client::DiscoveryReadback as SeedReadback;
-impl minipi_app_ui::client::SessionDiscovery for NativeStartupResources {
+pub use minipi_ui_app::client::DiscoveryReadback as SeedReadback;
+impl minipi_ui_app::client::SessionDiscovery for NativeStartupResources {
     fn begin_discovery(
         &self,
-    ) -> Result<Option<Box<dyn minipi_app_ui::client::DiscoveryRequest<Self>>>, String> {
+    ) -> Result<Option<Box<dyn minipi_ui_app::client::DiscoveryRequest<Self>>>, String> {
         if self.0.selected.is_none() {
             return Ok(None);
         }
         self.begin_seed_discovery().map(|request| {
-            Some(Box::new(request) as Box<dyn minipi_app_ui::client::DiscoveryRequest<Self>>)
+            Some(Box::new(request) as Box<dyn minipi_ui_app::client::DiscoveryRequest<Self>>)
         })
     }
 }
-impl minipi_app_ui::client::DiscoveryRequest<NativeStartupResources> for SeedDiscovery {
+impl minipi_ui_app::client::DiscoveryRequest<NativeStartupResources> for SeedDiscovery {
     fn poll(&mut self, resources: &NativeStartupResources) -> Result<Option<SeedReadback>, String> {
         SeedDiscovery::poll(self, resources)
     }
@@ -134,7 +134,7 @@ impl SeedDiscovery {
             })
             .unwrap_or_default();
         Ok(Some(SeedReadback {
-            catalog: minipi_app_ui::client::DiscoveredCatalog { owned, unowned },
+            catalog: minipi_ui_app::client::DiscoveredCatalog { owned, unowned },
             eligible,
         }))
     }

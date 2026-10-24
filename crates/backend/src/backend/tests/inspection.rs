@@ -1140,3 +1140,280 @@ fn legacy_inspection_wrong_command_runtime_event_retains_terminal_policy() {
     );
     assert_eq!(h.command_count("prompt"), before);
 }
+
+#[test]
+fn legacy_full_history_refresh_retains_success_and_rejects_foreign_identity() {
+    use crate::domain::session::subagents::SubagentInspection;
+    use std::io::Write;
+    let mut h = harness();
+    let key = open_and_attach(&mut h, "full-child-history");
+    seed(&mut h, &key);
+    let path = h._dir.path().join("exact-child.jsonl");
+    let mut file = std::fs::File::create(&path).unwrap();
+    writeln!(
+        file,
+        "{}",
+        serde_json::json!({"type":"session","version":3,"id":"exact-child","cwd":h.project_root})
+    )
+    .unwrap();
+    for n in 0..300usize {
+        writeln!(file,"{}",serde_json::json!({"type":"message","id":format!("m{n}"),"parentId":n.checked_sub(1).map(|p|format!("m{p}")),"message":{"role":"user","content":"x".repeat(2048)}})).unwrap();
+    }
+    let source = serde_json::json!({"kind":"pi-subagents.inspect-reply","version":1,"requestId":"original","asyncId":"run","childId":"step:0","messages":[],"history":{"version":1,"sessionId":"exact-child","sessionFile":path,"entries":[],"leafId":null,"truncated":{"earlier":true,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}}});
+    let inspection = SubagentInspection {
+        reply: serde_json::from_value(source.clone()).unwrap(),
+        source: source.to_string(),
+        history: None,
+    };
+    h.worker
+        .state
+        .sessions
+        .get_mut(&key.session)
+        .unwrap()
+        .conversation_mut()
+        .subagent_inspections
+        .push_back(inspection);
+    let mut changed = Vec::new();
+    h.worker.tick_child_history(&mut changed);
+    loop {
+        let job = h.jobs.lock().unwrap().pop_front();
+        match job {
+            Some(job) => job(),
+            None => break,
+        }
+    }
+    h.worker.tick_child_history(&mut changed);
+    let current = &h.worker.state.sessions[&key.session]
+        .conversation()
+        .subagent_inspections
+        .back()
+        .unwrap()
+        .history;
+    assert_eq!(current.as_ref().unwrap().entries.len(), 300);
+    let good = current.clone();
+    let lease = h.worker.state.runtime.lease(&key.session).unwrap();
+    let request = crate::pi::protocol::subagents::new_inspection_request(
+        "run".into(),
+        Some("step:0".into()),
+        100,
+    )
+    .unwrap();
+    let request = crate::domain::session::subagents::SubagentInspectionRequest::Legacy(request);
+    let mut foreign = lease.clone();
+    foreign.generation += 1;
+    assert!(
+        h.worker
+            .validate_child_inspection(&foreign, &request)
+            .is_err()
+    );
+    let foreign_request = crate::pi::protocol::subagents::new_inspection_request(
+        "foreign-run".into(),
+        Some("step:0".into()),
+        100,
+    )
+    .unwrap();
+    assert!(
+        h.worker
+            .validate_child_inspection(
+                &lease,
+                &crate::domain::session::subagents::SubagentInspectionRequest::Legacy(
+                    foreign_request
+                )
+            )
+            .is_err()
+    );
+    // A new producer refresh must display the old full content while loading.
+    let resource = h.worker.state.sessions.get_mut(&key.session).unwrap();
+    let mut refresh = resource
+        .conversation()
+        .subagent_inspections
+        .back()
+        .unwrap()
+        .clone();
+    refresh.reply.request_id = "refresh".into();
+    refresh.source = refresh.source.replace("original", "refresh");
+    refresh.history = None;
+    resource
+        .conversation_mut()
+        .subagent_inspections
+        .push_back(refresh);
+    // Corrupt the header identity; failed read cannot replace successful evidence.
+    std::fs::write(
+        &path,
+        "{\"type\":\"session\",\"version\":3,\"id\":\"foreign\",\"cwd\":\"/\"}\n",
+    )
+    .unwrap();
+    h.worker.tick_child_history(&mut changed);
+    assert_eq!(
+        h.worker.state.sessions[&key.session]
+            .conversation()
+            .subagent_inspections
+            .back()
+            .unwrap()
+            .history,
+        good
+    );
+    loop {
+        let job = h.jobs.lock().unwrap().pop_front();
+        match job {
+            Some(job) => job(),
+            None => break,
+        }
+    }
+    h.worker.tick_child_history(&mut changed);
+    assert_eq!(
+        h.worker.state.sessions[&key.session]
+            .conversation()
+            .subagent_inspections
+            .back()
+            .unwrap()
+            .history,
+        good
+    );
+}
+
+#[test]
+fn retained_child_histories_refresh_fairly_and_observed_epoch_rejects_late_reads() {
+    use crate::domain::session::subagents::{
+        SubagentInspection, observation::ObservationInspection,
+    };
+    use serde_json::json;
+    use std::io::Write;
+    let mut h = harness();
+    let key = open_and_attach(&mut h, "interleaved-child-history");
+    seed(&mut h, &key);
+    let target = seed_observation(&mut h, &key, "epoch-a");
+    let mut files = Vec::new();
+    for index in 0..3 {
+        let path = h._dir.path().join(format!("child-{index}.jsonl"));
+        let mut file = std::fs::File::create(&path).unwrap();
+        writeln!(
+            file,
+            "{}",
+            json!({"type":"session","version":3,"id":format!("child-{index}"),"cwd":h.project_root})
+        )
+        .unwrap();
+        writeln!(file, "{}", json!({"type":"message","id":"m0","parentId":null,"message":{"role":"user","content":format!("child {index}")}})).unwrap();
+        for n in 1..300usize {
+            writeln!(
+                file,
+                "{}",
+                json!({"type":"message","id":format!("m{n}"),"parentId":format!("m{}",n-1),
+                "message":{"role":"user","content":"x".repeat(2048)}})
+            )
+            .unwrap();
+        }
+        assert!(file.metadata().unwrap().len() > 256 * 1024);
+        let history = json!({"version":1,"sessionId":format!("child-{index}"),"session_file":path,"entries":[],"leafId":null,
+            "truncated":{"earlier":true,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}});
+        let conversation = h
+            .worker
+            .state
+            .sessions
+            .get_mut(&key.session)
+            .unwrap()
+            .conversation_mut();
+        if index < 2 {
+            let source = json!({"kind":"pi-subagents.inspect-reply","version":1,"requestId":format!("request-{index}"),
+                "asyncId":"run","childId":if index == 0 { None } else { Some("step:0") },"messages":[],"history":history});
+            conversation
+                .subagent_inspections
+                .push_back(SubagentInspection {
+                    reply: serde_json::from_value(source.clone()).unwrap(),
+                    source: source.to_string(),
+                    history: None,
+                });
+        } else {
+            let source = json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":"observed-request",
+                "target":target,"revision":1,"messages":[],"history":history,
+                "fields":{"task":"absent","transcript":"available","output":"absent"},
+                "truncated":{"task":false,"messages":0,"transcript":true,"finalOutput":false}});
+            conversation
+                .subagent_observation
+                .inspections
+                .push_back(ObservationInspection {
+                    reply: serde_json::from_value(source.clone()).unwrap(),
+                    source: source.to_string(),
+                    history: None,
+                });
+        }
+        files.push(file);
+    }
+    let mut changed = Vec::new();
+    for revision in 0..3 {
+        if revision > 0 {
+            for (index, file) in files.iter_mut().enumerate() {
+                writeln!(file, "{}", json!({"type":"message","id":format!("m{}",299+revision),"parentId":format!("m{}",298+revision),
+                    "message":{"role":"user","content":format!("child {index} revision {revision}")}})).unwrap();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1050));
+        }
+        h.worker.tick_child_history(&mut changed);
+        // Finish the last child first, then interleave intake with the other workers.
+        let mut jobs: Vec<_> = h.jobs.lock().unwrap().drain(..).collect();
+        assert_eq!(jobs.len(), 3);
+        while let Some(job) = jobs.pop() {
+            job();
+            h.worker.tick_child_history(&mut changed);
+        }
+        let conversation = h.worker.state.sessions[&key.session].conversation();
+        let batches: Vec<_> = conversation
+            .subagent_inspections
+            .iter()
+            .map(|i| i.history.as_ref().unwrap())
+            .chain(
+                conversation
+                    .subagent_observation
+                    .inspections
+                    .iter()
+                    .map(|i| i.history.as_ref().unwrap()),
+            )
+            .collect();
+        assert_eq!(batches.len(), 3);
+        for (index, batch) in batches.iter().enumerate() {
+            assert_eq!(batch.entries.len(), revision + 300);
+            assert_eq!(
+                batch.entries[0].meta.raw["message"]["content"],
+                format!("child {index}")
+            );
+        }
+    }
+    writeln!(
+        &mut files[2],
+        "{}",
+        json!({"type":"message","id":"m302","parentId":"m301",
+        "message":{"role":"user","content":"must not enter replacement epoch"}})
+    )
+    .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1050));
+    h.worker.tick_child_history(&mut changed);
+    let jobs: Vec<_> = h.jobs.lock().unwrap().drain(..).collect();
+    assert_eq!(jobs.len(), 3);
+    let stale = h.worker.state.sessions[&key.session]
+        .conversation()
+        .subagent_observation
+        .inspections[0]
+        .clone();
+    seed_observation(&mut h, &key, "epoch-b");
+    // Even a retained old inspection cannot admit a result in a replacement epoch.
+    h.worker
+        .state
+        .sessions
+        .get_mut(&key.session)
+        .unwrap()
+        .conversation_mut()
+        .subagent_observation
+        .inspections
+        .push_back(stale.clone());
+    for job in jobs {
+        job();
+    }
+    h.worker.tick_child_history(&mut changed);
+    assert_eq!(
+        h.worker.state.sessions[&key.session]
+            .conversation()
+            .subagent_observation
+            .inspections[0],
+        stale
+    );
+}

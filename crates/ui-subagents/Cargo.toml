@@ -1,0 +1,21 @@
+[package]
+name = "minipi-ui-subagents"
+version.workspace = true
+edition.workspace = true
+[dependencies]
+minipi-pi.workspace = true
+minipi-ui-message.workspace = true
+minipi-ui-theme.workspace = true
+minipi-component.workspace = true
+minipi-ui-framework.workspace = true
+minipi-ui-sessions.workspace = true
+minipi-ui-text.workspace = true
+minipi-domain.workspace = true
+minipi-i18n.workspace = true
+gpui-kit.workspace = true
+serde_json.workspace = true
+[dev-dependencies]
+minipi-test-support = { workspace = true, features = ["ui"] }
+minipi-api.workspace = true
+minipi-backend = { workspace = true, features = ["test-support"] }
+gpui-kit = { workspace = true, features = ["test-support"] }

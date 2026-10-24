@@ -40,18 +40,45 @@ pub(super) fn decode_widget(raw: &Value) -> Option<SubagentEvent> {
             .as_str()
             .and_then(|line| line.strip_prefix(prefix))
             .ok_or("missing protocol prefix")?;
-        if source.len() > MAX_INSPECTION_BYTES {
+        if source.len()
+            > if key == STATUS_WIDGET_KEY {
+                4 * 1024 * 1024
+            } else {
+                MAX_INSPECTION_BYTES
+            }
+        {
             return Err("payload exceeds 64KB".into());
         }
         if key == STATUS_WIDGET_KEY {
-            let snapshot: SubagentSnapshot = parse(source, STATUS_KIND)?;
-            validate_snapshot(&snapshot)?;
+            let value: Value = serde_json::from_str(source).map_err(|error| error.to_string())?;
+            if value.get("projectionError").is_some() {
+                return Err("producer rejected full projection".into());
+            }
+            let full = match value.get("projection").and_then(Value::as_str) {
+                None if value.get("projection").is_none() => false,
+                Some("bounded") => false,
+                Some("full") => true,
+                _ => return Err("invalid projection mode".into()),
+            };
+            if !full && source.len() > MAX_INSPECTION_BYTES {
+                return Err("bounded payload exceeds 64KB".into());
+            }
+            prevalidate_tree(&value, full)?;
+            if value.get("kind").and_then(Value::as_str) != Some(STATUS_KIND)
+                || value.get("version").and_then(Value::as_u64) != Some(1)
+            {
+                return Err("unsupported kind or version".into());
+            }
+            let snapshot: SubagentSnapshot =
+                serde_json::from_value(value).map_err(|error| error.to_string())?;
+            validate_snapshot(&snapshot, full)?;
             Ok(SubagentEvent::Snapshot(Some(Box::new(snapshot))))
         } else {
-            let reply: SubagentInspectReply = parse(source, INSPECT_KIND)?;
+            let mut reply: SubagentInspectReply = parse(source, INSPECT_KIND)?;
             validate_reply(&reply)?;
             Ok(SubagentEvent::Inspection(Some(Box::new(
                 SubagentInspection {
+                    history: decode_child_history(reply.history.as_mut())?,
                     reply,
                     source: source.to_owned(),
                 },
@@ -84,13 +111,41 @@ fn bounded(text: &str, max: usize) -> Result<(), String> {
 fn optional(text: &Option<String>, max: usize) -> Result<(), String> {
     text.as_deref().map_or(Ok(()), |text| bounded(text, max))
 }
-fn validate_snapshot(snapshot: &SubagentSnapshot) -> Result<(), String> {
-    if snapshot.runs.len() > snapshot.caps.max_runs {
+fn prevalidate_tree(value: &Value, full: bool) -> Result<(), String> {
+    let roots = value
+        .get("runs")
+        .and_then(Value::as_array)
+        .ok_or("missing runs")?;
+    let mut stack: Vec<_> = roots.iter().map(|node| (node, 0)).collect();
+    let mut count = 0;
+    while let Some((node, depth)) = stack.pop() {
+        count += 1;
+        if depth > if full { 48 } else { MAX_DEPTH }
+            || count > if full { 100000 } else { MAX_NODES }
+        {
+            return Err("tree exceeds depth or node bound".into());
+        }
+        if let Some(children) = node.get("children") {
+            let children = children.as_array().ok_or("invalid children")?;
+            stack.extend(children.iter().map(|child| (child, depth + 1)));
+        }
+    }
+    Ok(())
+}
+fn validate_snapshot(snapshot: &SubagentSnapshot, full: bool) -> Result<(), String> {
+    if full
+        && (snapshot.omitted.runs != 0
+            || snapshot.omitted.children != 0
+            || snapshot.omitted.byte_limit_exceeded)
+    {
+        return Err("full snapshot omitted nodes".into());
+    }
+    if !full && snapshot.runs.len() > snapshot.caps.max_runs {
         return Err("run count exceeds advertised cap".into());
     }
     let mut count = 0;
     for node in &snapshot.runs {
-        validate_node(node, &snapshot.caps, 0, &mut count)?;
+        validate_node(node, &snapshot.caps, 0, &mut count, full)?;
     }
     Ok(())
 }
@@ -99,12 +154,17 @@ fn validate_node(
     caps: &SubagentCaps,
     depth: usize,
     count: &mut usize,
+    full: bool,
 ) -> Result<(), String> {
     *count += 1;
-    if depth > caps.max_depth
-        || depth > MAX_DEPTH
-        || *count > MAX_NODES
-        || node.children.len() > caps.max_children_per_node
+    if depth
+        > if full {
+            48
+        } else {
+            caps.max_depth.min(MAX_DEPTH)
+        }
+        || *count > if full { 100000 } else { MAX_NODES }
+        || (!full && node.children.len() > caps.max_children_per_node)
     {
         return Err("tree exceeds depth or node bound".into());
     }
@@ -131,7 +191,7 @@ fn validate_node(
         }
     }
     for child in &node.children {
-        validate_node(child, caps, depth + 1, count)?;
+        validate_node(child, caps, depth + 1, count, full)?;
     }
     Ok(())
 }
@@ -255,3 +315,124 @@ pub(super) fn has_extension_command(data: &Value, expected: &str) -> Result<bool
 
 #[cfg(test)]
 mod tests;
+
+/// Select and validate original active ancestry before invoking the parent decoder.
+pub(super) fn decode_child_history(
+    history: Option<&mut ChildSessionHistory>,
+) -> Result<Option<minipi_domain::session::history::HistoryBatch>, String> {
+    select_child_history(history, true)
+}
+
+fn select_child_history(
+    history: Option<&mut ChildSessionHistory>,
+    wire_bounds: bool,
+) -> Result<Option<minipi_domain::session::history::HistoryBatch>, String> {
+    let Some(history) = history else {
+        return Ok(None);
+    };
+    if history.version != 1 {
+        return Err("unsupported child history version".into());
+    }
+    if wire_bounds
+        && serde_json::to_vec(history)
+            .map_err(|error| error.to_string())?
+            .len()
+            > MAX_INSPECTION_BYTES
+    {
+        return Err("child history exceeds byte bound".into());
+    }
+    if wire_bounds && history.entries.len() > MAX_INSPECTION_MESSAGES {
+        return Err("child history exceeds entry bound".into());
+    }
+    optional(&history.session_id, 256)?;
+    optional(&history.leaf_id, 256)?;
+    optional(&history.error, 1024)?;
+    if [
+        history.truncated.oversized_records,
+        history.truncated.malformed_records,
+        history.truncated.partial_records,
+    ]
+    .into_iter()
+    .any(|count| count > 9_007_199_254_740_991)
+    {
+        return Err("child history omission count exceeds producer range".into());
+    }
+    let mut by_id = std::collections::HashMap::new();
+    for entry in &history.entries {
+        let kind = entry
+            .get("type")
+            .and_then(Value::as_str)
+            .filter(|kind| !kind.is_empty() && kind.len() <= 256)
+            .ok_or("invalid child history entry type")?;
+        if kind == "session" {
+            continue;
+        }
+        let id = entry
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty() && id.len() <= 256)
+            .ok_or("missing original child entry ID")?;
+        match entry.get("parentId") {
+            Some(Value::Null) => {}
+            Some(Value::String(id)) if !id.is_empty() && id.len() <= 256 => {}
+            _ => return Err("invalid child parent ID".into()),
+        }
+        if by_id.insert(id.to_owned(), entry.clone()).is_some() {
+            return Err("duplicate child entry ID".into());
+        }
+    }
+    let mut selected = Vec::new();
+    let mut visited = std::collections::HashSet::new();
+    let mut current = history.leaf_id.clone();
+    if current.is_none() && !by_id.is_empty() && history.error.is_none() {
+        history.error = Some("Active child history leaf is unknown".into());
+    }
+    while let Some(id) = current {
+        if !visited.insert(id.clone()) {
+            return Err("child ancestry cycle".into());
+        }
+        let Some(entry) = by_id.get(&id) else {
+            if selected.is_empty() {
+                history.error = Some("Active child history leaf is unknown or omitted".into());
+            } else {
+                history.truncated.earlier = true;
+            }
+            break;
+        };
+        current = entry
+            .get("parentId")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        selected.push(entry.clone());
+    }
+    selected.reverse();
+    history.entries = selected;
+    Ok(Some(crate::pi::history::entry::decode_history_batch(
+        serde_json::json!({"entries":history.entries,"leafId":history.leaf_id}),
+    )))
+}
+
+/// Defend direct child replay against batches assembled outside widget decoding.
+/// Parent history decoding intentionally retains its existing semantics.
+pub fn validate_child_history_batch(
+    batch: &minipi_domain::session::history::HistoryBatch,
+) -> Result<minipi_domain::session::history::HistoryBatch, String> {
+    let mut history = ChildSessionHistory {
+        version: 1,
+        session_id: None,
+        leaf_id: batch.leaf_id.clone(),
+        entries: batch
+            .entries
+            .iter()
+            .map(|entry| entry.meta.raw.clone())
+            .collect(),
+        truncated: minipi_domain::session::subagents::ChildHistoryTruncated {
+            earlier: false,
+            oversized_records: 0,
+            malformed_records: 0,
+            partial_records: 0,
+        },
+        error: None,
+    };
+    select_child_history(Some(&mut history), false)?.ok_or_else(|| "missing child history".into())
+}
