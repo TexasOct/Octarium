@@ -1,0 +1,112 @@
+# Crate and module index
+
+[文档任务入口](../README.md) · [规范](../spec/README.md) · [跨 crate 调用链](flows.md) · [验证选择](verification.md)
+
+Use this index to locate the owner of a change, then open that crate's `README.md`
+beside its `Cargo.toml` for module routes and relevant contracts. It covers the
+21 packages in the
+current [Cargo workspace](../../Cargo.toml), including test support and the desktop
+executable. Paths describe the current working tree, rather than a historical
+extraction layout.
+
+## Reading path
+
+1. Choose a task below or a package in the hierarchy.
+2. Open its crate-local README. Follow the module table to the implementation,
+   applicable contract and tests; open neighboring owners only when the change
+   crosses a seam.
+3. Use the [root README](../../README.md) for check commands and prerequisites,
+   scoped to the affected packages. Crate pages identify useful targets and filters.
+
+| 需要定位什么 | 导航层级 |
+| --- | --- |
+| crate 属于哪组、由谁负责 | 本页的 package hierarchy 和四个 branch README |
+| 跨层问题经过哪些 owner | [flows.md](flows.md)：启动、会话、子代理、工作区、Dock、文件 |
+| 包内部模块和测试 | 对应 `crates/*/README.md` / `apps/*/README.md` |
+| 应选择哪些检查、有哪些限制 | [verification.md](verification.md)，再读 owner README |
+
+These pages are navigation, not additional behavioral specifications. The
+[contract index](../spec/README.md) owns documented behavior; current
+manifests, module declarations and callers establish the implemented structure.
+Use [current task status](../plans/current-status.md) and the
+[plans index](../plans/README.md) to distinguish delivered work from unfinished
+requirements. Historical receipts, archived proposals and source presence retain
+their original acceptance limits. Verify changed behavior against current tests.
+
+## Package hierarchy
+
+The four branch READMEs group related owners for navigation. Their crate links
+lead to READMEs beside the owning manifests in `crates/` or `apps/`; module
+sections there route into the actual Rust source tree. The central index contains
+only navigation pages. The grouping is not an additional Cargo dependency rule.
+
+| Branch | Cargo package | Crate-local module routes |
+| --- | --- | --- |
+| [Core services and shared models](core/README.md) | `minipi-domain` | [Values, projection, workspace and preferences](../../crates/domain/README.md) |
+| Core | `minipi-api` | [Typed operations, identities, snapshots and observation](../../crates/api/README.md) |
+| Core | `minipi-pi` | [Protocol, process I/O, saved history and SDK discovery](../../crates/pi/README.md) |
+| Core | `minipi-backend` | [Local services, retained runtime, files and persistence](../../crates/backend/README.md) |
+| Core | `minipi-i18n` | [Typed copy and Fluent catalogs](../../crates/i18n/README.md) |
+| Core | `minipi-test-support` | [Shared headless and opt-in UI fixtures](../../crates/test-support/README.md) |
+| [Desktop composition](desktop/README.md) | `minipi-desktop` | [Executable, native adapters and launch composition](../../apps/minipi-desktop/README.md) |
+| Desktop | `minipi-ui-app` | [Application ownership, startup, workspaces and shutdown](../../crates/ui-app/README.md) |
+| Desktop | `minipi-ui-shell` | [Shell slots, chrome, drawers and notices](../../crates/ui-shell/README.md) |
+| Desktop | `minipi-ui-workspace` | [Navigation, Dock hosting and layout restoration](../../crates/ui-workspace/README.md) |
+| [Conversation features](conversation/README.md) | `minipi-ui-message` | [Shared transcript projection, rendering and scrolling](../../crates/ui-message/README.md) |
+| Conversation | `minipi-ui-sessions` | [Typed session client, composer, panels and close](../../crates/ui-sessions/README.md) |
+| Conversation | `minipi-ui-subagents` | [Browser, inspection, child history and exact control](../../crates/ui-subagents/README.md) |
+| [Shared UI and work surfaces](surfaces/README.md) | `minipi-ui-theme` | [Theme identity, tokens and fonts](../../crates/ui-theme/README.md) |
+| Surfaces | `minipi-component` | [Shared widgets and selectors](../../crates/ui-component/README.md) |
+| Surfaces | `minipi-ui-framework` | [Page registry, Dock and window hosting](../../crates/ui-framework/README.md) |
+| Surfaces | `minipi-ui-files` | [File tree, editor buffers, save and preview](../../crates/ui-files/README.md) |
+| Surfaces | `minipi-ui-settings` | [Appearance, locale, fonts and syntax settings](../../crates/ui-settings/README.md) |
+| Surfaces | `minipi-ui-syntax` | [Syntax resources and retained highlight adapter](../../crates/ui-syntax/README.md) |
+| Surfaces | `minipi-ui-terminal` | [Terminal view, input and retained lifecycle](../../crates/ui-terminal/README.md) |
+| Surfaces | `minipi-ui-text` | [Literal text, Markdown, selection and Copy](../../crates/ui-text/README.md) |
+
+Package names come from each linked manifest. In particular, the executable's
+package is `minipi-desktop` and its binary is `minipi-ui`; the `ui-component`
+directory contains package `minipi-component`.
+
+## Route by task
+
+| Task | Start | Follow when needed |
+| --- | --- | --- |
+| Add or change a typed Backend operation | [API](../../crates/api/README.md) | [Backend implementation](../../crates/backend/README.md), then the consuming feature |
+| Change prompt delivery, queue control, extension replies or session close | [Session client](../../crates/ui-sessions/README.md) | [Backend typed worker](../../crates/backend/README.md#typed-backend) and its operation-specific contracts |
+| Decode Pi events or read saved history | [Pi](../../crates/pi/README.md) | [Domain projection](../../crates/domain/README.md), [Backend history](../../crates/backend/README.md#typed-backend) |
+| Change subagent tree, child transcript or steer behavior | [Subagents](../../crates/ui-subagents/README.md) | [Session inspection](../../crates/ui-sessions/README.md), [Backend inspection/history](../../crates/backend/README.md#typed-backend) |
+| Change message layout, Markdown, selection or scrolling | [Message](../../crates/ui-message/README.md) | [Text rendering](../../crates/ui-text/README.md), then the main/child host adapter |
+| Change startup, workspace selection, persistence close or application shutdown | [Application](../../crates/ui-app/README.md) | [Desktop adapters](../../apps/minipi-desktop/README.md), [Backend construction](../../crates/backend/README.md#construction-and-host-ownership) |
+| Add a page or change Dock identity, snapshot or close fencing | [Framework](../../crates/ui-framework/README.md) | [Workspace](../../crates/ui-workspace/README.md), then the feature's host adapter |
+| Change shared UI appearance or repeated controls | [Theme](../../crates/ui-theme/README.md), [components](../../crates/ui-component/README.md) | [UI style system](../spec/ui/ui-style-system.md) and the affected consumer |
+| Change file/editor operations or syntax preferences | [Files](../../crates/ui-files/README.md) | [Syntax](../../crates/ui-syntax/README.md), [Settings](../../crates/ui-settings/README.md), [Backend files](../../crates/backend/README.md#files-persistence-and-workspaces) |
+| Change terminal launch, input or retirement | [Terminal](../../crates/ui-terminal/README.md) | [Desktop adapters](../../apps/minipi-desktop/README.md), [Backend PTY ownership](../../crates/backend/README.md#files-persistence-and-workspaces) |
+| Change localized copy or locale selection | [i18n](../../crates/i18n/README.md) | [Settings](../../crates/ui-settings/README.md), then the owning view |
+| Add shared test helpers or check architectural boundaries | [Test support](../../crates/test-support/README.md) | [Framework architecture tests](../../crates/ui-framework/README.md), [test organization](../spec/engineering/testing-guidelines.md) |
+| Package or release the desktop app | [Desktop executable](../../apps/minipi-desktop/README.md) | [Packaging runbook](../plans/desktop-distribution/packaging.md), [macOS release setup](../plans/desktop-distribution/macos-release.md) |
+
+## Norms to load for a change
+
+| Change scope | Relevant entrypoint |
+| --- | --- |
+| Ownership, dependency boundaries or public facades | [Directory structure](../spec/architecture/directory-structure.md), [UI module guidelines](../spec/ui/ui-module-guidelines.md); use manifests for current package counts |
+| Cross-layer changes or reuse decisions | [Engineering guides](../spec/engineering/README.md) |
+| GPUI state, API, architecture or implementation | [GPUI Kit skill](../../.agents/skills/gpui-kit/SKILL.md) |
+| Layout, styling, interaction states, interface copy or UI review | [Design guides skill](../../.agents/skills/gpui-kit-design-guides/SKILL.md), [project design](../../DESIGN.md), [UI style system](../spec/ui/ui-style-system.md) |
+| Test placement, shared fixtures or acceptance evidence | [Test organization](../spec/engineering/testing-guidelines.md), [quality guidelines](../spec/engineering/quality-guidelines.md) |
+
+Contract pages can retain predecessor paths, source-bound receipts and open gates.
+For typed continuation, load the successor contracts linked from the API, Backend
+and Sessions pages; the legacy continuation document remains historical. The
+index routes to those distinctions without promoting old evidence into new passes.
+
+## Maintaining the index
+
+When adding, moving or removing a crate/module, update the README beside its
+manifest and the relevant central navigation routes in the same change. Keep
+contract links beside the module/task they govern, and link test entrypoints
+rather than caching test counts or results. Keep the root and branch READMEs
+under `docs/code-index/` as navigation. Add a deeper page within the owning crate
+only when a module branch needs its own reading path; retain a backlink to its
+crate README. Resolve local paths and heading fragments after moves.

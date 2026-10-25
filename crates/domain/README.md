@@ -1,0 +1,83 @@
+# minipi-domain
+
+[Core index](../../docs/code-index/core/README.md)
+
+Neutral session, workspace, file and preference values plus replayable
+conversation projection. Read this crate for state transitions, normalized
+messages, session display identity or persisted neutral schema. It has no Pi,
+Backend, localization or GPUI dependency; decoding and filesystem effects live
+with their adapters.
+
+| Entry | Purpose |
+| --- | --- |
+| [Cargo.toml](Cargo.toml) | `minipi-domain`; serde and serde_json dependencies |
+| [src/lib.rs](src/lib.rs) | Public branches and selected conversation/catalog/identity exports |
+| [session facade](src/session.rs) | Session module declarations and prompt value exports |
+| [workspace facade](src/workspace.rs) | Selected exports from private workspace modules |
+
+## Module routes
+
+| Source | Responsibility | Contract route |
+| --- | --- | --- |
+| [session/identity](src/session/identity.rs), [catalog](src/session/catalog.rs) | Session identity, runtime summary state, catalog and display-title extraction | [Session titles](../../docs/spec/sessions/session-stream-controls-contract.md) |
+| [message](src/session/message.rs), [event](src/session/event.rs), [history](src/session/history.rs) | Normalized content/events and history entries independent of RPC envelopes | [Pi/domain boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
+| [conversation](src/session/conversation.rs), [projection](src/session/projection.rs), [projection/read](src/session/projection/read.rs) | Timeline, phase, draft state, reducer/snapshots and shared immutable predicates | [Replay and stream](../../docs/spec/architecture/pi-rpc-gui-contract.md), [composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md) |
+| [activity](src/session/activity.rs), [subagents](src/session/subagents.rs), [observation](src/session/subagents/observation.rs) | Detached activity and producer-assigned subagent facts/identities without execution authority | [Subagent observation](../../docs/spec/sessions/subagent-observation-contract.md) |
+| [command](src/session/command.rs), [prompt](src/session/prompt.rs) | Command classification, prompt images and draft-slot values | [Composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md), [first-prompt delivery](../../docs/spec/sessions/first-prompt-delivery-contract.md) |
+| [presentation](src/session/presentation.rs), [provenance](src/session/provenance.rs) | Neutral composer/close values and transient transcript/stream correspondence | [Retained resource boundary](../../docs/spec/ui/ui-module-guidelines.md), [retained ownership](../../docs/spec/sessions/retained-runtime-owner-contract.md) |
+| [display](src/display.rs) | Display-only extraction of generated leading skill invocations | [Verbatim/display boundary](../../docs/spec/sessions/session-stream-controls-contract.md) |
+| [files](src/files.rs) | Neutral disk fingerprint and line-ending values used by service and draft owners | [File policy](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
+| [settings facade](src/settings.rs), [appearance](src/settings/appearance.rs), [fonts](src/settings/fonts.rs) | Pure persisted appearance/theme and optional font identities | [Client preferences](../../docs/spec/workspace/client-preference-persistence-contract.md), [ownership](../../docs/spec/architecture/directory-structure.md) |
+| [settings/locale](src/settings/locale.rs), [syntax](src/settings/syntax.rs) | Locale preference/normalization and opaque syntax theme/language IDs | [Typed i18n](../../docs/spec/ui/i18n-key-contract.md), [syntax binding](../../docs/spec/ui/syntax-resource-binding-contract.md) |
+| [workspace/identity](src/workspace/identity.rs), [registry](src/workspace/registry.rs) | Lexical project/workspace/file/tab/terminal/agent identity and registration values | [Workspace ownership](../../docs/spec/architecture/directory-structure.md), [dock identity](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
+| [workspace/dock](src/workspace/dock.rs), [payload_wire](src/workspace/dock/payload_wire.rs), [layout](src/workspace/layout.rs) | Panel payload validation/compatibility and resource-neutral persisted layout data | [Dock snapshots](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
+| [workspace/restore](src/workspace/restore.rs) | Restore-time resolver port and neutral path classifications/errors | [Restore validation](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
+
+The workspace children are reached publicly through the workspace facade;
+`projection/read` and `dock/payload_wire` are internal helpers. Follow the
+facades when crossing package boundaries.
+
+## Tests and check entrypoints
+
+| Entry | Coverage route |
+| --- | --- |
+| [projection tests](src/session/projection/tests.rs) | Pure reducer behavior, including phase preservation and context-token projection |
+| [catalog tests](src/session/catalog/tests.rs), [display tests](src/display/tests.rs) | Display-title and generated-skill presentation rules |
+| [identity](src/session/identity/tests.rs), [command](src/session/command/tests.rs), [prompt](src/session/prompt/tests.rs) | Session identity, classification and payload values |
+| [subagent tests](src/session/subagents/tests.rs) | Neutral subagent/observation facts and retention controls |
+| [dock tests](src/workspace/dock/tests.rs), [payload](src/workspace/dock/tests/payload.rs), [agent](src/workspace/dock/tests/agent.rs) | Payload compatibility, panel identity and agent restoration values |
+| [appearance](src/settings/appearance/tests.rs), [fonts](src/settings/fonts/tests.rs), [locale](src/settings/locale/tests.rs), [syntax](src/settings/syntax/tests.rs) | Neutral preference serialization, defaults and validation |
+| [Pi integration target](../pi/tests/domain_projection.rs) | Decode-to-domain replay/stream assertions owned by Pi, preserving the one-way dependency |
+
+The [root README](../../README.md) defines check commands; these forms select
+this package explicitly:
+
+```sh
+cargo check -p minipi-domain --all-targets --locked --offline -j1
+cargo clippy -p minipi-domain --all-targets --all-features --locked --offline -j1 -- -D warnings
+cargo test -p minipi-domain --all-targets --locked --offline -j1 -- --test-threads=1
+```
+
+For protocol changes also run the Pi-owned integration route:
+`cargo test -p minipi-pi --test domain_projection --locked --offline -j1 -- --test-threads=1`.
+Formatting and combined workspace gates stay in the root README.
+
+## Related owners and status
+
+[Pi](../pi/README.md) decodes wire records and saved history before domain projection.
+[Backend](../backend/README.md) applies runtime ownership checks and owns real effects;
+[API](../api/README.md) carries typed observations. [i18n](../i18n/README.md) renders application copy
+from the locale identities here. Restore ports do not perform live filesystem
+resolution, and presentation values do not confer runtime release authority.
+
+These neutral values support Backend state and UI client presentation. Their
+availability alone does not establish native acceptance. In particular,
+[legacy continuation](../../docs/spec/sessions/legacy-session-continuation-contract.md)
+is historical for the current typed seam; follow its successor contracts for
+current restoration and lifetime semantics. Implemented workspace retention is
+recorded in [current B3 status](../../docs/plans/current-status.md#后端当前完成到哪里), with
+[application residents](../ui-app/src/app/navigation.rs) and
+[desktop retained selection](../../apps/minipi-desktop/src/composition/startup/navigation.rs)
+as source routes. The [workspace-switch contract](../../docs/spec/workspace/workspace-switch-contract.md)
+records the older proposal and stop-before-mount/rebind evidence; its pending-policy
+wording predates the implemented selection route.

@@ -3299,6 +3299,7 @@ fn rework_publish_tree(backend: &ClosingBackend, id: &str, label: &str) {
     session.key.session = id.clone();
     session.summary = summary(&id.0);
     session.conversation.subagent_observation.snapshot = Some(ObservationSnapshot {
+        inventory_mode: None,
         kind: OBSERVATION_KIND.into(),
         version: 1,
         owner_session_uuid: id.0.clone(),

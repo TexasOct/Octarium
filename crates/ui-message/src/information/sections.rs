@@ -215,7 +215,7 @@ pub(super) fn render(
             .aria_label(copy_label.clone())
             .flex_shrink_0()
             .child(
-                gpui_kit::base::Button::new(copy_control_id)
+                minipi_component::controls::content_button(copy_control_id)
                     .accessibility_label(copy_label.clone())
                     .w(PAYLOAD_COPY_CONTROL)
                     .h(PAYLOAD_COPY_CONTROL)

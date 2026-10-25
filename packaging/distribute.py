@@ -7,8 +7,10 @@ import json
 import os
 import platform
 import plistlib
+import re
 import shutil
 import subprocess
+import time
 import tomllib
 import urllib.request
 from pathlib import Path
@@ -109,7 +111,123 @@ def collect_notices(stage, native):
     )
 
 
-def macos(stage, binary):
+def release_config():
+    """Fail before building or staging; CI owns credential provisioning/cleanup."""
+    names = (
+        "MINIPI_SIGN_IDENTITY",
+        "MINIPI_EXPECTED_TEAM_ID",
+        "MINIPI_BUNDLE_ID",
+        "MINIPI_NOTARY_PROFILE",
+    )
+    config = {name: os.environ.get(name, "").strip() for name in names}
+    missing = [name for name, value in config.items() if not value]
+    if missing:
+        raise RuntimeError("Formal release requires " + ", ".join(missing))
+    team = config["MINIPI_EXPECTED_TEAM_ID"]
+    identity = config["MINIPI_SIGN_IDENTITY"]
+    if not re.fullmatch(r"[A-Z0-9]{10}", team):
+        raise RuntimeError("MINIPI_EXPECTED_TEAM_ID must be a 10-character Team ID")
+    if not identity.startswith("Developer ID Application: ") or not identity.endswith(
+        f" ({team})"
+    ):
+        raise RuntimeError(
+            "Signing identity must be Developer ID Application for expected team"
+        )
+    bundle = config["MINIPI_BUNDLE_ID"]
+    if not re.fullmatch(r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", bundle):
+        raise RuntimeError(
+            "MINIPI_BUNDLE_ID must be a confirmed reverse-DNS identifier"
+        )
+    identities = run("security", "find-identity", "-v", "-p", "codesigning")
+    if f'"{identity}"' not in identities:
+        raise RuntimeError(
+            "Configured Developer ID Application identity is unavailable"
+        )
+    run(
+        "xcrun",
+        "notarytool",
+        "history",
+        "--keychain-profile",
+        config["MINIPI_NOTARY_PROFILE"],
+        "--output-format",
+        "json",
+    )
+    return config
+
+
+def verify_publisher(path, config, bundle=None):
+    # Developer ID Application certificate OID, Apple anchor and nonempty expected OU.
+    requirement = (
+        "anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] "
+        f'and certificate leaf[subject.OU] = "{config["MINIPI_EXPECTED_TEAM_ID"]}"'
+    )
+    if bundle:
+        requirement += f' and identifier "{bundle}"'
+    # codesign treats -R arguments as file paths unless prefixed with "=".
+    run("codesign", "--verify", "--deep", "--strict", "-R", "=" + requirement, path)
+
+
+def notarize(dmg, stage, profile):
+    auth = ("--keychain-profile", profile)
+    try:
+        output = run(
+            "xcrun",
+            "notarytool",
+            "submit",
+            dmg,
+            *auth,
+            "--wait",
+            "--timeout",
+            "30m",
+            "--output-format",
+            "json",
+            stderr=subprocess.STDOUT,
+        )
+    except subprocess.CalledProcessError as error:
+        output = error.output or ""
+        failed = True
+    else:
+        failed = False
+    (stage / "notary-submit.json").write_text(output + "\n")
+    try:
+        result = json.loads(output)
+    except json.JSONDecodeError as error:
+        raise RuntimeError(
+            "Invalid notary response; inspect notary-submit.json"
+        ) from error
+    if not isinstance(result, dict):
+        raise RuntimeError("Invalid notary response object; inspect notary-submit.json")
+    submission = result.get("id")
+    if submission:
+        try:
+            log = run(
+                "xcrun",
+                "notarytool",
+                "log",
+                submission,
+                *auth,
+                stderr=subprocess.STDOUT,
+            )
+        except subprocess.CalledProcessError as error:
+            (stage / "notary-log-error.txt").write_text(error.output or str(error))
+            raise RuntimeError("Cannot retrieve notary log") from error
+        (stage / "notary-log.json").write_text(log + "\n")
+    if failed or not submission or result.get("status") != "Accepted":
+        raise RuntimeError(
+            "Notarization not Accepted; inspect saved notary response/log"
+        )
+    for attempt in range(3):
+        try:
+            run("xcrun", "stapler", "staple", dmg)
+            break
+        except subprocess.CalledProcessError:
+            if attempt == 2:
+                raise
+            time.sleep(5)
+    run("xcrun", "stapler", "validate", dmg)
+
+
+def macos(stage, binary, release=None):
     app = stage / "MiniPi.app"
     c = app / "Contents"
     (c / "MacOS").mkdir(parents=True)
@@ -120,7 +238,9 @@ def macos(stage, binary):
         plistlib.dump(
             {
                 "CFBundleExecutable": "minipi-ui",
-                "CFBundleIdentifier": "dev.minipi.ui",
+                "CFBundleIdentifier": release["MINIPI_BUNDLE_ID"]
+                if release
+                else "dev.minipi.ui",
                 "CFBundleName": "MiniPi",
                 "CFBundlePackageType": "APPL",
                 "CFBundleShortVersionString": VERSION,
@@ -130,9 +250,13 @@ def macos(stage, binary):
             },
             f,
         )
-    identity = os.environ.get("MINIPI_SIGN_IDENTITY")
+    identity = (
+        release["MINIPI_SIGN_IDENTITY"]
+        if release
+        else os.environ.get("MINIPI_SIGN_IDENTITY")
+    )
     if identity:
-        for p in sorted(c.rglob("*")):
+        for p in sorted(c.rglob("*"), key=lambda p: (-len(p.parts), str(p))):
             if p.is_file() and not p.is_symlink() and "Mach-O" in run("file", "-b", p):
                 args = [
                     "codesign",
@@ -157,6 +281,8 @@ def macos(stage, binary):
     else:
         run("codesign", "--force", "--deep", "--sign", "-", app)
     run("codesign", "--verify", "--deep", "--strict", app)
+    if release:
+        verify_publisher(app, release, release["MINIPI_BUNDLE_ID"])
     sums(app)
     image = stage / "dmg-root"
     image.mkdir()
@@ -176,7 +302,32 @@ def macos(stage, binary):
         dmg,
     )
     profile = os.environ.get("MINIPI_NOTARY_PROFILE")
-    if profile:
+    if release:
+        run("codesign", "--force", "--timestamp", "--sign", identity, dmg)
+        verify_publisher(dmg, release)
+        notarize(dmg, stage, release["MINIPI_NOTARY_PROFILE"])
+        verify_publisher(dmg, release)
+        run(
+            "spctl",
+            "--assess",
+            "--type",
+            "open",
+            "--context",
+            "context:primary-signature",
+            "--verbose=2",
+            dmg,
+        )
+        mount = stage / "dmg-mount"
+        mount.mkdir()
+        run("hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, dmg)
+        try:
+            contained_app = mount / app.name
+            verify_layout(contained_app)
+            verify_publisher(contained_app, release, release["MINIPI_BUNDLE_ID"])
+            run("spctl", "--assess", "--type", "execute", "--verbose=2", contained_app)
+        finally:
+            run("hdiutil", "detach", mount)
+    elif profile:
         if not identity:
             raise RuntimeError("Notarization requires MINIPI_SIGN_IDENTITY")
         run(
@@ -295,7 +446,17 @@ def verify_layout(root):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verify", type=Path)
+    parser.add_argument(
+        "--formal-release",
+        action="store_true",
+        help="Require macOS Developer ID, expected publisher and notarization",
+    )
     args = parser.parse_args()
+    if args.formal_release and (
+        args.verify or platform.system() != "Darwin" or platform.machine() != "arm64"
+    ):
+        parser.error("--formal-release requires a native macOS arm64 build")
+    release = release_config() if args.formal_release else None
     OUT.mkdir(parents=True, exist_ok=True)
     if args.verify:
         verify_layout(args.verify)
@@ -305,21 +466,50 @@ def main():
     ]
     stage = OUT / native
     stage.mkdir(exist_ok=False)
-    run("cargo", "build", "--release", "--locked", "--bin", "minipi-ui", cwd=ROOT)
-    js(
-        stage / "build-provenance.json",
-        {
-            "source_commit": run("git", "rev-parse", "HEAD", cwd=ROOT),
-            "source_dirty": bool(run("git", "status", "--porcelain", cwd=ROOT)),
-            "rust": run("rustc", "--version"),
-            "target": native,
-            "cargo_lock_sha256": sha(ROOT / "Cargo.lock"),
-            "payload": "MiniPi only; user-managed Node/Pi/plugins",
-        },
-    )
+    if native == "darwin-arm64":
+        # Cargo reports the executable from this invocation, including cached builds.
+        # Do not assume target/release when Cargo target-dir/target is overridden.
+        messages = run(
+            "cargo",
+            "build",
+            "--release",
+            "--locked",
+            "--bin",
+            "minipi-ui",
+            "--message-format=json",
+            cwd=ROOT,
+        )
+        binaries = []
+        for line in messages.splitlines():
+            message = json.loads(line)
+            if (
+                message.get("reason") == "compiler-artifact"
+                and message.get("target", {}).get("name") == "minipi-ui"
+                and "bin" in message.get("target", {}).get("kind", [])
+                and message.get("executable")
+            ):
+                binaries.append(Path(message["executable"]))
+        if len(binaries) != 1 or not binaries[0].is_file():
+            raise RuntimeError(
+                "Cargo did not report exactly one current MiniPi executable"
+            )
+        binary = binaries[0]
+    else:
+        run("cargo", "build", "--release", "--locked", "--bin", "minipi-ui", cwd=ROOT)
+        binary = ROOT / "target/release/minipi-ui"
+    provenance = {
+        "source_commit": run("git", "rev-parse", "HEAD", cwd=ROOT),
+        "source_dirty": bool(run("git", "status", "--porcelain", cwd=ROOT)),
+        "rust": run("rustc", "--version"),
+        "target": native,
+        "cargo_lock_sha256": sha(ROOT / "Cargo.lock"),
+        "payload": "MiniPi only; user-managed Node/Pi/plugins",
+    }
     collect_notices(stage, native)
-    artifacts = (macos if native == "darwin-arm64" else linux)(
-        stage, ROOT / "target/release/minipi-ui"
+    artifacts = (
+        macos(stage, binary, release)
+        if native == "darwin-arm64"
+        else linux(stage, binary)
     )
     verify_layout(
         stage / ("MiniPi.app" if native == "darwin-arm64" else "MiniPi.AppDir")
@@ -327,6 +517,16 @@ def main():
     (stage / "SHA256SUMS").write_text(
         "".join(f"{sha(p)}  {p.name}\n" for p in artifacts)
     )
+    if release:
+        provenance.update(
+            {
+                "mode": "formal-release",
+                "team_id": release["MINIPI_EXPECTED_TEAM_ID"],
+                "bundle_id": release["MINIPI_BUNDLE_ID"],
+                "artifacts": {p.name: sha(p) for p in artifacts},
+            }
+        )
+    js(stage / "build-provenance.json", provenance)
     print("\n".join(str(p) for p in artifacts))
 
 

@@ -92,6 +92,8 @@ pub struct SubagentHostStep {
 #[serde(rename_all = "camelCase")]
 pub struct SubagentNode {
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observation_target: Option<observation::ObservationTarget>,
     pub kind: SubagentNodeKind,
     pub label: String,
     pub state: SubagentState,
@@ -124,11 +126,21 @@ pub struct SubagentOmitted {
 #[serde(rename_all = "camelCase")]
 pub struct SubagentSnapshot {
     pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observation_companion: Option<ObservationCompanion>,
     pub version: u32,
     pub generated_at: f64,
     pub caps: SubagentCaps,
     pub omitted: SubagentOmitted,
     pub runs: Vec<SubagentNode>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ObservationCompanion {
+    pub version: u32,
+    pub owner_session_uuid: String,
+    pub epoch: String,
 }
 
 impl SubagentSnapshot {

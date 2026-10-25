@@ -33,12 +33,14 @@ pub(super) struct PendingInspection {
 }
 
 enum HiddenSubagentRequest {
+    Rediscovery(String),
     Inspection(SubagentInspectionRequest),
     Steering(ObservationSteerRequest),
 }
 impl HiddenSubagentRequest {
     fn request_id(&self) -> &str {
         match self {
+            Self::Rediscovery(request) => request,
             Self::Inspection(request) => request.request_id(),
             Self::Steering(request) => &request.request_id,
         }
@@ -93,15 +95,18 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     "inspection presentation withdrew discovery",
                 )),
             );
-        } else if self.state.inspections.iter().any(|((id, _), pending)| {
-            id == &lease.session.session
-                && matches!(pending.request, HiddenSubagentRequest::Inspection(_))
-        }) {
+        } else if !self.has_child_reader(&lease, request_id)
+            && self.state.inspections.iter().any(|((id, _), pending)| {
+                id == &lease.session.session
+                    && matches!(pending.request, HiddenSubagentRequest::Inspection(_))
+            })
+        {
             return Err(BackendError::new(
                 ErrorCode::StaleRevision,
                 "inspection request changed",
             ));
         }
+        self.withdraw_child_reader(&lease, request_id);
         Ok(CommandResult::Applied { revision: 0 })
     }
 
@@ -166,7 +171,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             };
         }
         let HiddenSubagentRequest::Inspection(request) = request else {
-            unreachable!()
+            return Ok(());
         };
         if let SubagentInspectionRequest::Observation(request) = request {
             fn contains(nodes: &[ObservationNode], target: &ObservationTarget) -> bool {
@@ -248,6 +253,28 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         );
     }
 
+    pub(super) fn admit_observation_refresh(
+        &mut self,
+        lease: RuntimeLease,
+        completion: CommandCompletion,
+    ) {
+        match crate::pi::protocol::subagents::new_inspection_request(
+            "observation-refresh".into(),
+            None,
+            1,
+        ) {
+            Ok(request) => self.admit_hidden_subagent(
+                lease,
+                HiddenSubagentRequest::Rediscovery(request.request_id),
+                completion,
+            ),
+            Err(error) => self.finish_inspection(
+                completion,
+                Err(BackendError::new(ErrorCode::InvalidInput, error)),
+            ),
+        }
+    }
+
     pub(super) fn admit_child_steering(
         &mut self,
         lease: RuntimeLease,
@@ -295,6 +322,15 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         });
         match result {
             Ok(receipt) => {
+                if let HiddenSubagentRequest::Inspection(reader) = &request
+                    && let Err(error) = self.register_child_reader(&lease, reader)
+                {
+                    self.state
+                        .runtime
+                        .forget_inspection_discovery(&lease.session.session, &receipt);
+                    self.finish_inspection(completion, Err(error));
+                    return;
+                }
                 self.state.inspections.insert(
                     (
                         lease.session.session.clone(),
@@ -331,6 +367,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .inspections
             .remove(&key)
             .expect("matched discovery");
+        let reader_lease = pending.lease.clone();
+        let reader_id = pending.request.request_id().to_owned();
         let result = self
             .validate_inspection(&pending.lease, &pending.request)
             .and_then(|()| {
@@ -355,6 +393,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     pending.deadline,
                 )?;
                 Ok(match pending.request {
+                    HiddenSubagentRequest::Rediscovery(_) => CommandResult::Applied { revision: 0 },
                     HiddenSubagentRequest::Inspection(SubagentInspectionRequest::Legacy(
                         request,
                     )) => CommandResult::InspectionDispatched {
@@ -375,6 +414,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     }
                 })
             });
+        if result.is_err() {
+            self.withdraw_child_reader(&reader_lease, &reader_id);
+        }
         self.finish_inspection(pending.completion, result);
     }
 
@@ -400,6 +442,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             self.state
                 .runtime
                 .forget_inspection_discovery(&id.0, &pending.receipt);
+            self.withdraw_child_reader(&pending.lease, pending.request.request_id());
             let error = self
                 .validate_inspection(&pending.lease, &pending.request)
                 .err()
@@ -424,6 +467,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
 
 fn inspection_transport(request: &HiddenSubagentRequest) -> Result<serde_json::Value, String> {
     match request {
+        HiddenSubagentRequest::Rediscovery(_) => {
+            Ok(serde_json::json!({"type":"prompt","message":"/minipi-subagents-observe"}))
+        }
         HiddenSubagentRequest::Inspection(SubagentInspectionRequest::Legacy(request)) => {
             inspection_command(request)
         }
@@ -441,6 +487,15 @@ fn inspection_capability(
     data: &serde_json::Value,
 ) -> Result<bool, String> {
     match request {
+        HiddenSubagentRequest::Rediscovery(_) => Ok(data
+            .get("commands")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|commands| {
+                commands.len() <= 4096
+                    && commands.iter().any(|c| {
+                        c["name"] == "minipi-subagents-observe" && c["source"] == "extension"
+                    })
+            })),
         HiddenSubagentRequest::Inspection(SubagentInspectionRequest::Legacy(_)) => {
             has_inspection_command(data)
         }

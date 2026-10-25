@@ -88,7 +88,8 @@ a Developer ID Application identity. The script signs Mach-O files from the insi
 out with Hardened Runtime and secure timestamps, then signs the app. There is no
 embedded Node/JIT entitlement. Set `MINIPI_NOTARY_PROFILE` to an existing
 `notarytool` keychain profile to submit the DMG, wait for success and staple it.
-No credentials are checked in or provisioned by CI. Signed-but-not-notarized builds
+No credentials are checked in. The separate protected formal CI provisions temporary
+credentials; see the [formal macOS release runbook](macos-release.md). Signed-but-not-notarized builds
 are labeled `signed`; do not infer notarization from the name. This optional path
 requires separate credentialed native acceptance and Gatekeeper/quarantine testing.
 
@@ -101,6 +102,11 @@ files; deleting user state requires a separate explicit action. Verify upgrades
 using copied history because a user-selected Pi may migrate session data.
 
 ## CI and acceptance limits
+
+The separate [formal macOS arm64 workflow](macos-release.md) requires protected
+environments, exact tag/Cargo/source gates and mandatory Developer ID signing and
+notarization. It creates only a draft release for human/native acceptance. Its
+implementation and syntax checks do not establish a credentialed CI run.
 
 `.github/workflows/desktop-artifacts.yml` builds on native macOS arm64 and Ubuntu
 24.04 x86_64, runs layout tests, extracts Linux installers and verifies their layout,

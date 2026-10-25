@@ -4,6 +4,9 @@ Status: macOS/Linux MiniPi-only packaging and runtime integration implemented;
 scoped regression checks and a rebuilt macOS app/DMG passed. Native GUI/provider,
 Linux installation and credentialed signing acceptance remain pending. See the
 [implementation and validation record](implementation.md) for current evidence.
+Formal macOS arm64 packaging and protected draft-only release CI are implemented
+for review; credentialed execution and native acceptance remain pending. See the
+[formal release runbook](macos-release.md).
 The proposal below is historical, superseded for this seam.
 The user subsequently selected MiniPi-only packages: no bundled Node, Pi CLI/SDK
 or plugins; use a user-managed compatible Node and Pi strictly newer than 1.2.0.
@@ -47,7 +50,7 @@ These are recommendations, not already implemented product guarantees.
 | Native Rust workspace, edition 2024, version 0.1.0, GPUI Kit 0.7.0 | [workspace manifest](../../../Cargo.toml) | Package a native binary, not a web frontend. Preserve Cargo.lock. |
 | Binary is `minipi-ui`; desktop crate owns startup | [desktop manifest](../../../apps/minipi-desktop/Cargo.toml), [bootstrap](../../../apps/minipi-desktop/src/composition/bootstrap.rs) | Put platform entry points and bundle lookup at desktop composition. |
 | No checked-in `.github` workflows or installer/updater configuration found in the inspection | [README](../../../README.md), desktop manifest | Release automation must be introduced; external infrastructure remains unknown. |
-| Pi defaults to `pi` or `MINIPI_PI_PATH` and starts with argv | [supervisor](../../../crates/pi/src/process/supervisor.rs), [RPC contract](../../spec/backend/pi-rpc-gui-contract.md) | GUI launch cannot rely on an interactive shell PATH; retain argv-based execution. |
+| Pi defaults to `pi` or `MINIPI_PI_PATH` and starts with argv | [supervisor](../../../crates/pi/src/process/supervisor.rs), [RPC contract](../../spec/architecture/pi-rpc-gui-contract.md) | GUI launch cannot rely on an interactive shell PATH; retain argv-based execution. |
 | Offline catalog and history launch external Node and import SDK internal files | [offline.rs](../../../crates/pi/src/offline.rs), [offline-settings.mjs](../../../crates/pi/src/offline-settings.mjs) | A CLI executable alone does not establish SDK availability; bundle the package tree and dependencies. |
 | SDK name is `@earendil-works/pi-coding-agent`; imports include `dist/core/*` and `pi-ai` | offline-settings.mjs | Pin and validate the entire dependency graph. Treat SDK upgrades as application compatibility changes. |
 | Non-Unix terminal environment returns an explicit unsupported error | [terminal environment](../../../crates/backend/src/terminal/environment.rs) | Windows feature parity requires real implementation and acceptance. |
@@ -60,7 +63,7 @@ GPUI Kit advertises all three desktop platforms, but its versioned README does
 not establish minimum OS versions [S6]. Upstream platform support is not evidence
 that this application is already portable. Historical composition documentation
 also explicitly leaves native/installed-SDK acceptance open; use current source
-and the [runtime dependency boundary](../../spec/backend/runtime-dependency-composition-contract.md)
+and the [runtime dependency boundary](../../spec/architecture/runtime-dependency-composition-contract.md)
 when implementing discovery.
 
 ## Target and artifact matrix

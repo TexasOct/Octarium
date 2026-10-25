@@ -3,15 +3,15 @@ use super::SettingsView;
 use crate::SettingsIntent;
 #[cfg(test)]
 use gpui_kit::App;
+use gpui_kit::component::StyledExt as _;
 #[cfg(test)]
 use gpui_kit::component::select::SelectState;
-use gpui_kit::component::{FocusableExt as _, StyledExt as _};
 use gpui_kit::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, Window, div, px,
 };
 #[cfg(test)]
 use minipi_component::selector::Choices;
-use minipi_component::selector::{Choice, select};
+use minipi_component::{selector::Choice, settings::value_select};
 use minipi_domain::settings::locale::{LocalePreference, SupportedLocale};
 use minipi_i18n::message::MessageId;
 use std::rc::Rc;
@@ -85,11 +85,12 @@ pub(super) fn page(
         // Opening the popup dispatches Confirm at the trigger. It must not
         // reach the host dialog's default action.
         .on_action(|_: &gpui_kit::base::actions::Confirm, _, cx| cx.stop_propagation())
-        .child(
-            select("locale-selector", &selector, accessibility, cx)
-                .focus_ring(false)
-                .bg(minipi_ui_theme::MaterialTokens::current(cx).surface_container),
-        );
+        .child(value_select(
+            "locale-selector",
+            &selector,
+            accessibility,
+            cx,
+        ));
     div()
         .v_flex()
         .gap(px(20.))
@@ -98,8 +99,8 @@ pub(super) fn page(
         .child(trigger)
         .child(
             div()
-                .text_size(px(12.))
-                .line_height(px(18.))
+                .text_size(minipi_ui_theme::typography::BODY_SMALL.size)
+                .line_height(minipi_ui_theme::typography::BODY_SMALL.line_height)
                 .text_color(minipi_ui_theme::MaterialTokens::current(cx).on_surface_variant)
                 .child(note),
         )

@@ -20,9 +20,8 @@
 use std::rc::Rc;
 use std::time::Instant;
 
-use gpui_kit::component::button::Button;
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelState};
-use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{InputState, TextareaState};
 use gpui_kit::component::{IconName, StyledExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -767,7 +766,7 @@ impl Panel for SessionPanel {
                     .and_then(|conversation| conversation.extension_title.clone()),
                 |title, text| {
                     title.tooltip(move |window, cx| {
-                        gpui_kit::component::tooltip::Tooltip::new(text.clone()).build(window, cx)
+                        minipi_component::overlay::tooltip(text.clone()).build(window, cx)
                     })
                 },
             )

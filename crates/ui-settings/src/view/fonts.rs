@@ -2,13 +2,13 @@
 use super::SettingsView;
 use crate::SettingsIntent;
 use gpui_kit::StatefulInteractiveElement as _;
-use gpui_kit::component::{FocusableExt as _, StyledExt as _};
+use gpui_kit::component::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
     TestSupportExt as _, Window, div, px,
 };
-use minipi_component::selector::{Choice, select};
+use minipi_component::{selector::Choice, settings::value_select};
 use minipi_domain::settings::fonts::FontTarget;
 use minipi_i18n::message::MessageId;
 use minipi_ui_theme::{self as theme, MaterialTokens};
@@ -42,8 +42,8 @@ pub(super) fn page(
                 .id("settings-fonts-hint")
                 .test_support()
                 .aria_label(hint.clone())
-                .text_size(px(12.))
-                .line_height(px(18.))
+                .text_size(theme::typography::BODY_SMALL.size)
+                .line_height(theme::typography::BODY_SMALL.line_height)
                 .max_w(px(520.))
                 .text_color(tokens.on_surface_variant)
                 .child(hint),
@@ -120,8 +120,13 @@ pub(super) fn page(
                                 .v_flex()
                                 .flex_1()
                                 .min_w_0()
-                                .gap(px(4.))
-                                .child(div().text_size(px(13.)).font_medium().child(label.clone()))
+                                .gap(theme::spacing::XS)
+                                .child(
+                                    div()
+                                        .text_size(theme::typography::FIELD_LABEL.size)
+                                        .font_medium()
+                                        .child(label.clone()),
+                                )
                                 .child(
                                     div()
                                         .id(format!("font-effective-{}", target.index()))
@@ -140,16 +145,12 @@ pub(super) fn page(
                                 .min_w_0()
                                 .when(narrow, |control| control.w_full())
                                 .when(!narrow, |control| control.w(px(260.)).flex_none())
-                                .child(
-                                    select(
-                                        format!("font-{}", target.index()),
-                                        &selector,
-                                        label,
-                                        cx,
-                                    )
-                                    .focus_ring(false)
-                                    .bg(tokens.surface_container),
-                                ),
+                                .child(value_select(
+                                    format!("font-{}", target.index()),
+                                    &selector,
+                                    label,
+                                    cx,
+                                )),
                         ),
                 )
                 .child(

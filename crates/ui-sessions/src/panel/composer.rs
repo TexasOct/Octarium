@@ -1,8 +1,5 @@
 use super::layout;
-use super::{
-    Button, ComposerMode, Context, IconName, MaterialTokens, SessionResource, Textarea, Window,
-    div, theme,
-};
+use super::{ComposerMode, Context, IconName, MaterialTokens, SessionResource, Window, div, theme};
 use super::{SessionNotice, SessionPanel};
 use crate::i18n::message::{MessageId, UiText};
 use gpui_kit::component::StyledExt as _;
@@ -282,10 +279,7 @@ impl SessionPanel {
     pub(super) fn open_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use gpui_kit::{
             AppContext as _,
-            component::{
-                WindowExt as _,
-                input::{Input, InputState},
-            },
+            component::{WindowExt as _, input::InputState},
         };
         if window.has_active_dialog(cx) {
             return;
@@ -373,7 +367,7 @@ impl SessionPanel {
                         })
                         .child(div().text_size(px(13.)).font_medium().child(label.clone()))
                         .child(
-                            Input::new(&input_for_dialog)
+                            minipi_component::input::input(&input_for_dialog)
                                 .id("session-rename-input")
                                 .accessibility_id("session-rename-input")
                                 .aria_label(label)
@@ -398,13 +392,11 @@ impl SessionPanel {
                         ),
                 )
                 .footer(
-                    div()
-                        .h_flex()
+                    minipi_component::dialog::actions()
+                        .items_center()
                         .w_full()
-                        .justify_end()
-                        .gap(px(8.))
                         .child(
-                            Button::new("cancel-session-rename")
+                            minipi_component::controls::button("cancel-session-rename")
                                 .ghost()
                                 .label(cancel_label)
                                 .on_click(move |_, window, cx| {
@@ -413,7 +405,7 @@ impl SessionPanel {
                                 }),
                         )
                         .child(
-                            Button::new("save-session-rename")
+                            minipi_component::controls::button("save-session-rename")
                                 .primary()
                                 .label(save_label)
                                 .on_click(move |_, window, cx| {
@@ -550,7 +542,7 @@ fn render_composer(
                         .w_full()
                         .min_w_0()
                         .child(
-                            Textarea::new(editor)
+                            minipi_component::input::textarea(editor)
                                 .with_size(layout::COMPOSER_SIZE)
                                 // Match wrapping and painted CoreText metrics,
                                 // including after a live UI-font change.
@@ -619,7 +611,7 @@ fn render_composer(
                                 .gap(theme::spacing::SM)
                                 .when(active_generation, |this| {
                                     this.child(
-                                        Button::new("session-stop")
+                                        minipi_component::controls::button("session-stop")
                                             .danger()
                                             .outline()
                                             .small()
@@ -639,7 +631,7 @@ fn render_composer(
                                 })
                                 .when(has_draft || !active_generation, |actions| {
                                     actions.child(
-                                        Button::new("session-composer-send")
+                                        minipi_component::controls::button("session-composer-send")
                                             .primary()
                                             .outline()
                                             .small()

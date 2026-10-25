@@ -1,0 +1,259 @@
+"""Scoped formal-release CI gates; never echo credential commands or output."""
+
+import base64
+import hashlib
+import json
+import os
+import re
+import secrets
+import shlex
+import shutil
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+
+def run(*args):
+    if args[0] == "git" and os.environ.get("GH_TOKEN"):
+        # Ephemeral auth for private-repository source checks; never persist it.
+        token = base64.b64encode(
+            ("x-access-token:" + os.environ["GH_TOKEN"]).encode()
+        ).decode()
+        args = (
+            "git",
+            "-c",
+            "http.extraHeader=AUTHORIZATION: basic " + token,
+            *args[1:],
+        )
+    result = subprocess.run(args, capture_output=True, text=True, check=False)
+    if result.returncode:
+        # argv/stderr may contain passwords or Apple credential diagnostics.
+        raise RuntimeError(
+            f"{args[0]} failed (exit {result.returncode}); output withheld"
+        )
+    return result.stdout.strip()
+
+
+def required(name):
+    value = os.environ.get(name, "").strip()
+    if not value:
+        raise RuntimeError(f"Required setting is missing: {name}")
+    return value
+
+
+def source():
+    if required("GITHUB_EVENT_NAME") != "push":
+        raise RuntimeError("Formal release requires a tag push")
+    tag = required("GITHUB_REF")
+    if not re.fullmatch(r"refs/tags/v[0-9]+\.[0-9]+\.[0-9]+", tag):
+        raise RuntimeError("Only stable vMAJOR.MINOR.PATCH tags are accepted")
+    version = tag.removeprefix("refs/tags/v")
+    workspace = tomllib.loads(Path("Cargo.toml").read_text())
+    desktop = tomllib.loads(Path("apps/minipi-desktop/Cargo.toml").read_text())
+    if workspace["workspace"]["package"]["version"] != version:
+        raise RuntimeError("Tag differs from workspace Cargo version")
+    if desktop["package"]["version"] != {"workspace": True}:
+        raise RuntimeError("Desktop Cargo version must inherit the validated version")
+    commit = run("git", "rev-parse", "HEAD")
+    if commit != run("git", "rev-parse", required("GITHUB_SHA") + "^{commit}"):
+        raise RuntimeError("Checkout differs from event source")
+    remote_tag = run("git", "ls-remote", "origin", tag, tag + "^{}")
+    refs = dict(line.split()[::-1] for line in remote_tag.splitlines())
+    if refs.get(tag + "^{}", refs.get(tag)) != commit:
+        raise RuntimeError("Remote tag moved or differs from checked-out source")
+    branch = required("RELEASE_BRANCH")
+    run("git", "check-ref-format", "refs/heads/" + branch)
+    run("git", "fetch", "--no-tags", "origin", "refs/heads/" + branch)
+    run("git", "merge-base", "--is-ancestor", commit, "FETCH_HEAD")
+    if run("git", "status", "--porcelain"):
+        raise RuntimeError("Release source must be clean")
+    with open(required("GITHUB_OUTPUT"), "a") as output:
+        output.write(f"commit={commit}\nversion={version}\n")
+
+
+def credential_dir():
+    run_id = required("GITHUB_RUN_ID")
+    attempt = required("GITHUB_RUN_ATTEMPT")
+    if not run_id.isdecimal() or not attempt.isdecimal():
+        raise RuntimeError("Invalid run identifier")
+    path = Path(required("RUNNER_TEMP")) / f"minipi-signing-{run_id}-{attempt}"
+    if path.is_symlink():
+        raise RuntimeError("Credential directory must not be a symlink")
+    return path
+
+
+def credentials():
+    names = (
+        "MINIPI_CERTIFICATE_P12_BASE64",
+        "MINIPI_CERTIFICATE_PASSWORD",
+        "MINIPI_NOTARY_KEY_P8_BASE64",
+        "MINIPI_NOTARY_KEY_ID",
+        "MINIPI_NOTARY_ISSUER_ID",
+        "MINIPI_SIGN_IDENTITY",
+        "MINIPI_EXPECTED_TEAM_ID",
+        "MINIPI_BUNDLE_ID",
+        "MINIPI_NOTARY_PROFILE",
+    )
+    values = {name: required(name) for name in names}
+    values["MINIPI_CERTIFICATE_PASSWORD"] = os.environ["MINIPI_CERTIFICATE_PASSWORD"]
+    team = values["MINIPI_EXPECTED_TEAM_ID"]
+    identity = values["MINIPI_SIGN_IDENTITY"]
+    if not re.fullmatch(r"[A-Z0-9]{10}", team) or not (
+        identity.startswith("Developer ID Application: ")
+        and identity.endswith(f" ({team})")
+    ):
+        raise RuntimeError("Expected Developer ID Application and Team ID are required")
+    if not re.fullmatch(
+        r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", values["MINIPI_BUNDLE_ID"]
+    ):
+        raise RuntimeError("A confirmed reverse-DNS bundle ID is required")
+    path = credential_dir()
+    path.mkdir(mode=0o700)  # Never reuse another run's material.
+    os.umask(0o077)
+    keychain = str(path / "signing.keychain-db")
+    password = secrets.token_urlsafe(48)
+    search = shlex.split(run("security", "list-keychains", "-d", "user"))
+    (path / "search-list.json").write_text(json.dumps(search))
+    (path / "certificate.p12").write_bytes(
+        base64.b64decode(values["MINIPI_CERTIFICATE_P12_BASE64"], validate=True)
+    )
+    (path / "notary.p8").write_bytes(
+        base64.b64decode(values["MINIPI_NOTARY_KEY_P8_BASE64"], validate=True)
+    )
+    run("security", "create-keychain", "-p", password, keychain)
+    run("security", "set-keychain-settings", "-lut", "7200", keychain)
+    run("security", "unlock-keychain", "-p", password, keychain)
+    run(
+        "security",
+        "import",
+        str(path / "certificate.p12"),
+        "-k",
+        keychain,
+        "-P",
+        values["MINIPI_CERTIFICATE_PASSWORD"],
+        "-T",
+        "/usr/bin/codesign",
+        "-T",
+        "/usr/bin/security",
+    )
+    run(
+        "security",
+        "set-key-partition-list",
+        "-S",
+        "apple-tool:,apple:,codesign:",
+        "-s",
+        "-k",
+        password,
+        keychain,
+    )
+    identities = run("security", "find-identity", "-v", "-p", "codesigning", keychain)
+    found = re.findall(r'\b[0-9A-Fa-f]{40} "([^"]+)"', identities)
+    if found != [identity]:
+        raise RuntimeError(
+            "Temporary keychain must contain exactly the expected signing identity"
+        )
+    run(
+        "xcrun",
+        "notarytool",
+        "store-credentials",
+        values["MINIPI_NOTARY_PROFILE"],
+        "--key",
+        str(path / "notary.p8"),
+        "--key-id",
+        values["MINIPI_NOTARY_KEY_ID"],
+        "--issuer",
+        values["MINIPI_NOTARY_ISSUER_ID"],
+        "--keychain",
+        keychain,
+        "--validate",
+    )
+    # Save first, restore even if list-keychains partially fails.
+    (path / "search-changed").touch()
+    run("security", "list-keychains", "-d", "user", "-s", keychain)
+    (path / "certificate.p12").unlink()
+    (path / "notary.p8").unlink()
+
+
+def cleanup():
+    path = credential_dir()
+    if not path.exists():
+        return
+    errors = []
+    if (path / "search-changed").exists():
+        try:
+            search = json.loads((path / "search-list.json").read_text())
+            run("security", "list-keychains", "-d", "user", "-s", *search)
+        except Exception:
+            errors.append("Could not restore original keychain search list")
+    keychain = path / "signing.keychain-db"
+    if keychain.exists():
+        try:
+            run("security", "delete-keychain", str(keychain))
+        except Exception:
+            errors.append("Could not unregister temporary keychain")
+    shutil.rmtree(path)  # Includes P8/P12 and keychain even after partial setup.
+    if errors:
+        raise RuntimeError("; ".join(errors))
+
+
+def candidate():
+    path = Path("release-candidate")
+    dmg = f"MiniPi-{required('RELEASE_VERSION')}-macos-arm64-signed.dmg"
+    provenance = json.loads((path / "build-provenance.json").read_text())
+    digest = hashlib.sha256((path / dmg).read_bytes()).hexdigest()
+    expected = {
+        "source_commit": required("RELEASE_COMMIT"),
+        "source_dirty": False,
+        "target": "darwin-arm64",
+        "mode": "formal-release",
+        "artifacts": {dmg: digest},
+    }
+    if any(provenance.get(k) != v for k, v in expected.items()):
+        raise RuntimeError("Formal candidate provenance mismatch")
+    if (path / "SHA256SUMS").read_text() != f"{digest}  {dmg}\n":
+        raise RuntimeError("Final DMG hash mismatch")
+    if not provenance.get("team_id") or not provenance.get("bundle_id"):
+        raise RuntimeError("Publisher provenance missing")
+    accepted = json.loads((path / "notary-submit.json").read_text())
+    if accepted.get("status") != "Accepted" or not accepted.get("id"):
+        raise RuntimeError("Accepted notary evidence missing")
+    json.loads((path / "notary-log.json").read_text())
+    allowed = {
+        dmg,
+        "SHA256SUMS",
+        "MiniPi.app-SHA256SUMS",
+        "build-provenance.json",
+        "notary-submit.json",
+        "notary-log.json",
+    }
+    if {p.name for p in path.iterdir()} != allowed:
+        raise RuntimeError("Unexpected or missing candidate files")
+    Path("release-notes.md").write_text(
+        "Draft macOS arm64 candidate for human review.\n\n"
+        f"Source: `{required('RELEASE_COMMIT')}`\n\n"
+        f"DMG SHA256: `{digest}`\n\n"
+        "Review attached provenance/notary logs and complete the native acceptance "
+        "checklist in docs/plans/desktop-distribution/macos-release.md "
+        "before publishing. "
+        "CI checks do not prove offline quarantined Finder installation, supported OS "
+        "compatibility, artwork, redistribution rights or live provider behavior. "
+        "Users supply Node and Pi >1.2.0 plus plugins.\n"
+    )
+
+
+if __name__ == "__main__":
+    try:
+        {
+            "source": source,
+            "credentials": credentials,
+            "cleanup": cleanup,
+            "candidate": candidate,
+        }[sys.argv[1]]()
+    except Exception as error:
+        # Some library exceptions include secret inputs; disclose only safe errors.
+        print(
+            str(error) if isinstance(error, RuntimeError) else "Release CI gate failed",
+            file=sys.stderr,
+        )
+        sys.exit(1)

@@ -5,8 +5,8 @@ use gpui_kit::assets::IconName;
 use gpui_kit::base::input::EditorState;
 use gpui_kit::component::Icon;
 use gpui_kit::component::StyledExt as _;
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::button::ButtonVariants;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{Sizable as _, WindowExt};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -182,7 +182,7 @@ impl SettingsView {
                         .items_center()
                         .gap(px(16.))
                         .child(
-                            Button::new("settings-reset")
+                            minipi_component::controls::button("settings-reset")
                                 .ghost()
                                 .label(reset_label)
                                 .on_click(move |_, window, cx| {
@@ -192,7 +192,7 @@ impl SettingsView {
                         )
                         .child(div().flex_1())
                         .child(
-                            Button::new("settings-done")
+                            minipi_component::controls::button("settings-done")
                                 .primary()
                                 .label(done_label)
                                 .on_click(move |_, window, cx| {
@@ -430,7 +430,9 @@ impl Render for SettingsView {
                     .hover(|field| field.bg(tokens.surface_container_high.alpha(0.55)))
                     .child(
                         Styled::h(
-                            Input::new(&search).small().appearance(false),
+                            minipi_component::input::input(&search)
+                                .small()
+                                .appearance(false),
                             px(if narrow { 32. } else { 36. }),
                         )
                         .px(px(10.))
@@ -559,7 +561,7 @@ impl Render for SettingsView {
                 .when(narrow, |group| group.flex_1())
                 .child(
                     div().h_flex().items_center().child(category).child(
-                        Button::new(format!("settings-toggle-{index}"))
+                        minipi_component::controls::button(format!("settings-toggle-{index}"))
                             .ghost()
                             .icon(if expanded {
                                 IconName::ChevronDown

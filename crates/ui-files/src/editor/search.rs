@@ -2,11 +2,7 @@
 use gpui_kit::base::input::{
     EditorState, Enter, Escape, IndentInline, InputEvent, InputState, OutdentInline,
 };
-use gpui_kit::component::{
-    Selectable as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    input::Input,
-};
+use gpui_kit::component::{Selectable as _, Sizable as _};
 use gpui_kit::{
     AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription,
@@ -196,7 +192,7 @@ impl Render for SearchBar {
                 .rounded(theme::shape::CONTROL)
                 .bg(tokens.surface)
                 .child(
-                    Input::new(input)
+                    minipi_component::input::input(input)
                         .appearance(false)
                         .focus_bordered(false)
                         .h(px(28.))
@@ -227,8 +223,7 @@ impl Render for SearchBar {
                 self.copy.find.clone(),
             ))
             .child(
-                Button::new("file-search-case")
-                    .ghost()
+                minipi_component::controls::quiet_action("file-search-case")
                     .xsmall()
                     .label("Aa")
                     .accessibility_label(self.copy.match_case.clone())
@@ -306,9 +301,7 @@ impl Render for SearchBar {
                         self.copy.replace.clone(),
                     ))
                     .child(
-                        Button::new("file-search-replace-one")
-                            .ghost()
-                            .small()
+                        minipi_component::controls::quiet_action("file-search-replace-one")
                             .label(self.copy.replace.clone())
                             .disabled(!has_matches)
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -316,9 +309,7 @@ impl Render for SearchBar {
                             })),
                     )
                     .child(
-                        Button::new("file-search-replace-all")
-                            .ghost()
-                            .small()
+                        minipi_component::controls::quiet_action("file-search-replace-all")
                             .label(self.copy.replace_all.clone())
                             .disabled(!has_matches)
                             .on_click(cx.listener(|this, _, window, cx| {

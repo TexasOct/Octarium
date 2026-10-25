@@ -48,7 +48,7 @@ impl SubagentsSurface {
             )
             .when(can_open, |controls| {
                 controls.child(
-                    Button::new("sa-open-agent")
+                    minipi_component::controls::button("sa-open-agent")
                         .icon(IconName::ExternalLink)
                         .label(open_agent.clone())
                         .accessibility_label(open_agent)

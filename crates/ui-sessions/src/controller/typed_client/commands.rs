@@ -44,6 +44,7 @@ pub(in crate::controller) enum CommandOwner {
         request: minipi_domain::session::subagents::observation::ObservationSteerRequest,
     },
     CancelInspection(RuntimeLease),
+    ObservationRefresh(RuntimeLease),
     Archive(SessionKey),
     Restore(SessionKey),
 }
@@ -404,6 +405,9 @@ impl CommandOwner {
             Command::CancelSubagentInspection { lease, .. } => {
                 Self::CancelInspection(lease.clone())
             }
+            Command::RefreshSubagentObservation { lease } => {
+                Self::ObservationRefresh(lease.clone())
+            }
             Command::ArchiveSession { session, .. } => Self::Archive(session.clone()),
             Command::RestoreSession { session } => Self::Restore(session.clone()),
             _ => {
@@ -433,6 +437,7 @@ impl CommandOwner {
             | Self::StopWork(lease)
             | Self::Release(lease)
             | Self::Extension(lease)
+            | Self::ObservationRefresh(lease)
             | Self::CancelInspection(lease) => {
                 validate_lease(service, lease)?;
                 &lease.session.workspace
@@ -620,6 +625,7 @@ impl CommandOwner {
                 | Self::CancelClose(_)
                 | Self::Extension(_)
                 | Self::CancelInspection(_)
+                | Self::ObservationRefresh(_)
                 | Self::Archive(_)
                 | Self::Restore(_),
                 CommandResult::Applied { .. },

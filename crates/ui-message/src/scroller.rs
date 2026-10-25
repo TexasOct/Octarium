@@ -1,6 +1,6 @@
 //! Retained compatibility wrapper over GPUI's public virtual ListState.
 use gpui_kit::TestSupportExt as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::scroll::{ScrollableElement as _, ScrollableMask, ScrollbarHandle};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -465,7 +465,7 @@ fn render_view(
                     .bottom(crate::theme::spacing::SM)
                     .opacity(visibility)
                     .child(
-                        Button::new((
+                        minipi_component::controls::button((
                             gpui_kit::ElementId::from("session-conversation-list"),
                             "jump-to-latest",
                         ))

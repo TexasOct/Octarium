@@ -135,7 +135,7 @@ The authoritative eleven-path expansion and sole current-lease fixture migration
 remain accepted within this bounded scope. Already-expired replies now undergo
 actual service admission before domain expiry or publication; all earlier guard
 refusals preserve the exact pending projection and send nothing. The executable
-[extension contract](../../docs/spec/backend/extension-reply-contract.md) and
+[extension contract](../../docs/spec/sessions/extension-reply-contract.md) and
 [evidence record](./research/extension-reply-contract.md#independent-acceptance-after-expiry-order-repair)
 record signatures, precedence, original assertions and fresh independent 372
 distinct passes. The earlier proposal and repair plan below retain their historical
@@ -322,7 +322,7 @@ Exact release now has a genuine independent read-only PASS: 175 fresh scoped
 tests and strict checks, complete attached/dormant preflight, RuntimeService-only
 generation/drain/deadline evidence, original completion ownership and retained
 postcommit progress/failures/capacity. The executable signatures and error matrix
-are in [workspace switching](../../docs/spec/backend/workspace-switch-contract.md).
+are in [workspace switching](../../docs/spec/workspace/workspace-switch-contract.md).
 [The verified record](./research/verified-exact-release-and-next-stop.md) separates
 fresh independent receipts from writer/recovery history and retains both report
 rejections, whitelist diagnostics, red/intermediate/manifest limits and protected
@@ -387,7 +387,7 @@ Current continuation is authorized on `refactor/backend-capabilities`, HEAD
 The task is already in progress. The baseline and rollout approval prose below
 record the original plan; they do not require a new branch or task activation.
 The current scoped contract is
-[Activated client preferences](../../docs/spec/backend/client-preference-persistence-contract.md).
+[Activated client preferences](../../docs/spec/workspace/client-preference-persistence-contract.md).
 L1 API surface and L2 host/bootstrap are delivered; semantic session work remains.
 L3 production typed session client and full B2/B3/B4 acceptance remain open.
 See the serial continuation in `implement.md` before assigning another writer.
@@ -396,7 +396,7 @@ The attached-settings backend increment now has independent acceptance: real
 runtime draining/correlation, effective-selection confirmation, retained history
 receipts, typed failures and final synchronized publication. The delivered helper
 signatures, failure/lease matrix and evidence are in
-[the session settings contract](../../docs/spec/backend/session-settings-contract.md#verified-local-backend-attached-settings-projection)
+[the session settings contract](../../docs/spec/sessions/session-settings-contract.md#verified-local-backend-attached-settings-projection)
 and [the recovery record](./research/recovered-attached-settings-contract.md).
 Dormant local selection/defaults and preserved uncertain-outcome refusal/recovery
 are now independently accepted as a separate prerequisite. The exact source,
@@ -406,7 +406,7 @@ Only dormant-local-selection is closed by that PASS; full B2-L/L3/B3/B4/B5
 remain open. Saved opening/history now has independent PASS after repairing the
 actual service workspace-preparation guard. Delivered signatures, independent
 tokens/completion ownership, cursor/errors, preserved REWORK/failures and hashes
-are in [the opening/history contract](../../docs/spec/backend/saved-opening-history-contract.md)
+are in [the opening/history contract](../../docs/spec/sessions/saved-opening-history-contract.md)
 and [the acceptance/next-prompt record](./research/verified-opening-history-and-next-prompt.md).
 Only that bounded gate is closed. First-prompt argv/deferred admission/delivery
 is the assigned next increment under the existing in_progress authority. The
@@ -437,7 +437,7 @@ blocks incidental startup/attachment delivery; projection precedes retries. Orig
 63/66 bodies remain unchanged. Independent recheck is still required.
 Fresh independent `check-recovered-prompt-eligibility.json` now records PASS for
 the bounded first-prompt seam and both eligibility/order REWORK findings.
-The source-backed [delivery contract](../../docs/spec/backend/first-prompt-delivery-contract.md)
+The source-backed [delivery contract](../../docs/spec/sessions/first-prompt-delivery-contract.md)
 and [acceptance/next-release brief](./research/verified-first-prompt-and-next-release.md)
 record actual signatures, errors, 161 scoped passes, frozen inputs and retained
 failures. This supersedes pending-recheck statements above only within that scope.
@@ -657,7 +657,7 @@ explicitly exercised; the archived predecessor is not relabeled as fully accepte
 
 Fresh independent PASS now accepts only bounded StopWork/ClearQueue and the
 approved shared service-bound request sequence. Follow
-[the executable contract](../../docs/spec/backend/queue-control-contract.md) and
+[the executable contract](../../docs/spec/sessions/queue-control-contract.md) and
 [the evidence/next UI lease](./research/verified-stop-work-and-next-ui.md).
 235 independent scoped tests and strict checks pass with preserved bodies,
 headless bytes/modes and exact staging. Historical pending-review statements
@@ -730,7 +730,7 @@ Fresh parsed `check-http2-recovered-host-lifecycle.json` records PASS with no
 findings for the complete ten-path headless host seam and all three predecessor
 REWORK repairs. Backend401/API18/Pi1 are 420 distinct independent passes; strict
 checks and preservation passed. The callable contract is in
-[workspace switching](../../docs/spec/backend/workspace-switch-contract.md#headless-workspace-host-binding-after-independent-repair-pass),
+[workspace switching](../../docs/spec/workspace/workspace-switch-contract.md#headless-workspace-host-binding-after-independent-repair-pass),
 with [receipts and chronology](./research/workspace-host-binding-contract.md#independent-http2-recovery-acceptance).
 Earlier pending-host-review prose is superseded only within this bounded seam.
 Predecessor407/REWORK, interrupted HTTP/2/missing delivery and every raw failure
@@ -955,7 +955,7 @@ and strict UI lib/tests Clippy exit0. The
 [accepted reader record](./research/transcript-read-contract.md#independent-committed-reader-acceptance)
 retains report/log hashes, frozen-input accounting, original-test preservation,
 corrections and separate historical failures. The
-[executable UI contract](../../docs/spec/backend/ui-module-guidelines.md#accepted-borrowed-transcript-reader)
+[executable UI contract](../../docs/spec/ui/ui-module-guidelines.md#accepted-borrowed-transcript-reader)
 defines the borrowed fields, signatures, validation limits and five controls.
 
 This acceptance supersedes pending/REWORK language above only for current read
@@ -1000,7 +1000,7 @@ drivers, direct Python execution and other Python fixtures remain outside scope.
 
 The independent four-field checker report is PASS with findings[], SHA-256
 `2db8c24e270422813e90e6fa3c8146d8499b9d730ef4c2349756b4c72a2960bb`.
-The [accepted composition contract](../../docs/spec/backend/runtime-dependency-composition-contract.md)
+The [accepted composition contract](../../docs/spec/architecture/runtime-dependency-composition-contract.md)
 records lazy captured policy, private seven-method forwarding, genuine
 initial/candidate/recovery host composition, and actual asynchronous startup
 adoption using the result metadata store and SavedUiState dependencies.

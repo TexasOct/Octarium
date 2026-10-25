@@ -30,6 +30,11 @@ pub mod spacing {
 /// Stable control dimensions shared by compact work surfaces.
 pub mod sizing {
     use gpui_kit::{Pixels, px};
+    /// Existing full-size value selector frame; compact consumers may override it.
+    pub const VALUE_CONTROL_HEIGHT: Pixels = px(40.0);
+    /// Dock tabs retain their own density, distinct from compact sidebar tabs.
+    pub const DOCK_TAB_HEIGHT: Pixels = px(32.0);
+    pub const DOCK_TAB_MAX_WIDTH: Pixels = px(240.0);
     pub const APPEARANCE_PREVIEW_HEIGHT: Pixels = px(108.0);
     pub const APPEARANCE_PREVIEW_SCENE_HEIGHT: Pixels = px(64.0);
     pub const SETTINGS_WIDTH: Pixels = px(920.0);
@@ -116,6 +121,11 @@ pub mod typography {
     };
     pub const LABEL_MEDIUM: TypeToken = TypeToken {
         size: px(12.0),
+        line_height: px(16.0),
+    };
+    /// Settings field names, distinct from the smaller supporting labels.
+    pub const FIELD_LABEL: TypeToken = TypeToken {
+        size: px(13.0),
         line_height: px(16.0),
     };
     pub const BODY_SMALL: TypeToken = TypeToken {

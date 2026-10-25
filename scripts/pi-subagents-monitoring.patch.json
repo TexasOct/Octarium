@@ -1,0 +1,16 @@
+{
+  "moduleSha256": "c6a2da7c35c786b5a5f5f495b80b00c45b41137e14d7d749e0a5766225cc2785",
+  "files": [
+    {"path":"src/extension/rpc.js","sha256":"9bdd0585ec70d67c0d19c9a903b4eb7570eca1cd6f795ce800b6443c8589b0aa","patchedSha256":"adb7c1686681b145332d910866a98332c7c1898b65b7463718cf96c11309a87a"},
+    {"path":"src/runs/foreground/execution.js","sha256":"ab27f10dcac1babbe38e7775bb2bbe8bbf9e16d98e23dfe2d8507998c03cb06c","patchedSha256":"79c6d0b54589cc0ad564339136c7d2a29fac161c43d974d7ba3cccc5c4cfd4a0"},
+    {"path":"src/runs/background/async-execution.js","sha256":"94c070e51a329d4313f72b044ad01b4120cf3968d37b59398925a4fb2da43b1e","patchedSha256":"4eb28a988a73e4ac002eaf90464c91383dbbcdd89d6218dc253afbff0491d6be"},
+    {"path":"src/runs/background/run-child-session.js","sha256":"eec604c2b94beb73f9dc788a340355e96f83a21863b09d375860b50789805b12","patchedSha256":"7a1829a6274ff1ba1f2c2917c6b5755fa790f9e13beb3a695ac923fdb5e94408"},
+    {"path":"src/runs/shared/child-session.js","sha256":"d50de89acdfee98582dc601b1db30dc498d15774358e1e65a0d8c8c379f8dfee","patchedSha256":"33b8a1bc0255fc3173970f0e4ce91e330eeb305f3a2a5274d42c2750ebbe8ec4"},
+    {"path":"bundle/chunk-V3BIUPLU.js","sha256":"5559ab6b19c24ad114b95845871f5be352524271ae0a0680f902deb0e0b1069c","patchedSha256":"791f813914256ccbe1b1e3ee7f3469c76af39bdb6b4e011a97f2031d0c6b8652"},
+    {"path":"bundle/chunk-XMFLCKMQ.js","sha256":"d25e6f8e22e86cdf312d835475b0a0a7bc5805b3d03c87bfce47cddabf84a380","patchedSha256":"b08ee0435d2ed6a413a07168f49d116a9e9c49c5bd0e5dd8b6d892d2c1688d14"},
+    {"path":"bundle/chunk-26C3WLYQ.js","sha256":"5ff7066dd61e0dc25bc90b710177c1833e42faf3585f1f10fcf53cd946412fe5","patchedSha256":"47e11af36cd69655baea7e3542504e31dc5761f341067f9a5f732e78665356a0"},
+    {"path":"src/runs/shared/async-status-projection.js","sha256":"a41c2bb9913524f59574a2730e816776ccd899358337d0133410f7b52266f445","patchedSha256":"7c4baea53390655631a520f0d7cc050ae592dfae9e0067becee2753a45ce6f62"},
+    {"path":"bundle/chunk-NNLASTQE.js","sha256":"7855d6d1d7782e4afc913960c99f8168e2d3178e2b7d1f17a9593ebf02915b93","patchedSha256":"18395cab35779cf8f2f2e0dc0166877f616396da06b4f59e8f813cde5af6ddff"},
+    {"path":"src/runs/background/async-job-tracker.js","sha256":"d93fcf09def6a652c93b233fa6b208b195c025e5fd8e241628442e9ef3433254","patchedSha256":"99e4ed8ce90b22ebdd8f1911b4ca7f1fd431a8c58a3ba430f60fa4bcead6c7dc"}
+  ]
+}

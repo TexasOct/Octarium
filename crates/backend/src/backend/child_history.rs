@@ -1,18 +1,37 @@
 //! Complete read-only child evidence on the existing backend worker pool.
 use super::*;
 use minipi_api::identity::RuntimeLease;
-use minipi_domain::session::{history::HistoryBatch, subagents::SubagentInspectionRequest};
+use minipi_domain::session::{
+    history::HistoryBatch,
+    subagents::{ChildSessionHistory, SubagentInspectionRequest},
+};
 use std::{
     path::{Path, PathBuf},
     sync::mpsc,
-    time::{Duration, Instant},
 };
+mod watch;
+use watch::HistoryWatch;
 
 pub(super) struct ChildHistoryState {
     tx: mpsc::Sender<Loaded>,
     rx: mpsc::Receiver<Loaded>,
     active: Vec<Pending>,
     serial: u64,
+    readers: Vec<Reader>,
+    retained: std::collections::VecDeque<RetainedBatch>,
+}
+struct RetainedBatch {
+    lease: RuntimeLease,
+    target: minipi_domain::session::subagents::SubagentInspectionTarget,
+    path: PathBuf,
+    session: SessionId,
+    batch: HistoryBatch,
+}
+struct Reader {
+    lease: RuntimeLease,
+    request: SubagentInspectionRequest,
+    deadline: std::time::Instant,
+    received: bool,
 }
 struct Pending {
     owner: SessionId,
@@ -23,12 +42,62 @@ struct Pending {
     path: PathBuf,
     session: SessionId,
     batch: Option<HistoryBatch>,
-    loading: bool,
-    next: Instant,
+    watch: HistoryWatch,
+    read_error: Option<String>,
+    producer_error: Option<String>,
 }
 struct Loaded {
     serial: u64,
     result: Result<HistoryBatch, String>,
+}
+impl Pending {
+    fn complete(&mut self, result: Result<HistoryBatch, String>) {
+        self.watch.finish_read();
+        match result {
+            Ok(batch) => {
+                self.batch = Some(batch);
+                self.read_error = None;
+            }
+            Err(error) => {
+                self.read_error = Some(format!(
+                    "Child history read failed: {}",
+                    error.chars().take(2048).collect::<String>()
+                ));
+            }
+        }
+    }
+
+    fn project(
+        &self,
+        history: &mut Option<HistoryBatch>,
+        evidence: &mut Option<ChildSessionHistory>,
+    ) -> bool {
+        let mut changed = false;
+        if let Some(batch) = &self.batch
+            && history.as_ref() != Some(batch)
+        {
+            *history = Some(batch.clone());
+            changed = true;
+        }
+        if let Some(evidence) = evidence {
+            // Exact producer JSON remains in source; only the retained error field
+            // combines producer evidence and backend monitoring/read diagnostics.
+            let errors: Vec<_> = [
+                self.producer_error.clone(),
+                self.watch.failure(),
+                self.read_error.clone(),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            let error = (!errors.is_empty()).then(|| errors.join("\n"));
+            if evidence.error != error {
+                evidence.error = error;
+                changed = true;
+            }
+        }
+        changed
+    }
 }
 impl Default for ChildHistoryState {
     fn default() -> Self {
@@ -38,6 +107,8 @@ impl Default for ChildHistoryState {
             rx,
             active: Vec::new(),
             serial: 0,
+            readers: Vec::new(),
+            retained: std::collections::VecDeque::new(),
         }
     }
 }
@@ -87,12 +158,163 @@ fn read_child(
     let (path, bytes, _) = directory
         .capture_history_preview(relative, u64::MAX - 1)
         .map_err(|e| format!("{e:?}"))?;
+    if !bytes.is_empty() && bytes.last() != Some(&b'\n') {
+        return Err("child history write is incomplete".into());
+    }
     let saved = crate::pi::history::saved::read_saved_history_snapshot(&path, session, &bytes)
         .map_err(|e| e.to_string())?;
     crate::pi::protocol::subagents::validate_child_history_batch(&saved.batch)
 }
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+    pub(super) fn has_child_reader(&self, lease: &RuntimeLease, request_id: &str) -> bool {
+        self.state
+            .child_history
+            .readers
+            .iter()
+            .any(|r| &r.lease == lease && r.request.request_id() == request_id)
+    }
+    pub(super) fn register_child_reader(
+        &mut self,
+        lease: &RuntimeLease,
+        request: &SubagentInspectionRequest,
+    ) -> Result<(), minipi_api::BackendError> {
+        if self
+            .state
+            .child_history
+            .readers
+            .iter()
+            .any(|r| &r.lease == lease && &r.request == request)
+        {
+            return Ok(());
+        }
+        if self.state.child_history.readers.len() >= 256 {
+            return Err(minipi_api::BackendError::new(
+                minipi_api::ErrorCode::Backpressure,
+                "child readers are full",
+            ));
+        }
+        self.state.child_history.readers.push(Reader {
+            lease: lease.clone(),
+            request: request.clone(),
+            deadline: std::time::Instant::now() + std::time::Duration::from_secs(12),
+            received: false,
+        });
+        Ok(())
+    }
+    pub(super) fn withdraw_child_reader(&mut self, lease: &RuntimeLease, request_id: &str) {
+        self.state
+            .child_history
+            .readers
+            .retain(|r| &r.lease != lease || r.request.request_id() != request_id);
+        let active = std::mem::take(&mut self.state.child_history.active);
+        for pending in active {
+            if &pending.lease != lease || pending.request.request_id() != request_id {
+                self.state.child_history.active.push(pending);
+                continue;
+            }
+            if let Some(batch) = pending.batch {
+                let retained = &mut self.state.child_history.retained;
+                let target = pending.request.target();
+                retained.retain(|r| {
+                    r.lease != pending.lease
+                        || r.target != target
+                        || r.path != pending.path
+                        || r.session != pending.session
+                });
+                while retained
+                    .iter()
+                    .filter(|r| r.lease.session.session == lease.session.session)
+                    .count()
+                    >= 8
+                {
+                    let index = retained
+                        .iter()
+                        .position(|r| r.lease.session.session == lease.session.session)
+                        .unwrap();
+                    retained.remove(index);
+                }
+                while retained.len() >= 256 {
+                    retained.pop_front();
+                }
+                retained.push_back(RetainedBatch {
+                    lease: pending.lease,
+                    target,
+                    path: pending.path,
+                    session: pending.session,
+                    batch,
+                });
+            }
+            // Dropping Pending always closes the old watcher and revokes its serial.
+        }
+    }
+    pub(super) fn admit_child_reply(&mut self, event: &crate::pi::runtime::RuntimeEvent) -> bool {
+        use minipi_domain::session::subagents::{SubagentEvent, observation::ObservationEvent};
+        let crate::pi::runtime::RuntimeEventKind::Record(
+            crate::pi::protocol::DecodedRecord::Event(pi),
+        ) = &event.kind
+        else {
+            return true;
+        };
+        let crate::pi::protocol::PiEvent::Subagents(subagent) = pi.as_ref() else {
+            return true;
+        };
+        let matches = |request: &SubagentInspectionRequest| match (request, subagent) {
+            (SubagentInspectionRequest::Legacy(r), SubagentEvent::Inspection(Some(i))) => {
+                r.matches(&i.reply)
+            }
+            (
+                SubagentInspectionRequest::Observation(r),
+                SubagentEvent::Observation(ObservationEvent::Inspection(Some(i))),
+            ) => r.matches(&i.reply),
+            _ => false,
+        };
+        if !matches!(
+            subagent,
+            SubagentEvent::Inspection(Some(_))
+                | SubagentEvent::Observation(ObservationEvent::Inspection(Some(_)))
+        ) {
+            return true;
+        }
+        let current = self.state.runtime.lease(&event.session_id);
+        if let Some(reader) = self.state.child_history.readers.iter_mut().find(|r| {
+            Some(&r.lease) == current.as_ref()
+                && r.lease.generation == event.generation
+                && matches(&r.request)
+        }) {
+            reader.received = true;
+            true
+        } else {
+            false
+        }
+    }
     pub(super) fn tick_child_history(&mut self, changed: &mut Vec<SessionId>) {
+        self.state.child_history.retained.retain(|r| {
+            self.state.runtime.lease(&r.lease.session.session).as_ref() == Some(&r.lease)
+        });
+        self.state.child_history.readers.retain(|r| {
+            if self.state.runtime.lease(&r.lease.session.session).as_ref() != Some(&r.lease) {
+                return false;
+            }
+            if !r.received {
+                return std::time::Instant::now() < r.deadline;
+            }
+            self.state
+                .sessions
+                .get(&r.lease.session.session)
+                .is_some_and(|s| {
+                    let c = s.conversation();
+                    match &r.request {
+                        SubagentInspectionRequest::Legacy(q) => {
+                            c.subagent_inspections.iter().any(|i| q.matches(&i.reply))
+                        }
+                        SubagentInspectionRequest::Observation(q) => c
+                            .subagent_observation
+                            .inspections
+                            .iter()
+                            .any(|i| q.matches(&i.reply)),
+                    }
+                })
+        });
         // Capture every retained inspection; exact requests keep overlapping windows independent.
         let mut candidates = Vec::new();
         for (owner, resource) in &self.state.sessions {
@@ -158,7 +380,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 });
             }
         }
-        candidates.retain(|c| self.validate_child_inspection(&c.lease, &c.request).is_ok());
+        candidates.retain(|c| {
+            self.validate_child_inspection(&c.lease, &c.request).is_ok()
+                && self.state.child_history.readers.iter().any(|r| {
+                    r.lease == c.lease
+                        && r.request.request_id() == c.request.request_id()
+                        && r.request.target() == c.request.target()
+                })
+        });
         // A refresh of the same target can use its last successful full batch while loading.
         for c in &candidates {
             if self.state.child_history.active.iter().any(|p| c.matches(p)) {
@@ -176,7 +405,21 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         && p.session == c.session
                         && p.request.target() == c.request.target()
                 })
-                .and_then(|p| p.batch.clone());
+                .and_then(|p| p.batch.clone())
+                .or_else(|| {
+                    self.state
+                        .child_history
+                        .retained
+                        .iter()
+                        .rev()
+                        .find(|r| {
+                            r.lease == c.lease
+                                && r.target == c.request.target()
+                                && r.path == c.path
+                                && r.session == c.session
+                        })
+                        .map(|r| r.batch.clone())
+                });
             self.state.child_history.serial += 1;
             self.state.child_history.active.push(Pending {
                 owner: c.owner.clone(),
@@ -187,8 +430,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 path: c.path.clone(),
                 session: c.session.clone(),
                 batch,
-                loading: false,
-                next: Instant::now(),
+                watch: HistoryWatch::new(&c.path),
+                read_error: None,
+                producer_error: serde_json::from_str::<serde_json::Value>(&c.source)
+                    .ok()
+                    .and_then(|v| v.pointer("/history/error")?.as_str().map(str::to_owned)),
             });
         }
         self.state
@@ -205,47 +451,39 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             else {
                 continue;
             };
-            p.loading = false;
-            p.next = Instant::now() + Duration::from_secs(1);
-            if let Ok(batch) = loaded.result {
-                p.batch = Some(batch);
-            }
+            p.complete(loaded.result);
         }
         for p in &mut self.state.child_history.active {
-            if let Some(batch) = &p.batch {
-                let conversation = self
-                    .state
-                    .sessions
-                    .get_mut(&p.owner)
-                    .unwrap()
-                    .conversation_mut();
-                let history = match &p.request {
-                    SubagentInspectionRequest::Legacy(request) => conversation
-                        .subagent_inspections
-                        .iter_mut()
-                        .find(|i| request.matches(&i.reply) && i.source == p.source)
-                        .map(|i| &mut i.history),
-                    SubagentInspectionRequest::Observation(request) => conversation
-                        .subagent_observation
-                        .inspections
-                        .iter_mut()
-                        .find(|i| request.matches(&i.reply) && i.source == p.source)
-                        .map(|i| &mut i.history),
-                };
-                if let Some(history) = history
-                    && history.as_ref() != Some(batch)
-                {
-                    *history = Some(batch.clone());
-                    changed.push(p.owner.clone());
-                }
+            let conversation = self
+                .state
+                .sessions
+                .get_mut(&p.owner)
+                .unwrap()
+                .conversation_mut();
+            let inspection = match &p.request {
+                SubagentInspectionRequest::Legacy(request) => conversation
+                    .subagent_inspections
+                    .iter_mut()
+                    .find(|i| request.matches(&i.reply) && i.source == p.source)
+                    .map(|i| (&mut i.history, &mut i.reply.history)),
+                SubagentInspectionRequest::Observation(request) => conversation
+                    .subagent_observation
+                    .inspections
+                    .iter_mut()
+                    .find(|i| request.matches(&i.reply) && i.source == p.source)
+                    .map(|i| (&mut i.history, &mut i.reply.history)),
+            };
+            if let Some((history, evidence)) = inspection
+                && p.project(history, evidence)
+            {
+                changed.push(p.owner.clone());
             }
-            if p.loading || Instant::now() < p.next {
+            if !p.watch.begin_read() {
                 continue;
             }
             let Some(root) = p.path.parent().map(Path::to_path_buf) else {
                 continue;
             };
-            p.loading = true;
             let (path, session, serial) = (p.path.clone(), p.session.clone(), p.serial);
             let workspace = p.lease.session.workspace.workspace.clone();
             let tx = self.state.child_history.tx.clone();

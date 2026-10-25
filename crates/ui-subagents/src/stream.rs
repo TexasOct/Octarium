@@ -7,6 +7,7 @@ use crate::{
 };
 use gpui_kit::base::SelectableText;
 use gpui_kit::component::{ActiveTheme as _, StyledExt as _};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
@@ -26,21 +27,145 @@ pub fn render_subagent_stream(
     cx: &App,
 ) -> AnyElement {
     if let Some(batch) = &inspection.history {
-        return canonical::ChildEvidence {
+        let canonical = canonical::ChildEvidence {
             id: format!("{id}:{:?}", inspection.reply.target),
             batch: batch.clone(),
             evidence: serde_json::to_string(&inspection.reply.history).expect("history JSON"),
             locale,
         }
         .into_any_element();
+        let live = live_messages(inspection);
+        return div()
+            .v_flex()
+            .min_w_0()
+            .child(canonical)
+            .when(!live.is_empty(), |body| {
+                body.child(render_messages(id, &live, locale, cx))
+            })
+            .into_any_element();
     }
+    let live = live_messages(inspection);
     render_stream(
         id,
         StreamEvidence {
-            messages: &inspection.reply.messages,
+            messages: if inspection.reply.stream.is_some() {
+                &live
+            } else {
+                &inspection.reply.messages
+            },
             transcript: inspection.reply.transcript.as_deref(),
             task: inspection.reply.task.as_deref(),
             final_output: inspection.reply.final_output.as_deref(),
+        },
+        locale,
+        cx,
+    )
+}
+
+/// Canonical record IDs alone reconcile temporary messages. Completion and the
+/// advisory cursor do not prove a message has appeared in the adopted batch.
+pub(crate) fn live_messages(inspection: &ObservationInspection) -> Vec<InspectionMessage> {
+    live_projections(inspection)
+        .iter()
+        .map(|message| InspectionMessage {
+            role: message.role.clone(),
+            kind: message.kind,
+            text: message.text.clone(),
+            name: message.name.clone(),
+            is_error: Some(message.is_error),
+        })
+        .collect()
+}
+
+pub(crate) fn live_projections(
+    inspection: &ObservationInspection,
+) -> Vec<minipi_domain::session::subagents::observation::ObservationStreamMessage> {
+    let Some(stream) = &inspection.reply.stream else {
+        return vec![];
+    };
+    let ids: std::collections::HashSet<_> = inspection
+        .history
+        .as_ref()
+        .into_iter()
+        .flat_map(|batch| batch.entries.iter())
+        .filter_map(|entry| entry.meta.id.as_deref())
+        .collect();
+    stream
+        .messages
+        .iter()
+        .filter(|message| {
+            message
+                .canonical_id
+                .as_deref()
+                .is_none_or(|id| !ids.contains(id))
+        })
+        .cloned()
+        .collect()
+}
+
+/// A native history read can win the race with the producer's commit adapter.
+/// Keep the last coherent batch until a newer capture receipt supplies record
+/// identities. Never infer a join from content, completion, or the cursor.
+pub(crate) fn coherent_inspection(
+    previous: Option<&ObservationInspection>,
+    incoming: &ObservationInspection,
+) -> ObservationInspection {
+    let mut result = incoming.clone();
+    let Some(stream) = &incoming.reply.stream else {
+        return result;
+    };
+    let same_session = incoming
+        .reply
+        .history
+        .as_ref()
+        .and_then(|h| h.session_id.as_deref())
+        == Some(stream.session_id.as_str());
+    let previous = previous.filter(|p| {
+        p.reply.target == incoming.reply.target
+            && p.reply
+                .stream
+                .as_ref()
+                .is_some_and(|old| old.session_id == stream.session_id)
+    });
+    let uncommitted = stream.messages.iter().any(|m| m.canonical_id.is_none());
+    let known: std::collections::HashSet<_> = stream
+        .messages
+        .iter()
+        .filter_map(|m| m.canonical_id.as_deref())
+        .collect();
+    let adopted: std::collections::HashSet<_> = previous
+        .and_then(|p| p.history.as_ref())
+        .into_iter()
+        .flat_map(|batch| batch.entries.iter())
+        .filter_map(|entry| entry.meta.id.as_deref())
+        .collect();
+    let unidentified_new_record = incoming
+        .history
+        .as_ref()
+        .into_iter()
+        .flat_map(|batch| batch.entries.iter())
+        .filter(|entry| entry.meta.raw["type"] == "message")
+        .filter_map(|entry| entry.meta.id.as_deref())
+        .any(|id| !adopted.contains(id) && !known.contains(id));
+    if !same_session || (uncommitted && unidentified_new_record) {
+        result.history = previous.and_then(|p| p.history.clone());
+    }
+    result
+}
+
+pub(crate) fn render_messages(
+    id: &str,
+    messages: &[InspectionMessage],
+    locale: SupportedLocale,
+    cx: &App,
+) -> AnyElement {
+    render_stream(
+        id,
+        StreamEvidence {
+            messages,
+            transcript: None,
+            task: None,
+            final_output: None,
         },
         locale,
         cx,
@@ -71,7 +196,6 @@ fn render_stream(
         .min_w_0()
         .gap(theme::spacing::MD);
     // Prefer attributable structured messages over any alternate transcript source.
-    stream = stream.child(i18n.tr(MessageId::SubagentsHistoryEvidence, &[]));
     for (index, message) in reply.messages.iter().enumerate() {
         let key = format!("{id}-message-{index}");
         let tool = message.kind != InspectionMessageKind::Text;

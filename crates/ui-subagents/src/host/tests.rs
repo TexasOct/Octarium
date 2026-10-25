@@ -88,16 +88,17 @@ fn host_adapter_overview_reuses_surface_across_dock_removal_and_return(
             place: Rc::new(|_, _, _, _| {}),
             close: Rc::new(|_, _, _| {}),
         };
-        let panel = cx.new(|_| {
-            SubagentDockPanel::new(id.clone(), surface.clone(), actions.clone(), None, None)
+        let panel = cx.new(|cx| {
+            SubagentDockPanel::new(id.clone(), surface.clone(), actions.clone(), None, None, cx)
         });
-        let wrong = cx.new(|_| {
+        let wrong = cx.new(|cx| {
             SubagentDockPanel::new(
                 SessionId::new("other-owner"),
                 surface.clone(),
                 actions.clone(),
                 None,
                 None,
+                cx,
             )
         });
         let mut registry = PanelRegistry::default();
@@ -121,8 +122,8 @@ fn host_adapter_overview_reuses_surface_across_dock_removal_and_return(
         assert!(host.resolve_close(&request, CloseResolution::Accepted, window, cx));
         // The original surface can now be rendered by the existing drawer or
         // float container; returning to Dock wraps that exact same surface.
-        let returned =
-            cx.new(|_| SubagentDockPanel::new(id.clone(), surface.clone(), actions, None, None));
+        let returned = cx
+            .new(|cx| SubagentDockPanel::new(id.clone(), surface.clone(), actions, None, None, cx));
         let next = subagent_registration(
             host.registry().scope(),
             returned.clone(),

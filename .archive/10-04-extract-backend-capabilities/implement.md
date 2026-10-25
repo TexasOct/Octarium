@@ -437,7 +437,7 @@ passes; full Backend already includes extension/service/split subsets. Strict
 API/Pi/Backend lib+tests Clippy and eleven-path read-only formatting pass. The
 predecessor remains REWORK despite367 green tests. The new real queue/expiry red
 and subsequent final green have separate receipts. Follow
-[the executable contract](../../docs/spec/backend/extension-reply-contract.md) and
+[the executable contract](../../docs/spec/sessions/extension-reply-contract.md) and
 [the accepted evidence](./research/extension-reply-contract.md#independent-acceptance-after-expiry-order-repair).
 
 The numbered extension plans below are completed only within that bounded seam;
@@ -535,7 +535,7 @@ before implementation. UI521/18, workspace fmt1 and native/SDK/provider limits s
    negative control. Independent full backend lib review remains a separate gate.
 
 Fresh independent queue-control PASS closes only the bounded StopWork/ClearQueue
-and approved shared sequence gate. See [the contract](../../docs/spec/backend/queue-control-contract.md)
+and approved shared sequence gate. See [the contract](../../docs/spec/sessions/queue-control-contract.md)
 and [the acceptance/next leases](./research/verified-stop-work-and-next-ui.md)
 for235 fresh scoped passes, original-body preservation, raw failures and input/index
 limits. Older pending-review statements below retain their historical scope.
@@ -600,7 +600,7 @@ the bounded exact-release seam. Independent results: backend80/sessions69/API14/
 Pi-history10/argv1/header1, zero failed/ignored, strict Clippy and scoped read-only
 format/whitespace checks. Documentation records signatures, capture/preflight,
 deadline/drain ownership, cancellation, progress/errors and safe capacity in
-[workspace switching](../../docs/spec/backend/workspace-switch-contract.md) and
+[workspace switching](../../docs/spec/workspace/workspace-switch-contract.md) and
 [the verified release record](./research/verified-exact-release-and-next-stop.md).
 The record preserves both failed reports and actual whitelist diagnostics;
 its fresh scoped proof establishes unchanged headless inputs and exact staging.
@@ -816,7 +816,7 @@ No implementation tests have been executed for this planning refresh.
 
 Full B2-L, B3-S/B3-F, B4-W and B5-G checkboxes remain unchecked. Dispatch coverage
 does not establish parity for every session command/query. Follow
-[the preference contract](../../docs/spec/backend/client-preference-persistence-contract.md)
+[the preference contract](../../docs/spec/workspace/client-preference-persistence-contract.md)
 for backend63/UI56 evidence, pending intent, validated recovery, registry
 revalidation, failure drain/retry and shared persistence deadline. No Cargo
 or Rust changes were made by this documentation refresh.
@@ -915,7 +915,7 @@ Refresh/Retry. Backend37 and sessions64 passed, zero failed/ignored; strict
 checks exited 0 with all 298 compiled inputs stable. Original REWORK and the
 rework's unsuccessful receipt remain historical failures. The exact signatures,
 failure matrix, source hashes, assertion inventory and independent receipts are
-in [the live settings contract](../../docs/spec/backend/session-settings-contract.md#verified-backend-dormant-local-selection)
+in [the live settings contract](../../docs/spec/sessions/session-settings-contract.md#verified-backend-dormant-local-selection)
 and [the dormant acceptance record](./research/verified-dormant-selection-and-next-opening.md).
 No full B2-L/L3/B3/B4/B5 checkbox closes.
 
@@ -942,7 +942,7 @@ one documented fixture borrow extraction and 36 byte-identical bodies. The
 original workspace-guard REWORK/backend47 receipt, executed exit101 red control,
 no-op REWORK, capacity/HTTP2 interruptions and earlier failures stay unchanged.
 
-Follow [the live opening/history contract](../../docs/spec/backend/saved-opening-history-contract.md)
+Follow [the live opening/history contract](../../docs/spec/sessions/saved-opening-history-contract.md)
 and [the acceptance/next-prompt brief](./research/verified-opening-history-and-next-prompt.md)
 for exact signatures, cursor/error matrix, tokens, retained actual completions,
 prepare/cancel semantics, source hashes and full receipt locations. The earlier
@@ -990,7 +990,7 @@ Pi controls and strict scoped checks. No new task, source restoration or staging
 occurred. Hand off these frozen inputs for a fresh independent read-only recheck.
 
 Fresh independent PASS now closes only the bounded first-prompt gate. Follow
-[the delivery contract](../../docs/spec/backend/first-prompt-delivery-contract.md) and
+[the delivery contract](../../docs/spec/sessions/first-prompt-delivery-contract.md) and
 [the acceptance/next-release brief](./research/verified-first-prompt-and-next-release.md)
 for source-backed signatures/errors, 161 independent scoped passes, 7116 stable
 input paths, assertion preservation and retained failure/index provenance.
@@ -1110,7 +1110,7 @@ Independent full Backend401/API18/Pi1, strict API/Pi/Backend lib+tests Clippy,
 ten-path read-only rustfmt, whitespace diagnostics and preservation pass on stable
 503 recorded inputs/modes. Count 420 distinct tests; focused and historical suites
 overlap and add nothing. See [the evidence record](./research/workspace-host-binding-contract.md#independent-http2-recovery-acceptance)
-and [the executable contract](../../docs/spec/backend/workspace-switch-contract.md#headless-workspace-host-binding-after-independent-repair-pass).
+and [the executable contract](../../docs/spec/workspace/workspace-switch-contract.md#headless-workspace-host-binding-after-independent-repair-pass).
 
 The numbered HTTP/2 repair steps above have writer and fresh independent receipts
 for this bounded seam. Preserve predecessor407/REWORK, behavioral-red0/4 exit101,
@@ -1322,7 +1322,7 @@ are440 distinct passes from five serial Cargo gates, each exit0; UI check and
 strict Clippy are the other two gates. Fresh ten-path read-only formatting and
 tracked/cached whitespace pass at their recorded scopes. Follow
 [the accepted record](./research/transcript-read-contract.md#independent-committed-reader-acceptance)
-and [the executable UI contract](../../docs/spec/backend/ui-module-guidelines.md#accepted-borrowed-transcript-reader).
+and [the executable UI contract](../../docs/spec/ui/ui-module-guidelines.md#accepted-borrowed-transcript-reader).
 Earlier writer plans and pending statements retain their historical inputs.
 
 This documentation stage leases exactly eight existing documents: design.md,
@@ -1408,7 +1408,7 @@ still awaits the parent's independent review process.
 ## Recorded independent composition acceptance
 
 The independent checker PASS and parent-consumed receipt now support the bounded
-[runtime dependency composition contract](../../docs/spec/backend/runtime-dependency-composition-contract.md).
+[runtime dependency composition contract](../../docs/spec/architecture/runtime-dependency-composition-contract.md).
 The [research acceptance record](./research/runtime-dependencies-composition-contract.md#independent-bounded-composition-acceptance)
 preserves exact report identity, original gate accounting, seven additive
 controls, single-field reconstruction, and retained failure provenance.

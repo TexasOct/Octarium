@@ -569,7 +569,7 @@ impl SessionPanel {
             if let Some(error) = &completion.error {
                 menu = menu.child(
                     card().p(theme::spacing::MD).child(error.clone()).child(
-                        Button::new("retry-composer-completion")
+                        minipi_component::controls::button("retry-composer-completion")
                             .label(self.locale.text(MessageId::SessionSettingsRetry))
                             .on_click(cx.listener(|panel, _, _, cx| {
                                 panel.composer_state.completion.query = None;
@@ -676,7 +676,7 @@ impl SessionPanel {
         }
         if let Some(error) = &self.composer_state.completion.error {
             menu = menu.child(error.clone()).child(
-                Button::new("retry-composer-completion")
+                minipi_component::controls::button("retry-composer-completion")
                     .label(self.locale.text(MessageId::SessionSettingsRetry))
                     .on_click(cx.listener(|panel, _, _, cx| {
                         panel.composer_state.completion.query = None;

@@ -1,6 +1,10 @@
 # MiniPi
 
 Project documentation starts at [docs/README.md](docs/README.md).
+For work scoped to a crate, start with that crate's `README.md` beside its
+`Cargo.toml` for module entrypoints, applicable contracts and scoped tests.
+Use the [crate and module index](docs/code-index/README.md) to locate owners or
+navigate changes spanning crates, then load only the relevant crate READMEs.
 Read only the contract relevant to the code being changed; use the current source
 and tests to verify documented behavior. Historical evidence and design previews
 are reference material to open when the task needs them.

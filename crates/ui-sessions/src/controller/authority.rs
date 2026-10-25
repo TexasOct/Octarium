@@ -45,6 +45,10 @@ enum Purpose {
         slot: crate::domain::session::DraftMode,
     },
     Mutation,
+    ObservationRefresh {
+        lease: minipi_api::identity::RuntimeLease,
+        outcome: std::rc::Rc<std::cell::RefCell<Option<Result<(), BackendError>>>>,
+    },
     RenameAfterStart(String),
     QueueItem,
     Queue {
@@ -218,6 +222,47 @@ impl SessionController {
                 .push_back((id.clone(), lease, request_id));
             self.drive_inspection_withdrawals();
         }
+    }
+
+    pub(crate) fn refresh_subagent_observation(
+        &mut self,
+        id: &SessionId,
+    ) -> Result<crate::ObservationRefreshReceipt, CommandFeedback> {
+        let lease = self
+            .backend_authority
+            .as_ref()
+            .and_then(|a| a.leases.get(id))
+            .cloned()
+            .ok_or(CommandFeedback::NotRunning)?;
+        if self
+            .backend_authority
+            .as_ref()
+            .unwrap()
+            .requests
+            .values()
+            .any(|pending| {
+                pending.session == *id
+                    && matches!(pending.purpose, Purpose::ObservationRefresh { .. })
+            })
+        {
+            return Err(CommandFeedback::Busy);
+        }
+        let outcome = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let request = self.retain_backend_command(
+            id,
+            Command::RefreshSubagentObservation {
+                lease: lease.clone(),
+            },
+            Purpose::ObservationRefresh {
+                lease: lease.clone(),
+                outcome: outcome.clone(),
+            },
+        )?;
+        Ok(crate::ObservationRefreshReceipt {
+            request,
+            lease,
+            outcome,
+        })
     }
 
     fn drive_inspection_withdrawals(&mut self) {
@@ -963,6 +1008,44 @@ impl SessionController {
             }
             if let Purpose::Close { key, step } = pending.purpose {
                 self.complete_backend_close(key, step, outcome, cx);
+                changed = true;
+                continue;
+            }
+            if let Purpose::ObservationRefresh {
+                lease,
+                outcome: receipt,
+            } = &pending.purpose
+            {
+                let current = self
+                    .sessions
+                    .get(&pending.session)
+                    .is_some_and(|owned| owned.open_token == pending.incarnation)
+                    && self
+                        .backend_authority
+                        .as_ref()
+                        .unwrap()
+                        .leases
+                        .get(&pending.session)
+                        == Some(lease);
+                let result = if !current {
+                    Err(BackendError::new(
+                        ErrorCode::StaleGeneration,
+                        "Refresh belongs to a retired session runtime",
+                    ))
+                } else {
+                    match outcome.result {
+                        Ok(CommandResult::Applied { .. }) if outcome.correlated => Ok(()),
+                        Err(error) => Err(error),
+                        _ => Err(BackendError::new(
+                            ErrorCode::InvalidInput,
+                            "Invalid refresh receipt",
+                        )),
+                    }
+                };
+                *receipt.borrow_mut() = Some(result);
+                if current && let Some(resource) = self.resource(&pending.session) {
+                    resource.update(cx, |_, cx| cx.notify());
+                }
                 changed = true;
                 continue;
             }

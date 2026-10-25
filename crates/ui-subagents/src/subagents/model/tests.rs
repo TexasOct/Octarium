@@ -1,6 +1,56 @@
 use super::*;
+
+#[test]
+fn full_inventory_keeps_uncaptured_workflow_host_nested_and_only_unions_unique_foreground() {
+    use serde_json::json;
+    let identity = |run: &str| json!({"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":run,"nodeId":"child"});
+    let target = |run: &str| {
+        let mut value = identity(run);
+        value["epoch"] = json!("epoch");
+        value
+    };
+    let inventory: SubagentSnapshot = serde_json::from_value(json!({"kind":"pi-subagents.async-status-snapshot","version":1,"generatedAt":1,
+        "caps":{"maxRuns":20,"maxChildrenPerNode":8,"maxDepth":3,"maxStringLength":160,"maxSerializedBytes":32768},
+        "observationCompanion":{"version":1,"ownerSessionUuid":"owner","epoch":"epoch"},
+        "omitted":{"runs":0,"children":0,"byteLimitExceeded":false},"runs":[
+            {"id":"workflow","kind":"workflow","label":"worker","state":"running","children":[
+                {"id":"captured","kind":"step","label":"worker","state":"running","observationTarget":target("linked")},
+                {"id":"nested","kind":"workflow","label":"nested","state":"complete","children":[{"id":"uncaptured","kind":"step","label":"worker","state":"complete"}]},
+                {"id":"host","kind":"host-step","label":"CI","state":"complete","hostStep":{"kind":"ci","state":"done"}}]},
+            {"id":"historical","kind":"subagent","label":"worker","state":"complete"}]})).unwrap();
+    let mut observed: ObservationSnapshot = serde_json::from_value(json!({"kind":"minipi.subagents.snapshot","version":1,"ownerSessionUuid":"owner","epoch":"epoch","revision":1,"inventoryMode":"full-tree-companion",
+        "coverage":{"complete":false,"modes":[],"limitations":[]},"activeExecutions":2,"omitted":{"roots":0,"nodes":0,"history":0},
+        "roots":[
+            {"identity":identity("linked"),"kind":"agent","execution":"foreground","label":"worker","state":"running"},
+            {"identity":identity("true-foreground"),"kind":"agent","execution":"foreground","label":"worker","state":"running"},
+            {"identity":identity("async-companion"),"kind":"agent","execution":"async","label":"worker","state":"running"}]})).unwrap();
+    let projected = inventory_rows(Some(&inventory), Some(&observed), &HashSet::new());
+    assert_eq!(projected.len(), 7);
+    assert_eq!(projected.iter().filter(|r| r.depth == 0).count(), 3);
+    assert_eq!(
+        projected
+            .iter()
+            .filter(|r| r.observation.as_ref()
+                == Some(&serde_json::from_value(target("linked")).unwrap()))
+            .count(),
+        1
+    );
+    assert!(projected.iter().any(|r| r.host.is_some()));
+    assert!(
+        projected
+            .iter()
+            .any(|r| r.child.as_deref() == Some("uncaptured"))
+    );
+    observed.roots.clear();
+    assert_eq!(
+        inventory_rows(Some(&inventory), Some(&observed), &HashSet::new()).len(),
+        6,
+        "empty bounded companion never hides full inventory"
+    );
+}
 fn node(id: &str, label: &str, kind: SubagentNodeKind, nested: Vec<SubagentNode>) -> SubagentNode {
     SubagentNode {
+        observation_target: None,
         id: id.into(),
         label: label.into(),
         kind,

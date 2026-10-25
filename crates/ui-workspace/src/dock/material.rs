@@ -2,16 +2,15 @@
 
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
-use gpui_kit::base::{InteractiveElementExt as _, ResizeHandleContext, Tab, Tabs};
+use gpui_kit::base::{InteractiveElementExt as _, ResizeHandleContext};
 use gpui_kit::component::{
     IconName, Selectable as _, Sizable as _, StyledExt as _,
-    button::{Button, ButtonVariants as _},
+    button::ButtonVariants as _,
     dock::{
         AnyDrag, BasePanelView, ClosePanel, DockArea, DockAreaRenderer, DockContext, DockSkin,
         DragPanel, DropIndicator, NodeId, PanelHandle, PanelId, PanelState, TabGroupContext,
         TabGroupRenderer, ToggleZoom,
     },
-    menu::DropdownMenu as _,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -23,6 +22,7 @@ use gpui_kit::{
 use crate::domain::settings::locale::SupportedLocale;
 use crate::i18n::{I18n, message::MessageId};
 use crate::theme::{self, MaterialTokens};
+use minipi_component::menu::DropdownMenu as _;
 use minipi_domain::workspace::DOCK_STATE_VERSION;
 
 #[derive(Clone)]
@@ -202,34 +202,8 @@ impl TabGroupRenderer for MaterialTabGroup {
                 let ix = *ix;
                 let selected = !group.is_collapsed() && Some(panel.panel_id(cx)) == displayed;
                 let title = panel_title(panel, window, cx);
-                Tab::new(visible_ix)
-                    .selected(selected)
+                minipi_component::pane_tabs::dock_tab(visible_ix, selected, &tokens)
                     .set_position(visible_ix + 1, visible.len())
-                    .h_flex()
-                    .flex_shrink_0()
-                    .min_w_0()
-                    .max_w(px(240.))
-                    .items_center()
-                    .h(px(32.))
-                    .px(theme::spacing::SM)
-                    .rounded(theme::shape::CONTROL)
-                    .text_size(theme::typography::LABEL_MEDIUM.size)
-                    .line_height(theme::typography::LABEL_MEDIUM.line_height)
-                    .text_color(tokens.on_surface_variant)
-                    .styles(|styles| {
-                        styles.selected(|style| {
-                            style
-                                .bg(tokens.primary_container)
-                                .text_color(tokens.on_primary_container)
-                        })
-                    })
-                    .hover(move |style| {
-                        style.bg(if selected {
-                            tokens.primary_container
-                        } else {
-                            tokens.hover
-                        })
-                    })
                     .child(title)
                     .on_click({
                         let group = group.clone();
@@ -305,10 +279,7 @@ impl TabGroupRenderer for MaterialTabGroup {
                     })
             });
 
-        Tabs::new("tab-bar")
-            .h_flex()
-            .items_center()
-            .gap(theme::spacing::XS)
+        minipi_component::pane_tabs::dock_tabs("tab-bar")
             .p(theme::spacing::SM)
             .rounded_t(theme::shape::PANEL)
             .bg(tokens.surface_container_low)
@@ -425,7 +396,7 @@ fn toolbar(
         )
         .when(zoomed || toolbar_zoom, |bar| {
             bar.child(
-                Button::new("zoom")
+                minipi_component::controls::button("zoom")
                     .xsmall()
                     .ghost()
                     .tab_stop(false)
@@ -445,7 +416,7 @@ fn toolbar(
         })
         .child(
             // One session affordance per tab group, immediately left of the menu.
-            Button::new("new-session")
+            minipi_component::controls::button("new-session")
                 .primary()
                 .compact()
                 .icon(IconName::Plus)
@@ -460,14 +431,14 @@ fn toolbar(
                 }),
         )
         .child(
-            Button::new("menu")
+            minipi_component::controls::button("menu")
                 .xsmall()
                 .ghost()
                 .tab_stop(false)
                 .icon(IconName::Ellipsis)
                 .tooltip(options_label.clone())
                 .accessibility_label(options_label)
-                .dropdown_menu({
+                .dropdown_menu_with_anchor(Anchor::TopRight, {
                     let owner = owner.clone();
                     let target = group.node();
                     move |menu, window, cx| {
@@ -503,8 +474,7 @@ fn toolbar(
                             )
                         })
                     }
-                })
-                .anchor(Anchor::TopRight),
+                }),
         )
 }
 

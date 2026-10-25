@@ -106,6 +106,8 @@ pub struct ObservationOmitted {
 #[serde(rename_all = "camelCase")]
 pub struct ObservationSnapshot {
     pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inventory_mode: Option<String>,
     pub version: u32,
     pub owner_session_uuid: String,
     pub epoch: String,
@@ -145,9 +147,41 @@ pub struct ObservationTruncated {
     pub final_output: bool,
     pub transcript: bool,
 }
+/// Absolute live projection for one producer attempt. Canonical record IDs come
+/// from the actual child session commit, never content or display identities.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ObservationStream {
+    pub attempt: String,
+    pub sequence: u64,
+    pub session_id: String,
+    pub committed_through: Option<String>,
+    pub messages: Vec<ObservationStreamMessage>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ObservationStreamPhase {
+    Streaming,
+    Complete,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ObservationStreamMessage {
+    pub key: String,
+    pub role: String,
+    pub kind: super::InspectionMessageKind,
+    pub text: String,
+    pub name: Option<String>,
+    #[serde(default)]
+    pub is_error: bool,
+    pub phase: ObservationStreamPhase,
+    pub canonical_id: Option<String>,
+}
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ObservationInspectReply {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream: Option<ObservationStream>,
     #[serde(default)]
     pub history: Option<super::ChildSessionHistory>,
     pub kind: String,

@@ -1,14 +1,14 @@
 //! Material appearance over Kit's engine; all creation actions are injected.
-use gpui_kit::base::{InteractiveElementExt as _, ResizeHandleContext, Tab, Tabs};
+use gpui_kit::base::{InteractiveElementExt as _, ResizeHandleContext};
 use gpui_kit::component::{
     IconName, Selectable as _, Sizable as _, StyledExt as _,
-    button::{Button, ButtonVariants as _},
+    button::ButtonVariants as _,
     dock::{
         AnyDrag, BasePanelView, DockArea, DockAreaRenderer, DockContext, DockPlacement, DockSkin,
         DragPanel, DropIndicator, NodeId, PaneRef, PanelHandle, PanelId, PanelState,
         TabGroupContext, TabGroupRenderer, ToggleZoom,
     },
-    menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem},
+    menu::{PopupMenu, PopupMenuItem},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -17,6 +17,7 @@ use gpui_kit::{
     Stateful, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, WeakEntity,
     Window, div, px, size,
 };
+use minipi_component::menu::{ContextMenuExt as _, DropdownMenu as _};
 use minipi_ui_theme::{self as theme, MaterialTokens};
 use std::{
     cell::{Cell, RefCell},
@@ -98,30 +99,33 @@ impl DockActions {
                 .v_flex()
                 .gap(theme::spacing::XS)
                 .children(actions.into_iter().map(|action| {
-                    gpui_kit::base::Button::new(format!("workspace-empty-{}", action.id))
-                        .accessibility_label(action.label.clone())
-                        .w_full()
-                        .h(px(48.))
-                        .px(theme::spacing::SM)
-                        .rounded(theme::shape::CONTROL)
-                        .bg(tokens.surface_container_low)
-                        .text_color(tokens.on_surface)
-                        .hover(move |style| style.bg(tokens.hover))
-                        .on_click(move |_, window, cx| (action.invoke)(target, window, cx))
-                        .child(
-                            div()
-                                .h_flex()
-                                .w_full()
-                                .items_center()
-                                .gap(theme::spacing::SM)
-                                .child(gpui_kit::component::Icon::new(action.icon).size(px(16.)))
-                                .child(div().flex_1().child(action.label))
-                                .child(
-                                    gpui_kit::component::Icon::new(IconName::ChevronRight)
-                                        .size(px(14.))
-                                        .text_color(tokens.on_surface_variant),
-                                ),
-                        )
+                    minipi_component::controls::content_button(format!(
+                        "workspace-empty-{}",
+                        action.id
+                    ))
+                    .accessibility_label(action.label.clone())
+                    .w_full()
+                    .h(px(48.))
+                    .px(theme::spacing::SM)
+                    .rounded(theme::shape::CONTROL)
+                    .bg(tokens.surface_container_low)
+                    .text_color(tokens.on_surface)
+                    .hover(move |style| style.bg(tokens.hover))
+                    .on_click(move |_, window, cx| (action.invoke)(target, window, cx))
+                    .child(
+                        div()
+                            .h_flex()
+                            .w_full()
+                            .items_center()
+                            .gap(theme::spacing::SM)
+                            .child(gpui_kit::component::Icon::new(action.icon).size(px(16.)))
+                            .child(div().flex_1().child(action.label))
+                            .child(
+                                gpui_kit::component::Icon::new(IconName::ChevronRight)
+                                    .size(px(14.))
+                                    .text_color(tokens.on_surface_variant),
+                            ),
+                    )
                 })),
             cx,
         )
@@ -381,34 +385,8 @@ impl TabBar {
             .map(|(visible_ix, (ix, panel))| {
                 let ix = *ix;
                 let selected = !group.is_collapsed() && Some(panel.panel_id(cx)) == displayed;
-                Tab::new(visible_ix)
-                    .selected(selected)
+                minipi_component::pane_tabs::dock_tab(visible_ix, selected, &tokens)
                     .set_position(visible_ix + 1, visible.len())
-                    .h_flex()
-                    .flex_shrink_0()
-                    .min_w_0()
-                    .max_w(px(240.))
-                    .items_center()
-                    .h(px(32.))
-                    .px(theme::spacing::SM)
-                    .rounded(theme::shape::CONTROL)
-                    .text_size(theme::typography::LABEL_MEDIUM.size)
-                    .line_height(theme::typography::LABEL_MEDIUM.line_height)
-                    .text_color(tokens.on_surface_variant)
-                    .styles(|styles| {
-                        styles.selected(|style| {
-                            style
-                                .bg(tokens.primary_container)
-                                .text_color(tokens.on_primary_container)
-                        })
-                    })
-                    .hover(move |style| {
-                        style.bg(if selected {
-                            tokens.primary_container
-                        } else {
-                            tokens.hover
-                        })
-                    })
                     .child(panel_title(panel, window, cx))
                     .on_click({
                         let group = group.clone();
@@ -511,23 +489,19 @@ impl TabBar {
                         }
                     })
             });
-        let bar = Tabs::new("tab-bar")
-            .h_flex()
-            .items_center()
-            .gap(theme::spacing::XS)
-            .child(
-                div().id("tabs").flex_1().min_w_0().overflow_hidden().child(
-                    div()
-                        .id("tabs-inner")
-                        .h_flex()
-                        .gap(theme::spacing::XS)
-                        .overflow_x_scroll()
-                        .lock_scroll_axis()
-                        .track_scroll(&self.scroll)
-                        .children(tabs)
-                        .child(empty_space),
-                ),
-            );
+        let bar = minipi_component::pane_tabs::dock_tabs("tab-bar").child(
+            div().id("tabs").flex_1().min_w_0().overflow_hidden().child(
+                div()
+                    .id("tabs-inner")
+                    .h_flex()
+                    .gap(theme::spacing::XS)
+                    .overflow_x_scroll()
+                    .lock_scroll_axis()
+                    .track_scroll(&self.scroll)
+                    .children(tabs)
+                    .child(empty_space),
+            ),
+        );
         let bar = match style {
             TabBarStyle::Pane => bar
                 .p(theme::spacing::SM)
@@ -626,7 +600,7 @@ fn toolbar(
         )
         .when(zoomed || toolbar_zoom, |bar| {
             bar.child(
-                Button::new("zoom")
+                minipi_component::controls::button("zoom")
                     .xsmall()
                     .ghost()
                     .tab_stop(false)
@@ -648,7 +622,7 @@ fn toolbar(
             let target = group.node();
             if action.id.as_ref() != "new-session" {
                 return bar.child(
-                    Button::new(action.id.clone())
+                    minipi_component::controls::button(action.id.clone())
                         .primary()
                         .compact()
                         .icon(action.icon.clone())
@@ -663,7 +637,7 @@ fn toolbar(
                 .cloned()
                 .collect::<Vec<_>>();
             bar.child(
-                Button::new(action.id.clone())
+                minipi_component::controls::button(action.id.clone())
                     .primary()
                     .compact()
                     .icon(action.icon.clone())
@@ -689,14 +663,14 @@ fn toolbar(
             )
         })
         .child(
-            Button::new("framework-panel-menu")
+            minipi_component::controls::button("framework-panel-menu")
                 .xsmall()
                 .ghost()
                 .tab_stop(false)
                 .icon(IconName::Ellipsis)
                 .tooltip(options.clone())
                 .accessibility_label(options)
-                .dropdown_menu({
+                .dropdown_menu_with_anchor(Anchor::TopRight, {
                     let target = group.node();
                     move |mut menu, window, cx| {
                         for action in primary
@@ -733,8 +707,7 @@ fn toolbar(
                             )
                         })
                     }
-                })
-                .anchor(Anchor::TopRight),
+                }),
         )
 }
 struct TabDragPreview {

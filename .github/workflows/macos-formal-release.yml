@@ -1,0 +1,134 @@
+name: Formal macOS DMG (draft only)
+on:
+  push:
+    tags: ['v*']
+permissions: {}
+concurrency:
+  group: macos-formal-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
+      version: ${{ steps.source.outputs.version }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate tag, version, source and clean checkout
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BRANCH: ${{ github.event.repository.default_branch }}
+        run: python3 .github/workflows/macos_release.py source
+  sign:
+    needs: validate
+    runs-on: macos-15
+    timeout-minutes: 90
+    environment: macos-release
+    permissions:
+      contents: read
+    env:
+      MINIPI_SIGN_IDENTITY: ${{ vars.MINIPI_SIGN_IDENTITY }}
+      MINIPI_EXPECTED_TEAM_ID: ${{ vars.MINIPI_EXPECTED_TEAM_ID }}
+      MINIPI_BUNDLE_ID: ${{ vars.MINIPI_BUNDLE_ID }}
+      MINIPI_NOTARY_PROFILE: minipi-ci-notary
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ needs.validate.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Recheck source before credentials
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          test "$(uname -m)" = arm64
+          python3 .github/workflows/macos_release.py source
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install nightly-2026-09-21 --profile minimal
+          rustup override set nightly-2026-09-21
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - name: Regressions before credential provisioning
+        run: |
+          python3 -B -m unittest discover -s .github/workflows -p 'test_macos_release.py' -v
+          python3 -m unittest discover -s packaging -p 'test_*.py' -v
+          node --test crates/pi/src/offline-settings.test.mjs
+          cargo test -p minipi-pi --all-targets --locked -j1 -- --test-threads=1
+      - name: Provision isolated signing and notarization credentials
+        env:
+          MINIPI_CERTIFICATE_P12_BASE64: ${{ secrets.MINIPI_CERTIFICATE_P12_BASE64 }}
+          MINIPI_CERTIFICATE_PASSWORD: ${{ secrets.MINIPI_CERTIFICATE_PASSWORD }}
+          MINIPI_NOTARY_KEY_P8_BASE64: ${{ secrets.MINIPI_NOTARY_KEY_P8_BASE64 }}
+          MINIPI_NOTARY_KEY_ID: ${{ secrets.MINIPI_NOTARY_KEY_ID }}
+          MINIPI_NOTARY_ISSUER_ID: ${{ secrets.MINIPI_NOTARY_ISSUER_ID }}
+        run: python3 .github/workflows/macos_release.py credentials
+      - name: Formal signed and notarized DMG (no fallback)
+        run: python3 packaging/distribute.py --formal-release
+      - name: Remove owned credential material and restore keychain search list
+        if: always()
+        run: python3 .github/workflows/macos_release.py cleanup
+      - name: Upload successful release candidate and review evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: MiniPi-formal-macos-arm64-${{ needs.validate.outputs.commit }}
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            target/distribution/minipi-only/darwin-arm64/*-signed.dmg
+            target/distribution/minipi-only/darwin-arm64/SHA256SUMS
+            target/distribution/minipi-only/darwin-arm64/MiniPi.app-SHA256SUMS
+            target/distribution/minipi-only/darwin-arm64/build-provenance.json
+            target/distribution/minipi-only/darwin-arm64/notary-*.json
+      - name: Upload notarization diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: MiniPi-formal-failure-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: ignore
+          retention-days: 7
+          path: |
+            target/distribution/minipi-only/darwin-arm64/notary-*.json
+            target/distribution/minipi-only/darwin-arm64/notary-log-error.txt
+  draft:
+    needs: [validate, sign]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: macos-release-draft
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ needs.validate.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Recheck tag and source before creating draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BRANCH: ${{ github.event.repository.default_branch }}
+        run: python3 .github/workflows/macos_release.py source
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: MiniPi-formal-macos-arm64-${{ needs.validate.outputs.commit }}
+          path: release-candidate
+      - name: Check candidate hashes and provenance
+        env:
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+          RELEASE_COMMIT: ${{ needs.validate.outputs.commit }}
+        run: python3 .github/workflows/macos_release.py candidate
+      - name: Create draft only; existing release fails without mutation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$RELEASE_TAG" release-candidate/* --verify-tag --draft --latest=false --title "MiniPi $RELEASE_TAG — macOS arm64 candidate" --notes-file release-notes.md

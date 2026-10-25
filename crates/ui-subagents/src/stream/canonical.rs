@@ -51,6 +51,18 @@ impl ChildTranscript {
         locale: SupportedLocale,
         cx: &mut Context<Self>,
     ) {
+        self.sync_with_live(identity, evidence, batch, &[], locale, cx);
+    }
+
+    pub(crate) fn sync_with_live(
+        &mut self,
+        identity: String,
+        evidence: String,
+        batch: &HistoryBatch,
+        live: &[minipi_domain::session::subagents::observation::ObservationStreamMessage],
+        locale: SupportedLocale,
+        cx: &mut Context<Self>,
+    ) {
         self.locale.set_locale(locale);
         if self.identity == identity && self.evidence == evidence {
             return;
@@ -70,6 +82,40 @@ impl ChildTranscript {
         let _ = self
             .conversation
             .apply_history_batch(selected, HistoryApplyMode::Full);
+        // Temporary producer projections belong to presentation only. They are
+        // never added to canonical history_entries or assigned session record IDs.
+        use minipi_domain::session::message::{ContentBlock, MessageRole, NormalizedMessage};
+        for projection in live {
+            let role = match projection.role.as_str() {
+                "user" => MessageRole::User,
+                "assistant" => MessageRole::Assistant,
+                "toolResult" => MessageRole::ToolResult,
+                other => MessageRole::Unknown(other.to_owned()),
+            };
+            let block = if projection.kind
+                == minipi_domain::session::subagents::InspectionMessageKind::ToolCall
+            {
+                ContentBlock::ToolCall {
+                    id: projection.key.clone(),
+                    name: projection.name.clone().unwrap_or_default(),
+                    arguments: serde_json::from_str(&projection.text)
+                        .unwrap_or_else(|_| serde_json::Value::String(projection.text.clone())),
+                    argument_buffer: projection.text.clone(),
+                }
+            } else {
+                ContentBlock::Text(projection.text.clone())
+            };
+            let mut message = NormalizedMessage::new(
+                role,
+                vec![block],
+                serde_json::json!({"observationKey":projection.key}),
+            );
+            message.tool_name = projection.name.clone();
+            message.is_error = projection.is_error;
+            self.conversation.timeline.push(
+                minipi_domain::session::conversation::TimelineItem::Message(message),
+            );
+        }
         self.sync_rows(false, cx);
         cx.notify();
     }

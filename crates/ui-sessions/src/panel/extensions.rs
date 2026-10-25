@@ -1,6 +1,6 @@
 use super::{
-    AnyElement, Button, Context, ExtensionMethod, IconName, Input, Instant, IntoElement,
-    MaterialTokens, Textarea, Value, Window, div, json, theme,
+    AnyElement, Context, ExtensionMethod, IconName, Instant, IntoElement, MaterialTokens, Value,
+    Window, div, json, theme,
 };
 use super::{SessionNotice, SessionPanel};
 use crate::i18n::message::{MessageId, UiText, UiValue};
@@ -204,7 +204,7 @@ impl SessionPanel {
                     let payload = json!({ "value": option.clone() });
                     let reply_id = request_id.clone();
                     controls = controls.child(
-                        Button::new(format!("extension-option-{index}"))
+                        minipi_component::controls::button(format!("extension-option-{index}"))
                             .outline()
                             .compact()
                             .label(option)
@@ -220,7 +220,7 @@ impl SessionPanel {
                 let decline_id = request_id.clone();
                 controls = controls
                     .child(
-                        Button::new("extension-confirm")
+                        minipi_component::controls::button("extension-confirm")
                             .primary()
                             .compact()
                             .label(self.text(MessageId::SessionConfirm))
@@ -250,11 +250,11 @@ impl SessionPanel {
                 let input_id = request_id.clone();
                 controls = controls
                     .child(
-                        Input::new(&self.extension_input)
+                        minipi_component::input::input(&self.extension_input)
                             .aria_label(self.text(MessageId::SessionExtensionResponse)),
                     )
                     .child(
-                        Button::new("extension-input-submit")
+                        minipi_component::controls::button("extension-input-submit")
                             .primary()
                             .compact()
                             .label(self.text(MessageId::SessionSubmit))
@@ -269,12 +269,12 @@ impl SessionPanel {
                 let editor_id = request_id.clone();
                 controls = controls
                     .child(
-                        Textarea::new(&self.extension_editor)
+                        minipi_component::input::textarea(&self.extension_editor)
                             .h(theme::sizing::TEXTAREA_HEIGHT)
                             .aria_label(self.text(MessageId::SessionExtensionEditorResponse)),
                     )
                     .child(
-                        Button::new("extension-editor-submit")
+                        minipi_component::controls::button("extension-editor-submit")
                             .primary()
                             .compact()
                             .label(self.text(MessageId::SessionSubmit))
@@ -288,7 +288,7 @@ impl SessionPanel {
         }
         let cancel_id = request_id;
         controls = controls.child(
-            Button::new("extension-cancel")
+            minipi_component::controls::button("extension-cancel")
                 .outline()
                 .compact()
                 .label(self.text(MessageId::SessionCancel))

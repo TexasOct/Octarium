@@ -8,10 +8,9 @@ use super::presentation::{
 use crate::i18n::message::{MessageId, UiValue};
 use crate::theme::{self, MaterialTokens};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::Button;
 use gpui_kit::component::scroll::{ScrollableElement as _, ScrollableMask};
+use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _, StyledExt as _};
-use gpui_kit::component::{spinner::Spinner, tooltip::Tooltip};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Bounds, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
@@ -377,7 +376,9 @@ fn tool_status(
         .rounded(theme::shape::ROW)
         .text_color(color)
         .when(tinted, |slot| slot.bg(color.alpha(0.09)))
-        .tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
+        .tooltip(move |window, cx| {
+            minipi_component::overlay::tooltip(text.clone()).build(window, cx)
+        })
         .child(glyph)
         .into_any_element()
 }
@@ -443,7 +444,7 @@ pub(crate) fn render_group(
         .w_full()
         .min_w_0()
         .child(
-            gpui_kit::base::Button::new(format!("{}-header", row.key.disclosure()))
+            minipi_component::controls::content_button(format!("{}-header", row.key.disclosure()))
                 .accessibility_label(label)
                 .w_full()
                 .min_w_0()
@@ -451,7 +452,9 @@ pub(crate) fn render_group(
                 .cursor_pointer()
                 .rounded(theme::shape::ROW)
                 .hover(move |s| s.bg(tokens.hover))
-                .tooltip(move |window, cx| Tooltip::new(disclosure.clone()).build(window, cx))
+                .tooltip(move |window, cx| {
+                    minipi_component::overlay::tooltip(disclosure.clone()).build(window, cx)
+                })
                 .on_click(toggle)
                 .child(
                     div()
@@ -738,7 +741,8 @@ pub(crate) fn render_with_file_host(
                             .font_family(mono.clone())
                             .text_color(tokens.on_surface_variant)
                             .tooltip(move |window, cx| {
-                                Tooltip::new(full_target.clone()).build(window, cx)
+                                minipi_component::overlay::tooltip(full_target.clone())
+                                    .build(window, cx)
                             })
                             .child(target.to_owned()),
                     )
@@ -784,15 +788,18 @@ pub(crate) fn render_with_file_host(
     if info.expandable {
         body = body.child(
             header.child(
-                gpui_kit::base::Button::new(format!("{}-header", row.key.disclosure()))
-                    .accessibility_label(format!("{disclosure}: {accessible}"))
-                    .w_full()
-                    .min_w_0()
-                    .cursor_pointer()
-                    .rounded(theme::shape::ROW)
-                    .hover(move |s| s.bg(tokens.hover))
-                    .on_click(toggle)
-                    .child(line),
+                minipi_component::controls::content_button(format!(
+                    "{}-header",
+                    row.key.disclosure()
+                ))
+                .accessibility_label(format!("{disclosure}: {accessible}"))
+                .w_full()
+                .min_w_0()
+                .cursor_pointer()
+                .rounded(theme::shape::ROW)
+                .hover(move |s| s.bg(tokens.hover))
+                .on_click(toggle)
+                .child(line),
             ),
         );
     } else {
@@ -1004,13 +1011,16 @@ fn render_full(
         let label = locale.text(MessageId::SessionDiagnosticRetry);
         contents = contents.child(
             div().h_flex().items_center().gap(theme::spacing::SM).child(
-                Button::new(format!("{}-diagnostic-retry", row.key.disclosure()))
-                    .outline()
-                    .compact()
-                    .label(label.clone())
-                    .accessibility_label(label)
-                    .disabled(!retry.enabled)
-                    .on_click(move |_, window, cx| (retry.action)(window, cx)),
+                minipi_component::controls::button(format!(
+                    "{}-diagnostic-retry",
+                    row.key.disclosure()
+                ))
+                .outline()
+                .compact()
+                .label(label.clone())
+                .accessibility_label(label)
+                .disabled(!retry.enabled)
+                .on_click(move |_, window, cx| (retry.action)(window, cx)),
             ),
         );
     }

@@ -14,6 +14,7 @@ impl Render for Fixture {
             MaterialTokens::current(cx),
             "Subagents".into(),
             Some(div().p(px(8.)).child("controls")),
+            None,
             div().into_any_element(),
         ))
     }

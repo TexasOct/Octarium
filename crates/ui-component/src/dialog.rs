@@ -3,15 +3,23 @@ use gpui_kit::{App, Div, IntoElement, ParentElement, Styled, div, px};
 use minipi_ui_theme::{MaterialTokens, shape, spacing};
 
 /// Apply the same chrome to Kit dialogs and retained confirmation surfaces.
+#[inline]
 pub fn surface<S: Styled>(element: S, cx: &App) -> S {
     let tokens = MaterialTokens::current(cx);
     element
-        .p(px(24.))
+        .p(spacing::XL)
         .bg(tokens.surface)
         .text_color(tokens.on_surface)
         .border_1()
         .border_color(tokens.outline_variant)
         .rounded(shape::APPEARANCE_PANEL)
+}
+
+/// Trailing decision actions. Callers retain wrapping, width and cross-axis
+/// alignment so confirmation and rename keep their existing layouts.
+#[inline]
+pub fn actions() -> Div {
+    div().flex().justify_end().gap(spacing::SM)
 }
 
 /// Confirmation callbacks and settlement remain with the originating owner.
@@ -38,14 +46,6 @@ pub fn confirmation(
                 .flex_col()
                 .gap(spacing::LG)
                 .child(div().min_w_0().child(message))
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .justify_end()
-                        .gap(spacing::SM)
-                        .child(cancel)
-                        .child(confirm),
-                ),
+                .child(actions().flex_wrap().child(cancel).child(confirm)),
         )
 }

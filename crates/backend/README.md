@@ -1,0 +1,117 @@
+# minipi-backend
+
+[Core index](../../docs/code-index/core/README.md)
+
+Headless local service implementation: typed Backend composition, retained
+session/runtime state, contained filesystem operations, durable state,
+workspace policy, startup dependencies and PTYs. Read the relevant branch below;
+private implementation paths are navigation targets, not cross-crate APIs.
+
+| Entry | Purpose |
+| --- | --- |
+| [Cargo.toml](Cargo.toml) | `minipi-backend`, headless dependencies and `test-support` feature |
+| [src/lib.rs](src/lib.rs) | Public app/backend/files/persistence/sessions/settings/terminal/workspaces facades |
+| [backend facade](src/backend.rs) | LocalBackend handle and mutable worker composition behind `minipi_api::Backend` |
+
+## Construction and host ownership
+
+| Source | Responsibility | Contract route |
+| --- | --- | --- |
+| [app facade](src/app.rs), [config](src/app/config.rs), [services](src/app/services.rs) | Startup configuration, store/service construction and captured runtime policy | [Runtime composition](../../docs/spec/architecture/runtime-dependency-composition-contract.md) |
+| [backend_host](src/app/backend_host.rs) | Stable local identity, split-store activation, host worker and shutdown | [Client persistence](../../docs/spec/workspace/client-preference-persistence-contract.md), [host binding](../../docs/spec/workspace/workspace-switch-contract.md#headless-workspace-host-binding-after-independent-repair-pass) |
+| [binding](src/app/backend_host/binding.rs), [runtime_dependencies](src/app/backend_host/runtime_dependencies.rs) | Staged host replacement/recovery and lazy injected adapter/offline reader | [Host binding](../../docs/spec/workspace/workspace-switch-contract.md#headless-workspace-host-binding-after-independent-repair-pass), [runtime composition](../../docs/spec/architecture/runtime-dependency-composition-contract.md) |
+| [owner](src/app/backend_host/owner.rs), [execution](src/app/backend_host/execution.rs) | Application-owned workspace slots and shared execution admission | [Workspace policy/status](../../docs/spec/workspace/workspace-switch-contract.md) |
+| [execution_reservations](src/app/execution_reservations.rs) | Separate reservation seam; its source explicitly records that RuntimeService start/send paths are not wired to it | [Ownership boundaries](../../docs/spec/architecture/directory-structure.md) |
+
+## Typed Backend
+
+The [backend worker](src/backend.rs) owns mutable service
+state and request pumping; the [API](../api/README.md) owns public operation vocabulary.
+These children are private to that implementation.
+
+| Source | Responsibility | Contract route |
+| --- | --- | --- |
+| [session](src/backend/session.rs) | Session command/query dispatch into real composed services | [Pi boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
+| [opening](src/backend/opening.rs), [history_preview](src/backend/history_preview.rs) | Dormant history/catalog workers and captured-source previews without canonical session registration | [Saved opening/history](../../docs/spec/sessions/saved-opening-history-contract.md) |
+| [prompt](src/backend/prompt.rs), [runtime_intent](src/backend/runtime_intent.rs) | Original prompt/attachment completions and retained-owner checks | [First-prompt delivery](../../docs/spec/sessions/first-prompt-delivery-contract.md), [retained owner](../../docs/spec/sessions/retained-runtime-owner-contract.md) |
+| [session_projection](src/backend/session_projection.rs) | Correlated attached settings/history reads | [Settings](../../docs/spec/sessions/session-settings-contract.md) |
+| [queue_control](src/backend/queue_control.rs), [queue_reconciliation](src/backend/queue_reconciliation.rs) | Queue phase observers, original outcomes and recovery ledger | [Queue control](../../docs/spec/sessions/queue-control-contract.md) |
+| [extension](src/backend/extension.rs), [editor_text](src/backend/editor_text.rs) | Dialog incarnation authority and accepted editor-intent observation | [Extension reply/observation](../../docs/spec/sessions/extension-reply-contract.md) |
+| [inspection](src/backend/inspection.rs), [child_history](src/backend/child_history.rs), [watch](src/backend/child_history/watch.rs) | Hidden subagent inspection, read-only child history and native change invalidation | [Subagent observation](../../docs/spec/sessions/subagent-observation-contract.md) |
+| [preparation_admission](src/backend/preparation_admission.rs), [release](src/backend/release.rs) | Bounded preparation admission, exact captured authority and retained release progress | [Exact release](../../docs/spec/workspace/workspace-switch-contract.md) |
+| [retirement](src/backend/retirement.rs), [idle](src/backend/idle.rs) | Admission fencing, terminal handoff and injected idle-retirement seam | [Current continuation/lifetime scope](../../docs/spec/sessions/legacy-session-continuation-contract.md) |
+| [native_commands](src/backend/native_commands.rs) | Exact-lease manual compaction and original completion custody | [Pi RPC](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
+
+## Retained session state and runtime
+
+| Source | Responsibility | Contract route |
+| --- | --- | --- |
+| [sessions facade](src/sessions.rs), [resource](src/sessions/resource.rs) | Retained conversation, presentation, generation and close state owned by the headless Backend worker | [UI/resource boundary](../../docs/spec/ui/ui-module-guidelines.md), [retained ownership](../../docs/spec/sessions/retained-runtime-owner-contract.md) |
+| [resource routing](src/sessions/resource/routing.rs), [state](src/sessions/resource/state.rs), [settings](src/sessions/resource/settings.rs) | Generation admission, state transitions and separate local/recorded/confirmed selection | [Settings](../../docs/spec/sessions/session-settings-contract.md) |
+| [resource observation](src/sessions/resource/observation.rs), [provenance](src/sessions/resource/provenance.rs), [workspace](src/sessions/resource/workspace.rs) | Typed presentation adoption, transcript invalidation and retained switch/close transitions | [Observer snapshots](../../docs/spec/workspace/workspace-dock-snapshot-contract.md#backend-observer-snapshot-prerequisite), [workspace switching](../../docs/spec/workspace/workspace-switch-contract.md) |
+| [runtime host](src/sessions/runtime/host.rs) | Per-session accepted receipts, unsent prompts and reservations | [First prompt](../../docs/spec/sessions/first-prompt-delivery-contract.md), [queue control](../../docs/spec/sessions/queue-control-contract.md) |
+| [service](src/sessions/service.rs), [adapter](src/sessions/service/adapter.rs) | Headless scheduling, exact-generation stops, poll/wake coordination and injectable Pi runtime | [Runtime composition](../../docs/spec/architecture/runtime-dependency-composition-contract.md), [release](../../docs/spec/workspace/workspace-switch-contract.md) |
+
+## Files, persistence and workspaces
+
+| Source | Responsibility | Contract route |
+| --- | --- | --- |
+| [files facade](src/files.rs), [service](src/files/service.rs), [api](src/files/api.rs) | Containment, canonical identity, staged writes and API result generations | [Filesystem boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
+| [file resource](src/files/resource.rs), [tree](src/files/tree.rs), [editor I/O](src/files/editor/io.rs) | Retained editor/close policy, lazy tree state and background I/O tokens | [Workspace close](../../docs/spec/workspace/workspace-switch-contract.md), [syntax preferences](../../docs/spec/ui/syntax-resource-binding-contract.md) |
+| [persistence facade](src/persistence.rs), [schema](src/persistence/schema.rs), [store](src/persistence/store.rs), [validation](src/persistence/validation.rs) | Legacy v3 metadata values, atomic store and validation retained alongside split storage | [Persistence boundary](../../docs/spec/workspace/client-preference-persistence-contract.md) |
+| [activation](src/persistence/activation.rs), [migration](src/persistence/migration.rs), [backend_state](src/persistence/backend_state.rs), [client_state](src/persistence/client_state.rs) | Validated split generations and publication; registry/client ownership separation | [Activated preferences](../../docs/spec/workspace/client-preference-persistence-contract.md) |
+| [client_store](src/persistence/client_store.rs), [coordinator](src/persistence/coordinator.rs), [finalization](src/persistence/finalization.rs) | Shared preference/dock writer, background coordination and bounded close flush | [Activated preferences](../../docs/spec/workspace/client-preference-persistence-contract.md), [syntax binding](../../docs/spec/ui/syntax-resource-binding-contract.md) |
+| [drafts](src/persistence/drafts.rs), [client_drafts](src/persistence/client_drafts.rs) | Legacy draft store and split-generation client draft adapter | [Ownership](../../docs/spec/architecture/directory-structure.md), [composer continuity](../../docs/spec/sessions/session-composer-transitions-contract.md) |
+| [workspaces facade](src/workspaces.rs), [api](src/workspaces/api.rs), [registry](src/workspaces/registry.rs), [service](src/workspaces/service.rs) | Durable registry mutations, canonical project roots, tab deduplication and registered-target lookup | [Workspace switching](../../docs/spec/workspace/workspace-switch-contract.md) |
+| [dock](src/workspaces/dock.rs), [restore](src/workspaces/restore.rs), [mount](src/workspaces/mount.rs), [switch](src/workspaces/switch.rs) | Neutral saved layout validation, prepared mount descriptors and retained switch phase | [Dock snapshots](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
+| [settings](src/settings.rs), [locale](src/settings/locale.rs), [os_locale](src/settings/os_locale.rs) | Preference/OS locale resolution policy | [Locale boundary](../../docs/spec/sessions/session-stream-controls-contract.md) |
+| [terminal](src/terminal.rs), [environment](src/terminal/environment.rs) | Retained PTY process/I/O ownership and login environment | [Terminal tabs](../../docs/spec/workspace/workspace-dock-snapshot-contract.md#terminal-tabs-and-retained-ptys) |
+
+## Tests and scoped checks
+
+| Entry | Coverage route |
+| --- | --- |
+| [backend tests root](src/backend/tests.rs) | Composed typed API behaviors; mounted children group opening, initialization, projection, requests, queues and inspection |
+| [prompt ownership](src/backend/tests/prompt_ownership.rs), [runtime intent](src/backend/tests/runtime_intent.rs) | Original request and retained-owner lifecycle controls |
+| [inspection tests](src/backend/tests/inspection.rs), [watch tests](src/backend/child_history/watch/tests.rs) | Composed observation routes and watcher invalidation/failure controls |
+| [runtime service tests](src/sessions/service/tests.rs), [resource tests](src/sessions/resource/tests.rs) | Scheduling/adapter controls and pure retained-state trees |
+| [host tests](src/app/backend_host/tests.rs), [binding](src/app/backend_host/binding/tests.rs), [owner](src/app/backend_host/owner/tests.rs), [services](src/app/services/tests.rs) | Actual construction, replacement, ownership and captured dependency policy |
+| [file service tests](src/files/service/tests.rs), [resource tests](src/files/resource/tests.rs), [file API tests](src/files/api/tests.rs) | Filesystem safety, retained file policy and typed adaptation |
+| [persistence tests](src/persistence/tests.rs), [client writer](src/persistence/client_store/tests.rs), [coordinator](src/persistence/coordinator/tests.rs) | Split migration, durable writes, validation and shared coordination |
+| [dock tests](src/workspaces/dock/tests.rs), [registry API tests](src/workspaces/api/tests.rs), [terminal tests](src/terminal/tests.rs) | Restoration, durable registry operations and headless PTY lifecycle |
+
+Commands below scope the [root README](../../README.md) gates to this package:
+
+```sh
+cargo check -p minipi-backend --all-targets --locked --offline -j1
+cargo clippy -p minipi-backend --all-targets --all-features --locked --offline -j1 -- -D warnings
+cargo test -p minipi-backend --all-targets --locked --offline -j1 -- --test-threads=1
+```
+
+For the typed worker branch, use
+`cargo test -p minipi-backend --lib backend::tests --locked --offline -j1 -- --test-threads=1`.
+Choose the owning module filter for narrower work; follow the root README for
+formatting and combined gates. Offline commands require the locked cache.
+
+## Status and neighboring owners
+
+The [API](../api/README.md), [domain](../domain/README.md) and [Pi](../pi/README.md) pages cover the adjacent
+headless seams; [test support](../test-support/README.md) composes controlled services.
+The [typed worker](src/backend.rs) owns the retained
+headless resources. [Sessions](../ui-sessions/README.md) keeps a
+[separate GPUI client resource](../ui-sessions/src/resource.rs)
+and uses Backend commands/snapshots; its
+[Backend dependency](../ui-sessions/Cargo.toml) and
+[direct resource fixture](../ui-sessions/src/resource/fixture.rs)
+are test-only. Source presence alone does not establish production/native acceptance.
+
+[Legacy continuation](../../docs/spec/sessions/legacy-session-continuation-contract.md)
+is historical for typed prompt/restore/expiry behavior. Use its linked successors
+for current authority. Implemented ordinary selection retention is recorded in
+[current B3 status](../../docs/plans/current-status.md#后端当前完成到哪里), with
+[application residents](../ui-app/src/app/navigation.rs) and
+[desktop retained selection](../../apps/minipi-desktop/src/composition/startup/navigation.rs)
+as source routes. The [workspace-switch contract](../../docs/spec/workspace/workspace-switch-contract.md)
+records the older proposal and stop-before-mount/rebind evidence; its pending-policy
+wording predates the implemented selection route. Exact-release/host-binding and
+runtime-composition receipts retain their original source and integration limits.

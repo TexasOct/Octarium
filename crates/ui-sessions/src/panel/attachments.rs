@@ -609,7 +609,7 @@ impl SessionPanel {
             MessageId::SessionImageRemove,
             &[("name", UiValue::Text(name.to_owned()))],
         );
-        gpui_kit::base::Button::new(id)
+        minipi_component::controls::content_button(id)
             .accessibility_label(label)
             .absolute()
             .top(px(2.))

@@ -2,7 +2,7 @@
 use super::*;
 #[cfg(test)]
 mod tests;
-use gpui_kit::component::input::{Textarea, TextareaState};
+use gpui_kit::component::input::TextareaState;
 use minipi_domain::session::subagents::observation::{
     ControlDeliveryState, ObservationControlReceipt, ObservationNode, ObservationNodeKind,
     ObservationSteerRequest, ObservationTarget,
@@ -18,10 +18,18 @@ pub(super) struct AgentViewState {
     started: Option<Instant>,
     uncertain: bool,
     refused: bool,
-    active: bool,
-    poll: Option<Task<()>>,
+    pub(super) active: bool,
     deadline: Option<Task<()>>,
     querying_receipt: bool,
+    refresh: Option<ChildRefresh>,
+}
+
+struct ChildRefresh {
+    receipt: minipi_ui_sessions::ObservationRefreshReceipt,
+    target: ObservationTarget,
+    pending: bool,
+    error: Option<String>,
+    deadline: Option<Task<()>>,
 }
 
 impl SubagentsSurface {
@@ -72,9 +80,9 @@ impl SubagentsSurface {
             uncertain: false,
             refused: false,
             active: false,
-            poll: None,
             deadline: None,
             querying_receipt: false,
+            refresh: None,
         });
         surface._observation = None;
         surface.refresh_agent(cx);
@@ -89,42 +97,11 @@ impl SubagentsSurface {
             return;
         }
         agent.active = active;
-        agent.poll = None;
         if active {
+            self.inspection_suspended = false;
             self._observation = Some(self.resource.observe(cx, |surface, cx| {
                 surface.sync(cx);
                 cx.notify();
-            }));
-            agent.poll = Some(cx.spawn(async move |this, cx| {
-                loop {
-                    cx.background_executor().timer(Duration::from_secs(2)).await;
-                    if this
-                        .update(cx, |surface, cx| {
-                            if surface.agent.as_ref().is_some_and(|agent| agent.active)
-                                && (surface
-                                    .agent
-                                    .as_ref()
-                                    .is_some_and(|agent| agent.identity.observed().is_none())
-                                    || surface.observation_connected)
-                                && !surface.loading
-                            {
-                                // Stay on the captured epoch until an explicit Refresh adopts a replacement.
-                                let target = surface.current_agent_target();
-                                if surface
-                                    .selected
-                                    .as_ref()
-                                    .and_then(|row| row.observation.as_ref())
-                                    == target.as_ref()
-                                {
-                                    surface.refresh_agent(cx);
-                                }
-                            }
-                        })
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
             }));
         } else {
             self._observation = None;
@@ -138,6 +115,9 @@ impl SubagentsSurface {
     }
 
     fn refresh_agent(&mut self, cx: &mut Context<Self>) {
+        if self.loading {
+            return;
+        }
         let Some(identity) = self.agent.as_ref().map(|agent| &agent.identity) else {
             return;
         };
@@ -171,12 +151,147 @@ impl SubagentsSurface {
         }
     }
 
-    fn current_agent_target(&self) -> Option<ObservationTarget> {
-        let identity = self.agent.as_ref()?.identity.observed()?;
-        self.rows(&HashSet::new()).into_iter().find_map(|row| {
-            row.observation
-                .filter(|target| &target.identity == identity)
-        })
+    fn manual_refresh_agent(&mut self, cx: &mut Context<Self>) {
+        if self.loading
+            || self.refresh_pending()
+            || !self.agent.as_ref().is_some_and(|agent| agent.active)
+        {
+            return;
+        }
+        if !self.observation_connected
+            && self
+                .agent
+                .as_ref()
+                .is_some_and(|a| a.identity.observed().is_some())
+        {
+            let Some(target) = self
+                .selected
+                .as_ref()
+                .and_then(|row| row.observation.clone())
+            else {
+                return;
+            };
+            let result = self
+                .controller
+                .upgrade()
+                .ok_or(minipi_ui_sessions::CommandFeedback::NotOpen)
+                .and_then(|controller| {
+                    let current = controller.try_read().ok().is_some_and(|owner| {
+                        owner.resource(&self.id).is_some_and(|resource| {
+                            resource.entity_id() == self.resource.entity_id()
+                        })
+                    });
+                    if !current {
+                        return Err(minipi_ui_sessions::CommandFeedback::NotOpen);
+                    }
+                    controller.try_refresh_subagent_observation(&self.id)
+                });
+            match result {
+                Ok(receipt) => {
+                    let request = receipt.request_id().clone();
+                    let deadline = cx.spawn(async move |this, cx| {
+                        cx.background_executor()
+                            .timer(Duration::from_secs(12))
+                            .await;
+                        let _ = this.update(cx, |surface, cx| {
+                            if let Some(refresh) = surface
+                                .agent
+                                .as_mut()
+                                .and_then(|agent| agent.refresh.as_mut())
+                                && refresh.pending
+                                && refresh.receipt.request_id() == &request
+                            {
+                                refresh.pending = false;
+                                refresh.error =
+                                    Some("Refresh timed out. Try Refresh again.".into());
+                                refresh.deadline = None;
+                                cx.notify();
+                            }
+                        });
+                    });
+                    self.agent.as_mut().unwrap().refresh = Some(ChildRefresh {
+                        receipt,
+                        target,
+                        pending: true,
+                        error: None,
+                        deadline: Some(deadline),
+                    });
+                    self.inspection_suspended = false;
+                    self.detail_dirty = true;
+                    self.failure = None;
+                }
+                Err(reason) => {
+                    let error = format!("{reason:?}");
+                    self.failure = Some(error.clone());
+                    if let Some(refresh) =
+                        self.agent.as_mut().and_then(|agent| agent.refresh.as_mut())
+                    {
+                        refresh.error = Some(error);
+                    }
+                }
+            }
+            cx.notify();
+        } else {
+            self.retire_refresh();
+            self.refresh_agent(cx);
+        }
+    }
+
+    fn refresh_pending(&self) -> bool {
+        self.agent
+            .as_ref()
+            .and_then(|agent| agent.refresh.as_ref())
+            .is_some_and(|refresh| refresh.pending)
+    }
+
+    pub(super) fn retire_refresh(&mut self) {
+        if let Some(agent) = &mut self.agent {
+            agent.refresh = None;
+        }
+    }
+
+    pub(super) fn sync_refresh(&mut self, cx: &mut Context<Self>) {
+        let Some(refresh) = self.agent.as_ref().and_then(|agent| agent.refresh.as_ref()) else {
+            return;
+        };
+        if !refresh.pending {
+            return;
+        }
+        let generation = self
+            .resource
+            .read_with(cx, |resource, _| resource.runtime_generation());
+        let target_current = self
+            .selected
+            .as_ref()
+            .and_then(|row| row.observation.as_ref())
+            == Some(&refresh.target)
+            && self
+                .agent
+                .as_ref()
+                .and_then(|agent| agent.identity.observed())
+                == Some(&refresh.target.identity);
+        let reconciled = self.observation_connected
+            && self
+                .rows(&HashSet::new())
+                .iter()
+                .any(|row| row.observation.as_ref() == Some(&refresh.target));
+        let result = if generation != Some(refresh.receipt.generation()) || !target_current {
+            Some(Err(
+                "Refresh belongs to a retired child or runtime. Try Refresh again.".into(),
+            ))
+        } else {
+            match refresh.receipt.outcome() {
+                Some(Err(error)) => Some(Err(error.to_string())),
+                Some(Ok(())) if reconciled => Some(Ok(())),
+                _ => None,
+            }
+        };
+        if let Some(result) = result {
+            let refresh = self.agent.as_mut().unwrap().refresh.as_mut().unwrap();
+            refresh.pending = false;
+            refresh.error = result.err();
+            refresh.deadline = None;
+        }
     }
 
     fn steer_target(&self) -> Option<ObservationTarget> {
@@ -418,7 +533,11 @@ impl SubagentsSurface {
                     .text_color(tokens.on_surface_variant)
                     .child(self.text(MessageId::SubagentsReadOnlySettings)),
             )
-            .child(Textarea::new(&draft).disabled(target.is_none()).w_full());
+            .child(
+                minipi_component::input::textarea(&draft)
+                    .disabled(target.is_none())
+                    .w_full(),
+            );
         if target.is_none() {
             composer = composer.child(self.text(MessageId::SubagentsSteerUnavailable));
         }
@@ -433,14 +552,14 @@ impl SubagentsSurface {
                 .h_flex()
                 .gap(theme::spacing::SM)
                 .child(
-                    Button::new("agent-send")
+                    minipi_component::controls::button("agent-send")
                         .label(self.text(MessageId::SubagentsSteer))
                         .disabled(send_disabled)
                         .on_click(cx.listener(|surface, _, _, cx| surface.send_child_steer(cx))),
                 )
                 .when(uncertain, |row| {
                     row.child(
-                        Button::new("agent-receipt")
+                        minipi_component::controls::button("agent-receipt")
                             .label(self.text(MessageId::SubagentsSteerCheckReceipt))
                             .on_click(
                                 cx.listener(|surface, _, _, cx| surface.check_child_receipt(cx)),
@@ -459,12 +578,44 @@ impl SubagentsSurface {
         }
     }
 
-    fn agent_stream(&mut self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
-        let tokens = theme::MaterialTokens::current(cx);
+    pub(crate) fn render_agent_toolbar(&mut self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let source = self
             .source(DetailTab::Transcript)
             .or_else(|| self.source(DetailTab::Output))
             .or_else(|| self.source(DetailTab::Task));
+        div()
+            .id("agent-toolbar")
+            .test_support()
+            .h_flex()
+            .flex_shrink_0()
+            .gap(theme::spacing::XS)
+            .child(
+                minipi_component::controls::quiet_action("sa-refresh")
+                    .icon(IconName::RefreshCw)
+                    .label(self.text(MessageId::SubagentsRefresh))
+                    .compact()
+                    .loading(self.loading || self.refresh_pending())
+                    .on_click(cx.listener(|surface, _, _, cx| surface.manual_refresh_agent(cx))),
+            )
+            .child(
+                minipi_component::controls::quiet_action("sa-copy")
+                    .icon(IconName::Copy)
+                    .label(self.text(MessageId::SubagentsCopy))
+                    .compact()
+                    .disabled(source.is_none())
+                    .on_click(move |_, _, cx| {
+                        if let Some(source) = &source {
+                            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                                source.clone(),
+                            ));
+                        }
+                    }),
+            )
+            .into_any_element()
+    }
+
+    fn agent_stream(&mut self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let tokens = theme::MaterialTokens::current(cx);
         let canonical = self
             .observed_reply
             .as_ref()
@@ -483,83 +634,24 @@ impl SubagentsSurface {
                     .map(|reply| &reply.reply.target.epoch),
                 history.session_id.as_deref().unwrap_or("unknown")
             );
-            let evidence = format!("{batch:?}");
+            let live = self
+                .observed_reply
+                .as_ref()
+                .map(crate::stream::live_projections)
+                .unwrap_or_default();
+            let evidence = format!("{batch:?}:{live:?}");
             self.child_transcript.update(cx, |view, cx| {
-                view.sync(identity, evidence, batch, self.i18n.locale(), cx)
+                view.sync_with_live(identity, evidence, batch, &live, self.i18n.locale(), cx)
             });
         }
         let canonical = canonical.map(|(_, history)| history.clone());
         let has_canonical = canonical.is_some();
-        let owner_label = format!(
-            "{}: {}",
-            self.text(MessageId::SubagentsConversation),
-            self.id.0
-        );
-        let mut chrome = div()
-            .id("agent-chrome")
-            .test_support()
-            .v_flex()
-            .flex_shrink_0()
-            .min_w_0()
-            .p(theme::spacing::MD)
-            .gap(theme::spacing::SM)
-            .text_sm()
-            .text_color(tokens.on_surface_variant)
-            .child(
-                div()
-                    .id("agent-toolbar")
-                    .test_support()
-                    .h_flex()
-                    .flex_shrink_0()
-                    .min_w_0()
-                    .gap(theme::spacing::SM)
-                    .child(
-                        div()
-                            .id("agent-owner")
-                            .test_support()
-                            .role(gpui_kit::Role::Label)
-                            .aria_value(owner_label.clone())
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(owner_label),
-                    )
-                    .child(
-                        Button::new("sa-refresh")
-                            .icon(IconName::RefreshCw)
-                            .label(self.text(MessageId::SubagentsRefresh))
-                            .compact()
-                            .flex_shrink_0()
-                            .on_click(cx.listener(|surface, _, _, cx| surface.refresh_agent(cx))),
-                    )
-                    .child(
-                        Button::new("sa-copy")
-                            .icon(IconName::Copy)
-                            .label(self.text(MessageId::SubagentsCopy))
-                            .compact()
-                            .flex_shrink_0()
-                            .disabled(source.is_none())
-                            .on_click(move |_, _, cx| {
-                                if let Some(source) = &source {
-                                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
-                                        source.clone(),
-                                    ));
-                                }
-                            }),
-                    ),
-            );
-        if self.stale
-            || (self
-                .agent
-                .as_ref()
-                .is_some_and(|agent| agent.identity.observed().is_some())
-                && !self.observation_connected)
-        {
-            chrome = chrome.child(div().min_w_0().child(self.text(MessageId::SubagentsStale)));
-        }
-        if let Some(error) = self
-            .failure
-            .clone()
+        let error = self
+            .agent
+            .as_ref()
+            .and_then(|agent| agent.refresh.as_ref())
+            .and_then(|refresh| refresh.error.clone())
+            .or_else(|| self.failure.clone())
             .or_else(|| {
                 self.observed_reply.as_ref().and_then(|reply| {
                     reply
@@ -578,51 +670,41 @@ impl SubagentsSurface {
                     .error
                     .as_ref()
                     .map(|error| error.message.clone())
-            })
-        {
-            chrome = chrome.child(
-                div()
-                    .id("agent-error")
-                    .min_w_0()
-                    .test_support()
-                    .aria_label(error.clone())
-                    .text_color(tokens.error)
-                    .child(error),
-            );
-        }
-        if self.observed_reply.is_none()
-            && self.reply.as_ref().is_some_and(|reply| {
-                [DetailTab::Task, DetailTab::Transcript, DetailTab::Output]
-                    .into_iter()
-                    .any(|tab| {
-                        (tab != DetailTab::Transcript || !has_canonical)
-                            && model::truncated(reply, tab)
-                    })
-            })
-        {
-            chrome = chrome.child(
-                div()
-                    .id("agent-truncated")
-                    .test_support()
-                    .min_w_0()
-                    .child(self.text(MessageId::SubagentsTruncated)),
-            );
-        }
-        if let Some(inspection) = &self.observed_reply {
-            let truncated = &inspection.reply.truncated;
-            if (!has_canonical && (truncated.messages > 0 || truncated.transcript))
-                || truncated.task
-                || truncated.final_output
-            {
-                chrome = chrome.child(
+            });
+        let history_error = self
+            .observed_reply
+            .as_ref()
+            .and_then(|r| r.reply.history.as_ref())
+            .or_else(|| self.reply.as_ref().and_then(|r| r.reply.history.as_ref()))
+            .and_then(|history| history.error.clone());
+        let chrome = (error.is_some() || history_error.is_some()).then(|| {
+            div()
+                .id("agent-chrome")
+                .test_support()
+                .v_flex()
+                .flex_shrink_0()
+                .min_w_0()
+                .p(theme::spacing::MD)
+                .gap(theme::spacing::SM)
+                .text_sm()
+                .text_color(tokens.error)
+                .children(error.map(|error| {
                     div()
-                        .id("agent-truncated")
-                        .test_support()
+                        .id("agent-error")
                         .min_w_0()
-                        .child(self.text(MessageId::SubagentsTruncated)),
-                );
-            }
-        }
+                        .test_support()
+                        .aria_label(error.clone())
+                        .child(error)
+                }))
+                .children(history_error.map(|error| {
+                    div()
+                        .id("agent-history-error")
+                        .min_w_0()
+                        .test_support()
+                        .aria_label(error.clone())
+                        .child(error)
+                }))
+        });
         let mut stream = div()
             .id("agent-stream")
             .test_support()
@@ -642,24 +724,7 @@ impl SubagentsSurface {
                     .track_scroll(&self.detail_scroll)
                     .p(theme::spacing::MD)
             });
-        if let Some(history) = canonical {
-            if let Some(error) = &history.error {
-                chrome = chrome.child(div().min_w_0().child(error.clone()));
-            }
-            let omitted = &history.truncated;
-            if omitted.earlier
-                || omitted.oversized_records > 0
-                || omitted.malformed_records > 0
-                || omitted.partial_records > 0
-            {
-                chrome = chrome.child(
-                    div()
-                        .id("agent-history-tail")
-                        .test_support()
-                        .min_w_0()
-                        .child(self.text(MessageId::SubagentsHistoryTail)),
-                );
-            }
+        if has_canonical {
             content = content.child(self.child_transcript.clone());
         } else if let Some(inspection) = &self.observed_reply {
             // A view-specific document namespace keeps selection/Markdown state
@@ -684,7 +749,7 @@ impl SubagentsSurface {
                 MessageId::SubagentsStreamUnavailable
             }));
         }
-        stream = stream.child(chrome).child(content);
+        stream = stream.children(chrome).child(content);
         stream.into_any_element()
     }
 }

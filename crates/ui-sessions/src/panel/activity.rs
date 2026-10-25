@@ -1,6 +1,5 @@
 use std::time::Duration;
 
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, App, InteractiveElement as _, IntoElement as _,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div, px,
@@ -53,7 +52,9 @@ impl SessionPanel {
             .flex_shrink_0()
             .rounded_full()
             .bg(color)
-            .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx));
+            .tooltip(move |window, cx| {
+                minipi_component::overlay::tooltip(label.clone()).build(window, cx)
+            });
         Some(if pulse {
             dot.with_animation(
                 "session-tab-status-pulse",

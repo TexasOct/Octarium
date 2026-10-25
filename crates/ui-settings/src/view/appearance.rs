@@ -3,8 +3,7 @@ use super::SettingsView;
 use crate::SettingsIntent;
 use gpui_kit::StatefulInteractiveElement as _;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
-use gpui_kit::component::{Selectable as _, StyledExt as _};
+use gpui_kit::component::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
@@ -238,36 +237,24 @@ fn modes(
         };
         let mode = *mode;
         modes = modes.child(
-            Button::new(format!(
-                "appearance-mode-{}",
-                match mode {
-                    AppearancePreference::Light => "light",
-                    AppearancePreference::Dark => "dark",
-                    AppearancePreference::System => "system",
-                }
-            ))
-            .custom(
-                ButtonCustomVariant::new(cx)
-                    .color(tokens.surface_container)
-                    .foreground(tokens.on_surface)
-                    .hover(tokens.hover)
-                    .active(tokens.surface_container),
+            minipi_component::controls::selection_tile(
+                format!(
+                    "appearance-mode-{}",
+                    match mode {
+                        AppearancePreference::Light => "light",
+                        AppearancePreference::Dark => "dark",
+                        AppearancePreference::System => "system",
+                    }
+                ),
+                selected,
+                &tokens,
+                cx,
             )
             .flex_1()
             .min_w_0()
             .h(theme::sizing::APPEARANCE_PREVIEW_HEIGHT)
-            .p(theme::spacing::XS)
-            .rounded(theme::shape::CONTROL)
-            .border_1()
-            .border_color(if selected {
-                tokens.primary
-            } else {
-                tokens.outline_variant
-            })
             .accessibility_label(accessibility.clone())
             .tooltip(label.clone())
-            .selected(selected)
-            .toggled(selected)
             .child(
                 div()
                     .w_full()
@@ -315,48 +302,36 @@ fn swatches(
         let preset = *preset;
         let selected = theme_preset == preset;
         swatches = swatches.child(
-            Button::new(format!("theme-preset-{}", preset.label()))
-                .custom(
-                    ButtonCustomVariant::new(cx)
-                        .color(tokens.surface_container)
-                        .foreground(tokens.on_surface)
-                        .hover(tokens.hover)
-                        .active(tokens.surface_container),
-                )
-                .w(gpui_kit::relative(if narrow { 0.47 } else { 0.23 }))
-                .h(px(40.))
-                .p(theme::spacing::XS)
-                .rounded(theme::shape::CONTROL)
-                .border_1()
-                .border_color(if selected {
-                    tokens.primary
-                } else {
-                    tokens.outline_variant
-                })
-                .accessibility_label(accessibility.clone())
-                .tooltip(label.clone())
-                .selected(selected)
-                .toggled(selected)
-                .child(
-                    div()
-                        .h_flex()
-                        .justify_center()
-                        .size(theme::sizing::SWATCH_SAMPLE)
-                        .flex_none()
-                        .rounded(theme::shape::FULL)
-                        .bg(preset.seed_color())
-                        .text_color(preset.swatch_foreground())
-                        .when(selected, |sample| sample.child(IconName::Check)),
-                )
-                .label(label.clone())
-                .on_click({
-                    let weak = weak.clone();
-                    move |_, window, cx| {
-                        let _ = weak.update(cx, |view, cx| {
-                            view.select(SettingsIntent::ThemePreset(preset), window, cx)
-                        });
-                    }
-                }),
+            minipi_component::controls::selection_tile(
+                format!("theme-preset-{}", preset.label()),
+                selected,
+                &tokens,
+                cx,
+            )
+            .w(gpui_kit::relative(if narrow { 0.47 } else { 0.23 }))
+            .h(px(40.))
+            .accessibility_label(accessibility.clone())
+            .tooltip(label.clone())
+            .child(
+                div()
+                    .h_flex()
+                    .justify_center()
+                    .size(theme::sizing::SWATCH_SAMPLE)
+                    .flex_none()
+                    .rounded(theme::shape::FULL)
+                    .bg(preset.seed_color())
+                    .text_color(preset.swatch_foreground())
+                    .when(selected, |sample| sample.child(IconName::Check)),
+            )
+            .label(label.clone())
+            .on_click({
+                let weak = weak.clone();
+                move |_, window, cx| {
+                    let _ = weak.update(cx, |view, cx| {
+                        view.select(SettingsIntent::ThemePreset(preset), window, cx)
+                    });
+                }
+            }),
         );
     }
     swatches

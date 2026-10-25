@@ -69,3 +69,123 @@ passes. No commit or release was made.
 ## Remaining gates
 
 Finder/GUI PATH, installed-artifact catalog/history/live provider RPC, prompt/abort/close/child cleanup, GUI upgrade retention, native Linux release/install/GUI/X11/Wayland, oldest macOS and credentialed signing/notarization/Gatekeeper remain unperformed. CLI help is weaker evidence than live RPC. Workflow parsed and constituent commands passed locally; remote execution is not claimed. No signing credentials were available. Generic icon/provisional publisher and redistribution-license confirmation remain inherited release limitations. No Windows expansion or public publishing.
+
+## Formal macOS DMG CI implementation (current follow-up)
+
+The formal packaging owner added mandatory `--formal-release` gates in
+`packaging/distribute.py` with 14 passing mocked/native-layout tests; its
+[handoff](../../../packaging/macos-release.md) defines the CI boundary. This CI
+follow-up changes no packaging or Rust source. The earlier internal artifact
+workflow remains unchanged, read-only and ad-hoc. Current work supersedes the
+older statement above that CI has no signing provisioning: a separate protected
+formal path now exists, pending credentialed execution.
+
+New `.github/workflows/macos-formal-release.yml` accepts stable version tags,
+validates Cargo version and clean/default-branch/event/tag source, pins action
+revisions and checkouts, and splits read-only macOS signing from a separately
+protected draft-only write job. `.github/workflows/macos_release.py` owns isolated
+P12/P8/keychain setup, exact identity/Team/bundle preflight, search-list restoration
+and always-cleanup, plus transferred-candidate hash/provenance gates. Its source
+fetches use an ephemeral read token without persisted checkout credentials.
+`.github/workflows/test_macos_release.py` exercises source/version/tag/clean-tree
+rejection, missing credentials, scoped cleanup including failed restoration,
+symlink rejection and final candidate hash/Accepted-evidence rejection.
+
+The [formal release runbook](macos-release.md) defines required environment secrets,
+variables, external environment/ruleset protection, administrator commands, strict
+failure behavior, human draft approval and native acceptance. README, packaging
+runbook and design status link it. No research content was changed.
+
+Current local checks on native macOS arm64:
+
+| Command | Result |
+| --- | --- |
+| `python3 -B -m unittest discover -s .github/workflows -p 'test_macos_release.py' -v` | 7 PASS; CI gates mocked, no real Apple credentials |
+| `python3 -m unittest discover -s packaging -p 'test_*.py' -v` | 14 PASS |
+| `uv tool run ruff check --select E,F,I,SIM117 .github/workflows/*macos*.py` | PASS |
+| `PYTHONPYCACHEPREFIX=/tmp/minipi-ci-pycache python3 -m py_compile .github/workflows/macos_release.py .github/workflows/test_macos_release.py packaging/distribute.py packaging/test_distribute.py` | PASS; bytecode outside source tree |
+| `go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7 -shellcheck= .github/workflows/macos-formal-release.yml .github/workflows/desktop-artifacts.yml` | PASS; ShellCheck unavailable/disabled, no remote CI run |
+| `python3 packaging/distribute.py --help` | PASS; formal CLI advertised |
+| `git diff --check`; `git diff --cached --name-only` | PASS; index empty for this follow-up |
+
+Official GitHub environment/secret/Apple-signing docs, Apple DocC notarization
+reference/TN2206, local security/notarytool/gh CLI help and upload/download action
+revision remotes were inspected. An initial actionlint error caught unsupported
+`runner` context in job-level env; the final helper derives its owned directory
+from runner environment instead. An initial Ruff import/format failure was fixed;
+final checks pass. No environment settings, secrets, tags, commits, staging,
+pushes, deployment, draft creation or publication were performed. All unrelated
+preexisting UI/archive/plan changes remain outside this task.
+
+Final focused reviewer acceptance is recorded below. No actual credentialed signing,
+Apple service submission, staple/Gatekeeper, quarantined/offline Finder install,
+oldest OS, GUI/provider, release rights/artwork or remote CI success is claimed.
+Historical internal native build hashes from the packaging handoff are ad-hoc
+artifact evidence only and are not formal release evidence.
+
+## Formal macOS integration review correction
+
+The independent review returned REWORK for one reproduced P1 in
+`packaging/distribute.py:verify_publisher`: `codesign -R` treated the requirement
+source as a file path. Integration now prefixes that argument with `=`, retaining
+the Developer ID certificate OID, exact Team ID and optional bundle identifier.
+`packaging/test_distribute.py` adds exact app/DMG argument assertions and a native
+macOS regression: Apple system code accepts `=anchor apple generic`, while the
+full requirement with the fixture publisher rejects it with `code failed to
+satisfy`, rather than a parsing/file error. Final independent focused re-review
+returned PASS, superseding the earlier REWORK verdict: the reviewer independently
+reran both targeted regressions (including the native test, not skipped), checked
+the formal app/DMG/mounted-app call sites and fail-closed exception propagation,
+and found no new P0/P1/P2 in the correction's direct scope.
+No workflow/helper, Linux packaging or runtime discovery behavior was changed.
+External Node, Pi strictly >1.2.0 and plugins remain user-managed.
+
+Integration checks ran on native macOS arm64 at dirty HEAD
+`26f499474443894f8b15b2b58998d778dcd9f30d`. Logs and the replayable local artifact
+verification script are in ignored `target/distribution/formal-integration/`.
+These are local checks, not credentialed release acceptance:
+
+| Command/check | Result and evidence |
+| --- | --- |
+| `python3 -B -m unittest discover -s packaging -p 'test_*.py' -v` | 16 PASS, including native codesign regression; `packaging-tests.log` |
+| `python3 -B -m unittest discover -s .github/workflows -p 'test_macos_release.py' -v` | 7 PASS; `ci-tests.log` |
+| `uv tool run ruff check --select E,F,I packaging` | PASS; `ruff-packaging.log` |
+| `uv tool run ruff check --select E,F,I,SIM117 .github/workflows/*macos*.py` | PASS; `ruff-ci.log` |
+| `PYTHONPYCACHEPREFIX=/tmp/minipi-integration-pycache python3 -m py_compile packaging/distribute.py packaging/test_distribute.py .github/workflows/macos_release.py .github/workflows/test_macos_release.py` | PASS |
+| `go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7 -shellcheck= .github/workflows/macos-formal-release.yml .github/workflows/desktop-artifacts.yml` | PASS; ShellCheck disabled/unavailable; `actionlint.log` |
+| Actual `python3 packaging/distribute.py --formal-release`, with all four packaging variables removed from subprocess environment | Nonzero as required, listing all missing variables before build/staging; existing stage mtime unchanged; `formal-missing-credentials.log` |
+| `python3 packaging/distribute.py`, with signing identity unset | PASS, current-source locked release build and ad-hoc app/DMG; `internal-build.log` |
+| `cargo build --release --locked --bin minipi-ui --message-format=json` | PASS, confirms Cargo-reported executable; `current-cargo-build.log` |
+| `python3 target/distribution/formal-integration/validate_artifacts.py` | PASS; 20 file-backed Mach-O section hashes match Cargo executable, staged/mounted layout and strict signatures, staged/mounted app checksum manifests, Applications symlink, installer checksum and `hdiutil verify`; detached in finally; `artifact-validation.json` and related logs |
+| `git diff --check`; `git diff --cached --name-only` | PASS; no staged files |
+
+The rebuilt internal artifact remains
+`target/distribution/minipi-only/darwin-arm64/MiniPi-0.1.0-macos-arm64-unsigned.dmg`.
+Final SHA256 is
+`b61472cfc5a452d69d1a6847d9e062e7918ce34ebe93f59efceed3f4657c2648`.
+Its app, notices/inventory, app sums, installer sums and dirty-source provenance
+are alongside it. The previous stage was preserved at
+`target/distribution/minipi-only/darwin-arm64-before-final-integration-20261025-021658`.
+Whole executable hashes differ after ad-hoc signing, including after naive
+signature removal; comparison instead verifies every file-backed Mach-O section
+against the current Cargo-reported executable (20 matching sections). Raw
+executable hashes and section hashes are recorded in `artifact-validation.json`.
+An initially overbroad SIM117 lint invocation found eight preexisting packaging
+test style findings; the documented per-component lint scopes above pass. No
+unrelated style or working-tree changes were made.
+
+Required external configuration remains exactly the [release runbook](macos-release.md):
+the five P12/P8/API secrets and three publisher/Team/bundle variables in protected
+`macos-release`, additional protected `macos-release-draft`, reviewer/no-self-review/
+no-bypass/tag restrictions, and protected default-branch/tag rulesets. CI provisions
+the fourth packaging variable, `MINIPI_NOTARY_PROFILE=minipi-ci-notary`.
+No credentials, environment settings, commits, staging, tags, pushes, drafts or
+publication were performed here. Real Developer ID success, notarization Accepted
+and log, staple/Gatekeeper, remote CI, quarantine/offline Finder drag-install and
+launch, oldest macOS, GUI/provider/plugin/upgrade acceptance, publisher/artwork
+and redistribution rights remain release-owner gates. Internal ad-hoc evidence
+and the native CLI regression establish none of those gates.
+
+The parent verified the rebuilt DMG exists, its SHA256 matches `SHA256SUMS`,
+the MiniPi-only app layout passes, and `git diff --check` passes. No external
+configuration or publishing action was taken during this final verification.

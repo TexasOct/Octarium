@@ -2,6 +2,271 @@ use super::*;
 use crate::domain::session::subagents::{SubagentEvent, SubagentSnapshot};
 use minipi_api::{BackendError, CommandResult};
 
+#[test]
+fn refresh_transfer_preserves_full_history_after_old_cancel_for_both_protocols() {
+    use crate::domain::session::subagents::{
+        SubagentInspectionRequest, observation::ObservationInspectRequest,
+    };
+    use serde_json::json;
+    for observed in [false, true] {
+        for failure in ["missing", "foreign", "partial"] {
+            let mut h = harness();
+            let key = open_and_attach(&mut h, "refresh-transfer");
+            seed(&mut h, &key);
+            let target = seed_observation(&mut h, &key, "epoch");
+            let lease = h.worker.state.runtime.lease(&key.session).unwrap();
+            let path = h._dir.path().join("child.jsonl");
+            let mut text = format!(
+                "{}\n",
+                json!({"type":"session","version":3,"id":"child","cwd":h.project_root})
+            );
+            for n in 0..300usize {
+                text += &format!(
+                    "{}\n",
+                    json!({"type":"message","id":format!("m{n}"),"parentId":n.checked_sub(1).map(|p|format!("m{p}")),"message":{"role":"user","content":format!("record {n}")}})
+                );
+            }
+            std::fs::write(&path, text).unwrap();
+            let mut old_id = String::new();
+            for refresh in [false, true] {
+                let legacy = crate::pi::protocol::subagents::new_inspection_request(
+                    "run".into(),
+                    Some("step:0".into()),
+                    100,
+                )
+                .unwrap();
+                let request = if observed {
+                    SubagentInspectionRequest::Observation(ObservationInspectRequest {
+                        request_id: legacy.request_id.clone(),
+                        target: target.clone(),
+                        limit: 100,
+                    })
+                } else {
+                    SubagentInspectionRequest::Legacy(legacy.clone())
+                };
+                let command = match &request {
+                    SubagentInspectionRequest::Legacy(q) => Command::InspectSubagent {
+                        lease: lease.clone(),
+                        request: q.clone(),
+                    },
+                    SubagentInspectionRequest::Observation(q) => {
+                        Command::InspectSubagentObservation {
+                            lease: lease.clone(),
+                            request: q.clone(),
+                        }
+                    }
+                };
+                let dispatch = h.backend.command(command).unwrap();
+                h.worker.run_once();
+                let receipt = h.issued("get_commands");
+                let name = if observed {
+                    "minipi-subagents-inspect"
+                } else {
+                    "subagents-inspect-rpc"
+                };
+                h.trace.lock().unwrap().events.push(RuntimeEvent { session_id: key.session.clone(), generation: lease.generation, kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":name,"source":"extension"}]}}))) });
+                h.drain_runtime();
+                assert!(matches!(
+                    dispatch.try_poll().unwrap(),
+                    RequestPoll::Ready(Ok(_))
+                ));
+                if refresh {
+                    let cancel = h
+                        .backend
+                        .command(Command::CancelSubagentInspection {
+                            lease: lease.clone(),
+                            request_id: old_id.clone(),
+                        })
+                        .unwrap();
+                    h.worker.run_once();
+                    assert!(matches!(
+                        cancel.try_poll().unwrap(),
+                        RequestPoll::Ready(Ok(_))
+                    ));
+                    match failure { "missing" => std::fs::remove_file(&path).unwrap(), "foreign" => std::fs::write(&path, "{\"type\":\"session\",\"version\":3,\"id\":\"foreign\",\"cwd\":\"/\"}\n").unwrap(), _ => std::fs::write(&path, format!("{}\n{{\"type\":",json!({"type":"session","version":3,"id":"child","cwd":h.project_root}))).unwrap() }
+                }
+                let history = json!({"version":1,"sessionId":"child","sessionFile":path,"entries":[],"leafId":null,"truncated":{"earlier":true,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}});
+                let (widget, prefix, reply) = if observed {
+                    (
+                        "minipi-subagents-inspect",
+                        "MINIPI_SUBAGENTS_INSPECT_JSON:",
+                        json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":request.request_id(),"target":target,"revision":1,"messages":[],"history":history,"fields":{"task":"absent","transcript":"available","output":"absent"},"truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false}}),
+                    )
+                } else {
+                    (
+                        "subagent-inspect",
+                        "PI_SUBAGENT_INSPECT_JSON:",
+                        json!({"kind":"pi-subagents.inspect-reply","version":1,"requestId":request.request_id(),"asyncId":"run","childId":"step:0","messages":[],"history":history}),
+                    )
+                };
+                h.trace.lock().unwrap().events.push(RuntimeEvent { session_id: key.session.clone(), generation: lease.generation, kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(json!({"type":"extension_ui_request","method":"setWidget","widgetKey":widget,"widgetLines":[format!("{prefix}{reply}")]}))) });
+                h.drain_runtime();
+                if refresh {
+                    let c = h.worker.state.sessions[&key.session].conversation();
+                    let batch = if observed {
+                        &c.subagent_observation.inspections.back().unwrap().history
+                    } else {
+                        &c.subagent_inspections.back().unwrap().history
+                    };
+                    assert_eq!(
+                        batch.as_ref().unwrap().entries.len(),
+                        300,
+                        "bounded replacement must immediately inherit the disposed reader's full evidence"
+                    );
+                }
+                let jobs: Vec<_> = h.jobs.lock().unwrap().drain(..).collect();
+                for job in jobs {
+                    job();
+                }
+                h.drain_runtime();
+                let c = h.worker.state.sessions[&key.session].conversation();
+                let batch = if observed {
+                    &c.subagent_observation.inspections.back().unwrap().history
+                } else {
+                    &c.subagent_inspections.back().unwrap().history
+                };
+                assert_eq!(
+                    batch.as_ref().unwrap().entries.len(),
+                    300,
+                    "{observed}/{failure}"
+                );
+                old_id = request.request_id().to_owned();
+            }
+        }
+    }
+}
+
+#[test]
+fn explicit_observation_refresh_rediscovers_without_snapshot_or_ready_on_running_lease() {
+    let mut h = harness();
+    let key = open_and_attach(&mut h, "observation-recovery");
+    seed(&mut h, &key);
+    let lease = h.worker.state.runtime.lease(&key.session).unwrap();
+    let handle = h
+        .backend
+        .command(Command::RefreshSubagentObservation {
+            lease: lease.clone(),
+        })
+        .unwrap();
+    h.worker.run_once();
+    let receipt = h.issued("get_commands");
+    h.trace.lock().unwrap().events.push(RuntimeEvent { session_id:key.session.clone(),generation:lease.generation,kind:crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"minipi-subagents-observe","source":"extension"}]}}))) });
+    h.drain_runtime();
+    assert!(matches!(
+        handle.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(CommandResult::Applied { .. }))
+    ));
+    assert_eq!(
+        h.trace.lock().unwrap().commands.last().unwrap().2["message"],
+        "/minipi-subagents-observe"
+    );
+    let before = h.command_count("prompt");
+    h.drain_runtime();
+    assert_eq!(h.command_count("prompt"), before);
+}
+
+// Existing full-file fixtures seed replies directly; give each its explicit
+// presentation reader rather than granting every cached reply a native watch.
+fn register_seeded_readers(h: &mut Harness, key: &minipi_api::SessionKey) {
+    use crate::domain::session::subagents::{
+        SubagentInspectRequest, SubagentInspectionRequest, observation::ObservationInspectRequest,
+    };
+    let lease = h.worker.state.runtime.lease(&key.session).unwrap();
+    let c = h.worker.state.sessions[&key.session].conversation();
+    let requests: Vec<_> = c
+        .subagent_inspections
+        .iter()
+        .map(|i| {
+            SubagentInspectionRequest::Legacy(SubagentInspectRequest {
+                request_id: i.reply.request_id.clone(),
+                async_id: i.reply.async_id.clone().unwrap(),
+                child_id: i.reply.child_id.clone(),
+                lines: 100,
+            })
+        })
+        .chain(c.subagent_observation.inspections.iter().map(|i| {
+            SubagentInspectionRequest::Observation(ObservationInspectRequest {
+                request_id: i.reply.request_id.clone(),
+                target: i.reply.target.clone(),
+                limit: 100,
+            })
+        }))
+        .collect();
+    for request in requests {
+        h.worker.register_child_reader(&lease, &request).unwrap();
+    }
+}
+
+#[test]
+fn reader_withdrawal_keeps_cached_history_rejects_late_and_preserves_second_reader() {
+    let mut h = harness();
+    let key = open_and_attach(&mut h, "reader-withdrawal");
+    seed(&mut h, &key);
+    let lease = h.worker.state.runtime.lease(&key.session).unwrap();
+    let mut requests = Vec::new();
+    for _ in 0..2 {
+        let request = crate::pi::protocol::subagents::new_inspection_request(
+            "run".into(),
+            Some("step:0".into()),
+            100,
+        )
+        .unwrap();
+        let handle = h
+            .backend
+            .command(Command::InspectSubagent {
+                lease: lease.clone(),
+                request: request.clone(),
+            })
+            .unwrap();
+        h.worker.run_once();
+        let receipt = h.issued("get_commands");
+        h.trace.lock().unwrap().events.push(RuntimeEvent { session_id: key.session.clone(), generation: lease.generation,
+            kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"subagents-inspect-rpc","source":"extension"}]}}))) });
+        h.drain_runtime();
+        assert!(matches!(
+            handle.try_poll().unwrap(),
+            RequestPoll::Ready(Ok(CommandResult::InspectionDispatched { .. }))
+        ));
+        requests.push(request);
+    }
+    let send = |h: &mut Harness, index: usize, text: &str| {
+        let raw = serde_json::json!({"type":"extension_ui_request","method":"setWidget","widgetKey":"subagent-inspect","widgetLines":[format!("PI_SUBAGENT_INSPECT_JSON:{}",serde_json::json!({"kind":"pi-subagents.inspect-reply","version":1,"requestId":requests[index].request_id,"asyncId":"run","childId":"step:0","messages":[{"role":"assistant","kind":"text","text":text}]}))]});
+        h.trace.lock().unwrap().events.push(RuntimeEvent {
+            session_id: key.session.clone(),
+            generation: lease.generation,
+            kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
+                raw,
+            )),
+        });
+        h.drain_runtime();
+    };
+    send(&mut h, 0, "good cached");
+    let cancel = h
+        .backend
+        .command(Command::CancelSubagentInspection {
+            lease: lease.clone(),
+            request_id: requests[0].request_id.clone(),
+        })
+        .unwrap();
+    h.worker.run_once();
+    assert!(matches!(
+        cancel.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(_))
+    ));
+    send(&mut h, 0, "late overwrite");
+    send(&mut h, 1, "second reader");
+    let c = h.worker.state.sessions[&key.session].conversation();
+    assert_eq!(c.subagent_inspections.len(), 2);
+    assert_eq!(
+        c.subagent_inspections[0].reply.messages[0].text,
+        "good cached"
+    );
+    assert_eq!(
+        c.subagent_inspections[1].reply.messages[0].text,
+        "second reader"
+    );
+}
+
 fn seed(h: &mut Harness, key: &minipi_api::SessionKey) {
     let lease = h.worker.state.runtime.lease(&key.session).unwrap();
     let prompt = h.issued("prompt");
@@ -1173,6 +1438,7 @@ fn legacy_full_history_refresh_retains_success_and_rejects_foreign_identity() {
         .conversation_mut()
         .subagent_inspections
         .push_back(inspection);
+    register_seeded_readers(&mut h, &key);
     let mut changed = Vec::new();
     h.worker.tick_child_history(&mut changed);
     loop {
@@ -1237,6 +1503,7 @@ fn legacy_full_history_refresh_retains_success_and_rejects_foreign_identity() {
         .conversation_mut()
         .subagent_inspections
         .push_back(refresh);
+    register_seeded_readers(&mut h, &key);
     // Corrupt the header identity; failed read cannot replace successful evidence.
     std::fs::write(
         &path,
@@ -1337,18 +1604,30 @@ fn retained_child_histories_refresh_fairly_and_observed_epoch_rejects_late_reads
                     history: None,
                 });
         }
-        files.push(file);
+        files.push(path);
     }
+    register_seeded_readers(&mut h, &key);
     let mut changed = Vec::new();
     for revision in 0..3 {
         if revision > 0 {
-            for (index, file) in files.iter_mut().enumerate() {
+            for (index, path) in files.iter().enumerate() {
+                let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
                 writeln!(file, "{}", json!({"type":"message","id":format!("m{}",299+revision),"parentId":format!("m{}",298+revision),
                     "message":{"role":"user","content":format!("child {index} revision {revision}")}})).unwrap();
             }
-            std::thread::sleep(std::time::Duration::from_millis(1050));
         }
-        h.worker.tick_child_history(&mut changed);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            h.worker.tick_child_history(&mut changed);
+            if h.jobs.lock().unwrap().len() == 3 {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "native history notifications timed out"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         // Finish the last child first, then interleave intake with the other workers.
         let mut jobs: Vec<_> = h.jobs.lock().unwrap().drain(..).collect();
         assert_eq!(jobs.len(), 3);
@@ -1378,17 +1657,34 @@ fn retained_child_histories_refresh_fairly_and_observed_epoch_rejects_late_reads
             );
         }
     }
+    let mut final_file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&files[2])
+        .unwrap();
     writeln!(
-        &mut files[2],
+        final_file,
         "{}",
         json!({"type":"message","id":"m302","parentId":"m301",
         "message":{"role":"user","content":"must not enter replacement epoch"}})
     )
     .unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(1050));
-    h.worker.tick_child_history(&mut changed);
+    drop(final_file);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        h.worker.tick_child_history(&mut changed);
+        if !h.jobs.lock().unwrap().is_empty() {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "final native history notification timed out"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
     let jobs: Vec<_> = h.jobs.lock().unwrap().drain(..).collect();
-    assert_eq!(jobs.len(), 3);
+    // Only the changed child needs a read; platforms may also emit an ambiguous
+    // parent-directory event and reconcile its other explicitly registered paths.
+    assert!((1..=3).contains(&jobs.len()));
     let stale = h.worker.state.sessions[&key.session]
         .conversation()
         .subagent_observation

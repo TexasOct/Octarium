@@ -1,0 +1,75 @@
+# ui-syntax — resources, parsing and retained highlighting
+
+[Surfaces](../../docs/code-index/surfaces/README.md) · [Code index](../../docs/code-index/README.md)
+
+`minipi-ui-syntax` owns validated syntax/theme resources, worker-local Syntect
+parsing, the retained editor highlight adapter and its application resource
+service. Domain stores neutral IDs; backend admits and persists preferences.
+
+Read here for bundled or imported grammars/themes, failed reloads, incremental
+parsing, stale completion rejection or recoloring without changing editor text.
+
+- [Manifest](Cargo.toml)
+- [Facade](src/lib.rs): registry/parsing modules and
+  selected editor/resource-service exports.
+- [Syntax-resource binding contract](../../docs/spec/ui/syntax-resource-binding-contract.md)
+- [Resource provenance and supported format](resources/syntax/README.md)
+
+## Module groups
+
+| Group / source | Responsibility | Contract route |
+| --- | --- | --- |
+| [bundled.rs](src/bundled.rs), [resources](resources/syntax) | Explicit embedded grammar/theme closure, upstream source and licenses | [Resource provenance](resources/syntax/README.md) |
+| [registry.rs](src/registry.rs) | Resource catalogs/diagnostics, bounded discovery/import, candidate validation and independent accepted revisions | [Resource acceptance](../../docs/spec/ui/syntax-resource-binding-contract.md) |
+| [parsing.rs](src/parsing.rs) | Color-independent scopes, line checkpoints and cancelable worker-owned parsing | [Source/revision binding](../../docs/spec/ui/syntax-resource-binding-contract.md) |
+| [editor.rs](src/editor.rs), [adapter](src/editor/adapter.rs) | Per-buffer factory, parser work/replies, theme refresh, production dispatch and owner/revision guards | [Retained editor contract](../../docs/spec/ui/syntax-resource-binding-contract.md) |
+| [service](src/editor/service.rs) | App-scoped resource I/O, coalesced import/reload, automatic scans and change events | [Resource service](../../docs/spec/ui/syntax-resource-binding-contract.md) |
+| [reply_gate](src/editor/adapter/reply_gate.rs) | Test-only matched parser reply/mailbox control and cancellation cleanup | [Deterministic delayed-reply evidence](../../docs/spec/ui/syntax-resource-binding-contract.md) |
+
+The production adapter's dispatch/reply seam is distinct from the `cfg(test)`
+reply gate. Refreshing a binding does not transfer source-text or undo ownership
+away from its existing editor entity.
+
+## Follow a change
+
+[ui-files](../ui-files/README.md) binds canonical buffers and language choices;
+[ui-settings](../ui-settings/README.md) supplies resource controls and theme selectors.
+[ui-app](../ui-app/README.md) composes the resource directory/service and
+application preference delivery. [Backend](../backend/README.md) owns validated
+canonical language patches and shared preference writing.
+
+Syntect grammar resources are not Mermaid rendering. [ui-files](../ui-files/README.md)
+owns diagram jobs; [ui-text](../ui-text/README.md) consumes prepared preview capability.
+Diff and GraphQL files in the resource tree are test fixtures, not built-in
+production language claims; use `bundled.rs` and the provenance README to decide.
+
+## Tests and scoped checks
+
+- [Engine/resource tests](src/tests.rs): bundled
+  languages, exact Unicode ranges, import/reload failure/recovery, checkpoints
+  and stale candidates.
+- [Editor/service tests](src/editor/tests.rs): real
+  resource refresh, retained editor/undo/selection and delayed produced replies.
+- [Adapter tests](src/editor/adapter/tests.rs) cover
+  stale, closed and replacement owners.
+- [Reply-gate tests](src/editor/adapter/reply_gate/tests.rs)
+  cover actual disconnection, canceled await ownership and parser-thread release.
+- For settings import actions, canonical aliases and actual workspace release,
+  use the settings/Files/application pages; adapter-local tests are narrower.
+
+The [root README](../../README.md) owns verification commands and prerequisites:
+
+```sh
+cargo check -p minipi-ui-syntax --all-targets --locked --offline -j1
+cargo test -p minipi-ui-syntax --lib --locked --offline -j1 -- --test-threads=1
+```
+
+## Delivery status
+
+The binding contract documents implemented boundaries and bounded controls, not
+complete language-task/native acceptance. The
+[active parent plan](../../docs/plans/10-12-file-preview-git/implement.md) records the
+historical language-child delivery reference with missing archive evidence.
+This index does not reconstruct that evidence or turn the source into a broader
+acceptance claim. Resource provenance also limits format/grammar compatibility;
+file presence does not imply support for every Sublime/VS Code extension.

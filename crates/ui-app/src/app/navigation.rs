@@ -499,7 +499,7 @@ impl<R: RootStartupResources, T: minipi_ui_terminal::runtime::TerminalRuntime> R
     for EmptyWorkspace<R, T>
 {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        use gpui_kit::component::button::{Button, ButtonVariants as _};
+        use gpui_kit::component::button::ButtonVariants as _;
         use gpui_kit::{ParentElement as _, Styled as _};
         let locale = self
             .root
@@ -517,7 +517,7 @@ impl<R: RootStartupResources, T: minipi_ui_terminal::runtime::TerminalRuntime> R
         minipi_ui_framework::center_placeholder_card(
             i18n.tr(minipi_i18n::message::MessageId::NavigatorEmptyProjects, &[]),
             gpui_kit::div().w_full().child(
-                Button::new("workspace-empty-add-project")
+                minipi_component::controls::button("workspace-empty-add-project")
                     .primary()
                     .label(i18n.tr(minipi_i18n::message::MessageId::NavigatorAddProject, &[]))
                     .on_click(move |_, window, cx| {

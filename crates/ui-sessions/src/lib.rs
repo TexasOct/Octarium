@@ -11,8 +11,8 @@ pub use controller::{
 mod handle;
 mod host;
 pub use handle::{
-    SessionMount, SessionObservation, SessionsHandle, SessionsOwnerId, SessionsRead,
-    WeakSessionObservation, WeakSessionsHandle,
+    ObservationRefreshReceipt, SessionMount, SessionObservation, SessionsHandle, SessionsOwnerId,
+    SessionsRead, WeakSessionObservation, WeakSessionsHandle,
 };
 pub use host::{register_session_kind, session_key, session_registration};
 mod panel;

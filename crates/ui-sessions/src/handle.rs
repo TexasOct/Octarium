@@ -47,7 +47,40 @@ pub struct SessionsHandle {
     controller: Rc<RefCell<SessionController>>,
 }
 
+/// One explicit rediscovery's original command receipt. Completion is published
+/// through the retained session observation; reading this never sends a command.
+/// There is no terminal registry: the caller and the bounded command queue own it.
+#[derive(Clone)]
+pub struct ObservationRefreshReceipt {
+    pub(crate) request: minipi_api::RequestId,
+    pub(crate) lease: minipi_api::identity::RuntimeLease,
+    pub(crate) outcome: Rc<RefCell<Option<Result<(), minipi_api::BackendError>>>>,
+}
+
+impl ObservationRefreshReceipt {
+    pub fn request_id(&self) -> &minipi_api::RequestId {
+        &self.request
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.lease.generation
+    }
+
+    pub fn outcome(&self) -> Option<Result<(), minipi_api::BackendError>> {
+        self.outcome.borrow().clone()
+    }
+}
+
 impl SessionsHandle {
+    pub fn try_refresh_subagent_observation(
+        &self,
+        id: &SessionId,
+    ) -> Result<ObservationRefreshReceipt, CommandFeedback> {
+        self.controller
+            .try_borrow_mut()
+            .map_err(|_| CommandFeedback::Busy)?
+            .refresh_subagent_observation(id)
+    }
     /// Edit an unsubmitted draft on the existing retained client owner.
     pub fn set_draft<C: AppContext>(
         &self,

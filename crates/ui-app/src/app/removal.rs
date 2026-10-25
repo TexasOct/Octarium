@@ -1,7 +1,7 @@
 //! Confirmed navigation removal retains the original bundle through settlement.
 use super::{AppView, StartupOwner, native};
 use crate::client::{NativeWindowResources, NavigationRemoval, NavigationRemovalFailure};
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::{Context, Div, ParentElement as _, Window};
 use minipi_i18n::message::UiValue;
 use minipi_ui_terminal::runtime::TerminalRuntime;
@@ -46,13 +46,13 @@ impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
         ));
         content.child(minipi_component::dialog::confirmation(
             removal.message.clone(),
-            Button::new("navigation-remove-cancel")
+            minipi_component::controls::button("navigation-remove-cancel")
                 .label(i18n.tr(minipi_i18n::message::MessageId::NoticeCancel, &[]))
                 .on_click(cx.listener(|root, _, _, cx| {
                     root.decide_removal(false);
                     cx.notify();
                 })),
-            Button::new("navigation-remove-confirm")
+            minipi_component::controls::button("navigation-remove-confirm")
                 .danger()
                 .label(removal.label.clone())
                 .on_click(cx.listener(|root, _, _, cx| {

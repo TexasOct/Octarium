@@ -89,6 +89,10 @@ impl SessionSource {
     }
 
     fn publish(&self, cx: &mut impl gpui_kit::AppContext) {
+        self.publish_generation(GENERATION, cx);
+    }
+
+    fn publish_generation(&self, generation: u64, cx: &mut impl gpui_kit::AppContext) {
         let mut snapshot = minipi_backend::backend::session_snapshot(
             &self.authority,
             &self.key,
@@ -103,7 +107,7 @@ impl SessionSource {
             None,
             false,
         );
-        snapshot.generation = Some(GENERATION);
+        snapshot.generation = Some(generation);
         self.backend.publish_session(snapshot);
         self.sessions.drain(cx);
     }
@@ -146,8 +150,22 @@ fn setup_with_owner(cx: &mut TestAppContext, owner: String) -> (Fixture, &mut Vi
         });
         surface.update(cx, |surface, cx| surface.set_agent_active(true, cx));
         assert!(surface.read(cx).loading, "initial inspection: {:?}, connected={}, selected={}", surface.read(cx).failure, surface.read(cx).observation_connected, surface.read(cx).selected.is_some());
+        let panel = cx.new(|cx| {
+            crate::SubagentDockPanel::new(
+                source.key.session.clone(),
+                surface.clone(),
+                crate::BrowserActions {
+                    hydrate: Rc::new(|_, _, _| {}),
+                    place: Rc::new(|_, _, _, _| {}),
+                    close: Rc::new(|_, _, _| {}),
+                },
+                None,
+                Some((surface.read(cx).host_agent_identity().unwrap().clone(), "A long worker task ".repeat(20))),
+                cx,
+            )
+        });
         *saved.borrow_mut() = Some((surface.clone(), source, resource));
-        gpui_kit::component::Root::new(surface, window, cx)
+        gpui_kit::component::Root::new(panel, window, cx)
     });
     let fixture = capture.borrow_mut().take().unwrap();
     draw(cx);
@@ -155,6 +173,972 @@ fn setup_with_owner(cx: &mut TestAppContext, owner: String) -> (Fixture, &mut Vi
 }
 
 type Fixture = (Entity<SubagentsSurface>, SessionSource, SessionObservation);
+
+/// Retain real child output, then retract observation without READY. Every
+/// lifecycle test below uses the production controller and mounted toolbar.
+fn disconnect_refresh_fixture(
+    surface: &Entity<SubagentsSurface>,
+    source: &mut SessionSource,
+    cx: &mut VisualTestContext,
+) -> ObservationSnapshot {
+    let initial = source.backend.next();
+    let Command::InspectSubagentObservation { lease, request } = initial.payload else {
+        panic!("initial detail")
+    };
+    initial
+        .completion
+        .complete(Ok(CommandResult::ObservationInspectionDispatched {
+            lease,
+            request: request.clone(),
+        }))
+        .unwrap();
+    source.sessions.drain(cx);
+    let mut recovered = source
+        .authority
+        .conversation()
+        .subagent_observation
+        .snapshot
+        .clone()
+        .unwrap();
+    recovered.revision += 1;
+    let raw = json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":1,
+        "messages":[],"finalOutput":"retained child output","fields":{"task":"absent","transcript":"absent","output":"available"},
+        "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false}});
+    let reply = ObservationInspection {
+        history: None,
+        source: raw.to_string(),
+        reply: serde_json::from_value(raw).unwrap(),
+    };
+    source.update(cx, |r| {
+        r.conversation_mut()
+            .apply(PiEvent::Subagents(SubagentEvent::Observation(
+                ObservationEvent::Inspection(Some(Box::new(reply))),
+            )));
+    });
+    draw(cx);
+    source.update(cx, |r| {
+        r.conversation_mut()
+            .apply(PiEvent::Subagents(SubagentEvent::Observation(
+                ObservationEvent::Snapshot(None),
+            )));
+    });
+    draw(cx);
+    let cancel = source.backend.next();
+    assert!(matches!(
+        cancel.payload,
+        Command::CancelSubagentInspection { .. }
+    ));
+    cancel
+        .completion
+        .complete(Ok(CommandResult::Applied { revision: 0 }))
+        .unwrap();
+    source.sessions.drain(cx);
+    draw(cx);
+    assert!(!surface.read_with(cx, |s, _| s.loading || s.refresh_pending()));
+    assert!(source.backend.try_next().is_none());
+    recovered
+}
+
+fn focus_refresh(cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        window.blur(cx);
+        window.render_frame(cx);
+        for _ in 0..24 {
+            if window.find("sa-refresh").focused() == Some(true) {
+                return;
+            }
+            window.focus_next(cx);
+            window.render_frame(cx);
+        }
+        assert_eq!(
+            window.find("sa-refresh").focused(),
+            Some(true),
+            "Refresh must support keyboard focus"
+        );
+    });
+}
+
+fn assert_retained_copy(cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        window.click("sa-copy", cx);
+        assert!(
+            cx.read_from_clipboard()
+                .unwrap()
+                .text()
+                .unwrap()
+                .contains("retained child output")
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn refresh_lifecycle_duplicate_pointer_enter_refusal_and_retry(cx: &mut TestAppContext) {
+    let ((surface, mut source, _), cx) = setup(cx);
+    disconnect_refresh_fixture(&surface, &mut source, cx);
+    focus_refresh(cx);
+    let bounds = cx.update(|window, _| {
+        (
+            window.find("sa-refresh").bounds(),
+            window.find("sa-copy").bounds(),
+        )
+    });
+    cx.update(|window, cx| window.click("sa-refresh", cx));
+    draw(cx);
+    assert!(surface.read_with(cx, |s, _| s.refresh_pending()));
+    let original = source.backend.next();
+    assert!(matches!(
+        original.payload,
+        Command::RefreshSubagentObservation { .. }
+    ));
+    let original_id = surface.read_with(cx, |s, _| {
+        s.agent
+            .as_ref()
+            .unwrap()
+            .refresh
+            .as_ref()
+            .unwrap()
+            .receipt
+            .request_id()
+            .clone()
+    });
+    cx.update(|window, cx| {
+        assert_eq!(window.find("sa-refresh").bounds(), bounds.0);
+        assert_eq!(window.find("sa-copy").bounds(), bounds.1);
+        window.click("sa-refresh", cx);
+        window.press("enter", cx);
+        window.press("enter", cx);
+    });
+    draw(cx);
+    assert!(
+        source.backend.try_next().is_none(),
+        "pending pointer/Enter must consume no discovery slots"
+    );
+    assert_retained_copy(cx);
+    original
+        .completion
+        .complete(Err(minipi_api::BackendError::new(
+            minipi_api::ErrorCode::Unsupported,
+            "Refresh refused by extension",
+        )))
+        .unwrap();
+    source.sessions.drain(cx);
+    draw(cx);
+    assert!(!surface.read_with(cx, |s, _| s.refresh_pending()));
+    cx.update(|window, _| {
+        assert!(
+            window
+                .find("agent-error")
+                .label()
+                .unwrap()
+                .contains("Refresh refused by extension")
+        )
+    });
+    assert_retained_copy(cx);
+    focus_refresh(cx);
+    cx.update(|window, cx| window.press("enter", cx));
+    draw(cx);
+    let retry = source.backend.next();
+    assert!(matches!(
+        retry.payload,
+        Command::RefreshSubagentObservation { .. }
+    ));
+    surface.read_with(cx, |s, _| {
+        let refresh = s.agent.as_ref().unwrap().refresh.as_ref().unwrap();
+        assert!(refresh.pending);
+        assert!(refresh.error.is_none());
+        assert_ne!(refresh.receipt.request_id(), &original_id);
+    });
+}
+
+#[gpui_kit::test]
+fn refresh_lifecycle_backend_expiry_is_child_visible_and_retry_is_explicit(
+    cx: &mut TestAppContext,
+) {
+    let ((surface, mut source, _), cx) = setup(cx);
+    disconnect_refresh_fixture(&surface, &mut source, cx);
+    cx.update(|window, cx| window.click("sa-refresh", cx));
+    draw(cx);
+    let original = source.backend.next();
+    cx.executor().advance_clock(Duration::from_secs(10));
+    original
+        .completion
+        .complete(Err(minipi_api::BackendError::new(
+            minipi_api::ErrorCode::DeadlineExceeded,
+            "Observation refresh deadline exceeded",
+        )))
+        .unwrap();
+    source.sessions.drain(cx);
+    draw(cx);
+    assert!(!surface.read_with(cx, |s, _| s.refresh_pending()));
+    cx.update(|window, _| {
+        assert!(
+            window
+                .find("agent-error")
+                .label()
+                .unwrap()
+                .contains("deadline exceeded")
+        )
+    });
+    assert_retained_copy(cx);
+    cx.executor().advance_clock(Duration::from_secs(60));
+    draw(cx);
+    assert!(
+        source.backend.try_next().is_none(),
+        "terminal timeout cannot schedule retry"
+    );
+    cx.update(|window, cx| window.click("sa-refresh", cx));
+    draw(cx);
+    assert!(matches!(
+        source.backend.next().payload,
+        Command::RefreshSubagentObservation { .. }
+    ));
+    assert!(surface.read_with(cx, |s, _| s.refresh_pending()));
+}
+
+fn successful_refresh_order(cx: &mut TestAppContext, snapshot_first: bool) {
+    let ((surface, mut source, _), cx) = setup(cx);
+    let recovered = disconnect_refresh_fixture(&surface, &mut source, cx);
+    cx.update(|window, cx| window.click("sa-refresh", cx));
+    draw(cx);
+    let original = source.backend.next();
+    let publish = |source: &mut SessionSource, cx: &mut VisualTestContext| {
+        source.update(cx, |r| {
+            r.conversation_mut()
+                .apply(PiEvent::Subagents(SubagentEvent::Observation(
+                    ObservationEvent::Snapshot(Some(Box::new(recovered.clone()))),
+                )))
+        });
+        draw(cx);
+    };
+    if snapshot_first {
+        publish(&mut source, cx);
+    }
+    original
+        .completion
+        .complete(Ok(CommandResult::Applied { revision: 0 }))
+        .unwrap();
+    source.sessions.drain(cx);
+    draw(cx);
+    if !snapshot_first {
+        assert!(
+            surface.read_with(cx, |s, _| s.refresh_pending()),
+            "ack alone is not a reconciled snapshot"
+        );
+        assert!(
+            source.backend.try_next().is_none(),
+            "detail stays gated before snapshot"
+        );
+        publish(&mut source, cx);
+    }
+    assert!(!surface.read_with(cx, |s, _| s.refresh_pending()));
+    let detail = source.backend.next();
+    let Command::InspectSubagentObservation { lease, request } = detail.payload else {
+        panic!("one gated detail after recovery")
+    };
+    assert_eq!(lease.generation, GENERATION);
+    assert_eq!(
+        request.target,
+        surface.read_with(cx, |s, _| s
+            .agent
+            .as_ref()
+            .unwrap()
+            .refresh
+            .as_ref()
+            .unwrap()
+            .target
+            .clone())
+    );
+    assert!(source.backend.try_next().is_none());
+    detail
+        .completion
+        .complete(Ok(CommandResult::ObservationInspectionDispatched {
+            lease,
+            request: request.clone(),
+        }))
+        .unwrap();
+    source.sessions.drain(cx);
+    let raw = json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":2,
+        "messages":[],"finalOutput":"reconciled output","fields":{"task":"absent","transcript":"absent","output":"available"},
+        "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false}});
+    source.update(cx, |r| {
+        r.conversation_mut()
+            .apply(PiEvent::Subagents(SubagentEvent::Observation(
+                ObservationEvent::Inspection(Some(Box::new(ObservationInspection {
+                    history: None,
+                    source: raw.to_string(),
+                    reply: serde_json::from_value(raw).unwrap(),
+                }))),
+            )))
+    });
+    draw(cx);
+    assert!(!surface.read_with(cx, |s, _| s.loading || s.refresh_pending()));
+    cx.executor().advance_clock(Duration::from_secs(60));
+    draw(cx);
+    assert!(
+        source.backend.try_next().is_none(),
+        "settled success never retries"
+    );
+}
+
+#[gpui_kit::test]
+fn refresh_lifecycle_snapshot_before_ack_reconciles(cx: &mut TestAppContext) {
+    successful_refresh_order(cx, true);
+}
+
+#[gpui_kit::test]
+fn refresh_lifecycle_ack_before_snapshot_reconciles(cx: &mut TestAppContext) {
+    successful_refresh_order(cx, false);
+}
+
+#[gpui_kit::test]
+fn refresh_lifecycle_missing_snapshot_times_out_and_keeps_copy(cx: &mut TestAppContext) {
+    let ((surface, mut source, _), cx) = setup(cx);
+    disconnect_refresh_fixture(&surface, &mut source, cx);
+    cx.update(|window, cx| window.click("sa-refresh", cx));
+    draw(cx);
+    source
+        .backend
+        .next()
+        .completion
+        .complete(Ok(CommandResult::Applied { revision: 0 }))
+        .unwrap();
+    source.sessions.drain(cx);
+    draw(cx);
+    assert!(surface.read_with(cx, |s, _| s.refresh_pending()));
+    cx.executor().advance_clock(Duration::from_secs(12));
+    draw(cx);
+    assert!(!surface.read_with(cx, |s, _| s.refresh_pending()));
+    cx.update(|window, _| {
+        assert!(
+            window
+                .find("agent-error")
+                .label()
+                .unwrap()
+                .contains("timed out")
+        )
+    });
+    assert_retained_copy(cx);
+    assert!(source.backend.try_next().is_none());
+    cx.update(|window, cx| window.click("sa-refresh", cx));
+    draw(cx);
+    assert!(matches!(
+        source.backend.next().payload,
+        Command::RefreshSubagentObservation { .. }
+    ));
+}
+
+#[gpui_kit::test]
+fn refresh_lifecycle_closed_view_ignores_late_receipt(cx: &mut TestAppContext) {
+    let ((surface, mut source, _), cx) = setup(cx);
+    let recovered = disconnect_refresh_fixture(&surface, &mut source, cx);
+    cx.update(|window, cx| window.click("sa-refresh", cx));
+    draw(cx);
+    let original = source.backend.next();
+    surface.update(cx, |s, cx| s.retire_presentation(cx));
+    original
+        .completion
+        .complete(Err(minipi_api::BackendError::new(
+            minipi_api::ErrorCode::Unsupported,
+            "late closed refusal",
+        )))
+        .unwrap();
+    source.sessions.drain(cx);
+    source.update(cx, |r| {
+        r.conversation_mut()
+            .apply(PiEvent::Subagents(SubagentEvent::Observation(
+                ObservationEvent::Snapshot(Some(Box::new(recovered))),
+            )))
+    });
+    cx.executor().advance_clock(Duration::from_secs(60));
+    draw(cx);
+    surface.read_with(cx, |s, _| {
+        assert!(s.agent.as_ref().unwrap().refresh.is_none());
+        assert!(!s.loading);
+        assert!(s.failure.is_none());
+        assert!(s.observed_reply.is_some());
+    });
+    assert!(
+        source.backend.try_next().is_none(),
+        "closed receipt cannot start detail or retry"
+    );
+}
+
+#[gpui_kit::test]
+fn refresh_lifecycle_retired_generation_rejects_late_success(cx: &mut TestAppContext) {
+    let ((surface, mut source, _), cx) = setup(cx);
+    disconnect_refresh_fixture(&surface, &mut source, cx);
+    cx.update(|window, cx| window.click("sa-refresh", cx));
+    draw(cx);
+    let original = source.backend.next();
+    let receipt = surface.read_with(cx, |s, _| {
+        s.agent
+            .as_ref()
+            .unwrap()
+            .refresh
+            .as_ref()
+            .unwrap()
+            .receipt
+            .clone()
+    });
+    source.publish_generation(GENERATION + 1, cx);
+    draw(cx);
+    assert!(!surface.read_with(cx, |s, _| s.refresh_pending()));
+    original
+        .completion
+        .complete(Ok(CommandResult::Applied { revision: 0 }))
+        .unwrap();
+    source.sessions.drain(cx);
+    draw(cx);
+    assert!(
+        matches!(receipt.outcome(), Some(Err(error)) if error.code == minipi_api::ErrorCode::StaleGeneration)
+    );
+    cx.update(|window, _| {
+        assert!(
+            window
+                .find("agent-error")
+                .label()
+                .unwrap()
+                .contains("retired")
+        )
+    });
+    assert_retained_copy(cx);
+    assert!(source.backend.try_next().is_none());
+}
+
+#[gpui_kit::test]
+fn refresh_lifecycle_foreign_epoch_cannot_settle_or_open_detail(cx: &mut TestAppContext) {
+    let ((surface, mut source, _), cx) = setup(cx);
+    let mut foreign = disconnect_refresh_fixture(&surface, &mut source, cx);
+    cx.update(|window, cx| window.click("sa-refresh", cx));
+    draw(cx);
+    let original = source.backend.next();
+    foreign.epoch = "foreign epoch".into();
+    source.update(cx, |r| {
+        r.conversation_mut()
+            .apply(PiEvent::Subagents(SubagentEvent::Observation(
+                ObservationEvent::Snapshot(Some(Box::new(foreign))),
+            )))
+    });
+    original
+        .completion
+        .complete(Ok(CommandResult::Applied { revision: 0 }))
+        .unwrap();
+    source.sessions.drain(cx);
+    draw(cx);
+    assert!(surface.read_with(cx, |s, _| s.refresh_pending()));
+    assert!(
+        source.backend.try_next().is_none(),
+        "same-name foreign epoch must not pass detail gate"
+    );
+    cx.executor().advance_clock(Duration::from_secs(12));
+    draw(cx);
+    assert!(!surface.read_with(cx, |s, _| s.refresh_pending()));
+    assert_retained_copy(cx);
+}
+
+#[gpui_kit::test]
+fn refresh_lifecycle_late_ack_cannot_settle_new_explicit_retry(cx: &mut TestAppContext) {
+    let ((surface, mut source, _), cx) = setup(cx);
+    disconnect_refresh_fixture(&surface, &mut source, cx);
+    cx.update(|window, cx| window.click("sa-refresh", cx));
+    draw(cx);
+    let original = source.backend.next();
+    cx.executor().advance_clock(Duration::from_secs(12));
+    draw(cx);
+    assert!(!surface.read_with(cx, |s, _| s.refresh_pending()));
+    // The backend command still owns its bounded slot. The child deadline must
+    // not bypass that ownership, even after its spinner has stopped.
+    cx.update(|window, cx| window.click("sa-refresh", cx));
+    draw(cx);
+    assert!(source.backend.try_next().is_none());
+    original
+        .completion
+        .complete(Ok(CommandResult::Applied { revision: 0 }))
+        .unwrap();
+    source.sessions.drain(cx);
+    draw(cx);
+    cx.update(|window, cx| window.click("sa-refresh", cx));
+    draw(cx);
+    let retry = source.backend.next();
+    assert!(matches!(
+        retry.payload,
+        Command::RefreshSubagentObservation { .. }
+    ));
+    source.publish(cx);
+    draw(cx);
+    assert!(
+        surface.read_with(cx, |s, _| s.refresh_pending()),
+        "old ack cannot clear the new receipt"
+    );
+}
+
+#[gpui_kit::test]
+fn refreshed_full_batch_retains_all_300_copy_records_with_native_error(cx: &mut TestAppContext) {
+    let ((surface, mut source, _), cx) = setup(cx);
+    let initial = source.backend.next();
+    let Command::InspectSubagentObservation { lease, request } = initial.payload else {
+        panic!("initial")
+    };
+    initial
+        .completion
+        .complete(Ok(CommandResult::ObservationInspectionDispatched {
+            lease,
+            request: request.clone(),
+        }))
+        .unwrap();
+    source.sessions.drain(cx);
+    let entries: Vec<_>=(0..300usize).map(|n|json!({"type":"message","id":format!("m{n}"),"parentId":n.checked_sub(1).map(|p|format!("m{p}")),"message":{"role":"user","content":format!("record {n}")}})).collect();
+    let batch =
+        crate::pi::history::entry::decode_history_batch(json!({"entries":entries,"leafId":"m299"}));
+    let make =
+        |request: &minipi_domain::session::subagents::observation::ObservationInspectRequest,
+         error: Option<&str>| {
+            let reply = json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":1,"messages":[],"history":{"version":1,"sessionId":"child","entries":[],"leafId":null,"error":error,"truncated":{"earlier":true,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}},"fields":{"task":"absent","transcript":"available","output":"absent"},"truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false}});
+            ObservationInspection {
+                history: Some(batch.clone()),
+                source: reply.to_string(),
+                reply: serde_json::from_value(reply).unwrap(),
+            }
+        };
+    let publish = |source: &mut SessionSource, inspection, cx: &mut VisualTestContext| {
+        source.update(cx, |r| {
+            r.conversation_mut()
+                .apply(PiEvent::Subagents(SubagentEvent::Observation(
+                    ObservationEvent::Inspection(Some(Box::new(inspection))),
+                )))
+        });
+        draw(cx);
+    };
+    publish(&mut source, make(&request, None), cx);
+    cx.update(|window, cx| window.click("sa-refresh", cx));
+    draw(cx);
+    let replacement = source.backend.next();
+    let Command::InspectSubagentObservation { request: new, .. } = replacement.payload else {
+        panic!("new reader admitted first")
+    };
+    assert!(matches!(
+        source.backend.next().payload,
+        Command::CancelSubagentInspection { .. }
+    ));
+    publish(
+        &mut source,
+        make(&new, Some("Child history read failed: foreign header")),
+        cx,
+    );
+    let adopted = surface.read_with(cx, |s, _| s.observed_reply.clone().unwrap());
+    assert_eq!(adopted.history.as_ref().unwrap().entries.len(), 300);
+    // The same production Copy path handles both protocols; the backend fixture
+    // independently executes exact admission/cancel/read-failure order for each.
+    let legacy = super::super::model::adapt_inspection(&adopted);
+    assert_eq!(
+        super::super::model::source(&legacy, super::super::model::DetailTab::Transcript)
+            .unwrap()
+            .lines()
+            .count(),
+        300
+    );
+    cx.update(|window, cx| {
+        window.click("sa-copy", cx);
+        assert_eq!(
+            cx.read_from_clipboard()
+                .unwrap()
+                .text()
+                .unwrap()
+                .lines()
+                .count(),
+            300
+        );
+        assert!(window.find("agent-history-error").visible());
+    });
+}
+
+#[gpui_kit::test]
+fn toolbar_refresh_rediscovers_retracted_observation_without_ready(cx: &mut TestAppContext) {
+    let ((surface, mut source, _), cx) = setup(cx);
+    let initial = source.backend.next();
+    let Command::InspectSubagentObservation { lease, request } = initial.payload else {
+        panic!("initial")
+    };
+    initial
+        .completion
+        .complete(Ok(CommandResult::ObservationInspectionDispatched {
+            lease,
+            request,
+        }))
+        .unwrap();
+    source.sessions.drain(cx);
+    let mut recovered = source
+        .authority
+        .conversation()
+        .subagent_observation
+        .snapshot
+        .clone()
+        .unwrap();
+    recovered.revision += 1;
+    source.update(cx, |r| {
+        r.conversation_mut()
+            .apply(PiEvent::Subagents(SubagentEvent::Observation(
+                ObservationEvent::Snapshot(None),
+            )))
+    });
+    draw(cx);
+    let cancel = source.backend.next();
+    assert!(matches!(
+        cancel.payload,
+        Command::CancelSubagentInspection { .. }
+    ));
+    cancel
+        .completion
+        .complete(Ok(CommandResult::Applied { revision: 0 }))
+        .unwrap();
+    source.sessions.drain(cx);
+    assert!(
+        source.backend.try_next().is_none(),
+        "disconnect never retries by itself"
+    );
+    cx.update(|window, cx| window.click("sa-refresh", cx));
+    draw(cx);
+    let rediscover = source.backend.next();
+    assert!(matches!(
+        rediscover.payload,
+        Command::RefreshSubagentObservation { .. }
+    ));
+    rediscover
+        .completion
+        .complete(Ok(CommandResult::Applied { revision: 0 }))
+        .unwrap();
+    source.sessions.drain(cx);
+    // This is the validated snapshot returned by the explicit observe command;
+    // no READY/runtime attachment or disconnected detail admission is involved.
+    source.update(cx, |r| {
+        r.conversation_mut()
+            .apply(PiEvent::Subagents(SubagentEvent::Observation(
+                ObservationEvent::Snapshot(Some(Box::new(recovered))),
+            )))
+    });
+    draw(cx);
+    let detail = source.backend.next();
+    let Command::InspectSubagentObservation { request, .. } = detail.payload else {
+        panic!("exact detail after rediscovery")
+    };
+    assert_eq!(
+        request.target,
+        surface.read_with(cx, |s, _| s
+            .selected
+            .as_ref()
+            .unwrap()
+            .observation
+            .clone()
+            .unwrap())
+    );
+}
+
+#[gpui_kit::test]
+fn monitoring_stream_admission_rejects_regression_retired_attempt_and_foreign_target(
+    cx: &mut TestAppContext,
+) {
+    let ((surface, mut source, _), cx) = setup(cx);
+    source.backend.next();
+    let SubagentInspectionRequest::Observation(request) =
+        surface.read_with(cx, |s, _| s.request.clone().unwrap())
+    else {
+        panic!("observation")
+    };
+    let mut raw = json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":1,
+        "messages":[],"fields":{"task":"absent","transcript":"available","output":"absent"},"truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false},
+        "stream":{"attempt":"first","sequence":2,"sessionId":"child","messages":[{"key":"one","role":"assistant","kind":"text","text":"answer","phase":"streaming"}]}});
+    for (attempt, revision, sequence, node, expected) in [
+        ("first", 1, 2, "child:0", "first"),
+        ("first", 1, 1, "child:0", "first"),
+        ("second", 2, 1, "child:0", "first"),
+        ("foreign", 3, 99, "child:0", "first"),
+        ("third", 4, 100, "same-name-foreign", "first"),
+    ] {
+        raw["stream"]["attempt"] = json!(attempt);
+        raw["stream"]["sequence"] = json!(sequence);
+        raw["revision"] = json!(revision);
+        raw["target"]["nodeId"] = json!(node);
+        let incoming = ObservationInspection {
+            history: None,
+            source: raw.to_string(),
+            reply: serde_json::from_value(raw.clone()).unwrap(),
+        };
+        source.update(cx, |r| {
+            r.conversation_mut()
+                .apply(PiEvent::Subagents(SubagentEvent::Observation(
+                    ObservationEvent::Inspection(Some(Box::new(incoming))),
+                )))
+        });
+        draw(cx);
+        assert_eq!(
+            surface.read_with(cx, |s, _| s
+                .observed_reply
+                .as_ref()
+                .unwrap()
+                .reply
+                .stream
+                .as_ref()
+                .unwrap()
+                .attempt
+                .clone()),
+            expected
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn monitoring_dirty_in_flight_drains_once_and_idle_close_reconnect_are_event_driven(
+    cx: &mut TestAppContext,
+) {
+    let ((surface, mut source, _), cx) = setup(cx);
+    let initial = surface.read_with(cx, |s, _| s.request.clone().unwrap());
+    let initial_command = source.backend.next();
+    if let Command::InspectSubagentObservation { lease, request } = initial_command.payload {
+        initial_command
+            .completion
+            .complete(Ok(CommandResult::ObservationInspectionDispatched {
+                lease,
+                request,
+            }))
+            .unwrap();
+        source.sessions.drain(cx);
+    }
+    let bump = |source: &mut SessionSource, revision, cx: &mut VisualTestContext| {
+        source.update(cx, |r| {
+            let mut snapshot = r
+                .conversation()
+                .subagent_observation
+                .snapshot
+                .clone()
+                .unwrap();
+            snapshot.revision = revision;
+            r.conversation_mut()
+                .apply(PiEvent::Subagents(SubagentEvent::Observation(
+                    ObservationEvent::Snapshot(Some(Box::new(snapshot))),
+                )));
+        });
+        draw(cx);
+    };
+    bump(&mut source, 2, cx);
+    bump(&mut source, 3, cx);
+    assert_eq!(
+        surface.read_with(cx, |s, _| s.request.clone()),
+        Some(initial.clone())
+    );
+    assert!(
+        source.backend.try_next().is_none(),
+        "dirty pending requests coalesce"
+    );
+    let reply_for = |request: &SubagentInspectionRequest, revision| {
+        let SubagentInspectionRequest::Observation(request) = request else {
+            panic!("observation")
+        };
+        let raw = json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":revision,
+            "messages":[],"fields":{"task":"absent","transcript":"available","output":"absent"},
+            "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false},
+            "stream":{"attempt":"attempt","sequence":revision,"sessionId":"child","messages":[{"key":"text","role":"assistant","kind":"text","text":"live answer","phase":"streaming"}]}});
+        ObservationInspection {
+            history: None,
+            source: raw.to_string(),
+            reply: serde_json::from_value(raw).unwrap(),
+        }
+    };
+    let publish = |source: &mut SessionSource, reply, cx: &mut VisualTestContext| {
+        source.update(cx, |r| {
+            r.conversation_mut()
+                .apply(PiEvent::Subagents(SubagentEvent::Observation(
+                    ObservationEvent::Inspection(Some(Box::new(reply))),
+                )))
+        });
+        draw(cx);
+    };
+    publish(&mut source, reply_for(&initial, 1), cx);
+    let next = surface.read_with(cx, |s, _| {
+        s.request.clone().unwrap_or_else(|| {
+            panic!(
+                "request missing: failure={:?} loading={} dirty={}",
+                s.failure, s.loading, s.detail_dirty
+            )
+        })
+    });
+    assert_ne!(
+        initial, next,
+        "in-flight invalidation survives the older reply"
+    );
+    let dispatched = source.backend.next();
+    let Command::InspectSubagentObservation { lease, request } = dispatched.payload else {
+        panic!("replacement inspect")
+    };
+    dispatched
+        .completion
+        .complete(Ok(CommandResult::ObservationInspectionDispatched {
+            lease,
+            request,
+        }))
+        .unwrap();
+    let withdrawal = source.backend.next();
+    assert!(matches!(
+        withdrawal.payload,
+        Command::CancelSubagentInspection { .. }
+    ));
+    withdrawal
+        .completion
+        .complete(Ok(CommandResult::Applied { revision: 0 }))
+        .unwrap();
+    source.sessions.drain(cx);
+    publish(&mut source, reply_for(&initial, 99), cx);
+    assert!(
+        surface.read_with(cx, |s, _| s.loading),
+        "late request cannot settle newer request"
+    );
+    publish(&mut source, reply_for(&next, 3), cx);
+    for _ in 0..4 {
+        source.publish(cx);
+        draw(cx);
+    }
+    assert!(
+        source.backend.try_next().is_none(),
+        "own detail publications must not inspect"
+    );
+    cx.executor().advance_clock(Duration::from_secs(8));
+    draw(cx);
+    assert!(
+        source.backend.try_next().is_none(),
+        "idle has no timer reads"
+    );
+    source.update(cx, |r| {
+        r.conversation_mut()
+            .apply(PiEvent::Subagents(SubagentEvent::Observation(
+                ObservationEvent::Snapshot(None),
+            )))
+    });
+    draw(cx);
+    assert!(
+        surface.read_with(cx, |s, _| s.observed_reply.is_some()),
+        "disconnect retains actual last evidence"
+    );
+    let withdrawal = source.backend.next();
+    assert!(matches!(
+        withdrawal.payload,
+        Command::CancelSubagentInspection { .. }
+    ));
+    withdrawal
+        .completion
+        .complete(Ok(CommandResult::Applied { revision: 0 }))
+        .unwrap();
+    source.sessions.drain(cx);
+    bump(&mut source, 4, cx);
+    assert!(matches!(
+        source.backend.next().payload,
+        Command::InspectSubagentObservation { .. }
+    ));
+    surface.update(cx, |s, cx| s.set_agent_active(false, cx));
+    draw(cx);
+    source.backend.next();
+    bump(&mut source, 5, cx);
+    assert!(
+        source.backend.try_next().is_none(),
+        "inactive closes observer and read lease"
+    );
+}
+
+#[gpui_kit::test]
+fn monitoring_canonical_id_merge_and_history_failure_keep_good_batch(cx: &mut TestAppContext) {
+    let ((surface, mut source, _), cx) = setup(cx);
+    let SubagentInspectionRequest::Observation(request) =
+        surface.read_with(cx, |s, _| s.request.clone().unwrap())
+    else {
+        panic!("observation")
+    };
+    source.backend.next();
+    let entry = json!({"type":"message","id":"canonical","parentId":null,"message":{"role":"assistant","content":[{"type":"text","text":"committed"}]}});
+    let raw = json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":1,
+        "messages":[{"kind":"text","role":"assistant","text":"compatibility duplicate"}],
+        "fields":{"task":"absent","transcript":"available","output":"absent"},"truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false},
+        "history":{"version":1,"sessionId":"child","entries":[],"leafId":null,"error":"Native monitoring failed; Refresh to retry","truncated":{"earlier":false,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}},
+        "stream":{"attempt":"a","sequence":2,"sessionId":"child","committedThrough":"advisory","messages":[
+            {"key":"one","role":"assistant","kind":"text","text":"committed","canonicalId":"canonical","phase":"complete"},
+            {"key":"two","role":"assistant","kind":"text","text":"last live text","canonicalId":"not-adopted-yet","phase":"complete"}]}});
+    let inspection = ObservationInspection {
+        history: Some(crate::pi::history::entry::decode_history_batch(
+            json!({"entries":[entry],"leafId":"canonical"}),
+        )),
+        source: raw.to_string(),
+        reply: serde_json::from_value(raw).unwrap(),
+    };
+    assert_eq!(
+        crate::stream::live_messages(&inspection)
+            .iter()
+            .map(|m| m.text.as_str())
+            .collect::<Vec<_>>(),
+        ["last live text"]
+    );
+    source.update(cx, |r| {
+        r.conversation_mut()
+            .apply(PiEvent::Subagents(SubagentEvent::Observation(
+                ObservationEvent::Inspection(Some(Box::new(inspection))),
+            )))
+    });
+    draw(cx);
+    cx.update(|window, _| assert!(window.find("agent-history-error").visible()));
+    let transcript = surface.read_with(cx, |s, _| s.child_transcript.clone());
+    assert_eq!(
+        transcript.read_with(cx, |s, _| s.retained_history().len()),
+        1
+    );
+    assert!(source.backend.try_next().is_none());
+}
+
+#[gpui_kit::test]
+fn monitoring_history_before_commit_mapping_keeps_coherent_capture_until_exact_id(
+    cx: &mut TestAppContext,
+) {
+    let ((surface, mut source, _), cx) = setup(cx);
+    source.backend.next();
+    let SubagentInspectionRequest::Observation(request) =
+        surface.read_with(cx, |s, _| s.request.clone().unwrap())
+    else {
+        panic!("observation")
+    };
+    let mut raw = json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":1,
+        "messages":[],"fields":{"task":"absent","transcript":"available","output":"absent"},"truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false},
+        "history":{"version":1,"sessionId":"child","entries":[],"leafId":null,"truncated":{"earlier":false,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}},
+        "stream":{"attempt":"a","sequence":1,"sessionId":"child","messages":[{"key":"one","role":"assistant","kind":"text","text":"answer","phase":"complete"}]}});
+    let batch = crate::pi::history::entry::decode_history_batch(
+        json!({"entries":[{"type":"message","id":"actual-record","parentId":null,"message":{"role":"assistant","content":"answer"}}],"leafId":"actual-record"}),
+    );
+    for phase in 0..4 {
+        if phase == 2 {
+            raw["stream"]["sequence"] = json!(2);
+        }
+        if phase == 3 {
+            raw["stream"]["sequence"] = json!(3);
+            raw["stream"]["messages"][0]["canonicalId"] = json!("actual-record");
+        }
+        let incoming = ObservationInspection {
+            history: (phase > 0).then(|| batch.clone()),
+            source: raw.to_string(),
+            reply: serde_json::from_value(raw.clone()).unwrap(),
+        };
+        source.update(cx, |r| {
+            r.conversation_mut()
+                .apply(PiEvent::Subagents(SubagentEvent::Observation(
+                    ObservationEvent::Inspection(Some(Box::new(incoming))),
+                )))
+        });
+        draw(cx);
+        let adopted = surface.read_with(cx, |s, _| s.observed_reply.clone().unwrap());
+        assert_eq!(adopted.history.is_some(), phase == 3);
+        assert_eq!(
+            crate::stream::live_messages(&adopted).len(),
+            usize::from(phase < 3)
+        );
+    }
+    assert!(
+        source.backend.try_next().is_none(),
+        "native history adoption never self-inspects"
+    );
+}
 
 fn type_draft(surface: &Entity<SubagentsSurface>, text: &str, cx: &mut VisualTestContext) {
     let input = surface.read_with(cx, |surface, _| surface.agent_draft());
@@ -379,7 +1363,7 @@ fn inactive_agent_pauses_reads_preserves_draft_and_withdraws_only_inspection(
     surface.read_with(cx, |surface, cx| {
         let agent = surface.agent.as_ref().unwrap();
         assert!(!agent.active);
-        assert!(agent.poll.is_none());
+        assert!(surface._observation.is_none());
         assert!(surface._observation.is_none());
         assert_eq!(agent.request.as_ref().unwrap(), &control);
         assert_eq!(agent.draft.read(cx).value().as_str(), "close during send");
@@ -426,22 +1410,24 @@ fn host_adapter_child_close_reopen_keeps_exact_surface_draft_and_accepted_steer(
             place: Rc::new(|_, _, _, _| {}),
             close: Rc::new(|_, _, _| panic!("child close must not close parent surface")),
         };
-        let panel = cx.new(|_| {
+        let panel = cx.new(|cx| {
             SubagentDockPanel::new(
                 source.key.session.clone(),
                 surface.clone(),
                 actions.clone(),
                 None,
                 Some((identity.clone(), "worker".into())),
+                cx,
             )
         });
-        let wrong = cx.new(|_| {
+        let wrong = cx.new(|cx| {
             SubagentDockPanel::new(
                 source.key.session.clone(),
                 surface.clone(),
                 actions,
                 None,
                 None,
+                cx,
             )
         });
         let mut registry = PanelRegistry::default();
@@ -501,7 +1487,7 @@ fn host_adapter_child_close_reopen_keeps_exact_surface_draft_and_accepted_steer(
     );
     surface.read_with(cx, |surface, cx| {
         let agent = surface.agent.as_ref().unwrap();
-        assert!(!agent.active && agent.poll.is_none());
+        assert!(!agent.active && surface._observation.is_none());
         assert_eq!(agent.request.as_ref(), Some(&control));
         assert_eq!(
             agent.draft.read(cx).value().as_str(),
@@ -603,6 +1589,7 @@ fn rework_retired_original_agent_and_title_update_preserve_accepted_steer_and_dr
                 surface.read(cx).host_agent_identity().unwrap().clone(),
                 "original title".into(),
             )),
+            cx,
         )
     });
     panel.update(cx, |panel, cx| {
@@ -627,7 +1614,7 @@ fn rework_retired_original_agent_and_title_update_preserve_accepted_steer_and_dr
     surface.read_with(cx, |surface, cx| {
         let agent = surface.agent.as_ref().unwrap();
         assert!(!agent.active);
-        assert!(agent.poll.is_none());
+        assert!(surface._observation.is_none());
         assert!(surface._observation.is_none());
         assert_eq!(
             agent.request.as_ref(),
@@ -710,9 +1697,13 @@ fn canonical_toolbar_copy_uses_original_records_without_querying(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
-fn long_owner_toolbar_preserves_canonical_viewport_warnings_and_commands(cx: &mut TestAppContext) {
+fn title_toolbar_preserves_viewport_errors_and_refresh_geometry(cx: &mut TestAppContext) {
     let owner = "long-owner-session-".repeat(6);
     let ((surface, mut source, _), cx) = setup_with_owner(cx, owner.clone());
+    assert_eq!(
+        surface.read_with(cx, |surface, _| surface.id.0.clone()),
+        owner
+    );
     let command = source.backend.next();
     let Command::InspectSubagentObservation { request, .. } = command.payload else {
         panic!("inspection only")
@@ -746,12 +1737,16 @@ fn long_owner_toolbar_preserves_canonical_viewport_warnings_and_commands(cx: &mu
     draw(cx);
     let viewport = cx.update(|window, _| {
         let toolbar = window.find("agent-toolbar").bounds();
-        let label = window.find("agent-owner");
+        let title = window.find("subagents-card-title");
+        let heading = window.find("subagents-card-heading").bounds();
         let refresh = window.find("sa-refresh").bounds();
         let copy = window.find("sa-copy").bounds();
-        assert!(label.value().unwrap().ends_with(&owner));
-        assert!(label.bounds().size.width > px(0.));
-        assert!(label.bounds().right() <= refresh.left());
+        assert!(window.try_find("agent-owner").is_none());
+        assert!(window.try_find("agent-chrome").is_none());
+        assert!(window.try_find("agent-history-tail").is_none());
+        assert!(title.bounds().size.width > px(0.));
+        assert!(title.bounds().right() <= toolbar.left());
+        assert!(toolbar.right() <= heading.right());
         assert!(refresh.right() <= copy.left());
         assert!(copy.right() <= toolbar.right());
         assert!(refresh.top() >= toolbar.top() && refresh.bottom() <= toolbar.bottom());
@@ -762,9 +1757,8 @@ fn long_owner_toolbar_preserves_canonical_viewport_warnings_and_commands(cx: &mu
         );
         let body = window.find("agent-stream-body").bounds();
         let viewport = window.find("session-conversation").bounds();
-        let chrome = window.find("agent-chrome").bounds();
         let composer = window.find("agent-composer").bounds();
-        assert_eq!(chrome.bottom(), body.top());
+        assert_eq!(heading.bottom(), body.top());
         assert_eq!(viewport.top(), body.top());
         assert_eq!(viewport.bottom(), body.bottom());
         assert_eq!(body.bottom(), composer.top());
@@ -786,31 +1780,33 @@ fn long_owner_toolbar_preserves_canonical_viewport_warnings_and_commands(cx: &mu
         );
         assert_eq!(window.find("session-conversation").bounds(), viewport);
     });
-    // A real task/output omission still warns, and history omissions retain their own notice.
+    // Ordinary omission/stale notices stay hidden; actual errors remain visible.
     surface.update(cx, |surface, cx| {
         let reply = &mut surface.observed_reply.as_mut().unwrap().reply;
         reply.truncated.task = true;
         reply.history.as_mut().unwrap().truncated.earlier = true;
+        reply.history.as_mut().unwrap().error = Some("Cannot read child history".into());
+        surface.stale = true;
         surface.failure =
-            Some("A recoverable child history warning with details that should wrap. ".repeat(6));
+            Some("A recoverable child history error with details that should wrap. ".repeat(6));
         cx.notify();
     });
     draw(cx);
     cx.update(|window, cx| {
-        assert!(window.find("agent-truncated").visible());
-        assert!(window.find("agent-history-tail").visible());
+        assert!(window.try_find("agent-truncated").is_none());
+        assert!(window.try_find("agent-history-tail").is_none());
+        assert!(window.find("agent-history-error").visible());
         let warning = window.find("agent-error").bounds();
         let toolbar = window.find("agent-toolbar").bounds();
-        assert_eq!(warning.left(), toolbar.left());
+        assert_eq!(
+            warning.left(),
+            window.find("session-conversation").bounds().left() + theme::spacing::MD
+        );
         assert!(
             warning.size.height > toolbar.size.height,
             "long warning wraps"
         );
         assert!(window.find("session-conversation").bounds().size.height > px(0.));
-        assert_eq!(
-            window.find("agent-truncated").bounds().left(),
-            window.find("agent-toolbar").bounds().left()
-        );
         window.click("sa-copy", cx);
         assert_eq!(
             cx.read_from_clipboard().and_then(|item| item.text()),
@@ -822,16 +1818,58 @@ fn long_owner_toolbar_preserves_canonical_viewport_warnings_and_commands(cx: &mu
                     .join("\n")
             )
         );
+    });
+    let idle = cx.update(|window, cx| {
+        let bounds = (
+            window.find("sa-refresh").bounds(),
+            window.find("sa-copy").bounds(),
+            window.find("subagents-card-title").bounds(),
+        );
+        window.blur(cx);
+        window.focus_next(cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("sa-refresh").focused(), Some(true));
+        window.press("enter", cx);
+        window.press("enter", cx);
         window.click("sa-refresh", cx);
+        bounds
     });
     draw(cx);
+    assert!(surface.read_with(cx, |surface, _| surface.loading));
+    surface.update(cx, |surface, cx| surface.refresh_agent(cx));
+    cx.update(|window, cx| {
+        assert_eq!(window.find("sa-refresh").bounds(), idle.0);
+        assert_eq!(window.find("sa-copy").bounds(), idle.1);
+        assert_eq!(window.find("subagents-card-title").bounds(), idle.2);
+        window.press("tab", cx);
+        assert_eq!(window.find("sa-copy").focused(), Some(true));
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("sentinel".into()));
+        window.press("enter", cx);
+    });
+    draw(cx);
+    cx.update(|_, cx| {
+        assert_ne!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some("sentinel".into())
+        )
+    });
     let mut refresh = source.backend.next();
     if matches!(refresh.payload, Command::CancelSubagentInspection { .. }) {
         refresh = source.backend.next();
     }
     assert!(
         matches!(refresh.payload, Command::InspectSubagentObservation { .. }),
-        "refresh remains clickable beside the long owner"
+        "keyboard refresh remains available beside a long title"
+    );
+    if let Some(withdrawal) = source.backend.try_next() {
+        assert!(matches!(
+            withdrawal.payload,
+            Command::CancelSubagentInspection { .. }
+        ));
+    }
+    assert!(
+        source.backend.try_next().is_none(),
+        "busy refresh must not resubmit or cancel the in-flight request"
     );
 }
 

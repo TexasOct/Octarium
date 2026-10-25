@@ -1,16 +1,14 @@
 //! Ordered navigation projection and retained view, independent of application ownership.
 use crate::theme::{self, MaterialTokens};
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{
-    Icon, IconName, StyledExt as _,
-    menu::{DropdownMenu as _, PopupMenuItem},
-};
+use gpui_kit::component::button::ButtonVariants as _;
+use gpui_kit::component::{Icon, IconName, StyledExt as _, menu::PopupMenuItem};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Context, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div, px,
 };
 use minipi_component::controls::icon_action;
+use minipi_component::menu::DropdownMenu as _;
 use minipi_domain::workspace::{ProjectId, WorkspaceId};
 
 #[derive(Clone)]
@@ -337,7 +335,7 @@ impl Navigator {
                                 },
                             ))
                             .child(
-                                gpui_kit::component::input::Input::new(&edit.input)
+                                minipi_component::input::input(&edit.input)
                                     .id(input_id)
                                     .aria_label(self.labels.rename.clone()),
                             ),
@@ -348,14 +346,14 @@ impl Navigator {
                             .flex_shrink_0()
                             .gap(theme::spacing::XS)
                             .child(
-                                Button::new("save-row-rename")
+                                minipi_component::controls::button("save-row-rename")
                                     .primary()
                                     .compact()
                                     .label(self.labels.save.clone())
                                     .on_click(cx.listener(|view, _, _, cx| view.submit_rename(cx))),
                             )
                             .child(
-                                Button::new("cancel-row-rename")
+                                minipi_component::controls::button("cancel-row-rename")
                                     .ghost()
                                     .compact()
                                     .label(self.labels.cancel.clone())
@@ -564,16 +562,19 @@ impl Render for Navigator {
                     )
                     .when(unavailable, |row| {
                         row.child(labels.unavailable.clone()).child(
-                            Button::new(format!("retry-workspace-{}", workspace.id.as_str()))
-                                .ghost()
-                                .compact()
-                                .label(labels.retry.clone())
-                                .on_click(cx.listener({
-                                    let id = workspace.id.clone();
-                                    move |_, _, _, cx| {
-                                        cx.emit(NavigationIntent::SelectWorkspace(id.clone()))
-                                    }
-                                })),
+                            minipi_component::controls::button(format!(
+                                "retry-workspace-{}",
+                                workspace.id.as_str()
+                            ))
+                            .ghost()
+                            .compact()
+                            .label(labels.retry.clone())
+                            .on_click(cx.listener({
+                                let id = workspace.id.clone();
+                                move |_, _, _, cx| {
+                                    cx.emit(NavigationIntent::SelectWorkspace(id.clone()))
+                                }
+                            })),
                         )
                     })
                     .child(

@@ -1,5 +1,7 @@
 """Installed layout invariants, including rejection of private runtimes/user state."""
 
+import json
+import platform
 import subprocess
 import tempfile
 import unittest
@@ -77,6 +79,345 @@ class LayoutTests(unittest.TestCase):
         )
         self.assertIn('"$@"', (stage / "MiniPi.AppDir/AppRun").read_text())
         subprocess.run(["sh", "-n", str(stage / "MiniPi.AppDir/AppRun")], check=True)
+
+
+class FormalReleaseTests(unittest.TestCase):
+    config = {
+        "MINIPI_SIGN_IDENTITY": "Developer ID Application: Example (ABCDEFGHIJ)",
+        "MINIPI_EXPECTED_TEAM_ID": "ABCDEFGHIJ",
+        "MINIPI_BUNDLE_ID": "org.example.minipi",
+        "MINIPI_NOTARY_PROFILE": "release-profile",
+    }
+
+    def test_publisher_requirement_is_literal_and_checks_identity(self):
+        for bundle in (None, self.config["MINIPI_BUNDLE_ID"]):
+            with self.subTest(bundle=bundle), patch.object(distribute, "run") as run:
+                distribute.verify_publisher(Path("MiniPi.app"), self.config, bundle)
+                expected = (
+                    "=anchor apple generic and certificate "
+                    "leaf[field.1.2.840.113635.100.6.1.13] "
+                    'and certificate leaf[subject.OU] = "ABCDEFGHIJ"'
+                )
+                if bundle:
+                    expected += f' and identifier "{bundle}"'
+                run.assert_called_once_with(
+                    "codesign",
+                    "--verify",
+                    "--deep",
+                    "--strict",
+                    "-R",
+                    expected,
+                    Path("MiniPi.app"),
+                )
+
+    @unittest.skipUnless(platform.system() == "Darwin", "requires native codesign")
+    def test_native_codesign_literal_accepts_anchor_and_rejects_wrong_publisher(self):
+        # Apple-signed system code needs no release credentials for this CLI check.
+        distribute.run(
+            "codesign",
+            "--verify",
+            "--strict",
+            "-R",
+            "=anchor apple generic",
+            "/usr/bin/true",
+        )
+        check_output = subprocess.check_output
+
+        def capture(*args, **kwargs):
+            return check_output(*args, **kwargs, stderr=subprocess.STDOUT)
+
+        with (
+            patch.object(distribute.subprocess, "check_output", side_effect=capture),
+            self.assertRaises(subprocess.CalledProcessError) as rejected,
+        ):
+            distribute.verify_publisher(
+                Path("/usr/bin/true"), self.config, self.config["MINIPI_BUNDLE_ID"]
+            )
+        self.assertIn("code failed to satisfy", rejected.exception.output)
+        self.assertNotIn("invalid requirement specification", rejected.exception.output)
+
+    def test_missing_configuration_fails_before_build_or_stage(self):
+        for name in self.config:
+            env = dict(self.config)
+            del env[name]
+            with (
+                self.subTest(name=name),
+                patch.dict(distribute.os.environ, env, clear=True),
+                patch.object(distribute, "run") as run,
+            ):
+                with self.assertRaisesRegex(RuntimeError, name):
+                    distribute.release_config()
+                run.assert_not_called()
+
+    def test_publisher_configuration_and_identity_preflight(self):
+        for key, value in [
+            ("MINIPI_EXPECTED_TEAM_ID", "bad"),
+            ("MINIPI_SIGN_IDENTITY", "Apple Development: Example (ABCDEFGHIJ)"),
+            ("MINIPI_SIGN_IDENTITY", "Developer ID Application: Example (OTHERTEAM1)"),
+            ("MINIPI_BUNDLE_ID", 'invalid"bundle'),
+        ]:
+            with (
+                self.subTest(key=key, value=value),
+                patch.dict(
+                    distribute.os.environ, {**self.config, key: value}, clear=True
+                ),
+                patch.object(distribute, "run") as run,
+            ):
+                with self.assertRaises(RuntimeError):
+                    distribute.release_config()
+                run.assert_not_called()
+        with patch.dict(distribute.os.environ, self.config, clear=True):
+            with patch.object(distribute, "run", return_value=""):
+                with self.assertRaisesRegex(RuntimeError, "unavailable"):
+                    distribute.release_config()
+            with patch.object(
+                distribute,
+                "run",
+                return_value='"' + self.config["MINIPI_SIGN_IDENTITY"] + '"',
+            ) as run:
+                self.assertEqual(distribute.release_config(), self.config)
+                self.assertIn("history", run.call_args.args)
+
+    def fixture(self, root):
+        stage = root / "stage"
+        stage.mkdir()
+        (stage / "licenses").mkdir()
+        binary = root / "binary"
+        binary.write_text("fixture")
+        binary.chmod(0o755)
+        return stage, binary
+
+    def fake_tools(self, calls, failure=None, status="Accepted"):
+        def command(*args, **kwargs):
+            calls.append(args)
+            if failure and failure(args):
+                raise subprocess.CalledProcessError(1, args, output="failure")
+            if args[:2] == ("cargo", "build"):
+                return json.dumps(
+                    {
+                        "reason": "compiler-artifact",
+                        "target": {"name": "minipi-ui", "kind": ["bin"]},
+                        "executable": str(Path(__file__).resolve()),
+                    }
+                )
+            if args[0] == "file":
+                return "Mach-O executable" if args[-1].name == "minipi-ui" else "text"
+            if args[:2] == ("hdiutil", "create"):
+                args[-1].write_bytes(b"image")
+            if args[:2] == ("hdiutil", "attach"):
+                distribute.shutil.copytree(
+                    args[-1].parent / "MiniPi.app", args[-2] / "MiniPi.app"
+                )
+            if args[:3] == ("xcrun", "notarytool", "submit"):
+                return '{"id":"submission-id","status":"' + status + '"}'
+            if args[:3] == ("xcrun", "notarytool", "log"):
+                return '{"issues":[]}'
+            if args[:3] == ("xcrun", "stapler", "staple"):
+                args[-1].write_bytes(b"final stapled image")
+            return ""
+
+        return command
+
+    def test_formal_sequence_and_final_hashes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            calls = []
+            out = root / "out"
+            with (
+                patch.object(distribute, "OUT", out),
+                patch.object(distribute, "release_config", return_value=self.config),
+                patch.object(distribute.platform, "system", return_value="Darwin"),
+                patch.object(distribute.platform, "machine", return_value="arm64"),
+                patch.object(
+                    distribute,
+                    "collect_notices",
+                    side_effect=lambda s, n: (s / "licenses").mkdir(),
+                ),
+                patch.object(distribute, "run", side_effect=self.fake_tools(calls)),
+                patch.object(
+                    distribute.shutil,
+                    "copy2",
+                    side_effect=lambda src, dst: (
+                        Path(dst).write_text("fixture"),
+                        Path(dst).chmod(0o755),
+                    ),
+                ),
+                patch("sys.argv", ["distribute.py", "--formal-release"]),
+            ):
+                distribute.main()
+            stage = out / "darwin-arm64"
+            dmg = next(stage.glob("*.dmg"))
+            self.assertEqual(dmg.read_bytes(), b"final stapled image")
+            self.assertIn(distribute.sha(dmg), (stage / "SHA256SUMS").read_text())
+            self.assertIn(
+                distribute.sha(dmg), (stage / "build-provenance.json").read_text()
+            )
+
+            def index(predicate):
+                return next(i for i, args in enumerate(calls) if predicate(args))
+
+            image = index(lambda a: a[:2] == ("hdiutil", "create"))
+            sign_image = index(
+                lambda a: a[0] == "codesign" and "--sign" in a and a[-1] == dmg
+            )
+            submit = index(lambda a: a[:3] == ("xcrun", "notarytool", "submit"))
+            staple = index(lambda a: a[:3] == ("xcrun", "stapler", "staple"))
+            validate = index(lambda a: a[:3] == ("xcrun", "stapler", "validate"))
+            assess = index(lambda a: a[0] == "spctl")
+            app_signs = [
+                a for a in calls[:image] if a[0] == "codesign" and "--sign" in a
+            ]
+            self.assertEqual(len(app_signs), 2)
+            self.assertEqual(app_signs[0][-1].name, "minipi-ui")
+            self.assertEqual(app_signs[1][-1].name, "MiniPi.app")
+            for args in app_signs:
+                self.assertIn("--timestamp", args)
+                self.assertIn("runtime", args)
+                self.assertNotIn("--deep", args)
+            self.assertLess(image, sign_image)
+            self.assertLess(sign_image, submit)
+            self.assertLess(submit, staple)
+            self.assertLess(staple, validate)
+            self.assertLess(validate, assess)
+            self.assertTrue(
+                any(a[0] == "codesign" and "-R" in a for a in calls[:image])
+            )
+            self.assertTrue(
+                all(a[-1] == dmg for a in calls if a[:2] == ("xcrun", "stapler"))
+            )
+
+    def test_failures_never_reach_later_release_gates(self):
+        cases = [
+            (lambda a: a[0] == "codesign" and "--sign" in a, "hdiutil"),
+            (lambda a: a[0] == "codesign" and "--verify" in a, "hdiutil"),
+            (lambda a: a[:3] == ("xcrun", "stapler", "validate"), "spctl"),
+            (lambda a: a[0] == "spctl", None),
+            (
+                lambda a: (
+                    a[0] == "codesign" and "--sign" in a and str(a[-1]).endswith(".dmg")
+                ),
+                "xcrun",
+            ),
+            (
+                lambda a: (
+                    a[0] == "codesign"
+                    and "--verify" in a
+                    and str(a[-1]).endswith(".dmg")
+                ),
+                "xcrun",
+            ),
+        ]
+        for failure, forbidden in cases:
+            with (
+                self.subTest(forbidden=forbidden),
+                tempfile.TemporaryDirectory() as temp,
+            ):
+                stage, binary = self.fixture(Path(temp))
+                calls = []
+                with patch.object(
+                    distribute, "run", side_effect=self.fake_tools(calls, failure)
+                ):
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        distribute.macos(stage, binary, self.config)
+                if forbidden:
+                    self.assertFalse(any(a[0] == forbidden for a in calls))
+                self.assertFalse((stage / "SHA256SUMS").exists())
+
+    def test_rejected_notary_saves_log_and_never_staples(self):
+        with tempfile.TemporaryDirectory() as temp:
+            stage, binary = self.fixture(Path(temp))
+            calls = []
+            with patch.object(
+                distribute, "run", side_effect=self.fake_tools(calls, status="Invalid")
+            ):
+                with self.assertRaisesRegex(RuntimeError, "not Accepted"):
+                    distribute.macos(stage, binary, self.config)
+            self.assertTrue((stage / "notary-log.json").is_file())
+            self.assertIn("Invalid", (stage / "notary-submit.json").read_text())
+            self.assertFalse(any(a[:2] == ("xcrun", "stapler") for a in calls))
+
+    def test_notary_command_errors_and_malformed_results_fail_closed(self):
+        responses = [
+            "[]",
+            "not JSON",
+            '{"status":"Accepted"}',
+            '{"id":"submission-id","status":"In Progress"}',
+        ]
+        for response in responses:
+            with self.subTest(response=response), tempfile.TemporaryDirectory() as temp:
+                stage = Path(temp)
+                with patch.object(distribute, "run", return_value=response) as run:
+                    with self.assertRaises(RuntimeError):
+                        distribute.notarize(stage / "image.dmg", stage, "profile")
+                self.assertEqual(
+                    (stage / "notary-submit.json").read_text(), response + "\n"
+                )
+                self.assertFalse(
+                    any(c.args[:2] == ("xcrun", "stapler") for c in run.call_args_list)
+                )
+        with tempfile.TemporaryDirectory() as temp:
+            stage = Path(temp)
+            rejected = '{"id":"submission-id","status":"Invalid"}'
+            with patch.object(
+                distribute,
+                "run",
+                side_effect=[
+                    subprocess.CalledProcessError(1, "submit", output=rejected),
+                    '{"issues":["rejected"]}',
+                ],
+            ):
+                with self.assertRaisesRegex(RuntimeError, "not Accepted"):
+                    distribute.notarize(stage / "image.dmg", stage, "profile")
+            self.assertIn("rejected", (stage / "notary-log.json").read_text())
+
+    def test_preflight_main_never_creates_output_or_builds(self):
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "absent"
+            with (
+                patch.object(distribute, "OUT", output),
+                patch.dict(distribute.os.environ, {}, clear=True),
+                patch.object(distribute.platform, "system", return_value="Darwin"),
+                patch.object(distribute.platform, "machine", return_value="arm64"),
+                patch.object(distribute, "run") as run,
+                patch("sys.argv", ["distribute.py", "--formal-release"]),
+            ):
+                with self.assertRaises(RuntimeError):
+                    distribute.main()
+            self.assertFalse(output.exists())
+            run.assert_not_called()
+
+    def test_cargo_without_current_executable_never_packages(self):
+        with tempfile.TemporaryDirectory() as temp:
+            with (
+                patch.object(distribute, "OUT", Path(temp) / "out"),
+                patch.object(distribute.platform, "system", return_value="Darwin"),
+                patch.object(distribute.platform, "machine", return_value="arm64"),
+                patch.object(distribute, "run", return_value="{}"),
+                patch.object(distribute, "macos") as package,
+                patch("sys.argv", ["distribute.py"]),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "current MiniPi executable"):
+                    distribute.main()
+            package.assert_not_called()
+
+    def test_staple_retries_are_bounded(self):
+        with tempfile.TemporaryDirectory() as temp:
+            stage, binary = self.fixture(Path(temp))
+            calls = []
+
+            def failure(a):
+                return a[:3] == ("xcrun", "stapler", "staple")
+
+            with (
+                patch.object(
+                    distribute, "run", side_effect=self.fake_tools(calls, failure)
+                ),
+                patch.object(distribute.time, "sleep"),
+            ):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    distribute.macos(stage, binary, self.config)
+            self.assertEqual(sum(failure(a) for a in calls), 3)
+            self.assertFalse(any(a[0] == "spctl" for a in calls))
 
 
 if __name__ == "__main__":

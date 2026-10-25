@@ -1,0 +1,162 @@
+"""CI gate tests; mocks are never signing or notarization evidence."""
+
+import hashlib
+import importlib.util
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+SPEC = importlib.util.spec_from_file_location(
+    "macos_release", Path(__file__).with_name("macos_release.py")
+)
+assert SPEC is not None and SPEC.loader is not None
+ci = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(ci)
+
+
+class ReleaseGates(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.env = patch.dict(
+            os.environ,
+            {
+                "RUNNER_TEMP": str(self.root),
+                "GITHUB_RUN_ID": "123",
+                "GITHUB_RUN_ATTEMPT": "1",
+            },
+            clear=True,
+        )
+        self.env.start()
+        self.addCleanup(self.env.stop)
+
+    def test_cleanup_absent_is_noop(self):
+        with patch.object(ci, "run") as run:
+            ci.cleanup()
+        run.assert_not_called()
+
+    def test_cleanup_restores_search_and_deletes_owned_files_on_failure(self):
+        owned = ci.credential_dir()
+        owned.mkdir()
+        (owned / "search-changed").touch()
+        (owned / "search-list.json").write_text(json.dumps(["original.keychain"]))
+        for name in ("certificate.p12", "notary.p8", "signing.keychain-db"):
+            (owned / name).write_text("fixture")
+        other = self.root / "unrelated"
+        other.write_text("preserve")
+        with (
+            patch.object(ci, "run", side_effect=RuntimeError("mock")) as run,
+            self.assertRaises(RuntimeError),
+        ):
+            ci.cleanup()
+        self.assertEqual(
+            run.call_args_list[0].args,
+            ("security", "list-keychains", "-d", "user", "-s", "original.keychain"),
+        )
+        self.assertEqual(len(run.call_args_list), 2)
+        self.assertFalse(owned.exists())
+        self.assertTrue(other.exists())
+
+    def test_cleanup_rejects_symlink(self):
+        ci.credential_dir().symlink_to(self.root, target_is_directory=True)
+        with self.assertRaises(RuntimeError):
+            ci.cleanup()
+        self.assertTrue(self.root.exists())
+
+    def test_missing_credentials_fail_before_directory_creation(self):
+        with self.assertRaises(RuntimeError):
+            ci.credentials()
+        self.assertFalse(ci.credential_dir().exists())
+
+    def test_source_rejects_pr_and_nonstable_tag(self):
+        for event, ref in (
+            ("pull_request", "refs/tags/v0.1.0"),
+            ("push", "refs/tags/v0.1.0-rc1"),
+        ):
+            with (
+                patch.dict(os.environ, {"GITHUB_EVENT_NAME": event, "GITHUB_REF": ref}),
+                self.assertRaises(RuntimeError),
+            ):
+                ci.source()
+
+    def test_source_matches_remote_tag_version_and_clean_commit(self):
+        previous = Path.cwd()
+        os.chdir(self.root)
+        self.addCleanup(os.chdir, previous)
+        Path("Cargo.toml").write_text('[workspace.package]\nversion = "0.1.0"\n')
+        desktop = Path("apps/minipi-desktop")
+        desktop.mkdir(parents=True)
+        (desktop / "Cargo.toml").write_text("[package]\nversion.workspace = true\n")
+        env = {
+            "GITHUB_EVENT_NAME": "push",
+            "GITHUB_REF": "refs/tags/v0.1.0",
+            "GITHUB_SHA": "abc",
+            "RELEASE_BRANCH": "main",
+            "GITHUB_OUTPUT": str(self.root / "output"),
+        }
+        # HEAD, event commit, remote tag, ref syntax, fetch, ancestry, status.
+        responses = ["abc", "abc", "abc\trefs/tags/v0.1.0", "", "", "", ""]
+        with (
+            patch.dict(os.environ, env),
+            patch.object(ci, "run", side_effect=responses),
+        ):
+            ci.source()
+        self.assertIn("commit=abc\nversion=0.1.0", Path("output").read_text())
+        for responses in (
+            ["abc", "abc", "other\trefs/tags/v0.1.0"],
+            ["abc", "abc", "abc\trefs/tags/v0.1.0", "", "", "", " M Cargo.toml"],
+        ):
+            with (
+                patch.dict(os.environ, env),
+                patch.object(ci, "run", side_effect=responses),
+                self.assertRaises(RuntimeError),
+            ):
+                ci.source()
+        with (
+            patch.dict(os.environ, {**env, "GITHUB_REF": "refs/tags/v0.2.0"}),
+            self.assertRaises(RuntimeError),
+        ):
+            ci.source()
+
+    def test_candidate_requires_matching_hash_and_accepted_evidence(self):
+        previous = Path.cwd()
+        os.chdir(self.root)
+        self.addCleanup(os.chdir, previous)
+        path = Path("release-candidate")
+        path.mkdir()
+        dmg = "MiniPi-0.1.0-macos-arm64-signed.dmg"
+        (path / dmg).write_bytes(b"fixture")
+        digest = hashlib.sha256(b"fixture").hexdigest()
+        provenance = {
+            "source_commit": "abc",
+            "source_dirty": False,
+            "target": "darwin-arm64",
+            "mode": "formal-release",
+            "artifacts": {dmg: digest},
+            "team_id": "TEAM",
+            "bundle_id": "example.app",
+        }
+        (path / "build-provenance.json").write_text(json.dumps(provenance))
+        (path / "SHA256SUMS").write_text(f"{digest}  {dmg}\n")
+        (path / "MiniPi.app-SHA256SUMS").write_text("fixture")
+        (path / "notary-submit.json").write_text('{"status":"Accepted","id":"id"}')
+        (path / "notary-log.json").write_text("{}")
+        with patch.dict(
+            os.environ, {"RELEASE_VERSION": "0.1.0", "RELEASE_COMMIT": "abc"}
+        ):
+            ci.candidate()
+            self.assertTrue(Path("release-notes.md").exists())
+            (path / "notary-submit.json").write_text('{"status":"Invalid","id":"id"}')
+            with self.assertRaises(RuntimeError):
+                ci.candidate()
+            (path / dmg).write_bytes(b"corrupt")
+            with self.assertRaises(RuntimeError):
+                ci.candidate()
+
+
+if __name__ == "__main__":
+    unittest.main()

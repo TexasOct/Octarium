@@ -45,7 +45,9 @@ Build internal macOS arm64 `.app`/`.dmg` and Linux x86_64 `.deb`/`.AppImage` wit
 `python3 packaging/distribute.py` on the native target. Packages contain MiniPi only;
 users supply compatible Node, Pi agent newer than 1.2.0, and plugins. See the
 [packaging runbook](docs/plans/desktop-distribution/packaging.md) for prerequisites,
-manual upgrades, signing, artifact CI and outstanding native acceptance.
+manual upgrades, signing, artifact CI and outstanding native acceptance. Formal
+macOS arm64 tag builds use a separate protected workflow that creates a draft
+release only; see [release setup and native acceptance](docs/plans/desktop-distribution/macos-release.md).
 
 For the local pi-subagents 0.81.0 desktop full-tree patch, run
 `node scripts/patch-pi-subagents-full-tree.mjs` (optional package directory argument).
@@ -54,4 +56,4 @@ installation, and supports `--restore`. Desktop launch enables full nested
 ingestion before extensions load. Historical bounded registries reject full
 projection because their missing facts cannot be recovered by this patch.
 Existing Pi processes keep cached modules; use a fresh desktop process to adopt
-it. See the [subagent contract](docs/spec/backend/subagent-observation-contract.md#desktop-full-async-status-compatibility-pi-subagents-0810).
+it. See the [subagent contract](docs/spec/sessions/subagent-observation-contract.md#desktop-full-async-status-compatibility-pi-subagents-0810).

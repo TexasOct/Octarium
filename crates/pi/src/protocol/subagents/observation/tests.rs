@@ -4,6 +4,47 @@ use minipi_domain::ConversationState;
 use minipi_domain::session::event::SessionEvent;
 use serde_json::json;
 
+#[test]
+fn stream_capture_decodes_exact_ids_and_rejects_unbounded_or_uncommitted_identity() {
+    let value = json!({"kind": OBSERVATION_INSPECTION_KIND, "version":1,"requestId":"inspect",
+        "target":{"epoch":"epoch","ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"run","nodeId":"attempt-node"},
+        "revision":2,"messages":[],"fields":{"task":"absent","transcript":"available","output":"absent"},
+        "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false},
+        "stream":{"attempt":"attempt","sequence":4,"sessionId":"child","committedThrough":"record",
+          "messages":[{"key":"message:0","role":"assistant","kind":"text","text":"increment","phase":"complete","canonicalId":"record"}]}});
+    let decode = |value: &Value| {
+        decode_widget(&json!({"widgetKey": OBSERVATION_INSPECT_WIDGET_KEY,
+            "widgetLines":[format!("{OBSERVATION_INSPECT_WIDGET_PREFIX}{value}")]}))
+        .unwrap()
+    };
+    let SubagentEvent::Observation(ObservationEvent::Inspection(Some(inspection))) = decode(&value)
+    else {
+        panic!("expected a bounded stream inspection");
+    };
+    assert_eq!(
+        inspection.reply.stream.as_ref().unwrap().messages[0]
+            .canonical_id
+            .as_deref(),
+        Some("record")
+    );
+    assert!(inspection.source.contains("increment"));
+    let mut bad = value.clone();
+    bad["stream"]["messages"][0]["phase"] = json!("streaming");
+    assert!(matches!(decode(&bad), SubagentEvent::Malformed { .. }));
+    bad = value.clone();
+    bad["stream"]["messages"][0]["text"] = json!("😀".repeat(251));
+    assert!(matches!(decode(&bad), SubagentEvent::Malformed { .. }));
+    bad = value.clone();
+    bad["stream"]["messages"] = json!(vec![value["stream"]["messages"][0].clone(); 33]);
+    assert!(matches!(decode(&bad), SubagentEvent::Malformed { .. }));
+    bad = value.clone();
+    bad["stream"]["sequence"] = json!(9_007_199_254_740_992_u64);
+    assert!(matches!(decode(&bad), SubagentEvent::Malformed { .. }));
+    let mut legacy = value;
+    legacy.as_object_mut().unwrap().remove("stream");
+    assert!(!matches!(decode(&legacy), SubagentEvent::Malformed { .. }));
+}
+
 // A receipt alone is not native provenance. Bind its exact bytes and the audited
 // producer, SDK, bridge and scripted fixture before decoding. The script/trace
 // still need independent review; self-reported consumed/liveness JSON is not

@@ -7,7 +7,6 @@ use gpui_kit::base::{
     MarkdownPlugin, SelectableText, SelectionFormat, TextSelectionHandle,
     TextSelectionRegistration, TextView, TextViewStyle, markdown_ast::Node,
 };
-use gpui_kit::component::button::Button;
 use gpui_kit::component::{IconName, StyledExt as _, WindowExt as _};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, ClipboardItem, HighlightStyle,
@@ -269,7 +268,7 @@ fn activate_target_with_file_host(
                             .h_flex()
                             .justify_end()
                             .children(open.clone().map(|(host, target)| {
-                                Button::new("markdown-open-file")
+                                minipi_component::controls::button("markdown-open-file")
                                     .label(host.label.clone())
                                     .on_click(move |_, window, cx| {
                                         if (host.open)(&target, window, cx) {
@@ -278,7 +277,7 @@ fn activate_target_with_file_host(
                                     })
                             }))
                             .child(
-                                Button::new("markdown-copy-target")
+                                minipi_component::controls::button("markdown-copy-target")
                                     .compact()
                                     .icon(IconName::Copy)
                                     .tooltip(target.clone())

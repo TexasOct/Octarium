@@ -10,15 +10,14 @@ use crate::SettingsIntent;
 use gpui_kit::StatefulInteractiveElement as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::input::EditorState;
-use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::input::Editor;
-use gpui_kit::component::{FocusableExt as _, Icon, StyledExt as _};
+use gpui_kit::component::{Icon, StyledExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
     Pixels, Styled as _, TestSupportExt as _, Window, div, px,
 };
-use minipi_component::selector::{Choice, select};
+use minipi_component::{selector::Choice, settings::value_select};
 use minipi_i18n::message::MessageId;
 use minipi_ui_syntax::{EditorSyntax, SyntaxAppearance};
 use minipi_ui_theme::{self as theme, MaterialTokens};
@@ -185,17 +184,18 @@ pub(super) fn page(
                     div()
                         .id(format!("syntax-label-{}", usize::from(dark)))
                         .test_support()
-                        .text_size(px(13.))
-                        .line_height(theme::typography::LABEL_MEDIUM.line_height)
+                        .text_size(theme::typography::FIELD_LABEL.size)
+                        .line_height(theme::typography::FIELD_LABEL.line_height)
                         .font_medium()
                         .aria_label(label.clone())
                         .child(label.clone()),
                 )
-                .child(
-                    select(format!("syntax-{dark}"), &selector, selected_label, cx)
-                        .focus_ring(false)
-                        .bg(tokens.surface_container),
-                )
+                .child(value_select(
+                    format!("syntax-{dark}"),
+                    &selector,
+                    selected_label,
+                    cx,
+                ))
                 .when_some(unavailable, |field, id| {
                     field.child(
                         div()
@@ -398,59 +398,53 @@ pub(super) fn page(
                 .gap(theme::spacing::SM)
                 .pt(theme::spacing::MD)
                 .child(
-                    outline(
-                        Button::new("syntax-import")
-                            .accessibility_label(import.clone())
-                            .child(action_label(IconName::Import, import)),
-                        tokens,
-                        cx,
-                    )
-                    .on_click({
-                        let owner = cx.weak_entity();
-                        let import = resources.clone();
-                        move |_, window, cx| {
-                            let selection = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
-                                files: true,
-                                directories: false,
-                                multiple: true,
-                                prompt: None,
-                            });
-                            let import = import.clone();
-                            let owner = owner.clone();
-                            window
-                                .spawn(cx, async move |cx| {
-                                    if let Ok(Ok(Some(paths))) = selection.await {
-                                        let _ = owner.update_in(cx, |view, window, cx| {
-                                            if view.state.is_closing() {
-                                                return;
-                                            }
-                                            import.update(cx, |resources, cx| {
-                                                for path in paths {
-                                                    resources.import(path, window, cx);
+                    minipi_component::controls::action("syntax-import")
+                        .icon(IconName::Import)
+                        .label(import.clone())
+                        .accessibility_label(import)
+                        .on_click({
+                            let owner = cx.weak_entity();
+                            let import = resources.clone();
+                            move |_, window, cx| {
+                                let selection = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+                                    files: true,
+                                    directories: false,
+                                    multiple: true,
+                                    prompt: None,
+                                });
+                                let import = import.clone();
+                                let owner = owner.clone();
+                                window
+                                    .spawn(cx, async move |cx| {
+                                        if let Ok(Ok(Some(paths))) = selection.await {
+                                            let _ = owner.update_in(cx, |view, window, cx| {
+                                                if view.state.is_closing() {
+                                                    return;
                                                 }
+                                                import.update(cx, |resources, cx| {
+                                                    for path in paths {
+                                                        resources.import(path, window, cx);
+                                                    }
+                                                });
                                             });
-                                        });
-                                    }
-                                })
-                                .detach();
-                        }
-                    }),
+                                        }
+                                    })
+                                    .detach();
+                            }
+                        }),
                 )
                 .child(
-                    outline(
-                        Button::new("syntax-reload")
-                            .accessibility_label(reload.clone())
-                            .child(action_label(IconName::RefreshCw, reload)),
-                        tokens,
-                        cx,
-                    )
-                    .on_click({
-                        let reload_resources = resources.clone();
-                        move |_, window, cx| {
-                            reload_resources
-                                .update(cx, |resources, cx| resources.reload(window, cx));
-                        }
-                    }),
+                    minipi_component::controls::action("syntax-reload")
+                        .icon(IconName::RefreshCw)
+                        .label(reload.clone())
+                        .accessibility_label(reload)
+                        .on_click({
+                            let reload_resources = resources.clone();
+                            move |_, window, cx| {
+                                reload_resources
+                                    .update(cx, |resources, cx| resources.reload(window, cx));
+                            }
+                        }),
                 ),
         )
         .child(
@@ -556,37 +550,4 @@ fn hint(text: String, tokens: MaterialTokens) -> Div {
         .line_height(px(20.))
         .text_color(tokens.on_surface_variant)
         .child(text)
-}
-
-/// Design `.settings-outline`: a bordered 34 px action on the page surface.
-fn outline(button: Button, tokens: MaterialTokens, cx: &gpui_kit::App) -> Button {
-    button
-        .custom(
-            ButtonCustomVariant::new(cx)
-                .color(tokens.surface_container)
-                .foreground(tokens.on_surface)
-                .hover(tokens.hover)
-                .active(tokens.primary_container),
-        )
-        .h(px(34.))
-        .px(px(12.))
-        .rounded(theme::shape::ROW)
-        .border_1()
-        .border_color(tokens.outline)
-}
-
-/// A 16 px icon followed by a 12 px label, the design's action button content.
-fn action_label(icon: IconName, label: String) -> Div {
-    div()
-        .h_flex()
-        .items_center()
-        .gap(theme::spacing::SM)
-        .child(Icon::new(icon).size(px(16.)))
-        .child(
-            div()
-                .whitespace_nowrap()
-                .text_size(px(12.))
-                .line_height(px(16.))
-                .child(label),
-        )
 }

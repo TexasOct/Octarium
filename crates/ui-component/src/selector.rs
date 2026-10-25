@@ -396,6 +396,7 @@ impl<V: Clone + PartialEq + 'static> Selector<V> {
     }
 }
 
+#[inline]
 pub fn select<D: SelectDelegate + 'static>(
     id: impl Into<gpui_kit::ElementId>,
     state: &Entity<SelectState<D>>,
@@ -408,9 +409,9 @@ pub fn select<D: SelectDelegate + 'static>(
         .accessibility_label(label)
         .w_full()
         .min_w_0()
-        .h(px(40.))
+        .h(theme::sizing::VALUE_CONTROL_HEIGHT)
         .rounded(theme::shape::CONTROL)
-        .px(px(12.))
+        .px(theme::spacing::MD)
         .bg(tokens.surface_container_low)
         .text_color(tokens.on_surface)
         .border_color(tokens.outline_variant)

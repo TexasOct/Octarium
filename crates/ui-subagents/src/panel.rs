@@ -4,10 +4,11 @@ use gpui_kit::component::{
     Icon, IconName, StyledExt as _,
     dock::{BasePanel, Panel, PanelEvent, PanelState},
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, TestSupportExt as _, Window, div, px,
+    Styled as _, Subscription, TestSupportExt as _, Window, div, px,
 };
 use minipi_domain::workspace::AgentIdentity;
 use minipi_domain::workspace::{AGENT_PANEL_NAME, SUBAGENTS_PANEL_NAME, WorkspacePanelPayload};
@@ -27,6 +28,7 @@ fn render_card(
     tokens: theme::MaterialTokens,
     heading: SharedString,
     leading: Option<Div>,
+    trailing: Option<gpui_kit::AnyElement>,
     body: gpui_kit::AnyElement,
 ) -> Div {
     div()
@@ -74,10 +76,12 @@ fn render_card(
                                 .id("subagents-card-title")
                                 .test_support()
                                 .min_w_0()
+                                .when(trailing.is_some(), |title| title.flex_1())
                                 .truncate()
                                 .aria_label(heading.clone())
                                 .child(heading),
-                        ),
+                        )
+                        .children(trailing),
                 )
                 .children(leading.map(|leading| leading.flex_shrink_0()))
                 .child(div().flex_1().min_h_0().min_w_0().child(body)),
@@ -90,6 +94,7 @@ pub struct SubagentDockPanel {
     owner: BrowserActions,
     browser: Option<Entity<SubagentsBrowser>>,
     agent: Option<(AgentIdentity, String)>,
+    _surface_observation: Option<Subscription>,
 }
 impl SubagentDockPanel {
     pub(crate) fn host_payload(&self, cx: &App) -> Result<WorkspacePanelPayload, String> {
@@ -124,13 +129,18 @@ impl SubagentDockPanel {
         owner: BrowserActions,
         browser: Option<Entity<SubagentsBrowser>>,
         agent: Option<(AgentIdentity, String)>,
+        cx: &mut Context<Self>,
     ) -> Self {
+        let observation = agent
+            .as_ref()
+            .map(|_| cx.observe(&surface, |_, _, cx| cx.notify()));
         Self {
             id,
             surface,
             owner,
             browser,
             agent,
+            _surface_observation: observation,
         }
     }
 }
@@ -206,7 +216,12 @@ impl Render for SubagentDockPanel {
             || self.surface.clone().into_any_element(),
             IntoElement::into_any_element,
         );
-        render_card(tokens, self.heading().into(), leading, body)
+        let toolbar = self.agent.as_ref().map(|_| {
+            self.surface
+                .update(cx, |surface, cx| surface.render_agent_toolbar(cx))
+                .into_any_element()
+        });
+        render_card(tokens, self.heading().into(), leading, toolbar, body)
     }
 }
 
@@ -250,6 +265,7 @@ impl Render for WorkspaceBrowserPanel {
         render_card(
             theme::MaterialTokens::current(cx),
             copy(MessageId::SubagentsTitle).into(),
+            None,
             None,
             self.browser.clone().into_any_element(),
         )

@@ -4326,6 +4326,7 @@ dependencies = [
  "minipi-api",
  "minipi-domain",
  "minipi-pi",
+ "notify",
  "portable-pty",
  "serde",
  "serde_json",
@@ -4459,6 +4460,7 @@ version = "0.1.0"
 dependencies = [
  "gpui-kit",
  "minipi-backend",
+ "minipi-component",
  "minipi-domain",
  "minipi-ui-theme",
  "serde_json",
@@ -4474,6 +4476,7 @@ dependencies = [
  "image",
  "markdown",
  "minipi-api",
+ "minipi-component",
  "minipi-domain",
  "minipi-i18n",
  "minipi-test-support",
@@ -4523,6 +4526,7 @@ name = "minipi-ui-shell"
 version = "0.1.0"
 dependencies = [
  "gpui-kit",
+ "minipi-component",
  "minipi-ui-theme",
 ]
 

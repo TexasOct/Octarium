@@ -463,6 +463,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     let event = *event;
                     let id = event.session_id.clone();
                     let generation = event.generation;
+                    if !self.admit_child_reply(&event) {
+                        continue;
+                    }
                     if let Some(resource) = self.state.sessions.get_mut(&id) {
                         if matches!(
                             resource.runtime_state(),
@@ -758,6 +761,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             self.admit_child_steering(lease, request, completion);
             return;
         }
+        if let Command::RefreshSubagentObservation { lease } = payload {
+            self.admit_observation_refresh(lease, completion);
+            return;
+        }
         if let Command::CompactSession {
             lease,
             custom_instructions,
@@ -884,6 +891,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             }
             Command::InspectSubagent { .. }
             | Command::InspectSubagentObservation { .. }
+            | Command::RefreshSubagentObservation { .. }
             | Command::SteerSubagentObservation { .. } => Err(BackendError::new(
                 ErrorCode::Unsupported,
                 "inspection requires its original completion",

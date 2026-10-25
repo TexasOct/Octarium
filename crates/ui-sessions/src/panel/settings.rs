@@ -1,5 +1,5 @@
 use super::{
-    App, Button, Context, Entity, Focusable, IntoElement, MessageId, SessionPanel, Window, div, px,
+    App, Context, Entity, Focusable, IntoElement, MessageId, SessionPanel, Window, div, px,
 };
 use crate::i18n::message::UiValue;
 use crate::theme::{self, MaterialTokens};
@@ -7,10 +7,8 @@ use gpui_kit::Anchor;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::list::List;
-use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
-use gpui_kit::component::popover::Popover;
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::progress::ProgressCircle;
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Sizable as _, Size, StyledExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -103,7 +101,7 @@ impl SessionPanel {
             .map(|level| (level.clone(), self.thinking_label(level)))
             .collect::<Vec<_>>();
         let weak = cx.weak_entity();
-        let menu = PopupMenu::build(window, cx, move |mut menu, _, _| {
+        let menu = minipi_component::menu::popup_menu(window, cx, move |mut menu, _, _| {
             for (choice, caption) in choices {
                 let owner = weak.clone();
                 menu = menu.item(
@@ -337,13 +335,13 @@ impl SessionPanel {
         let retry_weak = weak.clone();
         let keyboard = weak.clone();
         let retry = self.text(MessageId::SessionSettingsRetry);
-        let popover = Popover::new("session-model-popover")
+        let popover = minipi_component::overlay::popover("session-model-popover")
             .p(theme::spacing::XS)
             .anchor(Anchor::BottomLeft)
             .open(self.model_open)
             .track_focus(&list.read(cx).focus_handle(cx))
             .trigger(
-                Button::new("session-model-context")
+                minipi_component::controls::button("session-model-context")
                     .icon(gpui_kit::assets::IconName::Bot)
                     .custom(setting_trigger_variant(cx))
                     .small()
@@ -386,7 +384,7 @@ impl SessionPanel {
                             .text_color(MaterialTokens::current(cx).error)
                             .child(error.clone())
                             .child(
-                                Button::new("session-model-retry")
+                                minipi_component::controls::button("session-model-retry")
                                     .label(retry.clone())
                                     .on_click(move |_, _, cx| {
                                         let _ = weak.update(cx, |panel, cx| {
@@ -452,13 +450,13 @@ impl SessionPanel {
         let cancel = weak.clone();
         let menu = self.thinking_menu.clone();
         let menu_focus = menu.as_ref().map(|menu| menu.focus_handle(cx));
-        let popover = Popover::new("session-thinking-popover")
+        let popover = minipi_component::overlay::popover("session-thinking-popover")
             .appearance(false)
             .anchor(Anchor::BottomLeft)
             .open(self.thinking_open)
             .overlay_closable(false)
             .trigger(
-                Button::new("session-thinking-level")
+                minipi_component::controls::button("session-thinking-level")
                     .icon(gpui_kit::assets::IconName::Brain)
                     .custom(setting_trigger_variant(cx))
                     .small()
@@ -554,7 +552,7 @@ impl SessionPanel {
             .tooltip(move |window, cx| {
                 let percent_text = percent_text.clone();
                 let detail = detail.clone();
-                Tooltip::element(move |_, _| {
+                minipi_component::overlay::tooltip_element(move |_, _| {
                     div()
                         .v_flex()
                         .gap(theme::spacing::XS)

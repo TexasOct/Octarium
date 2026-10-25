@@ -391,17 +391,20 @@ impl PanelView for Presentation {
                     .child(title),
             )
             .child(
-                Button::new(("workspace-tab-close", self.panel.view().entity_id()))
-                    .small()
-                    .ghost()
-                    .flex_shrink_0()
-                    .icon(gpui_kit::assets::IconName::Close)
-                    .tooltip(close_label.clone())
-                    .accessibility_label(close_label)
-                    .on_click(move |_, window, cx| {
-                        cx.stop_propagation();
-                        sink(request.clone(), window, cx);
-                    }),
+                minipi_component::controls::button((
+                    "workspace-tab-close",
+                    self.panel.view().entity_id(),
+                ))
+                .small()
+                .ghost()
+                .flex_shrink_0()
+                .icon(gpui_kit::assets::IconName::Close)
+                .tooltip(close_label.clone())
+                .accessibility_label(close_label)
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    sink(request.clone(), window, cx);
+                }),
             )
             .into_any_element()
     }

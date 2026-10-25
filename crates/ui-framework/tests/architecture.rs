@@ -16,7 +16,13 @@ fn member_dir(member: &str) -> &str {
 /// fixtures do not expand the framework's production boundary.
 #[test]
 fn framework_declares_only_shared_production_layers() {
-    let allowed = BTreeSet::from(["gpui-kit", "minipi-domain", "minipi-ui-theme", "serde_json"]);
+    let allowed = BTreeSet::from([
+        "gpui-kit",
+        "minipi-component",
+        "minipi-domain",
+        "minipi-ui-theme",
+        "serde_json",
+    ]);
     let mut declared = BTreeSet::new();
     let mut section = "";
     for line in include_str!("../Cargo.toml").lines().map(str::trim) {
@@ -95,7 +101,13 @@ fn shared_production_paths_cannot_point_back_to_framework_or_features() {
     let owners: &[(&str, &[&str])] = &[
         (
             "minipi-ui-framework",
-            &["gpui-kit", "minipi-domain", "minipi-ui-theme", "serde_json"],
+            &[
+                "gpui-kit",
+                "minipi-component",
+                "minipi-domain",
+                "minipi-ui-theme",
+                "serde_json",
+            ],
         ),
         (
             "minipi-ui-theme",

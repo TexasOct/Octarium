@@ -102,7 +102,14 @@ fn selection_and_refresh_ignore_predecessor_and_host_monitor_never_uses_rpc(
     draw(cx);
     assert_eq!(requests.borrow().len(), 3);
     emit(&mut source, reply(&current, "old refresh"), cx);
-    assert!(surface.read_with(cx, |surface, _| surface.reply.is_none()));
+    assert_eq!(
+        surface.read_with(cx, |surface, _| surface
+            .reply
+            .as_ref()
+            .and_then(|reply| reply.reply.task.clone())),
+        Some("current task".into()),
+        "retain good evidence while rejecting the old request's replacement"
+    );
     cx.update(|window, cx| window.click("sa-node-/2:ci", cx));
     draw(cx);
     assert_eq!(requests.borrow().len(), 3);

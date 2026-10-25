@@ -158,7 +158,6 @@ impl SessionController {
         if let Some(pending) = self
             .inspections
             .remove(&(id.clone(), request_id.to_owned()))
-            && pending.state == InspectionDispatchState::Discovering
         {
             self.cancel_backend_inspection(
                 id,

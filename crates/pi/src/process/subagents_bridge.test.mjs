@@ -15,20 +15,20 @@ const wait = async predicate => {
   while (!predicate()) { assert.ok(Date.now() < deadline, "Bridge did not settle"); await new Promise(resolve => setTimeout(resolve, 5)); }
 };
 function fixture() {
-  const listeners = new Map(), handlers = new Map(), commands = new Map(), widgets = [], calls = [];
+  const listeners = new Map(), handlers = new Map(), commands = new Map(), widgets = [], calls = [], notices = [];
   const events = {
     on(name, handler) { const set = listeners.get(name) ?? new Set(); set.add(handler); listeners.set(name, set); return () => { set.delete(handler); if (!set.size) listeners.delete(name); }; },
     emit(name, data) { for (const handler of [...listeners.get(name) ?? []]) handler(data); },
   };
   const ctx = { mode: "rpc", sessionManager: { getSessionId: () => "owner" },
-    ui: { setWidget: (key, lines) => widgets.push({ key, lines }) } };
+    ui: { setWidget: (key, lines) => widgets.push({ key, lines }), notify: message => notices.push(message) } };
   extension({ events, on(name, handler) { handlers.set(name, handler); }, registerCommand(name, command) { commands.set(name, command); } });
   const reply = (request, data) => events.emit(`subagents:rpc:v1:reply:${request.requestId}`, {
     version: 1, requestId: request.requestId, method: request.method, success: true, data,
   });
   const off = events.on(requestEvent, request => calls.push(request));
   const stop = () => { handlers.get("session_shutdown")({}, ctx); off(); };
-  return { listeners, handlers, commands, widgets, events, ctx, calls, reply, stop };
+  return { listeners, handlers, commands, widgets, events, ctx, calls, notices, reply, stop };
 }
 
 test("discovers either producer load order and coalesces unchanged observations without starting execution", async () => {
@@ -104,6 +104,8 @@ test("legacy producer leaves async widgets intact and refuses all-run detail que
     await new Promise(resolve => setTimeout(resolve, 10));
     assert.equal(f.calls.some(call => call.method === "observe"), false);
     assert.equal(f.widgets.length, 0);
+    assert.equal(f.notices.length, 1);
+    assert.match(f.notices[0], /no negotiated incremental/);
     await assert.rejects(f.commands.get("minipi-subagents-inspect").handler(Buffer.from(JSON.stringify({ requestId: "old", target })).toString("base64url"), f.ctx));
   } finally { producer(); f.stop(); }
 });
@@ -316,7 +318,7 @@ test('full status replies cannot publish after capability revocation or session 
 });
 
 
-test('periodic sampler does not alternate the full list with renderer output', async () => {
+test('idle bridge never samples or rediscovers; renderer events coalesce to one refresh', async () => {
  const f = fixture();
  const full = { version: 1, projection: 'full', runs: [{ id: 'completed', status: 'completed' }] };
  const producer = f.events.on(requestEvent, r => {
@@ -329,8 +331,70 @@ test('periodic sampler does not alternate the full list with renderer output', a
   f.ctx.ui.setWidget('subagent-async', ['renderer-without-completed']);
   await wait(() => f.calls.filter(r => r.method === 'status').length >= 2);
   const count = f.calls.filter(r => r.method === 'status').length;
-  await wait(() => f.calls.filter(r => r.method === 'status').length > count);
+  await new Promise(resolve => setTimeout(resolve, 1150));
+  assert.equal(f.calls.filter(r => r.method === 'status').length, count);
   assert.equal(f.widgets.length, 1);
   assert.deepEqual(JSON.parse(f.widgets[0].lines[0].slice('PI_SUBAGENT_ASYNC_JSON:'.length)).runs, full.runs);
+ } finally { producer(); f.stop(); }
+});
+
+test('dirty producer revision during observe remains pending and drains once; foreign/late hints are fenced', async () => {
+ const f = fixture();
+ const producer = f.events.on(requestEvent, request => {
+  if (request.method === 'ping') f.reply(request, { capabilities: { runObservation: { version: 1 }, eventMonitoring: { version: 1, epoch: 'epoch-a' } } });
+ });
+ try {
+  f.handlers.get('session_start')({}, f.ctx);
+  await wait(() => f.calls.some(r => r.method === 'observe'));
+  const first = f.calls.find(r => r.method === 'observe');
+  for (let sequence = 1; sequence <= 100; sequence++) f.events.emit(changedEvent, { version: 1, ownerSessionUuid: 'owner', epoch: 'epoch-a', sequence });
+  f.reply(first, snapshot);
+  await wait(() => f.calls.filter(r => r.method === 'observe').length === 2);
+  f.reply(f.calls.at(-1), { ...snapshot, revision: 101 });
+  await wait(() => f.widgets.filter(w => w.lines).length === 2);
+  for (const hint of [{ ownerSessionUuid: 'other', epoch: 'epoch-a', sequence: 102 }, { ownerSessionUuid: 'owner', epoch: 'old', sequence: 102 }, { ownerSessionUuid: 'owner', epoch: 'epoch-a', sequence: 99 }]) f.events.emit(changedEvent, { version: 1, ...hint });
+  await new Promise(resolve => setTimeout(resolve, 150));
+  assert.equal(f.calls.filter(r => r.method === 'observe').length, 2);
+ } finally { producer(); f.stop(); }
+ assert.equal(f.listeners.size, 0);
+});
+
+test('negotiated companion always publishes complete inventory; renderer animation cannot cause idle queries', async () => {
+ const f = fixture();
+ const full = { version: 1, projection: 'full', runs: Array.from({ length: 60 }, (_, index) => ({ id: `uncaptured-${index}`, kind: 'workflow', state: 'complete', children: [{ id: 'host', kind: 'host-step' }] })), observationCompanion: { version: 1, ownerSessionUuid: 'owner', epoch: 'epoch-a' } };
+ const producer = f.events.on(requestEvent, request => {
+  if (request.method === 'ping') f.reply(request, { capabilities: { runObservation: { version: 1 }, asyncStatusSnapshot: { fullTree: 1 }, eventMonitoring: { version: 1, inventory: 'full-tree', epoch: 'epoch-a' } } });
+  if (request.method === 'observe') f.reply(request, snapshot);
+  if (request.method === 'status') f.reply(request, { asyncSnapshot: full });
+ });
+ try {
+  f.handlers.get('session_start')({}, f.ctx);
+  await wait(() => f.widgets.some(widget => widget.key === 'subagent-async'));
+  const inventory = f.widgets.find(widget => widget.key === 'subagent-async');
+  assert.equal(JSON.parse(inventory.lines[0].slice('PI_SUBAGENT_ASYNC_JSON:'.length)).runs.length, 60);
+  assert.ok(f.widgets.some(widget => widget.key === 'minipi-subagents'));
+  const calls = f.calls.length;
+  for (let index = 0; index < 20; index++) f.ctx.ui.setWidget('subagent-async', ['renderer-animation']);
+  await new Promise(resolve => setTimeout(resolve, 1150)); assert.equal(f.calls.length, calls);
+  full.runs.push({ id: 'new-uncaptured', state: 'running' });
+  f.events.emit(changedEvent, { version: 1, ownerSessionUuid: 'owner', epoch: 'epoch-a', sequence: 1 });
+  await wait(() => f.widgets.filter(widget => widget.key === 'subagent-async').length === 2);
+  assert.equal(f.calls.filter(call => call.method === 'status').length, 2);
+ } finally { producer(); f.stop(); }
+ assert.equal(f.listeners.size, 0);
+});
+
+test('initial companion full reply wins over a renderer write while the snapshot is pending', async () => {
+ const f = fixture();
+ const producer = f.events.on(requestEvent, request => {
+  if (request.method === 'ping') f.reply(request, { capabilities: { runObservation: { version: 1 }, asyncStatusSnapshot: { fullTree: 1 }, eventMonitoring: { version: 1, inventory: 'full-tree', epoch: 'epoch-a' } } });
+  if (request.method === 'observe') f.reply(request, snapshot);
+ });
+ try {
+  f.handlers.get('session_start')({}, f.ctx); await wait(() => f.calls.some(call => call.method === 'status'));
+  const request = f.calls.find(call => call.method === 'status'); f.ctx.ui.setWidget('subagent-async', ['short-renderer']);
+  f.reply(request, { asyncSnapshot: { version: 1, projection: 'full', runs: [{ id: 'all-history' }] } });
+  await wait(() => f.widgets.some(widget => widget.key === 'subagent-async' && widget.lines?.[0]?.startsWith('PI_SUBAGENT_ASYNC_JSON:')));
+  assert.equal(JSON.parse(f.widgets.at(-1).lines[0].slice('PI_SUBAGENT_ASYNC_JSON:'.length)).runs[0].id, 'all-history');
  } finally { producer(); f.stop(); }
 });

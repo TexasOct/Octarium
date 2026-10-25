@@ -11,7 +11,7 @@ use gpui_kit::AppContext as _;
 use gpui_kit::base::SelectableText;
 use gpui_kit::component::{
     Disableable as _, Icon, IconName, StyledExt as _,
-    button::{Button, ButtonCustomVariant, ButtonVariants as _},
+    button::{ButtonCustomVariant, ButtonVariants as _},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -77,6 +77,9 @@ pub struct SubagentsSurface {
     agent: Option<control::AgentViewState>,
     open_agent: Option<OpenAgentSink>,
     browser_group: bool,
+    detail_dirty: bool,
+    inspection_suspended: bool,
+    refresh_scheduled: bool,
 }
 
 pub type OpenAgentSink = Rc<dyn Fn(&SessionId, &AgentIdentity, String, &mut Window, &mut App)>;
@@ -95,22 +98,17 @@ pub struct AgentSummary {
 pub fn agent_summary(
     conversation: &minipi_domain::session::projection::ConversationSnapshot,
 ) -> AgentSummary {
-    if let Some(observed) = conversation.subagent_observation.snapshot.as_ref() {
-        return AgentSummary {
-            agents: observed.roots.len(),
-            running: observed.active_executions > 0,
-        };
+    let rows = model::inventory_rows(
+        conversation.subagents.as_ref(),
+        conversation.subagent_observation.snapshot.as_ref(),
+        &HashSet::new(),
+    );
+    AgentSummary {
+        agents: rows.iter().filter(|r| r.depth == 0).count(),
+        running: rows
+            .iter()
+            .any(|r| matches!(r.state, SubagentState::Queued | SubagentState::Running)),
     }
-    conversation
-        .subagents
-        .as_ref()
-        .map_or_else(AgentSummary::default, |snapshot| AgentSummary {
-            agents: snapshot.runs.len(),
-            running: snapshot
-                .runs
-                .iter()
-                .any(|run| matches!(run.state, SubagentState::Queued | SubagentState::Running)),
-        })
 }
 
 impl SubagentsSurface {
@@ -168,6 +166,9 @@ impl SubagentsSurface {
             agent: None,
             open_agent: None,
             browser_group: false,
+            detail_dirty: false,
+            inspection_suspended: false,
+            refresh_scheduled: false,
         };
         surface.sync(cx);
         // Session acquisition can publish its first projection in the same App
@@ -234,17 +235,17 @@ impl SubagentsSurface {
         cx.notify();
     }
     pub fn available(&self) -> bool {
-        self.observed.as_ref().map_or_else(
-            || self.snapshot.as_ref().is_some_and(|s| !s.runs.is_empty()),
-            |s| !s.roots.is_empty(),
-        ) || self.protocol_error.is_some()
+        !self.rows(&HashSet::new()).is_empty() || self.protocol_error.is_some()
     }
     #[cfg(test)]
     pub fn set_test_inspection_sink(&mut self, sink: SubagentInspectionSink) {
         self.sink = sink;
     }
     pub fn close_inspection(&mut self, cx: &mut Context<Self>) {
-        self.cancel();
+        self.retire_refresh();
+        self.detail_dirty = false;
+        self.inspection_suspended = true;
+        self.cancel_deferred(cx);
         self.selected = None;
         self.reply = None;
         self.observed_reply = None;
@@ -254,7 +255,10 @@ impl SubagentsSurface {
         cx.notify();
     }
     pub fn suspend_inspection(&mut self, cx: &mut Context<Self>) {
-        self.cancel();
+        self.retire_refresh();
+        self.detail_dirty = false;
+        self.inspection_suspended = true;
+        self.cancel_deferred(cx);
         self.loading = false;
         cx.notify();
     }
@@ -266,7 +270,39 @@ impl SubagentsSurface {
             let _ = controller.try_cancel_inspection(&self.id, request.request_id());
         }
     }
+    fn cancel_deferred(&mut self, cx: &mut Context<Self>) {
+        self.timeout = None;
+        if let Some(request) = self.request.take() {
+            self.withdraw_request(&request, cx);
+        }
+    }
+    fn withdraw_request(&self, request: &SubagentInspectionRequest, cx: &mut Context<Self>) {
+        if self.controller.upgrade().is_some_and(|controller| {
+            controller
+                .try_cancel_inspection(&self.id, request.request_id())
+                .is_ok()
+        }) {
+            return;
+        }
+        let controller = self.controller.clone();
+        let id = self.id.clone();
+        let request = request.request_id().to_owned();
+        // This task owns the exact withdrawal even if the presentation drops.
+        cx.spawn(async move |_, _| {
+            if let Some(controller) = controller.upgrade() {
+                let _ = controller.try_cancel_inspection(&id, &request);
+            }
+        })
+        .detach();
+    }
     fn sync(&mut self, cx: &mut Context<Self>) {
+        let previous_revision = self
+            .observed
+            .as_ref()
+            .map(|s| (s.epoch.clone(), s.revision));
+        let previously_connected = self.observation_connected;
+        let previous_inventory = self.snapshot.clone();
+        let mut withdraw = false;
         let observation = self.resource.clone();
         observation.read_with(cx, |resource, _| {
             let Some(conversation) = resource.conversation() else {
@@ -286,8 +322,8 @@ impl SubagentsSurface {
                 self.protocol_error =
                     Some(self.i18n.tr(MessageId::SubagentsHistoryUnavailable, &[]));
             }
-            if let Some(request) = &self.request {
-                let received = match request {
+            if let Some(request) = self.request.clone() {
+                let received = match &request {
                     SubagentInspectionRequest::Legacy(request) => conversation
                         .subagent_inspections
                         .iter()
@@ -301,10 +337,16 @@ impl SubagentsSurface {
                             .iter()
                             .rev()
                             .find(|reply| request.matches(&reply.reply));
-                        if let Some(reply) = reply {
-                            self.observed_reply = Some(reply.clone());
-                        }
-                        reply.map(model::adapt_inspection)
+                        let reply = reply.filter(|reply| self.admit_stream(reply));
+                        reply.map(|reply| {
+                            let coherent = crate::stream::coherent_inspection(
+                                self.observed_reply.as_ref(),
+                                reply,
+                            );
+                            let adapted = model::adapt_inspection(&coherent);
+                            self.observed_reply = Some(coherent);
+                            adapted
+                        })
                     }
                 };
                 if let Some(reply) = received {
@@ -346,10 +388,89 @@ impl SubagentsSurface {
                         self.failure = Some("NotRunning".into());
                     }
                     self.loading = false;
-                    self.cancel();
+                    withdraw = true;
                 }
             }
         });
+        if withdraw {
+            self.cancel_deferred(cx);
+        }
+        self.sync_refresh(cx);
+        let changed = previous_revision
+            != self
+                .observed
+                .as_ref()
+                .map(|s| (s.epoch.clone(), s.revision))
+            || previously_connected != self.observation_connected
+            || (self
+                .selected
+                .as_ref()
+                .is_some_and(|r| r.observation.is_none())
+                && previous_inventory != self.snapshot);
+        if changed
+            && self.selected.is_some()
+            && !self.inspection_suspended
+            && self.agent.as_ref().is_none_or(|a| a.active)
+        {
+            self.detail_dirty = true;
+        }
+        if self.detail_dirty
+            && !self.loading
+            && !self.inspection_suspended
+            && !self.refresh_scheduled
+        {
+            self.refresh_scheduled = true;
+            // Resource notifications may be delivered while the controller's
+            // intake is borrowed. Admit commands after that update unwinds.
+            cx.spawn(async move |this, cx| {
+                let _ = this.update(cx, |surface, cx| {
+                    surface.refresh_scheduled = false;
+                    if !surface.detail_dirty || surface.loading || surface.inspection_suspended {
+                        return;
+                    }
+                    let live = surface.selected.as_ref().and_then(|selected| {
+                        surface.rows(&HashSet::new()).into_iter().find(|row| {
+                            row.key == selected.key && row.observation == selected.observation
+                        })
+                    });
+                    if let Some(row) = live
+                        .filter(|row| row.observation.is_none() || surface.observation_connected)
+                    {
+                        surface.refresh_detail(row, cx);
+                    }
+                });
+            })
+            .detach();
+        }
+    }
+
+    fn admit_stream(&self, incoming: &ObservationInspection) -> bool {
+        let Some(old) = self
+            .observed_reply
+            .as_ref()
+            .filter(|old| old.reply.target == incoming.reply.target)
+        else {
+            return true;
+        };
+        if incoming.reply.revision < old.reply.revision {
+            return false;
+        }
+        if let (Some(old), Some(new)) = (&old.reply.stream, &incoming.reply.stream) {
+            // Capture attempts are immutable for an exact producer target. A
+            // replacement must supply a new explicit target/epoch, not reuse it.
+            return old.attempt == new.attempt
+                && old.session_id == new.session_id
+                && new.sequence >= old.sequence;
+        }
+        true
+    }
+
+    fn refresh_detail(&mut self, row: Row, cx: &mut Context<Self>) {
+        let reply = self.reply.clone();
+        let observed = self.observed_reply.clone();
+        self.inspect(row, cx);
+        self.reply = reply;
+        self.observed_reply = observed;
     }
 
     fn inspect(&mut self, row: Row, cx: &mut Context<Self>) {
@@ -363,10 +484,18 @@ impl SubagentsSurface {
         {
             row.child = Some(agent.identity.node_id().to_owned());
         }
-        self.cancel();
+        self.detail_dirty = false;
+        self.inspection_suspended = false;
+        self.timeout = None;
+        let previous_request = self.request.take();
+        let preserve = self.selected.as_ref().is_some_and(|old| {
+            old.key == row.key && old.observation == row.observation && old.child == row.child
+        });
         self.selected = Some(row.clone());
-        self.reply = None;
-        self.observed_reply = None;
+        if !preserve {
+            self.reply = None;
+            self.observed_reply = None;
+        }
         self.failure = None;
         self.stale = false;
         if let Some(target) = row
@@ -374,6 +503,9 @@ impl SubagentsSurface {
             .as_ref()
             .filter(|_| !self.observation_connected)
         {
+            if let Some(request) = &previous_request {
+                self.withdraw_request(request, cx);
+            }
             let history = self.resource.read_with(cx, |resource, _| {
                 resource.conversation().and_then(|conversation| {
                     conversation
@@ -416,6 +548,9 @@ impl SubagentsSurface {
             return;
         }
         if row.host.is_some() && row.observation.is_none() {
+            if let Some(request) = &previous_request {
+                self.withdraw_request(request, cx);
+            }
             self.loading = false;
             cx.notify();
             return;
@@ -431,6 +566,9 @@ impl SubagentsSurface {
             Ok(request) => {
                 self.loading = true;
                 self.request = Some(request.clone());
+                if let Some(previous) = &previous_request {
+                    self.withdraw_request(previous, cx);
+                }
                 self.timeout = Some(cx.spawn(async move |this, cx| {
                     cx.background_executor()
                         .timer(Duration::from_secs(12))
@@ -442,7 +580,7 @@ impl SubagentsSurface {
                                 .as_ref()
                                 .is_some_and(|r| r.request_id() == request.request_id())
                         {
-                            surface.cancel();
+                            surface.cancel_deferred(cx);
                             surface.loading = false;
                             surface.failure = Some("TimedOut".into());
                             cx.notify();
@@ -451,6 +589,7 @@ impl SubagentsSurface {
                 }));
             }
             Err(reason) => {
+                self.request = previous_request;
                 self.loading = false;
                 self.failure = Some(format!("{reason:?}"));
             }
@@ -481,14 +620,7 @@ impl SubagentsSurface {
             .and_then(|reply| model::source(reply, tab))
     }
     fn rows(&self, collapsed: &HashSet<String>) -> Vec<Row> {
-        if let Some(snapshot) = &self.observed {
-            model::observed_rows(snapshot, collapsed)
-        } else {
-            self.snapshot
-                .as_ref()
-                .map(|snapshot| model::rows(snapshot, collapsed))
-                .unwrap_or_default()
-        }
+        model::inventory_rows(self.snapshot.as_ref(), self.observed.as_ref(), collapsed)
     }
 }
 fn state_message(state: SubagentState) -> MessageId {

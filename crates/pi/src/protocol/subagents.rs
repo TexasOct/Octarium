@@ -133,6 +133,13 @@ fn prevalidate_tree(value: &Value, full: bool) -> Result<(), String> {
     Ok(())
 }
 fn validate_snapshot(snapshot: &SubagentSnapshot, full: bool) -> Result<(), String> {
+    if let Some(companion) = &snapshot.observation_companion {
+        if companion.version != 1 {
+            return Err("unsupported observation companion".into());
+        }
+        observation::token(&companion.owner_session_uuid)?;
+        observation::token(&companion.epoch)?;
+    }
     if full
         && (snapshot.omitted.runs != 0
             || snapshot.omitted.children != 0
@@ -147,6 +154,24 @@ fn validate_snapshot(snapshot: &SubagentSnapshot, full: bool) -> Result<(), Stri
     for node in &snapshot.runs {
         validate_node(node, &snapshot.caps, 0, &mut count, full)?;
     }
+    fn links(
+        nodes: &[SubagentNode],
+        companion: Option<&ObservationCompanion>,
+    ) -> Result<(), String> {
+        for node in nodes {
+            if let Some(target) = &node.observation_target {
+                let companion = companion.ok_or("observation link without companion")?;
+                observation::identity(&target.identity, &companion.owner_session_uuid)?;
+                observation::token(&target.epoch)?;
+                if target.epoch != companion.epoch || node.kind == SubagentNodeKind::HostStep {
+                    return Err("invalid observation link epoch or node kind".into());
+                }
+            }
+            links(&node.children, companion)?;
+        }
+        Ok(())
+    }
+    links(&snapshot.runs, snapshot.observation_companion.as_ref())?;
     Ok(())
 }
 fn validate_node(

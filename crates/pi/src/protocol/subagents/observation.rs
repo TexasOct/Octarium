@@ -13,13 +13,13 @@ pub const OBSERVATION_CONTROL_WIDGET_KEY: &str = "minipi-subagents-control";
 pub const OBSERVATION_CONTROL_WIDGET_PREFIX: &str = "MINIPI_SUBAGENTS_CONTROL_JSON:";
 const MAX_REVISION: u64 = 9_007_199_254_740_991;
 
-fn token(text: &str) -> Result<(), String> {
+pub(super) fn token(text: &str) -> Result<(), String> {
     if text.is_empty() || text.encode_utf16().count() > 256 || text.chars().any(char::is_control) {
         return Err("invalid observation identity".into());
     }
     Ok(())
 }
-fn identity(value: &ObservationIdentity, owner: &str) -> Result<(), String> {
+pub(super) fn identity(value: &ObservationIdentity, owner: &str) -> Result<(), String> {
     if value.owner_session_uuid != owner || value.provider_id != "pi-subagents" {
         return Err("foreign observation identity".into());
     }
@@ -116,6 +116,13 @@ fn node(
     Ok(())
 }
 pub(crate) fn snapshot(value: &ObservationSnapshot) -> Result<(), String> {
+    if value
+        .inventory_mode
+        .as_deref()
+        .is_some_and(|mode| mode != "full-tree-companion")
+    {
+        return Err("unsupported observation inventory mode".into());
+    }
     token(&value.owner_session_uuid)?;
     token(&value.epoch)?;
     revision(value.revision)?;
@@ -183,6 +190,43 @@ fn reply(value: &ObservationInspectReply) -> Result<(), String> {
         optional(&message.name, 96)?;
         if message.text.len() > 1000 {
             return Err("observation message exceeds byte bound".into());
+        }
+    }
+    if let Some(stream) = &value.stream {
+        token(&stream.attempt)?;
+        token(&stream.session_id)?;
+        if value
+            .history
+            .as_ref()
+            .and_then(|history| history.session_id.as_ref())
+            .is_some_and(|id| id != &stream.session_id)
+        {
+            return Err("observation stream and history sessions differ".into());
+        }
+        revision(stream.sequence)?;
+        if let Some(id) = &stream.committed_through {
+            token(id)?;
+        }
+        if stream.messages.len() > 32 {
+            return Err("observation stream exceeds message bound".into());
+        }
+        let mut keys = HashSet::new();
+        for message in &stream.messages {
+            token(&message.key)?;
+            if !keys.insert(&message.key) {
+                return Err("duplicate observation stream key".into());
+            }
+            text(&message.role, 32)?;
+            optional(&message.name, 96)?;
+            if message.text.len() > 1000 {
+                return Err("observation stream text exceeds byte bound".into());
+            }
+            if let Some(id) = &message.canonical_id {
+                token(id)?;
+                if message.phase != ObservationStreamPhase::Complete {
+                    return Err("uncommitted observation stream has canonical identity".into());
+                }
+            }
         }
     }
     Ok(())

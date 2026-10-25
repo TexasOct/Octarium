@@ -143,6 +143,10 @@ pub enum Command {
         lease: RuntimeLease,
         request: minipi_domain::session::subagents::observation::ObservationInspectRequest,
     },
+    /// Explicit read-only rediscovery on an already running exact lease.
+    RefreshSubagentObservation {
+        lease: RuntimeLease,
+    },
     SteerSubagentObservation {
         lease: RuntimeLease,
         request: minipi_domain::session::subagents::observation::ObservationSteerRequest,

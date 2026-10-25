@@ -14,7 +14,15 @@ const sameTarget = (a, b) => a && b && TARGET_FIELDS.every(field => a[field] ===
 /** Observation remains read-only; explicit child control uses a separate exact-target method. */
 export default function subagentsBridge(pi) {
   let current, generation = 0, capable = false, controlCapable = false, lastSource;
-  let sampler, debounce, observePending, pingPending, fullPending, fullCapable = false, lastFullSource;
+  let debounce, dirty = false, observePending, pingPending, fullPending, fullCapable = false, lastFullSource;
+  let monitorEpoch, monitorSequence = -1, capabilityRevision = 0;
+  let companion = false, draining = false;
+  let lastMonitorNotice;
+  const monitorNotice = message => {
+    if (message === lastMonitorNotice) return;
+    lastMonitorNotice = message;
+    if (message) current?.ui.notify?.(message, "warning");
+  };
   const pending = new Map();
   const subscriptions = [];
   let restoreWidget, publishingFull = false, ownsFull = false, rendererRevision = 0, rendererArgs;
@@ -24,7 +32,7 @@ export default function subagentsBridge(pi) {
       if (key === "subagent-async") {
         if (!publishingFull) {
           rendererArgs = args;
-          if (ownsFull) { refresh(); return; }
+          if (ownsFull) { if (!companion) refresh(); return; }
           lastFullSource = undefined;
           rendererRevision++;
         }
@@ -85,9 +93,9 @@ export default function subagentsBridge(pi) {
   };
   const observe = () => {
     if (!current || !capable || observePending) return observePending;
-    const lease = generation, expectedOwner = owner();
+    const lease = generation, expectedOwner = owner(), capabilityAtRequest = capabilityRevision;
     const operation = request("observe").then(snapshot => {
-      if (lease !== generation || expectedOwner !== owner()) return;
+      if (lease !== generation || expectedOwner !== owner() || capabilityAtRequest !== capabilityRevision || !capable) return;
       if (snapshot?.version !== 1 || snapshot.ownerSessionUuid !== expectedOwner || !identityText(snapshot.epoch)
           || !Number.isSafeInteger(snapshot.revision) || snapshot.revision < 0 || !Array.isArray(snapshot.roots)) {
         throw new Error("Subagent observation ownership or version is invalid.");
@@ -98,9 +106,12 @@ export default function subagentsBridge(pi) {
       wire(SNAPSHOT_KEY, "MINIPI_SUBAGENTS_JSON:", data);
       lastSource = source;
     }).catch(error => {
-      if (lease === generation && expectedOwner === owner()) { capable = false; retract(); }
+      if (lease === generation && expectedOwner === owner() && capabilityAtRequest === capabilityRevision) {
+        capable = false; retract();
+        monitorNotice("Subagent monitoring disconnected. Retained output remains available; use Refresh to reconnect.");
+      }
       throw error;
-    }).finally(() => { if (observePending === operation) observePending = undefined; });
+    }).finally(() => { if (observePending === operation) { observePending = undefined; if (dirty && capable && !draining) refresh(); } });
     observePending = operation;
     return operation;
   };
@@ -110,47 +121,67 @@ export default function subagentsBridge(pi) {
     lastFullSource = undefined;
   };
   const fullStatus = () => {
-    if (!current || capable || !fullCapable || fullPending) return fullPending;
-    const lease = generation, expectedOwner = owner(), rendererAtRequest = rendererRevision;
+    if (!current || (capable && !companion) || !fullCapable || fullPending) return fullPending;
+    const lease = generation, expectedOwner = owner(), rendererAtRequest = rendererRevision, capabilityAtRequest = capabilityRevision;
     const operation = request("status", { projection: "full" }).then(data => {
-      if (lease !== generation || expectedOwner !== owner() || capable || !fullCapable || rendererAtRequest !== rendererRevision) return;
+      if (lease !== generation || expectedOwner !== owner() || capabilityAtRequest !== capabilityRevision || (capable && !companion) || !fullCapable || (!companion && rendererAtRequest !== rendererRevision)) return;
       const snapshot = data?.asyncSnapshot;
       if (snapshot?.projection !== "full" || snapshot.projectionError || snapshot.version !== 1) throw new Error("Invalid full snapshot");
       const source = JSON.stringify(snapshot);
       if (Buffer.byteLength(source) > 4 * 1024 * 1024) throw new Error("Full snapshot exceeds transport bound");
       if (source !== lastFullSource) publishFull([`PI_SUBAGENT_ASYNC_JSON:${source}`]);
       lastFullSource = source;
-    }).catch(() => { if (lease === generation && expectedOwner === owner()) retractFull(); })
-      .finally(() => { if (fullPending === operation) fullPending = undefined; });
+    }).catch(() => { if (lease === generation && expectedOwner === owner() && capabilityAtRequest === capabilityRevision) retractFull(); })
+      .finally(() => { if (fullPending === operation) { fullPending = undefined; if (dirty && fullCapable && !draining) refresh(); } });
     fullPending = operation;
     return operation;
   };
   const refresh = () => {
-    if (!current || debounce) return;
-    debounce = setTimeout(() => { debounce = undefined; if (capable) void observe()?.catch(() => {}); else void fullStatus(); }, 100);
+    dirty = true;
+    if (!current || debounce || observePending || fullPending || draining) return;
+    debounce = setTimeout(async () => {
+      debounce = undefined;
+      const lease = generation;
+      draining = true;
+      try {
+        dirty = false;
+        if (capable) await observe()?.catch(() => {});
+        if (lease !== generation) return;
+        if (!capable || companion) await fullStatus();
+      } finally { if (lease === generation) { draining = false; if (dirty && current) refresh(); } }
+    }, 100);
     debounce.unref?.();
   };
   const adoptCapability = data => {
+    if (data?.session?.sessionId && data.session.sessionId !== owner()) return;
+    capabilityRevision++;
+    const nextEpoch = data?.capabilities?.eventMonitoring?.epoch;
+    if (nextEpoch !== monitorEpoch) { monitorEpoch = nextEpoch; monitorSequence = -1; }
     capable = data?.capabilities?.runObservation?.version === 1;
     controlCapable = data?.capabilities?.observedAgentControl?.version === 1;
     fullCapable = data?.capabilities?.asyncStatusSnapshot?.fullTree === 1;
-    if (capable || !fullCapable) retractFull();
+    companion = data?.capabilities?.eventMonitoring?.inventory === "full-tree";
+    monitorNotice(data?.capabilities?.eventMonitoring?.version === 1 ? undefined
+      : "This producer has no negotiated incremental subagent monitoring. Use manual Refresh, or adopt the monitoring patch in a fresh Pi runtime.");
+    if ((capable && !companion) || !fullCapable) retractFull();
     if (!capable) retract();
     if (capable || fullCapable) refresh();
   };
   const discover = () => {
-    if (!current || pingPending) return;
+    if (!current || pingPending) return pingPending;
     const lease = generation;
     const operation = request("ping").then(data => { if (lease === generation) adoptCapability(data); })
-      .catch(() => {}).finally(() => { if (pingPending === operation) pingPending = undefined; });
+      .catch(() => { if (lease === generation) monitorNotice("Subagent monitoring transport is unavailable. Use Refresh to reconnect."); })
+      .finally(() => { if (pingPending === operation) pingPending = undefined; });
     pingPending = operation;
+    return operation;
   };
   const stop = () => {
     try { retract(); retractFull(); } catch { /* Cleanup still revokes every subscription. */ }
     restoreWidget?.(); restoreWidget = undefined; ownsFull = false; rendererArgs = undefined;
     generation++;
-    clearInterval(sampler); clearTimeout(debounce);
-    sampler = undefined; debounce = undefined;
+    clearTimeout(debounce);
+    debounce = undefined; dirty = false; companion = false; draining = false; monitorEpoch = undefined; monitorSequence = -1; lastMonitorNotice = undefined; capabilityRevision++;
     for (const subscription of subscriptions.splice(0)) subscription();
     for (const query of [...pending.values()]) query.cancel();
     observePending = undefined; pingPending = undefined; fullPending = undefined; fullCapable = false;
@@ -163,24 +194,32 @@ export default function subagentsBridge(pi) {
     watchWidget(ctx);
     subscriptions.push(pi.events.on(READY, adoptCapability));
     subscriptions.push(pi.events.on(CHANGED, hint => {
-      if (hint?.version === 1 && hint.ownerSessionUuid === owner()) refresh();
+      if (hint?.version !== 1 || hint.ownerSessionUuid !== owner()) return;
+      if (monitorEpoch !== undefined) {
+        if (hint.epoch !== monitorEpoch || !Number.isSafeInteger(hint.sequence) || hint.sequence < 0 || hint.sequence <= monitorSequence) return;
+        monitorSequence = hint.sequence;
+      }
+      refresh();
     }));
     discover();
-    sampler = setInterval(() => { if (capable) void observe()?.catch(() => {}); else if (fullCapable) void fullStatus(); else discover(); }, 1000);
-    sampler.unref?.();
   });
   pi.on("session_shutdown", stop);
   pi.registerCommand("minipi-subagents-observe", {
     description: "Read current subagent observations without starting work",
     handler: async (_args, ctx) => {
-      if (!validContext(ctx) || !capable) throw new Error("All-run subagent observation is unavailable.");
-      await observe();
+      if (!validContext(ctx)) throw new Error("All-run subagent observation is unavailable.");
+      await discover();
+      if (!capable && !fullCapable) throw new Error("Event-driven subagent monitoring is unavailable; adopt the producer patch in a fresh runtime, then Refresh.");
+      if (capable) await observe();
+      if (!capable || companion) await fullStatus();
     },
   });
   pi.registerCommand("minipi-subagents-inspect", {
     description: "Read the exact selected subagent target",
     handler: async (encoded, ctx) => {
-      if (!validContext(ctx) || !capable) throw new Error("All-run subagent observation is unavailable.");
+      if (!validContext(ctx)) throw new Error("All-run subagent observation is unavailable.");
+      if (!capable) await discover();
+      if (!capable) throw new Error("Event-driven subagent observation is unavailable; manual Refresh requires a compatible producer.");
       if (typeof encoded !== "string" || encoded.length > 8192 || !/^[A-Za-z0-9_-]+$/u.test(encoded)) throw new Error("Invalid inspection encoding.");
       const decoded = Buffer.from(encoded, "base64url");
       if (decoded.length > 4096 || decoded.toString("base64url") !== encoded) throw new Error("Invalid inspection encoding.");
@@ -190,9 +229,9 @@ export default function subagentsBridge(pi) {
           || !TARGET_FIELDS.every(field => identityText(input.target[field])) || input.target.ownerSessionUuid !== owner()) throw new Error("Invalid inspection target.");
       const limit = input.limit ?? 100;
       if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new Error("Invalid inspection limit.");
-      const lease = generation;
+      const lease = generation, capabilityAtRequest = capabilityRevision;
       const detail = await request("inspect", { target: input.target, limit });
-      if (lease !== generation) return;
+      if (lease !== generation || capabilityAtRequest !== capabilityRevision || !capable) return;
       wire(DETAIL_KEY, "MINIPI_SUBAGENTS_INSPECT_JSON:", { ...detail, kind: "minipi.subagents.inspect-reply", nodeKind: detail.kind, requestId: input.requestId });
       current.ui.setWidget(DETAIL_KEY, undefined);
     },
@@ -211,14 +250,14 @@ export default function subagentsBridge(pi) {
           || !TARGET_FIELDS.every(field => identityText(input.target[field])) || input.target.ownerSessionUuid !== owner()
           || typeof input.message !== "string" || Buffer.byteLength(input.message) > 8192
           || typeof input.receiptOnly !== "boolean" || (!input.receiptOnly && !input.message.trim())) throw new Error("Invalid exact child control request.");
-      const lease = generation;
+      const lease = generation, capabilityAtRequest = capabilityRevision;
       let receipt;
       try {
         receipt = await request(input.receiptOnly ? "controlReceipt" : "steerObserved", { target: input.target, ...(!input.receiptOnly ? { message: input.message } : {}) }, input.requestId);
       } catch {
         receipt = { version: 1, requestId: input.requestId, target: input.target, state: "unknown", reason: "Child delivery could not be confirmed; check its receipt before sending again." };
       }
-      if (lease !== generation) return;
+      if (lease !== generation || capabilityAtRequest !== capabilityRevision || !capable || !controlCapable) return;
       wire(CONTROL_KEY, "MINIPI_SUBAGENTS_CONTROL_JSON:", { ...receipt, kind: "minipi.subagents.control-reply" });
       current.ui.setWidget(CONTROL_KEY, undefined);
     },

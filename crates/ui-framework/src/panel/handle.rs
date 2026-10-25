@@ -253,17 +253,20 @@ impl PanelView for Presented {
             .child(div().min_w_0().truncate().child(title))
             .when_some(self.close_control(cx), |title, close| {
                 title.child(
-                    Button::new(("framework-tab-close", self.panel.view().entity_id()))
-                        .small()
-                        .ghost()
-                        .flex_shrink_0()
-                        .icon(gpui_kit::assets::IconName::Close)
-                        .tooltip(close.label.clone())
-                        .accessibility_label(close.label)
-                        .on_click(move |_, window, cx| {
-                            cx.stop_propagation();
-                            (close.invoke)(window, cx);
-                        }),
+                    minipi_component::controls::button((
+                        "framework-tab-close",
+                        self.panel.view().entity_id(),
+                    ))
+                    .small()
+                    .ghost()
+                    .flex_shrink_0()
+                    .icon(gpui_kit::assets::IconName::Close)
+                    .tooltip(close.label.clone())
+                    .accessibility_label(close.label)
+                    .on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        (close.invoke)(window, cx);
+                    }),
                 )
             })
             .into_any_element()

@@ -629,7 +629,7 @@ impl SelectedFeatures {
             (self.subagents.overviews[&id].clone(), None, None)
         };
         let actions = self.subagents.actions_for(&id);
-        let panel = cx.new(|_| SubagentDockPanel::new(id, surface, actions, browser, label));
+        let panel = cx.new(|cx| SubagentDockPanel::new(id, surface, actions, browser, label, cx));
         let registration = minipi_ui_subagents::host::subagent_registration(
             key.scope(),
             panel.clone(),

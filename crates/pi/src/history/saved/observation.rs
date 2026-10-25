@@ -111,6 +111,7 @@ fn load(parent: &Path, owner: &SessionId) -> Result<Option<RetainedObservation>,
         return Err("invalid index ownership".into());
     }
     let mut snapshot = ObservationSnapshot {
+        inventory_mode: None,
         kind: OBSERVATION_KIND.into(),
         version: 1,
         owner_session_uuid: index.owner_session_uuid,

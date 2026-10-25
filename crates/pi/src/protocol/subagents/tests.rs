@@ -36,6 +36,39 @@ fn snapshot() -> Value {
           "children":[{"id":"step:0","kind":"host-step","label":"CI","state":"complete",
             "hostStep":{"kind":"ci","state":"done","verdict":"pass","stale":false,"report":"report.json"}}]}]})
 }
+
+#[test]
+fn full_inventory_companion_links_are_typed_and_fail_closed() {
+    let mut value = snapshot();
+    value["observationCompanion"] = json!({"version":1,"ownerSessionUuid":"owner","epoch":"epoch"});
+    value["runs"][0]["observationTarget"] = json!({"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"opaque run","nodeId":"exact child","epoch":"epoch"});
+    let PiEvent::Subagents(SubagentEvent::Snapshot(Some(decoded))) =
+        widget(STATUS_WIDGET_KEY, Some(&value))
+    else {
+        panic!("valid companion");
+    };
+    assert_eq!(
+        decoded.runs[0]
+            .observation_target
+            .as_ref()
+            .unwrap()
+            .identity
+            .node_id,
+        "exact child"
+    );
+    for (field, bad) in [
+        ("ownerSessionUuid", "foreign"),
+        ("epoch", "old"),
+        ("providerId", "unknown"),
+        ("nodeId", ""),
+    ] {
+        let mut bad_value = value.clone();
+        bad_value["runs"][0]["observationTarget"][field] = json!(bad);
+        malformed(STATUS_WIDGET_KEY, &bad_value);
+    }
+    value["observationCompanion"]["version"] = json!(2);
+    malformed(STATUS_WIDGET_KEY, &value);
+}
 fn reply() -> Value {
     json!({"kind":INSPECT_KIND,"version":1,"requestId":"request","asyncId":"run","childId":"step:0",
         "messages":[{"role":"assistant","kind":"text","text":"answer\nsource"}],"finalOutput":"exact\noutput", "future":{"kept":true}})

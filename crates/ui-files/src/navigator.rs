@@ -15,7 +15,6 @@ use std::rc::Rc;
 use gpui_kit::component::IconName;
 use gpui_kit::component::StyledExt as _;
 use gpui_kit::component::list::ListItem;
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::tree::{Tree, TreeEntry, TreeEvent, TreeItem, TreeState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -521,7 +520,9 @@ fn render_row(
         .py_0()
         .text_size(minipi_ui_theme::typography::BODY_SMALL.size)
         .text_color(tokens.on_surface)
-        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+        .tooltip(move |window, cx| {
+            minipi_component::overlay::tooltip(tooltip.clone()).build(window, cx)
+        })
         .child(
             div()
                 .flex()

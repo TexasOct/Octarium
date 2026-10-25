@@ -1,19 +1,10 @@
 use crate::*;
-use gpui_kit::component::{
-    IconName,
-    button::{Button, ButtonVariants as _},
-};
+use gpui_kit::component::IconName;
 use gpui_kit::component::{StyledExt as _, h_resizable, resizable_panel};
 use gpui_kit::{prelude::*, *};
+use minipi_component::controls::icon_action;
 use minipi_ui_theme::{self as theme, MaterialTokens};
-fn icon_action(id: impl Into<ElementId>, icon: IconName, label: SharedString) -> Button {
-    Button::new(id)
-        .ghost()
-        .compact()
-        .icon(icon)
-        .tooltip(label.clone())
-        .accessibility_label(label)
-}
+
 #[derive(Clone)]
 pub struct ShellLabels {
     pub sessions: SharedString,
@@ -286,7 +277,7 @@ impl ShellView {
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ShellAction::CreateSession))),
             )
             .child(
-                Button::new("new-terminal")
+                minipi_component::controls::button("new-terminal")
                     .outline()
                     .compact()
                     .label(terminal_label)

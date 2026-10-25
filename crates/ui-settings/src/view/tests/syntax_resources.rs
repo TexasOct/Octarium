@@ -22,6 +22,110 @@ fn preview_styles(
     highlighter.styles(&(0..editor.read(cx).text().len()), &NoSemanticStyles)
 }
 
+/// A real shared control provides the geometry reference; the test intentionally
+/// does not duplicate a height token or Kit's current small-control dimensions.
+struct ReferenceAction;
+
+impl gpui_kit::Render for ReferenceAction {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        minipi_component::controls::action("reference-resource-action")
+            .icon(gpui_kit::assets::IconName::Import)
+            .label("Reference")
+    }
+}
+
+#[gpui_kit::test]
+async fn resource_commands_keep_shared_action_geometry_across_theme_and_zoom(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::component::{Theme, ThemeMode};
+    use gpui_kit::test::TestAppContextExt as _;
+    use gpui_kit::{VisualContext as _, px, size};
+    use minipi_domain::settings::locale::SupportedLocale;
+    use minipi_i18n::message::MessageId;
+    use minipi_ui_syntax::{SyntaxResources, registry::ResourceRegistry};
+    use std::time::Duration;
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let directory = tempfile::tempdir().unwrap();
+    let slot = Rc::new(RefCell::new(None));
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let resources = cx.new(|cx| {
+            SyntaxResources::new(
+                ResourceRegistry::bundled().unwrap(),
+                directory.path().to_path_buf(),
+                window,
+                cx,
+            )
+        });
+        let view = cx.new(|_| SettingsView::new(|_, _, _| {}));
+        view.update(cx, |view, cx| view.set_resources(resources.clone(), cx));
+        *slot.borrow_mut() = Some((view, resources));
+        let reference = cx.new(|_| ReferenceAction);
+        Root::new(reference, window, cx)
+    });
+    let (view, resources) = slot.borrow().as_ref().unwrap().clone();
+    let handle = cx.window_handle();
+    cx.wait_for(handle, Duration::from_secs(10), |_, cx| {
+        !resources.read(cx).loading()
+    })
+    .await;
+    cx.simulate_resize(size(px(1200.), px(1000.)));
+    view.update_in(cx, |view, window, cx| view.open(window, cx));
+
+    for locale in [SupportedLocale::EnUs, SupportedLocale::ZhCn] {
+        view.update(cx, |view, cx| view.set_locale(locale, cx));
+        for (mode, font_size, width) in [
+            (ThemeMode::Light, 14., 1200.),
+            (ThemeMode::Dark, 14., 760.),
+            (ThemeMode::Light, 20., 760.),
+            (ThemeMode::Dark, 20., 600.),
+        ] {
+            cx.simulate_resize(size(px(width), px(1000.)));
+            cx.update(|window, cx| {
+                Theme::change(mode, Some(window), cx);
+                Theme::update(cx, |theme| theme.font_size = px(font_size));
+                window.render_frame(cx);
+                window.click("settings-section-1", cx);
+            });
+            reveal(cx, "syntax-import");
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                let reference_height = window
+                    .find("reference-resource-action")
+                    .bounds()
+                    .size
+                    .height;
+                for (id, key) in [
+                    ("syntax-import", MessageId::SettingsSyntaxImport),
+                    ("syntax-reload", MessageId::SettingsSyntaxReload),
+                ] {
+                    let control = window.find(id);
+                    let label = view.update(cx, |view, _| view.i18n.tr(key, &[]));
+                    assert_eq!(control.role(), Some(gpui_kit::Role::Button));
+                    assert_eq!(control.label(), Some(label.as_str()));
+                    assert_eq!(
+                        control.bounds().size.height,
+                        reference_height,
+                        "{id} must use the shared action frame at font {font_size}, width {width}"
+                    );
+                    assert!(
+                        control.bounds().right()
+                            <= window.find("settings-content").bounds().right()
+                    );
+                }
+            });
+        }
+    }
+}
+
 #[gpui_kit::test]
 async fn pending_import_respects_close_then_real_worker_accepts_retry(cx: &mut TestAppContext) {
     use gpui_kit::VisualContext as _;

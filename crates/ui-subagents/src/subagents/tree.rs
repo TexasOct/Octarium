@@ -163,95 +163,98 @@ impl SubagentsSurface {
         let target = row.clone();
         header = header
             .child(
-                Button::new(SharedString::from(format!("sa-node-{}", row.key)))
-                    // The outer row owns all fills; ghost buttons paint another
-                    // hover/pressed surface in the pinned Kit implementation.
-                    .custom(row_button)
-                    .compact()
-                    .tab_stop(true)
-                    .flex_1()
-                    .min_w_0()
-                    .h(px(50.))
-                    .rounded(theme::spacing::XS)
-                    .px_0()
-                    .accessibility_label(label.clone())
-                    .tooltip(label.clone())
-                    .child(
-                        div()
-                            .h_flex()
-                            .w_full()
-                            .min_w_0()
-                            .items_start()
-                            .font_weight(gpui_kit::FontWeight::NORMAL)
-                            .gap(select_gap)
-                            .child(
-                                Icon::new(kind_icon)
-                                    .size(px(16.))
-                                    .flex_shrink_0()
-                                    .mt(px(2.))
-                                    .text_color(if row.state == SubagentState::Running {
-                                        tokens.primary
-                                    } else {
-                                        tokens.on_surface_variant
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap(px(2.))
-                                    .child(
-                                        div()
-                                            .text_size(px(12.))
-                                            .font_weight(gpui_kit::FontWeight::NORMAL)
-                                            .line_height(px(20.))
-                                            .text_ellipsis()
-                                            .child(label),
-                                    )
-                                    .child(
-                                        div()
-                                            .h_flex()
-                                            .min_w_0()
-                                            .gap(px(6.))
-                                            .text_size(px(10.))
-                                            .line_height(px(16.))
-                                            .text_color(tokens.on_surface_variant)
-                                            .child(
+                minipi_component::controls::button(SharedString::from(format!(
+                    "sa-node-{}",
+                    row.key
+                )))
+                // The outer row owns all fills; ghost buttons paint another
+                // hover/pressed surface in the pinned Kit implementation.
+                .custom(row_button)
+                .compact()
+                .tab_stop(true)
+                .flex_1()
+                .min_w_0()
+                .h(px(50.))
+                .rounded(theme::spacing::XS)
+                .px_0()
+                .accessibility_label(label.clone())
+                .tooltip(label.clone())
+                .child(
+                    div()
+                        .h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .items_start()
+                        .font_weight(gpui_kit::FontWeight::NORMAL)
+                        .gap(select_gap)
+                        .child(
+                            Icon::new(kind_icon)
+                                .size(px(16.))
+                                .flex_shrink_0()
+                                .mt(px(2.))
+                                .text_color(if row.state == SubagentState::Running {
+                                    tokens.primary
+                                } else {
+                                    tokens.on_surface_variant
+                                }),
+                        )
+                        .child(
+                            div()
+                                .v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap(px(2.))
+                                .child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .font_weight(gpui_kit::FontWeight::NORMAL)
+                                        .line_height(px(20.))
+                                        .text_ellipsis()
+                                        .child(label),
+                                )
+                                .child(
+                                    div()
+                                        .h_flex()
+                                        .min_w_0()
+                                        .gap(px(6.))
+                                        .text_size(px(10.))
+                                        .line_height(px(16.))
+                                        .text_color(tokens.on_surface_variant)
+                                        .child(
+                                            div()
+                                                .id(SharedString::from(format!(
+                                                    "sa-node-metadata-{}",
+                                                    row.key
+                                                )))
+                                                .test_support()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .text_ellipsis()
+                                                .role(gpui_kit::Role::Label)
+                                                .aria_value(metadata.clone())
+                                                .child(metadata),
+                                        )
+                                        .when_some(hint, |metadata, (text, color)| {
+                                            metadata.child(
                                                 div()
                                                     .id(SharedString::from(format!(
-                                                        "sa-node-metadata-{}",
+                                                        "sa-activity-hint-{}",
                                                         row.key
                                                     )))
                                                     .test_support()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .text_ellipsis()
+                                                    .flex_shrink_0()
+                                                    .text_color(color)
                                                     .role(gpui_kit::Role::Label)
-                                                    .aria_value(metadata.clone())
-                                                    .child(metadata),
+                                                    .aria_value(text.clone())
+                                                    .child(text),
                                             )
-                                            .when_some(hint, |metadata, (text, color)| {
-                                                metadata.child(
-                                                    div()
-                                                        .id(SharedString::from(format!(
-                                                            "sa-activity-hint-{}",
-                                                            row.key
-                                                        )))
-                                                        .test_support()
-                                                        .flex_shrink_0()
-                                                        .text_color(color)
-                                                        .role(gpui_kit::Role::Label)
-                                                        .aria_value(text.clone())
-                                                        .child(text),
-                                                )
-                                            }),
-                                    ),
-                            ),
-                    )
-                    .on_click(
-                        cx.listener(move |surface, _, _, cx| surface.inspect(target.clone(), cx)),
-                    ),
+                                        }),
+                                ),
+                        ),
+                )
+                .on_click(
+                    cx.listener(move |surface, _, _, cx| surface.inspect(target.clone(), cx)),
+                ),
             )
             .child(
                 div()

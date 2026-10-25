@@ -7,7 +7,6 @@
 use super::locale::SessionLocale;
 use crate::i18n::message::MessageId;
 use crate::theme;
-use gpui_kit::component::button::Button;
 use gpui_kit::component::{IconName, StyledExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -137,7 +136,7 @@ pub fn render(
                         ),
                 )
                 .child(
-                    Button::new("session-image-viewer-close")
+                    minipi_component::controls::button("session-image-viewer-close")
                         .outline()
                         .compact()
                         .icon(IconName::Close)

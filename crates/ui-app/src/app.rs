@@ -440,7 +440,7 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> Render 
                 let _ = weak.update(cx, |root, cx| root.drain_eligible(window, cx));
             });
         }
-        use gpui_kit::component::button::{Button, ButtonVariants as _};
+        use gpui_kit::component::button::ButtonVariants as _;
         use gpui_kit::{ParentElement as _, Styled as _, div};
         // The right drawer is the shell's own right pane: two stacked pane
         // cards, the menu card in the band's row and the content card below it.
@@ -463,13 +463,13 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> Render 
                     MessageId::NoticeStopActiveWorkAndClose,
                     &[("name", minipi_i18n::message::UiValue::Text("MiniPi".into()))],
                 ),
-                Button::new("window-close-cancel")
+                minipi_component::controls::button("window-close-cancel")
                     .label(i18n.tr(MessageId::NoticeCancel, &[]))
                     .on_click(cx.listener(|root, _, _, cx| {
                         root.decide_native_close(false);
                         cx.notify();
                     })),
-                Button::new("window-close-confirm")
+                minipi_component::controls::button("window-close-confirm")
                     .primary()
                     .label(i18n.tr(MessageId::NoticeStopAndClose, &[]))
                     .on_click(cx.listener(|root, _, _, cx| {
@@ -510,12 +510,12 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> Render 
                     MessageId::NoticeStopActiveWorkAndClose,
                     &[("name", minipi_i18n::message::UiValue::Text(name))],
                 ),
-                Button::new("session-close-cancel")
+                minipi_component::controls::button("session-close-cancel")
                     .label(i18n.tr(MessageId::NoticeCancel, &[]))
                     .on_click(cx.listener(move |root, _, _, cx| {
                         root.decide_session_close(&cancel_intent, false, cx)
                     })),
-                Button::new("session-close-confirm")
+                minipi_component::controls::button("session-close-confirm")
                     .primary()
                     .label(i18n.tr(MessageId::NoticeStopAndClose, &[]))
                     .on_click(cx.listener(move |root, _, _, cx| {

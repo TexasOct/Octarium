@@ -1,0 +1,74 @@
+# ui-text — original-source text and Markdown rendering
+
+[Surfaces](../../docs/code-index/surfaces/README.md) · [Code index](../../docs/code-index/README.md)
+
+`minipi-ui-text` owns retained literal text, immutable document requests and
+Markdown adaptation over the locked public GPUI APIs. It keeps source-byte Copy,
+selection, link routing, reference/literal compensation and document geometry.
+Conversation provenance and file/runtime authorization remain with callers.
+
+Read here for malformed/incremental Markdown, reference targets, literal fallback,
+selection/Copy, chunk layout, text containment or Files preview anchors.
+
+- [Manifest](Cargo.toml)
+- [Facade](src/lib.rs): `TextDocument`, `markdown` and
+  `render_plain`, plus a local theme alias.
+- [Markdown contract](../../docs/spec/ui/markdown-rendering-contract.md)
+
+## Module groups
+
+| Group / source | Responsibility | Contract route |
+| --- | --- | --- |
+| [document.rs](src/document.rs) | Immutable source request identity shared by caller-prepared payloads | [Source identity](../../docs/spec/ui/markdown-rendering-contract.md) |
+| [retained_text.rs](src/retained_text.rs), [commands](src/retained_text/commands.rs) | Independent retained plain-text leases, original-source fallback Copy and scoped desktop commands | [UI text ownership](../../docs/spec/ui/ui-module-guidelines.md) |
+| [viewport](src/retained_text/viewport.rs), [index](src/retained_text/viewport/index.rs) | Complete shaped selection geometry, constraint caching and current-mask glyph painting | [Text/source geometry](../../docs/spec/ui/markdown-rendering-contract.md) |
+| [markdown.rs](src/markdown.rs), [updates](src/markdown/updates.rs) | Retained rich renderer, cumulative source/definition freshness, shared and preview render entrypoints | [Markdown contract](../../docs/spec/ui/markdown-rendering-contract.md) |
+| [references](src/markdown/references.rs), [flow](src/markdown/references/flow.rs) | Whole-document typed definitions and source-mapped reference blocks | [Reference compensation](../../docs/spec/ui/markdown-rendering-contract.md#application-owned-document-reference-compensation) |
+| [html_literals](src/markdown/html_literals.rs), [mapped_view](src/markdown/mapped_view.rs) | Scoped literal fallback and shared mapped selection/Copy actions | [Public extension boundary](../../docs/spec/ui/markdown-rendering-contract.md#pinned-registry-markdown-extension-boundary) |
+| [chunk_layout](src/markdown/chunk_layout.rs), [text_layout](src/markdown/text_layout.rs) | Layout-keyed chunk measurements/estimates and observation of actual width/typography | [Styling/geometry](../../docs/spec/ui/markdown-rendering-contract.md#styling-and-geometry) |
+| [file_targets](src/markdown/file_targets.rs), [anchors](src/markdown/anchors.rs) | Typed local targets, host callbacks, AST heading destinations and document-scoped navigation | [File opening](../../docs/spec/ui/markdown-rendering-contract.md#stream-file-opening-host) and [preview anchors](../../docs/spec/ui/markdown-rendering-contract.md#markdown-file-preview-navigation) |
+| [preview](src/markdown/preview.rs) | Immutable Files-only prepared diagram capability | [Preview ownership](../../docs/spec/ui/markdown-rendering-contract.md#markdown-file-preview-navigation) |
+
+## Follow a change
+
+[ui-message](../ui-message/README.md) routes conversational bodies here;
+[ui-sessions](../ui-sessions/README.md) retains source/projection and scroll
+ownership. [ui-files](../ui-files/README.md) owns preview jobs and rasterization;
+[ui-app](../ui-app/README.md) validates file-opening host requests.
+[ui-theme](../ui-theme/README.md) owns font resolution and shared reading-column tokens.
+
+Use the [style contract](../../docs/spec/ui/ui-style-system.md) for appearance and
+the [GPUI Kit skill](../../.agents/skills/gpui-kit/SKILL.md) for public extension
+APIs. The active Markdown contract governs pinned dependency constraints and
+source mapping; this index grants no dependency replacement or parser fork.
+
+## Tests and scoped checks
+
+- [Markdown tests](src/markdown/tests.rs),
+  [reference tests](src/markdown/references/tests.rs),
+  [HTML literal tests](src/markdown/html_literals/tests.rs)
+  and [update tests](src/markdown/updates/tests.rs) cover
+  rendered structure, exact source Copy and cumulative/definition changes.
+- [Rendered anchor tests](src/markdown/anchors/tests/rendered.rs)
+  exercise short/chunked previews, encoded fragments and file/browser routing.
+- [Control tests](src/controls) are wired explicitly by
+  the facade: retained literal/Markdown state, real text width, viewport work and
+  chunk geometry. [Document tests](src/document/tests.rs)
+  cover immutable request identity.
+- [Viewport index tests](src/retained_text/viewport/index/tests.rs)
+  and [constraint tests](src/retained_text/viewport/tests.rs)
+  cover original bytes and shaped geometry. Native font containment belongs to
+  [ui-theme's targets](../ui-theme/README.md), not these virtual fixtures.
+
+The [root README](../../README.md) is command authority:
+
+```sh
+cargo check -p minipi-ui-text --all-targets --locked --offline -j1
+cargo test -p minipi-ui-text --lib --locked --offline -j1 -- --test-threads=1
+```
+
+Historical Markdown receipts apply to their recorded source only. Current preview
+navigation explicitly leaves quote-contained heading observation and cross-file
+fragments outside its accepted path; preserve the exact-target fallback. Virtual
+Copy/layout/work counters do not prove system clipboard, compositor pixels or
+native frame rate. Preview archive status is not complete preview acceptance.

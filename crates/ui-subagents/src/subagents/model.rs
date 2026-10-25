@@ -88,7 +88,10 @@ pub(super) fn rows(snapshot: &SubagentSnapshot, collapsed: &HashSet<String>) -> 
             },
             depth,
             branch: !nested.is_empty(),
-            observation: None,
+            observation: node
+                .observation_target
+                .clone()
+                .or_else(|| folded_step(node)?.observation_target.clone()),
             freshness: None,
         });
         if !collapsed.contains(&key) {
@@ -102,6 +105,98 @@ pub(super) fn rows(snapshot: &SubagentSnapshot, collapsed: &HashSet<String>) -> 
         visit(run, &run.id, "", 0, collapsed, &mut out);
     }
     out
+}
+
+/// The full tree owns inventory. Only exact, currently advertised links grant
+/// companion detail; foreground captures absent from that tree may be appended.
+pub(super) fn inventory_rows(
+    inventory: Option<&SubagentSnapshot>,
+    observed: Option<&ObservationSnapshot>,
+    collapsed: &HashSet<String>,
+) -> Vec<Row> {
+    let companion = observed
+        .is_some_and(|s| s.inventory_mode.as_deref() == Some("full-tree-companion"))
+        || inventory.is_some_and(|s| s.observation_companion.is_some());
+    if !companion {
+        return observed
+            .map(|s| observed_rows(s, collapsed))
+            .or_else(|| inventory.map(|s| rows(s, collapsed)))
+            .unwrap_or_default();
+    }
+    let mut result = inventory.map(|s| rows(s, collapsed)).unwrap_or_default();
+    let advertised: std::collections::HashMap<_, _> = observed
+        .into_iter()
+        .flat_map(|s| observed_rows(s, &HashSet::new()))
+        .filter_map(|row| Some((row.observation?, row.freshness)))
+        .collect();
+    let marker_valid = inventory
+        .and_then(|s| s.observation_companion.as_ref())
+        .zip(observed)
+        .is_some_and(|(marker, s)| {
+            marker.version == 1
+                && marker.owner_session_uuid == s.owner_session_uuid
+                && marker.epoch == s.epoch
+        });
+    for row in &mut result {
+        if !marker_valid
+            || !row
+                .observation
+                .as_ref()
+                .is_some_and(|t| advertised.contains_key(t))
+        {
+            row.observation = None;
+        } else {
+            row.freshness = row
+                .observation
+                .as_ref()
+                .and_then(|target| advertised.get(target).copied().flatten());
+        }
+    }
+    let linked: HashSet<_> = inventory
+        .into_iter()
+        .flat_map(|s| rows(s, &HashSet::new()))
+        .filter_map(|row| row.observation)
+        .collect();
+    if let Some(snapshot) = observed {
+        use minipi_domain::session::subagents::observation::ObservationExecution;
+        for root in &snapshot.roots {
+            // Async, workflow, host and uncaptured inventory stay in the full tree.
+            if root.execution != Some(ObservationExecution::Foreground) {
+                continue;
+            }
+            fn unlinked(
+                mut node: ObservationNode,
+                epoch: &str,
+                linked: &HashSet<ObservationTarget>,
+            ) -> Option<ObservationNode> {
+                if linked.contains(&ObservationTarget {
+                    identity: node.identity.clone(),
+                    epoch: epoch.to_owned(),
+                }) {
+                    return None;
+                }
+                let had_children = !node.children.is_empty();
+                node.children = node
+                    .children
+                    .into_iter()
+                    .filter_map(|child| unlinked(child, epoch, linked))
+                    .collect();
+                if node.kind == ObservationNodeKind::Run && had_children && node.children.is_empty()
+                {
+                    return None;
+                }
+                Some(node)
+            }
+            let Some(root) = unlinked(root.clone(), &snapshot.epoch, &linked) else {
+                continue;
+            };
+            let mut foreground = snapshot.clone();
+            foreground.roots = vec![root];
+            let projected = observed_rows(&foreground, collapsed);
+            result.extend(projected);
+        }
+    }
+    result
 }
 
 pub(super) fn observed_rows(
@@ -214,6 +309,7 @@ pub(super) fn saved_inspection(
         history: None,
         source: detail.source.clone(),
         reply: ObservationInspectReply {
+            stream: None,
             history: None,
             kind: "minipi.subagents.saved-detail".into(),
             version: 1,
