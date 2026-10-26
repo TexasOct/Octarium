@@ -1,11 +1,10 @@
 use serde_json::Value;
 
 use super::wire::{EntryFieldsWire, HistoryBatchWire, HistoryEntryWire, KnownHistoryEntryWire};
-use crate::pi::protocol::normalize_message;
-
 pub use crate::domain::session::history::{
     EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind,
 };
+use crate::pi::protocol::normalize_message;
 
 pub fn decode_history_batch(data: Value) -> HistoryBatch {
     let batch = if data.is_object() {

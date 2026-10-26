@@ -1,6 +1,6 @@
+use std::{sync::mpsc, time::Duration};
+
 use super::*;
-use std::sync::mpsc;
-use std::time::Duration;
 
 fn held_writer(
     result: Option<Result<u64, String>>,

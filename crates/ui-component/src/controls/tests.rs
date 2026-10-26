@@ -1,19 +1,22 @@
-use super::icon_action;
-use crate::test_support::init_themed_app;
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    Disableable as _, Icon, Root, Selectable as _, Sizable as _, button::ButtonVariants as _,
-};
-use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{
-    AppContext as _, ClickEvent, Context, ElementId, FocusHandle, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Role, SharedString, TestAppContext, VisualTestContext,
-    Window, div,
-};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
+
+use gpui_kit::{
+    AppContext as _, ClickEvent, Context, ElementId, FocusHandle, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, Role, SharedString, TestAppContext, VisualTestContext,
+    Window,
+    assets::IconName,
+    component::{
+        Disableable as _, Icon, Root, Selectable as _, Sizable as _, button::ButtonVariants as _,
+    },
+    div,
+    test::TestWindowExt as _,
+};
+
+use super::icon_action;
+use crate::test_support::init_themed_app;
 
 struct Harness {
     focus: FocusHandle,
@@ -140,6 +143,78 @@ fn disabled_icon_action_rejects_pointer_and_keyboard_activation(cx: &mut TestApp
     });
     assert_eq!(clicks.get(), 0);
     assert_eq!(keyboard_clicks.get(), 0);
+}
+
+#[gpui_kit::test]
+fn quiet_shared_surfaces_use_semantic_shapes_and_no_controllable_shadow(cx: &mut TestAppContext) {
+    use gpui_kit::Styled as _;
+    use minipi_ui_theme::{MaterialTokens, shape};
+    init_themed_app(cx);
+    cx.update(|cx| {
+        let mut control = super::content_button("quiet-control");
+        assert_eq!(
+            control.style().corner_radii.top_left,
+            Some(shape::CONTROL.into())
+        );
+        let mut dialog = crate::dialog::surface(div(), cx);
+        assert_eq!(
+            dialog.style().corner_radii.top_left,
+            Some(shape::DIALOG.into())
+        );
+        assert_eq!(
+            dialog.style().background,
+            Some(MaterialTokens::current(cx).surface.into())
+        );
+        assert!(dialog.style().box_shadow.as_ref().unwrap().is_empty());
+        let mut tooltip = crate::overlay::tooltip("Help");
+        assert_eq!(
+            tooltip.style().corner_radii.top_left,
+            Some(shape::OVERLAY.into())
+        );
+        assert!(tooltip.style().box_shadow.as_ref().unwrap().is_empty());
+        let mut popover = crate::overlay::framed_popover("quiet-popover", cx);
+        assert!(popover.style().box_shadow.as_ref().unwrap().is_empty());
+        let mut hover = crate::overlay::hover_card("quiet-hover");
+        assert!(hover.style().box_shadow.is_none(), "keep Kit's ring/shadow");
+    });
+}
+
+#[gpui_kit::test]
+fn framed_popover_has_themed_hairline_without_shadow_and_raw_stays_unframed(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::{Styled as _, component::ActiveTheme as _, px};
+    use minipi_ui_theme::{AppearancePreference, ThemePreset};
+    init_themed_app(cx);
+    let cx = cx.add_empty_window();
+    for appearance in [AppearancePreference::Light, AppearancePreference::Dark] {
+        cx.update(|window, cx| {
+            minipi_ui_theme::apply_theme(ThemePreset::default(), appearance, window, cx);
+            let mut popup = crate::overlay::framed_popover("framed", cx);
+            let style = popup.style();
+            for width in [
+                style.border_widths.top,
+                style.border_widths.right,
+                style.border_widths.bottom,
+                style.border_widths.left,
+            ] {
+                assert_eq!(width, Some(px(1.).into()));
+            }
+            assert_eq!(style.border_color, Some(cx.theme().border));
+            assert!(
+                style
+                    .box_shadow
+                    .as_ref()
+                    .expect("explicit shadow override")
+                    .is_empty()
+            );
+            let mut raw = crate::overlay::popover("raw").appearance(false);
+            assert_eq!(raw.style().border_widths, Default::default());
+            assert_eq!(raw.style().border_color, None);
+            assert_eq!(raw.style().background, None);
+            assert!(raw.style().box_shadow.is_none());
+        });
+    }
 }
 
 #[gpui_kit::test]

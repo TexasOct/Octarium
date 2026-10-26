@@ -1,10 +1,12 @@
-use crate::domain::SessionId;
-use minipi_api::requests::{RequestQueue, RequestReceiver};
+use std::sync::{Arc, Mutex};
+
 use minipi_api::{
     Backend, BackendError, BackendId, Command, CommandResult, Query, QueryResult, RequestHandle,
     ServiceId, SessionKey, WorkspaceKey,
+    requests::{RequestQueue, RequestReceiver},
 };
-use std::sync::{Arc, Mutex};
+
+use crate::domain::SessionId;
 
 struct DiscoveryBackend {
     service: ServiceId,
@@ -64,6 +66,77 @@ impl Backend for DiscoveryBackend {
     fn cancel(&self, _: &minipi_api::RequestId) -> Result<minipi_api::Cancellation, BackendError> {
         panic!("UI dismissal must not cancel owned startup")
     }
+}
+
+#[gpui_kit::test]
+fn file_failure_retry_issues_a_real_directory_query_and_escape_rejects_late_failure(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use gpui_kit::test::TestWindowExt as _;
+
+    use crate::panel::tests::{activate, focus_composer, paint, setup_source};
+    let (mut source, resource, panel, cx) = setup_source(cx, 0);
+    source.resource.attach_runtime(7).unwrap();
+    source.publish(&resource, cx);
+    let backend = DiscoveryBackend::new();
+    panel.update(cx, |panel, _| {
+        panel.completion_backend = Some((backend.clone(), backend.key()))
+    });
+    activate(&panel, true, cx);
+    focus_composer(&panel, cx);
+    cx.update(|window, cx| window.input("@crates/", cx));
+    cx.run_until_parked();
+    let first = backend.query_rx.lock().unwrap().try_recv().unwrap();
+    assert!(matches!(first.payload, Query::ListDirectory { .. }));
+    first.completion.begin_execution().unwrap();
+    first
+        .completion
+        .complete(Err(BackendError::new(
+            minipi_api::ErrorCode::WorkerFailed,
+            "Permission denied",
+        )))
+        .unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(60));
+    cx.run_until_parked();
+    paint(&panel, cx);
+    cx.update(|window, cx| {
+        assert!(
+            window
+                .find("composer-file-completion-status-message")
+                .label()
+                .unwrap()
+                .contains("Permission denied")
+        );
+        window.click("retry-composer-completion", cx);
+    });
+    cx.run_until_parked();
+    let retry = backend.query_rx.lock().unwrap().try_recv().unwrap();
+    assert!(matches!(retry.payload, Query::ListDirectory { .. }));
+    focus_composer(&panel, cx);
+    cx.update(|window, cx| window.press("escape", cx));
+    retry.completion.begin_execution().unwrap();
+    retry
+        .completion
+        .complete(Err(BackendError::new(
+            minipi_api::ErrorCode::WorkerFailed,
+            "Late failure",
+        )))
+        .unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(60));
+    cx.run_until_parked();
+    paint(&panel, cx);
+    assert!(panel.read_with(cx, |panel, _| {
+        panel.composer_state.completion.query.is_none()
+    }));
+    cx.update(|window, _| {
+        assert!(
+            window
+                .try_find("composer-file-completion-status-message")
+                .is_none()
+        )
+    });
 }
 
 #[gpui_kit::test]

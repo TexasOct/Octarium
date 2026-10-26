@@ -1,16 +1,26 @@
 //! Cached source-to-display projection. Domain order remains untouched.
-use std::collections::{HashMap, HashSet};
-use std::hash::{Hash, Hasher};
-use std::rc::Rc;
-
-use super::content::{self, Content};
-use super::tool_summary::{self, ToolSummary};
-use crate::domain::session::message::{
-    ContentBlock, MessageRole, MessageVisibility, NormalizedMessage,
+use std::{
+    collections::{HashMap, HashSet},
+    hash::{Hash, Hasher},
+    rc::Rc,
 };
-use crate::domain::{ActivityKind, ActivityState, ConversationPhase, TimelineItem};
-use crate::transcript_input::{StoredRevision, TranscriptRead};
-use minipi_domain::session::provenance::BlockIdentity;
+
+use minipi_domain::session::{
+    activity::{ActivityTiming, ObservedToolTiming},
+    provenance::BlockIdentity,
+};
+
+use super::{
+    content::{self, Content},
+    tool_summary::{self, ToolSummary},
+};
+use crate::{
+    domain::{
+        ActivityKind, ActivityState, ConversationPhase, TimelineItem,
+        session::message::{ContentBlock, MessageRole, MessageVisibility, NormalizedMessage},
+    },
+    transcript_input::{StoredRevision, TranscriptRead},
+};
 
 #[cfg(test)]
 #[path = "projection/tests.rs"]
@@ -97,6 +107,7 @@ pub struct InformationModel {
     pub expandable: bool,
     pub error: bool,
     pub state: Option<crate::domain::ActivityState>,
+    pub timing: Option<ActivityTiming>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum DisplayBody {
@@ -106,6 +117,8 @@ pub enum DisplayBody {
     },
     Information(InformationModel),
     WorkDuration(std::time::Duration),
+    /// The retained live clock is rendered in this source-less stream footer.
+    LiveWorkTimer,
     Placeholder,
 }
 
@@ -210,10 +223,14 @@ pub struct Presentation {
     /// refresh these headers without reformatting or rematching history.
     tool_rows: Vec<(usize, String, Option<ActivityState>)>,
     observed_tool_states: HashMap<String, ActivityState>,
+    observed_tool_outputs: HashMap<String, Option<serde_json::Value>>,
+    observed_tool_timings: std::collections::BTreeMap<String, ObservedToolTiming>,
     observed_phase: Option<ConversationPhase>,
     pub revision: u64,
     pub pending: bool,
     placeholder_key: Option<DisplayKey>,
+    work_timer_key: Option<DisplayKey>,
+    projected_work_timer: bool,
     projected_sources: Option<StoredRevision>,
     stream_display: HashMap<SourceKey, usize>,
     pub previous_rows: Option<Vec<DisplayRow>>,
@@ -396,6 +413,7 @@ impl Presentation {
             expandable,
             error: false,
             state: None,
+            timing: None,
         })
     }
 
@@ -1146,6 +1164,7 @@ impl Presentation {
                 }),
                 _ => true,
             });
+        let work_timer = conversation.work_started_at.is_some();
         let topology: Vec<_> = stream
             .iter()
             .map(|a| {
@@ -1175,6 +1194,7 @@ impl Presentation {
             && topology == self.stream_topology
             && stream_call_ids == self.stream_call_ids
             && placeholder == self.projected_placeholder
+            && work_timer == self.projected_work_timer
             && (!self.pending
                 || self
                     .pending_pairs
@@ -1259,6 +1279,26 @@ impl Presentation {
             self.placeholder_key = None;
         }
         atoms.extend(stopped_duration);
+        if work_timer {
+            let key = match self.work_timer_key {
+                Some(key) => key,
+                None => {
+                    let key = self.allocate().1;
+                    self.work_timer_key = Some(key);
+                    key
+                }
+            };
+            atoms.push(Atom {
+                row: DisplayRow {
+                    key,
+                    sources: vec![],
+                    body: DisplayBody::LiveWorkTimer,
+                },
+                operation: Operation::Boundary,
+                identity: BlockIdentity::Unknown,
+                visible: true,
+            });
+        }
         #[cfg(any(test, feature = "test-support"))]
         {
             self.matched_atoms += atoms.len();
@@ -1362,6 +1402,7 @@ impl Presentation {
         self.stream_topology = topology;
         self.stream_call_ids = stream_call_ids;
         self.projected_placeholder = placeholder;
+        self.projected_work_timer = work_timer;
         // State is an observation of the existing activity owner. It neither
         // authorizes commands nor changes source/disclosure identities.
         let previous = std::mem::replace(&mut self.rows, rows);
@@ -1575,14 +1616,67 @@ impl Presentation {
         self.observed_tool_states = tool_activities()
             .map(|(id, activity)| (id.clone(), activity.state))
             .collect();
+        self.observed_tool_outputs = tool_activities()
+            .map(|(id, activity)| (id.clone(), activity.latest.clone()))
+            .collect();
+        self.observed_tool_timings = conversation.tool_timings.cloned().unwrap_or_default();
         self.observed_phase = Some(conversation.phase.clone());
         for (index, id, settled) in &self.tool_rows {
             let DisplayBody::Information(info) = &mut self.rows[*index].body else {
                 continue;
             };
             let state = Self::tool_state(conversation, id, *settled);
-            if info.state != Some(state) {
+            let timing = conversation
+                .tool_timings
+                .and_then(|timings| timings.get(id))
+                .filter(|observed| {
+                    info.kind.is_tool()
+                        && info.label.as_deref() == Some(observed.tool_name.as_str())
+                })
+                .map(|observed| observed.timing);
+            // Partial output belongs to the actual invocation, before group caching.
+            // A settled result remains the sole authority for completed output.
+            if settled.is_none() {
+                let mut sections = info.sections.clone();
+                sections.retain(|section| section.kind != SectionKind::Output);
+                if state == ActivityState::Running
+                    && let Some(content) = conversation
+                        .activities
+                        .get(id)
+                        .and_then(|activity| activity.latest.as_ref())
+                        .and_then(|latest| latest.get("content"))
+                        .and_then(|content| content.as_array())
+                {
+                    let blocks = content
+                        .iter()
+                        .map(|block| match block["type"].as_str() {
+                            Some("text") => ContentBlock::Text(
+                                block["text"].as_str().unwrap_or_default().into(),
+                            ),
+                            Some("image") => ContentBlock::Image {
+                                mime_type: block["mimeType"].as_str().map(str::to_owned),
+                                data: block["data"].as_str().map(str::to_owned),
+                            },
+                            _ => ContentBlock::Unknown(block.clone()),
+                        })
+                        .collect::<Vec<_>>();
+                    sections.push(DetailSection {
+                        kind: SectionKind::Output,
+                        sources: info.sections[0].sources.clone(),
+                        contents: Content::blocks(
+                            &blocks,
+                            matches!(info.label.as_deref(), Some("bash" | "Bash" | "exec")),
+                        ),
+                    });
+                }
+                if sections != info.sections {
+                    info.sections = sections;
+                    changed.push(*index);
+                }
+            }
+            if info.state != Some(state) || info.timing != timing {
                 info.state = Some(state);
+                info.timing = timing;
                 changed.push(*index);
             }
         }
@@ -1594,10 +1688,17 @@ impl Presentation {
                 matches!(activity.kind, ActivityKind::Tool | ActivityKind::Bash)
             })
         };
-        self.observed_phase.as_ref() != Some(conversation.phase)
+        conversation
+            .tool_timings
+            .map_or(!self.observed_tool_timings.is_empty(), |timings| {
+                timings != &self.observed_tool_timings
+            })
+            || self.observed_phase.as_ref() != Some(conversation.phase)
             || self.observed_tool_states.len() != activities().count()
-            || activities()
-                .any(|(id, activity)| self.observed_tool_states.get(id) != Some(&activity.state))
+            || activities().any(|(id, activity)| {
+                self.observed_tool_states.get(id) != Some(&activity.state)
+                    || self.observed_tool_outputs.get(id) != Some(&activity.latest)
+            })
     }
 
     fn tool_state(

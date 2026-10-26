@@ -1,8 +1,9 @@
+use std::rc::Rc;
+
 use minipi_i18n::{
     I18n,
     message::{MessageId, UiValue},
 };
-use std::rc::Rc;
 #[derive(Clone, Debug)]
 pub enum FilesText {
     PanelHeading,

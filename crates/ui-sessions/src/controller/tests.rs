@@ -3,29 +3,34 @@ mod no_prompt_fixture;
 mod owner;
 mod runtime;
 mod settings;
-use crate::pi::runtime::{RuntimeEvent, RuntimeEventKind};
-use gpui_kit::{Entity, ParentElement as _};
-use serde_json::Value;
-use std::cell::{Cell, RefCell};
-use std::path::Path;
-use std::rc::Rc;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::{
+    cell::{Cell, RefCell},
+    path::Path,
+    rc::Rc,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 
-use gpui_kit::{Context, IntoElement, Render, TestAppContext, VisualTestContext, Window, div};
-use serde_json::json;
+use driver::TestController;
+use gpui_kit::{
+    Context, Entity, IntoElement, ParentElement as _, Render, TestAppContext, VisualTestContext,
+    Window, div,
+};
+use minipi_backend::sessions::service::MAX_START_RETRIES;
+use runtime::FakeRuntime;
+use serde_json::{Value, json};
 
 use super::{
     CommandFeedback, DrainResult, EVENT_BUDGET, EVENT_QUOTA, OpenResult, SessionController,
 };
-use crate::domain::{ConversationPhase, DiagnosticOrigin, RuntimeState, SessionId, TimelineItem};
-use crate::pi::protocol::{DecodedRecord, ExtensionMethod, ExtensionRequest, PiEvent, RpcResponse};
-use crate::pi::runtime::{RuntimeCommandError, RuntimeStopOutcome};
-use crate::resource::{ClosePhase, CloseRequest, ComposerMode, SessionResource, StopDirective};
-use driver::TestController;
-use minipi_backend::sessions::service::MAX_START_RETRIES;
-
-use runtime::FakeRuntime;
+use crate::{
+    domain::{ConversationPhase, DiagnosticOrigin, RuntimeState, SessionId, TimelineItem},
+    pi::{
+        protocol::{DecodedRecord, ExtensionMethod, ExtensionRequest, PiEvent, RpcResponse},
+        runtime::{RuntimeCommandError, RuntimeEvent, RuntimeEventKind, RuntimeStopOutcome},
+    },
+    resource::{ClosePhase, CloseRequest, ComposerMode, SessionResource, StopDirective},
+};
 
 struct Harness {
     panels: Vec<Entity<crate::panel::SessionPanel>>,
@@ -450,13 +455,12 @@ fn replace_generation(probe: &Probe, cx: &mut VisualTestContext, id: &SessionId)
 
 #[cfg(test)]
 mod performance {
+    use gpui_kit::{AppContext as _, component::dock::BasePanel as _, test::TestWindowExt as _};
+
     use super::{
         Duration, EVENT_QUOTA, Instant, PiEvent, SessionId, TestAppContext, VisualTestContext,
         attach, drain_all, generation, json, open, pi_event, probe, resource_entity, run_next_job,
     };
-    use gpui_kit::AppContext as _;
-    use gpui_kit::component::dock::BasePanel as _;
-    use gpui_kit::test::TestWindowExt as _;
     include!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/session_performance_fixture.rs"

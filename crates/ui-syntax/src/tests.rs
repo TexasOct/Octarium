@@ -1,7 +1,9 @@
-use super::{ResourceKind, ResourceRegistry, parsing::parse};
-use gpui_kit::base::input::Rope;
 use std::{path::Path, sync::Arc};
+
+use gpui_kit::base::input::Rope;
 use syntect::highlighting::Highlighter;
+
+use super::{ResourceKind, ResourceRegistry, parsing::parse};
 
 #[test]
 fn bundled_resources_link_and_cover_first_languages() {

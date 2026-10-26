@@ -1,9 +1,11 @@
+use std::{path::PathBuf, sync::Arc};
+
+use minipi_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition};
+
 use crate::{
     files::{FileFingerprint, LineEnding, SaveTarget},
     identity::*,
 };
-use minipi_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition};
-use std::{path::PathBuf, sync::Arc};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ModelChoice {

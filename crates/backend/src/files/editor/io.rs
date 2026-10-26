@@ -10,11 +10,15 @@
 //! closed, a tab closed and reopened, a newer save started — is discarded
 //! instead of overwriting current state.
 
-use crate::domain::workspace::{WorkspaceFileId, WorkspaceId};
-use crate::files::resource::{FileLoadRequest, FileSaveRequest, FileSaveTarget, FileStatRequest};
-use crate::files::service::{
-    EditableText, FileFingerprint, FileOperationError, WorkspaceError, WorkspaceService,
-    encode_line_endings,
+use crate::{
+    domain::workspace::{WorkspaceFileId, WorkspaceId},
+    files::{
+        resource::{FileLoadRequest, FileSaveRequest, FileSaveTarget, FileStatRequest},
+        service::{
+            EditableText, FileFingerprint, FileOperationError, WorkspaceError, WorkspaceService,
+            encode_line_endings,
+        },
+    },
 };
 
 /// One unit of background filesystem work.

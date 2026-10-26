@@ -1,7 +1,10 @@
-use super::*;
-use minipi_domain::workspace::{WorkspaceId, WorkspacePanelPayload};
-use minipi_domain::{SessionId, SessionSummary};
+use minipi_domain::{
+    SessionId, SessionSummary,
+    workspace::{WorkspaceId, WorkspacePanelPayload},
+};
 use minipi_ui_app::client::*;
+
+use super::*;
 #[test]
 fn initial_readback_preserves_slots_but_only_seeds_owned_saved_history() {
     use minipi_domain::workspace::*;

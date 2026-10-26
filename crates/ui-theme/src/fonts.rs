@@ -1,6 +1,5 @@
 //! App-owned font preferences shared by retained UI surfaces.
-use gpui_kit::component::Theme;
-use gpui_kit::{App, Global, SharedString};
+use gpui_kit::{App, Global, SharedString, component::Theme};
 pub use minipi_domain::settings::fonts::{FontPreferences, FontTarget};
 
 struct Fonts {

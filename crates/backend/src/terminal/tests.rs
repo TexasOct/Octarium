@@ -1,5 +1,6 @@
-use super::*;
 use std::path::PathBuf;
+
+use super::*;
 
 fn fixture() -> (tempfile::TempDir, Arc<TerminalRuntime>) {
     let home = tempfile::tempdir().unwrap();

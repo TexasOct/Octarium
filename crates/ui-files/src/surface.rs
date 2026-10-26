@@ -1,4 +1,11 @@
 //! Opaque retained Files owner. Physical panel placement belongs to the host.
+use std::{collections::BTreeMap, rc::Rc, sync::Arc};
+
+use gpui_kit::{
+    AnyView, App, AppContext as _, Context, Entity, IntoElement, Render, Subscription, Task, Window,
+};
+use minipi_domain::workspace::{IdentityError, WorkspaceFileId, WorkspaceId};
+
 use crate::{
     FilesNavigator, WorkspaceService,
     client::{CloseState, DraftPersisted, EditorStatus, FileIntent, FilePolicyFactory},
@@ -7,11 +14,6 @@ use crate::{
         batch::{DraftBatch, DraftBatchJob},
     },
 };
-use gpui_kit::{
-    AnyView, App, AppContext as _, Context, Entity, IntoElement, Render, Subscription, Task, Window,
-};
-use minipi_domain::workspace::{IdentityError, WorkspaceFileId, WorkspaceId};
-use std::{collections::BTreeMap, rc::Rc, sync::Arc};
 
 #[derive(Clone)]
 pub struct FilesSurface {

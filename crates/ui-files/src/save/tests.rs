@@ -1,5 +1,6 @@
-use super::SaveActiveFile;
 use gpui_kit::Action;
+
+use super::SaveActiveFile;
 
 #[test]
 fn save_action_preserves_registered_name_and_json_construction() {

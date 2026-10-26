@@ -1,11 +1,13 @@
 //! Saved-history read results for clients that retain presentation state.
+use std::path::PathBuf;
+
+use minipi_domain::session::{history::HistoryBatch, subagents::observation::RetainedObservation};
+
 use crate::{
     commands::{ModelChoice, ThinkingChoice},
     files::FileFingerprint,
     identity::SessionKey,
 };
-use minipi_domain::session::{history::HistoryBatch, subagents::observation::RetainedObservation};
-use std::path::PathBuf;
 
 /// Physical history candidates before catalog-dependent display resolution.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

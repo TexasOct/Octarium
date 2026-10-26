@@ -8,16 +8,16 @@ mod registry;
 mod snapshot;
 mod window;
 
-pub use window::{WindowCloseRequest, WindowCloseSink, WindowHost, WindowSpec};
-
 pub use close::{CloseRequest, CloseResolution, CloseSink};
-pub use dock::DockHost;
-pub use dock::center_placeholder_card;
-pub use dock::placeholder::PlaceholderPanel as UnavailablePanel;
-pub use dock::restore::{RestoreOutcome, RestoreReport, RestoreRequest};
-pub use dock::skin::{DockAction, DockActions, MaterialDockSkin};
-pub use dock::strip::DockTabStrip;
+pub use dock::{
+    DockHost, center_placeholder_card,
+    placeholder::PlaceholderPanel as UnavailablePanel,
+    restore::{RestoreOutcome, RestoreReport, RestoreRequest},
+    skin::{DockAction, DockActions, MaterialDockSkin},
+    strip::DockTabStrip,
+};
 pub use identity::{HostScope, PanelKey, PanelKind};
 pub use panel::{PanelPresentation, PanelRegistration};
 pub use registry::{PanelFactory, PanelRegistry};
 pub use snapshot::{dock_from_gpui, dock_to_gpui, encode_panel_state};
+pub use window::{WindowCloseRequest, WindowCloseSink, WindowHost, WindowSpec};

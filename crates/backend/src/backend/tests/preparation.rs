@@ -1,20 +1,26 @@
 //! Preparation failure preserves the original work; successful preparation
 //! records its own mutations without reacquiring a contended runtime mutex.
+use std::{
+    sync::{Arc, mpsc},
+    time::Duration,
+};
+
+use minipi_api::{Backend, CommandResult, SessionKey};
+
 use super::{
     Command, ErrorCode, Harness, RequestPoll, admit_test_prompt, editor_arrival, harness,
     local_catalog, open_and_attach, public_snapshot,
 };
-use minipi_api::{Backend, CommandResult, SessionKey};
-use std::sync::{Arc, mpsc};
-use std::time::Duration;
 
 #[test]
 fn final_captured_registry_removal_after_original_stop_and_client_ack() {
-    use crate::persistence::{
-        CapturedClientWorkspaceRemoval, ClientNavigation, ClientPreferenceCoordinator,
-        ClientPreferenceStore, ClientWorkspaceRemoval, SplitStorePaths,
+    use crate::{
+        persistence::{
+            CapturedClientWorkspaceRemoval, ClientNavigation, ClientPreferenceCoordinator,
+            ClientPreferenceStore, ClientWorkspaceRemoval, SplitStorePaths,
+        },
+        workspaces::CapturedRegistryRemoval,
     };
-    use crate::workspaces::CapturedRegistryRemoval;
     for mutation in ["unchanged", "replacement", "aba", "deadline"] {
         let mut h = harness();
         let live = open_and_attach(&mut h, "late-original-live");

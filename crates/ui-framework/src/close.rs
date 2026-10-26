@@ -4,9 +4,12 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use gpui_kit::{
+    App, Entity, SharedString, WeakEntity, Window,
+    component::dock::{BasePanelView, DockArea, PanelId, PanelState},
+};
+
 use crate::{HostScope, PanelKey};
-use gpui_kit::component::dock::{BasePanelView, DockArea, PanelId, PanelState};
-use gpui_kit::{App, Entity, SharedString, WeakEntity, Window};
 
 pub(crate) type Removal = dyn Fn(&Entity<DockArea>, &mut Window, &mut App) + Send + Sync;
 pub type CloseSink = dyn Fn(CloseRequest, &mut Window, &mut App) + Send + Sync;

@@ -1,9 +1,12 @@
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+use minipi_domain::workspace::{IdentityError, WorkspaceFileId, WorkspaceId};
 
 use crate::ports::{WorkspaceError, WorkspaceNode};
-use minipi_domain::workspace::{IdentityError, WorkspaceFileId, WorkspaceId};
 
 static NEXT_TREE_TOKEN: AtomicU64 = AtomicU64::new(1);
 

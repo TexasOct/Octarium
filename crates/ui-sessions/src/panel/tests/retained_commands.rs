@@ -1,17 +1,17 @@
 //! Desktop text commands through the production panel and stock Root.
-use super::{SessionPanel, SessionResource, activate, summary};
-use crate::domain::TimelineItem;
-use crate::pi::protocol::normalize_message;
-use crate::resource::fixture::PresentationSource;
-use gpui_kit::base::TextSelection;
-use gpui_kit::component::Root;
-use gpui_kit::test::TestWindowExt as _;
+use std::{cell::RefCell, rc::Rc};
+
 use gpui_kit::{
     AppContext as _, Bounds, ClipboardItem, Entity, MouseButton, Pixels, Point, TestAppContext,
-    VisualTestContext, point, px, size,
+    VisualTestContext, base::TextSelection, component::Root, point, px, size,
+    test::TestWindowExt as _,
 };
 use serde_json::json;
-use std::{cell::RefCell, rc::Rc};
+
+use super::{SessionPanel, SessionResource, activate, summary};
+use crate::{
+    domain::TimelineItem, pi::protocol::normalize_message, resource::fixture::PresentationSource,
+};
 
 #[cfg(target_os = "macos")]
 const SELECT_ALL: &str = "cmd-a";

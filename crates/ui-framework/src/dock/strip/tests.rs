@@ -1,11 +1,11 @@
-use super::center_tabs_node;
-use gpui_kit::component::dock::{
-    BasePanel, DockArea, DockLayout, DockPlacement, Panel, PanelEvent,
-};
 use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render,
-    TestAppContext, Window, div,
+    TestAppContext, Window,
+    component::dock::{BasePanel, DockArea, DockLayout, DockPlacement, Panel, PanelEvent},
+    div,
 };
+
+use super::center_tabs_node;
 
 struct Page(FocusHandle);
 impl EventEmitter<PanelEvent> for Page {}

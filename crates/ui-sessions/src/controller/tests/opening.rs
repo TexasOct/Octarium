@@ -1,13 +1,19 @@
+use std::sync::{Arc, Mutex};
+
+use minipi_api::commands::{ModelChoice, SettingsIntent, ThinkingChoice};
+use serde_json::json;
+
 use super::{
     Probe, SessionId, TestAppContext, VisualTestContext, WorkerCell, attach, generation, open,
     probe, probe_with_reader, resource_entity, response_event, run_jobs, run_next_job, summary,
 };
-use crate::domain::{DiagnosticOrigin, TimelineItem};
-use crate::pi::offline::{OfflineReader, OfflineSettings};
-use crate::pi::protocol::{ModelIdentity, ThinkingLevel, decode_model};
-use minipi_api::commands::{ModelChoice, SettingsIntent, ThinkingChoice};
-use serde_json::json;
-use std::sync::{Arc, Mutex};
+use crate::{
+    domain::{DiagnosticOrigin, TimelineItem},
+    pi::{
+        offline::{OfflineReader, OfflineSettings},
+        protocol::{ModelIdentity, ThinkingLevel, decode_model},
+    },
+};
 
 /// Deterministic catalog reader for the whole fixture lifetime.
 fn catalog_reader(settings: OfflineSettings) -> OfflineReader {

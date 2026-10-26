@@ -1,15 +1,21 @@
-use super::{ClientPreferenceStore, ClientPreferences};
-use crate::persistence::{
-    BackendStateV1, ClientPreferenceCoordinator, ClientStateV4, DraftStore, MigrationRequest,
-    UiMetadataStore, UiStateV3, migrate, paths_for_metadata_store,
-};
-use crate::workspaces::dock::{
-    PanelSnapshot, PanelSnapshotInfo, WorkspaceSnapshot, encode_panel_snapshot,
-};
-use minipi_domain::SessionId;
-use minipi_domain::settings::appearance::{AppearancePreference, ThemePreset};
-use minipi_domain::workspace::{ProjectId, ProjectMetadata, WorkspacePanelPayload};
 use std::time::Duration;
+
+use minipi_domain::{
+    SessionId,
+    settings::appearance::{AppearancePreference, ThemePreset},
+    workspace::{ProjectId, ProjectMetadata, WorkspacePanelPayload},
+};
+
+use super::{ClientPreferenceStore, ClientPreferences};
+use crate::{
+    persistence::{
+        BackendStateV1, ClientPreferenceCoordinator, ClientStateV4, DraftStore, MigrationRequest,
+        UiMetadataStore, UiStateV3, migrate, paths_for_metadata_store,
+    },
+    workspaces::dock::{
+        PanelSnapshot, PanelSnapshotInfo, WorkspaceSnapshot, encode_panel_snapshot,
+    },
+};
 
 #[test]
 fn workspace_and_preference_patches_coalesce_in_either_order() {

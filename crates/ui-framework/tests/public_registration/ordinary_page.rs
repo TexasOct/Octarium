@@ -1,14 +1,16 @@
-use gpui_kit::component::{Root, button::Button};
-use gpui_kit::test::TestWindowExt as _;
+use std::sync::{Arc, Mutex};
+
 use gpui_kit::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Styled as _, TestAppContext, Window, div,
+    IntoElement, ParentElement as _, Render, Styled as _, TestAppContext, Window,
+    component::{Root, button::Button},
+    div,
+    test::TestWindowExt as _,
 };
 use minipi_ui_framework::{
     DockActions, DockHost, PanelKey, PanelKind, PanelPresentation, PanelRegistration,
     PanelRegistry, RestoreOutcome,
 };
-use std::sync::{Arc, Mutex};
 
 struct Page {
     focus: FocusHandle,

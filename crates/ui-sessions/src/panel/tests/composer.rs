@@ -1,9 +1,9 @@
+use gpui_kit::test::TestWindowExt as _;
+
 use super::{
     Cell, ComposerMode, DraftSlot, Rc, RefCell, RuntimeState, SubmitSink, TestAppContext, activate,
     focus_composer, paint, setup, setup_source, visible_draft,
 };
-
-use gpui_kit::test::TestWindowExt as _;
 
 #[gpui_kit::test]
 fn focused_enter_queue_and_multiline_paste_use_existing_sink(cx: &mut TestAppContext) {
@@ -39,8 +39,7 @@ fn focused_enter_queue_and_multiline_paste_use_existing_sink(cx: &mut TestAppCon
 fn send_hover_shortcuts_keep_accessible_labels_in_both_locales_and_queue_modes(
     cx: &mut TestAppContext,
 ) {
-    use crate::domain::settings::locale::SupportedLocale;
-    use crate::i18n::message::MessageId;
+    use crate::{domain::settings::locale::SupportedLocale, i18n::message::MessageId};
     let (mut presentation_source, resource, panel, cx) = setup_source(cx, 0);
     activate(&panel, true, cx);
     focus_composer(&panel, cx);
@@ -625,4 +624,61 @@ fn idle_send_stays_visible_but_blank_drafts_cannot_submit(cx: &mut TestAppContex
         window.click("session-composer-send", cx);
     });
     assert_eq!(submitted.borrow().as_slice(), ["   send this"]);
+}
+
+#[gpui_kit::test]
+fn stop_uses_runtime_eligibility_and_stopping_rejects_duplicate_clicks(cx: &mut TestAppContext) {
+    let (mut source, resource, panel, cx) = setup_source(cx, 0);
+    let stops = Rc::new(Cell::new(0));
+    let received = stops.clone();
+    panel.update(cx, |panel, _| {
+        panel.set_stop_sink(Rc::new(move |_, _| received.set(received.get() + 1)));
+    });
+    activate(&panel, true, cx);
+    source.resource.conversation_mut().phase = crate::domain::ConversationPhase::Streaming;
+    source.publish(&resource, cx);
+    paint(&panel, cx);
+    cx.update(|window, _| assert!(window.try_find("session-stop").is_none()));
+    source.resource.set_runtime_state(RuntimeState::Running);
+    source.publish(&resource, cx);
+    paint(&panel, cx);
+    cx.update(|window, cx| {
+        assert_eq!(
+            window.find("session-stop").label(),
+            Some("Stop active work")
+        );
+        let rem = window.rem_size();
+        assert_eq!(
+            window.find("session-stop").bounds().size,
+            gpui_kit::size(rem * 2., rem * 2.)
+        );
+        assert_eq!(
+            window.find("session-stop-icon").bounds().size,
+            gpui_kit::size(rem * 1.125, rem * 1.125)
+        );
+        window.click("session-stop", cx);
+    });
+    assert_eq!(stops.get(), 1);
+    source.resource.set_runtime_state(RuntimeState::Stopping);
+    source.publish(&resource, cx);
+    cx.run_until_parked();
+    for _ in 0..3 {
+        paint(&panel, cx);
+    }
+    cx.update(|window, cx| {
+        assert_eq!(resource.read(cx).runtime_state(), &RuntimeState::Stopping);
+        // Kit's stock Button blocks disabled events without projecting an
+        // accessibility disabled flag; prove admission by the actual callback.
+        window.hover("session-stop", cx);
+        window.click("session-stop", cx);
+    });
+    assert_eq!(
+        stops.get(),
+        1,
+        "disabled Stop must not emit another command"
+    );
+    source.resource.set_runtime_state(RuntimeState::Idle);
+    source.publish(&resource, cx);
+    paint(&panel, cx);
+    cx.update(|window, _| assert!(window.try_find("session-stop").is_none()));
 }

@@ -1,14 +1,24 @@
-use super::*;
-use crate::domain::SessionId;
-use crate::domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
-use crate::persistence::UiStateV3;
-use crate::pi::history::saved::RecordedSelection;
-use crate::pi::protocol::ExtensionUiResponse;
-use crate::pi::runtime::{RuntimeCommandError, RuntimeEvent, RuntimeStatus, RuntimeStopOutcome};
-use crate::sessions::RuntimeAdapter;
+use std::sync::{
+    Arc, Condvar, Mutex,
+    atomic::{AtomicUsize, Ordering},
+};
+
 use minipi_api::{Command, CommandResult, Query, QueryResult, RequestPoll};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+
+use super::*;
+use crate::{
+    domain::{
+        SessionId,
+        workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId},
+    },
+    persistence::UiStateV3,
+    pi::{
+        history::saved::RecordedSelection,
+        protocol::ExtensionUiResponse,
+        runtime::{RuntimeCommandError, RuntimeEvent, RuntimeStatus, RuntimeStopOutcome},
+    },
+    sessions::RuntimeAdapter,
+};
 
 struct DormantRuntime;
 impl RuntimeAdapter for DormantRuntime {

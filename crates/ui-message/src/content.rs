@@ -1,11 +1,16 @@
 //! Complete detail payloads, formatted once during presentation projection.
-use crate::domain::MarkerKind;
-use crate::domain::session::message::{ContentBlock, MessageRole};
-use base64::Engine as _;
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{IntoElement, ParentElement as _, SharedString, Styled as _, div};
-use serde_json::Value;
 use std::sync::Arc;
+
+use base64::Engine as _;
+use gpui_kit::{
+    IntoElement, ParentElement as _, SharedString, Styled as _, div, prelude::FluentBuilder as _,
+};
+use serde_json::Value;
+
+use crate::domain::{
+    MarkerKind,
+    session::message::{ContentBlock, MessageRole},
+};
 
 #[cfg(any(test, feature = "test-support"))]
 static IMAGE_DECODES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);

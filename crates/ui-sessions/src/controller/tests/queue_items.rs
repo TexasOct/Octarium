@@ -1,11 +1,12 @@
-use super::super::{QueueAction, QueueTarget};
+use minipi_api::identity::{QueueItemId, RuntimeLease};
+use minipi_domain::session::PromptImage;
+
 use super::{
+    super::{QueueAction, QueueTarget},
     ComposerMode, Instant, Probe, RuntimeCommandError, SessionId, TestAppContext,
     VisualTestContext, attach, generation, json, open, pi_event, probe, push_event,
     resource_entity, response_event, run_jobs, settle_backend as drain_all,
 };
-use minipi_api::identity::{QueueItemId, RuntimeLease};
-use minipi_domain::session::PromptImage;
 
 fn image(data: &str) -> PromptImage {
     PromptImage {

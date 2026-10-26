@@ -1,10 +1,13 @@
+use serde_json::{Value, json};
+
 use super::super::{
     DecodedPanelPayload, MAX_PANEL_PAYLOAD_BYTES, PanelPayloadError, PanelPayloadWire,
     WorkspacePanelPayload, decode_panel_payload, encode_panel_payload,
 };
-use crate::SessionId;
-use crate::workspace::{WorkspaceFileId, WorkspaceTerminalId};
-use serde_json::{Value, json};
+use crate::{
+    SessionId,
+    workspace::{WorkspaceFileId, WorkspaceTerminalId},
+};
 
 #[test]
 fn panel_payload_wire_preserves_known_encoding_and_path_normalization() {

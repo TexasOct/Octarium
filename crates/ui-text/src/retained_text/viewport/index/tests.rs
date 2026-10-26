@@ -1,5 +1,6 @@
-use super::*;
 use gpui_kit::{AppContext as _, ParentElement as _, TestAppContext, div};
+
+use super::*;
 
 #[gpui_kit::test]
 fn original_bytes_and_every_public_shaped_glyph_keep_wrap_baselines_and_fonts(
@@ -39,6 +40,8 @@ fn original_bytes_and_every_public_shaped_glyph_keep_wrap_baselines_and_fonts(
                         assert_eq!(indexed.id, shaped.id);
                         assert_eq!(indexed.size, line.font_size());
                         assert_eq!(indexed.emoji, shaped.is_emoji);
+                        assert_eq!(indexed.byte, physical.source.start + shaped.index);
+                        assert!(source.is_char_boundary(indexed.byte));
                         glyph_ix += 1;
                     }
                 }
@@ -56,6 +59,24 @@ fn original_bytes_and_every_public_shaped_glyph_keep_wrap_baselines_and_fonts(
             assert!(prepared.visible_rows(full, outside).is_empty());
         }
     });
+}
+
+#[test]
+fn foreground_lookup_uses_original_utf8_bytes_and_literal_gaps() {
+    let default = gpui_kit::Hsla::default();
+    let accent = gpui_kit::Hsla { a: 0.5, ..default };
+    let colors: minipi_ui_syntax::ForegroundHighlights = vec![(
+        3..9,
+        gpui_kit::HighlightStyle {
+            color: Some(accent),
+            ..Default::default()
+        },
+    )]
+    .into();
+    assert_eq!(glyph_color(0, default, &colors), default);
+    assert_eq!(glyph_color(3, default, &colors), accent);
+    assert_eq!(glyph_color(8, default, &colors), accent);
+    assert_eq!(glyph_color(9, default, &colors), default);
 }
 
 struct TestHost;

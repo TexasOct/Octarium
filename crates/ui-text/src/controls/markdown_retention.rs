@@ -1,13 +1,13 @@
-//! Work-count evidence for the stable Markdown document state. A settled body
-//! must not rebuild its parser state on ordinary redraws; a real source change
-//! invalidates it exactly once.
-use gpui_kit::component::StyledExt as _;
-use gpui_kit::test::TestWindowExt as _;
+//! Lifecycle and work-count evidence for retained Markdown. Stable redraws
+//! must not accumulate renderer captures, and unmounting must release them.
+//! A real source change invalidates the document state exactly once.
+use std::{cell::RefCell, rc::Rc};
+
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, TestAppContext, VisualTestContext, Window, div, px,
+    Render, SharedString, Styled as _, TestAppContext, VisualTestContext, Window,
+    component::StyledExt as _, div, prelude::FluentBuilder as _, px, test::TestWindowExt as _,
 };
-use std::{cell::RefCell, rc::Rc};
 
 struct Host {
     source: SharedString,
@@ -81,6 +81,111 @@ fn replace(host: &Entity<Host>, source: &str, cx: &mut VisualTestContext) {
     draw(cx);
 }
 
+struct LifecycleHost {
+    mounted: Option<(crate::TextDocument, crate::markdown::FileOpenHost)>,
+}
+
+impl Render for LifecycleHost {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tokens = crate::theme::MaterialTokens::current(cx);
+        div()
+            .id("markdown-lifecycle-host")
+            .v_flex()
+            .w(px(400.))
+            .min_w_0()
+            .when_some(self.mounted.as_ref(), |body, (document, file_host)| {
+                body.child(document.render_markdown(
+                    &tokens,
+                    "Menlo".into(),
+                    Some(file_host.clone()),
+                    crate::theme::typography::BODY_MEDIUM,
+                ))
+            })
+    }
+}
+
+#[gpui_kit::test]
+fn unmount_releases_markdown_file_host(cx: &mut TestAppContext) {
+    check_markdown_file_host_lifecycle(
+        cx,
+        "- first **item**\n- second [file](src/lib.rs)\n".to_owned(),
+        "markdown-lifecycle-probe",
+        false,
+    );
+}
+
+#[gpui_kit::test]
+fn unmount_releases_chunked_markdown_file_host(cx: &mut TestAppContext) {
+    let source = (0..80)
+        .map(|index| {
+            format!("## Section {index}\n\n- first **item**\n  - nested [file](src/lib.rs)\n\n")
+        })
+        .collect();
+    check_markdown_file_host_lifecycle(cx, source, "chunked-markdown-lifecycle-probe", true);
+}
+
+fn check_markdown_file_host_lifecycle(
+    cx: &mut TestAppContext,
+    source: String,
+    owner: &'static str,
+    chunked: bool,
+) {
+    crate::init_themed_app(cx);
+    let open: crate::markdown::FileOpenSink = std::sync::Arc::new(|_, _, _| true);
+    let released = std::sync::Arc::downgrade(&open);
+    let file_host = crate::markdown::FileOpenHost {
+        label: "Open file".into(),
+        open,
+        anchor: None,
+    };
+    let captured = Rc::new(RefCell::new(None));
+    let capture = captured.clone();
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        let host = cx.new(|_| LifecycleHost {
+            mounted: Some((crate::TextDocument::new(owner, source.into()), file_host)),
+        });
+        *capture.borrow_mut() = Some(host.clone());
+        gpui_kit::component::Root::new(host, window, cx)
+    });
+    let host = captured.borrow_mut().take().unwrap();
+    draw(cx);
+    cx.update(|window, _| {
+        assert!(
+            window.find(owner).visible(),
+            "the document must be rendered"
+        );
+    });
+    if chunked {
+        let geometry = crate::markdown::chunk_geometry_for(owner)
+            .expect("the long document must exercise the chunk renderer");
+        assert!(geometry.heights.len() > 1);
+    }
+    assert!(
+        released.upgrade().is_some(),
+        "the document must own its file host while mounted"
+    );
+    let mounted_references = released.strong_count();
+    for _ in 0..8 {
+        host.update(cx, |_, cx| cx.notify());
+        draw(cx);
+        assert_eq!(
+            released.strong_count(),
+            mounted_references,
+            "stable Markdown redraws must not accumulate file host captures"
+        );
+    }
+
+    host.update(cx, |host, cx| {
+        host.mounted = None;
+        cx.notify();
+    });
+    draw(cx);
+    assert!(
+        released.upgrade().is_none(),
+        "unmounted Markdown must release its file host, including extension renderer captures"
+    );
+}
+
 #[gpui_kit::test]
 fn stable_source_does_not_replace_document_state_after_warm_up(cx: &mut TestAppContext) {
     let source =
@@ -149,11 +254,12 @@ fn equal_bytes_adopt_new_source_allocation_once(cx: &mut TestAppContext) {
 fn copy_code(index: usize, cx: &mut VisualTestContext) -> String {
     let bounds = cx.update(|window, _| {
         window
-            .find(format!("retention-probe-markdown-{index}"))
+            .find(format!("retention-probe-code-{index}-text"))
             .bounds()
     });
-    let start = gpui_kit::point(bounds.left() + px(8.), bounds.top() + px(8.));
-    let end = gpui_kit::point(bounds.right() - px(8.), bounds.bottom() - px(8.));
+    // Drag inside the retained text, not inside the code card's padding.
+    let start = gpui_kit::point(bounds.left() + px(1.), bounds.top() + px(1.));
+    let end = gpui_kit::point(bounds.right() - px(1.), bounds.bottom() - px(1.));
     cx.simulate_mouse_down(
         start,
         gpui_kit::MouseButton::Left,

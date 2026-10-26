@@ -1,6 +1,7 @@
+use std::time::Duration;
+
 use super::super::{AppServices, StartupConfig};
 use crate::persistence::UiStateV3;
-use std::time::Duration;
 
 #[test]
 fn captured_session_override_reaches_actual_host_discovery() {

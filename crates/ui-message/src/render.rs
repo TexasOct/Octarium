@@ -1,11 +1,15 @@
 //! Shared rendering for an original information row, whether standalone or
 //! inside an action chain's retained viewport.
-use super::presentation::{DisplayBody, DisplayKey, DisplayRow, InformationKind};
-use super::{information, locale::SessionLocale};
-use crate::theme::MaterialTokens;
-use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::{App, IntoElement as _};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
+
+use gpui_kit::{App, IntoElement, component::ActiveTheme as _};
+
+use super::{
+    information,
+    locale::SessionLocale,
+    presentation::{DisplayBody, DisplayKey, DisplayRow, InformationKind},
+};
+use crate::theme::MaterialTokens;
 
 /// Presentation requests; the session host retains command and mutation authority.
 pub enum TranscriptEvent {
@@ -30,6 +34,7 @@ pub struct TranscriptInput<'a> {
     pub mount_revision: u64,
     pub detail_scrolls: &'a Rc<RefCell<HashMap<DisplayKey, gpui_kit::ScrollHandle>>>,
     pub row_render_observer: &'a Rc<RefCell<Option<super::stream_owner::RowRenderObserver>>>,
+    pub work_timer: Option<gpui_kit::Entity<super::work_time::WorkTimer>>,
     #[cfg(any(test, feature = "test-support"))]
     pub rendered_rows: Rc<RefCell<Vec<usize>>>,
 }
@@ -46,6 +51,7 @@ pub(crate) struct InformationRows {
     pub retry_enabled: bool,
     pub scrolls: Rc<RefCell<HashMap<DisplayKey, gpui_kit::ScrollHandle>>>,
     pub navigation: super::scroller::TranscriptScrollbarHandle,
+    pub tool_timers: HashMap<DisplayKey, gpui_kit::Entity<super::tool_time::ToolTimer>>,
 }
 
 impl InformationRows {
@@ -91,6 +97,10 @@ impl InformationRows {
             self.file_host.clone(),
             retry,
             scroll.map(|handle| self.navigation.for_handle(handle)),
+            self.tool_timers
+                .get(&key)
+                .cloned()
+                .map(IntoElement::into_any_element),
             move |_, _, cx| {
                 events(TranscriptEvent::ToggleInformation(key), cx);
             },
@@ -116,8 +126,15 @@ impl<'a> TranscriptInput<'a> {
             mount_revision,
             detail_scrolls,
             row_render_observer,
+            work_timer: None,
             #[cfg(any(test, feature = "test-support"))]
             rendered_rows: Default::default(),
         }
+    }
+
+    /// Mount the session's existing clock in the transcript's own scroll owner.
+    pub fn with_work_timer(mut self, timer: gpui_kit::Entity<super::work_time::WorkTimer>) -> Self {
+        self.work_timer = Some(timer);
+        self
     }
 }

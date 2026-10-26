@@ -1,7 +1,9 @@
 //! Shared typed targets from the maintained whole-document Definition walk.
-use super::Definitions;
-use gpui_kit::{SharedString, base::markdown_ast::Definition};
 use std::collections::BTreeMap;
+
+use gpui_kit::{SharedString, base::markdown_ast::Definition};
+
+use super::Definitions;
 #[path = "references/flow.rs"]
 mod flow;
 #[cfg(test)]

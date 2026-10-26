@@ -1,12 +1,16 @@
 //! Strict catalog checks intentionally bypass runtime recovery and fallback.
 
-use crate::catalog::{CHINESE_RESOURCE, ENGLISH_RESOURCE};
-use crate::message::{MessageId, UiValue};
-use crate::test_support::validate_keys;
+use std::collections::{BTreeMap, BTreeSet};
+
 use fluent_bundle::{FluentArgs, FluentBundle, FluentResource};
 use fluent_syntax::ast::{Entry, Expression, InlineExpression, Pattern, PatternElement};
 use minipi_domain::settings::locale::SupportedLocale;
-use std::collections::{BTreeMap, BTreeSet};
+
+use crate::{
+    catalog::{CHINESE_RESOURCE, ENGLISH_RESOURCE},
+    message::{MessageId, UiValue},
+    test_support::validate_keys,
+};
 
 type Variables = BTreeSet<String>;
 

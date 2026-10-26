@@ -1,12 +1,14 @@
 //! Late registration rebuilds the live tree without reordering retained views.
+use gpui_kit::{
+    TestAppContext,
+    component::dock::{DockArea, DockPlacement, PanelInfo, PanelState},
+};
+
 use crate::registration::PanelRegistry;
-use gpui_kit::TestAppContext;
-use gpui_kit::component::dock::{DockArea, DockPlacement, PanelInfo, PanelState};
 
 #[gpui_kit::test]
 fn late_registration_preserves_pointer_reorder(cx: &mut TestAppContext) {
-    use gpui_kit::AppContext as _;
-    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{AppContext as _, test::TestWindowExt as _};
     use minipi_domain::{
         SessionId,
         workspace::{WorkspacePanelPayload, WorkspaceTabKey},

@@ -1,8 +1,13 @@
-use crate::domain::RuntimeState;
-use crate::pi::protocol::{DecodedRecord, PiEvent, decode_record};
-use crate::pi::runtime::RuntimeEventKind;
-use crate::sessions::resource::tests::{event, resource};
 use serde_json::json;
+
+use crate::{
+    domain::RuntimeState,
+    pi::{
+        protocol::{DecodedRecord, PiEvent, decode_record},
+        runtime::RuntimeEventKind,
+    },
+    sessions::resource::tests::{event, resource},
+};
 
 #[test]
 fn background_message_starts_preserve_delivery_state_and_drafts() {

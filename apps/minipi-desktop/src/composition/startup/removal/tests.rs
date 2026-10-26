@@ -1,4 +1,3 @@
-use super::*;
 use minipi_backend::{
     app::{AppServices, StartupConfig},
     persistence::{UiMetadataStore, UiStateV3},
@@ -9,6 +8,8 @@ use minipi_ui_app::{
     client::{NativeWindowResources, StartupView},
     ports::StartupPort,
 };
+
+use super::*;
 
 fn fixture() -> (tempfile::TempDir, NativeStartupResources) {
     let directory = tempfile::tempdir().unwrap();

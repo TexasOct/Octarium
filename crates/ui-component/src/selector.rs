@@ -1,14 +1,18 @@
 //! Retained Kit Select controls. Feature owners supply authoritative values and commands.
-use gpui_kit::component::select::{Select, SelectDelegate, SelectEvent, SelectItem, SelectState};
-use gpui_kit::component::{Icon, IconName, IndexPath, StyledExt as _};
-use gpui_kit::prelude::FluentBuilder as _;
+use std::{cell::RefCell, rc::Rc};
+
 use gpui_kit::{
     AnyElement, App, AppContext as _, Entity, FocusHandle, Focusable as _, InteractiveElement as _,
     IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, TestSupportExt as _, Window, div, px,
+    Subscription, Task, TestSupportExt as _, Window,
+    component::{
+        Icon, IconName, IndexPath, StyledExt as _,
+        select::{Select, SelectDelegate, SelectEvent, SelectItem, SelectState},
+    },
+    div,
+    prelude::FluentBuilder as _,
 };
 use minipi_ui_theme::{self as theme, MaterialTokens};
-use std::{cell::RefCell, rc::Rc};
 
 #[derive(Default)]
 struct SelectTriggers(Vec<(gpui_kit::WindowId, gpui_kit::WeakFocusHandle, CloseSelector)>);
@@ -225,14 +229,14 @@ impl<V: Clone + PartialEq + 'static> SelectDelegate for Choices<V> {
                 div()
                     .id(format!("{}-marker", item.id))
                     .test_support()
-                    .w(px(20.))
+                    .w_5()
                     .flex_none()
                     .when(checked, |this| {
                         this.child(
                             div()
                                 .id(format!("{}-checked", item.id))
                                 .test_support()
-                                .child(Icon::new(IconName::Check).size(px(14.))),
+                                .child(Icon::new(IconName::Check).size_3p5()),
                         )
                     }),
             )
@@ -409,10 +413,10 @@ pub fn select<D: SelectDelegate + 'static>(
         .accessibility_label(label)
         .w_full()
         .min_w_0()
-        .h(theme::sizing::VALUE_CONTROL_HEIGHT)
-        .rounded(theme::shape::CONTROL)
-        .px(theme::spacing::MD)
-        .bg(tokens.surface_container_low)
+        .h_10()
+        .rounded(theme::shape::INPUT)
+        .px_3()
+        .bg(tokens.surface_container)
         .text_color(tokens.on_surface)
         .border_color(tokens.outline_variant)
 }

@@ -1,9 +1,12 @@
-use minipi_domain::session::conversation::{ConversationPhase, DiagnosticOrigin, TimelineItem};
-use minipi_domain::session::message::{ExtensionNotificationLevel, ExtensionRequest};
-use minipi_domain::session::projection::*;
+use std::time::Instant;
+
+use minipi_domain::session::{
+    conversation::{ConversationPhase, DiagnosticOrigin, TimelineItem},
+    message::{ExtensionNotificationLevel, ExtensionRequest},
+    projection::*,
+};
 use minipi_pi::protocol::{DecodedRecord, PiEvent, decode_record};
 use serde_json::json;
-use std::time::Instant;
 
 #[test]
 fn extension_notifications_project_to_typed_rows_not_diagnostics() {

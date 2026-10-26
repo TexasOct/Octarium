@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use minipi_backend::{
     app::{AppServices, StartupConfig},
     persistence::*,
@@ -7,7 +9,6 @@ use minipi_ui_app::{
     client::{ClientPreferencesWriter, ClientWriteEvent, ClientWriteEvents},
     ports::StartupPort,
 };
-use std::time::{Duration, Instant};
 
 #[test]
 fn actual_async_client_success_and_failure_drain_once_with_original_revision_and_error() {

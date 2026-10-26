@@ -4,17 +4,20 @@
 //! release interface until exact physical cleanup can supply its proof.
 //! RuntimeService's existing start/send paths are not yet wired to this module.
 
-use std::collections::HashSet;
-use std::fs::{self, File};
-use std::io::{BufRead, BufReader};
-use std::num::{NonZeroU64, NonZeroUsize};
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::{
+    collections::HashSet,
+    fs::{self, File},
+    io::{BufRead, BufReader},
+    num::{NonZeroU64, NonZeroUsize},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard},
+};
 
-use crate::domain::SessionId;
-use crate::pi::history::SessionHeaderWire;
-use minipi_api::identity::ResourceKey;
-use minipi_api::{BackendError, ErrorCode, ServiceId, SessionKey, WorkspaceKey};
+use minipi_api::{
+    BackendError, ErrorCode, ServiceId, SessionKey, WorkspaceKey, identity::ResourceKey,
+};
+
+use crate::{domain::SessionId, pi::history::SessionHeaderWire};
 
 /// Captured service and workspace identity, validated before admission.
 #[derive(Clone, Debug, Eq, PartialEq)]

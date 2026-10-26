@@ -1,12 +1,15 @@
-use super::setup_source;
-use super::{
-    Rc, RefCell, TestAppContext, activate, focus_composer, paint, setup, setup_ab, visible_draft,
-};
-use crate::domain::ConversationPhase;
-use crate::pi::protocol::{ThinkingLevel, decode_model};
-use crate::resource::fixture::PresentationSource;
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{Focusable as _, test::TestWindowExt as _};
 use serde_json::json;
+
+use super::{
+    Rc, RefCell, TestAppContext, activate, focus_composer, paint, setup, setup_ab, setup_source,
+    visible_draft,
+};
+use crate::{
+    domain::ConversationPhase,
+    pi::protocol::{ThinkingLevel, decode_model},
+    resource::fixture::PresentationSource,
+};
 
 fn model(provider: &str, id: &str, name: &str) -> crate::pi::protocol::AvailableModel {
     decode_model(json!({"provider":provider,"id":id,"name":name,"reasoning":true})).unwrap()
@@ -33,8 +36,8 @@ fn pointer_search_keyboard_confirm_escape_preserve_draft(cx: &mut TestAppContext
     use minipi_api::commands::SettingsIntent;
     let (mut source, resource, panel, cx) = setup_source(cx, 0);
     source.resource.settings.models = vec![
-        model("alpha", "same", "Alpha model"),
-        model("beta", "same", "Beta model"),
+        model("alpha", "same", "Shared model"),
+        model("beta", "same", "Shared model"),
     ];
     source.publish(&resource, cx);
     let intents = Rc::new(RefCell::new(Vec::new()));
@@ -86,6 +89,7 @@ fn pointer_search_keyboard_confirm_escape_preserve_draft(cx: &mut TestAppContext
     });
     // A refreshed catalog must preserve the user's active search and exclude
     // newly arrived nonmatching models without remounting the selector.
+    source.resource.settings.models[1] = model("beta", "same", "Renamed shared model");
     source
         .resource
         .settings
@@ -110,6 +114,13 @@ fn pointer_search_keyboard_confirm_escape_preserve_draft(cx: &mut TestAppContext
                 .try_find("session-model-option-4-beta-same")
                 .is_some()
         );
+    });
+    cx.update(|window, cx| {
+        assert_eq!(
+            window.find("session-model-option-4-beta-same").label(),
+            Some("beta / Renamed shared model (same)")
+        );
+        assert!(panel.read(cx).model_open);
     });
     cx.simulate_keystrokes("down enter");
     cx.run_until_parked();
@@ -166,7 +177,9 @@ fn pointer_search_keyboard_confirm_escape_preserve_draft(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
-fn pointer_confirmation_rechecks_busy_and_targets_originating_panel(cx: &mut TestAppContext) {
+fn pointer_confirmation_rechecks_settings_operation_and_targets_originating_panel(
+    cx: &mut TestAppContext,
+) {
     use minipi_api::commands::SettingsIntent;
     let (_, ra, rb, pa, pb, cx) = setup_ab(cx);
     let mut presentation_source =
@@ -194,6 +207,10 @@ fn pointer_confirmation_rechecks_busy_and_targets_originating_panel(cx: &mut Tes
     cx.run_until_parked();
     paint(&pa, cx);
     presentation_source.resource.conversation_mut().phase = ConversationPhase::Retrying;
+    presentation_source.resource.settings.begin(
+        crate::sessions::SettingsStage::Setting,
+        std::time::Instant::now(),
+    );
     presentation_source.publish(&ra, cx);
     cx.run_until_parked();
     paint(&pa, cx);
@@ -211,7 +228,7 @@ fn pointer_confirmation_rechecks_busy_and_targets_originating_panel(cx: &mut Tes
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
     }
-    presentation_source.resource.conversation_mut().phase = ConversationPhase::Settled;
+    presentation_source.resource.settings.operation = None;
     presentation_source.publish(&ra, cx);
     paint(&pa, cx);
     cx.update(|w, cx| w.within("ab-pane-a").click("session-model-context", cx));
@@ -226,6 +243,123 @@ fn pointer_confirmation_rechecks_busy_and_targets_originating_panel(cx: &mut Tes
             .any(|(id, i)| id.0 == "session-a" && matches!(i, SettingsIntent::Model(_)))
     );
     assert!(rb.read_with(cx, |r, _| r.settings().unwrap().confirmed.is_none()));
+}
+
+#[gpui_kit::test]
+fn active_work_allows_model_and_thinking_pointer_and_keyboard_changes(cx: &mut TestAppContext) {
+    use minipi_api::commands::{ModelChoice, SettingsIntent, ThinkingChoice};
+    let (mut source, resource, panel, cx) = setup_source(cx, 0);
+    source.resource.settings.models = vec![model("p", "a", "Model A"), model("p", "b", "Model B")];
+    source.resource.settings.local = Some(
+        crate::pi::protocol::decode_selection(json!({
+            "sessionId":"session-probe", "model":{"provider":"p","id":"a","name":"Model A","reasoning":true}, "thinkingLevel":"high"
+        }))
+        .unwrap(),
+    );
+    source.resource.settings.levels =
+        vec![ThinkingLevel::Off, ThinkingLevel::High, ThinkingLevel::Max];
+    source.resource.settings.levels_model = Some(model("p", "a", "Model A").identity());
+    source.publish(&resource, cx);
+    let intents = Rc::new(RefCell::new(Vec::new()));
+    let received = intents.clone();
+    panel.update(cx, |p, _| {
+        p.set_settings_sink(Rc::new(move |_, intent, _| {
+            received.borrow_mut().push(intent)
+        }))
+    });
+    activate(&panel, true, cx);
+    for phase in [
+        ConversationPhase::Streaming,
+        ConversationPhase::Retrying,
+        ConversationPhase::Compacting,
+    ] {
+        resource.update(cx, |r, _| {
+            r.drafts_mut().prompt = "prompt".into();
+            r.drafts_mut().steer = "steer".into();
+            r.drafts_mut().follow_up = "follow up".into();
+        });
+        paint(&panel, cx);
+        cx.update(|w, cx| w.click("session-model-context", cx));
+        cx.run_until_parked();
+        // Work beginning or changing phase while the popup is open must not
+        // invalidate its selection, unlike a concurrent settings operation.
+        source.resource.conversation_mut().phase = phase;
+        source
+            .resource
+            .set_runtime_state(crate::domain::RuntimeState::Running);
+        source.publish(&resource, cx);
+        cx.run_until_parked();
+        paint(&panel, cx);
+        cx.update(|w, cx| w.click("session-model-option-1-p-b", cx));
+        cx.run_until_parked();
+        assert_eq!(
+            intents.borrow().last(),
+            Some(&SettingsIntent::Model(ModelChoice {
+                provider: "p".into(),
+                id: "b".into()
+            }))
+        );
+        assert!(!panel.read_with(cx, |p, _| p.model_open));
+        assert_eq!(visible_draft(&panel, cx), "steer");
+        cx.update(|w, cx| {
+            assert!(
+                panel
+                    .read(cx)
+                    .composer_state
+                    .composer
+                    .read(cx)
+                    .focus_handle(cx)
+                    .is_focused(w)
+            )
+        });
+
+        paint(&panel, cx);
+        cx.update(|w, cx| w.click("session-model-context", cx));
+        cx.run_until_parked();
+        cx.update(|w, cx| w.input("Model B", cx));
+        cx.run_until_parked();
+        paint(&panel, cx);
+        let count = intents.borrow().len();
+        cx.simulate_keystrokes("down enter");
+        cx.run_until_parked();
+        assert_eq!(intents.borrow().len(), count + 1);
+        assert_eq!(
+            intents.borrow().last(),
+            Some(&SettingsIntent::Model(ModelChoice {
+                provider: "p".into(),
+                id: "b".into()
+            }))
+        );
+
+        paint(&panel, cx);
+        cx.update(|w, cx| w.click("session-thinking-level", cx));
+        cx.run_until_parked();
+        paint(&panel, cx);
+        cx.update(|w, cx| w.within("popup-menu").click(2usize, cx));
+        cx.run_until_parked();
+        assert_eq!(
+            intents.borrow().last(),
+            Some(&SettingsIntent::Thinking(ThinkingChoice("max".into())))
+        );
+        paint(&panel, cx);
+        cx.update(|w, cx| w.click("session-thinking-level", cx));
+        cx.run_until_parked();
+        let count = intents.borrow().len();
+        cx.simulate_keystrokes("down enter");
+        cx.run_until_parked();
+        assert_eq!(intents.borrow().len(), count + 1);
+        assert!(matches!(
+            intents.borrow().last(),
+            Some(SettingsIntent::Thinking(_))
+        ));
+        assert!(!panel.read_with(cx, |p, _| p.thinking_open));
+        assert_eq!(visible_draft(&panel, cx), "steer");
+        resource.read_with(cx, |r, _| {
+            assert_eq!(r.drafts().prompt, "prompt");
+            assert_eq!(r.drafts().steer, "steer");
+            assert_eq!(r.drafts().follow_up, "follow up");
+        });
+    }
 }
 
 #[gpui_kit::test]
@@ -250,10 +384,26 @@ fn checked_thinking_menu_pointer_and_keyboard_keep_input_focus(cx: &mut TestAppC
     focus_composer(&panel, cx);
     cx.update(|w, cx| w.input("retained", cx));
     paint(&panel, cx);
+    cx.update(|window, _| {
+        assert_eq!(
+            window.find("session-thinking-icon").label(),
+            Some("Thinking")
+        );
+        assert!(window.try_find("session-thinking-caption").is_none());
+        assert_eq!(window.find("session-thinking-value").label(), Some("High"));
+        let caption = window.find("session-thinking-icon").bounds();
+        let value = window.find("session-thinking-value").bounds();
+        let trigger = window.find("session-thinking-level").bounds();
+        assert!(caption.right() < value.left());
+        assert!(caption.left() >= trigger.left() && value.right() <= trigger.right());
+    });
     cx.update(|w, cx| w.click("session-thinking-level", cx));
     cx.run_until_parked();
     paint(&panel, cx);
-    cx.update(|w, cx| w.within("popup-menu").click(2usize, cx));
+    cx.update(|w, cx| {
+        assert!(panel.read(cx).thinking_open);
+        w.within("popup-menu").click(2usize, cx);
+    });
     cx.run_until_parked();
     paint(&panel, cx);
     assert_eq!(
@@ -273,6 +423,10 @@ fn checked_thinking_menu_pointer_and_keyboard_keep_input_focus(cx: &mut TestAppC
     paint(&panel, cx);
     assert_eq!(intents.borrow().len(), 1);
     assert!(visible_draft(&panel, cx).contains("retained"));
+    cx.update(|window, cx| {
+        assert!(panel.read(cx).thinking_trigger_focus.is_focused(window));
+        assert!(!panel.read(cx).thinking_open);
+    });
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     paint(&panel, cx);
@@ -307,6 +461,42 @@ fn checked_thinking_menu_pointer_and_keyboard_keep_input_focus(cx: &mut TestAppC
     paint(&panel, cx);
     assert!(!panel.read_with(cx, |p, _| p.thinking_open));
     assert!(visible_draft(&panel, cx).contains("retained"));
+    cx.update(|window, _| {
+        assert_eq!(window.find("session-thinking-icon").label(), Some("思考中"));
+        assert!(window.try_find("session-thinking-caption").is_none());
+        assert_eq!(window.find("session-thinking-value").label(), Some("High"));
+        for id in ["session-thinking-icon", "session-thinking-value"] {
+            let label = window.find(id).label().unwrap().to_owned();
+            assert!(!label.contains(':') && !label.contains('：'));
+        }
+    });
+}
+
+#[gpui_kit::test]
+fn thinking_level_names_are_english_in_every_ui_locale(cx: &mut TestAppContext) {
+    let (_, panel, cx) = setup(cx, 0);
+    for locale in [
+        crate::domain::settings::locale::SupportedLocale::EnUs,
+        crate::domain::settings::locale::SupportedLocale::ZhCn,
+    ] {
+        panel.update_in(cx, |panel, window, cx| panel.set_locale(locale, window, cx));
+        panel.update(cx, |panel, _| {
+            for (wire, label) in [
+                ("off", "Off"),
+                ("minimal", "Minimal"),
+                ("low", "Low"),
+                ("medium", "Medium"),
+                ("high", "High"),
+                ("xhigh", "Xhigh"),
+                ("max", "Max"),
+            ] {
+                assert_eq!(
+                    panel.thinking_label(&minipi_api::commands::ThinkingChoice(wire.into())),
+                    label
+                );
+            }
+        });
+    }
 }
 
 #[gpui_kit::test]
@@ -445,7 +635,80 @@ fn context_ring_needs_tokens_and_a_model_context_window(cx: &mut TestAppContext)
     paint(&panel, cx);
     cx.update(|window, _| {
         assert!(window.find("session-context-usage").visible());
+        assert!(
+            window
+                .find("session-context-usage")
+                .label()
+                .unwrap()
+                .contains("50%")
+        );
+        assert!(
+            window.find("session-context-usage").bounds().right()
+                <= window.find("session-composer-send").bounds().left()
+        );
     });
+
+    // Selection snapshots can omit metadata already supplied by the matching
+    // catalog. These are real facts, not a fallback preview percentage.
+    presentation_source.resource.settings.local = Some(
+        crate::pi::protocol::decode_selection(json!({
+            "sessionId": "session-probe",
+            "model": {"provider":"alpha","id":"wide","name":"Wide","reasoning":true},
+            "thinkingLevel":"high"
+        }))
+        .unwrap(),
+    );
+    presentation_source.publish(&resource, cx);
+    paint(&panel, cx);
+    cx.update(|window, _| assert!(window.find("session-context-usage").visible()));
+
+    // A zero capacity is not a usable window even with reported token usage.
+    presentation_source.resource.settings.models = vec![
+        decode_model(json!({
+            "provider":"alpha","id":"wide","name":"Wide","reasoning":true,"contextWindow":0
+        }))
+        .unwrap(),
+    ];
+    presentation_source.publish(&resource, cx);
+    paint(&panel, cx);
+    cx.update(|window, _| assert!(window.try_find("session-context-usage").is_none()));
+    presentation_source.resource.settings.models = vec![
+        decode_model(json!({
+            "provider":"alpha","id":"wide","name":"Wide","reasoning":true,"contextWindow":100000
+        }))
+        .unwrap(),
+    ];
+
+    // A genuinely reported zero is still factual and visible.
+    presentation_source
+        .resource
+        .conversation_mut()
+        .context_tokens = Some(0);
+    presentation_source.publish(&resource, cx);
+    paint(&panel, cx);
+    cx.update(|window, _| {
+        assert!(
+            window
+                .find("session-context-usage")
+                .label()
+                .unwrap()
+                .contains("0%")
+        );
+    });
+
+    // Never borrow another model's window from the old conversation.
+    presentation_source.resource.settings.local = Some(
+        crate::pi::protocol::decode_selection(json!({
+            "sessionId":"session-probe",
+            "model":{"provider":"beta","id":"other","name":"Other","reasoning":true},
+            "thinkingLevel":"high"
+        }))
+        .unwrap(),
+    );
+    presentation_source.publish(&resource, cx);
+    paint(&panel, cx);
+    cx.update(|window, _| assert!(window.try_find("session-context-usage").is_none()));
+    presentation_source.resource.settings.local = None;
 
     // No reported prompt tokens hides the ring rather than showing 0%.
     presentation_source

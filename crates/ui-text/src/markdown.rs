@@ -1,22 +1,24 @@
 //! Conversational Markdown over the locked Base rich-text parser and selection model.
 pub mod preview;
-use crate::theme;
-use gpui_kit::base::ElementExt as _;
-use gpui_kit::base::{
-    InlineElement, InlineRenderContext, MarkdownExtensions, MarkdownNode, MarkdownParseContext,
-    MarkdownPlugin, SelectableText, SelectionFormat, TextSelectionHandle,
-    TextSelectionRegistration, TextView, TextViewStyle, markdown_ast::Node,
-};
-use gpui_kit::component::{IconName, StyledExt as _, WindowExt as _};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, ClipboardItem, HighlightStyle,
     InteractiveElement as _, IntoElement, MouseButton, Overflow, ParentElement as _, RenderOnce,
     SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
-    canvas, div, px, rems, size,
+    base::{
+        ElementExt as _, InlineElement, InlineRenderContext, MarkdownExtensions, MarkdownNode,
+        MarkdownParseContext, MarkdownPlugin, SelectableText, SelectionFormat, TextSelectionHandle,
+        TextSelectionRegistration, TextView, TextViewStyle, markdown_ast::Node,
+    },
+    canvas,
+    component::{IconName, StyledExt as _, WindowExt as _},
+    div, px, rems, size,
 };
+
+use crate::theme;
 
 mod anchors;
 pub(super) mod chunk_layout;
+mod code;
 mod file_targets;
 mod html_literals;
 mod mapped_view;
@@ -25,8 +27,7 @@ mod references;
 mod tests;
 mod text_layout;
 mod updates;
-pub use file_targets::FileOpenHost;
-pub use file_targets::parse_file_target;
+pub use file_targets::{FileOpenHost, parse_file_target};
 #[cfg(test)]
 pub(super) use text_layout::{
     ShapedText, TextRoot, clear as clear_text_root_observations,
@@ -37,6 +38,24 @@ pub type FileTarget = file_targets::FileTarget;
 
 // Halve the previous 12 px leading: 14 px text now uses a 20 px line height.
 const BODY_TYPOGRAPHY: theme::TypeToken = theme::typography::BODY_MEDIUM;
+
+/// Ordinary documents use the same interface zoom as controls, with unchanged
+/// 14/20 default metrics at the product's 14px Root rem. Explicit custom
+/// typography keeps its own policy; standard body/tool roles share UI zoom.
+fn body_typography_at_rem(body: theme::TypeToken, rem: gpui_kit::Pixels) -> theme::TypeToken {
+    if (body.size == BODY_TYPOGRAPHY.size && body.line_height == BODY_TYPOGRAPHY.line_height)
+        || (body.size == theme::typography::BODY_SMALL.size
+            && body.line_height == theme::typography::BODY_SMALL.line_height)
+    {
+        let scale = rem / theme::typography::DEFAULT_INTERFACE_REM;
+        theme::TypeToken {
+            size: body.size * scale,
+            line_height: body.line_height * scale,
+        }
+    } else {
+        body
+    }
+}
 // One body line between blocks at the application's 16 px rem. Keep block
 // spacing, chunk boundaries and cached height metrics in sync.
 const PARAGRAPH_GAP_REMS: f32 = 1.25;
@@ -311,6 +330,19 @@ fn heading_typography(body: theme::TypeToken, level: u8) -> theme::TypeToken {
 }
 
 fn code_typography(body: theme::TypeToken) -> theme::TypeToken {
+    let scale = body.size / BODY_TYPOGRAPHY.size;
+    if (body.line_height - BODY_TYPOGRAPHY.line_height * scale).abs() < px(0.001) {
+        return theme::TypeToken {
+            size: theme::typography::BODY_SMALL.size * scale,
+            line_height: theme::typography::BODY_SMALL.line_height * scale,
+        };
+    }
+    let secondary_scale = body.size / theme::typography::BODY_SMALL.size;
+    if (body.line_height - theme::typography::BODY_SMALL.line_height * secondary_scale).abs()
+        < px(0.001)
+    {
+        return body;
+    }
     if body.size < theme::typography::BODY_SMALL.size {
         body
     } else {
@@ -318,36 +350,57 @@ fn code_typography(body: theme::TypeToken) -> theme::TypeToken {
     }
 }
 
+// The retained renderer (including nested code) and Base's rich-text fallback
+// share one opaque inset recipe, separated by fill rather than an input frame.
+// Do not clip this surface: selection and focused
+// Copy remain owned by the text leaf, not by its decorative boundary.
+fn code_surface(
+    tokens: &theme::MaterialTokens,
+    mono: SharedString,
+    typography: theme::TypeToken,
+) -> gpui_kit::Div {
+    let typography = code_typography(typography);
+    div()
+        .rounded(theme::shape::SURFACE)
+        .border_0()
+        .bg(tokens.surface_container)
+        .px_3()
+        .py_2()
+        .font_family(mono)
+        .text_color(tokens.on_surface)
+        .text_size(typography.size)
+        .line_height(typography.line_height)
+}
+
 fn text_style(
     tokens: &theme::MaterialTokens,
     mono: SharedString,
     typography: theme::TypeToken,
 ) -> TextViewStyle {
-    let code_typography = code_typography(typography);
-    let mut code = div()
-        .rounded(theme::shape::ROW)
-        .px(theme::spacing::SM)
-        .py(theme::spacing::SM)
-        .font_family(mono)
-        .text_size(code_typography.size)
-        .line_height(code_typography.line_height);
+    let mut code = code_surface(tokens, mono, typography);
     // Base retains the horizontal track at `max(viewport, sum of column floors)`.
     // Its authored cell widths snap separately from the summed track width; a
     // large number of narrow cells can therefore extend past the scroll range.
     // Keep Base's shared column floors. A negative one-pixel trailing margin
     // gives flex layout room to absorb per-cell rounding; cell padding keeps
     // the text inside the viewport, including the final column.
-    // The track, padding, typography, and source mapping remain owned by Base.
-    let mut table = gpui_kit::StyleRefinement::default();
+    // The track, horizontal padding, typography, and source mapping stay with Base.
+    // A comparison grid, not another card: remove the perimeter and vertical
+    // rules while keeping Base's horizontal row hairlines and column alignment.
+    let mut table_surface = div().border_0().rounded_none().bg(tokens.surface);
+    let mut table = table_surface.style().clone();
     table.overflow.x = Some(Overflow::Scroll);
-    let mut table_head = div().bg(tokens.surface.alpha(0.0));
-    let mut table_cell = div().mr(-px(1.));
+    let mut table_head = div()
+        .bg(tokens.surface_container)
+        .text_color(tokens.on_surface_variant)
+        .font_weight(gpui_kit::FontWeight::MEDIUM);
+    let mut table_cell = div().border_r_0().py_2().mr(-px(1.));
     TextViewStyle::default()
         .with_foreground(tokens.on_surface)
         .with_muted_foreground(tokens.on_surface_variant)
         .with_link(tokens.primary)
         .with_selection(tokens.primary.alpha(0.22))
-        .with_code_background(tokens.surface_container_low)
+        .with_code_background(tokens.surface_container)
         .with_border(tokens.outline_variant)
         .with_dark(tokens.surface.l < tokens.on_surface.l)
         .with_paragraph_gap(rems(PARAGRAPH_GAP_REMS))
@@ -451,31 +504,45 @@ fn render_code(
         .is_some_and(|lang| lang.eq_ignore_ascii_case("mermaid"))
         && let Some(prepared) = prepared
     {
-        return prepared.render(&code.value);
+        return prepared
+            .render_with_appearance(&code.value, tokens.surface.l < tokens.on_surface.l);
     }
     let id: SharedString = id.into();
-    let code_typography = code_typography(typography);
-    div()
+    code_surface(tokens, mono, typography)
         .v_flex()
         .w_full()
         .min_w_0()
-        .rounded(theme::shape::ROW)
-        .px(theme::spacing::SM)
-        .py(theme::spacing::SM)
-        .bg(tokens.surface_container_low)
-        .font_family(mono)
-        .text_size(code_typography.size)
-        .line_height(code_typography.line_height)
         .children(code.language.as_ref().map(|language| {
+            // Only the parser's real language is available here. Document keys
+            // are identities, not filenames or diff statistics.
             div()
+                .pb_1()
+                .mb_2()
+                .border_b_1()
+                .border_color(tokens.outline_variant)
                 .text_size(theme::typography::LABEL_SMALL.size)
+                .line_height(theme::typography::LABEL_SMALL.line_height)
                 .text_color(tokens.on_surface_variant)
                 .child(language.clone())
         }))
-        .child(super::retained_text::render(
-            id.to_string(),
-            code.value.clone(),
-        ))
+        .child({
+            let leaf = code::CodeText::new(
+                id.to_string(),
+                code.value.clone(),
+                code.language.clone(),
+                tokens.surface.l < tokens.on_surface.l,
+            );
+            // Observe the text's layout, excluding the decorative code inset.
+            // Keep this probe out of production and preserve the retained leaf.
+            #[cfg(test)]
+            let leaf = div()
+                .id(format!("{id}-text"))
+                .test_support()
+                .w_full()
+                .min_w_0()
+                .child(leaf);
+            leaf
+        })
 }
 
 type Definitions = std::sync::Arc<std::sync::Mutex<references::DocumentDefinitions>>;
@@ -664,10 +731,46 @@ struct MarkdownRenderContext {
     anchors: Option<anchors::Anchors>,
 }
 
-/// The id-less registry nested TextViews reuse. Filled once per document
-/// before the first paint, so list items do not rebuild their own parser
-/// configuration on every frame.
-type NestedExtensions = std::sync::Arc<std::sync::OnceLock<MarkdownExtensions>>;
+/// The outer registry owns the shared id-less registry. Its nested renderers
+/// only borrow it weakly, so the registry cannot keep its own captures alive.
+#[derive(Clone)]
+enum NestedExtensions {
+    Owned(std::sync::Arc<MarkdownExtensions>),
+    Shared(std::sync::Weak<MarkdownExtensions>),
+}
+
+impl NestedExtensions {
+    fn upgrade(&self) -> Option<std::sync::Arc<MarkdownExtensions>> {
+        match self {
+            Self::Owned(extensions) => Some(extensions.clone()),
+            Self::Shared(extensions) => extensions.upgrade(),
+        }
+    }
+}
+
+fn document_extensions(
+    id: Option<String>,
+    literal: bool,
+    revision: u64,
+    context: &MarkdownRenderContext,
+) -> MarkdownExtensions {
+    let nested = std::sync::Arc::new_cyclic(|nested| {
+        build_extensions(
+            None,
+            false,
+            revision,
+            context,
+            NestedExtensions::Shared(nested.clone()),
+        )
+    });
+    build_extensions(
+        id,
+        literal,
+        revision,
+        context,
+        NestedExtensions::Owned(nested),
+    )
+}
 
 fn list_items(node: &Node, cx: &MarkdownParseContext<'_>) -> Option<Vec<ListItem>> {
     let Node::List(list) = node else { return None };
@@ -852,21 +955,20 @@ fn build_extensions(
             if literal {
                 return literal_node("minipi-literal-block", node, cx);
             }
-            if parser_context.prepared.is_some()
+            let index = block_positions_index(node, cx);
+            // Quote descendants share the observed registry, but deliberately
+            // have no top-level ordinal. They still need the common code leaf.
+            // Observed top-level blocks keep their existing wrapper/identity.
+            if (!observe || index.is_none())
                 && let Some(code) = code_content(node)
-                && code
-                    .language
-                    .as_deref()
-                    .is_some_and(|lang| lang.eq_ignore_ascii_case("mermaid"))
             {
                 let source = cx.node_source(node)?.to_owned();
                 return Some(
-                    MarkdownNode::new("minipi-file-code", code)
-                        .text(source.clone())
+                    MarkdownNode::new("minipi-file-code", code.clone())
+                        .text(code.value)
                         .markdown(source),
                 );
             }
-            let index = block_positions_index(node, cx);
             if observe && parser_context.anchors.is_some() && matches!(node, Node::Heading(_)) {
                 let source = cx.node_source(node)?.to_owned();
                 return Some(
@@ -956,14 +1058,37 @@ fn build_extensions(
             )
         })
         .block_renderer("minipi-file-code", move |node, _, _| {
-            render_code(
-                "file-code",
-                node.data::<CodeContent>().expect("file code"),
+            let code = node.data::<CodeContent>().expect("file code");
+            if code
+                .language
+                .as_deref()
+                .is_some_and(|lang| lang.eq_ignore_ascii_case("mermaid"))
+                && let Some(prepared) = &diagram_context.prepared
+            {
+                return prepared.render_with_appearance(
+                    &code.value,
+                    diagram_context.tokens.surface.l < diagram_context.tokens.on_surface.l,
+                );
+            }
+            // Preserve Base's unobserved/quote surface: unlike the existing
+            // observed/list recipe it never had a language-header row.
+            code_surface(
                 &diagram_context.tokens,
                 diagram_context.mono.clone(),
                 diagram_context.typography,
-                diagram_context.prepared.as_deref(),
             )
+            .w_full()
+            .min_w_0()
+            .relative()
+            .child(code::CodeText::new(
+                format!(
+                    "file-code-{}",
+                    node.source_range().map_or(0, |range| range.start)
+                ),
+                code.value.clone(),
+                code.language.clone(),
+                diagram_context.tokens.surface.l < diagram_context.tokens.on_surface.l,
+            ))
         })
         .block_renderer(html_literals::NAME, move |node, _, _| {
             html_literals::render(
@@ -1001,6 +1126,7 @@ fn build_extensions(
             #[cfg(test)]
             BLOCK_RENDER_VISITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let list = node.data::<ListDocument>().expect("list parser data");
+            let nested = list_nested.upgrade();
             div()
                 .id(format!(
                     "list-{}",
@@ -1011,7 +1137,7 @@ fn build_extensions(
                 .child(render_list(
                     &list.items,
                     &list_context,
-                    list_nested.get(),
+                    nested.as_deref(),
                     0,
                 ))
         })
@@ -1021,6 +1147,7 @@ fn build_extensions(
             let block = node
                 .data::<ObservedBlock>()
                 .expect("observed block parser data");
+            let nested = nested.upgrade();
             let anchor = observed_context.anchors.clone();
             let index = block.source_offset;
             div()
@@ -1062,7 +1189,7 @@ fn build_extensions(
                                 .fragment(&block.source, &block.definitions),
                         ),
                         &observed_context,
-                        nested.get(),
+                        nested.as_deref(),
                     )
                     .into_any_element()
                 })
@@ -1162,15 +1289,12 @@ fn rich_text(
         file_host: None,
         anchors: None,
     };
-    let nested = std::sync::Arc::new(std::sync::OnceLock::new());
-    let extensions = build_extensions(
+    let extensions = document_extensions(
         None,
         false,
         definitions_revision(&context.definitions),
         &context,
-        nested.clone(),
     );
-    let _ = nested.set(extensions.clone());
     rich_text_with(view, &context, Some(&extensions))
 }
 
@@ -1196,16 +1320,12 @@ fn configured_extensions_with_reference_targets(
         file_host: None,
         anchors: None,
     };
-    let nested = std::sync::Arc::new(std::sync::OnceLock::new());
-    let extensions = build_extensions(
+    document_extensions(
         id,
         literal,
         definitions_revision(&context.definitions),
         &context,
-        nested.clone(),
-    );
-    let _ = nested.set(extensions.clone());
-    extensions
+    )
 }
 
 /// Render a nested TextView against the shared document extensions. A stable
@@ -1468,21 +1588,12 @@ impl RenderOnce for ChunkView {
             gpui_kit::base::TextViewState::markdown(&fragment, cx)
         });
         state.update(cx, |view, cx| view.set_text(&self.fragment, cx));
-        let nested = std::sync::Arc::new(std::sync::OnceLock::new());
-        let extensions = build_extensions(
+        let extensions = document_extensions(
             Some(self.extensions_id.clone()),
             false,
             self.revision,
             &self.context,
-            nested.clone(),
         );
-        let _ = nested.set(build_extensions(
-            None,
-            false,
-            self.revision,
-            &self.context,
-            nested.clone(),
-        ));
         div()
             .id(id)
             .test_support()
@@ -1522,6 +1633,7 @@ struct MarkdownView {
 impl RenderOnce for MarkdownView {
     #[allow(clippy::too_many_lines)]
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.typography = body_typography_at_rem(self.typography, window.rem_size());
         let navigation = self.preview_scroll.clone().map(|scroll| {
             let pending = window.use_keyed_state(format!("{}-anchor", self.id), cx, |_, _| {
                 std::sync::Arc::new(std::sync::Mutex::new(None))
@@ -1669,21 +1781,8 @@ impl RenderOnce for MarkdownView {
         if !chunked {
             // One nested registry per document/frame. Every list item and
             // heading reuses it instead of rebuilding the parser config.
-            let nested = std::sync::Arc::new(std::sync::OnceLock::new());
-            let extensions = build_extensions(
-                Some(self.id.clone()),
-                self.literal,
-                revision,
-                &context,
-                nested.clone(),
-            );
-            let _ = nested.set(build_extensions(
-                None,
-                false,
-                revision,
-                &context,
-                nested.clone(),
-            ));
+            let extensions =
+                document_extensions(Some(self.id.clone()), self.literal, revision, &context);
             return root
                 .capture_action(move |_: &gpui_kit::base::input::SelectAll, window, cx| {
                     gpui_kit::base::TextSelection::clear(window, cx);

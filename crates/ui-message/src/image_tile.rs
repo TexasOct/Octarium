@@ -1,14 +1,18 @@
 //! Cached image frames. Callers own gallery allocation, captions and viewer state.
 
-use super::information::{IMAGE_THUMBNAIL_HEIGHT, IMAGE_THUMBNAIL_WIDTH, ImageOpenSink};
-use super::rows::{GALLERY_SINGLE_TILE_HEIGHT, GALLERY_TILE_HEIGHT};
-use crate::theme::{self, MaterialTokens};
+use std::sync::Arc;
+
 use gpui_kit::{
     Div, ElementId, Image, InteractiveElement as _, IntoElement as _, ObjectFit,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
     StyledImage as _, TestSupportExt as _, div,
 };
-use std::sync::Arc;
+
+use super::{
+    information::{IMAGE_THUMBNAIL_HEIGHT, IMAGE_THUMBNAIL_WIDTH, ImageOpenSink},
+    rows::{GALLERY_SINGLE_TILE_HEIGHT, GALLERY_TILE_HEIGHT},
+};
+use crate::theme::{self, MaterialTokens};
 
 #[derive(Clone, Copy)]
 pub enum Presentation {

@@ -1,23 +1,28 @@
-use super::activity::{
-    ActivityItem, ActivityKind, ActivityState, DetachedActivityKind, DetachedActivitySnapshot,
-    DetachedActivityState, ToolActivityProjection,
+use std::{
+    collections::{BTreeMap, HashSet},
+    time::{Duration, Instant},
 };
-use super::conversation::{
-    ConversationDrafts, ConversationPhase, DiagnosticOrigin, ExtensionWidgetState,
-    HistoryApplyMode, HistoryEffect, MarkerKind, TimelineItem, TimelineMarker, TimelineSource,
-    UnknownTimelineItem,
-};
-use super::event::SessionEvent;
-use super::history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind};
-use super::message::{
-    ContentBlock, ExtensionRequest, MessageRole, MessageVisibility, NormalizedMessage,
-};
-use super::subagents::{
-    MAX_RETAINED_INSPECTIONS, SessionLiveness, SubagentEvent, SubagentInspection, SubagentSnapshot,
-};
+
 use serde_json::Value;
-use std::collections::{BTreeMap, HashSet};
-use std::time::{Duration, Instant};
+
+use super::{
+    activity::{
+        ActivityItem, ActivityKind, ActivityState, DetachedActivityKind, DetachedActivitySnapshot,
+        DetachedActivityState, ObservedToolTiming, ToolActivityProjection,
+    },
+    conversation::{
+        ConversationDrafts, ConversationPhase, DiagnosticOrigin, ExtensionWidgetState,
+        HistoryApplyMode, HistoryEffect, MarkerKind, TimelineItem, TimelineMarker, TimelineSource,
+        UnknownTimelineItem,
+    },
+    event::SessionEvent,
+    history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
+    message::{ContentBlock, ExtensionRequest, MessageRole, MessageVisibility, NormalizedMessage},
+    subagents::{
+        MAX_RETAINED_INSPECTIONS, SessionLiveness, SubagentEvent, SubagentInspection,
+        SubagentSnapshot,
+    },
+};
 
 mod read;
 
@@ -51,6 +56,8 @@ pub struct ConversationState {
     pub steering_queue: Vec<String>,
     pub follow_up_queue: Vec<String>,
     pub activities: BTreeMap<String, ActivityItem>,
+    /// Local tool-call observations keyed by tool call ID; not detached run durations.
+    pub tool_timings: BTreeMap<String, ObservedToolTiming>,
     pub pending_extension_request: Option<ExtensionRequest>,
     pub pending_extension_deadline: Option<Instant>,
     pub extension_statuses: BTreeMap<String, String>,
@@ -88,6 +95,8 @@ pub struct ConversationSnapshot {
     pub steering_queue: Vec<String>,
     pub follow_up_queue: Vec<String>,
     pub activities: BTreeMap<String, ActivityItem>,
+    /// Local tool-call observations keyed by tool call ID; not detached run durations.
+    pub tool_timings: BTreeMap<String, ObservedToolTiming>,
     pub pending_extension_request: Option<ExtensionRequest>,
     pub pending_extension_deadline: Option<Instant>,
     pub extension_statuses: BTreeMap<String, String>,
@@ -121,6 +130,7 @@ impl From<&ConversationState> for ConversationSnapshot {
             steering_queue: state.steering_queue.clone(),
             follow_up_queue: state.follow_up_queue.clone(),
             activities: state.activities.clone(),
+            tool_timings: state.tool_timings.clone(),
             pending_extension_request: state.pending_extension_request.clone(),
             pending_extension_deadline: state.pending_extension_deadline,
             extension_statuses: state.extension_statuses.clone(),
@@ -178,6 +188,7 @@ impl ConversationState {
             steering_queue,
             follow_up_queue,
             activities,
+            tool_timings,
             pending_extension_request,
             pending_extension_deadline,
             extension_statuses,
@@ -212,6 +223,7 @@ impl ConversationState {
             steering_queue,
             follow_up_queue,
             activities,
+            tool_timings,
             pending_extension_request,
             pending_extension_deadline,
             extension_statuses,
@@ -580,6 +592,20 @@ impl ConversationState {
         let visible = message.visibility == MessageVisibility::Visible;
 
         if message.role == MessageRole::ToolResult {
+            // An ID without matching tool identity is insufficient to transfer a
+            // local observation onto a replayed result. Missing identity omits it.
+            if source == ProjectionSource::History
+                && let Some(id) = message.tool_call_id.as_ref()
+                && self.tool_timings.get(id).is_some_and(|observed| {
+                    message.tool_name.as_deref() != Some(observed.tool_name.as_str())
+                        || matches!(
+                            observed.timing,
+                            super::activity::ActivityTiming::Running { .. }
+                        )
+                })
+            {
+                self.tool_timings.remove(id);
+            }
             self.apply_tool_result(
                 &message.raw,
                 message.tool_call_id.as_deref(),

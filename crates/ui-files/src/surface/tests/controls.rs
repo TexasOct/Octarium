@@ -3,24 +3,24 @@ use crate::surface::{
     FilesSurface, Owner,
 };
 mod canonical;
-use crate::client::*;
-use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{
-    AppContext as _, Context, Focusable as _, IntoElement, ParentElement as _, Render, Styled as _,
-    TestAppContext, Window,
-};
-use minipi_domain::workspace::{WorkspaceFileId, WorkspaceId};
-use std::rc::Rc;
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
-};
 use std::{
     future::Future,
     pin::Pin,
-    sync::Mutex,
+    rc::Rc,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     task::{Context as PollContext, Poll, Waker},
 };
+
+use gpui_kit::{
+    AppContext as _, Context, Focusable as _, IntoElement, ParentElement as _, Render, Styled as _,
+    TestAppContext, Window, test::TestWindowExt as _,
+};
+use minipi_domain::workspace::{WorkspaceFileId, WorkspaceId};
+
+use crate::client::*;
 
 #[derive(Default)]
 struct Reply {

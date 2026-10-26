@@ -17,8 +17,7 @@ fn unselected_startup_activates_without_process_directory_scope() {
 }
 #[test]
 fn activation_failure_keeps_legacy_resources_and_error() {
-    use minipi_ui_app::client::ClientPreferencesWriter;
-    use minipi_ui_app::client::ClientWriteEvents;
+    use minipi_ui_app::client::{ClientPreferencesWriter, ClientWriteEvents};
     let dir = tempfile::tempdir().unwrap();
     let blocked = dir.path().join("blocked");
     std::fs::write(&blocked, "not a directory").unwrap();

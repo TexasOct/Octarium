@@ -186,6 +186,10 @@ session-payload-code = Code
 session-payload-terminal = Terminal
 session-copy-payload = Copy payload
 session-tool-title = Tool: { $name }
+session-operations-count = { $count ->
+    [one] { $count } operation
+   *[other] { $count } operations
+}
 session-image-type = Image ({ $type })
 session-image-unknown-type = Image (unknown type)
 session-image-open = Open image larger
@@ -260,6 +264,7 @@ shell-empty-center = Nothing open in this workspace
 shell-empty-center-hint = Open an existing session from the left navigator.
 shell-create-session = Create session
 navigator-projects = Projects
+navigator-workspaces = Workspaces
 navigator-empty-projects = Add a project folder to begin
 navigator-no-workspace = No workspace selected
 navigator-add-project = Add project
@@ -372,6 +377,8 @@ session-context-detail = { $used } of { $window } tokens
 session-thinking-unavailable = Thinking unavailable
 session-thinking-unsupported = This model does not support adjustable thinking.
 session-settings-loading = Loading Pi settings…
+session-completion-loading = Loading files and folders…
+session-completion-empty = No files or folders found
 session-settings-changing = Changing Pi settings…
 session-settings-synchronizing = Confirming Pi settings…
 session-settings-retry = Retry
@@ -379,7 +386,7 @@ session-settings-read-failed = Could not load Pi settings.
 session-settings-rejected = Pi rejected the setting change.
 session-settings-sync-failed = Pi accepted the change, but its settings could not be confirmed. Retry checks the current state.
 session-settings-unknown-outcome = Pi did not confirm the request. Retry checks the current state without repeating the change.
-session-settings-busy = Wait until the session settles to change settings.
+session-settings-busy = Settings cannot be changed right now. Try again shortly.
 session-settings-last-known = Last known Pi settings
 app-new-session-name = New session
 subagents-title = Subagents
@@ -504,3 +511,19 @@ settings-collapse = Collapse category
 
 subagents-history-evidence = Original transcript evidence · canonical session history is unavailable
 subagents-history-tail = This is a bounded history tail. Earlier or unreadable records were omitted; active ancestry may be incomplete.
+
+session-tool-observed-duration = Local observed duration (not remote execution time)
+
+subagents-tasks-count = Tasks · { $count }
+subagents-task-list = Task list
+subagents-task-count = { $count }
+subagents-detail-role = Role
+subagents-detail-source = From
+subagents-detail-model = Model
+subagents-detail-provider = Provider
+subagents-detail-thinking = Thinking (recorded)
+subagents-detail-context = Last request context
+subagents-context-tokens = { $count } tokens
+subagents-full-tree = Full tree
+subagents-expand-task = Expand full task
+subagents-collapse-task = Collapse task

@@ -1,6 +1,7 @@
 //! Atomic admission fence and bounded terminal outcome handoff.
-use super::*;
 use minipi_api::requests::RequestPhase;
+
+use super::*;
 
 pub(super) fn closed() -> BackendError {
     BackendError::new(ErrorCode::Closed, "backend admission is retired")

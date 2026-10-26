@@ -1,26 +1,29 @@
 //! Private Kit bridge; controls capture exact wrappers, never reconstructed keys.
+use std::{
+    any::Any,
+    sync::{Arc, Mutex, Weak},
+};
+
+use gpui_kit::{
+    AnyElement, AnyView, App, Entity, FocusHandle, IntoElement, ParentElement as _, SharedString,
+    Styled as _, WeakEntity, Window,
+    component::{
+        Sizable as _, StyledExt as _,
+        button::{Button, ButtonVariants as _},
+        dock::{
+            BasePanelView, Panel, PanelControl, PanelHandle, PanelId, PanelState, PanelView,
+            TabGroup, TitleStyle,
+        },
+        menu::PopupMenu,
+    },
+    div,
+    prelude::FluentBuilder as _,
+};
+
 use super::PanelPresentation;
 use crate::{
     PanelKey,
     close::{CloseControl, CloseProtocol, Removal, Target},
-};
-use gpui_kit::component::{
-    Sizable as _, StyledExt as _,
-    button::{Button, ButtonVariants as _},
-    dock::{
-        BasePanelView, Panel, PanelControl, PanelHandle, PanelId, PanelState, PanelView, TabGroup,
-        TitleStyle,
-    },
-    menu::PopupMenu,
-};
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{
-    AnyElement, AnyView, App, Entity, FocusHandle, IntoElement, ParentElement as _, SharedString,
-    Styled as _, WeakEntity, Window, div,
-};
-use std::{
-    any::Any,
-    sync::{Arc, Mutex, Weak},
 };
 
 struct Presented {

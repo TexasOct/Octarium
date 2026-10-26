@@ -1,13 +1,18 @@
 //! Borrowed stream inputs and retained revision identity, independent of the host.
-use crate::domain::session::projection::StreamingMessage;
-use crate::domain::session::provenance::{CompletionHandoff, StreamEpoch};
-use crate::domain::{ActivityItem, ConversationPhase, TimelineItem};
+use std::{collections::BTreeMap, sync::Arc};
+
 use minipi_api::{
     RequestId,
     history_preview::{SessionHistoryPreview, SessionHistoryPreviewSource},
 };
-use std::collections::BTreeMap;
-use std::sync::Arc;
+
+use crate::domain::{
+    ActivityItem, ConversationPhase, TimelineItem,
+    session::{
+        projection::StreamingMessage,
+        provenance::{CompletionHandoff, StreamEpoch},
+    },
+};
 
 /// Borrowed paint input. Saved reads never reuse canonical transcript counters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,6 +90,8 @@ pub struct TranscriptRead<'a> {
     pub streaming_hidden: bool,
     pub phase: &'a ConversationPhase,
     pub activities: &'a BTreeMap<String, ActivityItem>,
+    pub tool_timings:
+        Option<&'a BTreeMap<String, minipi_domain::session::activity::ObservedToolTiming>>,
     pub sources: TranscriptRevision<'a>,
     pub stream: TranscriptRevision<'a>,
     pub active: Option<&'a StreamEpoch>,
@@ -103,6 +110,7 @@ impl<'a> TranscriptRead<'a> {
             streaming_hidden: conversation.streaming_hidden,
             phase: &conversation.phase,
             activities: &conversation.activities,
+            tool_timings: Some(&conversation.tool_timings),
             sources: TranscriptRevision::Canonical(revision.sources),
             stream: TranscriptRevision::Canonical(revision.stream),
             active: revision.active.as_ref(),
@@ -120,6 +128,7 @@ impl<'a> TranscriptRead<'a> {
             streaming_hidden: false,
             phase: &conversation.phase,
             activities: &conversation.activities,
+            tool_timings: None,
             sources: TranscriptRevision::Saved {
                 request,
                 source: &preview.source,
@@ -154,6 +163,7 @@ impl<'a> TranscriptRead<'a> {
             streaming_hidden,
             phase,
             activities,
+            tool_timings: None,
             sources,
             stream,
             active,

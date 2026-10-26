@@ -1,9 +1,13 @@
 //! Canonical routing half of the original AppView split-stream case.
 //! UI observation waits separately exercise composition; they do not prove Applied.
 use super::{DecodedRecord, PiEvent, RoutedEvent, resource};
-use crate::domain::SessionId;
-use crate::pi::protocol::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage};
-use crate::pi::runtime::{RuntimeEvent, RuntimeEventKind};
+use crate::{
+    domain::SessionId,
+    pi::{
+        protocol::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage},
+        runtime::{RuntimeEvent, RuntimeEventKind},
+    },
+};
 
 #[test]
 fn original_split_stream_sequence_requires_each_canonical_applied_disposition() {

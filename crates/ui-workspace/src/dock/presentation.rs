@@ -1,21 +1,23 @@
 //! Resource-neutral tab presentation with captured close identity.
-use gpui_kit::component::{
-    Sizable as _, StyledExt as _,
-    button::{Button, ButtonVariants as _},
-    dock::{
-        BasePanelView, NodeId, Panel, PanelControl, PanelHandle, PanelId, PanelState, PanelView,
-        TabGroup, TitleStyle,
-    },
-    menu::PopupMenu,
-};
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{
-    AnyElement, AnyView, App, Entity, FocusHandle, IntoElement, ParentElement as _, SharedString,
-    Styled, WeakEntity, Window, div,
-};
-use gpui_kit::{InteractiveElement as _, StatefulInteractiveElement as _, TestSupportExt as _};
-use minipi_domain::workspace::WorkspaceTabKey;
 use std::{any::Any, sync::Arc};
+
+use gpui_kit::{
+    AnyElement, AnyView, App, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled, TestSupportExt as _,
+    WeakEntity, Window,
+    component::{
+        Sizable as _, StyledExt as _,
+        button::{Button, ButtonVariants as _},
+        dock::{
+            BasePanelView, NodeId, Panel, PanelControl, PanelHandle, PanelId, PanelState,
+            PanelView, TabGroup, TitleStyle,
+        },
+        menu::PopupMenu,
+    },
+    div,
+    prelude::FluentBuilder as _,
+};
+use minipi_domain::workspace::WorkspaceTabKey;
 
 /// Menu associations retain no resources. Entries refer to the exact wrapper
 /// registration, and clicks revalidate both that registration and its host.

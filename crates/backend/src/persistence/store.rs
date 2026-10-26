@@ -1,20 +1,28 @@
-use std::ffi::OsString;
-use std::fmt;
-use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
-
-use crate::domain::workspace::{
-    ProjectMetadata, WorkspaceDefinition, WorkspaceId, WorkspaceRestoreResolver,
+use std::{
+    ffi::OsString,
+    fmt,
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+    time::{SystemTime, UNIX_EPOCH},
 };
-use crate::workspaces::dock::{ValidatedWorkspaceSnapshot, WorkspaceSnapshotAdapter};
+
 use anyhow::{Context as _, Result};
 
-use super::schema::UiStateV3;
-use super::validation::{MetadataLoadError, decode_metadata};
+use super::{
+    schema::UiStateV3,
+    validation::{MetadataLoadError, decode_metadata},
+};
+use crate::{
+    domain::workspace::{
+        ProjectMetadata, WorkspaceDefinition, WorkspaceId, WorkspaceRestoreResolver,
+    },
+    workspaces::dock::{ValidatedWorkspaceSnapshot, WorkspaceSnapshotAdapter},
+};
 
 pub const MAX_METADATA_BYTES: usize = 1024 * 1024;
 

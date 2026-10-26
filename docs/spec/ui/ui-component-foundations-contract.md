@@ -13,6 +13,11 @@ confirmation; native appearance remains a separate acceptance gate.
 The user confirmed adoption with “开始替换”. The current migration uses the
 owners below; completed migration receipts are separate from foundation fixtures.
 
+The current shared visual target is [Quiet](ui-style-system.md), not Material 3.
+Theme roles are implemented and shared recipe adoption is staged; this does not
+accept all page overrides, page redesign or native appearance. The style system
+owns the compatibility API, preset, font and zoom preservation rules.
+
 ## 2. Signatures and owners
 
 The shared component paths below are relative to `crates/ui-component/src/`; the
@@ -21,7 +26,8 @@ retained session-panel helper paths are relative to `crates/ui-sessions/src/pane
 | Owner | Interface |
 | --- | --- |
 | `pane_tabs.rs` | `pane_header(id) -> Stateful<Div>`, `pane_tabs(id) -> Tabs`, `pane_tab(id, name, &App) -> Tab`, `pane_tab_icon(icon) -> Icon` |
-| `pane_tabs.rs` | `dock_tabs(id) -> Tabs`, `dock_tab(id, selected, &MaterialTokens) -> Tab`; appearance shared by Framework and Workspace, with caller-owned Dock behavior |
+| `pane_tabs.rs` | `dock_tabs(id) -> Tabs`, compatible `dock_tab(id, selected, &MaterialTokens) -> Tab`; Framework/Workspace use `themed_dock_tab(id, selected, disabled, &MaterialTokens, &App) -> Tab` for exact raised selection, with caller-owned Dock behavior |
+| `overlay.rs` | `framed_popover(id, &App) -> Popover`; model popup uses a themed hairline without shadow; raw `popover(id).appearance(false)` stays unframed; no-context Popover/HoverCard keep Kit ring/shadow |
 | `dialog.rs` | `actions() -> Div`; trailing decision layout, with caller-owned wrapping, alignment, callbacks and focus |
 | `controls.rs` | `icon_action(id: impl Into<ElementId>, icon: impl Into<Icon>, label: impl Into<SharedString>) -> Button` |
 | `controls.rs` | `action(id) -> Button`, `quiet_action(id) -> Button`, `selection_tile(id, selected, &MaterialTokens, &App) -> Button`; toolbar density and choice-surface presentation with caller-owned state |
@@ -39,11 +45,13 @@ private to the panel hierarchy. This introduces no backend/protocol change.
 ## 3. Contracts and ownership
 
 - Pane helpers return stock Kit/Base controls. Callers retain selection,
-  visible position/count, activation, scrolling and Dock behavior. Header height
-  defaults to 40 px; Files/Subagents use a 32 px menu card. Tabs are 24 px high
-  with a 4 px radius, leaving a 4 px inset above and below inside that card.
-  Tab gap is 4 px and decorative icon size is 14 px. Base
-  Tab/Tabs keyboard navigation is unchanged by these presentation recipes.
+  visible position/count, activation, scrolling and Dock behavior. Existing
+  header/menu/tab density remains distinct from Quiet radius roles. Nested
+  choices target `SEGMENTED_CONTAINER` / `SEGMENTED_ITEM` (8 / 5); ordinary Dock
+  controls use `CONTROL` (6). Dock selected fill must be neutral raised with
+  on-surface text, separate from hover and accent selection. These are staged
+  presentation rules, not evidence that the unused pane helpers have adopters.
+  Base Tab/Tabs keyboard navigation stays with Kit.
 - `icon_action` returns the existing compact ghost Button. One localized label
   supplies its tooltip and accessible name. Callers retain disabled, size,
   variant, selection and click builders. `compact_outline` retains its body.
@@ -117,6 +125,12 @@ It is not an adopter of `selector::select` presentation. See the
 [production inventory](ui-component-inventory.md) for current usage and counting
 rules; shared definitions and internal calls are not additional business controls.
 
+Updated theme roles do not establish feature migration. Apply the
+[Quiet surface and shape rules](ui-style-system.md#visual-roles), preserving
+legacy panel consumers. The [Kit/input boundaries](ui-style-system.md#kit-07-boundaries)
+record retained internal visuals and the no-`cx` input background limitation;
+these are not completed adoption or reasons to patch dependencies.
+
 Fonts, locale and syntax-theme fields share `settings::value_select` for their
 neutral container fill and focused/open border without an outer ring. The base
 `selector::select` reads `sizing::VALUE_CONTROL_HEIGHT` and `spacing::MD` for its
@@ -148,7 +162,8 @@ ownership stay with SessionPanel.
 | Accepted draft with mismatched slot or text | Editor is not cleared |
 | Accepted sink introduces a newer resource draft | Exact newer bytes survive domain clearing and visible rebinding |
 | Catalog refresh during model search | Query survives; new nonmatching models stay hidden; confirmation still targets the matching model |
-| Session becomes busy before model confirmation | No setter is delivered; current model and draft survive |
+| Session starts work before model confirmation | Valid model choice is delivered to the originating session; run and drafts survive |
+| Another settings operation begins before model confirmation | No overlapping setter is delivered; current model and drafts survive |
 | Unknown Thinking or unavailable theme/model | Original value and readable fallback remain available without a command or repeated synchronization |
 | Outside selector press on an input | The same press closes the popup and permits destination focus/input |
 | Locale item press released on another item | Locale and selected text remain unchanged |

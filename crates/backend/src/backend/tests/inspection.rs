@@ -1,13 +1,15 @@
+use minipi_api::{BackendError, CommandResult};
+
 use super::*;
 use crate::domain::session::subagents::{SubagentEvent, SubagentSnapshot};
-use minipi_api::{BackendError, CommandResult};
 
 #[test]
 fn refresh_transfer_preserves_full_history_after_old_cancel_for_both_protocols() {
+    use serde_json::json;
+
     use crate::domain::session::subagents::{
         SubagentInspectionRequest, observation::ObservationInspectRequest,
     };
-    use serde_json::json;
     for observed in [false, true] {
         for failure in ["missing", "foreign", "partial"] {
             let mut h = harness();
@@ -1408,8 +1410,9 @@ fn legacy_inspection_wrong_command_runtime_event_retains_terminal_policy() {
 
 #[test]
 fn legacy_full_history_refresh_retains_success_and_rejects_foreign_identity() {
-    use crate::domain::session::subagents::SubagentInspection;
     use std::io::Write;
+
+    use crate::domain::session::subagents::SubagentInspection;
     let mut h = harness();
     let key = open_and_attach(&mut h, "full-child-history");
     seed(&mut h, &key);
@@ -1541,11 +1544,13 @@ fn legacy_full_history_refresh_retains_success_and_rejects_foreign_identity() {
 
 #[test]
 fn retained_child_histories_refresh_fairly_and_observed_epoch_rejects_late_reads() {
+    use std::io::Write;
+
+    use serde_json::json;
+
     use crate::domain::session::subagents::{
         SubagentInspection, observation::ObservationInspection,
     };
-    use serde_json::json;
-    use std::io::Write;
     let mut h = harness();
     let key = open_and_attach(&mut h, "interleaved-child-history");
     seed(&mut h, &key);

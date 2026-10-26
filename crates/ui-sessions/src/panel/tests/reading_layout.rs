@@ -5,12 +5,12 @@
 //! widths at which the column is capped. They use the stock `Root` harness and
 //! the panel's existing virtual-window setup.
 
-use super::{TestAppContext, activate, paint, setup};
+use gpui_kit::{Entity, VisualTestContext, px, test::TestWindowExt as _};
 
-use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Entity, VisualTestContext, px};
-
-use super::super::layout::{self, ReadingColumn};
+use super::{
+    super::layout::{self, ReadingColumn},
+    TestAppContext, activate, paint, setup,
+};
 
 fn draw(panel: &Entity<super::SessionPanel>, cx: &mut VisualTestContext) {
     for _ in 0..4 {

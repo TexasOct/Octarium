@@ -1,8 +1,9 @@
 //! Const key derivation and typed-registry validation.
 
+use std::collections::HashSet;
+
 use super::{MessageId, key};
 use crate::test_support::validate_keys;
-use std::collections::HashSet;
 
 // Exercise acronym collisions that ordinary Rust naming conventions avoid.
 #[allow(clippy::upper_case_acronyms)]

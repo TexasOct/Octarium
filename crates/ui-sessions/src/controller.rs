@@ -3,13 +3,19 @@
 //! This controller retains GPUI entities, client drafts and bounded observation
 //! intake; dropping a view or an observation cannot release backend execution.
 
-use crate::domain::{SessionId, SessionSummary};
-use crate::panel::SessionPanel;
-use crate::resource::{ClosePhase, CloseRequest, ComposerMode, SessionResource, StopDirective};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
+
 use gpui_kit::{AppContext, Entity, Window};
 use serde_json::Value;
-use std::collections::HashMap;
-use std::time::{Duration, Instant};
+
+use crate::{
+    domain::{SessionId, SessionSummary},
+    panel::SessionPanel,
+    resource::{ClosePhase, CloseRequest, ComposerMode, SessionResource, StopDirective},
+};
 
 const EVENT_BUDGET: Duration = Duration::from_millis(4);
 const EVENT_QUOTA: usize = 64;

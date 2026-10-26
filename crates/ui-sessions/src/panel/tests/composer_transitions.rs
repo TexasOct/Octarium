@@ -1,10 +1,11 @@
 //! Painted Stop/Send controls retain exact payloads while runtime delivery changes.
+use gpui_kit::test::TestWindowExt as _;
+use minipi_domain::session::{DraftMode, PromptImage};
+
 use super::{
     ComposerMode, ConversationPhase, DraftSlot, Rc, RefCell, RuntimeState, TestAppContext,
     activate, focus_composer, paint, setup_source, visible_draft,
 };
-use gpui_kit::test::TestWindowExt as _;
-use minipi_domain::session::{DraftMode, PromptImage};
 
 fn image(name: &str) -> PromptImage {
     PromptImage {

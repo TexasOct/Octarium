@@ -9,16 +9,21 @@
 //! for older-version rollback. Backend registry documents never contain draft
 //! text.
 
-use std::fs;
-use std::path::Path;
+use std::{fs, path::Path};
 
-use minipi_api::BackendId;
-use minipi_api::identity::{SessionKey, WorkspaceKey};
-use minipi_domain::ConversationDrafts;
-use minipi_domain::workspace::{WorkspaceFileId, WorkspaceId};
+use minipi_api::{
+    BackendId,
+    identity::{SessionKey, WorkspaceKey},
+};
+use minipi_domain::{
+    ConversationDrafts,
+    workspace::{WorkspaceFileId, WorkspaceId},
+};
 
-use super::activation::SplitStorePaths;
-use super::drafts::{DraftStore, FileDraft};
+use super::{
+    activation::SplitStorePaths,
+    drafts::{DraftStore, FileDraft},
+};
 
 /// Scoped key validation for a client draft adapter. A key belongs to the
 /// active backend and workspace before any storage call is honored.

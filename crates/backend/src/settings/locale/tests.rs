@@ -1,7 +1,10 @@
-use super::{resolve_locale, select_preference};
-use crate::domain::settings::locale::{LocalePreference, SupportedLocale};
-use crate::settings::os_locale::OsLocaleSource;
 use std::cell::Cell;
+
+use super::{resolve_locale, select_preference};
+use crate::{
+    domain::settings::locale::{LocalePreference, SupportedLocale},
+    settings::os_locale::OsLocaleSource,
+};
 
 struct Candidates(Cell<usize>);
 impl OsLocaleSource for Candidates {

@@ -1,5 +1,6 @@
-use crate as pi;
 use minipi_domain as domain;
+
+use crate as pi;
 
 pub mod activity;
 pub mod history;

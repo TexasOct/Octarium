@@ -1,6 +1,7 @@
 //! A fence is process data only when a neighboring invocation proves execution.
-use crate::domain::session::message::ContentBlock;
 use std::ops::Range;
+
+use crate::domain::session::message::ContentBlock;
 
 pub(super) fn ranges(text: &str, evidence: &[&ContentBlock]) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();

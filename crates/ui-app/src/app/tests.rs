@@ -1,11 +1,13 @@
 //! Application root composition controls. The child suites share this tree's
 //! root-routing fixture instead of owning copies of it.
-use super::*;
-use gpui_kit::component::Root;
-use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AppContext, ParentElement, TestAppContext, div};
-use minipi_ui_shell::{ShellLabels, ShellSlots};
 use std::{cell::RefCell, rc::Rc};
+
+use gpui_kit::{
+    AppContext, ParentElement, TestAppContext, component::Root, div, test::TestWindowExt,
+};
+use minipi_ui_shell::{ShellLabels, ShellSlots};
+
+use super::*;
 
 mod selected_controls;
 mod startup_controls;
@@ -129,8 +131,9 @@ fn preference_locale_uses_explicit_overrides_and_shell_labels_follow_it() {
 
 #[test]
 fn preference_locale_rediscovers_system_after_override_is_cleared() {
-    use minipi_domain::settings::locale::SupportedLocale;
     use std::cell::Cell;
+
+    use minipi_domain::settings::locale::SupportedLocale;
     let current = Cell::new(SupportedLocale::ZhCn);
     let calls = Cell::new(0);
     let system = || {

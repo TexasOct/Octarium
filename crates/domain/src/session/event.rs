@@ -1,7 +1,8 @@
+use serde_json::Value;
+
 use super::message::{
     ExtensionNotificationLevel, ExtensionRequest, MessageDelta, NormalizedMessage,
 };
-use serde_json::Value;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SessionEvent {

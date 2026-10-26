@@ -1,8 +1,10 @@
-use super::*;
-use crate::client::*;
+use std::sync::{Arc, Mutex};
+
 use gpui_kit::{AppContext, ParentElement, TestAppContext, div};
 use minipi_ui_terminal::runtime::*;
-use std::sync::{Arc, Mutex};
+
+use super::*;
+use crate::client::*;
 
 pub(super) enum Absent {}
 pub(super) struct Events;

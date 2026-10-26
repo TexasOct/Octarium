@@ -1,6 +1,6 @@
-use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelState};
 use gpui_kit::{
     App, Context, Empty, EventEmitter, FocusHandle, Focusable, IntoElement, Render, Window,
+    component::dock::{BasePanel, Panel, PanelEvent, PanelState},
 };
 
 /// Exact saved content, including leaves produced by an unregistered kind.

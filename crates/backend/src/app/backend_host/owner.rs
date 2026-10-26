@@ -1,8 +1,6 @@
 //! Workspace hosts retained by the application, independently of feature views.
 
-use std::collections::HashMap;
-use std::num::NonZeroUsize;
-use std::time::Instant;
+use std::{collections::HashMap, num::NonZeroUsize, time::Instant};
 
 use minipi_api::{BackendError, BackendHandle, ErrorCode, WorkspaceKey};
 

@@ -1,17 +1,19 @@
-use gpui_kit::component::{IconName, dock::NodeId};
-use gpui_kit::test::TestWindowExt as _;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
+
 use gpui_kit::{
     App, AppContext as _, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, TestAppContext, TestSupportExt as _,
-    Window, div,
+    Window,
+    component::{IconName, dock::NodeId},
+    div,
+    test::TestWindowExt as _,
 };
 use minipi_ui_framework::{
     CloseRequest, CloseResolution, DockAction, DockActions, DockHost, PanelKey, PanelKind,
     PanelPresentation, PanelRegistration, PanelRegistry,
-};
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
 };
 
 struct Page {
@@ -195,6 +197,15 @@ fn material_actions_and_lifecycle_call_original_owner_outside_leases(cx: &mut Te
         assert!(title_calls.load(Ordering::Relaxed) > 0);
         assert_eq!(owner.read(cx).active, vec![true]);
         assert!(window.try_find("ordinary-page-body").is_some());
+        let create = window.find("owned-primary");
+        let options = window.find("framework-panel-menu");
+        assert!(
+            create.bounds().size.height <= gpui_kit::px(24.),
+            "ordinary create command uses the small toolbar tier"
+        );
+        assert!(create.bounds().size.height >= options.bounds().size.height);
+        assert_eq!(create.label(), Some("Owned primary"));
+        assert_eq!(create.role(), Some(gpui_kit::Role::Button));
         window.click("owned-primary", cx);
     });
     cx.run_until_parked();

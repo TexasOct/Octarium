@@ -1,9 +1,9 @@
+use gpui_kit::{point, px, test::TestWindowExt as _};
+
 use super::{
     ContentBlock, MessageRole, NormalizedMessage, TestAppContext, TimelineItem, activate, json,
     paint_revealed as paint, setup_source,
 };
-use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{point, px};
 
 #[gpui_kit::test]
 fn authored_json_prose_remains_literal_and_selectable(cx: &mut TestAppContext) {

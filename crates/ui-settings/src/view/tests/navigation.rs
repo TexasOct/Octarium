@@ -1,10 +1,12 @@
 //! Navigation: search filtering, expansion and the category rail geometry.
+use std::{cell::RefCell, rc::Rc};
+
+use gpui_kit::{
+    AppContext as _, TestAppContext, component::Root, px, size, test::TestWindowExt as _,
+};
+
 use super::support::{Shell, fixture};
 use crate::{SettingsPage, SettingsView};
-use gpui_kit::component::Root;
-use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, TestAppContext, px, size};
-use std::{cell::RefCell, rc::Rc};
 
 #[gpui_kit::test]
 async fn navigation_search_expansion_and_responsive_content(cx: &mut TestAppContext) {

@@ -4,7 +4,7 @@
 
 ## Scope
 
-Use this contract when changing native window options or shell controls in `crates/ui-shell/src/chrome.rs` and `crates/ui-shell/src/view.rs`. The shell owns the workspace controls inside the center resizable column; Dock tabs stay with their panes. The unified HTML reference is `docs/previews/index.html` with `workspace-m3.css`.
+Use this contract when changing native window options or shell controls in `crates/ui-shell/src/chrome.rs` and `crates/ui-shell/src/view.rs`. The shell owns the single window-wide top band; production Dock tabs stay with their panes below it. The current visual target is `docs/previews/visual-languages-20261025/` with the Quiet overrides. Browser frame dimensions are reference material, not native window-placement rules.
 
 The project currently locks `gpui-kit`, `gpui-component` and registry `gpui-base`
 to 0.7.0, and `gpui-pre` to 0.3.7. Preserve the exact UI dev dependency with
@@ -14,12 +14,12 @@ locked dependency source again before changing these APIs after an upgrade.
 ## Window and placement contract
 
 - `app_window_options()` uses `gpui_kit::component::TitleBar::window_options()` on macOS and Windows, and `WindowOptions::default()` elsewhere. The former hides the native title-bar background and enables app-owned movement on macOS. On macOS it also overrides `traffic_light_position` so the three window buttons share the pane header's control-row centre line. `TitleBar::window_options` passes y = 9, which centres them on a platform title bar; this app's header is taller, so the origin becomes `centre - 10` because AppKit's standard window-button frame is 20 pt tall. Keep `MACOS_TRAFFIC_LIGHT_X` at the kit's 9 and change only the vertical origin when the header geometry changes.
-- The workspace header and Dock live in the same center resizable column. The left drawer toggle leads this header and the right drawer toggle mirrors it at its right end. Do not simulate their alignment with a persisted drawer-width padding: their parent supplies the live width during a drag. Both stay available with their drawer closed. When the navigator is closed, reserve the macOS traffic-light inset only outside fullscreen.
+- The whole-window 42 px top band contains the MiniPi brand, left drawer toggle, real project/workspace context, dedicated flexible drag region and right drawer toggle. Dock tab bands and the right drawer heading remain below it in their own resizable columns; do not duplicate the production Dock strip. Both drawer toggles stay available when their drawer is closed. Reserve the macOS traffic-light inset outside fullscreen regardless of navigator visibility.
 - Keep the macOS traffic-light inset clear of application controls. Errors float as the shell toast stack in the window's bottom-right corner (see [UI module guidelines](ui-module-guidelines.md)); never insert a banner above these headers, and render only the derived background-input notice below the Conversation header.
-- Only the dedicated flexible spacer in the workspace header is a window-drag region. There is one, `conversation-window-drag-region`. The right drawer owns its menu and content cards in a separate resizable column. Do not mark the menu, a whole header, button, resize handle, text input, or session row as draggable chrome.
-- The top band has no create-session plus or settings button. Host creation controls remain in their existing owners. Settings emits `ShellAction::OpenSettings` from a fixed footer at the bottom of the left drawer. With that drawer closed, reopen it to reach the footer; the footer does not move into workspace chrome.
-- The title beside the left toggle shows the active workspace name from the window-owned navigator's registry projection. Workspace selection and rename refresh it; session selection does not change it. With no active workspace it falls back to `MiniPi`. Long names truncate within the existing 240 px title allocation.
-- On macOS, `Window::is_fullscreen()` removes the navigator's titlebar clearance: its retained container starts one `MAIN_CHROME_HEIGHT` higher, keeping its bottom and settings footer fixed. Projects then occupy the former traffic-light space. The center pane and right drawer keep their headers and geometry. Leaving fullscreen restores clearance. The navigator and its scroll state are retained through both transitions.
+- Only the dedicated flexible spacer in the whole-window top band is a window-drag region. There is one, `conversation-window-drag-region`. The right drawer is a continuous resizable column below its own heading. Do not mark the menu, a whole header, button, resize handle, text input, or session row as draggable chrome.
+- The top band has no create-session plus or settings button. Host creation controls remain in their existing owners. The labeled Settings action emits `ShellAction::OpenSettings` from a fixed footer at the bottom of the left drawer. With that drawer closed, reopen it to reach the footer; the footer does not move into workspace chrome.
+- The top band shows the brand plus the real owning project and active workspace from the window-owned navigator's registry projection. Workspace selection and rename refresh this context; session selection does not change it. With no active workspace the existing `MiniPi` fallback remains. Project and workspace labels use separate bounded, shrinkable allocations with full accessible names. Do not invent a branch or replace workspace context with the selected session.
+- On macOS, `Window::is_fullscreen()` releases the traffic-light inset but keeps the window-wide top band and aligned columns below it. It does not move projects into a different per-column header space. Leaving fullscreen restores native clearance. Navigator, footer, scroll state and pane-slot identities remain retained through both transitions.
 
 ## Platform input behavior
 
@@ -62,24 +62,30 @@ Pane widths can shrink while platform control widths remain fixed. Make header t
 
 ## Header controls and spacing
 
-The native band reserves `MAIN_CHROME_HEIGHT` (42 px), with an 8 px top step.
-Pane wrappers begin at `main_chrome_strip_height()` (46 px); the Dock and
-right drawer add their own card insets. The preview uses a 48 px band. Both
-implementations align the left and right drawer toggles within the workspace
-band and reserve traffic-light clearance in ordinary macOS windows.
+The native whole-window band reserves `MAIN_CHROME_HEIGHT` (42 px). The resizable
+columns begin directly below it without an extra card gutter or top step. Dock
+tab bands and the drawer heading own their lower control rows and fine boundaries.
+Keep the native traffic-light positioning relation; the browser's frame or band
+height is not a replacement for the platform contract.
 
-The rail also insets its header and list by `spacing::SM`, and each navigator row adds `spacing::XS`, so project and workspace cards sit `spacing::MD` (12 px) from the window edge while the Projects heading sits 20 px in. Keep those navigator insets aligned with `docs/previews/index.html`; the preview follows the native implementation, and a change on one side belongs on the other.
+The navigator uses compact project headings and workspace rows with stable icon,
+label and trailing-action lanes. Active workspaces use accent selection; the
+project count means real workspaces, not session count. The localized Workspaces
+heading and labeled Settings footer share the navigation hierarchy. Preserve
+long-label containment and the existing rename/menu callbacks; no nonfunctional
+search field or fabricated branch/count is added to imitate preview data.
 
-The right drawer's menu and flexible content card share its resizable column,
-with an 8 px gap between the cards. The center header and Dock likewise share
-the center column. Platform controls remain with the center header. Neither
-drawer content nor the navigation footer becomes a draggable region.
+The drawer's inset choice and flexible content share one continuous column.
+Its heading sits below global chrome, aligned to the production Dock control band;
+there are no sibling menu/content cards or decorative gap. Native window controls
+remain with the whole-window top band. Neither drawer content nor the navigation
+footer becomes a draggable region.
 
 The left toggle (`toggle-sessions`) updates `ShellPanelPreferences::session_visible` and swaps `IconName::PanelLeftClose` for `PanelLeftOpen`. The files toggle (`toggle-workspace-files`) mirrors it with `PanelRightClose` / `PanelRightOpen`. Neither toggle takes `.selected()` or `.toggled()`: the paired icons carry the state. Appearance and language are reached through the footer's unified settings dialog.
 
 ## Verification
 
-- Unit-test all four Sessions/Workspace visibility combinations, workspace toggle placement, footer settings actions, and target-specific window options. Verify macOS fullscreen entry and exit reclaim only navigator clearance while retaining its footer and center geometry.
+- Unit-test all four Sessions/Workspace visibility combinations, workspace toggle placement, footer settings actions, and target-specific window options. Verify macOS fullscreen entry and exit release only native traffic-light clearance while retaining the global band, footer, pane slots and navigation state.
 - Run the workspace formatter, all-target check, strict Clippy and tests in [Directory Structure](../architecture/directory-structure.md). A Cargo build lock or timeout is inconclusive, not a pass or a code failure.
 - On macOS, test the band's dedicated drag spacer, double click, traffic lights, buttons, pane resizing, session sorting, and narrow sidebars. The spacer is at least 88 px wide. Confirm ordinary-window traffic lights sit level with the header controls; `window_options_match_platform_chrome_strategy` asserts the relation arithmetically, not the literal origin. Virtual fullscreen tests prove layout decisions; actual desktop transitions require separate observation.
 - On Windows, repeat the same interactions and inspect the Min/Max/Restore/Close hitboxes at minimum pane widths, maximized and fullscreen. A macOS build cannot prove Windows native hit testing.

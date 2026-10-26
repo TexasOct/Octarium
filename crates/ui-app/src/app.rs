@@ -1,8 +1,9 @@
 //! Application root retaining the feature entities mounted in its window.
-use crate::client::SelectedBinding as _;
 use gpui_kit::{Context, Entity, IntoElement, Render, Subscription, Window};
 use minipi_ui_settings::SettingsView;
 use minipi_ui_shell::{ShellAction, ShellView};
+
+use crate::client::SelectedBinding as _;
 
 #[path = "hosting/close.rs"]
 mod host_close;
@@ -440,8 +441,9 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> Render 
                 let _ = weak.update(cx, |root, cx| root.drain_eligible(window, cx));
             });
         }
-        use gpui_kit::component::button::ButtonVariants as _;
-        use gpui_kit::{ParentElement as _, Styled as _, div};
+        use gpui_kit::{
+            ParentElement as _, Styled as _, component::button::ButtonVariants as _, div,
+        };
         // The right drawer is the shell's own right pane: two stacked pane
         // cards, the menu card in the band's row and the content card below it.
         // The host only says what the drawer shows.
@@ -857,6 +859,7 @@ where
                                     settings.set_resources(resources.clone(), cx)
                                 });
                                 view.syntax_resources = Some(resources);
+                                view.refresh_files_syntax(window, cx);
                             }
                             Some(Err(error)) => view.shell.update(cx, |shell, cx| {
                                 shell.show_notice(minipi_ui_shell::NoticeKind::Error, error, cx)
@@ -922,7 +925,8 @@ where
                                         window,
                                         cx,
                                     );
-                                    // The navigator belongs to the window, independently of this scope.
+                                    // The navigator belongs to the window, independently of this
+                                    // scope.
                                     if view.navigation_request.is_some() {
                                         features.navigation_subscription.take();
                                         if let Some(nav) = &view.navigator {

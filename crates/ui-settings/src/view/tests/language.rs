@@ -1,15 +1,15 @@
 //! Language page: the open selector popup rebuilt through real startup adoption.
+use gpui_kit::{TestAppContext, component::WindowExt as _, test::TestWindowExt as _};
+
 use super::support::fixture;
 use crate::SettingsIntent;
-use gpui_kit::TestAppContext;
-use gpui_kit::component::WindowExt as _;
-use gpui_kit::test::TestWindowExt as _;
 
 #[gpui_kit::test]
 async fn rework_open_language_menu_rebuilds_through_real_startup_adoption(cx: &mut TestAppContext) {
-    use crate::SettingsPreferences;
     use gpui_kit::Focusable as _;
     use minipi_domain::settings::locale::{LocalePreference, SupportedLocale};
+
+    use crate::SettingsPreferences;
     let (view, changes, cx) = fixture(cx);
     cx.update(|window, cx| {
         window.render_frame(cx);

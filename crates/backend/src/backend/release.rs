@@ -1,16 +1,20 @@
 //! Original release completions, captured authority and committed progress.
-use std::collections::HashMap;
-use std::time::Instant;
+use std::{collections::HashMap, time::Instant};
+
+use minipi_api::{
+    BackendError, Command, CommandResult, ErrorCode,
+    identity::{PreparationToken, RequestId, RuntimeLease, SessionKey},
+    requests::RequestPhase,
+};
 
 use super::{CommandCompletion, LocalBackendWorker, RetainedOutcome};
-use crate::domain::{SessionId, SessionSummary};
-use crate::sessions::resource::ClosePhase;
-use crate::sessions::service::{
-    CaptureAttemptError, ReleaseCapture, ReleaseOwnership, RuntimeAdapter,
+use crate::{
+    domain::{SessionId, SessionSummary},
+    sessions::{
+        resource::ClosePhase,
+        service::{CaptureAttemptError, ReleaseCapture, ReleaseOwnership, RuntimeAdapter},
+    },
 };
-use minipi_api::identity::{PreparationToken, RequestId, RuntimeLease, SessionKey};
-use minipi_api::requests::RequestPhase;
-use minipi_api::{BackendError, Command, CommandResult, ErrorCode};
 
 pub(super) enum CloseReleaseDraft {
     Committed(RuntimeLease),

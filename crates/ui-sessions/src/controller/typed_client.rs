@@ -1,4 +1,6 @@
 //! Workspace-scoped observations and retained Backend command requests.
+use std::sync::Arc;
+
 use minipi_api::{
     BackendError, BackendHandle, BackendSnapshot, ErrorCode, Query, QueryResult, RequestHandle,
     RequestId, RequestPoll, ServiceId, Subscription, SubscriptionPoll, Wake, WorkspaceKey,
@@ -6,7 +8,6 @@ use minipi_api::{
     identity::{EventCursor, ResourceKey},
     snapshots::SessionRecord,
 };
-use std::sync::Arc;
 
 mod commands;
 pub(super) use commands::CommandOutcome;

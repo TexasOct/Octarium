@@ -1,6 +1,83 @@
 use super::*;
 
 #[gpui_kit::test]
+fn work_footer_is_a_stream_item_and_completed_time_precedes_the_next_user(cx: &mut TestAppContext) {
+    let (mut source, resource, panel, cx) = setup_source(cx, 0);
+    let start = cx.executor().now();
+    source.resource.apply_pi_event(PiEvent::AgentStart);
+    source.resource.conversation_mut().work_started_at = Some(start);
+    source.resource.apply_pi_event(PiEvent::MessageEnd {
+        message: NormalizedMessage::new(
+            MessageRole::Assistant,
+            vec![ContentBlock::Text("本轮真实回答".into())],
+            json!({}),
+        ),
+    });
+    source.publish(&resource, cx);
+    activate(&panel, true, cx);
+    draw(&panel, cx);
+    let footer_key = panel.read_with(cx, |panel, _| {
+        let presentation = panel.transcript.presentation.borrow();
+        let footer = presentation.rows.last().unwrap();
+        assert!(matches!(
+            footer.body,
+            crate::panel::presentation::DisplayBody::LiveWorkTimer
+        ));
+        assert!(footer.sources.is_empty());
+        footer.key
+    });
+    cx.update(|window, _| {
+        let stream = window.within("session-conversation-list-viewport");
+        let text = stream.find("session-message-surface").bounds();
+        let timer = stream.find("session-working-time").bounds();
+        assert!(timer.top() >= text.bottom());
+        assert!(timer.bottom() < window.find("session-composer-column").bounds().top());
+    });
+    source
+        .resource
+        .conversation_mut()
+        .finish_work(start + Duration::from_secs(17));
+    source.resource.apply_pi_event(PiEvent::AgentSettled);
+    source.resource.apply_pi_event(PiEvent::MessageEnd {
+        message: NormalizedMessage::new(
+            MessageRole::User,
+            vec![ContentBlock::Text("下一条用户消息".into())],
+            json!({}),
+        ),
+    });
+    source.publish(&resource, cx);
+    draw(&panel, cx);
+    panel.read_with(cx, |panel, _| {
+        let presentation = panel.transcript.presentation.borrow();
+        let rows = &presentation.rows;
+        let completed = rows
+            .iter()
+            .position(|row| {
+                matches!(
+                    row.body,
+                    crate::panel::presentation::DisplayBody::WorkDuration(_)
+                )
+            })
+            .unwrap();
+        assert!(matches!(
+            rows[completed + 1].body,
+            crate::panel::presentation::DisplayBody::Prose {
+                role: MessageRole::User,
+                ..
+            }
+        ));
+        assert!(!rows.iter().any(|row| row.key == footer_key));
+    });
+    cx.update(|window, _| {
+        let stream = window.within("session-conversation-list-viewport");
+        let completed = stream.find("session-work-duration");
+        assert_eq!(completed.label(), Some("Worked for 17s"));
+        assert!(completed.bounds().bottom() <= stream.find("session-user-bubble").bounds().top());
+        assert!(window.try_find("session-working-time").is_none());
+    });
+}
+
+#[gpui_kit::test]
 fn settled_work_time_does_not_restart_for_late_notifications(cx: &mut TestAppContext) {
     let (mut source, resource, panel, cx) = setup_source(cx, 0);
     let start = cx.executor().now();
@@ -214,6 +291,14 @@ fn work_time_is_continuous_through_content_ticks_without_reformatting_and_reopen
             );
             assert!(window.try_find("session-thinking-placeholder").is_none());
             let footer = window.find("session-working-time").bounds();
+            assert_eq!(
+                window
+                    .within("session-conversation-list-viewport")
+                    .find("session-working-time")
+                    .bounds(),
+                footer,
+                "the clock scrolls with this turn rather than sitting above the composer"
+            );
             let composer = window.find("session-composer-column").bounds();
             assert!(footer.bottom() <= composer.top());
             let column = window.find("session-reading-column-0").bounds();
@@ -377,4 +462,137 @@ fn stopped_partial_stream_keeps_its_duration_after_the_unfinished_content(cx: &m
             Some("Worked for 7s")
         )
     });
+}
+
+#[gpui_kit::test]
+fn tool_row_observed_time_keeps_reserved_trailing_lane(cx: &mut TestAppContext) {
+    use minipi_domain::session::activity::{ActivityTiming, ObservedToolTiming};
+    let (mut source, resource, panel, cx) = setup_source(cx, 0);
+    let start = cx.executor().now();
+    let conversation = source.resource.conversation_mut();
+    conversation.timeline = vec![TimelineItem::Message(NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![ContentBlock::ToolCall {
+            id: "first".into(),
+            name: "read".into(),
+            arguments: json!({"path":"很长的中文目录和源文件".repeat(40)}),
+            argument_buffer: String::new(),
+        }],
+        json!({}),
+    ))];
+    conversation.tool_timings.insert(
+        "first".into(),
+        ObservedToolTiming {
+            tool_name: "read".into(),
+            timing: ActivityTiming::Running { started_at: start },
+        },
+    );
+    source.publish(&resource, cx);
+    activate(&panel, true, cx);
+    draw(&panel, cx);
+    let group = panel.read_with(cx, |p, _| {
+        p.transcript.activity_groups.borrow().rows[0]
+            .key
+            .disclosure()
+    });
+    cx.update(|window, cx| window.click(format!("{group}-header"), cx));
+    draw(&panel, cx);
+    // Resume the live edge after the explicit disclosure's paused anchor.
+    panel.update(cx, |p, cx| {
+        p.transcript
+            .scroller
+            .update(cx, |s, cx| s.scroll_to_end(cx))
+    });
+    // A fresh observation after resuming tail settles the explicit paused restore.
+    source
+        .resource
+        .conversation_mut()
+        .tool_timings
+        .get_mut("first")
+        .unwrap()
+        .timing = ActivityTiming::Running {
+        started_at: start - Duration::from_secs(1),
+    };
+    source.publish(&resource, cx);
+    // Settle disclosure geometry before measuring clock-only invalidation.
+    for _ in 0..4 {
+        draw(&panel, cx);
+        cx.run_until_parked();
+    }
+    let before = panel.read_with(cx, |p, _| {
+        (
+            p.transcript.layout_renders.get(),
+            p.transcript.presentation.borrow().formatted_atoms(),
+        )
+    });
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_secs(3));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.update(|window, _| {
+        assert_eq!(window.find("session-tool-elapsed").label(), Some("4s"));
+        let lane = window.find("session-tool-time-lane").bounds();
+        let header = window.find("session-detail-summary").bounds();
+        let text = window.find("session-detail-text-column").bounds();
+        assert!(text.right() <= lane.left());
+        assert!(lane.right() <= header.right());
+    });
+    assert_eq!(
+        panel.read_with(cx, |p, _| (
+            p.transcript.layout_renders.get(),
+            p.transcript.presentation.borrow().formatted_atoms()
+        )),
+        before
+    );
+    source
+        .resource
+        .conversation_mut()
+        .tool_timings
+        .get_mut("first")
+        .unwrap()
+        .timing = ActivityTiming::Completed {
+        elapsed: Duration::from_secs(4),
+    };
+    source.publish(&resource, cx);
+    draw(&panel, cx);
+    cx.executor().advance_clock(Duration::from_secs(10));
+    cx.run_until_parked();
+    draw(&panel, cx);
+    cx.update(|window, _| assert_eq!(window.find("session-tool-elapsed").label(), Some("4s")));
+    let tool = panel.read_with(cx, |p, _| {
+        p.transcript.presentation.borrow().rows[0].key.disclosure()
+    });
+    for rem in [16., 20.] {
+        cx.update(|window, cx| {
+            gpui_kit::component::Theme::global_mut(cx).font_size = gpui_kit::px(rem);
+            window.set_rem_size(gpui_kit::px(rem));
+        });
+        for width in [320., 420.] {
+            cx.simulate_resize(gpui_kit::size(gpui_kit::px(width * 2.), gpui_kit::px(900.)));
+            draw(&panel, cx);
+            cx.update(|window, _| {
+                let scope = window.within(tool.clone());
+                let time = scope.find("session-tool-time-lane").bounds();
+                let text = scope.find("session-detail-text-column").bounds();
+                let header = scope.find("session-detail-summary").bounds();
+                let status = scope.find("session-row-semantic-glyph").bounds();
+                assert!(text.right() <= time.left());
+                assert!(time.right() <= header.right());
+                assert!(status.right() <= text.left());
+                assert!(time.size.width > gpui_kit::px(0.));
+            });
+        }
+    }
+    cx.update(|window, cx| window.click(format!("{tool}-header"), cx));
+    draw(&panel, cx);
+    let expected =
+        serde_json::to_string_pretty(&json!({"path":"很长的中文目录和源文件".repeat(40)})).unwrap();
+    cx.update(|window, cx| window.click(format!("{tool}-payload-0-0-copy-control"), cx));
+    assert_eq!(
+        cx.update(|_, cx| cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap_or_default()),
+        expected
+    );
 }

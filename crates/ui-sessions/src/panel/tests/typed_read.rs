@@ -1,17 +1,25 @@
 //! Borrowed read compatibility through public Backend observations and Root.
-use super::paint_revealed as paint;
-use super::stream_adapters::LegacyTranscriptRead;
-use super::*;
-use crate::panel::presentation::{DisplayBody, Presentation};
-use crate::resource::{StoredRevision, TranscriptRead};
-use minipi_api::requests::{RequestHandle, RequestPoll};
-use minipi_api::{Backend, Command, CommandResult, Query, QueryResult};
-use minipi_backend::backend::{LocalBackend, LocalBackendConfig, LocalBackendWorker};
-use minipi_backend::persistence::{DraftStore, UiMetadataStore};
-use minipi_backend::sessions::service::RuntimeAdapter;
-use minipi_backend::workspaces::WorkspaceRegistryAdapter;
-use std::path::Path;
-use std::sync::{Arc, Mutex, mpsc};
+use std::{
+    path::Path,
+    sync::{Arc, Mutex, mpsc},
+};
+
+use minipi_api::{
+    Backend, Command, CommandResult, Query, QueryResult,
+    requests::{RequestHandle, RequestPoll},
+};
+use minipi_backend::{
+    backend::{LocalBackend, LocalBackendConfig, LocalBackendWorker},
+    persistence::{DraftStore, UiMetadataStore},
+    sessions::service::RuntimeAdapter,
+    workspaces::WorkspaceRegistryAdapter,
+};
+
+use super::{paint_revealed as paint, stream_adapters::LegacyTranscriptRead, *};
+use crate::{
+    panel::presentation::{DisplayBody, Presentation},
+    resource::{StoredRevision, TranscriptRead},
+};
 
 const BOUND: Duration = Duration::from_secs(10);
 
@@ -599,7 +607,17 @@ fn public_runtime_snapshots_match_legacy_sparse_tokens_and_completion_keys() {
                 visits,
                 "tokens do not revisit committed payload"
             );
-            assert_eq!(typed.rows.last().unwrap().sources[0].block_index, 7);
+            assert_eq!(
+                typed
+                    .rows
+                    .iter()
+                    .rev()
+                    .find(|row| !row.sources.is_empty())
+                    .unwrap()
+                    .sources[0]
+                    .block_index,
+                7
+            );
         }
         if index == 2 {
             assert_eq!(
@@ -609,7 +627,15 @@ fn public_runtime_snapshots_match_legacy_sparse_tokens_and_completion_keys() {
             );
         }
         if index == 4 {
-            handoff_key = Some(typed.rows.last().unwrap().key);
+            handoff_key = Some(
+                typed
+                    .rows
+                    .iter()
+                    .rev()
+                    .find(|row| !row.sources.is_empty())
+                    .unwrap()
+                    .key,
+            );
         }
         if index == 5 {
             assert!(!snapshot.transcript.completed.is_empty());

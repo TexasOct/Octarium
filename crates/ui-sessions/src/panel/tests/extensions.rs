@@ -1,12 +1,12 @@
+use gpui_kit::test::TestWindowExt as _;
+
 use super::{
     ActivityItem, ActivityKind, ActivityState, ConversationPhase, ExtensionMethod, ExtensionSink,
     ExtensionWidgetState, Rc, RefCell, RuntimeState, TestAppContext, Value, activate,
     extension_request, focus_extension_input, json, render_frame, set_extension_request, setup_ab,
     setup_source,
 };
-
 use crate::resource::fixture::PresentationSource;
-use gpui_kit::test::TestWindowExt as _;
 
 #[gpui_kit::test]
 fn two_panels_keep_independent_extension_dialogs_and_drafts(cx: &mut TestAppContext) {
@@ -333,7 +333,7 @@ fn status_widgets_model_and_thinking_render_on_the_panel(cx: &mut TestAppContext
     cx.update(|window, _| {
         assert_eq!(
             window.find("session-model-context").label(),
-            Some("Choose model: anthropic / claude-opus")
+            Some("Choose model: anthropic / claude-opus (claude-opus)")
         );
         assert_eq!(
             window.find("session-thinking-level").label(),

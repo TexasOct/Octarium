@@ -1,5 +1,6 @@
-use minipi_domain::{RuntimeState, SessionId, SessionSummary};
 use std::path::PathBuf;
+
+use minipi_domain::{RuntimeState, SessionId, SessionSummary};
 
 /// Identity-only local fixture; execution always belongs to the actual Backend fixture.
 pub fn session_summary(id: &str) -> SessionSummary {

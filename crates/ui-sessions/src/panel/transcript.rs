@@ -1,14 +1,17 @@
 //! Session host adapters for the independent stream presentation module.
-use super::presentation::DisplayKey;
-#[cfg(test)]
-use super::presentation::SectionKind;
-use super::stream::TranscriptSync;
-use super::stream_render::{DisclosureRead, TranscriptEvent, TranscriptEvents};
-use super::{RuntimeState, SessionNotice, SessionPanel, SessionResource};
-use crate::i18n::message::{MessageId, UiText, UiValue};
 use gpui_kit::{Context, Entity, Window};
 #[cfg(test)]
 use gpui_kit::{ListOffset, px};
+
+#[cfg(test)]
+use super::presentation::SectionKind;
+use super::{
+    RuntimeState, SessionNotice, SessionPanel, SessionResource,
+    presentation::DisplayKey,
+    stream::TranscriptSync,
+    stream_render::{DisclosureRead, TranscriptEvent, TranscriptEvents},
+};
+use crate::i18n::message::{MessageId, UiText, UiValue};
 
 impl SessionPanel {
     pub(super) fn text(&self, id: MessageId) -> String {
@@ -273,10 +276,13 @@ impl SessionPanel {
             self.set_composer_value(value, window, cx);
         }
         if let RuntimeState::Crashed { reason } = self.resource.read(cx).runtime_state().clone() {
-            self.notice = Some(SessionNotice::error(
-                UiText::message(MessageId::SessionRuntimeCrashNotice)
-                    .with_arg("reason", UiValue::Text(reason)),
-            ));
+            self.set_notice(
+                Some(SessionNotice::error(
+                    UiText::message(MessageId::SessionRuntimeCrashNotice)
+                        .with_arg("reason", UiValue::Text(reason)),
+                )),
+                cx,
+            );
         }
         cx.notify();
     }

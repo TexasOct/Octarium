@@ -54,6 +54,12 @@ implementation in `controller/authority/close.rs`.
 | Queue/status presentation | [panel/queue.rs](src/panel/queue.rs), [panel/activity.rs](src/panel/activity.rs): queue cards and session status; exact actions return through controller sinks | [Queue control](../../docs/spec/sessions/queue-control-contract.md), [Dock status](../../docs/spec/sessions/session-stream-controls-contract.md#session-status-in-dock-tabs) |
 | Generic host registration | [host.rs](src/host.rs): session PanelKey, codec and retained panel registration | [Dock snapshot](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
 
+Session feedback banners stay local to the retained `SessionPanel` and disappear
+after five seconds. Every new notice, including a repeated message, restarts the
+deadline; an explicit clear or panel drop cancels it. Expiry also runs for inactive
+tabs and changes only presentation, never draft payloads, command receipts or
+runtime state. Virtual-clock coverage lives in [notice tests](src/panel/tests/notices.rs).
+
 Shared projection, body rendering and scrolling continue in [ui-message](../ui-message/README.md).
 Child views and workspace subagent selection continue in [ui-subagents](../ui-subagents/README.md).
 The facade aliases `minipi_ui_message::transcript_input`; panel imports alias the

@@ -1,8 +1,9 @@
-use super::{fs, harness};
 use minipi_api::{
     Backend, Command, CommandResult, ErrorCode, Query, QueryResult, commands::SessionOpenSource,
     requests::RequestPoll,
 };
+
+use super::{fs, harness};
 
 #[test]
 fn explicit_saved_source_is_read_outside_the_creation_directory() {

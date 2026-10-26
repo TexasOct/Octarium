@@ -1,12 +1,13 @@
 //! Settlement observation and automatic exact-stop admission.
 use std::time::Instant;
 
-use crate::domain::{RuntimeState, SessionId};
-use crate::sessions::resource::ClosePhase;
-use crate::sessions::service::RuntimeAdapter;
 use minipi_api::requests::RequestPhase;
 
 use super::LocalBackendWorker;
+use crate::{
+    domain::{RuntimeState, SessionId},
+    sessions::{resource::ClosePhase, service::RuntimeAdapter},
+};
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(super) fn settled_now(&self) -> Instant {

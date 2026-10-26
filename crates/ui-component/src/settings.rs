@@ -1,8 +1,11 @@
 //! Shared settings actions and value-control presentation; hosts own the dialog.
-use gpui_kit::component::FocusableExt as _;
-use gpui_kit::component::select::{Select, SelectDelegate, SelectState};
-use gpui_kit::{App, ElementId, Entity, SharedString, Styled as _};
-use minipi_ui_theme::MaterialTokens;
+use gpui_kit::{
+    App, ElementId, Entity, SharedString,
+    component::{
+        FocusableExt as _,
+        select::{Select, SelectDelegate, SelectState},
+    },
+};
 
 gpui_kit::actions!(settings, [OpenSettings]);
 
@@ -24,7 +27,5 @@ pub fn value_select<D: SelectDelegate + 'static>(
     label: impl Into<SharedString>,
     cx: &App,
 ) -> Select<D> {
-    crate::selector::select(id, state, label, cx)
-        .focus_ring(false)
-        .bg(MaterialTokens::current(cx).surface_container)
+    crate::selector::select(id, state, label, cx).focus_ring(false)
 }

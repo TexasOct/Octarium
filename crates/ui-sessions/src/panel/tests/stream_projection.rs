@@ -1,18 +1,21 @@
 //! Backend-backed projection scenarios belong to the session integration layer.
-use super::stream_adapters::LegacyPresentation;
-use crate::domain::session::message::{
-    ContentBlock, ExtensionNotificationLevel, MessageDelta, MessageRole, MessageVisibility,
-    NormalizedMessage,
-};
-use crate::domain::{
-    DiagnosticOrigin, MarkerKind, RuntimeState, SessionId, SessionSummary, TimelineItem,
-    TimelineMarker, TimelineSource, UnknownTimelineItem,
-};
-use crate::panel::stream::presentation as projection;
-use crate::pi::protocol::PiEvent;
-use crate::sessions::SessionResource;
 use projection::{DisplayBody, Presentation, SectionKind};
 use serde_json::json;
+
+use super::stream_adapters::LegacyPresentation;
+use crate::{
+    domain::{
+        DiagnosticOrigin, MarkerKind, RuntimeState, SessionId, SessionSummary, TimelineItem,
+        TimelineMarker, TimelineSource, UnknownTimelineItem,
+        session::message::{
+            ContentBlock, ExtensionNotificationLevel, MessageDelta, MessageRole, MessageVisibility,
+            NormalizedMessage,
+        },
+    },
+    panel::stream::presentation as projection,
+    pi::protocol::PiEvent,
+    sessions::SessionResource,
+};
 
 fn resource(items: Vec<TimelineItem>) -> SessionResource {
     let mut resource = SessionResource::new(SessionSummary {
@@ -76,8 +79,10 @@ fn recovered(p: &Presentation) -> String {
 
 #[test]
 fn provider_error_is_visible_after_empty_thinking_and_history_reconciliation() {
-    use crate::domain::{ConversationPhase, HistoryApplyMode};
-    use crate::pi::history::entry::decode_history_batch;
+    use crate::{
+        domain::{ConversationPhase, HistoryApplyMode},
+        pi::history::entry::decode_history_batch,
+    };
     let raw = json!({"role":"assistant","content":[{"type":"thinking","thinking":""}],
         "stopReason":"error","errorMessage":"\tUpstream HTTP/2 stream failed\n"});
     let mut r = resource(vec![]);
@@ -709,7 +714,8 @@ fn sparse_stream_indexes_id_changes_and_batched_settlement_preserve_only_verifie
         ),
     });
     p.update(&r, |_, _| true);
-    assert_eq!(p.rows.len(), 5);
+    assert_eq!(p.rows.len(), 6);
+    assert!(matches!(p.rows[5].body, DisplayBody::LiveWorkTimer));
     let mut active_prefix = preceding_rows.clone();
     let DisplayBody::Information(tool) = &mut active_prefix[1].body else {
         unreachable!()
@@ -719,7 +725,7 @@ fn sparse_stream_indexes_id_changes_and_batched_settlement_preserve_only_verifie
     assert_eq!(&p.rows[..3], active_prefix.as_slice());
     let completed_thinking = p.rows[3].clone();
     let mut completed_text_sources = p.rows[4].sources.clone();
-    let stream_key = p.rows.last().unwrap().key;
+    let stream_key = p.rows[4].key;
     let end = NormalizedMessage::new(
         MessageRole::Assistant,
         vec![
@@ -1169,7 +1175,11 @@ fn mixed_stream_thinking_visibility_rebuilds_rows_without_placeholder_changes() 
         });
         assert!(p.update(&r, |_, _| true));
         let visible = !text.trim().is_empty();
-        assert_eq!(p.rows.len(), if visible { 4 } else { 3 });
+        assert_eq!(p.rows.len(), if visible { 5 } else { 4 });
+        assert!(matches!(
+            p.rows.last().unwrap().body,
+            DisplayBody::LiveWorkTimer
+        ));
         assert!(!p.test_projected_placeholder());
         assert!(
             p.previous_rows.is_some(),
@@ -1180,9 +1190,10 @@ fn mixed_stream_thinking_visibility_rebuilds_rows_without_placeholder_changes() 
         assert_eq!(p.test_stream_rows()[1].key, thought_key);
         assert_eq!(p.test_stream_rows()[1].sources[0].block_index, 7);
         assert_eq!(p.rows[1].key, prose_keys[0]);
-        assert_eq!(p.rows.last().unwrap().key, prose_keys[1]);
+        let last_content = &p.rows[p.rows.len() - 2];
+        assert_eq!(last_content.key, prose_keys[1]);
         assert_eq!(p.rows[1].sources[0].block_index, 2);
-        assert_eq!(p.rows.last().unwrap().sources[0].block_index, 11);
+        assert_eq!(last_content.sources[0].block_index, 11);
         if visible {
             assert_eq!(p.rows[2].key, thought_key);
             assert!(recovered(&p).contains(text));
@@ -1252,7 +1263,7 @@ fn legacy_thinking_placeholder_tracks_visible_content_phase_and_hidden_streams()
 }
 
 #[test]
-fn running_work_keeps_status_out_of_the_transcript_while_content_visibility_changes() {
+fn running_work_keeps_one_footer_while_content_visibility_changes() {
     for (blocks, empty) in [
         (vec![], true),
         (vec![ContentBlock::Thinking(String::new())], true),
@@ -1311,7 +1322,8 @@ fn running_work_keeps_status_out_of_the_transcript_while_content_visibility_chan
         }
         r.conversation_mut().streaming_hidden = true;
         p.update(&r, |_, _| true);
-        assert!(p.rows.is_empty());
+        assert_eq!(p.rows.len(), 1);
+        assert!(matches!(p.rows[0].body, DisplayBody::LiveWorkTimer));
         assert_eq!(r.conversation().work_started_at, started);
         r.apply_pi_event(PiEvent::AgentSettled);
         p.update(&r, |_, _| true);

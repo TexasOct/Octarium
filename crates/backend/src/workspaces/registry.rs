@@ -1,10 +1,13 @@
+use std::{
+    collections::{HashMap, hash_map::Entry},
+    fmt,
+    path::Path,
+    rc::Rc,
+};
+
 use crate::domain::workspace::{
     IdentityError, ProjectId, RestorePathError, WorkspaceRestoreResolver, WorkspaceTabKey,
 };
-use std::collections::{HashMap, hash_map::Entry};
-use std::fmt;
-use std::path::Path;
-use std::rc::Rc;
 
 // Canonicalization belongs to this service boundary; persisted decoding is lexical.
 pub trait ProjectIdExt {

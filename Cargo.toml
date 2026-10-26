@@ -1,49 +1,49 @@
 [workspace]
-resolver = "3"
-members = ["apps/*", "crates/*"]
 default-members = ["apps/minipi-desktop"]
+members         = ["apps/*", "crates/*"]
+resolver        = "3"
 
 [workspace.package]
-version = "0.1.0"
 edition = "2024"
+version = "0.1.0"
 
 [workspace.dependencies]
-minipi-ui-framework = { path = "crates/ui-framework" }
-minipi-domain = { path = "crates/domain" }
-minipi-api = { path = "crates/api" }
-minipi-pi = { path = "crates/pi" }
-minipi-i18n = { path = "crates/i18n" }
-minipi-backend = { path = "crates/backend" }
-minipi-ui-theme = { path = "crates/ui-theme" }
-minipi-component = { path = "crates/ui-component" }
-minipi-ui-workspace = { path = "crates/ui-workspace" }
-minipi-ui-message = { path = "crates/ui-message" }
-minipi-ui-sessions = { path = "crates/ui-sessions" }
-minipi-ui-syntax = { path = "crates/ui-syntax" }
-minipi-ui-text = { path = "crates/ui-text" }
-minipi-ui-terminal = { path = "crates/ui-terminal" }
-minipi-ui-shell = { path = "crates/ui-shell" }
-minipi-ui-files = { path = "crates/ui-files" }
-minipi-ui-settings = { path = "crates/ui-settings" }
-minipi-ui-subagents = { path = "crates/ui-subagents" }
-minipi-ui-app = { path = "crates/ui-app" }
+minipi-api          = { path = "crates/api" }
+minipi-backend      = { path = "crates/backend" }
+minipi-component    = { path = "crates/ui-component" }
+minipi-domain       = { path = "crates/domain" }
+minipi-i18n         = { path = "crates/i18n" }
+minipi-pi           = { path = "crates/pi" }
 minipi-test-support = { path = "crates/test-support" }
+minipi-ui-app       = { path = "crates/ui-app" }
+minipi-ui-files     = { path = "crates/ui-files" }
+minipi-ui-framework = { path = "crates/ui-framework" }
+minipi-ui-message   = { path = "crates/ui-message" }
+minipi-ui-sessions  = { path = "crates/ui-sessions" }
+minipi-ui-settings  = { path = "crates/ui-settings" }
+minipi-ui-shell     = { path = "crates/ui-shell" }
+minipi-ui-subagents = { path = "crates/ui-subagents" }
+minipi-ui-syntax    = { path = "crates/ui-syntax" }
+minipi-ui-terminal  = { path = "crates/ui-terminal" }
+minipi-ui-text      = { path = "crates/ui-text" }
+minipi-ui-theme     = { path = "crates/ui-theme" }
+minipi-ui-workspace = { path = "crates/ui-workspace" }
 
+alacritty_terminal  = "=0.25.1"
+anyhow              = "1.0"
+base64              = "=0.22.1"
+errno               = "0.3"
+fluent-bundle       = "=0.16.0"
+fluent-syntax       = "=0.12.0"
+gpui-kit            = "0.7.0"
+jiff                = "=0.2.35"
+libc                = "0.2"
+markdown            = "=1.0.0"
 mermaid-rs-renderer = "=0.3.1"
-gpui-kit = "0.7.0"
-markdown = "=1.0.0"
-anyhow = "1.0"
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-libc = "0.2"
-errno = "0.3"
-sha2 = "0.10"
-fluent-bundle = "=0.16.0"
-unic-langid = "=0.9.6"
-sys-locale = "=0.3.2"
-jiff = "=0.2.35"
-base64 = "=0.22.1"
-alacritty_terminal = "=0.25.1"
-portable-pty = "=0.9.0"
-fluent-syntax = "=0.12.0"
-tempfile = "3.15"
+portable-pty        = "=0.9.0"
+serde               = { version = "1.0", features = ["derive"] }
+serde_json          = "1.0"
+sha2                = "0.10"
+sys-locale          = "=0.3.2"
+tempfile            = "3.15"
+unic-langid         = "=0.9.6"

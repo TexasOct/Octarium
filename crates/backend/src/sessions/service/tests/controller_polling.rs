@@ -1,9 +1,12 @@
 //! Original UI-controller worker cases at the actual headless scheduling owner.
-use super::{Arc, Duration, Harness};
-use crate::domain::SessionId;
-use crate::pi::history::saved::RecordedSelection;
-use crate::sessions::service::{ExecutionFeedback, ExecutionReady, RetiringStart};
 use std::time::Instant;
+
+use super::{Arc, Duration, Harness};
+use crate::{
+    domain::SessionId,
+    pi::history::saved::RecordedSelection,
+    sessions::service::{ExecutionFeedback, ExecutionReady, RetiringStart},
+};
 
 #[test]
 fn lifecycle_completion_quota_defers_excess_and_requests_a_frame() {

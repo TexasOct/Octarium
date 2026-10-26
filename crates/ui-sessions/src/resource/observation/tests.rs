@@ -1,14 +1,18 @@
-use crate::domain::{
-    ConversationState, RuntimeState, SessionId, SessionSummary, session::DraftMode,
-    workspace::WorkspaceId,
-};
-use crate::resource::{ComposerMode, SessionResource, StoredRevision};
+use std::{num::NonZeroU64, path::PathBuf};
+
 use minipi_api::{
     BackendError, BackendId, ErrorCode, ServiceId, SessionKey, WorkspaceKey,
     identity::{EditorTextVersion, EventCursor, RuntimeLease},
     snapshots::{EditorTextObservation, OpeningSnapshot, SessionSnapshot, SettingsSnapshot},
 };
-use std::{num::NonZeroU64, path::PathBuf};
+
+use crate::{
+    domain::{
+        ConversationState, RuntimeState, SessionId, SessionSummary, session::DraftMode,
+        workspace::WorkspaceId,
+    },
+    resource::{ComposerMode, SessionResource, StoredRevision},
+};
 
 fn snapshot(revision: u64) -> (EventCursor, SessionSnapshot) {
     let backend = BackendId::parse("observation").unwrap();

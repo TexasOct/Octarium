@@ -1,6 +1,7 @@
-use super::palette::{PRESET_PALETTES, PresetPalette};
 use gpui_kit::{Hsla, rgb};
 pub use minipi_domain::settings::appearance::ThemePreset;
+
+use super::palette::{PRESET_PALETTES, PresetPalette};
 
 pub trait ThemePresetExt {
     fn label(self) -> &'static str;

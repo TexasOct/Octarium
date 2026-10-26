@@ -1,6 +1,7 @@
+use serde_json::json;
+
 use super::read_saved_history;
 use crate::domain::{ConversationState, HistoryApplyMode, SessionId};
-use serde_json::json;
 
 #[test]
 fn saved_history_retains_all_entries_but_settings_follow_active_ancestry() {

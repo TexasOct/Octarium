@@ -84,13 +84,21 @@ Transfer only current-session jobs for the automatically adopted source slot wit
 
 ### Public composer input and card container
 
-Keep the retained textarea content-sized with a 92px initial minimum and 240px
-cap; further lines scroll internally and shrinking reuses the same entity.
+To keep the writing surface compact without changing draft ownership, the Quiet
+composer uses a local 4.5 rem initial textarea minimum (`COMPOSER_MIN_HEIGHT` in
+`crates/ui-sessions/src/panel/composer.rs`), replacing this caller's former 92px
+minimum. The shared legacy `sizing::TEXTAREA_HEIGHT` remains for other consumers.
+Keep the retained textarea content-sized with the existing 240px cap; further
+lines scroll internally and shrinking reuses the same entity. Its outer frame
+owns an opaque `surface_container` inset, `shape::INPUT` (10px) corners and one
+opaque `outline_variant` border, recoloured with `focus` on focus or file drag.
+Do not clip descendant focus rings or add a shadow. Preserve the shared reading
+column/padding, Medium editor size and resolved reading font.
 Use `Textarea::items_start()` to override Kit's default centering within the
 minimum frame. Keep the existing Medium editor padding instead of adding a
 second vertical inset. Empty placeholder, first text and post-shrink viewport
 must start near the top (the geometry control allows at most16px from the
-frame), while original height/cap/wrap and actual frame+24px focus checks remain.
+frame), while growth/cap/wrap and actual frame+24px focus checks remain.
 Focused Enter submits through `submit_draft` using pinned Kit0.7.0
 `TextareaState::submit_on_enter(true)` and `InputEvent::PressEnter`; Shift+Enter
 inserts a newline. The semantic subscription is retained by SessionPanel and
@@ -177,7 +185,8 @@ Bad: rebind idle input to an old Prompt without adopting the visible queue paylo
   composer Copy/outside-click controls. `many_cards_scroll_without_displacing_editor_send_or_stop`
   wheels to the last card and clicks its actual action, Send and Stop.
 
-Accepted bounded evidence: Backend22 + UI sessions553 + architecture12 + Pi fake-subprocess argv1 = 588 distinct passing cases, with one overlapping Backend control counted once. Frozen integration all-target check, strict Clippy and the exact18 task-source formatting checks pass. The earlier Backend555 suite is separate component-cutoff coverage.
+Historical pre-Quiet accepted bounded evidence (including the former 92px minimum,
+not acceptance of the current styling): Backend22 + UI sessions553 + architecture12 + Pi fake-subprocess argv1 = 588 distinct passing cases, with one overlapping Backend control counted once. Frozen integration all-target check, strict Clippy and the exact18 task-source formatting checks pass. The earlier Backend555 suite is separate component-cutoff coverage.
 
 Label source/shared-primitive evidence accurately: same-caption settlement, the full typed empty/nonempty plus dirty-editor combinations, and retained-job settlement exclusion were not separately executed as new painted end-to-end cases. Controlled runtime, fake subprocess and GPUI TestPlatform receipts do not establish installed SDK/provider or native desktop acceptance. Task receipts and source cutoffs are in [final acceptance](../../evidence/archive/2026-10/10-13-session-composer-transitions/research/acceptance.md).
 

@@ -2,9 +2,13 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::domain::settings::appearance::{AppearancePreference, ThemePreset};
-use crate::domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
-use crate::workspaces::dock::WorkspaceSnapshot;
+use crate::{
+    domain::{
+        settings::appearance::{AppearancePreference, ThemePreset},
+        workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId},
+    },
+    workspaces::dock::WorkspaceSnapshot,
+};
 
 pub const METADATA_VERSION: u32 = 3;
 

@@ -1,6 +1,7 @@
+use serde_json::json;
+
 use super::*;
 use crate::protocol::{ContentBlock, MessageVisibility, normalize_message};
-use serde_json::json;
 
 #[test]
 fn message_wire_preserves_error_text_and_tolerates_missing_details() {

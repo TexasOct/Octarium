@@ -1,10 +1,11 @@
+use minipi_api::Backend as _;
+
 use super::{
     CloseRequest, CommandFeedback, ConversationPhase, Duration, ExtensionMethod, ExtensionRequest,
     Instant, PiEvent, RuntimeState, SessionId, TestAppContext, WorkerCell, diagnostics, generation,
     json, open, pi_event, probe_with_lifetime, push_event, resource_entity, run_jobs,
     settle_backend as drain_all,
 };
-use minipi_api::Backend as _;
 
 fn attach(probe: &super::Probe, cx: &mut gpui_kit::VisualTestContext, id: &SessionId) {
     super::attach(probe, cx, id);

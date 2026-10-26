@@ -1,14 +1,13 @@
 //! Supplemental normal-library composition; legacy library targets remain required.
-use gpui_kit::component::Root;
-use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Entity, TestAppContext};
-use minipi_domain::session::subagents::SubagentInspectionTarget;
-use minipi_ui_sessions::{CommandFeedback, SessionMount, SessionPanel, SessionsHandle};
 use std::{
     cell::RefCell,
     rc::Rc,
     time::{Duration, Instant},
 };
+
+use gpui_kit::{Entity, TestAppContext, component::Root, test::TestWindowExt as _};
+use minipi_domain::session::subagents::SubagentInspectionTarget;
+use minipi_ui_sessions::{CommandFeedback, SessionMount, SessionPanel, SessionsHandle};
 
 #[path = "retained_sessions/boundary.rs"]
 mod drain_boundary;

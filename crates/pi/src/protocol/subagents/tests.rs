@@ -1,7 +1,8 @@
-use super::*;
-use crate::protocol::{DecodedRecord, PiEvent, decode_record};
 use minipi_domain::session::projection::{ConversationSnapshot, ConversationState};
 use serde_json::json;
+
+use super::*;
+use crate::protocol::{DecodedRecord, PiEvent, decode_record};
 
 #[test]
 fn inventory_requires_extension_source_and_request_ids_survive_recreation() {

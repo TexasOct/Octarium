@@ -1,23 +1,72 @@
 use super::{ImageSource, load_image};
 mod draft_event_continuity;
-use crate::i18n::message::MessageId;
-use crate::panel::{
-    DraftSlot,
-    tests::{activate, focus_composer, paint, setup, setup_source},
-};
-use base64::Engine as _;
-use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{ClipboardItem, Image, ImageFormat, TestAppContext};
-use minipi_domain::session::{DraftMode, PromptImage};
 use std::{
     cell::{Cell, RefCell},
     io::{Cursor, Write as _},
     rc::Rc,
 };
 
+use base64::Engine as _;
+use gpui_kit::{ClipboardItem, Image, ImageFormat, TestAppContext, test::TestWindowExt as _};
+use minipi_domain::session::{DraftMode, PromptImage};
+
+use crate::{
+    i18n::message::MessageId,
+    panel::{
+        DraftSlot,
+        tests::{activate, focus_composer, paint, setup, setup_source},
+    },
+};
+
 // Independently generated 2x1 PNGs: red/green, and blue/yellow.
 const A: &str = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8DwHwQBEPgD/U6VwW8AAAAASUVORK5CYII=";
 const B: &str = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAD0lEQVR4nGNgYPgPBAz/ARL2BPwu4iOLAAAAAElFTkSuQmCC";
+
+#[gpui_kit::test]
+fn compact_attachment_rail_preserves_writing_space_and_larger_toolbar(cx: &mut TestAppContext) {
+    use gpui_kit::{component::Theme, px, size};
+    let (_, panel, cx) = setup(cx, 0);
+    activate(&panel, true, cx);
+    panel.update(cx, |panel, cx| {
+        panel.import_images(
+            DraftSlot::Prompt,
+            vec![ImageSource::Clipboard(bytes(A))],
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    focus_composer(&panel, cx);
+    cx.update(|window, cx| window.input("有附件的输入仍然需要可读的工具栏", cx));
+    let editor = panel.read_with(cx, |panel, _| panel.composer_state.composer.entity_id());
+    cx.simulate_resize(size(px(1120.), px(650.)));
+    for rem in [16., 20.] {
+        cx.update(|window, cx| {
+            Theme::update(cx, |theme| theme.font_size = px(rem));
+            window.set_rem_size(px(rem));
+        });
+        for _ in 0..4 {
+            paint(&panel, cx);
+        }
+        cx.update(|window, _| {
+            let tile = window.find("session-draft-image-0").bounds();
+            assert_eq!(tile.size.width, px(rem * 4.5));
+            assert_eq!(tile.size.height, px(rem * 3.75));
+            let rail = window.find("session-draft-images").bounds();
+            let input = window.find("session-composer-input").bounds();
+            let toolbar = window.find("session-composer-toolbar").bounds();
+            let send = window.find("session-composer-send").bounds();
+            assert!(rail.bottom() <= input.top());
+            assert!(input.size.height >= px(rem * 5.5));
+            assert!(input.bottom() <= toolbar.top());
+            assert_eq!(send.size.height, px(rem * 2.));
+            assert!(window.find("session-composer-column").bounds().bottom() <= px(650.));
+        });
+        assert_eq!(
+            panel.read_with(cx, |panel, _| panel.composer_state.composer.entity_id()),
+            editor
+        );
+    }
+}
 
 #[gpui_kit::test]
 fn focused_enter_image_only_respects_loading_and_refusal(cx: &mut TestAppContext) {
@@ -117,8 +166,10 @@ fn held_import(
 fn pending_queue_imports_follow_settlement_but_keep_sibling_and_cancelled_owners(
     cx: &mut TestAppContext,
 ) {
-    use crate::domain::{ConversationPhase, RuntimeState};
-    use crate::resource::ComposerMode;
+    use crate::{
+        domain::{ConversationPhase, RuntimeState},
+        resource::ComposerMode,
+    };
     for mode in [ComposerMode::Steer, ComposerMode::FollowUp] {
         for stop in [true, false] {
             let (presentation_source, resource, panel, cx) = setup_source(cx, 0);

@@ -1,12 +1,17 @@
 //! Selected production feature operations over the one retained UI controller.
 //! Workspace owns catalog/dock placement; this owner binds presentation actions.
-use super::controller::{CommandFeedback, SessionController};
-use super::panel::SessionPanel;
+use std::{
+    cell::RefCell,
+    rc::{Rc, Weak},
+};
+
+use gpui_kit::{App, AppContext, Entity, Window, component::dock::BasePanel as _};
+
+use super::{
+    controller::{CommandFeedback, SessionController},
+    panel::SessionPanel,
+};
 use crate::domain::{SessionId, SessionSummary};
-use gpui_kit::component::dock::BasePanel as _;
-use gpui_kit::{App, AppContext, Entity, Window};
-use std::cell::RefCell;
-use std::rc::{Rc, Weak};
 
 mod operations;
 mod read;

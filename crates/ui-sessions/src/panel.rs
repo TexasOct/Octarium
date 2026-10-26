@@ -17,29 +17,38 @@
 //! stays in `src/pi`. The shell installs a [`SubmitSink`] when it mounts the
 //! panel so rendering never reaches into the runtime supervisor.
 
-use std::rc::Rc;
-use std::time::Instant;
+use std::{
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
-use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelState};
-use gpui_kit::component::input::{InputState, TextareaState};
-use gpui_kit::component::{IconName, StyledExt as _};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div, px,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, canvas,
+    component::{
+        IconName, StyledExt as _,
+        dock::{BasePanel, Panel, PanelEvent, PanelState},
+        input::{InputState, TextareaState},
+    },
+    div,
+    prelude::FluentBuilder as _,
+    px,
 };
-
+use minipi_domain::session::message::ExtensionMethod;
 use minipi_ui_framework::encode_panel_state;
 use serde_json::{Value, json};
 
-use crate::domain::settings::locale::SupportedLocale;
-use crate::domain::workspace::{SESSION_PANEL_NAME, WorkspacePanelPayload};
-use crate::domain::{ConversationPhase, RuntimeState, SessionId};
-use crate::i18n::message::{MessageId, UiText};
-use crate::resource::{ComposerMode, SessionResource};
-use crate::theme::{self, MaterialTokens};
-use minipi_domain::session::message::ExtensionMethod;
+use crate::{
+    domain::{
+        ConversationPhase, RuntimeState, SessionId,
+        settings::locale::SupportedLocale,
+        workspace::{SESSION_PANEL_NAME, WorkspacePanelPayload},
+    },
+    i18n::message::{MessageId, UiText},
+    resource::{ComposerMode, SessionResource},
+    theme::{self, MaterialTokens},
+};
 
 /// Delivers one composer prompt to the shell's command path.
 ///
@@ -78,6 +87,8 @@ pub(crate) type QueueSink = Rc<
 >;
 pub(crate) type SettingsSink =
     Rc<dyn Fn(&SessionId, minipi_api::commands::SettingsIntent, &mut App)>;
+
+const SESSION_NOTICE_DURATION: Duration = Duration::from_secs(5);
 
 /// Severity of a session-scoped notice shown above the conversation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -119,12 +130,11 @@ struct FallbackTitle {
     marked: SharedString,
 }
 
+pub use composer::ComposerSnapshot;
+use composer::DraftSlot;
 use stream::stream_owner;
 pub use stream_owner::RowRenderObserver;
 use stream_owner::TranscriptState;
-
-pub use composer::ComposerSnapshot;
-use composer::DraftSlot;
 
 /// Copied position of the retained timeline. Display keys support equality
 /// within this panel's lifetime; they are not persisted document identities.
@@ -191,6 +201,8 @@ pub struct SessionPanel {
     queue_busy: bool,
     /// Refusal or failure from the last command-path interaction.
     notice: Option<SessionNotice>,
+    /// Replacing or clearing a notice cancels its previous dismissal timer.
+    notice_dismissal: Option<Task<()>>,
     _resource_observer: Subscription,
     _composer_observer: Subscription,
     _composer_submit: Subscription,
@@ -416,6 +428,7 @@ impl SessionPanel {
             queue_cards: Vec::new(),
             queue_busy: false,
             notice: None,
+            notice_dismissal: None,
             _resource_observer: resource_observer,
             _composer_observer: composer_observer,
             _composer_submit: composer_submit,
@@ -559,11 +572,27 @@ impl SessionPanel {
         );
     }
 
+    fn set_notice(&mut self, notice: Option<SessionNotice>, cx: &mut Context<Self>) {
+        self.notice_dismissal = None;
+        self.notice = notice;
+        if self.notice.is_some() {
+            let timer = cx.background_executor().timer(SESSION_NOTICE_DURATION);
+            self.notice_dismissal = Some(cx.spawn(async move |panel, cx| {
+                timer.await;
+                let _ = panel.update(cx, |panel, cx| {
+                    panel.notice = None;
+                    panel.notice_dismissal = None;
+                    cx.notify();
+                });
+            }));
+        }
+        cx.notify();
+    }
+
     /// Admission failures belong to the retained pane, independently of the
     /// Backend conversation and its transcript provenance.
     pub fn show_command_failure(&mut self, detail: String, cx: &mut Context<Self>) {
-        self.notice = Some(SessionNotice::error(UiText::verbatim(detail)));
-        cx.notify();
+        self.set_notice(Some(SessionNotice::error(UiText::verbatim(detail))), cx);
     }
 
     #[cfg(test)]
@@ -576,13 +605,15 @@ impl SessionPanel {
     fn request_stop(&mut self, cx: &mut Context<Self>) {
         if let Some(sink) = self.stop_sink.clone() {
             sink(&self.session_id, cx);
-            self.notice = None;
+            self.set_notice(None, cx);
         } else {
-            self.notice = Some(SessionNotice::warning(UiText::message(
-                MessageId::SessionStopDisconnected,
-            )));
+            self.set_notice(
+                Some(SessionNotice::warning(UiText::message(
+                    MessageId::SessionStopDisconnected,
+                ))),
+                cx,
+            );
         }
-        cx.notify();
     }
 
     /// Records the panel's actual bounds during prepaint and coalesces one
@@ -790,6 +821,8 @@ impl Panel for SessionPanel {
 
 impl Render for SessionPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui_kit::TestSupportExt as _;
+
         #[cfg(test)]
         let performance = self.resource.read(cx).performance();
         #[cfg(test)]
@@ -856,7 +889,8 @@ impl Render for SessionPanel {
                             self.transcript.mount_revision,
                             &self.transcript.detail_scrolls,
                             &self.transcript.row_render_observer,
-                        );
+                        )
+                        .with_work_timer(self.work_timer.clone());
                         #[cfg(any(test, feature = "test-support"))]
                         {
                             value.rendered_rows = self.transcript.rendered_rows.clone();
@@ -910,6 +944,10 @@ impl Render for SessionPanel {
                 };
                 panel.child(
                     div()
+                        .id("session-notice")
+                        .test_support()
+                        .role(gpui_kit::Role::Status)
+                        .aria_label(self.locale.render(&notice.message))
                         .flex_shrink_0()
                         .px(theme::spacing::MD)
                         .py(theme::spacing::XS)
@@ -921,19 +959,6 @@ impl Render for SessionPanel {
                 )
             })
             .child(body)
-            .when(
-                self.active && self.work_timer.read(cx).is_started(),
-                |panel| {
-                    panel.child(
-                        div()
-                            .w_full()
-                            .min_w_0()
-                            .flex_shrink_0()
-                            .px(layout::GUTTER)
-                            .child(layout::column().child(self.work_timer.clone())),
-                    )
-                },
-            )
             .when_some(
                 self.render_extension_dialog(&tokens, cx),
                 |panel, dialog| panel.child(dialog),

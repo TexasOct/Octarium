@@ -1,5 +1,6 @@
-use super::*;
 use serde_json::{Value, json};
+
+use super::*;
 
 fn decoded_event(record: &DecodedRecord) -> Option<&PiEvent> {
     match record {

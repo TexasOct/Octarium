@@ -1,20 +1,23 @@
 //! Harness shared by this unit-test tree: a retained surface over a controlled
 //! Backend, plus the observation snapshot fixture both inspection phases publish.
+use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
+
+use gpui_kit::{
+    AppContext as _, Entity, TestAppContext, VisualTestContext, Window, test::TestWindowExt as _,
+};
+use minipi_api::{BackendId, SessionKey, WorkspaceKey, snapshots::OpeningSnapshot};
+use minipi_domain::session::subagents::{
+    SubagentEvent, SubagentInspectRequest, SubagentSnapshot, observation::ObservationSnapshot,
+};
+use minipi_ui_sessions::{SessionObservation, SessionsHandle, WeakSessionsHandle};
+use serde_json::json;
+
 use super::SubagentsSurface;
 use crate::{
     domain::{RuntimeState, SessionId, SessionSummary},
     pi::protocol::PiEvent,
     test_support::backend::ControlledBackend,
 };
-use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext, Window};
-use minipi_api::snapshots::OpeningSnapshot;
-use minipi_api::{BackendId, SessionKey, WorkspaceKey};
-use minipi_domain::session::subagents::observation::ObservationSnapshot;
-use minipi_domain::session::subagents::{SubagentEvent, SubagentInspectRequest, SubagentSnapshot};
-use minipi_ui_sessions::{SessionObservation, SessionsHandle, WeakSessionsHandle};
-use serde_json::json;
-use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
 
 pub(super) type InspectionRequests = Rc<RefCell<Vec<SubagentInspectRequest>>>;
 
@@ -23,6 +26,13 @@ pub(super) fn draw(cx: &mut VisualTestContext) {
         cx.update(|window, cx| window.render_frame(cx));
         cx.run_until_parked();
     }
+}
+
+pub(super) fn toggle_tree(cx: &mut VisualTestContext) {
+    cx.update(|window, cx| window.click("sa-full-tree", cx));
+    cx.update(|window, cx| window.render_frame(cx));
+    cx.update(|window, cx| window.within("popup-menu").click(0usize, cx));
+    draw(cx);
 }
 
 /// One session whose projection belongs to the controlled Backend.

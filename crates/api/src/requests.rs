@@ -1,10 +1,11 @@
 //! Bounded admission and result correlation shared by service implementations.
-use crate::{BackendError, ErrorCode, RequestId, ServiceId, Wake};
 use std::{
     num::NonZeroUsize,
     sync::{Arc, Condvar, Mutex, mpsc},
     time::Duration,
 };
+
+use crate::{BackendError, ErrorCode, RequestId, ServiceId, Wake};
 
 #[cfg(test)]
 mod tests;

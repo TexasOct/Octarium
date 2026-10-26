@@ -1,8 +1,10 @@
 //! Application ownership of retained feature handles and exact acquisition tokens.
 
-use crate::ports::{Poll, WorkspacePort};
-use minipi_api::{BackendError, BackendHandle, WorkspaceKey};
 use std::collections::HashMap;
+
+use minipi_api::{BackendError, BackendHandle, WorkspaceKey};
+
+use crate::ports::{Poll, WorkspacePort};
 
 pub type WorkspacePublication<B> = Result<Poll<(B, BackendHandle)>, BackendError>;
 

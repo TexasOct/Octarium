@@ -1,12 +1,13 @@
 //! Theme-owned search chrome backed by the retained editor's native matcher.
-use gpui_kit::base::input::{
-    EditorState, Enter, Escape, IndentInline, InputEvent, InputState, OutdentInline,
-};
-use gpui_kit::component::{Selectable as _, Sizable as _};
 use gpui_kit::{
     AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription,
-    TestSupportExt as _, Window, div, px,
+    TestSupportExt as _, Window,
+    base::input::{
+        EditorState, Enter, Escape, IndentInline, InputEvent, InputState, OutdentInline,
+    },
+    component::{Selectable as _, Sizable as _},
+    div, px,
 };
 use minipi_domain::settings::locale::SupportedLocale;
 use minipi_i18n::{I18n, message::MessageId};

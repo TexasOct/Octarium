@@ -1,7 +1,10 @@
 //! Terminal slot readback from the live center tree.
+use gpui_kit::{
+    TestAppContext,
+    component::dock::{DockArea, PanelInfo, PanelState},
+};
+
 use crate::dock::WorkspaceDockHandle;
-use gpui_kit::TestAppContext;
-use gpui_kit::component::dock::{DockArea, PanelInfo, PanelState};
 
 #[gpui_kit::test]
 fn terminal_slots_read_live_center_and_original_restore_flags(cx: &mut TestAppContext) {

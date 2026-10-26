@@ -1,6 +1,6 @@
-use super::decode::decode_record;
-use super::event::PiEvent;
 use serde_json::Value;
+
+use super::{decode::decode_record, event::PiEvent};
 
 pub const MAX_RPC_RECORD_BYTES: usize = 16 * 1024 * 1024;
 // Twelve 20 MiB sources occupy about 320 MiB after base64 encoding.

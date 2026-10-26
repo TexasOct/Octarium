@@ -182,3 +182,12 @@ fn copy_uses_validated_batch_active_branch_and_original_unknown_records() {
     inspection.history.as_mut().unwrap().entries.push(duplicate);
     assert_eq!(source(&inspection, DetailTab::Transcript), None);
 }
+
+#[test]
+fn task_snippet_uses_unicode_boundaries_without_modifying_source() {
+    let source = format!("{}尾", "任😀".repeat(100));
+    let (preview, shortened) = super::task_snippet(&source);
+    assert!(shortened);
+    assert_eq!(preview, format!("{}…", "任😀".repeat(80)));
+    assert_eq!(super::task_snippet("  原文\n"), ("  原文\n".into(), false));
+}

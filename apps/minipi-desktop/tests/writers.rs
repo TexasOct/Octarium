@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use minipi_backend::{
     app::{AppServices, StartupConfig},
     persistence::{PersistenceCoordinator, UiMetadataStore, UiStateV3},
@@ -7,12 +9,10 @@ use minipi_ui_app::{
     persistence::{CloseFlushOutcome, CloseWriter, WriterFinalization, WriterOutcome},
     ports::StartupPort,
 };
-use std::time::{Duration, Instant};
 
 #[gpui_kit::test]
 fn actual_paired_writers_retire_through_app(cx: &mut gpui_kit::TestAppContext) {
-    use minipi_ui_app::client::ClientPreferencesWriter;
-    use minipi_ui_app::persistence::PairedCloseWriters;
+    use minipi_ui_app::{client::ClientPreferencesWriter, persistence::PairedCloseWriters};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("metadata.json");
     let mut resources = LocalStartup(AppServices::from_config(StartupConfig {

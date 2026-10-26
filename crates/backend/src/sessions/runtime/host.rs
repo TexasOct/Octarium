@@ -1,11 +1,11 @@
 //! Headless coordination state for one open session. The GPUI adapter owns the
 //! resource entity and panel; this host owns request receipts and reservations.
 
-use std::collections::HashMap;
-use std::time::Instant;
+use std::{collections::HashMap, time::Instant};
+
+use minipi_domain::session::{DraftMode, PromptImage};
 
 use crate::sessions::resource::ComposerMode;
-use minipi_domain::session::{DraftMode, PromptImage};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AcceptedPrompt {

@@ -1,6 +1,7 @@
+use serde_json::json;
+
 use super::{discover_sessions, session_file_identity};
 use crate::domain::SessionId;
-use serde_json::json;
 
 #[test]
 fn generated_skill_discovery_title_preserves_history_bytes() {

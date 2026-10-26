@@ -1,12 +1,298 @@
-use crate::panel::completion::trigger;
-use crate::panel::tests::{activate, focus_composer, paint, setup};
 use gpui_kit::{TestAppContext, test::TestWindowExt as _};
+
+use crate::panel::{
+    completion::trigger,
+    tests::{activate, focus_composer, paint, setup},
+};
+
+#[gpui_kit::test]
+fn file_completion_centers_single_line_rows_and_keeps_more_choices_inside_the_pane(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::{px, size};
+
+    use crate::theme;
+    let (_, panel, cx) = setup(cx, 0);
+    activate(&panel, true, cx);
+    focus_composer(&panel, cx);
+    cx.update(|window, cx| window.input("@", cx));
+    let entries = (0..12)
+        .map(|ix| format!("crates/很长的真实目录名-and-a-long-component-{ix}/"))
+        .collect::<Vec<_>>();
+    for appearance in [
+        theme::AppearancePreference::Light,
+        theme::AppearancePreference::Dark,
+    ] {
+        cx.update(|window, cx| {
+            theme::register_themes(cx);
+            theme::apply_theme(theme::ThemePreset::Teal, appearance, window, cx);
+        });
+        for rem in [16., 20.] {
+            cx.update(|window, cx| {
+                gpui_kit::component::Theme::global_mut(cx).font_size = px(rem);
+                window.set_rem_size(px(rem));
+            });
+            for height in [400., 900.] {
+                cx.simulate_resize(size(px(720.), px(height)));
+                panel.update(cx, |panel, cx| {
+                    let completion = &mut panel.composer_state.completion;
+                    completion.query = Some(('@', 0..1, String::new()));
+                    completion.entries = entries.clone();
+                    completion.selected = 0;
+                    completion.loading = false;
+                    completion.error = None;
+                    completion
+                        .scroll
+                        .set_offset(gpui_kit::point(px(0.), px(0.)));
+                    cx.notify();
+                });
+                for _ in 0..4 {
+                    paint(&panel, cx);
+                }
+                cx.update(|window, _| {
+                    let menu = window.find("composer-completion").bounds();
+                    let frame = window.find("session-composer-column").bounds();
+                    let epsilon = px(1.);
+                    assert!(
+                        menu.top() >= -epsilon
+                            && frame.bottom() <= window.viewport_size().height + epsilon,
+                        "menu={menu:?}, frame={frame:?}, viewport={:?}",
+                        window.viewport_size()
+                    );
+                    assert!(menu.bottom() <= frame.top() + epsilon);
+                    let mut fully_visible = 0;
+                    for (ix, entry) in entries.iter().enumerate() {
+                        let row = window.find(("composer-completion-item", ix)).bounds();
+                        let name = window.find(("composer-file-completion-name", ix)).bounds();
+                        let icon = window.find(("composer-file-completion-icon", ix)).bounds();
+                        assert_eq!(row.size.height, px(rem * 1.75));
+                        assert_eq!(icon.size.height, px(rem));
+                        assert!(name.size.height <= px(rem * 1.25) + epsilon);
+                        assert!((icon.center().y - name.center().y).abs() <= epsilon);
+                        assert!(icon.left() >= row.left() && name.right() <= row.right());
+                        assert_eq!(
+                            window.find(("composer-file-completion-name", ix)).label(),
+                            Some(entry.as_str())
+                        );
+                        if row.top() >= menu.top() && row.bottom() <= menu.bottom() {
+                            fully_visible += 1;
+                        }
+                    }
+                    if height == 900. {
+                        assert!(
+                            fully_visible >= 7,
+                            "expected at least 7 full rows, got {fully_visible} inside {menu:?}"
+                        );
+                    }
+                });
+                for _ in 0..11 {
+                    cx.update(|window, cx| window.press("down", cx));
+                }
+                for _ in 0..4 {
+                    paint(&panel, cx);
+                }
+                cx.update(|window, _| {
+                    let menu = window.find("composer-completion").bounds();
+                    let row = window.find(("composer-completion-item", 11usize)).bounds();
+                    assert!(
+                        row.top() >= menu.top() - px(1.) && row.bottom() <= menu.bottom() + px(1.),
+                        "keyboard target {row:?} outside {menu:?}"
+                    );
+                });
+                assert_eq!(
+                    panel.read_with(cx, |p, _| p.composer_state.completion.entries.clone()),
+                    entries
+                );
+            }
+        }
+    }
+    cx.update(|window, cx| window.press("tab", cx));
+    assert_eq!(
+        panel.read_with(cx, |p, cx| p
+            .composer_state
+            .composer
+            .read(cx)
+            .value()
+            .to_string()),
+        format!("@{}", entries[11])
+    );
+}
+
+#[gpui_kit::test]
+fn file_completion_leaves_a_grown_editor_inside_a_short_pane(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size};
+    let (_, panel, cx) = setup(cx, 0);
+    activate(&panel, true, cx);
+    for rem in [16., 20.] {
+        cx.update(|window, cx| {
+            gpui_kit::component::Theme::global_mut(cx).font_size = px(rem);
+            window.set_rem_size(px(rem));
+        });
+        cx.simulate_resize(size(px(720.), px(400.)));
+        let text = format!("{}@", "A retained multiline draft\n".repeat(20));
+        panel.update_in(cx, |panel, window, cx| {
+            panel.set_composer_value(text.clone(), window, cx);
+            panel.composer_state.composer.update(cx, |editor, cx| {
+                editor.set_selected_range(text.len()..text.len(), cx)
+            });
+        });
+        for _ in 0..4 {
+            paint(&panel, cx);
+        }
+        panel.update(cx, |panel, cx| {
+            let completion = &mut panel.composer_state.completion;
+            completion.query = Some(('@', text.len() - 1..text.len(), String::new()));
+            completion.entries = (0..12).map(|i| format!("crates/entry-{i}/")).collect();
+            completion.loading = false;
+            completion.error = None;
+            cx.notify();
+        });
+        for _ in 0..4 {
+            paint(&panel, cx);
+        }
+        cx.update(|window, _| {
+            let menu = window.find("composer-completion").bounds();
+            let input = window.find("session-composer-input").bounds();
+            let frame = window.find("session-composer-column").bounds();
+            assert!(
+                input.size.height > px(200.),
+                "editor must actually grow: {input:?}"
+            );
+            assert!(
+                menu.size.height > px(0.) && menu.top() >= px(0.),
+                "menu={menu:?}, frame={frame:?}"
+            );
+            assert!(frame.bottom() <= window.viewport_size().height);
+            assert!(menu.bottom() <= frame.top());
+        });
+        assert_eq!(
+            panel.read_with(cx, |panel, cx| panel
+                .composer_state
+                .composer
+                .read(cx)
+                .value()
+                .to_string()),
+            text
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn file_completion_empty_loading_and_failure_share_one_compact_status_row(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size};
+
+    use crate::domain::settings::locale::SupportedLocale;
+    let (_, panel, cx) = setup(cx, 0);
+    activate(&panel, true, cx);
+    for locale in [SupportedLocale::EnUs, SupportedLocale::ZhCn] {
+        panel.update_in(cx, |panel, window, cx| panel.set_locale(locale, window, cx));
+        cx.simulate_resize(size(px(720.), px(500.)));
+        for (loading, error, expected) in [
+            (
+                false,
+                None,
+                if locale == SupportedLocale::ZhCn {
+                    "没有找到文件或目录"
+                } else {
+                    "No files or folders found"
+                },
+            ),
+            (
+                true,
+                None,
+                if locale == SupportedLocale::ZhCn {
+                    "正在加载文件和目录…"
+                } else {
+                    "Loading files and folders…"
+                },
+            ),
+            (
+                false,
+                Some(
+                    "Directory unavailable: permission denied for crates/private/path/with/a/long/name",
+                ),
+                "Directory unavailable: permission denied for crates/private/path/with/a/long/name",
+            ),
+            (
+                false,
+                Some("Directory unavailable:\npermission denied\r\ntry again"),
+                "Directory unavailable:\npermission denied\r\ntry again",
+            ),
+        ] {
+            panel.update(cx, |panel, cx| {
+                let completion = &mut panel.composer_state.completion;
+                completion.query = Some(('@', 0..1, String::new()));
+                completion.entries.clear();
+                completion.loading = loading;
+                completion.error = error.map(str::to_owned);
+                cx.notify();
+            });
+            for _ in 0..4 {
+                paint(&panel, cx);
+            }
+            cx.update(|window, _| {
+                let status = window.find("composer-file-completion-status").bounds();
+                let menu = window.find("composer-completion").bounds();
+                let message = window.find("composer-file-completion-status-message");
+                assert_eq!(message.label(), Some(expected));
+                assert!(message.bounds().size.height <= px(20.));
+                assert!(status.size.height <= px(28.) && menu.size.height <= px(40.));
+                assert!(
+                    window
+                        .try_find(("composer-completion-item", 0usize))
+                        .is_none()
+                );
+                assert_eq!(
+                    window.try_find("retry-composer-completion").is_some(),
+                    error.is_some()
+                );
+            });
+        }
+    }
+    cx.update(|window, cx| window.click("session-composer-input", cx));
+    assert!(panel.read_with(cx, |panel, _| {
+        panel.composer_state.completion.query.is_none()
+    }));
+}
+
+#[gpui_kit::test]
+fn file_and_command_completion_share_composer_frame_at_wide_and_narrow_widths(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::{px, size};
+    let (_, panel, cx) = setup(cx, 0);
+    activate(&panel, true, cx);
+    for kind in ['@', '/'] {
+        panel.update(cx, |panel, cx| {
+            let completion = &mut panel.composer_state.completion;
+            completion.query = Some((kind, 0..1, String::new()));
+            completion.entries = vec!["src".into()];
+            completion.loading = false;
+            completion.error = None;
+            cx.notify();
+        });
+        for width in [2400., 720.] {
+            cx.simulate_resize(size(px(width), px(1200.)));
+            for _ in 0..4 {
+                paint(&panel, cx);
+            }
+            cx.update(|window, _| {
+                let menu = window.find("composer-completion").bounds();
+                let frame = window.find("session-composer-column").bounds();
+                assert!(menu.size.height > px(0.));
+                assert_eq!(menu.left(), frame.left());
+                assert_eq!(menu.right(), frame.right());
+            });
+        }
+    }
+}
 
 #[gpui_kit::test]
 fn slash_completion_multiline_metadata_stays_inside_single_line_rows(cx: &mut TestAppContext) {
-    use crate::theme;
     use gpui_kit::{px, size};
     use minipi_api::queries::SessionCommand;
+
+    use crate::theme;
 
     let (_, panel, cx) = setup(cx, 0);
     activate(&panel, true, cx);

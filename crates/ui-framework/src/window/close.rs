@@ -1,8 +1,10 @@
 //! Captured Root/sequence fences; no resource cleanup or persistence authority.
+use std::rc::Rc;
+
+use gpui_kit::{App, WeakEntity, Window, base::Root};
+
 use super::WindowHost;
 use crate::{CloseResolution, HostScope};
-use gpui_kit::{App, WeakEntity, Window, base::Root};
-use std::rc::Rc;
 
 pub type WindowCloseSink = dyn Fn(WindowCloseRequest, &mut Window, &mut App);
 

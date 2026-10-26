@@ -1,10 +1,14 @@
-use gpui_kit::component::dock::{
-    DockArea, DockAreaState, DockPlacement, DockSkin, InsertTarget, PanelInfo,
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicUsize, Ordering},
 };
-use gpui_kit::test::TestWindowExt as _;
+
 use gpui_kit::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Styled as _, TestAppContext, Window, div,
+    IntoElement, ParentElement as _, Render, Styled as _, TestAppContext, Window,
+    component::dock::{DockArea, DockAreaState, DockPlacement, DockSkin, InsertTarget, PanelInfo},
+    div,
+    test::TestWindowExt as _,
 };
 use minipi_backend::{
     files::WorkspaceService,
@@ -14,10 +18,6 @@ use minipi_domain::workspace::decode_panel_payload;
 use minipi_ui_framework::{
     CloseRequest, CloseResolution, DockHost, PanelKey, PanelKind, PanelPresentation,
     PanelRegistration, PanelRegistry, RestoreOutcome, RestoreRequest, dock_from_gpui,
-};
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicUsize, Ordering},
 };
 
 struct Page {

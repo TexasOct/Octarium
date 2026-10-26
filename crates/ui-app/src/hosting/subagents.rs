@@ -1,12 +1,16 @@
 //! Selected-owner presentation cache; session authority and accepted child controls
 //! remain in their original SessionsHandle and SubagentsSurface.
-use super::SelectedFeatures;
-use crate::client::SessionCapture;
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    rc::Rc,
+    sync::{Arc, Mutex},
+};
+
 use gpui_kit::{App, AppContext as _, Entity, Window};
 use minipi_domain::{
     SessionId,
-    workspace::AgentIdentity,
-    workspace::{DecodedPanelPayload, WorkspacePanelPayload, decode_panel_payload},
+    workspace::{AgentIdentity, DecodedPanelPayload, WorkspacePanelPayload, decode_panel_payload},
 };
 use minipi_ui_framework::{
     CloseResolution, DockAction, PanelKey, PanelKind, PanelRegistration, PanelRegistry,
@@ -16,12 +20,9 @@ use minipi_ui_subagents::{
     BrowserActions, ConversationSource, SubagentDockPanel, SubagentPlacement, SubagentsBrowser,
     SubagentsSurface, WorkspaceBrowserActions, WorkspaceBrowserPanel,
 };
-use std::{
-    cell::RefCell,
-    collections::HashMap,
-    rc::Rc,
-    sync::{Arc, Mutex},
-};
+
+use super::SelectedFeatures;
+use crate::client::SessionCapture;
 
 enum Intent {
     Place(Rc<()>, SubagentPlacement),

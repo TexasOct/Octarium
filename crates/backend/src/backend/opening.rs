@@ -1,17 +1,24 @@
 //! Saved opening workers and retained request completions owned by the backend.
-use std::collections::HashMap;
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc, Mutex,
+        mpsc::{self, Receiver, Sender},
+    },
+};
+
+use minipi_api::{
+    BackendError, Command, CommandResult, ErrorCode, Query, QueryResult,
+    identity::{SessionKey, WorkspaceKey},
+    requests::RequestPhase,
+};
 
 use super::{CommandCompletion, LocalBackendWorker, QueryCompletion, RetainedOutcome};
-use crate::domain::{HistoryApplyMode, HistoryEffect, SessionId, SessionSummary};
-use crate::pi::history::saved::SavedHistory;
-use crate::pi::offline::OfflineSettings;
-use crate::sessions::service::RuntimeAdapter;
-use crate::sessions::{SettingsFailureKind, SettingsStage};
-use minipi_api::identity::{SessionKey, WorkspaceKey};
-use minipi_api::requests::RequestPhase;
-use minipi_api::{BackendError, Command, CommandResult, ErrorCode, Query, QueryResult};
+use crate::{
+    domain::{HistoryApplyMode, HistoryEffect, SessionId, SessionSummary},
+    pi::{history::saved::SavedHistory, offline::OfflineSettings},
+    sessions::{SettingsFailureKind, SettingsStage, service::RuntimeAdapter},
+};
 
 pub(super) struct OpeningState {
     next: u64,

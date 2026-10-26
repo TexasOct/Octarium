@@ -1,15 +1,15 @@
-use super::open_app;
-use crate::AppView;
-use gpui_kit::base::Root;
-use gpui_kit::test::TestWindowExt as _;
+use std::{cell::RefCell, rc::Rc};
+
 use gpui_kit::{
     AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _, TestAppContext,
-    VisualTestContext, Window, div,
+    VisualTestContext, Window, base::Root, div, test::TestWindowExt as _,
 };
 use minipi_ui_framework::CloseResolution;
 use minipi_ui_settings::SettingsView;
 use minipi_ui_shell::{ShellLabels, ShellSlots, ShellView};
-use std::{cell::RefCell, rc::Rc};
+
+use super::open_app;
+use crate::AppView;
 
 struct Pane;
 impl Render for Pane {

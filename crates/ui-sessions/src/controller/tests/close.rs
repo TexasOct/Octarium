@@ -1,12 +1,13 @@
-use super::WorkerCell;
+use std::time::Duration;
+
+use minipi_api::Backend as _;
+
 use super::{
     ClosePhase, CloseRequest, Instant, Probe, SessionId, StopDirective, TestAppContext,
-    VisualTestContext, attach, generation, open, pi_event, probe, replace_generation,
+    VisualTestContext, WorkerCell, attach, generation, open, pi_event, probe, replace_generation,
     resource_entity, run_jobs, settle_backend as drain_all, settle_settings,
 };
 use crate::pi::protocol::PiEvent;
-use minipi_api::Backend as _;
-use std::time::Duration;
 
 /// Current exact-owner regression; legacy retry/continuation equivalence is open.
 #[gpui_kit::test]

@@ -1,10 +1,13 @@
+use std::{
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
+
 use super::super::{
     ClientPreferenceCommand, ClientPreferenceCoordinator, ClientPreferenceFinalizeOutcome,
     PersistenceEvent,
 };
-use std::sync::mpsc;
-use std::thread;
-use std::time::{Duration, Instant};
 
 #[test]
 fn syntax_scheduling_rejects_missing_and_disconnected_workers() {

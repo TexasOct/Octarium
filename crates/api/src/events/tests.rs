@@ -1,5 +1,3 @@
-use super::{EventHub, SubscriptionPoll};
-use crate::{BackendId, ErrorCode, ServiceId, identity::EventCursor};
 use std::{
     cell::Cell,
     num::NonZeroUsize,
@@ -10,6 +8,9 @@ use std::{
     },
     time::Duration,
 };
+
+use super::{EventHub, SubscriptionPoll};
+use crate::{BackendId, ErrorCode, ServiceId, identity::EventCursor};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Snapshot {

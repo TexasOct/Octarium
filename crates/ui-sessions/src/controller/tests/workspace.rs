@@ -6,16 +6,16 @@
 //! execution: every stop is observed on the runtime spy and every capture on a
 //! retained completion.
 
-use super::WorkerCell;
-use super::{
-    ClosePhase, CloseRequest, CommandFeedback, PiEvent, RuntimeState, RuntimeStopOutcome,
-    SessionId, StopDirective, TestAppContext, attach, drain_all, generation, open, pi_event, probe,
-    push_event, resource_entity,
-};
 use minipi_api::{
     BackendError, Command, CommandResult, ErrorCode, Query, QueryResult, RequestHandle,
     RequestPoll, SessionKey, commands::ReleasePreparation, identity::PreparationToken,
     snapshots::ReleaseProgress,
+};
+
+use super::{
+    ClosePhase, CloseRequest, CommandFeedback, PiEvent, RuntimeState, RuntimeStopOutcome,
+    SessionId, StopDirective, TestAppContext, WorkerCell, attach, drain_all, generation, open,
+    pi_event, probe, push_event, resource_entity,
 };
 
 fn settle_without_jobs<T: Clone>(

@@ -1,5 +1,6 @@
-use crate::client::DraftDeliveryScope;
 use std::sync::atomic::Ordering;
+
+use crate::client::DraftDeliveryScope;
 #[test]
 fn delivery_origin_distinguishes_equal_local_ids_and_exhaustion_never_reuses() {
     let a = DraftDeliveryScope::new();

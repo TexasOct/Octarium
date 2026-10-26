@@ -1,21 +1,22 @@
-use super::super::content::{Content, ContentKind};
-use super::super::image_tile::{ImageTile, Presentation};
-use super::super::locale::SessionLocale;
-use super::super::presentation::{
-    DetailSection, DisplayBody, DisplayRow, InformationKind, SectionKind,
+use gpui_kit::{
+    ClipboardItem, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
+    component::{Icon, IconName, StyledExt as _},
+    div,
+    prelude::FluentBuilder as _,
+    px,
 };
+
 use super::{
+    super::{
+        content::{Content, ContentKind},
+        image_tile::{ImageTile, Presentation},
+        locale::SessionLocale,
+        presentation::{DetailSection, DisplayBody, DisplayRow, InformationKind, SectionKind},
+    },
     FrameStamp, Geometry, InformationStyle, PAYLOAD_COPY_CONTROL, PAYLOAD_COPY_SLOT, section_probe,
 };
-use crate::i18n::message::MessageId;
-use crate::theme;
-use gpui_kit::ClipboardItem;
-use gpui_kit::component::{Icon, IconName, StyledExt as _};
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{
-    InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div, px,
-};
+use crate::{i18n::message::MessageId, theme};
 
 pub(super) struct SectionStyle<'a, 'b> {
     pub(super) information: &'a InformationStyle<'b>,
@@ -146,14 +147,17 @@ pub(super) fn render(
                 }
             });
         if content.has_surface() {
-            // The surface encloses its own payload. It used to bleed past the body
-            // inset with negative margins so its text re-aligned with the retired
-            // 48 px header column; the compact inset needs no compensation.
-            payload = payload
-                .pl(theme::spacing::MD)
-                .py(theme::spacing::SM)
-                .rounded(theme::shape::ROW)
-                .bg(tokens.surface_container_low);
+            // The expanded chain already owns one opaque surface. Do not stack
+            // filled cards within it; direct structured information keeps its
+            // standalone code surface and existing source-selection inset.
+            payload = payload.pl(theme::spacing::MD).py(theme::spacing::SM).when(
+                !style.labels,
+                |payload| {
+                    payload
+                        .rounded(theme::shape::ROW)
+                        .bg(tokens.surface_container_low)
+                },
+            );
         }
         // The copy control overlays this payload's top-right corner, so the slot is
         // reserved whether or not the payload carries a filled surface. Setting the
@@ -247,6 +251,8 @@ pub(super) fn render(
                     .text_color(tokens.on_surface_variant)
                     .text_size(super::TOOL_TEXT.size)
                     .line_height(super::TOOL_TEXT.line_height)
+                    .border_b_1()
+                    .border_color(tokens.outline_variant)
                     .child(
                         div()
                             .flex_1()

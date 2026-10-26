@@ -1,9 +1,10 @@
 //! Cached client state enters the real dormant-opening authority before reads.
-use super::*;
 use minipi_api::commands::{
     InitialModel, ModelChoice, SessionInitialState, SessionOpenSource, ThinkingChoice,
 };
 use serde_json::json;
+
+use super::*;
 
 #[test]
 fn late_catalog_cannot_replace_attached_runtime_state() {

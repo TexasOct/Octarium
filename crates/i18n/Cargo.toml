@@ -1,13 +1,13 @@
 [package]
-name = "minipi-i18n"
-version.workspace = true
 edition.workspace = true
+name              = "minipi-i18n"
+version.workspace = true
 
 [dependencies]
-minipi-domain.workspace = true
 fluent-bundle.workspace = true
-unic-langid.workspace = true
-jiff.workspace = true
+jiff.workspace          = true
+minipi-domain.workspace = true
+unic-langid.workspace   = true
 
 [dev-dependencies]
 fluent-syntax.workspace = true

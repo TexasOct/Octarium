@@ -1,8 +1,9 @@
 //! Retains the original Backend runtime until its real cleanup settles.
+use std::{path::Path, sync::Arc, time::Instant};
+
 use alacritty_terminal::{Term, vte::ansi::Rgb};
 use minipi_backend::terminal as backend;
 use minipi_ui_terminal::runtime::{TerminalFactory, TerminalRuntime, TerminalSize};
-use std::{path::Path, sync::Arc, time::Instant};
 
 pub struct LocalTerminalFactory;
 pub struct LocalTerminalRuntime(Arc<backend::TerminalRuntime>);

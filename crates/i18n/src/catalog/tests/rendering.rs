@@ -1,8 +1,43 @@
 //! Runtime rendering: verbatim external text and deduplicated fallback diagnostics.
 
-use crate::catalog::{Catalog, load};
-use crate::message::{MessageId, UiText, UiValue};
 use minipi_domain::settings::locale::SupportedLocale;
+
+use crate::{
+    catalog::{Catalog, load},
+    message::{MessageId, UiText, UiValue},
+};
+
+#[test]
+fn workspace_title_and_operation_counts_use_semantic_localized_copy() {
+    let mut catalog = Catalog::new();
+    for (locale, title, counts) in [
+        (
+            SupportedLocale::EnUs,
+            "Workspaces",
+            ["0 operations", "1 operation", "2 operations"],
+        ),
+        (
+            SupportedLocale::ZhCn,
+            "工作空间",
+            ["0 个操作", "1 个操作", "2 个操作"],
+        ),
+    ] {
+        assert_eq!(
+            catalog.tr(locale, MessageId::NavigatorWorkspaces, &[]),
+            title
+        );
+        for (count, expected) in counts.into_iter().enumerate() {
+            assert_eq!(
+                catalog.tr(
+                    locale,
+                    MessageId::SessionOperationsCount,
+                    &[("count", UiValue::Unsigned(count as u64))],
+                ),
+                expected,
+            );
+        }
+    }
+}
 
 #[test]
 fn external_text_is_not_looked_up_or_modified() {
@@ -40,4 +75,41 @@ fn deduplicates_fallback_diagnostics() {
             .count(),
         1
     );
+}
+
+#[test]
+fn task_panel_count_and_disclosure_are_localized() {
+    let mut catalog = Catalog::new();
+    for (locale, count, expand, collapse, tree) in [
+        (
+            SupportedLocale::EnUs,
+            "Tasks · 7",
+            "Expand full task",
+            "Collapse task",
+            "Full tree",
+        ),
+        (
+            SupportedLocale::ZhCn,
+            "任务 · 7",
+            "展开完整任务",
+            "收起任务",
+            "完整树",
+        ),
+    ] {
+        assert_eq!(
+            catalog.tr(
+                locale,
+                MessageId::SubagentsTasksCount,
+                &[("count", UiValue::Unsigned(7))]
+            ),
+            count
+        );
+        for (key, expected) in [
+            (MessageId::SubagentsExpandTask, expand),
+            (MessageId::SubagentsCollapseTask, collapse),
+            (MessageId::SubagentsFullTree, tree),
+        ] {
+            assert_eq!(catalog.tr(locale, key, &[]), expected);
+        }
+    }
 }

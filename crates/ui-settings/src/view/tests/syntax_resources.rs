@@ -1,10 +1,10 @@
 //! Syntax resource workers: import/reload admission and the retained preview.
+use std::{cell::RefCell, rc::Rc};
+
+use gpui_kit::{AppContext as _, TestAppContext, component::Root, test::TestWindowExt};
+
 use super::support::{Shell, reveal};
 use crate::SettingsView;
-use gpui_kit::component::Root;
-use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AppContext as _, TestAppContext};
-use std::{cell::RefCell, rc::Rc};
 
 struct NoSemanticStyles;
 impl gpui_kit::base::input::HighlightStyleResolver for NoSemanticStyles {
@@ -42,13 +42,17 @@ impl gpui_kit::Render for ReferenceAction {
 async fn resource_commands_keep_shared_action_geometry_across_theme_and_zoom(
     cx: &mut TestAppContext,
 ) {
-    use gpui_kit::component::{Theme, ThemeMode};
-    use gpui_kit::test::TestAppContextExt as _;
-    use gpui_kit::{VisualContext as _, px, size};
+    use std::time::Duration;
+
+    use gpui_kit::{
+        VisualContext as _,
+        component::{Theme, ThemeMode},
+        px, size,
+        test::TestAppContextExt as _,
+    };
     use minipi_domain::settings::locale::SupportedLocale;
     use minipi_i18n::message::MessageId;
     use minipi_ui_syntax::{SyntaxResources, registry::ResourceRegistry};
-    use std::time::Duration;
 
     cx.update(|cx| {
         gpui_kit::init(cx);
@@ -128,11 +132,10 @@ async fn resource_commands_keep_shared_action_geometry_across_theme_and_zoom(
 
 #[gpui_kit::test]
 async fn pending_import_respects_close_then_real_worker_accepts_retry(cx: &mut TestAppContext) {
-    use gpui_kit::VisualContext as _;
-    use gpui_kit::test::TestAppContextExt as _;
-    use minipi_ui_syntax::SyntaxResources;
-    use minipi_ui_syntax::registry::ResourceRegistry;
     use std::time::Duration;
+
+    use gpui_kit::{VisualContext as _, test::TestAppContextExt as _};
+    use minipi_ui_syntax::{SyntaxResources, registry::ResourceRegistry};
     cx.update(|cx| {
         gpui_kit::init(cx);
         cx.set_reduce_motion(true);

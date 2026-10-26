@@ -1,9 +1,12 @@
-use crate::*;
-use gpui_kit::component::IconName;
-use gpui_kit::component::{StyledExt as _, h_resizable, resizable_panel};
-use gpui_kit::{prelude::*, *};
+use gpui_kit::{
+    component::{Icon, IconName, Sizable as _, StyledExt as _, h_resizable, resizable_panel},
+    prelude::*,
+    *,
+};
 use minipi_component::controls::icon_action;
 use minipi_ui_theme::{self as theme, MaterialTokens};
+
+use crate::*;
 
 #[derive(Clone)]
 pub struct ShellLabels {
@@ -68,8 +71,9 @@ pub struct ShellView {
     slots: ShellSlots,
     labels: ShellLabels,
     chrome_title: SharedString,
+    chrome_project: Option<SharedString>,
     subagents: Option<SubagentsLauncher>,
-    /// The center pane's tab row, drawn in the top band by the host's dock.
+    /// The center pane's retained tab row, below the window chrome.
     center_tabs: Option<AnyView>,
     /// The drawer's subagents content, when the host has a browser to place.
     subagents_drawer: Option<AnyView>,
@@ -85,6 +89,13 @@ impl ShellView {
     pub fn set_chrome_title(&mut self, title: SharedString, cx: &mut Context<Self>) {
         if self.chrome_title != title {
             self.chrome_title = title;
+            cx.notify();
+        }
+    }
+    /// Supplies the active workspace's real owning project, when available.
+    pub fn set_chrome_project(&mut self, project: Option<SharedString>, cx: &mut Context<Self>) {
+        if self.chrome_project != project {
+            self.chrome_project = project;
             cx.notify();
         }
     }
@@ -113,8 +124,8 @@ impl ShellView {
     pub fn subagents_launcher(&self) -> Option<&SubagentsLauncher> {
         self.subagents.as_ref()
     }
-    /// Adopt the center pane's tab row, drawn in the top band instead of the
-    /// dock. The row is a retained view: the same entity survives every layout
+    /// Adopt the center pane's tab row, drawn below window chrome instead of
+    /// inside the dock. The row is retained: the same entity survives every layout
     /// change, so tab identity, drag state and focus are never rebuilt here.
     pub fn set_center_tabs(&mut self, tabs: Option<AnyView>, cx: &mut Context<Self>) {
         if same_view(&self.center_tabs, &tabs) {
@@ -162,55 +173,33 @@ impl ShellView {
         cx.emit(ShellAction::SelectDrawer(pane));
         cx.notify();
     }
-    /// The right drawer's menu card: one segmented container, exactly two
-    /// segments, the selected one filled with `primary_container`.
-    ///
-    /// It is the drawer's top card, so it shares the drawer's width and radius
-    /// inside the same resizable column as the content it switches.
+    /// Compact inset track with neutral raised selection. Kit buttons retain
+    /// keyboard activation, focus and controlled toggle semantics.
     fn render_drawer_menu(
         &self,
         tokens: MaterialTokens,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let segment = |id: &'static str, label: SharedString, pane: DrawerPane| {
-            let active = self.drawer == pane;
-            div()
-                .id(id)
-                .test_support()
-                .h_flex()
-                .items_center()
-                .justify_center()
-                .flex_shrink_0()
-                .px(theme::spacing::SM)
-                .gap(theme::spacing::XS)
-                .min_w_0()
-                .h_full()
-                .rounded(theme::shape::CONTROL)
-                .text_size(theme::typography::LABEL_MEDIUM.size)
-                .text_color(if active {
-                    tokens.on_primary_container
-                } else {
-                    tokens.on_surface_variant
-                })
-                .bg(if active {
-                    tokens.primary_container
-                } else {
-                    tokens.surface_container_low
-                })
-                .hover(move |style| {
-                    style.bg(if active {
-                        tokens.primary_container
-                    } else {
-                        tokens.hover
-                    })
-                })
-                .role(gpui_kit::Role::Button)
-                .aria_label(label.clone())
-                .child(div().flex_none().child(match pane {
-                    DrawerPane::Files => IconName::File,
-                    DrawerPane::Subagents => IconName::Bot,
-                }))
-                .child(div().min_w_0().truncate().child(label))
+            let icon = match pane {
+                DrawerPane::Files => gpui_kit::assets::IconName::FileText,
+                DrawerPane::Subagents => gpui_kit::assets::IconName::Bot,
+            };
+            minipi_component::controls::segmented_choice(id, self.drawer == pane, &tokens, cx)
+                // Kit owns the Small icon slot, content gap and vertical centering.
+                .icon(Icon::new(icon))
+                .child(
+                    div()
+                        .id(format!("{id}-label"))
+                        .test_support()
+                        .min_w_0()
+                        .text_size(theme::typography::INTERFACE_PRIMARY.size)
+                        .line_height(theme::typography::INTERFACE_PRIMARY.line_height)
+                        .truncate()
+                        .child(label.clone()),
+                )
+                .tooltip(label.clone())
+                .accessibility_label(label)
                 .on_click(cx.listener(move |view, _, _, cx| view.select_drawer(pane, cx)))
         };
         div()
@@ -219,12 +208,14 @@ impl ShellView {
             .h_flex()
             .items_center()
             .flex_shrink_0()
-            .gap(px(4.))
-            .w_full()
-            .h(MAIN_CHROME_HEIGHT - MAIN_CHROME_TOP_STEP)
-            .p(theme::spacing::XS)
-            .bg(tokens.surface_container_low)
-            .rounded(MAIN_CHROME_RADIUS)
+            .min_w_0()
+            .max_w_full()
+            .gap_0p5()
+            .p_0p5()
+            .border_1()
+            .border_color(tokens.outline_variant)
+            .bg(tokens.surface_container)
+            .rounded(theme::shape::SEGMENTED_CONTAINER)
             .child(segment(
                 "drawer-menu-files",
                 self.labels.files.clone(),
@@ -303,6 +294,7 @@ impl ShellView {
             center_tabs: None,
             subagents_drawer: None,
             chrome_title: "MiniPi".into(),
+            chrome_project: None,
             drawer: DrawerPane::default(),
             panels: ShellPanelPreferences::default(),
             notices: ShellState::default(),
@@ -322,6 +314,41 @@ impl Render for ShellView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = MaterialTokens::current(cx);
         let fullscreen = cfg!(target_os = "macos") && window.is_fullscreen();
+        // Synchronize before allocating the brand, so live drag geometry wins over
+        // the saved preference while the divider is held.
+        let held = self.divider_held.clone();
+        let was_held = held.replace(false);
+        if !was_held {
+            self.layout.update(cx, |state, cx| {
+                let sizes = state.sizes();
+                if sizes.len() != 3 {
+                    return;
+                }
+                let left = sizes[0].as_f32();
+                let right = sizes[2].as_f32();
+                if self.panels.session_visible && (left - self.panels.session_width).abs() > 0.5 {
+                    state.resize_panel(0, px(self.panels.session_width), window, cx);
+                }
+                if self.panels.workspace_visible
+                    && (right - self.panels.workspace_width).abs() > 0.5
+                {
+                    state.resize_panel(2, px(self.panels.workspace_width), window, cx);
+                }
+            });
+        }
+        let navigator_width = self
+            .layout
+            .read(cx)
+            .sizes()
+            .first()
+            .copied()
+            .filter(|width| *width > px(0.))
+            .unwrap_or(px(self.panels.session_width));
+        let chrome_leading = if cfg!(target_os = "macos") && !fullscreen {
+            MACOS_TRAFFIC_LIGHT_INSET
+        } else {
+            MAIN_CHROME_INSET
+        };
         let toolbar = div()
             .h_flex()
             .flex_shrink_0()
@@ -404,7 +431,7 @@ impl Render for ShellView {
                     )
             })
             .collect::<Vec<_>>();
-        // Workspace chrome and Dock share the center panel's live width.
+        // Window chrome spans every pane; Dock/drawer bands belong below it.
         let chrome = div()
             .id("conversation-chrome")
             .test_support()
@@ -416,61 +443,79 @@ impl Render for ShellView {
             .px(MAIN_CHROME_INSET)
             .pt(MAIN_CHROME_TOP_STEP)
             .h(MAIN_CHROME_HEIGHT)
-            .bg(tokens.outer_canvas)
-            .when(
-                !self.panels.session_visible && cfg!(target_os = "macos") && !fullscreen,
-                |d| d.pl(MACOS_TRAFFIC_LIGHT_INSET),
-            )
-            .child(toolbar)
+            .bg(tokens.surface_container_high)
+            .when(cfg!(target_os = "macos") && !fullscreen, |d| {
+                d.pl(MACOS_TRAFFIC_LIGHT_INSET)
+            })
             .child(
                 div()
-                    .id("chrome-title")
+                    .id("window-brand-allocation")
                     .test_support()
-                    .aria_label(self.chrome_title.clone())
-                    .min_w_0()
-                    .max_w(px(240.))
-                    .truncate()
-                    .text_size(theme::typography::LABEL_MEDIUM.size)
-                    .text_color(tokens.on_surface_variant)
-                    .child(self.chrome_title.clone()),
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .flex_shrink_0()
+                    .min_w(rems(6.))
+                    .gap_2()
+                    .when(self.panels.session_visible, |brand| {
+                        brand.w(navigator_width - chrome_leading)
+                    })
+                    .child(window_wordmark()),
             )
+            // The navigation toggle belongs to the content chrome, immediately
+            // after the real sidebar boundary, before the breadcrumb.
+            .child(toolbar)
+            .when_some(self.chrome_project.clone(), |chrome, project| {
+                chrome
+                    .child(
+                        div()
+                            .id("chrome-project")
+                            .test_support()
+                            .aria_label(project.clone())
+                            .min_w_0()
+                            .max_w(rems(12.))
+                            .truncate()
+                            .text_sm()
+                            .text_color(tokens.on_surface_variant)
+                            .child(project),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_color(tokens.on_surface_variant)
+                            .child("/"),
+                    )
+            })
+            .child(workspace_breadcrumb(self.chrome_title.clone(), tokens))
             .child(self.render_window_drag_region(cx))
-            .when_some(self.center_tabs.clone(), |d, tabs| d.child(tabs))
             .child(files_toggle)
             .when_some(render_windows_controls(window, tokens, true), |d, c| {
                 d.child(c)
             });
-        // This heading belongs to the center column, not the window root.
+        // Native controls and the one drag region have one window-wide owner.
         let band = div()
             .id("conversation-pane-heading")
             .test_support()
+            .relative()
             .h_flex()
             .items_end()
             .flex_shrink_0()
             .w_full()
             .h(MAIN_CHROME_HEIGHT)
-            .px(PANE_CARD_INSET)
-            .child(chrome);
-        let held = self.divider_held.clone();
-        let was_held = held.replace(false);
-        if !was_held {
-            self.layout.update(cx, |state, cx| {
-                let sizes = state.sizes();
-                if sizes.len() != 3 {
-                    return;
-                }
-                let left = sizes[0].as_f32();
-                let right = sizes[2].as_f32();
-                if self.panels.session_visible && (left - self.panels.session_width).abs() > 0.5 {
-                    state.resize_panel(0, px(self.panels.session_width), window, cx);
-                }
-                if self.panels.workspace_visible
-                    && (right - self.panels.workspace_width).abs() > 0.5
-                {
-                    state.resize_panel(2, px(self.panels.workspace_width), window, cx);
-                }
-            });
-        }
+            .child(chrome)
+            // One physical hairline spans the entire native band. Keeping it
+            // inside the fixed-height owner preserves the drag/control geometry.
+            .child(
+                div()
+                    .id("window-chrome-divider")
+                    .test_support()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .h(px(1.))
+                    .bg(tokens.outline),
+            );
         let drawer_content = match self.drawer {
             DrawerPane::Files => self.slots.workspace.clone(),
             DrawerPane::Subagents => self.subagents_drawer.clone(),
@@ -483,12 +528,12 @@ impl Render for ShellView {
                     div()
                         .h_full()
                         .w(px(1.))
-                        // The gutter between two pane cards is the handle's
-                        // hit area; the line keeps it visible there.
+                        // A hairline separates continuous panes; Kit retains
+                        // the wider resize hit target independently.
                         .bg(if handle.is_active() {
                             tokens.focus
                         } else {
-                            tokens.outer_canvas
+                            tokens.outline_variant
                         })
                         .into_any_element(),
                 )
@@ -509,17 +554,13 @@ impl Render for ShellView {
                     .size(px(self.panels.session_width))
                     .size_range(px(280.)..px(600.))
                     .flex_none()
-                    .child(pane_gutter(
+                    .child(pane_surface(
                         div().relative().size_full().child(
                             div()
                                 .id("sessions-pane")
                                 .test_support()
                                 .absolute()
-                                .top(if fullscreen {
-                                    theme::spacing::XS
-                                } else {
-                                    main_chrome_strip_height()
-                                })
+                                .top_0()
                                 .bottom_0()
                                 .left_0()
                                 .right_0()
@@ -527,7 +568,7 @@ impl Render for ShellView {
                                 .min_h_0()
                                 .min_w_0()
                                 .overflow_hidden()
-                                .bg(tokens.outer_canvas)
+                                .bg(tokens.surface_container_low)
                                 .child(
                                     div()
                                         .flex_1()
@@ -540,13 +581,43 @@ impl Render for ShellView {
                                         .id("navigator-footer")
                                         .test_support()
                                         .flex_shrink_0()
-                                        .p(theme::spacing::SM)
+                                        .px_3()
+                                        .py_3()
                                         .child(
-                                            icon_action(
+                                            minipi_component::controls::quiet_action(
                                                 "open-settings",
-                                                IconName::Settings,
-                                                self.labels.settings.clone(),
                                             )
+                                            .w_full()
+                                            .child(
+                                                div()
+                                                    .h_flex()
+                                                    .w_full()
+                                                    .min_w_0()
+                                                    .items_center()
+                                                    .gap_2()
+                                                    .child(
+                                                        div()
+                                                            .id("settings-icon")
+                                                            .test_support()
+                                                            .size_3p5()
+                                                            .flex_shrink_0()
+                                                            .child(
+                                                                Icon::new(IconName::Settings)
+                                                                    .small(),
+                                                            ),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .id("settings-label")
+                                                            .test_support()
+                                                            .min_w_0()
+                                                            .text_size(theme::typography::INTERFACE_PRIMARY.size)
+                                                            .line_height(theme::typography::INTERFACE_PRIMARY.line_height)
+                                                            .truncate()
+                                                            .child(self.labels.settings.clone()),
+                                                    ),
+                                            )
+                                            .accessibility_label(self.labels.settings.clone())
                                             .on_click(
                                                 cx.listener(|_, _, _, cx| {
                                                     cx.emit(ShellAction::OpenSettings)
@@ -566,26 +637,31 @@ impl Render for ShellView {
                         .size_full()
                         .min_h_0()
                         .min_w_0()
-                        .child(band)
+                        .when_some(self.center_tabs.clone(), |column, tabs| {
+                            column.child(
+                                minipi_component::pane_tabs::pane_band("center-tab-band", cx)
+                                    .test_support()
+                                    .child(
+                                        minipi_component::pane_tabs::pane_control_tier(
+                                            "center-control-tier",
+                                        )
+                                        .child(tabs),
+                                    ),
+                            )
+                        })
                         .child(
-                            div()
-                                .flex_1()
-                                .min_h_0()
-                                .pt(theme::spacing::XS)
-                                .child(pane_gutter(
-                                    // The workspace window is the pane card the right
-                                    // drawer and its content card share a radius with.
-                                    div()
-                                        .id("workspace-window")
-                                        .test_support()
-                                        .size_full()
-                                        .min_h_0()
-                                        .min_w_0()
-                                        .overflow_hidden()
-                                        .rounded(MAIN_CHROME_RADIUS)
-                                        .bg(tokens.surface)
-                                        .child(self.slots.center.clone()),
-                                )),
+                            div().flex_1().min_h_0().child(pane_surface(
+                                // The work area is continuous, not an inset card.
+                                div()
+                                    .id("workspace-window")
+                                    .test_support()
+                                    .size_full()
+                                    .min_h_0()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .bg(tokens.surface)
+                                    .child(self.slots.center.clone()),
+                            )),
                         ),
                 ),
             )
@@ -604,47 +680,36 @@ impl Render for ShellView {
                             .min_h_0()
                             .min_w_0()
                             .child(
-                                div()
+                                minipi_component::pane_tabs::pane_band("drawer-heading", cx)
+                                    .test_support()
                                     .w_full()
-                                    .h(MAIN_CHROME_HEIGHT)
-                                    .flex_shrink_0()
-                                    .pt(MAIN_CHROME_TOP_STEP)
-                                    .pl(PANE_CARD_INSET * 2.)
-                                    .pr(PANE_CARD_INSET)
-                                    .child(self.render_drawer_menu(tokens, cx)),
+                                    .child(
+                                        minipi_component::pane_tabs::pane_control_tier(
+                                            "drawer-control-tier",
+                                        )
+                                        .test_support()
+                                        .max_w_full()
+                                        .child(self.render_drawer_menu(tokens, cx)),
+                                    ),
                             )
                             .child(
-                                div()
-                                    .flex_1()
-                                    .min_h_0()
-                                    .pt(theme::spacing::XS)
-                                    .child(pane_gutter(
+                                div().flex_1().min_h_0().child(pane_surface(
+                                    div().size_full().min_h_0().min_w_0().child(
                                         div()
+                                            .id("subagents-drawer")
+                                            .test_support()
                                             .size_full()
                                             .min_h_0()
                                             .min_w_0()
-                                            .pl(theme::spacing::XS)
-                                            .py(theme::spacing::XS)
-                                            .child(
-                                                div()
-                                                    .id("subagents-drawer")
-                                                    .test_support()
-                                                    .size_full()
-                                                    .min_h_0()
-                                                    .min_w_0()
-                                                    .overflow_hidden()
-                                                    .rounded(MAIN_CHROME_RADIUS)
-                                                    .bg(tokens.surface)
-                                                    .when_some(drawer_content, |card, content| {
-                                                        card.child(
-                                                            div()
-                                                                .size_full()
-                                                                .min_h_0()
-                                                                .child(content),
-                                                        )
-                                                    }),
-                                            ),
-                                    )),
+                                            .overflow_hidden()
+                                            .bg(tokens.surface_container_high)
+                                            .when_some(drawer_content, |card, content| {
+                                                card.child(
+                                                    div().size_full().min_h_0().child(content),
+                                                )
+                                            }),
+                                    ),
+                                )),
                             ),
                     ),
             );
@@ -655,7 +720,8 @@ impl Render for ShellView {
             .track_focus(&self.focus)
             .bg(tokens.outer_canvas)
             .text_color(tokens.on_surface)
-            .child(div().flex_1().min_h_0().w_full().px(px(4.)).child(layout))
+            .child(band)
+            .child(div().flex_1().min_h_0().w_full().child(layout))
             .when(!self.notices.notices.is_empty(), |root| {
                 root.child(
                     div()
@@ -674,6 +740,31 @@ impl Render for ShellView {
     }
 }
 
+/// Local chrome roles: brand leads; real current workspace outranks its project.
+fn window_wordmark() -> impl IntoElement + Styled {
+    div()
+        .id("window-brand")
+        .test_support()
+        .flex_shrink_0()
+        .text_size(rems(17. / 16.))
+        .font_bold()
+        .child("minipi")
+}
+
+fn workspace_breadcrumb(title: SharedString, tokens: MaterialTokens) -> impl IntoElement + Styled {
+    div()
+        .id("chrome-title")
+        .test_support()
+        .aria_label(title.clone())
+        .min_w_0()
+        .max_w(rems(15.))
+        .truncate()
+        .text_size(rems(14. / 16.))
+        .font_semibold()
+        .text_color(tokens.on_surface)
+        .child(title)
+}
+
 /// Two optional retained views are the same when they name the same entity.
 fn same_view(left: &Option<AnyView>, right: &Option<AnyView>) -> bool {
     match (left, right) {
@@ -683,21 +774,9 @@ fn same_view(left: &Option<AnyView>, right: &Option<AnyView>) -> bool {
     }
 }
 
-/// A pane's card inset inside its resizable slot: half of the panes' gutter on
-/// each inner side, so two neighbouring panes keep one full gutter between
-/// their cards and the row's own padding completes the outer one.
-/// Half of the panes' 8 px gutter: applied on every inner side of a pane slot,
-/// two neighbouring panes keep one full gutter between their cards.
-const PANE_CARD_INSET: Pixels = px(4.);
-
-fn pane_gutter(pane: impl IntoElement) -> Div {
-    div()
-        .size_full()
-        .min_h_0()
-        .min_w_0()
-        .px(PANE_CARD_INSET)
-        .pb(PANE_CARD_INSET)
-        .child(pane)
+/// A continuous pane occupies its entire resizable slot, with no card gutter.
+fn pane_surface(pane: impl IntoElement) -> Div {
+    div().size_full().min_h_0().min_w_0().child(pane)
 }
 
 #[cfg(test)]

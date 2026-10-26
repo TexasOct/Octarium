@@ -1,11 +1,12 @@
+use minipi_domain::{
+    ConversationSnapshot, SessionSummary,
+    workspace::{ProjectMetadata, WorkspaceDefinition},
+};
+
 use crate::{
     commands::{ModelChoice, ThinkingChoice},
     events::Subscription,
     identity::*,
-};
-use minipi_domain::{
-    ConversationSnapshot, SessionSummary,
-    workspace::{ProjectMetadata, WorkspaceDefinition},
 };
 
 #[derive(Clone, Debug, Default)]

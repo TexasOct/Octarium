@@ -1,5 +1,6 @@
-use super::*;
 use std::sync::Arc;
+
+use super::*;
 
 #[test]
 fn bridge_source_is_private_and_owned_until_the_last_process_lease() {

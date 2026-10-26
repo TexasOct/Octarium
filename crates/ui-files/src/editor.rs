@@ -1,7 +1,10 @@
 //! Retained toolkit buffer with desktop-owned policy and operation authority.
-use gpui_kit::base::input::{EditorState, InputEvent};
-use gpui_kit::{App, AppContext as _, Context, Entity, Subscription, Window};
 use std::sync::Arc;
+
+use gpui_kit::{
+    App, AppContext as _, Context, Entity, Subscription, Window,
+    base::input::{EditorState, InputEvent},
+};
 pub mod batch;
 pub use minipi_ui_text::markdown::{FileOpenHost, FileOpenSink};
 mod language;
@@ -29,8 +32,9 @@ impl FilesPanelCopy {
             preview: i18n.tr(MessageId::FileShowPreview, &[]),
             search: FilesSearchCopy::localized(locale),
             status: std::rc::Rc::new(move |status| {
-                use crate::client::EditorStatus;
                 use minipi_i18n::message::MessageId;
+
+                use crate::client::EditorStatus;
                 let id = match status {
                     EditorStatus::Loading => MessageId::FileLoading,
                     EditorStatus::Clean => MessageId::FileStatusSaved,
@@ -551,12 +555,10 @@ impl gpui_kit::Render for RetainedEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl gpui_kit::IntoElement {
-        use gpui_kit::TestSupportExt as _;
-        use gpui_kit::base::Disableable as _;
-        use gpui_kit::component::Sizable as _;
         use gpui_kit::{
             Focusable as _, InteractiveElement as _, IntoElement as _, ParentElement as _,
-            StatefulInteractiveElement as _, Styled as _,
+            StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
+            base::Disableable as _, component::Sizable as _,
         };
         use minipi_ui_theme::{self as theme, MaterialTokens};
         self.prepare_diagrams(window, cx);

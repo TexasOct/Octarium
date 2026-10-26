@@ -1,9 +1,12 @@
 //! Shared lazy identity for the user-managed Node and Pi installation.
+use std::{
+    ffi::{OsStr, OsString},
+    path::{Path, PathBuf},
+    process::Command,
+    sync::OnceLock,
+};
+
 use serde::Deserialize;
-use std::ffi::{OsStr, OsString};
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::OnceLock;
 
 #[derive(Clone, Debug)]
 pub struct LaunchSpec {

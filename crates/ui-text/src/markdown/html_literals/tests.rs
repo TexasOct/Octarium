@@ -1,15 +1,20 @@
-use super::{LiteralBlock, ReferenceTargets, SelectionState};
-use gpui_kit::base::{SelectionFormat, TextView, TextViewState};
-use gpui_kit::component::StyledExt as _;
-use gpui_kit::component::input::{Textarea, TextareaState};
-use gpui_kit::test::TestWindowExt as _;
+use std::{cell::RefCell, collections::BTreeMap, ops::Range, rc::Rc};
+
 use gpui_kit::{
     AppContext as _, Bounds, ClipboardItem, Context, Entity, EntityId, Focusable as _,
     InteractiveElement as _, IntoElement, Modifiers, MouseButton, ParentElement as _, Pixels,
     Point, Render, SharedString, Styled as _, TestAppContext, TestSupportExt as _, TextLayout,
-    VisualTestContext, Window, div, point, px, size,
+    VisualTestContext, Window,
+    base::{SelectionFormat, TextView, TextViewState},
+    component::{
+        StyledExt as _,
+        input::{Textarea, TextareaState},
+    },
+    div, point, px, size,
+    test::TestWindowExt as _,
 };
-use std::{cell::RefCell, collections::BTreeMap, ops::Range, rc::Rc};
+
+use super::{LiteralBlock, ReferenceTargets, SelectionState};
 
 const BACKGROUND: u32 = 0x20f0b0;
 #[derive(Clone)]
@@ -769,8 +774,9 @@ fn literal_crlf_code_and_nested_styles_use_original_leaf_ranges(cx: &mut TestApp
 fn reference_lookup_beside_literal_html_activates_and_copies_original_ranges(
     cx: &mut TestAppContext,
 ) {
-    use gpui_kit::base::markdown_ast::Node;
     use std::sync::{Arc, Mutex};
+
+    use gpui_kit::base::markdown_ast::Node;
 
     let first = "prefix [**reference**][r] <b>raw</b> tail\n\n[r]: https://html-reference.example/original \"Original\"";
     let ast = ::markdown::to_mdast(first, &::markdown::ParseOptions::gfm()).unwrap();

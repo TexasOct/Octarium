@@ -1,25 +1,28 @@
-use crate::{PreferenceChange, SettingsIntent, SettingsState};
-use gpui_kit::AppContext as _;
-use gpui_kit::StatefulInteractiveElement;
-use gpui_kit::assets::IconName;
-use gpui_kit::base::input::EditorState;
-use gpui_kit::component::Icon;
-use gpui_kit::component::StyledExt as _;
-use gpui_kit::component::button::ButtonVariants;
-use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::{Sizable as _, WindowExt};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    BoxShadow, Context, Focusable as _, InteractiveElement, IntoElement, ParentElement, Render,
-    Styled, TestSupportExt, Window, div, px,
+    AppContext as _, BoxShadow, Context, Entity, Focusable as _, InteractiveElement, IntoElement,
+    ParentElement, Render, StatefulInteractiveElement, Styled, Subscription, TestSupportExt,
+    Window,
+    assets::IconName,
+    base::input::EditorState,
+    component::{
+        Icon, Sizable as _, StyledExt as _, WindowExt,
+        button::ButtonVariants,
+        input::{InputEvent, InputState},
+    },
+    div,
+    prelude::FluentBuilder as _,
+    px,
 };
-use gpui_kit::{Entity, Subscription};
 use minipi_component::selector::Selector;
-use minipi_domain::settings::appearance::AppearancePreference;
-use minipi_domain::settings::locale::{LocalePreference, SupportedLocale};
+use minipi_domain::settings::{
+    appearance::AppearancePreference,
+    locale::{LocalePreference, SupportedLocale},
+};
 use minipi_i18n::{I18n, message::MessageId};
 use minipi_ui_syntax::{EditorSyntax, SyntaxAppearance, SyntaxResources};
 use minipi_ui_theme::{self as theme, MaterialTokens};
+
+use crate::{PreferenceChange, SettingsIntent, SettingsState};
 mod appearance;
 mod fonts;
 mod locale;

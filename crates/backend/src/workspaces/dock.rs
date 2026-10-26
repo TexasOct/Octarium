@@ -1,22 +1,30 @@
 //! Persisted v3 dock snapshots and workspace restore validation.
 //! UI owns live geometry; leaf payloads retain their complete original JSON.
-use crate::domain::SessionId;
-use crate::domain::workspace::{
-    DecodedPanelPayload, IdentityError, MAX_EXPANDED_PATHS, MAX_LAYOUT_DEPTH, MAX_LAYOUT_NODES,
-    MAX_OPEN_TABS, PanelPayloadError, ProjectId, RestorePathError, RestoredPathStatus,
-    UnavailableResourceReason, WorkspaceFileId, WorkspaceId, WorkspacePanelPayload,
-    WorkspaceRestoreResolver, WorkspaceTabKey, decode_panel_payload, encode_panel_payload,
+use std::{
+    collections::{HashMap, HashSet},
+    fmt,
+    path::{Path, PathBuf},
 };
-use crate::pi::protocol::ThinkingLevel;
-#[cfg(test)]
-use crate::workspaces::registry::ProjectIdExt as _;
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use std::collections::{HashMap, HashSet};
-use std::fmt;
-use std::path::{Path, PathBuf};
 
 pub use minipi_domain::workspace::DOCK_STATE_VERSION;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[cfg(test)]
+use crate::workspaces::registry::ProjectIdExt as _;
+use crate::{
+    domain::{
+        SessionId,
+        workspace::{
+            DecodedPanelPayload, IdentityError, MAX_EXPANDED_PATHS, MAX_LAYOUT_DEPTH,
+            MAX_LAYOUT_NODES, MAX_OPEN_TABS, PanelPayloadError, ProjectId, RestorePathError,
+            RestoredPathStatus, UnavailableResourceReason, WorkspaceFileId, WorkspaceId,
+            WorkspacePanelPayload, WorkspaceRestoreResolver, WorkspaceTabKey, decode_panel_payload,
+            encode_panel_payload,
+        },
+    },
+    pi::protocol::ThinkingLevel,
+};
 pub(crate) const STACK_PANEL_NAME: &str = "StackPanel";
 pub const TAB_PANEL_NAME: &str = "TabPanel";
 pub const MAX_SESSION_NAME_BYTES: usize = 256;

@@ -1,6 +1,4 @@
-use std::collections::BTreeSet;
-use std::fs;
-use std::path::Path;
+use std::{collections::BTreeSet, fs, path::Path};
 
 // The component package directory does not follow the `minipi-` prefix strip,
 // so every manifest this file reads maps through here explicitly.

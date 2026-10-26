@@ -4,11 +4,14 @@
 //! request completion controls. This helper constructs the real services only;
 //! it does not interpret events or supply a UI execution loop.
 
-use minipi_backend::backend::{LocalBackend, LocalBackendConfig, LocalBackendWorker};
-use minipi_backend::files::{FileServiceAdapter, WorkspaceService};
-use minipi_backend::sessions::service::{RuntimeAdapter, RuntimeService, WorkerSpawner};
-use minipi_backend::workspaces::WorkspaceRegistryAdapter;
 use std::path::PathBuf;
+
+use minipi_backend::{
+    backend::{LocalBackend, LocalBackendConfig, LocalBackendWorker},
+    files::{FileServiceAdapter, WorkspaceService},
+    sessions::service::{RuntimeAdapter, RuntimeService, WorkerSpawner},
+    workspaces::WorkspaceRegistryAdapter,
+};
 
 pub fn compose<R: RuntimeAdapter + 'static>(
     config: LocalBackendConfig,
@@ -94,22 +97,26 @@ pub fn compose_with_spawner_and_runtime<R: RuntimeAdapter + 'static>(
 // `RequestOutcome` queries are answered from the retained original request.
 // Nothing in this module fabricates a UI-side execution owner.
 
-use minipi_api::events::{BackendEvent, EventHub};
-use minipi_api::identity::{EventCursor, ResourceKey};
-use minipi_api::requests::{
-    AdmittedRequest, Completion, RequestQueue, RequestReceiver, RequestSequence, RetainedOutcome,
+use std::{
+    collections::HashMap,
+    num::NonZeroUsize,
+    path::Path,
+    sync::{Arc, Mutex},
 };
-use minipi_api::snapshots::{BackendSnapshot, RegistrySnapshot, SessionSnapshot};
+
 use minipi_api::{
     Backend, BackendError, BackendHandle, Cancellation, Capabilities, Command, CommandResult,
     ErrorCode, LocalLifetimePolicy, Query, QueryResult, RequestHandle, RequestId, ServiceId,
     SnapshotSubscription, Wake, WorkspaceKey,
+    events::{BackendEvent, EventHub},
+    identity::{EventCursor, ResourceKey},
+    requests::{
+        AdmittedRequest, Completion, RequestQueue, RequestReceiver, RequestSequence,
+        RetainedOutcome,
+    },
+    snapshots::{BackendSnapshot, RegistrySnapshot, SessionSnapshot},
 };
 use minipi_domain::workspace::{ProjectId, WorkspaceDefinition};
-use std::collections::HashMap;
-use std::num::NonZeroUsize;
-use std::path::Path;
-use std::sync::{Arc, Mutex};
 
 type CommandReceiver = RequestReceiver<Command, CommandResult>;
 type QueryReceiver = RequestReceiver<Query, QueryResult>;

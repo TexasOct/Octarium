@@ -1,6 +1,7 @@
 //! Genuine accepted-response lifecycle and public projection regressions.
-use super::*;
 use minipi_api::{SessionKey, SubscriptionPoll};
+
+use super::*;
 
 fn refresh(h: &mut Harness, key: &SessionKey) -> u64 {
     let before = public_snapshot(h, key).settings.context;

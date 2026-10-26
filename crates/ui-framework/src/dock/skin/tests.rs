@@ -1,6 +1,9 @@
+use gpui_kit::{
+    EventEmitter, FocusHandle, Focusable, TestAppContext,
+    component::dock::{BasePanel, DockLayout, Panel, PanelEvent},
+};
+
 use super::*;
-use gpui_kit::component::dock::{BasePanel, DockLayout, Panel, PanelEvent};
-use gpui_kit::{EventEmitter, FocusHandle, Focusable, TestAppContext};
 struct Page(FocusHandle);
 impl EventEmitter<PanelEvent> for Page {}
 impl Focusable for Page {

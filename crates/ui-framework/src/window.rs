@@ -4,11 +4,12 @@
 //! The caller supplies platform chrome unchanged and retains all shutdown policy.
 mod close;
 
-pub use close::{WindowCloseRequest, WindowCloseSink};
-
-use gpui_kit::base::Root;
-use gpui_kit::{AnyWindowHandle, App, AppContext as _, Entity, Render, Window, WindowOptions};
 use std::{cell::RefCell, rc::Rc};
+
+pub use close::{WindowCloseRequest, WindowCloseSink};
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext as _, Entity, Render, Window, WindowOptions, base::Root,
+};
 
 /// Native options supplied by the original chrome owner.
 pub struct WindowSpec {

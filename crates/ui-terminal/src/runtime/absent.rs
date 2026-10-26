@@ -1,11 +1,13 @@
 //! Type-level absence for a shell without an admitted terminal factory.
-use super::{TerminalRuntime, TerminalSize};
+use std::time::Instant;
+
 use alacritty_terminal::{
     Term,
     event::{Event, EventListener},
     vte::ansi::Rgb,
 };
-use std::time::Instant;
+
+use super::{TerminalRuntime, TerminalSize};
 
 /// No value can be constructed, so this type cannot own a terminal process.
 pub enum NoTerminalRuntime {}

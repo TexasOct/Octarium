@@ -134,8 +134,9 @@ impl SplitStorePaths {
 
 /// Lowercase hex SHA-256, matching the existing draft filename digest.
 pub fn hex_digest(bytes: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
     use std::fmt::Write as _;
+
+    use sha2::{Digest, Sha256};
     let mut hex = String::with_capacity(64);
     for byte in Sha256::digest(bytes) {
         write!(hex, "{byte:02x}").expect("hex formatting");

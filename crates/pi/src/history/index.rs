@@ -1,8 +1,10 @@
-use std::cmp::Reverse;
-use std::fs::{self, File};
-use std::io::{BufRead, BufReader};
-use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::{
+    cmp::Reverse,
+    fs::{self, File},
+    io::{BufRead, BufReader},
+    path::{Path, PathBuf},
+    time::UNIX_EPOCH,
+};
 
 use anyhow::{Context as _, Result};
 use serde_json::Value;

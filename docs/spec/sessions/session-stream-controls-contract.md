@@ -216,18 +216,23 @@ rows between prose boundaries form an action chain, including leading/trailing
 chains during streaming. A hidden original record remains a grouping boundary.
 Each chain starts collapsed and shows its latest action while active using the existing tool
 typography and hover surface. Group headers show no outcome indicator or
-success/failure/interruption prefix; individual children retain their states. Localize the disclosure without record
-counts, and update the latest action on payload and activity-only events. Keep
+success/failure/interruption prefix; individual children retain their states. Localize the disclosure and show a separate factual child count, as in the current Quiet preview. Count canonical displayed operations, with a paired call/result counted once; do not count raw envelopes, output lines or example test results. Update the latest action on payload and activity-only events. Keep
 headers left-aligned with the information text column. Constrain the inner
 button row and both labels; elide long commands/paths without altering their
 full accessible labels or underlying payloads while active. After settlement, omit
 tool names, targets, arguments and output previews from the header and its accessible
 labels; full details remain available in the expanded children. Show a localized
 factual summary: the active operation while running, then activity types ranked by
-descending frequency after settlement, without displaying counts. Use natural
+descending frequency after settlement, alongside the separate factual count. Use natural
 localized punctuation between activity types. Show up to three types; with three or more types, append the localized
 “等操作” suffix. Count paired calls/results once for ranking. This summary
 uses operation identities and typed activity states, not a generated narrative.
+The expanded chain uses one opaque inset surface and one hairline between child
+rows, rather than a stack of filled payload cards. Individual tool states remain
+visible in the leading slot even on hover. Preserve original payload disclosure,
+selection and Copy. Per-tool elapsed times are not available in the current
+information model: show no invented duration or filename to imitate sample data;
+the existing work-duration owner remains separate.
 
 The panel's `stream/groups.rs` projects canonical `Presentation.rows` into the
 visible list. Group identity comes from the first child, independently of its

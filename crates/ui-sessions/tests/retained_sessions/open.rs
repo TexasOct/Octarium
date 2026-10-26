@@ -1,6 +1,7 @@
-use super::*;
 use minipi_domain::{SessionId, session::DraftMode};
 use minipi_ui_sessions::OpenResult;
+
+use super::*;
 
 #[gpui_kit::test]
 fn public_retained_open_preserves_selected_composer_focus_range_and_existing_state(

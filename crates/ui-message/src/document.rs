@@ -1,7 +1,8 @@
 //! UI-only prepared rendering requests; semantic payload equality stays source-based.
+use std::{cell::RefCell, rc::Rc};
+
 use gpui_kit::SharedString;
 use minipi_ui_text::TextDocument;
-use std::{cell::RefCell, rc::Rc};
 
 #[derive(Clone, Default)]
 pub struct DocumentSlot(

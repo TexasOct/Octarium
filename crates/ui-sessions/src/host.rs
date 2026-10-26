@@ -1,9 +1,11 @@
 //! Session identity and retained presentation at the generic hosting boundary.
 use gpui_kit::{Entity, SharedString};
-use minipi_domain::SessionId;
-use minipi_domain::workspace::{
-    DecodedPanelPayload, SESSION_PANEL_NAME, WorkspacePanelPayload, decode_panel_payload,
-    encode_panel_payload,
+use minipi_domain::{
+    SessionId,
+    workspace::{
+        DecodedPanelPayload, SESSION_PANEL_NAME, WorkspacePanelPayload, decode_panel_payload,
+        encode_panel_payload,
+    },
 };
 use minipi_ui_framework::{
     HostScope, PanelKey, PanelKind, PanelPresentation, PanelRegistration, PanelRegistry,

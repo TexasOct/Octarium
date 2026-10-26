@@ -1,19 +1,17 @@
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
-use gpui_kit::component::tree::TreeEvent;
-use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
-    TestAppContext, VisualTestContext, Window, div,
+    TestAppContext, VisualTestContext, Window, component::tree::TreeEvent, div,
+    test::TestWindowExt as _,
 };
-
-use super::projection::TreeProjectionModel as _;
-use super::{DirectoryOutcome, FileOpenCommand, FilesNavigator, TreeProjectionKind};
-use crate::FilesTreePath;
-use crate::copy::FilesText;
-use crate::{WorkspaceNode, WorkspaceService};
 use minipi_domain::workspace::WorkspaceFileId;
+
+use super::{
+    DirectoryOutcome, FileOpenCommand, FilesNavigator, TreeProjectionKind,
+    projection::TreeProjectionModel as _,
+};
+use crate::{FilesTreePath, WorkspaceNode, WorkspaceService, copy::FilesText};
 
 struct Harness {
     navigator: Entity<FilesNavigator>,
@@ -57,8 +55,7 @@ fn file(path: &str) -> WorkspaceNode {
 /// such a name to exist.
 #[cfg(unix)]
 fn unsupported_file(relative: &[u8]) -> WorkspaceNode {
-    use std::ffi::OsString;
-    use std::os::unix::ffi::OsStringExt as _;
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt as _};
 
     let relative_path = std::path::PathBuf::from(OsString::from_vec(relative.to_vec()));
     assert!(
@@ -502,6 +499,139 @@ fn clicking_file_row_opens_once_but_placeholder_and_folder_do_not(cx: &mut TestA
         window.click(2usize, cx);
     });
     assert_eq!(*opened.borrow(), vec![readme]);
+}
+
+#[gpui_kit::test]
+fn compact_tree_render_geometry_scales_and_truncates_without_losing_names(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size};
+
+    let restored = ["src", "src/one", "src/one/two"]
+        .map(|path| WorkspaceFileId::new(path).unwrap())
+        .to_vec();
+    let (_directory, _harness, navigator, opened, cx) = manual_navigator(cx, restored);
+    let long_name = "a-very-long-filename-包含完整名称-that-must-remain-accessible.rs";
+    complete(
+        &navigator,
+        take(&navigator, cx),
+        vec![directory("src"), file(".DS_Store")],
+        cx,
+    );
+    complete(
+        &navigator,
+        take(&navigator, cx),
+        vec![directory("src/one")],
+        cx,
+    );
+    complete(
+        &navigator,
+        take(&navigator, cx),
+        vec![directory("src/one/two")],
+        cx,
+    );
+    let deep_file = format!("src/one/two/{long_name}");
+    complete(
+        &navigator,
+        take(&navigator, cx),
+        vec![directory("src/one/two/folder"), file(&deep_file)],
+        cx,
+    );
+    let indices = navigator.read_with(cx, |navigator, cx| {
+        ["src", ".DS_Store", "src/one/two/folder", &deep_file].map(|path| {
+            let path = FilesTreePath::entry(path).unwrap();
+            let id = navigator
+                .paths_by_id
+                .iter()
+                .find(|(_, candidate)| **candidate == path)
+                .unwrap()
+                .0;
+            navigator.tree.read(cx).index_of(id).unwrap()
+        })
+    });
+    let [folder, dotfile, deep_folder, deep] = indices;
+    for (rem, width) in [(16., 320.), (20., 320.), (20., 180.)] {
+        cx.simulate_resize(size(px(width), px(400.)));
+        cx.update(|window, cx| {
+            window.set_rem_size(px(rem));
+            window.render_frame(cx);
+            let panel = window.find("files-card").bounds();
+            for ix in indices {
+                let row = window.find(("files-row", ix)).bounds();
+                let icon = window.find(("files-row-icon", ix)).bounds();
+                let label = window.find(("files-row-label", ix)).bounds();
+                assert_eq!(row.size.height, px(rem * 1.75));
+                assert_eq!(row.left() - panel.left(), px(rem * 0.5));
+                assert_eq!(panel.right() - row.right(), px(rem * 0.5));
+                assert_eq!(icon.size.width, px(rem));
+                assert_eq!(label.left() - icon.right(), px(rem * 0.375));
+                assert_eq!(icon.center().y, row.center().y);
+                assert_eq!(label.size.height, px(rem * 1.25));
+                assert!(label.size.width > px(0.), "label lost its shrinkable lane");
+                assert!(label.right() <= row.right());
+            }
+            let label = |ix| window.find(("files-row-label", ix)).bounds();
+            assert_eq!(label(folder).left(), label(dotfile).left());
+            assert_eq!(label(deep_folder).left(), label(deep).left());
+            assert_eq!(label(deep).left() - label(folder).left(), px(3. * rem));
+            assert_eq!(window.find(deep).label(), Some(long_name));
+            assert_eq!(window.find(("files-row", deep)).label(), Some(long_name));
+            assert_eq!(window.find(dotfile).label(), Some(".DS_Store"));
+            // Hit the production row near its trailing edge, not just its
+            // label center; the full compact row must retain its real action.
+            let row = window.find(("files-row", deep)).bounds();
+            window.click_at(
+                ("files-row", deep),
+                gpui_kit::point(row.size.width - px(2.), row.size.height / 2.),
+                cx,
+            );
+            window.hover(dotfile, cx);
+            assert_eq!(window.find(deep).selected(), Some(true));
+        });
+    }
+    assert_eq!(opened.borrow().len(), 3);
+    assert!(
+        opened
+            .borrow()
+            .iter()
+            .all(|id| id == &WorkspaceFileId::new(&deep_file).unwrap())
+    );
+}
+
+#[gpui_kit::test]
+fn compact_tree_keeps_keyboard_expansion_selection_and_pointer_open(cx: &mut TestAppContext) {
+    let (_directory, _harness, navigator, opened, cx) = manual_navigator(cx, Vec::new());
+    complete(
+        &navigator,
+        take(&navigator, cx),
+        vec![directory("src"), file("README.md")],
+        cx,
+    );
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click(0usize, cx);
+    });
+    complete(
+        &navigator,
+        take(&navigator, cx),
+        vec![file("src/main.rs")],
+        cx,
+    );
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.press("left", cx);
+        assert_eq!(window.find(0usize).expanded(), Some(false));
+        window.press("right", cx);
+        assert_eq!(window.find(0usize).expanded(), Some(true));
+        window.press("down", cx);
+        assert_eq!(window.find(1usize).label(), Some("main.rs"));
+        assert_eq!(window.find(1usize).selected(), Some(true));
+        window.hover(2usize, cx);
+        assert_eq!(window.find(1usize).selected(), Some(true));
+        window.click(1usize, cx);
+    });
+    assert_eq!(
+        *opened.borrow(),
+        vec![WorkspaceFileId::new("src/main.rs").unwrap()]
+    );
 }
 
 #[gpui_kit::test]

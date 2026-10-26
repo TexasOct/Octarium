@@ -1,12 +1,13 @@
+use gpui_kit::{
+    component::dock::{BasePanel as _, Panel as _},
+    test::TestWindowExt as _,
+};
+
 use super::{
     CloseRequest, Rc, RefCell, RuntimeState, SESSION_PANEL_NAME, SessionId, StopSink,
     TestAppContext, WorkspacePanelPayload, activate, encode_panel_state, render_frame,
     setup_source, setup_with_source,
 };
-
-use gpui_kit::component::dock::{BasePanel as _, Panel as _};
-
-use gpui_kit::test::TestWindowExt as _;
 
 #[gpui_kit::test]
 fn panel_identity_dump_and_activation_retain_the_resource(cx: &mut TestAppContext) {

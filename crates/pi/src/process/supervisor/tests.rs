@@ -1,7 +1,11 @@
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::time::{Duration, Instant};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc::{self, Receiver, TryRecvError},
+    },
+    time::{Duration, Instant},
+};
 
 use serde_json::{Value, json};
 
@@ -10,9 +14,13 @@ use super::{
     RuntimeEvent, RuntimeEventKind, RuntimeHandle, RuntimeStopOutcome, RuntimeSupervisor,
     RuntimeWorker, count_stderr_records, send_until_reaped,
 };
-use crate::domain::SessionId;
-use crate::pi::process::lifecycle::RuntimeStopResult;
-use crate::pi::protocol::{DecodedRecord, RpcResponse};
+use crate::{
+    domain::SessionId,
+    pi::{
+        process::lifecycle::RuntimeStopResult,
+        protocol::{DecodedRecord, RpcResponse},
+    },
+};
 
 /// A runtime backed by a bounded command channel with no process behind it.
 fn channel_runtime(generation: u64, capacity: usize) -> (RuntimeHandle, Receiver<Value>) {
@@ -566,13 +574,14 @@ fn releasing_a_session_clears_its_pending_requests() {
 /// Fake Pi processes, so shutdown behavior is exercised against a real child.
 #[cfg(unix)]
 mod fake_process {
-    use std::fs;
-    use std::os::unix::fs::PermissionsExt;
-    use std::path::{Path, PathBuf};
-    use std::time::{Duration, Instant};
+    use std::{
+        fs,
+        os::unix::fs::PermissionsExt,
+        path::{Path, PathBuf},
+        time::{Duration, Instant},
+    };
 
-    use crate::domain::SessionId;
-    use crate::pi::process::RuntimeSupervisor;
+    use crate::{domain::SessionId, pi::process::RuntimeSupervisor};
 
     /// Script name inside the per-test temporary directory.
     const SCRIPT_NAME: &str = "fake-pi.sh";
@@ -1978,10 +1987,7 @@ fn full_queue_after_reap_reserves_reader_until_records_are_delivered() {
 #[cfg(unix)]
 #[test]
 fn observation_errors_and_failed_kills_never_report_an_unconfirmed_exit() {
-    use std::collections::VecDeque;
-    use std::io;
-    use std::os::unix::process::ExitStatusExt;
-    use std::process::ExitStatus;
+    use std::{collections::VecDeque, io, os::unix::process::ExitStatusExt, process::ExitStatus};
 
     struct FaultyProcess {
         observations: VecDeque<io::Result<Option<ExitStatus>>>,
@@ -2190,10 +2196,14 @@ fn late_exit_events_from_a_released_generation_do_not_touch_the_replacement() {
 #[cfg(unix)]
 #[test]
 fn diagnostics_backpressure_preserves_abort_settled_stop_and_restart() {
-    use std::io::Write as _;
-    use std::os::fd::OwnedFd;
-    use std::os::unix::{fs::PermissionsExt as _, net::UnixStream};
-    use std::process::{Command, Stdio};
+    use std::{
+        io::Write as _,
+        os::{
+            fd::OwnedFd,
+            unix::{fs::PermissionsExt as _, net::UnixStream},
+        },
+        process::{Command, Stdio},
+    };
     const CHILD: &str = "MINIPI_TEST_BLOCKED_DIAGNOSTICS_CHILD";
     if std::env::var_os(CHILD).is_some() {
         let session = SessionId::new("diagnostic-backpressure");

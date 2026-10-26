@@ -1,5 +1,4 @@
 //! File identity and close settlement at the public hosting boundary.
-use crate::{FilePanel, client::CloseState};
 use gpui_kit::{App, Entity, SharedString};
 use minipi_domain::workspace::{
     DecodedPanelPayload, FILE_PANEL_NAME, WorkspaceFileId, WorkspacePanelPayload,
@@ -9,6 +8,8 @@ use minipi_ui_framework::{
     CloseResolution, HostScope, PanelKey, PanelKind, PanelPresentation, PanelRegistration,
     PanelRegistry,
 };
+
+use crate::{FilePanel, client::CloseState};
 
 pub fn file_key(scope: HostScope, file: &WorkspaceFileId) -> Result<PanelKey, String> {
     let payload = encode_panel_payload(&WorkspacePanelPayload::File(file.clone()));

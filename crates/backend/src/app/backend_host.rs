@@ -8,33 +8,35 @@
 //!
 //! Ownership split for B2-L2:
 //!
-//! - the host owns the backend identity, the split store paths, the activation
-//!   manifest and the composed [`LocalBackend`] plus its worker thread;
-//! - the legacy `ui-metadata.json` and `drafts-v1` are read-only migration
-//!   inputs and stay on disk as the rollback snapshot;
-//! - session execution authority stays with the existing UI controller until
-//!   B2-L3, so this host never drives sessions. It exposes the backend handle
-//!   and the validated split documents for the desktop to adopt.
+//! - the host owns the backend identity, the split store paths, the activation manifest and the
+//!   composed [`LocalBackend`] plus its worker thread;
+//! - the legacy `ui-metadata.json` and `drafts-v1` are read-only migration inputs and stay on disk
+//!   as the rollback snapshot;
+//! - session execution authority stays with the existing UI controller until B2-L3, so this host
+//!   never drives sessions. It exposes the backend handle and the validated split documents for the
+//!   desktop to adopt.
 
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::thread::{self, JoinHandle};
-use std::time::Duration;
-
-use minipi_api::Backend as _;
-use minipi_api::BackendId;
-
-use crate::backend::{LocalBackend, LocalBackendConfig, try_allocate_service_id};
-use crate::files::WorkspaceService;
-use crate::files::api::FileServiceAdapter;
-use crate::persistence::{
-    DraftScope, DraftStore, FilesClientPersistence, GenerationDraftStore, MemorySessionDrafts,
-    MigrationError, MigrationOutcome, MigrationRequest, PublishedGeneration,
-    SessionClientPersistence, SplitStorePaths, UiMetadataStore, load_activation, migrate,
-    paths_for_metadata_store, read_generation,
+use std::{
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+    thread::{self, JoinHandle},
+    time::Duration,
 };
-use crate::sessions::service::RuntimeService;
-use crate::workspaces::api::WorkspaceRegistryAdapter;
+
+use minipi_api::{Backend as _, BackendId};
+
+use crate::{
+    backend::{LocalBackend, LocalBackendConfig, try_allocate_service_id},
+    files::{WorkspaceService, api::FileServiceAdapter},
+    persistence::{
+        DraftScope, DraftStore, FilesClientPersistence, GenerationDraftStore, MemorySessionDrafts,
+        MigrationError, MigrationOutcome, MigrationRequest, PublishedGeneration,
+        SessionClientPersistence, SplitStorePaths, UiMetadataStore, load_activation, migrate,
+        paths_for_metadata_store, read_generation,
+    },
+    sessions::service::RuntimeService,
+    workspaces::api::WorkspaceRegistryAdapter,
+};
 
 /// A fresh generation name for the first activation. A monotonic process
 /// counter plus the wall clock keeps two rapid activations from colliding; the

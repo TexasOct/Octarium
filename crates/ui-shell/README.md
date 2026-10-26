@@ -33,13 +33,25 @@ Host placement and session authority remain in the feature/application branches.
 The current frame also accepts a retained center tab view; tab resource policy
 continues through [workspace](../ui-workspace/README.md) and the application close owners.
 
+The Quiet frame has one window-wide native chrome row with the minipi brand,
+drawer toggles and host-projected project/workspace breadcrumb. No branch is
+shown without a real host fact. The navigator heading and drawer tabs start
+below this row; the production Dock keeps its own tab band (an explicitly
+supplied retained center tab view uses that same below-chrome position).
+The Quiet frame fills each resizable slot with a continuous surface rather than
+inset pane cards; resize handles paint a fine boundary without changing their hit
+area. The drawer's inset 8/5-radius choice uses stock small Buttons and neutral
+raised selection. The 42 px native band, 88 px macOS drag minimum and
+navigator/center/drawer minima of 280/480/180 px remain unchanged. Placement,
+restore and drag rules still follow the chrome and workspace contracts above.
+
 ## Tests and checks
 
 | Concern | Test entrypoints |
 | --- | --- |
 | Workspace band placement and host action emission | [view/tests/band.rs](src/view/tests/band.rs) |
-| Drawer menu/content cards, retained content switching and restored choice | [view/tests/drawer.rs](src/view/tests/drawer.rs) |
-| Pane gutters, footer ownership and fullscreen navigator clearance | [view/tests/panes.rs](src/view/tests/panes.rs) |
+| Inset drawer choice, retained content switching and restored choice | [view/tests/drawer.rs](src/view/tests/drawer.rs) |
+| Continuous pane boundaries, labeled footer ownership and fullscreen native clearance | [view/tests/panes.rs](src/view/tests/panes.rs) |
 | Live divider geometry and retained slots | [view/tests/resizing.rs](src/view/tests/resizing.rs), [view/tests/retained_slots.rs](src/view/tests/retained_slots.rs) |
 | Platform option strategy and minimum drag spacer | [chrome/tests.rs](src/chrome/tests.rs) |
 | Notice ordering, duplicate errors and exact dismissal | [notices/tests.rs](src/notices/tests.rs) |
@@ -61,7 +73,7 @@ traffic-light interaction or compositor output.
 ## Related routes and status
 
 - [ui-app](../ui-app/README.md): action policy, locale resolution, settings opening and resource lifecycle.
-- [ui-workspace](../ui-workspace/README.md): navigator and Material dock/tab presentation.
+- [ui-workspace](../ui-workspace/README.md): navigator and workspace Dock adapters; [ui-framework](../ui-framework/README.md) owns the production Dock skin.
 - [Theme](../ui-theme/README.md) and [shared components](../ui-component/README.md): tokens and reusable controls.
 - [Design contract](../../DESIGN.md) and [UI style system](../../docs/spec/ui/ui-style-system.md): current styling authority; [preview guide](../../docs/previews/README.md) explains reference/evidence limits.
 

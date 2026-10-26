@@ -1,11 +1,4 @@
 //! Terminal runtime double shared by this crate's unit-test modules.
-use crate::runtime::{TerminalRuntime, TerminalSize};
-use alacritty_terminal::{
-    Term,
-    event::{Event, EventListener},
-    term::Config,
-    vte::ansi::Rgb,
-};
 use std::{
     sync::{
         Mutex,
@@ -13,6 +6,15 @@ use std::{
     },
     time::Instant,
 };
+
+use alacritty_terminal::{
+    Term,
+    event::{Event, EventListener},
+    term::Config,
+    vte::ansi::Rgb,
+};
+
+use crate::runtime::{TerminalRuntime, TerminalSize};
 
 pub(crate) struct Events;
 impl EventListener for Events {

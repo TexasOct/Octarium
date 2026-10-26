@@ -1,26 +1,32 @@
+use std::time::Instant;
+
+use gpui_kit::{Entity, test::TestWindowExt as _};
+use minipi_api::commands::{ModelChoice, SettingsIntent};
+
 use super::{
     Rc, RefCell, SessionPanel, SessionResource, TestAppContext, TimelineItem, VisualTestContext,
     activate, focus_composer, paint_revealed as paint, visible_draft,
 };
-use crate::domain::DiagnosticOrigin;
-use crate::resource::fixture::PresentationSource;
-use crate::sessions::{SettingsFailureKind, SettingsStage};
-use crate::theme::{self, AppearancePreference, ThemePreset};
-use gpui_kit::Entity;
-use gpui_kit::test::TestWindowExt as _;
-use minipi_api::commands::{ModelChoice, SettingsIntent};
-use std::time::Instant;
+use crate::{
+    domain::DiagnosticOrigin,
+    resource::fixture::PresentationSource,
+    sessions::{SettingsFailureKind, SettingsStage},
+    theme::{self, AppearancePreference, ThemePreset},
+};
 
 #[gpui_kit::test]
 fn provider_errors_are_directly_visible_and_copy_exactly_in_live_and_saved_streams(
     cx: &mut TestAppContext,
 ) {
-    use crate::domain::HistoryApplyMode;
-    use crate::pi::{
-        history::entry::decode_history_batch,
-        protocol::{PiEvent, normalize_message},
-    };
     use serde_json::json;
+
+    use crate::{
+        domain::HistoryApplyMode,
+        pi::{
+            history::entry::decode_history_batch,
+            protocol::{PiEvent, normalize_message},
+        },
+    };
     let source = "\tUpstream HTTP/2 stream failed\n# literal error details\n";
     for history in [false, true] {
         let (_root, mut presentation_source, resource, panel, cx) = super::setup_with_source(cx, 0);
@@ -80,9 +86,12 @@ fn provider_errors_are_directly_visible_and_copy_exactly_in_live_and_saved_strea
 
 #[gpui_kit::test]
 fn provider_error_without_details_has_a_localized_visible_fallback(cx: &mut TestAppContext) {
-    use crate::domain::settings::locale::SupportedLocale;
-    use crate::pi::protocol::{PiEvent, normalize_message};
     use serde_json::json;
+
+    use crate::{
+        domain::settings::locale::SupportedLocale,
+        pi::protocol::{PiEvent, normalize_message},
+    };
     let (_root, mut presentation_source, resource, panel, cx) = super::setup_with_source(cx, 0);
     {
         let resource = &mut presentation_source.resource;
@@ -121,8 +130,9 @@ fn provider_error_without_details_has_a_localized_visible_fallback(cx: &mut Test
 
 #[gpui_kit::test]
 fn provider_error_keeps_model_picker_usable_after_settlement(cx: &mut TestAppContext) {
-    use crate::pi::protocol::{PiEvent, decode_model, normalize_message};
     use serde_json::json;
+
+    use crate::pi::protocol::{PiEvent, decode_model, normalize_message};
     let (_root, mut presentation_source, resource, panel, cx) = super::setup_with_source(cx, 0);
     let model =
         decode_model(json!({"provider":"p","id":"b","name":"Model B","reasoning":true})).unwrap();

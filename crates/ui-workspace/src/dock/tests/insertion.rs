@@ -1,9 +1,8 @@
 //! Idempotent insertion keeps the original registered entity.
-use crate::dock::WorkspaceDockHandle;
-use gpui_kit::TestAppContext;
-use gpui_kit::component::dock::DockArea;
+use gpui_kit::{TestAppContext, component::dock::DockArea};
 
 use super::support::ResourcePanel;
+use crate::dock::WorkspaceDockHandle;
 
 #[gpui_kit::test]
 fn insertion_mounts_once_and_duplicate_retains_entity(cx: &mut TestAppContext) {

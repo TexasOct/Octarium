@@ -1,31 +1,38 @@
-use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
-use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::{
+    cell::{Cell, RefCell},
+    path::PathBuf,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
-use gpui_kit::component::StyledExt as _;
-use gpui_kit::component::dock::BasePanel;
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, Styled as _, TestAppContext, TestSupportExt as _, VisualTestContext, Window, div,
+    Render, Styled as _, TestAppContext, TestSupportExt as _, VisualTestContext, Window,
+    component::{StyledExt as _, dock::BasePanel},
+    div,
+    prelude::FluentBuilder as _,
+    test::TestWindowExt as _,
 };
+use minipi_ui_framework::encode_panel_state;
 use serde_json::{Value, json};
 
 use super::{DraftSlot, ExtensionSink, SessionPanel, StopSink, SubmitSink};
-use crate::domain::workspace::{SESSION_PANEL_NAME, WorkspacePanelPayload};
-use crate::domain::{
-    ActivityItem, ActivityKind, ActivityState, ConversationPhase, ExtensionWidgetState,
-    RuntimeState, SessionId, SessionSummary, TimelineItem, TimelineMarker,
+use crate::{
+    domain::{
+        ActivityItem, ActivityKind, ActivityState, ConversationPhase, ExtensionWidgetState,
+        RuntimeState, SessionId, SessionSummary, TimelineItem, TimelineMarker,
+        workspace::{SESSION_PANEL_NAME, WorkspacePanelPayload},
+    },
+    pi::{
+        protocol::{
+            ContentBlock, ExtensionMethod, ExtensionRequest, MessageRole, NormalizedMessage,
+            PiEvent,
+        },
+        runtime::{RuntimeEvent, RuntimeEventKind},
+    },
+    resource::{CloseRequest, ComposerMode, SessionResource},
+    sessions::RoutedEvent,
 };
-use crate::pi::protocol::{
-    ContentBlock, ExtensionMethod, ExtensionRequest, MessageRole, NormalizedMessage, PiEvent,
-};
-use crate::pi::runtime::{RuntimeEvent, RuntimeEventKind};
-use crate::resource::{CloseRequest, ComposerMode, SessionResource};
-use crate::sessions::RoutedEvent;
-use minipi_ui_framework::encode_panel_state;
 
 mod composer;
 mod composer_layout;
@@ -36,6 +43,7 @@ mod images;
 mod lifecycle;
 mod locale;
 mod markdown_rendering;
+mod notices;
 mod opening;
 mod queue_items;
 // Shared reading-column geometry tests.

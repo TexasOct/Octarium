@@ -1,9 +1,10 @@
-use super::SessionResource;
 use minipi_api::{
     BackendError,
     identity::{EventCursor, ExtensionRequestVersion, RuntimeLease},
     snapshots::SessionSnapshot,
 };
+
+use super::SessionResource;
 
 #[derive(Debug)]
 pub(crate) struct TypedObservation {

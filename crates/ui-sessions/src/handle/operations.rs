@@ -1,13 +1,19 @@
 //! Typed feature mutations. Original controller receipts/captures remain owned there.
-use super::super::controller::{
-    CloseIntentKey, CommandFeedback, DrainResult, OpenResult, TypedCatalogOutcome,
-};
-use super::super::resource::{CloseRequest, StopDirective};
-use super::SessionsHandle;
-use crate::domain::{SessionId, SessionSummary};
+use std::time::Instant;
+
 use gpui_kit::{AppContext, Window};
 use minipi_domain::session::subagents::observation::{ObservationSteerRequest, ObservationTarget};
-use std::time::Instant;
+
+use super::{
+    super::{
+        controller::{
+            CloseIntentKey, CommandFeedback, DrainResult, OpenResult, TypedCatalogOutcome,
+        },
+        resource::{CloseRequest, StopDirective},
+    },
+    SessionsHandle,
+};
+use crate::domain::{SessionId, SessionSummary};
 
 impl SessionsHandle {
     /// Retain a panel without selecting its session or changing window focus.

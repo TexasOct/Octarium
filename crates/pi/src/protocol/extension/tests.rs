@@ -1,5 +1,6 @@
-use super::*;
 use serde_json::json;
+
+use super::*;
 
 fn event(raw: Value) -> PiEvent {
     serde_json::from_value::<ExtensionUiRequestWire>(raw.clone())

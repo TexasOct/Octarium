@@ -1,5 +1,6 @@
-use super::*;
 use serde_json::json;
+
+use super::*;
 
 #[test]
 fn standard_session_info_event_distinguishes_clears_and_malformed_values() {

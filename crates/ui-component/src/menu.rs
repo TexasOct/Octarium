@@ -1,12 +1,12 @@
 //! Shared command-menu policy. Stock Kit owns rows, shortcuts, focus, nested
 //! dismissal and popup surfaces; those surfaces read MiniPi's active theme.
-use gpui_kit::component::{
-    button::Button,
-    menu::{ContextMenu, PopupMenu},
-};
 use gpui_kit::{
     Anchor, App, Context, Entity, InteractiveElement, IntoElement, ParentElement, Pixels,
     RenderOnce, Styled, Window,
+    component::{
+        button::Button,
+        menu::{ContextMenu, PopupMenu},
+    },
 };
 
 type MenuBuilder = Box<dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>;

@@ -1,5 +1,6 @@
-use crate::{files::FileFingerprint, identity::ResourceKey};
 use serde::{Deserialize, Serialize};
+
+use crate::{files::FileFingerprint, identity::ResourceKey};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum ErrorCode {

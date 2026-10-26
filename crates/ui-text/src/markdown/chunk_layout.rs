@@ -19,8 +19,10 @@
 //! that laid out real content commits a height. A spacer records visibility
 //! alone, so an old spacer can never re-enter as a measurement.
 
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash as _, Hasher};
+use std::{
+    collections::hash_map::DefaultHasher,
+    hash::{Hash as _, Hasher},
+};
 
 use gpui_kit::{Pixels, SharedString, px};
 
@@ -50,7 +52,10 @@ impl TextMetrics {
     /// rem-relative.
     #[cfg(test)]
     pub(crate) fn theme(rem_size: Pixels) -> Self {
-        Self::for_body(rem_size, super::BODY_TYPOGRAPHY)
+        Self::for_body(
+            rem_size,
+            super::body_typography_at_rem(super::BODY_TYPOGRAPHY, rem_size),
+        )
     }
 
     pub(crate) fn for_body(rem_size: Pixels, body: theme::TypeToken) -> Self {

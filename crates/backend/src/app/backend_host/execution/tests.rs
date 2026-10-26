@@ -1,6 +1,7 @@
-use super::*;
 use minipi_api::BackendId;
 use serde_json::json;
+
+use super::*;
 
 struct Trace {
     status: RuntimeStatus,

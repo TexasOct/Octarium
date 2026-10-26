@@ -1,6 +1,7 @@
 //! Original UI inventory assertions now exercise the canonical matcher.
-use crate::sessions::AcceptedPrompt;
 use minipi_domain::session::{DraftMode, PromptImage};
+
+use crate::sessions::AcceptedPrompt;
 
 // Adapt the original payload-return fixture to the production predicate. No
 // second inventory validation algorithm lives in the test adapter.

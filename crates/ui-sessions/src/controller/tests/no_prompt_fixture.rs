@@ -1,6 +1,7 @@
 //! Source-only until the complete owning UI target can compile and execute.
-use super::*;
 use minipi_api::{Backend as _, Command, CommandResult, Query, QueryResult, RequestPoll};
+
+use super::*;
 
 fn started_probe(cx: &mut TestAppContext) -> (Probe, &mut VisualTestContext) {
     started_probe_named(cx, "session-1")

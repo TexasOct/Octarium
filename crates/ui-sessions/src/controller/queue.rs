@@ -1,7 +1,8 @@
 //! Typed queue actions and restoration of genuinely returned client drafts.
-use super::{AppContext, CommandFeedback, SessionController, SessionId};
 use minipi_api::commands::{PromptMode, QueuePayload};
 use minipi_domain::session::DraftMode;
+
+use super::{AppContext, CommandFeedback, SessionController, SessionId};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct QueueTarget {

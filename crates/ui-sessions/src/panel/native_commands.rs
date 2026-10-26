@@ -1,6 +1,7 @@
 //! Native composer actions bypass prompt delivery. Completion only inserts text.
-use super::*;
 use minipi_api::{Command, CommandResult, RequestPoll};
+
+use super::*;
 
 pub(super) const NATIVE_COMMANDS: &[(&str, &str)] = &[
     ("compact", "Compact context; optional instructions"),
@@ -22,8 +23,7 @@ impl SessionPanel {
         self.new_session_sink = Some(sink);
     }
     fn native_error(&mut self, detail: impl Into<String>, cx: &mut Context<Self>) {
-        self.notice = Some(SessionNotice::error(UiText::verbatim(detail.into())));
-        cx.notify();
+        self.show_command_failure(detail.into(), cx);
     }
     fn finish_native_draft(
         &mut self,
@@ -49,7 +49,7 @@ impl SessionPanel {
         {
             self.set_composer_value(value, window, cx);
         }
-        self.notice = None;
+        self.set_notice(None, cx);
         self.load_draft(window, cx);
         cx.notify();
     }
@@ -137,10 +137,12 @@ impl SessionPanel {
                     }
                 };
                 self.composer_state.native_pending = true;
-                self.notice = Some(SessionNotice::warning(UiText::verbatim(
-                    "Compacting context…",
-                )));
-                cx.notify();
+                self.set_notice(
+                    Some(SessionNotice::warning(UiText::verbatim(
+                        "Compacting context…",
+                    ))),
+                    cx,
+                );
                 let prompt = prompt.to_owned();
                 let resource = self.resource.entity_id();
                 let service = backend.identity();

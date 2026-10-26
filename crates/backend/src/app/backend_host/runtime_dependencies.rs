@@ -1,21 +1,24 @@
 //! Captured runtime boundaries for each genuinely composed Host service.
 
-use std::path::Path;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{path::Path, sync::Arc, time::Duration};
+
+use minipi_api::{BackendError, ErrorCode};
 
 use super::execution::{ExecutionReservations as ScopedExecutionReservations, ReservedRuntime};
-use crate::app::execution_reservations::{ExecutionClaim, ExecutionReservations, ReservationOwner};
-use crate::domain::SessionId;
-use crate::pi::history::saved::RecordedSelection;
-use crate::pi::offline::OfflineReader;
-use crate::pi::protocol::ExtensionUiResponse;
-use crate::pi::runtime::{
-    EventReadyWake, RuntimeCommandError, RuntimeEvent, RuntimeStatus, RuntimeStopOutcome,
-    RuntimeSupervisor,
+use crate::{
+    app::execution_reservations::{ExecutionClaim, ExecutionReservations, ReservationOwner},
+    domain::SessionId,
+    pi::{
+        history::saved::RecordedSelection,
+        offline::OfflineReader,
+        protocol::ExtensionUiResponse,
+        runtime::{
+            EventReadyWake, RuntimeCommandError, RuntimeEvent, RuntimeStatus, RuntimeStopOutcome,
+            RuntimeSupervisor,
+        },
+    },
+    sessions::RuntimeAdapter,
 };
-use crate::sessions::RuntimeAdapter;
-use minipi_api::{BackendError, ErrorCode};
 
 /// Lazy runtime construction policy retained across Host lifetimes.
 #[derive(Clone)]

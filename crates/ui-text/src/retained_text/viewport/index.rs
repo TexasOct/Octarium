@@ -1,9 +1,10 @@
 //! Original-byte physical lines and public shaped visual-row glyph spans.
+use std::{collections::HashMap, ops::Range};
+
 use gpui_kit::{
     App, AvailableSpace, Bounds, FontId, GlyphId, Hsla, Pixels, Point, SharedString, Size,
     TextStyle, Window, WrappedLine, point, px, size,
 };
-use std::{collections::HashMap, ops::Range};
 #[cfg(test)]
 mod tests;
 
@@ -13,6 +14,7 @@ struct Glyph {
     id: GlyphId,
     size: Pixels,
     emoji: bool,
+    byte: usize,
 }
 
 struct Row {
@@ -39,6 +41,19 @@ pub(super) struct Prepared {
     glyphs: Vec<Glyph>,
     overhang: Pixels,
     overhang_x: Pixels,
+}
+
+fn glyph_color(
+    byte: usize,
+    default: Hsla,
+    highlights: &minipi_ui_syntax::ForegroundHighlights,
+) -> Hsla {
+    let ix = highlights.partition_point(|(range, _)| range.end <= byte);
+    highlights
+        .get(ix)
+        .filter(|(range, _)| range.contains(&byte))
+        .and_then(|(_, style)| style.color)
+        .unwrap_or(default)
 }
 
 impl Prepared {
@@ -97,6 +112,7 @@ impl Prepared {
                 top,
                 bottom: prepared.size.height,
             });
+            let physical_start = byte_start;
             byte_start += text.len() + 1;
             prepared.monotone &= line.len() == text.len();
             let baseline = (line_height - line.ascent() - line.descent()) / 2. + line.ascent();
@@ -153,6 +169,7 @@ impl Prepared {
                         id: glyph.id,
                         size: line.font_size(),
                         emoji: glyph.is_emoji,
+                        byte: physical_start + glyph.index,
                     });
                 }
             }
@@ -206,6 +223,7 @@ impl Prepared {
         rows: Range<usize>,
         origin: Point<Pixels>,
         color: Hsla,
+        highlights: &minipi_ui_syntax::ForegroundHighlights,
         window: &mut Window,
     ) {
         #[cfg(test)]
@@ -246,6 +264,11 @@ impl Prepared {
                 for glyph in &glyphs[first..last] {
                     #[cfg(test)]
                     super::metrics::add(super::metrics::Kind::Glyphs, 1);
+                    let color = glyph_color(glyph.byte, color, highlights);
+                    #[cfg(test)]
+                    if !highlights.is_empty() {
+                        super::record_glyph(glyph.byte, color);
+                    }
                     let result = if glyph.emoji {
                         window.paint_emoji(origin + glyph.origin, glyph.font, glyph.id, glyph.size)
                     } else {

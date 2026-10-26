@@ -1,6 +1,8 @@
-use minipi_api::commands::ThinkingChoice;
-use minipi_api::identity::{BackendId, RuntimeLease, ServiceId, SessionKey, WorkspaceKey};
-use minipi_api::snapshots::{Selection, SettingsSnapshot};
+use minipi_api::{
+    commands::ThinkingChoice,
+    identity::{BackendId, RuntimeLease, ServiceId, SessionKey, WorkspaceKey},
+    snapshots::{Selection, SettingsSnapshot},
+};
 use minipi_domain::{SessionId, workspace::WorkspaceId};
 
 #[test]

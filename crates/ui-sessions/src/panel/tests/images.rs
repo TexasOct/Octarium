@@ -4,16 +4,21 @@
 //! the prepared payload reaches a rendered element with bounded geometry and
 //! that the viewer opens and dismisses through real clicks; they cannot prove
 //! compositor pixels (no headless native capture exists here).
-use super::{activate, paint_revealed as paint, setup_source};
-use crate::domain::session::message::{ContentBlock, NormalizedMessage};
-use crate::domain::settings::locale::SupportedLocale;
-use crate::i18n::message::MessageId;
-use crate::panel::presentation::DisplayBody;
-use crate::resource::fixture::PresentationSource;
-use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use serde_json::json;
 use std::sync::Arc;
+
+use gpui_kit::{Entity, TestAppContext, VisualTestContext, test::TestWindowExt as _};
+use serde_json::json;
+
+use super::{activate, paint_revealed as paint, setup_source};
+use crate::{
+    domain::{
+        session::message::{ContentBlock, NormalizedMessage},
+        settings::locale::SupportedLocale,
+    },
+    i18n::message::MessageId,
+    panel::presentation::DisplayBody,
+    resource::fixture::PresentationSource,
+};
 
 /// Real 1x1 RGBA PNG payloads, the shape Pi sends as base64 in `data`.
 const PNG_1X1: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";

@@ -8,6 +8,8 @@ pub mod host;
 mod panel;
 mod stream;
 mod subagents;
+use std::rc::Rc;
+
 pub use browser::{ConversationSource, SubagentsBrowser};
 use domain::SessionId;
 use gpui_kit::{App, Window};
@@ -16,7 +18,6 @@ use minipi_pi as pi;
 #[cfg(test)]
 use minipi_test_support as test_support;
 pub use panel::{SubagentDockPanel, WorkspaceBrowserPanel};
-use std::rc::Rc;
 pub use stream::render_subagent_stream;
 pub use subagents::{AgentSummary, OpenAgentSink, SubagentsSurface, agent_summary};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

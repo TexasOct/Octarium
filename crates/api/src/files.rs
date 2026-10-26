@@ -1,7 +1,8 @@
 //! Contained file results. Live identity resolution remains a backend operation.
-use crate::identity::FileKey;
 pub use minipi_domain::files::{FileFingerprint, LineEnding};
 use serde::{Deserialize, Serialize};
+
+use crate::identity::FileKey;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct EditableText {

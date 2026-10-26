@@ -32,6 +32,7 @@ impl SyntaxResources {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        crate::set_readonly_resources(registry.clone(), None, None, cx);
         let scan_task = cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
@@ -119,6 +120,8 @@ impl SyntaxResources {
                 }
                 if changed || had_imports {
                     cx.emit(ResourceChanged(this.status()));
+                    // Readonly Markdown leaves use this same accepted registry.
+                    cx.refresh_windows();
                 }
                 cx.notify();
                 if std::mem::take(&mut this.pending_reload) || !this.imports.is_empty() {

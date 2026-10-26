@@ -1,10 +1,10 @@
 //! Font page painting plus host-theme application of inherited and reset fonts.
+use std::{cell::RefCell, rc::Rc};
+
+use gpui_kit::{AppContext as _, TestAppContext, component::Root, test::TestWindowExt};
+
 use super::support::{Shell, fixture};
 use crate::{SettingsIntent, SettingsView};
-use gpui_kit::component::Root;
-use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AppContext as _, TestAppContext};
-use std::{cell::RefCell, rc::Rc};
 
 #[gpui_kit::test]
 async fn fonts_controls_apply_inheritance_and_reset_through_host_theme(cx: &mut TestAppContext) {
@@ -78,9 +78,10 @@ async fn fonts_controls_apply_inheritance_and_reset_through_host_theme(cx: &mut 
 
 #[gpui_kit::test]
 async fn fonts_page_paints_hint_inheritance_and_saved_family_copy(cx: &mut TestAppContext) {
-    use crate::SettingsPreferences;
     use minipi_domain::settings::fonts::{FontPreferences, FontTarget};
     use minipi_ui_theme::fonts::family;
+
+    use crate::SettingsPreferences;
     let (view, changes, cx) = fixture(cx);
     // TestPlatform has no installed OS font catalogue; the ported
     // `set_test_font_names` hook supplies the deterministic names it uses.

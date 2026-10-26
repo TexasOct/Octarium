@@ -1,15 +1,17 @@
 //! The retained resource owns elapsed time. This tiny view only refreshes the
 //! live label; ticking never rebuilds or reformats the transcript.
+use std::time::{Duration, Instant};
+
+use gpui_kit::{
+    Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    StatefulInteractiveElement as _, Styled as _, Task, TestSupportExt as _, Window, div,
+};
+
 use super::{MaterialTokens, layout, locale::SessionLocale, rows};
 use crate::{
     i18n::message::{MessageId, UiValue},
     theme,
 };
-use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, Task, TestSupportExt as _, Window, div,
-};
-use std::time::{Duration, Instant};
 
 pub fn duration_text(elapsed: Duration) -> String {
     let seconds = elapsed.as_secs();

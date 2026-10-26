@@ -1,10 +1,15 @@
 //! Small factual summaries derived from displayed operations, not their prose
 //! or raw envelopes. Activity-only updates replace one cached contribution.
-use super::super::locale::SessionLocale;
-use super::super::presentation::{DisplayBody, DisplayRow, InformationKind};
-use crate::domain::ActivityState;
-use crate::i18n::message::{MessageId, UiValue};
 use std::collections::{BTreeMap, HashMap};
+
+use super::super::{
+    locale::SessionLocale,
+    presentation::{DisplayBody, DisplayRow, InformationKind},
+};
+use crate::{
+    domain::ActivityState,
+    i18n::message::{MessageId, UiValue},
+};
 
 #[derive(Clone, Copy)]
 enum Action {

@@ -1,15 +1,16 @@
 //! Dock presentation over the original Files owner and retained editor.
+use gpui_kit::{
+    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
+    Render, Window,
+    component::dock::{BasePanel, Panel, PanelEvent, PanelState},
+};
+use minipi_domain::workspace::{FILE_PANEL_NAME, WorkspaceFileId, WorkspacePanelPayload};
+
 use crate::{
     FilesResourceIdentity, FilesSurface,
     client::{CloseState, FileIntent},
     editor::RetainedEditor,
 };
-use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelState};
-use gpui_kit::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    Render, Window,
-};
-use minipi_domain::workspace::{FILE_PANEL_NAME, WorkspaceFileId, WorkspacePanelPayload};
 
 /// A view of one exact editor incarnation. It never binds a second file policy.
 pub struct FilePanel {

@@ -1,5 +1,6 @@
-use super::CommandKind;
 use serde_json::json;
+
+use super::CommandKind;
 
 #[test]
 fn known_command_kinds_roundtrip_with_exact_wire_names() {

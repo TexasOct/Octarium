@@ -1,16 +1,16 @@
 //! Retained client presentation for one service-owned session.
 //! Observations are immutable API values; only drafts and presentation mutate here.
 
+use client::ClientPresentation;
+use minipi_api::snapshots::{SessionSnapshot, SettingsSnapshot};
 pub use minipi_domain::session::presentation::{
     ClosePhase, CloseRequest, ComposerMode, StopDirective,
 };
+use minipi_domain::session::{DraftMode, PromptImage};
 
 use crate::domain::{
     ConversationDrafts, ConversationSnapshot, RuntimeState, SessionId, SessionSummary,
 };
-use client::ClientPresentation;
-use minipi_api::snapshots::{SessionSnapshot, SettingsSnapshot};
-use minipi_domain::session::{DraftMode, PromptImage};
 
 pub(super) mod client;
 #[cfg(test)]
@@ -204,14 +204,6 @@ impl SessionResource {
         !self.is_read_only_history()
             && self.runtime_state().blocks_archive()
             && !matches!(self.runtime_state(), RuntimeState::Starting)
-    }
-
-    pub(crate) fn has_finished_turn(&self) -> bool {
-        self.conversation().is_some_and(|conversation| {
-            conversation.phase.is_finished()
-                && (conversation.phase != crate::domain::ConversationPhase::Failed
-                    || !self.runtime_state().blocks_archive())
-        })
     }
 
     pub fn has_active_work(&self) -> bool {

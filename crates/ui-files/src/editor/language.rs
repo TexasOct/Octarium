@@ -1,16 +1,21 @@
 //! Files-only compact language control. The trigger shows the applied syntax;
 //! the searchable menu checks the persisted automatic/manual policy.
-use super::FileLanguageControl;
-use gpui_kit::component::IndexPath;
-use gpui_kit::component::select::{Select, SelectDelegate, SelectEvent, SelectItem, SelectState};
+use std::{cell::RefCell, rc::Rc};
+
 use gpui_kit::{
     AnyElement, App, AppContext as _, Entity, InteractiveElement as _, IntoElement as _,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Task, TestSupportExt as _, Window, div, px,
+    Task, TestSupportExt as _, Window,
+    component::{
+        IndexPath,
+        select::{Select, SelectDelegate, SelectEvent, SelectItem, SelectState},
+    },
+    div, px,
 };
 use minipi_component::selector::Choice;
 use minipi_ui_theme::{self as theme, MaterialTokens};
-use std::{cell::RefCell, rc::Rc};
+
+use super::FileLanguageControl;
 
 #[derive(Clone)]
 pub(super) struct Item {

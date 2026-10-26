@@ -1,6 +1,6 @@
-use crate::editor::FilesPanelCopy;
-use crate::surface::FilesLanguageCopy;
 use minipi_domain::settings::locale::SupportedLocale;
+
+use crate::{editor::FilesPanelCopy, surface::FilesLanguageCopy};
 
 #[test]
 fn localized_copy_tracks_the_resolved_language() {

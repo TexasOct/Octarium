@@ -5,11 +5,12 @@ use std::{
 };
 
 use base64::Engine as _;
-use gpui_kit::component::{Icon, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::{
     App, ClipboardEntry, ClipboardItem, Context, ExternalPaths, InteractiveElement as _,
     ParentElement as _, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
-    TestSupportExt as _, Window, div, px,
+    TestSupportExt as _, Window,
+    component::{Icon, IconName, Sizable as _, StyledExt as _},
+    div, px,
 };
 use image::ImageDecoder as _;
 use minipi_domain::session::{DraftMode, PromptImage};
@@ -264,9 +265,12 @@ impl SessionPanel {
                     .filter(|job| job.slot == slot && job.retained.is_none())
                     .count();
             if count >= MAX_IMAGES {
-                self.notice = Some(SessionNotice::warning(UiText::message(
-                    MessageId::SessionImageLimit,
-                )));
+                self.set_notice(
+                    Some(SessionNotice::warning(UiText::message(
+                        MessageId::SessionImageLimit,
+                    ))),
+                    cx,
+                );
                 break;
             }
             let name = match &source {
@@ -568,8 +572,10 @@ impl SessionPanel {
             .test_support()
             .aria_label(name)
             .relative()
-            .w(px(104.))
-            .h(px(88.))
+            // Attachments are evidence above the writing area, not a second
+            // writing surface. Keep a compact thumbnail at every interface zoom.
+            .w(gpui_kit::rems(4.5))
+            .h(gpui_kit::rems(3.75))
             .flex_shrink_0()
             .rounded(theme::shape::ROW)
             .bg(tokens.surface_container_low)

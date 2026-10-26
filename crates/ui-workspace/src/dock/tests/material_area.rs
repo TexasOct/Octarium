@@ -1,13 +1,14 @@
 //! Material area construction binds the retained intent sink.
-use crate::dock::WorkspaceDockHandle;
 use gpui_kit::TestAppContext;
 
 use super::support::ResourcePanel;
+use crate::dock::WorkspaceDockHandle;
 
 #[gpui_kit::test]
 fn material_constructor_emits_captured_group(cx: &mut TestAppContext) {
-    use gpui_kit::test::TestWindowExt as _;
     use std::{cell::RefCell, rc::Rc};
+
+    use gpui_kit::test::TestWindowExt as _;
     cx.update(gpui_kit::init);
     let events = Rc::new(RefCell::new(Vec::new()));
     let sink = events.clone();

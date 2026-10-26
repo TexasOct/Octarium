@@ -1,8 +1,9 @@
-use portable_pty::CommandBuilder;
 use std::{
     ffi::{CStr, OsString},
     path::{Path, PathBuf},
 };
+
+use portable_pty::CommandBuilder;
 
 /// Resolve the account database rather than trusting a GUI launch's stale SHELL.
 #[derive(Debug, Clone)]

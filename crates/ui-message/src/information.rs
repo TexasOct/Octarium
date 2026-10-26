@@ -1,25 +1,34 @@
 //! Shared header geometry and section placement for informational content.
-use super::content::ContentKind;
-use super::layout;
-use super::locale::SessionLocale;
-use super::presentation::{
-    DisplayBody, DisplayKey, DisplayRow, InformationKind, InformationModel, SectionKind, SourceKey,
-};
-use crate::i18n::message::{MessageId, UiValue};
-use crate::theme::{self, MaterialTokens};
-use gpui_kit::assets::IconName;
-use gpui_kit::component::scroll::{ScrollableElement as _, ScrollableMask};
-use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{Disableable as _, Icon, Sizable as _, StyledExt as _};
-use gpui_kit::prelude::FluentBuilder as _;
+use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
+
 use gpui_kit::{
     App, Bounds, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, canvas, div, px,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    assets::IconName,
+    canvas,
+    component::{
+        Disableable as _, Icon, Sizable as _, StyledExt as _,
+        scroll::{ScrollableElement as _, ScrollableMask},
+        spinner::Spinner,
+    },
+    div,
+    prelude::FluentBuilder as _,
+    px,
 };
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::rc::Rc;
-use std::sync::Arc;
+
+use super::{
+    content::ContentKind,
+    layout,
+    locale::SessionLocale,
+    presentation::{
+        DisplayBody, DisplayKey, DisplayRow, InformationKind, InformationModel, SectionKind,
+        SourceKey,
+    },
+};
+use crate::{
+    i18n::message::{MessageId, UiValue},
+    theme::{self, MaterialTokens},
+};
 
 pub const HEADER_HEIGHT: Pixels = px(26.);
 pub const DISCLOSURE_HEADER_HEIGHT: Pixels = px(36.);
@@ -344,16 +353,14 @@ fn tool_status(
     text: String,
     tokens: &MaterialTokens,
 ) -> gpui_kit::AnyElement {
-    let (icon, color, tinted) = match state {
-        super::ActivityState::Succeeded => (IconName::Check, tokens.success, false),
-        super::ActivityState::Failed => (IconName::CircleX, tokens.error, true),
-        super::ActivityState::Running => (IconName::LoaderCircle, tokens.primary, true),
-        super::ActivityState::Queued => (IconName::Clock, tokens.on_surface_variant, false),
-        super::ActivityState::WaitingForInput => (IconName::Clock, tokens.warning, true),
-        super::ActivityState::Cancelled => {
-            (IconName::CircleMinus, tokens.on_surface_variant, false)
-        }
-        super::ActivityState::Interrupted => (IconName::TriangleAlert, tokens.warning, false),
+    let (icon, color) = match state {
+        super::ActivityState::Succeeded => (IconName::Check, tokens.success),
+        super::ActivityState::Failed => (IconName::CircleX, tokens.error),
+        super::ActivityState::Running => (IconName::LoaderCircle, tokens.primary),
+        super::ActivityState::Queued => (IconName::Clock, tokens.on_surface_variant),
+        super::ActivityState::WaitingForInput => (IconName::Clock, tokens.warning),
+        super::ActivityState::Cancelled => (IconName::CircleMinus, tokens.on_surface_variant),
+        super::ActivityState::Interrupted => (IconName::TriangleAlert, tokens.warning),
     };
     let glyph = if state == super::ActivityState::Running {
         Spinner::new()
@@ -368,14 +375,12 @@ fn tool_status(
         .id("session-detail-state")
         .test_support()
         .aria_label(text.clone())
-        .size(STATUS_SLOT)
+        .size(SEMANTIC_ICON_SIZE)
         .flex_shrink_0()
         .flex()
         .items_center()
         .justify_center()
-        .rounded(theme::shape::ROW)
         .text_color(color)
-        .when(tinted, |slot| slot.bg(color.alpha(0.09)))
         .tooltip(move |window, cx| {
             minipi_component::overlay::tooltip(text.clone()).build(window, cx)
         })
@@ -435,7 +440,13 @@ pub(crate) fn render_group(
     } else {
         MessageId::SessionExpandActions
     });
-    let label = format!("{disclosure}: {latest}");
+    // These are canonical displayed records: paired calls/results already own
+    // one child. Do not count raw envelopes, output lines, or example tests.
+    let count = locale.tr(
+        MessageId::SessionOperationsCount,
+        &[("count", UiValue::Unsigned(group.children.len() as u64))],
+    );
+    let label = format!("{disclosure}: {latest} · {count}");
     div()
         .id("session-activity-group")
         .test_support()
@@ -464,7 +475,7 @@ pub(crate) fn render_group(
                         .items_center()
                         .h(DISCLOSURE_HEADER_HEIGHT)
                         .pl(layout::TEXT_INSET)
-                        .pr(BODY_INSET)
+                        .pr(layout::TEXT_INSET)
                         .gap(theme::spacing::SM)
                         .text_size(TOOL_TEXT.size)
                         .line_height(TOOL_TEXT.line_height)
@@ -521,6 +532,14 @@ pub(crate) fn render_group(
                                             .child(detail),
                                     )
                                 }),
+                        )
+                        .child(
+                            div()
+                                .id("session-activity-count")
+                                .test_support()
+                                .aria_label(count.clone())
+                                .flex_shrink_0()
+                                .child(count),
                         ),
                 ),
         )
@@ -538,7 +557,7 @@ pub fn render(
     toggle: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
 ) -> gpui_kit::Div {
     render_with_file_host(
-        row, expanded, style, locale, geometry, stamp, None, None, None, toggle,
+        row, expanded, style, locale, geometry, stamp, None, None, None, None, toggle,
     )
 }
 
@@ -553,6 +572,7 @@ pub(crate) fn render_with_file_host(
     file_host: Option<super::FileOpenHost>,
     diagnostic_retry: Option<DiagnosticRetry>,
     detail_scroll: Option<super::scroller::TranscriptScrollbarHandle<gpui_kit::ScrollHandle>>,
+    tool_timer: Option<gpui_kit::AnyElement>,
     toggle: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
 ) -> gpui_kit::Div {
     let tokens = style.tokens;
@@ -619,6 +639,8 @@ pub(crate) fn render_with_file_host(
         MessageId::SessionExpandRecord
     }));
     let tool_disclosure = info.expandable;
+    // A real activity outcome must remain visible even while the row is hovered.
+    let swap_semantic = tool_disclosure && !(info.kind.is_tool() && info.state.is_some());
     let hover_group =
         gpui_kit::SharedString::from(format!("{}-disclosure-hover", row.key.disclosure()));
     let label_tone = label_color(info, tokens);
@@ -655,7 +677,7 @@ pub(crate) fn render_with_file_host(
                         .items_center()
                         .justify_center()
                         .text_color(color)
-                        .when(tool_disclosure, |icon| {
+                        .when(swap_semantic, |icon| {
                             icon.group_hover(hover_group.clone(), |style| style.invisible())
                         })
                         .child(
@@ -663,7 +685,16 @@ pub(crate) fn render_with_file_host(
                                 .id("session-row-semantic-glyph")
                                 .test_support()
                                 .size(SEMANTIC_ICON_SIZE)
-                                .child(Icon::new(icon).size(SEMANTIC_ICON_SIZE)),
+                                .child(if info.kind.is_tool() {
+                                    if let Some((state, text)) = info.state.zip(state_text.clone())
+                                    {
+                                        tool_status(state, text, tokens)
+                                    } else {
+                                        Icon::new(icon).size(SEMANTIC_ICON_SIZE).into_any_element()
+                                    }
+                                } else {
+                                    Icon::new(icon).size(SEMANTIC_ICON_SIZE).into_any_element()
+                                }),
                         ),
                 )
                 .when(tool_disclosure, |slot| {
@@ -676,7 +707,9 @@ pub(crate) fn render_with_file_host(
                             .aria_label(disclosure.clone())
                             .text_color(tokens.on_surface_variant)
                             .invisible()
-                            .group_hover(hover_group.clone(), |style| style.visible())
+                            .when(swap_semantic, |chevron| {
+                                chevron.group_hover(hover_group.clone(), |style| style.visible())
+                            })
                             .flex()
                             .items_center()
                             .justify_center()
@@ -717,9 +750,7 @@ pub(crate) fn render_with_file_host(
                             .max_w(gpui_kit::relative(0.35))
                             .truncate()
                             .text_size(TOOL_TEXT.size)
-                            .when(info.kind.is_tool(), |label| {
-                                label.font_weight(gpui_kit::FontWeight::MEDIUM)
-                            })
+                            .when(info.kind.is_tool(), |label| label.font_family(mono.clone()))
                             .text_color(label_tone)
                             .child(label),
                     )
@@ -763,8 +794,23 @@ pub(crate) fn render_with_file_host(
                         .child(preview),
                 ),
         )
-        .when_some(info.state.zip(state_text), |line, (state, text)| {
-            line.child(tool_status(state, text, tokens))
+        .when_some(tool_timer, |line, timer| {
+            let tooltip = locale.text(MessageId::SessionToolObservedDuration);
+            line.child(
+                div()
+                    .id("session-tool-time-lane")
+                    .test_support()
+                    .flex_shrink_0()
+                    .tooltip(move |window, cx| {
+                        minipi_component::overlay::tooltip(tooltip.clone()).build(window, cx)
+                    })
+                    .child(timer),
+            )
+        })
+        .when(!info.kind.is_tool(), |line| {
+            line.when_some(info.state.zip(state_text), |line, (state, text)| {
+                line.child(tool_status(state, text, tokens))
+            })
         });
     let mut body = div()
         .v_flex()
@@ -821,8 +867,7 @@ pub(crate) fn render_with_file_host(
             .v_flex()
             .w_full()
             .min_w_0()
-            .mt(theme::spacing::XS)
-            .pb(theme::spacing::MD)
+            .pb(theme::spacing::SM)
             .gap(theme::spacing::SM);
         for (section_index, section) in info.sections.iter().enumerate() {
             expanded_body = expanded_body.child(sections::render(

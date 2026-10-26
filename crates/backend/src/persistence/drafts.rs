@@ -1,18 +1,19 @@
 //! Workspace-scoped editor drafts, stored separately from GUI metadata and project files.
-use std::fs::{self, File};
-use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::{
+    fs::{self, File},
+    io::Read,
+    path::{Path, PathBuf},
+};
 
 use anyhow::{Context as _, Result, bail};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::domain::workspace::{WorkspaceFileId, WorkspaceId};
-use crate::files::service::{
-    FileFingerprint, LineEnding, MAX_EDITABLE_BYTES, validate_text_for_save,
-};
-
 use super::store::{UiMetadataStore, write_atomic_with_names};
+use crate::{
+    domain::workspace::{WorkspaceFileId, WorkspaceId},
+    files::service::{FileFingerprint, LineEnding, MAX_EDITABLE_BYTES, validate_text_for_save},
+};
 
 const VERSION: u32 = 1;
 // JSON can escape each byte in both the editor and baseline text as six bytes.

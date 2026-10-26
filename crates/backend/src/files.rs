@@ -13,8 +13,10 @@ pub use resource::{
     FileResourceActionError, FileResourceCommand, FileResourceOperation, FileResourceState,
     FileSaveRequest, FileSaveTarget, FileStatRequest, RecreateDecision, SavedBaseline,
 };
-pub use service::{EditableText, FileConflict, FileFingerprint, FileOperationError, LineEnding};
-pub use service::{PreviewState, WorkspaceError, WorkspaceNode, WorkspaceService};
+pub use service::{
+    EditableText, FileConflict, FileFingerprint, FileOperationError, LineEnding, PreviewState,
+    WorkspaceError, WorkspaceNode, WorkspaceService,
+};
 pub use tree::{
     FileNode, FileNodeKind, FileNodeState, FilesTreeModel, FilesTreePath, TreeLoadRequest,
     TreeModelError,

@@ -1,13 +1,14 @@
 //! One selected-workspace owner for feature registration and original requests.
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
+
 use gpui_kit::{AnyView, App, Window};
 use minipi_domain::SessionId;
 use minipi_ui_framework::{
     CloseRequest, DockAction, DockActions, DockHost, PanelKey, PanelKind, PanelRegistration,
     PanelRegistry, RestoreOutcome, RestoreRequest,
-};
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex},
 };
 
 /// Resolve the retained preference, including its pre-load user override.

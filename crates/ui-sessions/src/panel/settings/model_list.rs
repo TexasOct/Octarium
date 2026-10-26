@@ -1,10 +1,16 @@
 //! The composer's retained provider-grouped model popup.
-use super::*;
-use gpui_kit::component::IndexPath;
-use gpui_kit::component::list::{ListDelegate, ListItem, ListState};
-use gpui_kit::{AppContext as _, SharedString, Task, WeakEntity};
-use minipi_api::{commands::ModelChoice, snapshots::ModelOption};
 use std::collections::BTreeMap;
+
+use gpui_kit::{
+    AppContext as _, SharedString, Task, WeakEntity,
+    component::{
+        IndexPath,
+        list::{ListDelegate, ListItem, ListState},
+    },
+};
+use minipi_api::{commands::ModelChoice, snapshots::ModelOption};
+
+use super::*;
 
 pub(in crate::panel) type ModelList = ListState<ModelDelegate>;
 pub(in crate::panel) struct ModelDelegate {

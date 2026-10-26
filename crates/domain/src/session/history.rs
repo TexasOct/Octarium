@@ -1,5 +1,6 @@
-use super::message::NormalizedMessage;
 use serde_json::Value;
+
+use super::message::NormalizedMessage;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct HistoryBatch {

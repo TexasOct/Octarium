@@ -1,14 +1,18 @@
-use crate::ResourceRegistry;
 use std::{path::Path, sync::Arc};
+
+use crate::ResourceRegistry;
 const UNKNOWN: &str = "%YAML 1.2\n---\nname: Fixture Language\nfile_extensions: [fixturelang]\nfirst_line_match: '^#!fixturelang'\nscope: source.fixturelang\ncontexts:\n  main:\n    - match: '\\bhello\\b'\n      scope: keyword.control.fixturelang\n";
 #[gpui_kit::test]
 async fn resource_service_import_reload_and_automatic_scan_emit_current_registry(
     cx: &mut gpui_kit::TestAppContext,
 ) {
-    use gpui_kit::AppContext;
-    use gpui_kit::base::input::EditorState;
-    use gpui_kit::test::{TestAppContextExt, TestWindowExt};
     use std::{cell::RefCell, rc::Rc, time::Duration};
+
+    use gpui_kit::{
+        AppContext,
+        base::input::EditorState,
+        test::{TestAppContextExt, TestWindowExt},
+    };
     let registry = ResourceRegistry::bundled().unwrap();
     let directory = tempfile::tempdir().unwrap();
     let import_directory = tempfile::tempdir().unwrap();
@@ -77,10 +81,13 @@ impl gpui_kit::Render for EditorHost {
 async fn real_editor_factory_recolors_without_parse_and_retains_selection_and_undo(
     cx: &mut gpui_kit::TestAppContext,
 ) {
-    use gpui_kit::base::input::EditorState;
-    use gpui_kit::test::{TestAppContextExt, TestWindowExt};
-    use gpui_kit::{AppContext, EntityInputHandler, Focusable};
     use std::{cell::RefCell, rc::Rc, time::Duration};
+
+    use gpui_kit::{
+        AppContext, EntityInputHandler, Focusable,
+        base::input::EditorState,
+        test::{TestAppContextExt, TestWindowExt},
+    };
     let registry = ResourceRegistry::bundled().unwrap();
     let control = super::EditorSyntax::new(
         registry,
@@ -210,10 +217,13 @@ async fn real_editor_factory_recolors_without_parse_and_retains_selection_and_un
 async fn mounted_editor_adopts_runtime_rules_palette_and_rejects_completion_after_close(
     cx: &mut gpui_kit::TestAppContext,
 ) {
-    use gpui_kit::base::input::EditorState;
-    use gpui_kit::test::{TestAppContextExt, TestWindowExt};
-    use gpui_kit::{AppContext, EntityInputHandler};
     use std::{cell::RefCell, rc::Rc, time::Duration};
+
+    use gpui_kit::{
+        AppContext, EntityInputHandler,
+        base::input::EditorState,
+        test::{TestAppContextExt, TestWindowExt},
+    };
     let registry = ResourceRegistry::bundled().unwrap();
     let control = super::EditorSyntax::new(
         registry.clone(),
@@ -392,10 +402,13 @@ impl super::SyntaxDispatch for HeldDelivery {
 async fn injected_production_reply_retains_editor_selection_and_undo(
     cx: &mut gpui_kit::TestAppContext,
 ) {
-    use gpui_kit::base::input::EditorState;
-    use gpui_kit::test::{TestAppContextExt, TestWindowExt};
-    use gpui_kit::{AppContext, EntityInputHandler, Focusable};
     use std::{cell::RefCell, rc::Rc, time::Duration};
+
+    use gpui_kit::{
+        AppContext, EntityInputHandler, Focusable,
+        base::input::EditorState,
+        test::{TestAppContextExt, TestWindowExt},
+    };
     let registry = ResourceRegistry::bundled().unwrap();
     let delivery = Arc::new(HeldDelivery::default());
     let control = super::EditorSyntax::with_dispatch(
@@ -531,10 +544,13 @@ async fn injected_production_reply_retains_editor_selection_and_undo(
 
 #[gpui_kit::test]
 async fn held_produced_reply_rejects_old_grammar_revision(cx: &mut gpui_kit::TestAppContext) {
-    use gpui_kit::base::input::EditorState;
-    use gpui_kit::test::{TestAppContextExt, TestWindowExt};
-    use gpui_kit::{AppContext, Focusable};
     use std::{cell::RefCell, rc::Rc, time::Duration};
+
+    use gpui_kit::{
+        AppContext, Focusable,
+        base::input::EditorState,
+        test::{TestAppContextExt, TestWindowExt},
+    };
     let registry = ResourceRegistry::bundled().unwrap();
     let delivery = Arc::new(HeldDelivery::default());
     let control = super::EditorSyntax::with_dispatch(

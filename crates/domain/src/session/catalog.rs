@@ -1,8 +1,8 @@
-use super::identity::SessionId;
+use std::{cmp::Reverse, collections::HashMap, path::PathBuf};
+
 use serde::{Deserialize, Serialize};
-use std::cmp::Reverse;
-use std::collections::HashMap;
-use std::path::PathBuf;
+
+use super::identity::SessionId;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

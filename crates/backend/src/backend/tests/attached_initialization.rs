@@ -1,6 +1,9 @@
+use minipi_api::{
+    CommandResult, Query, QueryResult,
+    commands::{PromptMode, SettingsIntent, ThinkingChoice},
+};
+
 use super::{Backend, Command, RequestPoll, effective_state, harness};
-use minipi_api::commands::{PromptMode, SettingsIntent, ThinkingChoice};
-use minipi_api::{CommandResult, Query, QueryResult};
 
 fn install_reasoning_catalog(h: &mut super::Harness) {
     let catalog = serde_json::from_value::<crate::pi::offline::OfflineSettings>(serde_json::json!({

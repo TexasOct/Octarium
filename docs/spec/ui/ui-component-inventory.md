@@ -5,6 +5,11 @@
 完整位置和校验信息见[生成快照](ui-component-inventory.json)，
 采集器见 [ui-component-inventory.mjs](../../../scripts/ui-component-inventory.mjs)。
 
+当前共享视觉目标已转为 [Quiet](ui-style-system.md)，`MaterialTokens` 仅保留兼容 API
+名称。主题已更新，共享配方分阶段采用；本清单的既有静态使用量与历史验证不证明
+全部业务覆盖已迁移。下列 JSON 是既有采集快照，Quiet 源码修改后的 hash 校验需由
+后续采集确认；本次文档同步不重生成快照，也不把 preview 检查称为原生验收。
+
 ## 统计口径
 
 - 扫描 `apps/*/src` 与 `crates/ui-*/src` 的生产模块树，当前覆盖
@@ -72,7 +77,9 @@
 [Framework renderer](../../../crates/ui-framework/src/dock/skin.rs) 与
 [Workspace renderer](../../../crates/ui-workspace/src/dock/material.rs) 的标签样式链相同。
 现在共同使用 [pane_tabs](../../../crates/ui-component/src/pane_tabs.rs) 中的
-`dock_tab` / `dock_tabs`，统一几何、排版、选中及 hover 表现。
+`dock_tab` / `dock_tabs`，集中定义几何、排版、选中及 hover 表现。
+Quiet 要求 Dock 使用中性 raised 选中填充、on-surface 文字和独立 hover；
+共享配方采用不代表 renderer 内的全部表面覆盖或布局已经迁移。
 
 `DOCK_TAB_HEIGHT`、`DOCK_TAB_MAX_WIDTH` 由
 [主题尺寸层](../../../crates/ui-theme/src/lib.rs)定义。
@@ -111,6 +118,9 @@
 - `menu::menu` 没有业务层直接调用，但有共享层内部调用，是菜单 adapter 的内部
   策略，不能把它误列成“生产未使用”。快照区分 `business`、`shared-internal`
   与 `definition-only`。
+- Quiet 首波只统一主题与共享配方，不改 Shell、布局、会话结构、Composer、文件或
+  子代理页面。字段动态 inset 底色、Kit 内部阴影/tooltip/动画的已知限制统一见
+  [样式指南](ui-style-system.md#kit-07-boundaries)，不计为已完成采用。
 - Files 的 `LanguageChooser` 复用共享 `Choice` 数据，但仍有自己的 delegate、
   查询保持和紧凑 Select 样式。它没有使用 `selector::select` 的公共外框；
   相关历史采用描述已按当前源码纠正。

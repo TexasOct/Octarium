@@ -1,5 +1,4 @@
-use super::super::paint;
-use super::*;
+use super::{super::paint, *};
 
 fn position(offset: gpui_kit::ListOffset) -> (usize, gpui_kit::Pixels) {
     (offset.item_ix, offset.offset_in_item)
@@ -638,8 +637,12 @@ fn action_summary_ranks_operations_and_hides_settled_details(cx: &mut TestAppCon
         );
         assert!(window.try_find("session-activity-target").is_none());
         assert_eq!(
+            window.find("session-activity-count").label(),
+            Some("3 operations")
+        );
+        assert_eq!(
             window.find("session-activity-group").label(),
-            Some("Expand action chain: file reads, commands")
+            Some("Expand action chain: file reads, commands · 3 operations")
         );
     });
     panel.update_in(cx, |p, window, cx| {
@@ -655,6 +658,10 @@ fn action_summary_ranks_operations_and_hides_settled_details(cx: &mut TestAppCon
             window.find("session-activity-summary").label(),
             Some("读取文件、运行命令")
         );
+        assert_eq!(
+            window.find("session-activity-count").label(),
+            Some("3 个操作")
+        );
     });
     source
         .resource
@@ -667,6 +674,10 @@ fn action_summary_ranks_operations_and_hides_settled_details(cx: &mut TestAppCon
         assert_eq!(
             window.find("session-activity-summary").label(),
             Some("读取文件、运行命令、思考等操作")
+        );
+        assert_eq!(
+            window.find("session-activity-count").label(),
+            Some("4 个操作")
         );
     });
 }

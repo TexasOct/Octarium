@@ -1,13 +1,13 @@
 //! One Copy-format and document-action owner for both scoped block adapters.
-use super::{html_literals, references};
-use crate::theme;
-use gpui_kit::base::{
-    MarkdownExtensions, SelectionFormat, TextSelection, TextView, input::SelectAll,
-};
 use gpui_kit::{
     App, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, SharedString,
-    Styled as _, Window, div,
+    Styled as _, Window,
+    base::{MarkdownExtensions, SelectionFormat, TextSelection, TextView, input::SelectAll},
+    div,
 };
+
+use super::{html_literals, references};
+use crate::theme;
 
 #[derive(IntoElement)]
 pub(super) struct MappedTextView {

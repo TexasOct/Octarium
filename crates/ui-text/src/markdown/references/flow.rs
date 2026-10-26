@@ -1,20 +1,22 @@
 //! Reference blocks reuse the transferred public StyledText/TextSelection flow.
 //! Layout uses the enclosing block width; each glyph maps to original bytes.
-use super::{Definitions, DocumentDefinitions};
-use crate::theme;
-use gpui_kit::base::{
-    MarkdownNode, MarkdownParseContext, SelectionFormat, TextSelectionHandle,
-    TextSelectionRegistration, TextSelectionRun, markdown_ast::Node,
-};
+use std::{cell::Cell, ops::Range, rc::Rc};
+
 use gpui_kit::{
     App, Bounds, Context, Element, ElementId, Entity, FocusHandle, FontStyle, FontWeight,
     GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId,
     InteractiveElement as _, IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseUpEvent,
     ParentElement as _, Pixels, Point, RenderOnce, SharedString, StatefulInteractiveElement as _,
-    StrikethroughStyle, Styled as _, StyledText, TestSupportExt as _, TextLayout, Window, div,
-    fill, px, rems,
+    StrikethroughStyle, Styled as _, StyledText, TestSupportExt as _, TextLayout, Window,
+    base::{
+        MarkdownNode, MarkdownParseContext, SelectionFormat, TextSelectionHandle,
+        TextSelectionRegistration, TextSelectionRun, markdown_ast::Node,
+    },
+    div, fill, px, rems,
 };
-use std::{cell::Cell, ops::Range, rc::Rc};
+
+use super::{Definitions, DocumentDefinitions};
+use crate::theme;
 
 pub(in super::super) const NAME: &str = "minipi-reference-block";
 

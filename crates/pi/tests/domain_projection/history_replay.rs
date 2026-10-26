@@ -1,12 +1,13 @@
-use minipi_domain::session::activity::ActivityState;
-use minipi_domain::session::conversation::{
-    HistoryApplyMode, HistoryEffect, TimelineItem, TimelineSource,
+use minipi_domain::session::{
+    activity::ActivityState,
+    conversation::{HistoryApplyMode, HistoryEffect, TimelineItem, TimelineSource},
+    projection::*,
 };
-use minipi_domain::session::projection::*;
-use minipi_pi::history::entry::decode_history_batch;
-use minipi_pi::protocol::{PiEvent, normalize_message};
-use serde_json::Value;
-use serde_json::json;
+use minipi_pi::{
+    history::entry::decode_history_batch,
+    protocol::{PiEvent, normalize_message},
+};
+use serde_json::{Value, json};
 
 #[test]
 fn rpc_get_entries_fixture_replays_identically_from_full_or_cursor_batches() {

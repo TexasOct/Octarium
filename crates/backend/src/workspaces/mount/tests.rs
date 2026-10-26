@@ -1,8 +1,9 @@
+use std::path::Path;
+
 use super::*;
 use crate::domain::workspace::{
     IdentityError, RestorePathError, RestoredPathStatus, WorkspaceFileId,
 };
-use std::path::Path;
 
 #[derive(Clone, Debug)]
 struct Resolver {

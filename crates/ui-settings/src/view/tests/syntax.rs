@@ -1,22 +1,22 @@
 //! Syntax page painting: theme labels, inventory status, section order and
 //! long external labels inside the fixed chrome.
+use std::{cell::RefCell, rc::Rc};
+
+use gpui_kit::{AppContext as _, TestAppContext, component::Root, px, test::TestWindowExt};
+
 use super::support::{Changes, Shell, reveal};
 use crate::{SettingsIntent, SettingsView};
-use gpui_kit::component::Root;
-use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AppContext as _, TestAppContext, px};
-use std::{cell::RefCell, rc::Rc};
 
 #[gpui_kit::test]
 async fn syntax_page_paints_theme_labels_inventory_status_and_missing_theme(
     cx: &mut TestAppContext,
 ) {
-    use crate::SettingsPreferences;
-    use gpui_kit::test::TestAppContextExt as _;
-    use gpui_kit::{VisualContext as _, size};
-    use minipi_ui_syntax::SyntaxResources;
-    use minipi_ui_syntax::registry::ResourceRegistry;
     use std::time::Duration;
+
+    use gpui_kit::{VisualContext as _, size, test::TestAppContextExt as _};
+    use minipi_ui_syntax::{SyntaxResources, registry::ResourceRegistry};
+
+    use crate::SettingsPreferences;
     cx.update(|cx| {
         gpui_kit::init(cx);
         cx.set_reduce_motion(true);
@@ -146,11 +146,10 @@ async fn syntax_page_paints_theme_labels_inventory_status_and_missing_theme(
 async fn rework_long_external_and_missing_labels_keep_real_chevron_reserve(
     cx: &mut TestAppContext,
 ) {
-    use gpui_kit::test::TestAppContextExt as _;
-    use gpui_kit::{VisualContext as _, px, size};
-    use minipi_ui_syntax::SyntaxResources;
-    use minipi_ui_syntax::registry::ResourceRegistry;
     use std::time::Duration;
+
+    use gpui_kit::{VisualContext as _, px, size, test::TestAppContextExt as _};
+    use minipi_ui_syntax::{SyntaxResources, registry::ResourceRegistry};
     cx.update(|cx| {
         gpui_kit::init(cx);
         cx.set_reduce_motion(true);
@@ -266,11 +265,10 @@ fn geometry(cx: &mut gpui_kit::VisualTestContext, id: &str, expected: &str) {
 async fn painted_syntax_page_names_the_effective_palette_and_places_each_section(
     cx: &mut TestAppContext,
 ) {
-    use gpui_kit::test::TestAppContextExt as _;
-    use gpui_kit::{VisualContext as _, px, size};
-    use minipi_ui_syntax::SyntaxResources;
-    use minipi_ui_syntax::registry::ResourceRegistry;
     use std::time::Duration;
+
+    use gpui_kit::{VisualContext as _, px, size, test::TestAppContextExt as _};
+    use minipi_ui_syntax::{SyntaxResources, registry::ResourceRegistry};
     cx.update(|cx| {
         gpui_kit::init(cx);
         cx.set_reduce_motion(true);

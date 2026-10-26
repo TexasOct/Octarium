@@ -1,12 +1,15 @@
 //! One desktop slot's staged Backend-owned workspace replacement.
-use super::*;
-use minipi_api::commands::ReleasePreparation;
-use minipi_api::snapshots::ReleaseProgress;
-use minipi_api::{
-    Command, CommandResult, Query, QueryResult, RequestHandle, RequestPoll, ServiceId, WorkspaceKey,
+use std::{
+    sync::{Arc, mpsc},
+    time::Instant,
 };
-use std::sync::{Arc, mpsc};
-use std::time::Instant;
+
+use minipi_api::{
+    Command, CommandResult, Query, QueryResult, RequestHandle, RequestPoll, ServiceId,
+    WorkspaceKey, commands::ReleasePreparation, snapshots::ReleaseProgress,
+};
+
+use super::*;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HostBinding {

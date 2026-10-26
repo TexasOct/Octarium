@@ -1,11 +1,18 @@
 //! Complete authority cases from the former controller, driven by its real owner.
-use super::{Backend, Command, Harness, RequestPoll, RuntimeEvent, SessionId, harness};
-use crate::pi::protocol::{DecodedRecord, PiEvent, RpcResponse, ThinkingLevel, decode_model};
-use crate::pi::runtime::RuntimeEventKind;
-use crate::sessions::{SettingsFailureKind, SettingsStage};
-use minipi_api::SessionKey;
-use minipi_api::commands::{ModelChoice, SettingsIntent, ThinkingChoice};
+use minipi_api::{
+    SessionKey,
+    commands::{ModelChoice, SettingsIntent, ThinkingChoice},
+};
 use serde_json::{Value, json};
+
+use super::{Backend, Command, Harness, RequestPoll, RuntimeEvent, SessionId, harness};
+use crate::{
+    pi::{
+        protocol::{DecodedRecord, PiEvent, RpcResponse, ThinkingLevel, decode_model},
+        runtime::RuntimeEventKind,
+    },
+    sessions::{SettingsFailureKind, SettingsStage},
+};
 
 fn model(id: &str) -> Value {
     json!({"provider":"p","id":id,"name":id,"reasoning":true})
@@ -843,53 +850,169 @@ fn settings_history_is_serialized_recovers_once_and_preserves_leaf() {
 }
 
 #[test]
-fn thinking_level_changes_mid_stream_while_model_waits_for_settled() {
-    let (mut h, key) = started("s");
-    seed(&mut h, &key);
-    h.worker
-        .state
-        .sessions
-        .get_mut(&key.session)
-        .unwrap()
-        .conversation_mut()
-        .phase = crate::domain::ConversationPhase::Streaming;
-    // A model change still waits for the turn to settle.
-    let before = h.trace.lock().unwrap().commands.len();
-    let identity = decode_model(model("b")).unwrap().identity();
-    intent(
-        &mut h,
-        &key,
-        SettingsIntent::Model(ModelChoice {
-            provider: identity.provider,
-            id: identity.id,
-        }),
-    );
-    assert_eq!(before, h.trace.lock().unwrap().commands.len());
-    // A thinking-level change is delivered while the session is streaming.
-    intent(&mut h, &key, thinking(ThinkingLevel::Max));
-    assert_eq!(
-        h.trace.lock().unwrap().commands.last().unwrap().2["type"],
-        "set_thinking_level"
-    );
-    assert_eq!(
-        h.trace.lock().unwrap().commands.last().unwrap().2["level"],
-        "max"
-    );
-    assert_eq!(
-        h.worker.state.sessions[&key.session]
-            .settings
-            .operation
-            .as_ref()
-            .unwrap()
-            .stage,
-        SettingsStage::Setting
-    );
+fn model_and_thinking_changes_during_active_work_remain_single_flight_and_confirmed() {
+    use crate::domain::{ConversationPhase, RuntimeState};
+    for phase in [
+        ConversationPhase::Streaming,
+        ConversationPhase::Retrying,
+        ConversationPhase::Compacting,
+    ] {
+        let (mut h, key) = started("s");
+        seed(&mut h, &key);
+        let resource = h.worker.state.sessions.get_mut(&key.session).unwrap();
+        resource.set_runtime_state(RuntimeState::Running);
+        resource.conversation_mut().phase = phase.clone();
+        let assert_active = |h: &Harness| {
+            let resource = &h.worker.state.sessions[&key.session];
+            assert_eq!(resource.conversation().phase, phase);
+            assert_eq!(resource.summary().runtime_state, RuntimeState::Running);
+        };
+        let reads = h.command_count("get_state");
+        intent(
+            &mut h,
+            &key,
+            SettingsIntent::Model(ModelChoice {
+                provider: "p".into(),
+                id: "b".into(),
+            }),
+        );
+        assert_eq!(h.command_count("set_model"), 1, "{phase:?}");
+        assert_active(&h);
+        assert_eq!(h.command_count("get_state"), reads, "wait for setter ack");
+        assert_eq!(
+            h.worker.state.sessions[&key.session]
+                .settings
+                .displayed()
+                .unwrap()
+                .model
+                .as_ref()
+                .unwrap()
+                .id,
+            "a",
+            "transport acceptance must not confirm the choice"
+        );
+        intent(&mut h, &key, thinking(ThinkingLevel::Max));
+        assert_eq!(h.command_count("set_thinking_level"), 0, "single flight");
+        reply(&mut h, &key, "set_model", Some(model("b")));
+        assert_active(&h);
+        assert_eq!(
+            h.worker.state.sessions[&key.session]
+                .settings
+                .displayed()
+                .unwrap()
+                .model
+                .as_ref()
+                .unwrap()
+                .id,
+            "a",
+            "acknowledgement alone must not confirm the model"
+        );
+        assert_eq!(h.command_count("get_state"), reads + 1);
+        reply(
+            &mut h,
+            &key,
+            "get_state",
+            Some(state(&key.session, "b", "high")),
+        );
+        assert_active(&h);
+        reply(
+            &mut h,
+            &key,
+            "get_available_thinking_levels",
+            Some(json!({"levels":["off","high","max"]})),
+        );
+        assert_active(&h);
+        reply(
+            &mut h,
+            &key,
+            "get_entries",
+            Some(
+                json!({"entries":[{"id":"model-b","type":"model_change","provider":"p","modelId":"b"}],"leafId":"model-b"}),
+            ),
+        );
+        assert_active(&h);
+        assert!(
+            h.worker.state.sessions[&key.session]
+                .settings
+                .operation
+                .is_none()
+        );
+        assert_eq!(
+            h.worker.state.sessions[&key.session]
+                .settings
+                .confirmed
+                .as_ref()
+                .unwrap()
+                .model
+                .as_ref()
+                .unwrap()
+                .id,
+            "b"
+        );
+
+        intent(&mut h, &key, thinking(ThinkingLevel::Max));
+        assert_eq!(h.command_count("set_thinking_level"), 1, "{phase:?}");
+        assert_eq!(
+            h.trace.lock().unwrap().commands.last().unwrap().2["level"],
+            "max"
+        );
+        assert_eq!(
+            h.command_count("get_state"),
+            reads + 1,
+            "wait for thinking ack"
+        );
+        reply(&mut h, &key, "set_thinking_level", None);
+        assert_active(&h);
+        reply(
+            &mut h,
+            &key,
+            "get_state",
+            Some(state(&key.session, "b", "max")),
+        );
+        assert_active(&h);
+        reply(
+            &mut h,
+            &key,
+            "get_available_thinking_levels",
+            Some(json!({"levels":["off","high","max"]})),
+        );
+        assert_active(&h);
+        reply(
+            &mut h,
+            &key,
+            "get_entries",
+            Some(
+                json!({"entries":[{"id":"thinking-max","parentId":"model-b","type":"thinking_level_change","thinkingLevel":"max"}],"leafId":"thinking-max"}),
+            ),
+        );
+        assert_active(&h);
+        let resource = &h.worker.state.sessions[&key.session];
+        assert!(resource.settings.operation.is_none());
+        assert_eq!(
+            resource.settings.confirmed.as_ref().unwrap().thinking_level,
+            Some(ThinkingLevel::Max)
+        );
+        assert_eq!(
+            resource.conversation().last_entry_id.as_deref(),
+            Some("thinking-max")
+        );
+        assert_eq!(
+            resource.conversation().leaf_id.as_deref(),
+            Some("thinking-max")
+        );
+        let adapter = h.worker.state.runtime.test_runtime();
+        let runtime = adapter.lock().unwrap();
+        assert_eq!(runtime.start_calls, 1);
+        assert!(runtime.stop_calls.is_empty());
+        assert_eq!(h.command_count("abort"), 0);
+        assert_eq!(h.command_count("prompt"), 0);
+    }
 }
 
 /// Supplemental owned-runtime control, not a replacement for the retained
 /// controller provider-error original or its final UI read-borrow obligation.
 #[test]
-fn registered_provider_failure_keeps_model_refused_until_agent_settled() {
+fn registered_provider_failure_allows_model_change_before_agent_settled() {
     let (mut h, key) = started("failed-settings");
     seed(&mut h, &key);
     let live = generation(&h, &key);
@@ -919,8 +1042,9 @@ fn registered_provider_failure_keeps_model_refused_until_agent_settled() {
         id: "b".into(),
     });
     let count = h.trace.lock().unwrap().commands.len();
-    intent(&mut h, &key, choice.clone());
-    assert_eq!(h.trace.lock().unwrap().commands.len(), count);
+    intent(&mut h, &key, choice);
+    assert_eq!(h.trace.lock().unwrap().commands.len(), count + 1);
+    assert_eq!(h.command_count("set_model"), 1);
     route(
         &mut h,
         RuntimeEvent {
@@ -929,7 +1053,11 @@ fn registered_provider_failure_keeps_model_refused_until_agent_settled() {
             kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(PiEvent::AgentSettled))),
         },
     );
-    intent(&mut h, &key, choice);
+    assert_eq!(
+        h.command_count("set_model"),
+        1,
+        "settlement must not replay the setter"
+    );
     assert_eq!(
         h.worker.state.sessions[&key.session].conversation().phase,
         crate::domain::ConversationPhase::Failed

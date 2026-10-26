@@ -1,13 +1,16 @@
-use super::{ImageTile, Presentation};
-use crate::theme::MaterialTokens;
-use gpui_kit::component::{Root, StyledExt as _};
-use gpui_kit::test::{TestAppContextExt as _, TestWindowExt as _};
+use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
+
 use gpui_kit::{
     AppContext as _, Context, Image, ImageFormat, IntoElement, ObjectFit, ParentElement as _,
     Render, SharedString, Styled as _, TestAppContext, VisualContext as _, VisualTestContext,
-    Window, div, px,
+    Window,
+    component::{Root, StyledExt as _},
+    div, px,
+    test::{TestAppContextExt as _, TestWindowExt as _},
 };
-use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
+
+use super::{ImageTile, Presentation};
+use crate::theme::MaterialTokens;
 
 type Opened = Rc<RefCell<Vec<(Arc<Image>, SharedString)>>>;
 

@@ -1,15 +1,14 @@
-use super::support::{draw, setup, snapshot};
-use crate::pi::protocol::PiEvent;
-use gpui_kit::TestAppContext;
-use gpui_kit::test::TestWindowExt as _;
-use minipi_domain::session::subagents::observation::{
-    ObservationEvent, ObservationInspectRequest, ObservationInspection,
-};
+use std::{cell::RefCell, rc::Rc};
+
+use gpui_kit::{TestAppContext, test::TestWindowExt as _};
 use minipi_domain::session::subagents::{
     SubagentEvent, SubagentInspectionRequest, SubagentInspectionTarget,
+    observation::{ObservationEvent, ObservationInspectRequest, ObservationInspection},
 };
 use serde_json::json;
-use std::{cell::RefCell, rc::Rc};
+
+use super::support::{draw, setup, snapshot};
+use crate::pi::protocol::PiEvent;
 
 #[gpui_kit::test]
 fn observed_buttons_query_exact_same_name_runs_and_preserve_source_on_disconnect(

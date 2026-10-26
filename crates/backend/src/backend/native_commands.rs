@@ -1,8 +1,10 @@
 //! Manual compaction retains the exact lease and original completion until Pi replies.
+use std::time::{Duration, Instant};
+
+use minipi_api::identity::RuntimeLease;
+
 use super::*;
 use crate::sessions::service::{InspectionAttemptError, RuntimeAdapter};
-use minipi_api::identity::RuntimeLease;
-use std::time::{Duration, Instant};
 
 pub(super) struct PendingCompact {
     lease: RuntimeLease,

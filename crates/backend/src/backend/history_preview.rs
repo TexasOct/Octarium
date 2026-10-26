@@ -1,10 +1,12 @@
 //! Off-thread captured-source validation; no canonical session registration.
-use super::*;
-use crate::sessions::service::HistoryPreviewPolicy;
+use std::path::PathBuf;
+
 use minipi_api::history_preview::{
     RecordedHistorySelection, SessionHistoryPreview, SessionHistoryPreviewSource,
 };
-use std::path::PathBuf;
+
+use super::*;
+use crate::sessions::service::HistoryPreviewPolicy;
 
 /// Caller must run this on the accounted opening executor after scope admission.
 pub(super) fn read_preview(

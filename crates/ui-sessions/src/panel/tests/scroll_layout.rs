@@ -8,20 +8,21 @@
 //! cannot see. A paused reader keeps its surviving source row; only the pixel
 //! offset is clamped to the row re-measured at the new geometry.
 
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
-use gpui_kit::component::StyledExt as _;
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, Styled as _, TestAppContext, TestSupportExt as _, VisualTestContext, Window, div, px,
+    Render, Styled as _, TestAppContext, TestSupportExt as _, VisualTestContext, Window,
+    component::StyledExt as _, div, prelude::FluentBuilder as _, px, test::TestWindowExt as _,
 };
 
-use super::super::layout::{self, ReadingColumn};
-use super::super::{SessionPanel, SessionResource};
-use super::{activate, message, paint_revealed as paint, summary};
+use super::{
+    super::{
+        SessionPanel, SessionResource,
+        layout::{self, ReadingColumn},
+    },
+    activate, message, paint_revealed as paint, summary,
+};
 use crate::resource::fixture::PresentationSource;
 
 /// One session panel inside a dock pane whose width the test owns while the

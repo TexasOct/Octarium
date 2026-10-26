@@ -1,7 +1,10 @@
 //! Physical launch ownership independent of the view that displays it.
+use std::{
+    sync::{Arc, Condvar, Mutex},
+    time::Instant,
+};
+
 use crate::runtime::TerminalRuntime;
-use std::sync::{Arc, Condvar, Mutex};
-use std::time::Instant;
 
 struct State<R> {
     result: Option<Result<Arc<R>, String>>,

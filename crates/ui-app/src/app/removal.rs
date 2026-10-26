@@ -1,15 +1,16 @@
 //! Confirmed navigation removal retains the original bundle through settlement.
-use super::{AppView, StartupOwner, native};
-use crate::client::{NativeWindowResources, NavigationRemoval, NavigationRemovalFailure};
-use gpui_kit::component::button::ButtonVariants as _;
-use gpui_kit::{Context, Div, ParentElement as _, Window};
-use minipi_i18n::message::UiValue;
-use minipi_ui_terminal::runtime::TerminalRuntime;
-use minipi_ui_workspace::navigation::{NavigationIntent, ProjectRow, WorkspaceRow};
 use std::{
     sync::mpsc,
     time::{Duration, Instant},
 };
+
+use gpui_kit::{Context, Div, ParentElement as _, Window, component::button::ButtonVariants as _};
+use minipi_i18n::message::UiValue;
+use minipi_ui_terminal::runtime::TerminalRuntime;
+use minipi_ui_workspace::navigation::{NavigationIntent, ProjectRow, WorkspaceRow};
+
+use super::{AppView, StartupOwner, native};
+use crate::client::{NativeWindowResources, NavigationRemoval, NavigationRemovalFailure};
 
 enum Phase<R: Send + 'static, T: TerminalRuntime> {
     Failed,

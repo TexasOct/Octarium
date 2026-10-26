@@ -1,4 +1,3 @@
-use super::*;
 use alacritty_terminal::{
     term::cell::Flags,
     vte::ansi::{Color, CursorShape, NamedColor, Rgb},
@@ -7,6 +6,8 @@ use gpui_kit::{
     Bounds, ElementInputHandler, FontStyle, FontWeight, Hsla, Pixels, ShapedLine, TextAlign,
     TextRun, canvas, fill, point, rgb, size,
 };
+
+use super::*;
 
 struct Glyph {
     origin: gpui_kit::Point<Pixels>,

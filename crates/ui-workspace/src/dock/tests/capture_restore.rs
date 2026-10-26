@@ -1,7 +1,10 @@
 //! Capture, rebuild and invalid restore over the retained Dock area.
+use gpui_kit::{
+    TestAppContext,
+    component::dock::{DockArea, PanelInfo, PanelState},
+};
+
 use crate::dock::WorkspaceDockHandle;
-use gpui_kit::TestAppContext;
-use gpui_kit::component::dock::{DockArea, PanelInfo, PanelState};
 
 #[gpui_kit::test]
 fn retained_capture_rebuild_and_invalid_restore(cx: &mut TestAppContext) {

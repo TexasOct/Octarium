@@ -179,6 +179,13 @@ pub enum InspectionMessageKind {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InspectionMessage {
+    /// Actual producer tool identity, never a presentation key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<Vec<serde_json::Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<observation::ObservationStreamPhase>,
     pub role: String,
     pub kind: InspectionMessageKind,
     pub text: String,

@@ -8,14 +8,12 @@
 //! session has an open tab. It owns everything that must survive focus changes,
 //! pane moves, locale or theme changes, and suspended rendering:
 //!
-//! - the normalized [`ConversationState`]: timeline, drafts, steering and
-//!   follow-up queues, activities, extension dialogs/widgets, model and
-//!   thinking-level markers;
+//! - the normalized [`ConversationState`]: timeline, drafts, steering and follow-up queues,
+//!   activities, extension dialogs/widgets, model and thinking-level markers;
 //! - the owned runtime generation and the catalog runtime state;
-//! - [`PresentationState`]: active/inactive, composer delivery mode, expanded
-//!   timeline rows;
-//! - the close decision and the matching runtime generation; the controller
-//!   owns bounded shutdown and its forced fallback.
+//! - [`PresentationState`]: active/inactive, composer delivery mode, expanded timeline rows;
+//! - the close decision and the matching runtime generation; the controller owns bounded shutdown
+//!   and its forced fallback.
 //!
 //! No type here is GPUI. It holds no entity, task, or `Subscription`. The
 //! caller (a session panel or the shell) owns those and
@@ -26,21 +24,24 @@
 //! It also never parses Pi protocol payloads. Transport decoding stays in
 //! `src/pi`; [`SessionResource::route_runtime_event`] consumes already
 //! normalized [`RuntimeEvent`] values and applies only model-side effects.
-//!
 
-use std::collections::HashSet;
-use std::fmt;
-use std::path::PathBuf;
-use std::time::{Duration, Instant};
-
-use crate::domain::{
-    ConversationDrafts, ConversationState, RuntimeState, SessionId, SessionSummary,
+use std::{
+    collections::HashSet,
+    fmt,
+    path::PathBuf,
+    time::{Duration, Instant},
 };
-use crate::pi::protocol::{DecodedRecord, PiEvent, RpcResponse};
-use crate::pi::runtime::{RuntimeEvent, RuntimeEventKind};
 
 pub use minipi_domain::session::presentation::{
     ClosePhase, CloseRequest, ComposerMode, StopDirective,
+};
+
+use crate::{
+    domain::{ConversationDrafts, ConversationState, RuntimeState, SessionId, SessionSummary},
+    pi::{
+        protocol::{DecodedRecord, PiEvent, RpcResponse},
+        runtime::{RuntimeEvent, RuntimeEventKind},
+    },
 };
 
 /// Permission token for the runtime generation currently owned by a resource.
@@ -340,6 +341,11 @@ pub struct SessionResource {
     summary: SessionSummary,
     runtime: RuntimeSlot,
     conversation: ConversationState,
+    // Current observations plus retained ID tombstones; None fences reuse.
+    tool_clocks: std::collections::BTreeMap<
+        String,
+        Option<minipi_domain::session::activity::ObservedToolTiming>,
+    >,
     transcript_revision: provenance::TranscriptRevision,
     presentation: PresentationState,
     #[cfg(test)]

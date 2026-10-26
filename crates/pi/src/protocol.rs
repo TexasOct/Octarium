@@ -11,12 +11,6 @@ mod response;
 mod rpc;
 mod settings;
 pub mod subagents;
-use crate::domain::session::event::SessionEvent;
-pub use crate::domain::session::message::{
-    ContentBlock, ExtensionMethod, ExtensionNotificationLevel, ExtensionRequest, MessageDelta,
-    MessageRole, MessageVisibility, NormalizedMessage,
-};
-pub use crate::pi::activity::{adapt_custom_message, adapt_tool_result};
 pub use command::{PiCommand, PiRequest, StreamingBehavior};
 pub use content::ContentBlockWire;
 pub(crate) use content::normalize_block;
@@ -33,6 +27,15 @@ pub use rpc::{DecodedRecord, FrameResult, JsonlDecoder, MAX_RPC_RECORD_BYTES, Rp
 pub use settings::{
     AvailableModel, ModelCatalog, ModelIdentity, SelectionSnapshot, ThinkingLevel, ThinkingLevels,
     decode_levels, decode_model, decode_models, decode_payload, decode_selection,
+};
+
+use crate::domain::session::event::SessionEvent;
+pub use crate::{
+    domain::session::message::{
+        ContentBlock, ExtensionMethod, ExtensionNotificationLevel, ExtensionRequest, MessageDelta,
+        MessageRole, MessageVisibility, NormalizedMessage,
+    },
+    pi::activity::{adapt_custom_message, adapt_tool_result},
 };
 
 impl From<PiEvent> for SessionEvent {

@@ -1,13 +1,8 @@
 //! Appearance page leaves: localized copy, preview tiles, preset swatches and the page sample.
-use super::SettingsView;
-use crate::SettingsIntent;
-use gpui_kit::StatefulInteractiveElement as _;
-use gpui_kit::assets::IconName;
-use gpui_kit::component::StyledExt as _;
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    Styled as _, TestSupportExt as _, WeakEntity, Window, div, px,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, WeakEntity, Window,
+    assets::IconName, component::StyledExt as _, div, prelude::FluentBuilder as _, px,
 };
 use minipi_domain::settings::appearance::{AppearancePreference, ThemePreset};
 use minipi_i18n::{
@@ -15,6 +10,9 @@ use minipi_i18n::{
     message::{MessageId, UiValue},
 };
 use minipi_ui_theme::{self as theme, MaterialTokens, ThemePresetExt as _};
+
+use super::SettingsView;
+use crate::SettingsIntent;
 
 /// Localized copy resolved before building the appearance controls.
 pub(super) struct AppearanceCopy {

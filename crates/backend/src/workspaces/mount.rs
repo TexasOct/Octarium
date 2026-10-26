@@ -1,8 +1,13 @@
-use super::dock::{RestoredTabDescriptor, WorkspaceRestoreError, WorkspaceSnapshot};
-use super::restore::validate_restore;
-use crate::domain::SessionId;
-use crate::domain::workspace::{WorkspaceId, WorkspaceRestoreResolver};
 use std::path::PathBuf;
+
+use super::{
+    dock::{RestoredTabDescriptor, WorkspaceRestoreError, WorkspaceSnapshot},
+    restore::validate_restore,
+};
+use crate::domain::{
+    SessionId,
+    workspace::{WorkspaceId, WorkspaceRestoreResolver},
+};
 
 /// Scoped, validated resources prepared off the GPUI thread. The UI consumes
 /// this to create FilesSurface, DockArea, and the session controller. It holds

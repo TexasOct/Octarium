@@ -1,9 +1,12 @@
-use super::preparation::hold_poll;
-use super::*;
-use crate::backend::OUTCOME_CAPACITY;
-use minipi_api::requests::{PREPARATION_ADMISSION_BUDGET, RequestPhase};
-use minipi_api::{CommandResult, SessionKey};
 use std::time::Instant;
+
+use minipi_api::{
+    CommandResult, SessionKey,
+    requests::{PREPARATION_ADMISSION_BUDGET, RequestPhase},
+};
+
+use super::{preparation::hold_poll, *};
+use crate::backend::OUTCOME_CAPACITY;
 
 fn bounded(h: &Harness, key: &SessionKey, workspace: bool, deadline: Instant) -> Command {
     if workspace {

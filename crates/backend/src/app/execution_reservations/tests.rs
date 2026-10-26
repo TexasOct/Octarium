@@ -1,13 +1,21 @@
-use super::*;
-use crate::app::RuntimeDependencies;
-use crate::domain::workspace::WorkspaceId;
-use crate::pi::history::saved::RecordedSelection;
-use crate::pi::protocol::ExtensionUiResponse;
-use crate::pi::runtime::{RuntimeCommandError, RuntimeEvent, RuntimeStatus, RuntimeStopOutcome};
-use crate::sessions::RuntimeAdapter;
+use std::{
+    sync::atomic::{AtomicUsize, Ordering},
+    time::Duration,
+};
+
 use minipi_api::BackendId;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+
+use super::*;
+use crate::{
+    app::RuntimeDependencies,
+    domain::workspace::WorkspaceId,
+    pi::{
+        history::saved::RecordedSelection,
+        protocol::ExtensionUiResponse,
+        runtime::{RuntimeCommandError, RuntimeEvent, RuntimeStatus, RuntimeStopOutcome},
+    },
+    sessions::RuntimeAdapter,
+};
 
 mod startup;
 

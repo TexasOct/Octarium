@@ -22,23 +22,28 @@ pub mod stream_owner;
 #[path = "render.rs"]
 pub mod stream_render;
 mod tool_summary;
+mod tool_time;
 pub mod work_time;
-use self::information::FrameStamp;
-use self::presentation::{DisplayBody, DisplayRow, SourceKey};
-use self::stream_render::{DisclosureRead, TranscriptEvent, TranscriptEvents};
-use crate::domain::ActivityState;
-use crate::i18n::message::MessageId;
-use crate::theme::MaterialTokens;
-use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::component::StyledExt as _;
-use gpui_kit::component::scroll::{ScrollableElement as _, ScrollableMask};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     InteractiveElement as _, IntoElement, ListOffset, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div, px,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    component::{
+        ActiveTheme as _, StyledExt as _,
+        scroll::{ScrollableElement as _, ScrollableMask},
+    },
+    div,
+    prelude::FluentBuilder as _,
+    px,
 };
 use minipi_domain::session::message::ExtensionNotificationLevel;
 use minipi_ui_text::markdown::{FileOpenHost, FileOpenSink};
+
+use self::{
+    information::FrameStamp,
+    presentation::{DisplayBody, DisplayRow, SourceKey},
+    stream_render::{DisclosureRead, TranscriptEvent, TranscriptEvents},
+};
+use crate::{domain::ActivityState, i18n::message::MessageId, theme::MaterialTokens};
 
 #[non_exhaustive]
 pub struct RestoreRequest {
@@ -116,6 +121,7 @@ pub fn render_conversation(
         );
     }
     let projection = state.activity_groups.clone();
+    let work_timer = state.work_timer.clone();
     let rows = disclosure_read.clone();
     let file_host = file_open.map(|open| FileOpenHost {
         anchor: None,
@@ -144,6 +150,10 @@ pub fn render_conversation(
         mount: state.mount_revision,
     };
     let navigation = state.scroller.read(cx).scrollbar_handle();
+    // ListState mutably borrows its geometry while building visible rows. Read
+    // the committed viewport here, before entering that callback, as the shared
+    // scroller/reading-column contract requires.
+    let reading_width = state.scroller.read(cx).reading_column().text_width();
     let information_rows = std::rc::Rc::new(stream_render::InformationRows {
         expanded: disclosure_read,
         events: events.clone(),
@@ -155,6 +165,7 @@ pub fn render_conversation(
         retry_enabled,
         scrolls: state.detail_scrolls.clone(),
         navigation: navigation.clone(),
+        tool_timers: state.scroller.read(cx).tool_timers.clone(),
     });
     let row_render_observer = state.row_render_observer.clone();
     #[cfg(any(test, feature = "test-support"))]
@@ -199,6 +210,16 @@ pub fn render_conversation(
                     }
                     // No ListState borrow or payload formatting inside paint.
                     let row = &projection.rows[index];
+                    // Retained callbacks can outlive the composition snapshot on
+                    // pane resize. The existing row probe records column bounds
+                    // without borrowing ListState; prefer its committed width.
+                    let reading_width = geometry
+                        .borrow()
+                        .get(&row.key)
+                        .map(|row| {
+                            (row.bounds.size.width - layout::TEXT_INSET * 2.).max(px(0.))
+                        })
+                        .unwrap_or(reading_width);
                     // Shared across the aria label, probe scope and element id.
                     let disclosure = gpui_kit::SharedString::from(row.key.disclosure());
                     let expanded = rows(row.key, cx);
@@ -233,7 +254,6 @@ pub fn render_conversation(
                                         return div().into_any_element();
                                     };
                                     let row = &group.children[index];
-                                    let code_tree = group.children.iter().any(|row| matches!(&row.body, DisplayBody::Information(info) if info.kind.is_code()));
                                     let expanded = (renderer.expanded)(row.key, cx);
                                     let compatibility_id = row
                                         .sources
@@ -253,7 +273,9 @@ pub fn render_conversation(
                                         .test_support()
                                         .w_full()
                                         .min_w_0()
-                                        .when(code_tree, |row| row.ml(crate::theme::spacing::MD).border_l_1().border_color(tokens.outline_variant))
+                                        .when(index > 0, |row| {
+                                            row.border_t_1().border_color(tokens.outline_variant)
+                                        })
                                         .child(
                                             div()
                                                 .id(row.key.disclosure())
@@ -270,7 +292,6 @@ pub fn render_conversation(
                                                     cx,
                                                 )),
                                         )
-                                        .pb(crate::theme::spacing::XS)
                                         .into_any_element()
                                 })
                                 .size_full()
@@ -278,66 +299,83 @@ pub fn render_conversation(
                                 .min_h_0();
                             chain = chain.child(
                                 div()
-                                    .id(format!("{}-chain-viewport", key.disclosure()))
-                                    .test_support()
-                                    .relative()
                                     .w_full()
                                     .min_w_0()
-                                    .h(height)
-                                    .overflow_hidden()
-                                    .child(inner)
+                                    .px(layout::TEXT_INSET)
+                                    .pb(crate::theme::spacing::SM)
                                     .child(
-                                        gpui_kit::canvas(
-                                            move |_, _, cx| {
-                                                // This sibling runs after the nested list releases its
-                                                // layout borrow; never read it from a child row probe.
-                                                if groups::viewport_height(
-                                                    &measured_scroll,
-                                                    child_count,
-                                                ) != height
-                                                {
-                                                    let events = measured_events.clone();
-                                                    cx.defer(move |cx| {
-                                                        events(TranscriptEvent::RemeasureGroup(key), cx);
-                                                    });
-                                                }
-                                            },
-                                            |_, _, _, _| {},
-                                        )
-                                        .absolute()
-                                        .size_full(),
-                                    )
-                                    .vertical_scrollbar(&nested_scrollbar)
-                                    .child(
-                                        ScrollableMask::new(
-                                            gpui_kit::Axis::Vertical,
-                                            &nested_scrollbar,
-                                        )
-                                        .id(format!("{}-chain-mask", key.disclosure())),
+                                        div()
+                                            .id(format!("{}-chain-viewport", key.disclosure()))
+                                            .test_support()
+                                            .relative()
+                                            .w_full()
+                                            .min_w_0()
+                                            .h(height)
+                                            .rounded(crate::theme::shape::CONTROL)
+                                            .bg(tokens.surface_container_high)
+                                            .overflow_hidden()
+                                            .child(inner)
+                                            .child(
+                                                gpui_kit::canvas(
+                                                    move |_, _, cx| {
+                                                        // This sibling runs after the nested list releases its
+                                                        // layout borrow; never read it from a child row probe.
+                                                        if groups::viewport_height(
+                                                            &measured_scroll,
+                                                            child_count,
+                                                        ) != height
+                                                        {
+                                                            let events = measured_events.clone();
+                                                            cx.defer(move |cx| {
+                                                                events(
+                                                                    TranscriptEvent::RemeasureGroup(
+                                                                        key,
+                                                                    ),
+                                                                    cx,
+                                                                );
+                                                            });
+                                                        }
+                                                    },
+                                                    |_, _, _, _| {},
+                                                )
+                                                .absolute()
+                                                .size_full(),
+                                            )
+                                            .vertical_scrollbar(&nested_scrollbar)
+                                            .child(
+                                                ScrollableMask::new(
+                                                    gpui_kit::Axis::Vertical,
+                                                    &nested_scrollbar,
+                                                )
+                                                .id(format!("{}-chain-mask", key.disclosure())),
+                                            ),
                                     ),
                             );
                         }
                         chain.into_any_element()
                     } else {
                         match &row.body {
+                            DisplayBody::LiveWorkTimer => work_timer
+                                .as_ref()
+                                .map(|timer| timer.clone().into_any_element())
+                                .unwrap_or_else(|| div().into_any_element()),
                             DisplayBody::WorkDuration(elapsed) => {
                                 work_time::completed_row(*elapsed, &tokens, &locale)
                                     .into_any_element()
                             }
                             DisplayBody::Information(_) => information_rows.render(row, stamp, cx),
-                            DisplayBody::Prose { role, blocks } => {
-                                rows::prose_row_with_images(
-                                    role,
-                                    blocks,
-                                    &tokens,
-                                    &locale,
-                                    cx.theme().mono_font_family.clone(),
-                                    file_host.clone(),
-                                    open_image.clone(),
-                                )
-                                .1
-                                .into_any_element()
-                            }
+                            DisplayBody::Prose { role, blocks } => rows::prose_row_with_images(
+                                role,
+                                blocks,
+                                &tokens,
+                                &locale,
+                                cx.theme().mono_font_family.clone(),
+                                file_host.clone(),
+                                open_image.clone(),
+                                Some(reading_width),
+                            )
+                            .1
+                            .into_any_element(),
                             DisplayBody::Placeholder => {
                                 rows::working_placeholder_row(&tokens, &locale)
                                     .1
@@ -379,6 +417,31 @@ pub fn render_conversation(
                     // `session_content_box`, so the Markdown containing block is
                     // the input frame's box rather than a second, independently
                     // centred one.
+                    // A tier crossing needs one more frame after row_probe
+                    // commits the new column width. Defer notification until the
+                    // list has released its layout borrow; no scrolling changes.
+                    if matches!(&row.body, DisplayBody::Prose { role, .. } if *role == domain::session::message::MessageRole::User) {
+                        let scroller = scroller.clone();
+                        observed = observed.child(
+                            gpui_kit::canvas(
+                                move |bounds, _, cx| {
+                                    let current_width =
+                                        (bounds.size.width - layout::TEXT_INSET * 2.).max(px(0.));
+                                    if (current_width <= px(640.)) != (reading_width <= px(640.)) {
+                                        let scroller = scroller.clone();
+                                        cx.defer(move |cx| {
+                                            if let Some(scroller) = scroller.upgrade() {
+                                                scroller.update(cx, |_, cx| cx.notify());
+                                            }
+                                        });
+                                    }
+                                },
+                                |_, (), _, _| {},
+                            )
+                            .absolute()
+                            .size_full(),
+                        );
+                    }
                     let row_element = layout::column()
                         .id(format!("session-reading-column-{index}"))
                         .test_support()
@@ -473,6 +536,17 @@ pub struct TranscriptSync<'a> {
 impl TranscriptSync<'_> {
     pub fn sync_rows_with_geometry(&mut self, after_layout: bool, cx: &mut gpui_kit::App) {
         let read = self.read;
+        {
+            let presentation = self.transcript.presentation.borrow();
+            self.transcript.scroller.update(cx, |scroller, cx| {
+                sync_tool_timers(
+                    &mut scroller.tool_timers,
+                    &presentation.rows,
+                    self.active,
+                    cx,
+                );
+            });
+        }
         let (sources, stream, phase) = (
             read.sources,
             read.stream,
@@ -684,6 +758,17 @@ impl TranscriptSync<'_> {
                     })
                 })
         };
+        {
+            let presentation = self.transcript.presentation.borrow();
+            self.transcript.scroller.update(cx, |scroller, cx| {
+                sync_tool_timers(
+                    &mut scroller.tool_timers,
+                    &presentation.rows,
+                    self.active,
+                    cx,
+                );
+            });
+        }
         self.transcript.synchronized_sources = Some(sources.retain());
         self.transcript.synchronized_stream = Some(stream.retain());
         self.transcript.synchronized_phase = Some(phase);
@@ -1114,6 +1199,34 @@ impl<'a> TranscriptSync<'a> {
             active,
             #[cfg(any(test, feature = "test-support"))]
             performance: std::rc::Rc::new(|_| {}),
+        }
+    }
+}
+
+fn sync_tool_timers(
+    timers: &mut std::collections::HashMap<
+        presentation::DisplayKey,
+        gpui_kit::Entity<tool_time::ToolTimer>,
+    >,
+    rows: &[DisplayRow],
+    active: bool,
+    cx: &mut gpui_kit::App,
+) {
+    use gpui_kit::AppContext as _;
+    timers.retain(|key, _| {
+        rows.iter().any(|row| {
+            row.key == *key
+                && matches!(&row.body, DisplayBody::Information(info) if info.timing.is_some())
+        })
+    });
+    for row in rows {
+        if let DisplayBody::Information(info) = &row.body
+            && let Some(timing) = info.timing
+        {
+            let timer = timers
+                .entry(row.key)
+                .or_insert_with(|| cx.new(|_| tool_time::ToolTimer::new()));
+            timer.update(cx, |timer, cx| timer.sync(active.then_some(timing), cx));
         }
     }
 }

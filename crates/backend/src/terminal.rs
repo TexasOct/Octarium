@@ -1,12 +1,4 @@
 //! Headless PTY ownership. A workspace view may disappear without stopping its shell.
-use alacritty_terminal::{
-    Term,
-    event::{Event, EventListener, WindowSize},
-    grid::Dimensions,
-    term::Config,
-    vte::ansi::{Processor, Rgb},
-};
-use portable_pty::{CommandBuilder, PtySize};
 use std::{
     io::{Read, Write},
     path::Path,
@@ -18,6 +10,15 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
+
+use alacritty_terminal::{
+    Term,
+    event::{Event, EventListener, WindowSize},
+    grid::Dimensions,
+    term::Config,
+    vte::ansi::{Processor, Rgb},
+};
+use portable_pty::{CommandBuilder, PtySize};
 
 mod environment;
 pub use environment::LoginEnvironment;

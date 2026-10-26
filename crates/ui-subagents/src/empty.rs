@@ -1,7 +1,9 @@
 //! Shared quiet state for an empty conversation or workspace browser.
+use gpui_kit::{
+    Div, ParentElement as _, SharedString, Styled as _, component::StyledExt as _, div, px,
+};
+
 use crate::theme;
-use gpui_kit::component::{Icon, IconName, StyledExt as _};
-use gpui_kit::{Div, ParentElement as _, SharedString, Styled as _, div, px};
 
 pub(crate) fn render(message: impl Into<SharedString>, tokens: &theme::MaterialTokens) -> Div {
     div()
@@ -20,18 +22,6 @@ pub(crate) fn render(message: impl Into<SharedString>, tokens: &theme::MaterialT
                 .gap(theme::spacing::MD)
                 .max_w(px(280.))
                 .min_w_0()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size(px(48.))
-                        .flex_shrink_0()
-                        .rounded(theme::shape::PREVIEW_TILE)
-                        .bg(tokens.primary_container)
-                        .text_color(tokens.on_primary_container)
-                        .child(Icon::new(IconName::Bot).size(px(24.))),
-                )
                 .child(
                     div()
                         .text_center()

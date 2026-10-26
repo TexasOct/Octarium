@@ -1,14 +1,23 @@
 //! Original queued preparation ownership, separate from executed operations.
-use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant};
+use std::{
+    collections::{HashMap, HashSet},
+    time::{Duration, Instant},
+};
 
-use super::release::{CloseReleaseDraft, SessionCapture, SessionWitness};
-use super::{CommandCompletion, LocalBackendWorker, REQUEST_CAPACITY, RetainedOutcome};
-use crate::domain::SessionId;
-use crate::sessions::service::{CaptureAttemptError, RuntimeAdapter};
-use minipi_api::requests::{PREPARATION_ADMISSION_BUDGET, RequestPhase};
-use minipi_api::{BackendError, Command, ErrorCode, RequestId, RequestPoll, WorkspaceKey};
+use minipi_api::{
+    BackendError, Command, ErrorCode, RequestId, RequestPoll, WorkspaceKey,
+    requests::{PREPARATION_ADMISSION_BUDGET, RequestPhase},
+};
 use minipi_domain::workspace::{ProjectMetadata, WorkspaceDefinition};
+
+use super::{
+    CommandCompletion, LocalBackendWorker, REQUEST_CAPACITY, RetainedOutcome,
+    release::{CloseReleaseDraft, SessionCapture, SessionWitness},
+};
+use crate::{
+    domain::SessionId,
+    sessions::service::{CaptureAttemptError, RuntimeAdapter},
+};
 
 const PROBE_INTERVAL: Duration = Duration::from_millis(5);
 

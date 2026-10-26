@@ -1,10 +1,11 @@
 //! Decoded background messages must not select an empty queue draft.
+use gpui_kit::test::TestWindowExt as _;
+
 use super::{
     ComposerMode, DraftSlot, RoutedEvent, RuntimeEvent, RuntimeEventKind, RuntimeState, SessionId,
     TestAppContext, activate, focus_composer, json, paint, setup_source, visible_draft,
 };
 use crate::pi::protocol::{DecodedRecord, PiEvent, decode_record};
-use gpui_kit::test::TestWindowExt as _;
 
 #[gpui_kit::test]
 fn idle_background_presentation_keeps_send_and_hides_stop(cx: &mut TestAppContext) {

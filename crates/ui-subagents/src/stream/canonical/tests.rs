@@ -1,6 +1,7 @@
-use super::*;
 use gpui_kit::{TestAppContext, component::Root, test::TestWindowExt as _};
 use serde_json::json;
+
+use super::*;
 
 // Production mounts the child under a bounded flex column; Root itself is not one.
 struct CanonicalTestFrame(gpui_kit::Entity<ChildTranscript>);
@@ -146,6 +147,95 @@ fn canonical_child_uses_parent_presentation_for_all_retained_semantics(cx: &mut 
             presentation.rows
         );
     });
+}
+
+#[gpui_kit::test]
+fn canonical_child_paints_the_shared_quiet_question_geometry(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        minipi_ui_theme::register_themes(cx);
+        minipi_component::selection::register(cx);
+    });
+    let batch = minipi_pi::history::entry::decode_history_batch(json!({"leafId":"u","entries":[
+        {"type":"message","id":"u","parentId":null,"message":{"role":"user","content":"A long child question should retain the same bounded reading surface. ".repeat(16)}}
+    ]}));
+    let (_, window) = cx.add_window_view(|window, cx| {
+        let view = cx.new(ChildTranscript::new);
+        view.update(cx, |view, cx| {
+            view.sync(
+                "quiet-child".into(),
+                "first".into(),
+                &batch,
+                SupportedLocale::EnUs,
+                cx,
+            )
+        });
+        Root::new(cx.new(|_| CanonicalTestFrame(view)), window, cx)
+    });
+    for _ in 0..3 {
+        window.update(|window, cx| window.render_frame(cx));
+        window.run_until_parked();
+    }
+    window.update(|window, _| {
+        assert!(window.find("session-user-bubble").visible());
+        assert!(window.try_find("child-task-disclosure").is_none());
+    });
+    for (width, expected_narrow) in [
+        (1200., false),
+        (703., true),
+        (705., false),
+        (360., true),
+        (1200., false),
+    ] {
+        window.simulate_resize(gpui_kit::size(gpui_kit::px(width), gpui_kit::px(1200.)));
+        for _ in 0..5 {
+            window.update(|window, cx| window.render_frame(cx));
+            window.run_until_parked();
+        }
+        window.update(|window, _| {
+            let column = window.find("session-reading-column-0").bounds();
+            let bubble = window.find("session-user-bubble").bounds();
+            let inset = minipi_ui_theme::sizing::STREAM_CONTENT_INSET;
+            let reading_width = column.size.width - inset * 2.;
+            let ratio = if reading_width <= gpui_kit::px(640.) {
+                0.78
+            } else {
+                0.74
+            };
+            assert_eq!(
+                reading_width <= gpui_kit::px(640.),
+                expected_narrow,
+                "pane {width}: T={reading_width:?}"
+            );
+            assert!(
+                bubble.size.width <= reading_width * ratio + gpui_kit::px(1.),
+                "pane {width}: bubble {:?}, T {reading_width:?}, ratio {ratio}",
+                bubble.size.width
+            );
+            assert_eq!(bubble.right(), column.right() - inset);
+            let scale = window.scale_factor();
+            let painted = window
+                .painted_quads()
+                .into_iter()
+                .find(|quad| {
+                    (quad.bounds.origin.x.as_f32() / scale - bubble.left().as_f32()).abs() < 1.
+                        && (quad.bounds.origin.y.as_f32() / scale - bubble.top().as_f32()).abs()
+                            < 1.
+                        && (quad.bounds.size.width.as_f32() / scale - bubble.size.width.as_f32())
+                            .abs()
+                            < 1.
+                        && quad
+                            .background
+                            .as_solid()
+                            .is_some_and(|color| color.a == 1.)
+                })
+                .expect("child uses the shared opaque question surface");
+            assert_eq!(
+                painted.corner_radii.top_left.as_f32() / scale,
+                minipi_ui_theme::shape::MESSAGE.as_f32()
+            );
+        });
+    }
 }
 
 #[gpui_kit::test]
@@ -304,5 +394,355 @@ fn complete_child_replay_has_no_wire_tail_limit_and_failed_refresh_retains_rows(
         });
         assert_eq!(child.read(cx).conversation.history_entries.len(), 300);
         assert_eq!(child.read(cx).evidence, "first");
+    });
+}
+
+#[gpui_kit::test]
+fn bounded_tool_evidence_uses_shared_disclosure_and_copies_complete_formatted_arguments(
+    cx: &mut TestAppContext,
+) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        minipi_ui_theme::register_themes(cx);
+        minipi_component::selection::register(cx);
+    });
+    let input = " {\"path\":\"中文.rs\"} ";
+    let evidence: Vec<minipi_domain::session::subagents::InspectionMessage> = serde_json::from_value(json!([
+        {"role":"assistant","kind":"text","text":"Actual assistant output"},
+        {"role":"assistant","kind":"toolCall","name":"read","text":input},
+        {"role":"toolResult","kind":"toolResult","name":"read","text":"original result\n".repeat(1000)}
+    ])).unwrap();
+    let mut owner = None;
+    let (_, window) = cx.add_window_view(|window, cx| {
+        let view = cx.new(ChildTranscript::new);
+        view.update(cx, |view, cx| {
+            view.sync_messages("bounded".into(), &evidence, SupportedLocale::EnUs, cx)
+        });
+        owner = Some(view.clone());
+        Root::new(cx.new(|_| CanonicalTestFrame(view)), window, cx)
+    });
+    let owner = owner.unwrap();
+    for _ in 0..5 {
+        window.update(|window, cx| window.render_frame(cx));
+        window.run_until_parked();
+    }
+    let (key, group) = owner.read_with(window, |view, _| {
+        assert!(view.conversation.history_entries.is_empty(), "bounded evidence is not canonical history");
+        let presentation = view.transcript.presentation.borrow();
+        let (index, row) = presentation.rows.iter().enumerate().find(|(_, row)| matches!(&row.body, messages::presentation::DisplayBody::Information(info) if info.kind == messages::presentation::InformationKind::Tool)).unwrap();
+        let group = view.transcript.activity_groups.borrow().headers.iter()
+            .find(|(_, group)| group.range.contains(&index)).map(|(key, _)| key.disclosure());
+        (row.key.disclosure(), group)
+    });
+    if let Some(group) = group {
+        window.update(|window, cx| window.click(format!("{group}-header"), cx));
+        for _ in 0..3 {
+            window.update(|window, cx| window.render_frame(cx));
+            window.run_until_parked();
+        }
+    }
+    assert!(!owner.read_with(window, |view, _| view.expanded.contains(&key)));
+    window.update(|window, cx| window.click(format!("{key}-header"), cx));
+    for _ in 0..3 {
+        window.update(|window, cx| window.render_frame(cx));
+        window.run_until_parked();
+    }
+    window.update(|window, cx| {
+        window.click(format!("{key}-payload-0-0-copy-control"), cx);
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some("{\n  \"path\": \"中文.rs\"\n}".into())
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn canonical_child_initial_task_disclosure_boundaries_preserve_other_turns(
+    cx: &mut TestAppContext,
+) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        minipi_ui_theme::register_themes(cx);
+        minipi_component::selection::register(cx);
+        for (role, length, mixed, disclosed) in [
+            ("user", 600, false, false),
+            ("user", 601, false, false),
+            ("assistant", 601, false, false),
+            ("user", 601, true, false),
+        ] {
+            let task = "任".repeat(length);
+            let mut content = vec![json!({"type":"text","text":task})];
+            if mixed {
+                content.push(json!({"type":"image","mimeType":"image/png","data":"AAAA"}));
+            }
+            let batch = minipi_pi::history::entry::decode_history_batch(json!({"leafId":"later-user","entries":[
+                {"type":"message","id":"first","parentId":null,"message":{"role":role,"content":content}},
+                {"type":"message","id":"answer","parentId":"first","message":{"role":"assistant","content":"real answer"}},
+                {"type":"message","id":"later-user","parentId":"answer","message":{"role":"user","content":"later user stays"}}
+            ]}));
+            let child = cx.new(ChildTranscript::new);
+            child.update(cx, |child, cx| child.sync("boundary-child".into(), "first".into(), &batch, SupportedLocale::EnUs, cx));
+            let child = child.read(cx);
+            assert_eq!(child.conversation.timeline.len(), 3);
+            let read = TranscriptRead::new(
+                &child.conversation.timeline[usize::from(disclosed)..], None, false,
+                &child.conversation.phase, &child.conversation.activities,
+                TranscriptRevision::Canonical(1), TranscriptRevision::NoStream, None, None, &[], None,
+            );
+            let mut expected = messages::presentation::Presentation::default();
+            expected.update_read(read, |_, _| true);
+            assert!(!expected.rows.is_empty());
+            assert_eq!(child.transcript.presentation.borrow().rows, expected.rows);
+        }
+    });
+}
+
+// Constructed replay of the producer's actual toolCall/toolResult wire shape;
+// no captured user prompt or runtime trace is used here.
+#[gpui_kit::test]
+fn child_tool_identity_matches_normal_projection(cx: &mut TestAppContext) {
+    let call = json!({"type":"toolCall","id":"real-call","name":"bash","arguments":{"command":"printf ok"}});
+    let result = json!({"role":"toolResult","toolCallId":"real-call","toolName":"bash","content":[{"type":"text","text":"ok"}],"isError":false});
+    let batch = minipi_pi::history::entry::decode_history_batch(
+        json!({"leafId":"result","entries":[
+            {"type":"message","id":"call","parentId":null,"message":{"role":"assistant","content":[call.clone()]}},
+            {"type":"message","id":"result","parentId":"call","message":result}
+        ]}),
+    );
+    let evidence: Vec<minipi_domain::session::subagents::InspectionMessage> = serde_json::from_value(json!([
+        {"role":"assistant","kind":"toolCall","name":"bash","text":"{\"command\":\"printf ok\"}","toolCallId":"real-call","content":[call]},
+        {"role":"toolResult","kind":"toolResult","name":"bash","text":"ok","toolCallId":"real-call","content":[{"type":"text","text":"ok"}],"isError":false}
+    ])).unwrap();
+    cx.update(|cx| {
+        let normal = cx.new(ChildTranscript::new);
+        normal.update(cx, |view, cx| {
+            view.sync(
+                "normal".into(),
+                "first".into(),
+                &batch,
+                SupportedLocale::EnUs,
+                cx,
+            )
+        });
+        let child = cx.new(ChildTranscript::new);
+        child.update(cx, |view, cx| {
+            view.sync_messages("child".into(), &evidence, SupportedLocale::EnUs, cx)
+        });
+        let normal = normal.read(cx);
+        let child = child.read(cx);
+        let expected = normal.transcript.presentation.borrow();
+        let actual = child.transcript.presentation.borrow();
+        assert_eq!(expected.rows.len(), 1, "normal agent pairs the actual ID");
+        assert_eq!(
+            actual.rows.len(),
+            expected.rows.len(),
+            "child must not split call/returned success"
+        );
+        assert_eq!(actual.rows[0].body, expected.rows[0].body);
+    });
+}
+
+#[gpui_kit::test]
+fn child_legacy_missing_identity_stays_unpaired_and_progress_is_not_success(
+    cx: &mut TestAppContext,
+) {
+    let evidence: Vec<minipi_domain::session::subagents::InspectionMessage> =
+        serde_json::from_value(json!([
+            {"role":"assistant","kind":"toolCall","name":"bash","text":"{}"},
+            {"role":"toolResult","kind":"toolResult","name":"bash","text":"ok"}
+        ]))
+        .unwrap();
+    cx.update(|cx| {
+        let child = cx.new(ChildTranscript::new);
+        child.update(cx, |view, cx| {
+            view.sync_messages("legacy".into(), &evidence, SupportedLocale::EnUs, cx)
+        });
+        let view = child.read(cx);
+        assert_eq!(view.transcript.presentation.borrow().rows.len(), 2);
+        for item in &view.conversation.timeline {
+            if let minipi_domain::session::conversation::TimelineItem::Message(message) = item {
+                assert!(message.tool_call_id.is_none());
+                for block in &message.blocks {
+                    if let minipi_domain::session::message::ContentBlock::ToolCall { id, .. } =
+                        block
+                    {
+                        assert!(id.is_empty());
+                    }
+                }
+            }
+        }
+    });
+    let progress = serde_json::from_value(json!({"role":"toolResult","kind":"toolResult","toolCallId":"real","name":"bash","text":"partial","phase":"streaming"})).unwrap();
+    let mut conversation = ConversationState::default();
+    apply_evidence(&mut conversation, &progress);
+    assert!(
+        conversation.timeline.is_empty(),
+        "partial output must not settle a tool"
+    );
+}
+
+#[gpui_kit::test]
+fn child_live_structured_pair_hands_off_to_history_without_duplicate(cx: &mut TestAppContext) {
+    let call =
+        json!({"type":"toolCall","id":"actual","name":"bash","arguments":{"command":"printf ok"}});
+    let live: Vec<minipi_domain::session::subagents::observation::ObservationStreamMessage> = serde_json::from_value(json!([
+        {"key":"display-call","role":"assistant","kind":"text","text":"reason","content":[{"type":"thinking","thinking":"reason"}],"phase":"streaming"},
+        {"key":"different-display-key","role":"assistant","kind":"toolCall","toolCallId":"actual","text":"{}","name":"bash","content":[call.clone()],"phase":"complete"},
+        {"key":"display-result","role":"toolResult","kind":"toolResult","toolCallId":"actual","name":"bash","text":"ok","content":[{"type":"text","text":"ok"}],"phase":"complete"}
+    ])).unwrap();
+    let batch = minipi_pi::history::entry::decode_history_batch(
+        json!({"leafId":"result","entries":[
+            {"type":"message","id":"call","parentId":null,"message":{"role":"assistant","content":[{"type":"thinking","thinking":"reason"},call]}},
+            {"type":"message","id":"result","parentId":"call","message":{"role":"toolResult","toolCallId":"actual","toolName":"bash","content":[{"type":"text","text":"ok"}]}}
+        ]}),
+    );
+    cx.update(|cx| {
+        let child = cx.new(ChildTranscript::new);
+        child.update(cx, |view, cx| {
+            view.sync_with_live(
+                "exact".into(),
+                "live".into(),
+                &minipi_domain::session::history::HistoryBatch {
+                    entries: vec![],
+                    leaf_id: None,
+                },
+                &live,
+                SupportedLocale::EnUs,
+                cx,
+            )
+        });
+        assert_eq!(
+            child.read(cx).transcript.presentation.borrow().rows.len(),
+            2,
+            "thinking and one paired tool"
+        );
+        child.update(cx, |view, cx| {
+            view.sync_with_live(
+                "exact".into(),
+                "commit".into(),
+                &batch,
+                &[],
+                SupportedLocale::EnUs,
+                cx,
+            )
+        });
+        assert_eq!(
+            child.read(cx).transcript.presentation.borrow().rows.len(),
+            2
+        );
+        assert_eq!(child.read(cx).conversation.history_entries.len(), 2);
+    });
+}
+
+#[gpui_kit::test]
+fn child_running_partial_matches_normal_session_events_in_both_paths(cx: &mut TestAppContext) {
+    use minipi_domain::session::event::SessionEvent;
+    let call = json!({"type":"toolCall","id":"running-real","name":"bash","arguments":{"command":"printf partial"}});
+    let partial = json!({"content":[{"type":"text","text":"complete partial output"}]});
+    let evidence: Vec<minipi_domain::session::subagents::InspectionMessage> = serde_json::from_value(json!([
+        {"role":"assistant","kind":"toolCall","name":"bash","text":"{}","toolCallId":"running-real","content":[call.clone()],"phase":"complete"},
+        {"role":"toolResult","kind":"toolResult","name":"bash","text":"complete partial output","toolCallId":"running-real","content":partial["content"],"phase":"streaming"}
+    ])).unwrap();
+    let live = serde_json::from_value::<Vec<minipi_domain::session::subagents::observation::ObservationStreamMessage>>(json!([
+        {"key":"call","role":"assistant","kind":"toolCall","name":"bash","text":"{}","toolCallId":"running-real","content":[call.clone()],"phase":"complete"},
+        {"key":"result","role":"toolResult","kind":"toolResult","name":"bash","text":"complete partial output","toolCallId":"running-real","content":partial["content"],"phase":"streaming"}
+    ])).unwrap();
+    let mut normal = ConversationState::default();
+    normal.apply(SessionEvent::MessageEnd {
+        message: minipi_pi::protocol::normalize_message(
+            json!({"role":"assistant","content":[call]}),
+        ),
+    });
+    normal.apply(SessionEvent::ToolStart {
+        tool_call_id: "running-real".into(),
+        tool_name: "bash".into(),
+        args: json!({"command":"printf partial"}),
+    });
+    normal.apply(SessionEvent::ToolUpdate {
+        tool_call_id: "running-real".into(),
+        tool_name: "bash".into(),
+        partial_result: partial.clone(),
+    });
+    let mut expected = messages::presentation::Presentation::default();
+    expected.update_read(
+        TranscriptRead::new(
+            &normal.timeline,
+            None,
+            false,
+            &normal.phase,
+            &normal.activities,
+            TranscriptRevision::Canonical(1),
+            TranscriptRevision::NoStream,
+            None,
+            None,
+            &[],
+            None,
+        ),
+        |_, _| true,
+    );
+    cx.update(|cx| {
+        for path in 0..3 {
+            let child = cx.new(ChildTranscript::new);
+            child.update(cx, |view, cx| {
+                if path > 0 {
+                    let batch = if path == 2 {
+                        minipi_pi::history::entry::decode_history_batch(json!({"leafId":"committed-call","entries":[{"type":"message","id":"committed-call","parentId":null,"message":{"role":"assistant","content":live[0].content}}]}))
+                    } else { minipi_domain::session::history::HistoryBatch { entries:vec![], leaf_id:None } };
+                    view.sync_with_live(
+                        "running".into(),
+                        "first".into(),
+                        &batch,
+                        if path == 2 { &live[1..] } else { &live },
+                        SupportedLocale::EnUs,
+                        cx,
+                    );
+                } else {
+                    view.sync_messages("running".into(), &evidence, SupportedLocale::EnUs, cx);
+                }
+            });
+            let child = child.read(cx);
+            let actual = child.transcript.presentation.borrow();
+            assert_eq!(
+                actual.rows.len(),
+                1,
+                "one actual-ID tool row, path={path}"
+            );
+            assert_eq!(
+                child.conversation.activities["running-real"],
+                normal.activities["running-real"]
+            );
+            let messages::presentation::DisplayBody::Information(actual_info) =
+                &actual.rows[0].body
+            else {
+                panic!("tool disclosure")
+            };
+            let messages::presentation::DisplayBody::Information(expected_info) =
+                &expected.rows[0].body
+            else {
+                panic!("normal tool disclosure")
+            };
+            assert_eq!(
+                actual_info.state, expected_info.state,
+                "normal Running state"
+            );
+            assert_eq!(
+                actual_info.state,
+                Some(minipi_domain::ActivityState::Running)
+            );
+            assert_eq!(actual_info.sections[0], expected_info.sections[0]);
+            assert_eq!(actual_info.sections.len(), 2);
+            assert_eq!(
+                actual_info.sections[1].kind,
+                messages::presentation::SectionKind::Output
+            );
+            assert_eq!(
+                actual_info.sections[1].contents[0].text.as_ref(),
+                "complete partial output"
+            );
+            assert_eq!(
+                child.conversation.activities["running-real"].latest,
+                Some(partial.clone())
+            );
+        }
     });
 }

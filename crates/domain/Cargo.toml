@@ -1,8 +1,8 @@
 [package]
-name = "minipi-domain"
-version.workspace = true
 edition.workspace = true
+name              = "minipi-domain"
+version.workspace = true
 
 [dependencies]
-serde.workspace = true
+serde.workspace      = true
 serde_json.workspace = true

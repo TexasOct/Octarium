@@ -12,11 +12,9 @@
 //! This pass moves the workspace registry, files, migration and persistence
 //! bootstrap onto the backend; the driver swap is B2-L3.
 
-use std::path::PathBuf;
-use std::time::Duration;
+use std::{path::PathBuf, time::Duration};
 
-use super::backend_host::LocalBackendHost;
-use super::{RuntimeDependencies, StartupConfig};
+use super::{RuntimeDependencies, StartupConfig, backend_host::LocalBackendHost};
 use crate::persistence::{DraftStore, PersistenceCoordinator, UiMetadataStore};
 
 /// Bounded wait for the backend worker to stop during application teardown.

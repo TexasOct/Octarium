@@ -1,8 +1,10 @@
 //! Headless tests for the desktop-owned local backend host.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use tempfile::tempdir;
 
@@ -272,9 +274,10 @@ fn shutdown_worker_panic_is_retained_as_failure() {
 }
 
 mod configured_discovery {
+    use minipi_api::{Backend as _, Query, QueryResult, RequestPoll, WorkspaceKey};
+
     use super::{Duration, LocalBackendHost, activate, metadata_with_workspace, project_root};
     use crate::persistence::{DraftStore, UiMetadataStore, paths_for_metadata_store};
-    use minipi_api::{Backend as _, Query, QueryResult, RequestPoll, WorkspaceKey};
 
     #[test]
     fn public_configured_open_and_published_open_use_exact_isolated_roots() {

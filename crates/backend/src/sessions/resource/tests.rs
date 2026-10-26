@@ -1,5 +1,7 @@
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::{
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
 
 use serde_json::json;
 use tempfile::tempdir;
@@ -9,16 +11,22 @@ use super::{
     EventRejection, RoutedEvent, RuntimeAttachError, ScrollAnchor, SessionResource, StopDirective,
     WorkspaceSwitchCommit, WorkspaceSwitchError, WorkspaceSwitchPrepare,
 };
-use crate::domain::workspace::{
-    IdentityError, RestorePathError, RestoredPathStatus, WorkspaceFileId, WorkspaceId,
-    WorkspaceRestoreResolver, WorkspaceTabKey,
+use crate::{
+    domain::{
+        RuntimeState, SessionId,
+        workspace::{
+            IdentityError, RestorePathError, RestoredPathStatus, WorkspaceFileId, WorkspaceId,
+            WorkspaceRestoreResolver, WorkspaceTabKey,
+        },
+    },
+    pi::{
+        protocol::{
+            ContentBlock, DecodedRecord, MessageRole, NormalizedMessage, PiEvent, RpcResponse,
+        },
+        runtime::{RuntimeEvent, RuntimeEventKind},
+    },
+    workspaces::registry::{OpenTabRegistry, OpenTabResult},
 };
-use crate::domain::{RuntimeState, SessionId};
-use crate::pi::protocol::{
-    ContentBlock, DecodedRecord, MessageRole, NormalizedMessage, PiEvent, RpcResponse,
-};
-use crate::pi::runtime::{RuntimeEvent, RuntimeEventKind};
-use crate::workspaces::registry::{OpenTabRegistry, OpenTabResult};
 
 fn summary(id: &str) -> crate::domain::SessionSummary {
     crate::domain::SessionSummary {
@@ -77,3 +85,5 @@ mod routing;
 mod state;
 mod work_time;
 mod workspace;
+
+mod tool_timing;

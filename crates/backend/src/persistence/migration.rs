@@ -7,20 +7,24 @@
 //! publication the original v3 document and `drafts-v1` remain the selected
 //! input, so an interrupted or failed migration can never adopt partial state.
 
-use std::fs;
-use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 use minipi_api::BackendId;
 
-use super::activation::{ActivationV1, SplitStorePaths, valid_generation_name};
-use super::backend_state::{BackendStateError, BackendStateV1};
-use super::client_drafts::{DraftScope, GenerationDraftStore, prepare_client_draft_dir};
-use super::client_state::{ClientBackendState, ClientStateError, ClientStateV4};
-use super::drafts::DraftStore;
-use super::schema::UiStateV3;
-use super::store::{MAX_METADATA_BYTES, UiMetadataStore};
+use super::{
+    activation::{ActivationV1, SplitStorePaths, valid_generation_name},
+    backend_state::{BackendStateError, BackendStateV1},
+    client_drafts::{DraftScope, GenerationDraftStore, prepare_client_draft_dir},
+    client_state::{ClientBackendState, ClientStateError, ClientStateV4},
+    drafts::DraftStore,
+    schema::UiStateV3,
+    store::{MAX_METADATA_BYTES, UiMetadataStore},
+};
 
 const NEW_DOCUMENT_LIMIT: usize = MAX_METADATA_BYTES;
 

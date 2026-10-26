@@ -1,6 +1,8 @@
-use std::sync::mpsc::{Receiver, TryRecvError};
-use std::thread::JoinHandle;
-use std::time::Instant;
+use std::{
+    sync::mpsc::{Receiver, TryRecvError},
+    thread::JoinHandle,
+    time::Instant,
+};
 
 use super::coordinator::{ClientPreferenceFinalizeOutcome, PersistenceFinalizeOutcome};
 

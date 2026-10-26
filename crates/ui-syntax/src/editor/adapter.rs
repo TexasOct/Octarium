@@ -10,12 +10,13 @@ use std::{
     },
 };
 
-use gpui_kit::base::input::{
-    EditorState, FoldRange, HighlightStyleResolver, InputEdit, InputHighlighter,
-    InputHighlighterFactory, Rope,
-};
 use gpui_kit::{
-    Context, FontStyle, FontWeight, HighlightStyle, SharedString, UnderlineStyle, Window, px, rgba,
+    Context, FontStyle, FontWeight, HighlightStyle, SharedString, UnderlineStyle, Window,
+    base::input::{
+        EditorState, FoldRange, HighlightStyleResolver, InputEdit, InputHighlighter,
+        InputHighlighterFactory, Rope,
+    },
+    px, rgba,
 };
 use syntect::{
     highlighting::{FontStyle as SyntaxFontStyle, Highlighter},

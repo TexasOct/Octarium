@@ -101,3 +101,18 @@ pub struct ActivityItem {
     pub latest: Option<Value>,
     pub history_derived: bool,
 }
+
+/// Backend-local monotonic observation interval, not remote execution time.
+/// Never reconstructed from saved history or serialized to the Pi wire.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActivityTiming {
+    Running { started_at: std::time::Instant },
+    Completed { elapsed: std::time::Duration },
+}
+
+/// A tool-call timing sidecar. Detached activity lifetimes are independent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ObservedToolTiming {
+    pub tool_name: String,
+    pub timing: ActivityTiming,
+}

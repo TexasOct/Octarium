@@ -1,10 +1,12 @@
 //! Producer-assigned observation identities and retained facts; no runtime authority.
+use std::collections::VecDeque;
+
+use serde::{Deserialize, Serialize};
+
 use super::{
     InspectionError, InspectionMessage, MAX_RETAINED_INSPECTIONS, SubagentActivity,
     SubagentHostStep, SubagentState,
 };
-use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
 
 pub const OBSERVATION_KIND: &str = "minipi.subagents.snapshot";
 pub const OBSERVATION_INSPECTION_KIND: &str = "minipi.subagents.inspect-reply";
@@ -167,6 +169,10 @@ pub enum ObservationStreamPhase {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ObservationStreamMessage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<Vec<serde_json::Value>>,
     pub key: String,
     pub role: String,
     pub kind: super::InspectionMessageKind,

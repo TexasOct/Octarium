@@ -1,15 +1,15 @@
 [package]
-name = "minipi-pi"
-version.workspace = true
 edition.workspace = true
+name              = "minipi-pi"
+version.workspace = true
 
 [dependencies]
+anyhow.workspace        = true
+base64.workspace        = true
+libc.workspace          = true
 minipi-domain.workspace = true
-anyhow.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-libc.workspace = true
-base64.workspace = true
+serde.workspace         = true
+serde_json.workspace    = true
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -1,9 +1,12 @@
 //! Session-free SDK catalog boundary. Tests inject this reader at the controller.
-use crate::pi::history::saved::RecordedSelection;
-use crate::pi::protocol::{AvailableModel, ModelIdentity, ThinkingLevel};
+use std::{path::Path, sync::Arc};
+
 use serde::Deserialize;
-use std::path::Path;
-use std::sync::Arc;
+
+use crate::pi::{
+    history::saved::RecordedSelection,
+    protocol::{AvailableModel, ModelIdentity, ThinkingLevel},
+};
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -125,8 +128,7 @@ fn run_helper(workspace: &Path, arguments: &[&std::ffi::OsStr]) -> Result<Vec<u8
 
 /// Bounded one-shot Node execution shared by resolution and SDK reads.
 pub(crate) fn run_command(mut command: std::process::Command) -> Result<Vec<u8>, String> {
-    use std::io::Read as _;
-    use std::process::Stdio;
+    use std::{io::Read as _, process::Stdio};
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

@@ -2,12 +2,14 @@
 use super::*;
 #[cfg(test)]
 mod tests;
+use std::time::Instant;
+
 use gpui_kit::component::input::TextareaState;
 use minipi_domain::session::subagents::observation::{
-    ControlDeliveryState, ObservationControlReceipt, ObservationNode, ObservationNodeKind,
-    ObservationSteerRequest, ObservationTarget,
+    ControlDeliveryState, ObservationControlReceipt, ObservationSteerRequest, ObservationTarget,
 };
-use std::time::Instant;
+#[cfg(test)]
+use minipi_domain::session::subagents::observation::{ObservationNode, ObservationNodeKind};
 
 pub(super) struct AgentViewState {
     pub(super) identity: AgentIdentity,
@@ -145,13 +147,13 @@ impl SubagentsSurface {
             }
             self.inspect(row, cx);
             if preserve {
-                self.reply = reply;
+                self.replace_reply(reply);
                 self.observed_reply = observed;
             }
         }
     }
 
-    fn manual_refresh_agent(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn manual_refresh_agent(&mut self, cx: &mut Context<Self>) {
         if self.loading
             || self.refresh_pending()
             || !self.agent.as_ref().is_some_and(|agent| agent.active)
@@ -294,6 +296,10 @@ impl SubagentsSurface {
         }
     }
 
+    // The read-only child page does not install input commands. Keep the exact
+    // control harness until a supported composer is exposed again; runtime
+    // authority and retained in-flight receipt handling remain below this view.
+    #[cfg(test)]
     fn steer_target(&self) -> Option<ObservationTarget> {
         fn find<'a>(
             nodes: &'a [ObservationNode],
@@ -341,6 +347,7 @@ impl SubagentsSurface {
         (self.selected.as_ref()?.observation.as_ref() == Some(&target)).then_some(target)
     }
 
+    #[cfg(test)]
     fn send_child_steer(&mut self, cx: &mut Context<Self>) {
         let Some(target) = self.steer_target() else {
             return;
@@ -393,6 +400,7 @@ impl SubagentsSurface {
         cx.notify();
     }
 
+    #[cfg(test)]
     fn check_child_receipt(&mut self, cx: &mut Context<Self>) {
         if let Some(request) = self.agent.as_ref().and_then(|agent| agent.request.as_ref())
             && let Some(owner) = self.controller.upgrade()
@@ -481,33 +489,6 @@ impl SubagentsSurface {
             self.refresh_agent(cx);
         }
         let tokens = theme::MaterialTokens::current(cx);
-        let target = self.steer_target();
-        let agent = self.agent.as_ref().expect("agent view state");
-        let draft = agent.draft.clone();
-        let pending = agent.request.is_some() && agent.receipt.is_none() && !agent.uncertain;
-        let send_disabled = target.is_none()
-            || pending
-            || agent.uncertain
-            || draft.read(cx).value().trim().is_empty();
-        let status = if agent.uncertain {
-            Some(MessageId::SubagentsSteerUnknown)
-        } else if agent.refused {
-            Some(MessageId::SubagentsSteerRefused)
-        } else if pending {
-            Some(MessageId::SubagentsSteerPending)
-        } else {
-            agent.receipt.as_ref().map(|receipt| match receipt.state {
-                ControlDeliveryState::Queued => MessageId::SubagentsSteerQueued,
-                ControlDeliveryState::Delivered => MessageId::SubagentsSteerDelivered,
-                ControlDeliveryState::Refused => MessageId::SubagentsSteerRefused,
-                ControlDeliveryState::Unknown => MessageId::SubagentsSteerUnknown,
-            })
-        };
-        let uncertain = agent.uncertain;
-        let reason = agent
-            .receipt
-            .as_ref()
-            .and_then(|receipt| receipt.reason.clone());
         let mut body = div()
             .id("agent-surface")
             .test_support()
@@ -519,65 +500,38 @@ impl SubagentsSurface {
             .bg(tokens.surface)
             .text_color(tokens.on_surface);
         body = body.child(self.agent_stream(cx));
-        let mut composer = div()
-            .id("agent-composer")
-            .test_support()
-            .v_flex()
-            .flex_shrink_0()
-            .min_w_0()
-            .p(theme::spacing::MD)
-            .gap(theme::spacing::SM)
-            .child(
-                div()
-                    .text_size(px(11.))
-                    .text_color(tokens.on_surface_variant)
-                    .child(self.text(MessageId::SubagentsReadOnlySettings)),
-            )
-            .child(
-                minipi_component::input::textarea(&draft)
-                    .disabled(target.is_none())
-                    .w_full(),
-            );
-        if target.is_none() {
-            composer = composer.child(self.text(MessageId::SubagentsSteerUnavailable));
-        }
-        if let Some(status) = status {
-            composer = composer.child(self.text(status));
-        }
-        if let Some(reason) = reason {
-            composer = composer.child(div().min_w_0().text_size(px(11.)).child(reason));
-        }
-        composer = composer.child(
-            div()
-                .h_flex()
-                .gap(theme::spacing::SM)
-                .child(
-                    minipi_component::controls::button("agent-send")
-                        .label(self.text(MessageId::SubagentsSteer))
-                        .disabled(send_disabled)
-                        .on_click(cx.listener(|surface, _, _, cx| surface.send_child_steer(cx))),
-                )
-                .when(uncertain, |row| {
-                    row.child(
-                        minipi_component::controls::button("agent-receipt")
-                            .label(self.text(MessageId::SubagentsSteerCheckReceipt))
-                            .on_click(
-                                cx.listener(|surface, _, _, cx| surface.check_child_receipt(cx)),
-                            ),
-                    )
-                }),
-        );
-        if self
-            .agent
-            .as_ref()
-            .is_some_and(|agent| agent.identity.observed().is_none())
-        {
-            body.into_any_element()
-        } else {
-            body.child(composer).into_any_element()
-        }
+        body.into_any_element()
     }
 
+    pub(crate) fn agent_source(&self) -> Option<String> {
+        self.source(DetailTab::Transcript)
+            .or_else(|| self.source(DetailTab::Output))
+            .or_else(|| self.source(DetailTab::Task))
+    }
+
+    pub(crate) fn agent_refreshing(&self) -> bool {
+        self.loading || self.refresh_pending()
+    }
+
+    pub(crate) fn agent_is_bounded(&self) -> bool {
+        let canonical = self
+            .observed_reply
+            .as_ref()
+            .is_some_and(|reply| reply.history.is_some())
+            || self
+                .reply
+                .as_ref()
+                .is_some_and(|reply| reply.history.is_some());
+        !canonical
+            && (self.observed_reply.as_ref().is_some_and(|reply| {
+                !reply.reply.messages.is_empty() || reply.reply.stream.is_some()
+            }) || self
+                .reply
+                .as_ref()
+                .is_some_and(|reply| !reply.reply.messages.is_empty()))
+    }
+
+    #[cfg(test)]
     pub(crate) fn render_agent_toolbar(&mut self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let source = self
             .source(DetailTab::Transcript)
@@ -589,6 +543,8 @@ impl SubagentsSurface {
             .h_flex()
             .flex_shrink_0()
             .gap(theme::spacing::XS)
+            .flex_wrap()
+            .min_w_0()
             .child(
                 minipi_component::controls::quiet_action("sa-refresh")
                     .icon(IconName::RefreshCw)
@@ -644,8 +600,40 @@ impl SubagentsSurface {
                 view.sync_with_live(identity, evidence, batch, &live, self.i18n.locale(), cx)
             });
         }
+        if canonical.is_none()
+            && let Some(inspection) = &self.observed_reply
+        {
+            let live = crate::stream::live_messages(inspection);
+            let evidence = if inspection.reply.stream.is_some() {
+                &live
+            } else {
+                &inspection.reply.messages
+            };
+            if !evidence.is_empty() {
+                let identity = format!(
+                    "{:?}:{:?}:{}",
+                    self.agent.as_ref().map(|agent| &agent.identity),
+                    Some(&inspection.reply.target.epoch),
+                    inspection
+                        .reply
+                        .stream
+                        .as_ref()
+                        .map(|stream| stream.session_id.as_str())
+                        .unwrap_or("unknown")
+                );
+                self.child_transcript.update(cx, |view, cx| {
+                    view.sync_messages(identity, evidence, self.i18n.locale(), cx)
+                });
+            }
+        }
         let canonical = canonical.map(|(_, history)| history.clone());
         let has_canonical = canonical.is_some();
+        let has_messages = self.observed_reply.as_ref().is_some_and(|reply| {
+            !reply.reply.messages.is_empty() || !crate::stream::live_messages(reply).is_empty()
+        }) || self
+            .reply
+            .as_ref()
+            .is_some_and(|reply| !reply.reply.messages.is_empty());
         let error = self
             .agent
             .as_ref()
@@ -719,12 +707,12 @@ impl SubagentsSurface {
             .flex_1()
             .min_h_0()
             .min_w_0()
-            .when(!has_canonical, |body| {
+            .when(!has_canonical && !has_messages, |body| {
                 body.overflow_y_scroll()
                     .track_scroll(&self.detail_scroll)
                     .p(theme::spacing::MD)
             });
-        if has_canonical {
+        if has_canonical || (has_messages && self.observed_reply.is_some()) {
             content = content.child(self.child_transcript.clone());
         } else if let Some(inspection) = &self.observed_reply {
             // A view-specific document namespace keeps selection/Markdown state

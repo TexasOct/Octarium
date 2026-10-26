@@ -1,9 +1,10 @@
 //! Bounded native invalidation, independent of the history reader and backend tick rate.
-use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use std::{
     path::Path,
     sync::{Arc, Mutex},
 };
+
+use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 
 #[derive(Default)]
 struct Signals {

@@ -1,6 +1,7 @@
 //! Background-only bounded admission and observation of original receipts.
-use minipi_api::{BackendError, ErrorCode, RequestHandle, RequestPoll};
 use std::time::{Duration, Instant};
+
+use minipi_api::{BackendError, ErrorCode, RequestHandle, RequestPoll};
 
 pub(super) fn admit<T>(
     mut submit: impl FnMut() -> Result<T, BackendError>,

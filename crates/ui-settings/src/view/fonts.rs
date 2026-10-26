@@ -1,18 +1,18 @@
 //! Font page leaves: inherit/saved choices, effective-family copy and samples.
-use super::SettingsView;
-use crate::SettingsIntent;
-use gpui_kit::StatefulInteractiveElement as _;
-use gpui_kit::component::StyledExt as _;
-use gpui_kit::prelude::FluentBuilder as _;
+use std::rc::Rc;
+
 use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
-    TestSupportExt as _, Window, div, px,
+    Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    component::StyledExt as _, div, prelude::FluentBuilder as _, px,
 };
 use minipi_component::{selector::Choice, settings::value_select};
 use minipi_domain::settings::fonts::FontTarget;
 use minipi_i18n::message::MessageId;
 use minipi_ui_theme::{self as theme, MaterialTokens};
-use std::rc::Rc;
+
+use super::SettingsView;
+use crate::SettingsIntent;
 
 pub(super) fn page(
     view: &mut SettingsView,

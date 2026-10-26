@@ -3,10 +3,12 @@
 use std::time::{Duration, SystemTime};
 
 use jiff::{Timestamp, tz::TimeZone};
-
-use super::catalog::Catalog;
-use super::message::{MessageId, UiValue};
 use minipi_domain::settings::locale::SupportedLocale;
+
+use super::{
+    catalog::Catalog,
+    message::{MessageId, UiValue},
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TimeZoneError;

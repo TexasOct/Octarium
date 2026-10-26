@@ -6,8 +6,10 @@ use super::{
     CloseDecision, ConflictDecision, FileResource, FileResourceActionError, FileResourceCommand,
     FileResourceOperation, FileResourceState, FileSaveTarget, RecreateDecision,
 };
-use crate::domain::workspace::{WorkspaceFileId, WorkspaceId};
-use crate::files::service::{EditableText, FileFingerprint, FileOperationError, LineEnding};
+use crate::{
+    domain::workspace::{WorkspaceFileId, WorkspaceId},
+    files::service::{EditableText, FileFingerprint, FileOperationError, LineEnding},
+};
 
 fn fingerprint(size: u64, modified_nanos: u128) -> FileFingerprint {
     FileFingerprint {

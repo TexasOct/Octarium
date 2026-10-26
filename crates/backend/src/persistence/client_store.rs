@@ -1,41 +1,40 @@
 //! Live preference and workspace snapshot writes for the activated client state.
 //!
 //! The activated `client-state-v4.json` is the authority for appearance, theme
-//! preset, locale override, syntax themes, file languages and dock snapshots after migration. This module
-//! provides the shared write path that
+//! preset, locale override, syntax themes, file languages and dock snapshots after migration. This
+//! module provides the shared write path that
 //! re-reads the activated pair, applies the change, revalidates it, and
 //! atomically replaces the same client document.
 //!
 //! The write is deliberately narrow:
 //!
-//! - it never creates a new generation and never publishes an activation
-//!   manifest;
-//! - snapshots can add session membership to an existing backend workspace
-//!   through the validated registry owner before publishing the client change;
-//! - it never writes the legacy `ui-metadata.json`, which stays the untouched
-//!   rollback snapshot;
-//! - the validated-pair invariant is preserved: the backend document is read
-//!   and the client document is validated against it before any write, so a
-//!   stale generation or an invalid document cannot be partially adopted.
+//! - it never creates a new generation and never publishes an activation manifest;
+//! - snapshots can add session membership to an existing backend workspace through the validated
+//!   registry owner before publishing the client change;
+//! - it never writes the legacy `ui-metadata.json`, which stays the untouched rollback snapshot;
+//! - the validated-pair invariant is preserved: the backend document is read and the client
+//!   document is validated against it before any write, so a stale generation or an invalid
+//!   document cannot be partially adopted.
 
-use std::collections::HashMap;
-use std::fs;
-use std::io::Read;
-use std::path::Path;
+use std::{collections::HashMap, fs, io::Read, path::Path};
 
-use crate::workspaces::dock::WorkspaceSnapshot;
-use minipi_domain::SessionId;
-use minipi_domain::settings::appearance::{AppearancePreference, ThemePreset};
-use minipi_domain::settings::syntax::{
-    FileLanguageOverrides, SyntaxThemePatch, SyntaxThemePreferences,
+use minipi_domain::{
+    SessionId,
+    settings::{
+        appearance::{AppearancePreference, ThemePreset},
+        syntax::{FileLanguageOverrides, SyntaxThemePatch, SyntaxThemePreferences},
+    },
+    workspace::{ProjectId, WorkspaceFileId, WorkspaceId},
 };
-use minipi_domain::workspace::{ProjectId, WorkspaceFileId, WorkspaceId};
 
-use super::activation::SplitStorePaths;
-use super::backend_state::BackendStateV1;
-use super::client_state::{ClientStateError, ClientStateV4};
-use super::migration::{MigrationError, write_backend_state_atomic, write_client_state_atomic};
-use super::store::MAX_METADATA_BYTES;
+use super::{
+    activation::SplitStorePaths,
+    backend_state::BackendStateV1,
+    client_state::{ClientStateError, ClientStateV4},
+    migration::{MigrationError, write_backend_state_atomic, write_client_state_atomic},
+    store::MAX_METADATA_BYTES,
+};
+use crate::workspaces::dock::WorkspaceSnapshot;
 
 /// The client-owned preferences this module persists.
 ///

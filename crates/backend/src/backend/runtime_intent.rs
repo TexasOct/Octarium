@@ -1,6 +1,5 @@
 //! Original observers for an explicit post-open process attachment intent.
-use super::session::feedback_error;
-use super::*;
+use super::{session::feedback_error, *};
 use crate::sessions::service::ExecutionFeedback;
 
 pub(super) struct PendingRuntimeIntent {

@@ -2,9 +2,9 @@ use super::super::{
     AGENT_PANEL_NAME, DecodedPanelPayload, WorkspacePanelPayload, decode_panel_payload,
     encode_panel_payload,
 };
-use crate::SessionId;
-use crate::session::subagents::observation::ObservationIdentity;
-use crate::workspace::AgentIdentity;
+use crate::{
+    SessionId, session::subagents::observation::ObservationIdentity, workspace::AgentIdentity,
+};
 
 fn agent(run: &str) -> WorkspacePanelPayload {
     WorkspacePanelPayload::Agent {

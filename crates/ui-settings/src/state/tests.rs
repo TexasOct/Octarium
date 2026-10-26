@@ -91,7 +91,8 @@ fn unsupported_locale_survives_unrelated_early_choice() {
     assert_eq!(state.preferences().appearance, AppearancePreference::Dark);
 }
 
-/// Successor of `preferences/original_locale.rs::startup_merges_early_system_selection_over_stored_explicit`.
+/// Successor of
+/// `preferences/original_locale.rs::startup_merges_early_system_selection_over_stored_explicit`.
 #[test]
 fn startup_merges_early_system_selection_over_stored_explicit() {
     use minipi_domain::settings::locale::LocalePreference;
@@ -118,7 +119,8 @@ fn startup_merges_early_system_selection_over_stored_explicit() {
     assert_eq!(state.preferences().locale_override, None);
 }
 
-/// Successor of `preferences/original_locale.rs::unsupported_stored_value_does_not_rewrite_metadata`.
+/// Successor of
+/// `preferences/original_locale.rs::unsupported_stored_value_does_not_rewrite_metadata`.
 #[test]
 fn unsupported_stored_value_does_not_rewrite_metadata() {
     use minipi_domain::settings::locale::LocalePreference;
@@ -140,7 +142,8 @@ fn unsupported_stored_value_does_not_rewrite_metadata() {
 }
 
 /// Successor of the in-view half of
-/// `preferences/syntax/original_tests.rs::preload_theme_controls_survive_invalid_hydration_and_restore_on_cold_start`.
+/// `preferences/syntax/original_tests.
+/// rs::preload_theme_controls_survive_invalid_hydration_and_restore_on_cold_start`.
 #[test]
 fn preload_theme_choices_survive_invalid_hydration() {
     let mut state = SettingsState::default();

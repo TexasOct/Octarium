@@ -3,12 +3,13 @@
 //! Desktop initializes Kit/themes before calling this seam. Its builder supplies
 //! the real Shell, Settings and startup/resource owners to `AppView::new` and
 //! `begin_startup`; the framework only installs Root and intercepts window close.
-use crate::AppView;
-use gpui_kit::{App, Entity, Window};
-use minipi_ui_terminal::runtime::TerminalRuntime;
 use std::rc::Rc;
 
+use gpui_kit::{App, Entity, Window};
 pub use minipi_ui_framework::{WindowCloseRequest, WindowCloseSink, WindowHost};
+use minipi_ui_terminal::runtime::TerminalRuntime;
+
+use crate::AppView;
 
 /// Open the existing application view with Shell's unchanged platform chrome.
 ///

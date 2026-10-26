@@ -1,9 +1,11 @@
 //! UI-owned all-resource capture preflight, separate from background persistence.
-use super::RetainedEditor;
-use crate::client::{DraftCapture, DraftPersisted, EditorStatus};
+use std::collections::BTreeSet;
+
 use gpui_kit::{App, Entity};
 use minipi_domain::workspace::{WorkspaceFileId, WorkspaceId};
-use std::collections::BTreeSet;
+
+use super::RetainedEditor;
+use crate::client::{DraftCapture, DraftPersisted, EditorStatus};
 
 fn exact_unique_membership<T: Ord>(
     captured: impl IntoIterator<Item = T>,

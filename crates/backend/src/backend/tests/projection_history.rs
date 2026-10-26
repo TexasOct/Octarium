@@ -1,9 +1,14 @@
 //! Original controller projection cases driven by the composed Backend owner.
-use super::*;
-use crate::domain::ActivityState;
-use crate::pi::protocol::{DecodedRecord, PiEvent};
-use crate::pi::runtime::RuntimeEventKind;
 use serde_json::{Value, json};
+
+use super::*;
+use crate::{
+    domain::ActivityState,
+    pi::{
+        protocol::{DecodedRecord, PiEvent},
+        runtime::RuntimeEventKind,
+    },
+};
 
 mod response_lifecycle;
 

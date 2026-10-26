@@ -1,5 +1,6 @@
-use crate::domain::SessionId;
 use std::fmt;
+
+use crate::domain::SessionId;
 
 /// Current process ownership for one session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

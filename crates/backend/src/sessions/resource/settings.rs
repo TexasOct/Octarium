@@ -1,7 +1,10 @@
 //! Confirmed runtime selection is independent of recorded history markers.
-use crate::pi::history::saved::RecordedSelection;
-use crate::pi::protocol::{AvailableModel, ModelIdentity, SelectionSnapshot, ThinkingLevel};
 use std::time::Instant;
+
+use crate::pi::{
+    history::saved::RecordedSelection,
+    protocol::{AvailableModel, ModelIdentity, SelectionSnapshot, ThinkingLevel},
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SettingsIntent {

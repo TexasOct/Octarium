@@ -1,12 +1,14 @@
-use super::OfflineSettings;
-use crate::pi::history::saved::RecordedSelection;
-use crate::pi::protocol::ThinkingLevel;
 use serde_json::json;
+
+use super::OfflineSettings;
+use crate::pi::{history::saved::RecordedSelection, protocol::ThinkingLevel};
 
 #[test]
 fn installed_sdk_discovery_regressions() {
-    use std::io::Read as _;
-    use std::process::{Command, Stdio};
+    use std::{
+        io::Read as _,
+        process::{Command, Stdio},
+    };
     let mut child =
         Command::new(std::env::var_os("MINIPI_NODE_PATH").unwrap_or_else(|| "node".into()))
             .arg("--test")

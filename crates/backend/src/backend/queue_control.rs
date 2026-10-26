@@ -1,27 +1,28 @@
 //! Original queue observers and semantic phases. Transport receipts stay in the host.
-use crate::sessions::runtime::host::AcceptedPrompt;
-use crate::sessions::service::CaptureAttemptError;
-use minipi_api::commands::{
-    PromptMode, QueueItemAction, QueueItemDisposition, QueueItemReceipt, QueuePayload,
+use std::{
+    collections::VecDeque,
+    time::{Duration, Instant},
 };
-use minipi_api::identity::QueueItemId;
-use minipi_domain::session::DraftMode;
-use std::collections::VecDeque;
-use std::time::{Duration, Instant};
 
-use minipi_api::identity::{RequestId, RuntimeLease, SessionKey};
-use minipi_api::requests::RequestPhase;
 use minipi_api::{
     BackendError, Command, CommandResult, ErrorCode, QueueControlKind, QueueControlReceipt,
     QueuedText,
+    commands::{PromptMode, QueueItemAction, QueueItemDisposition, QueueItemReceipt, QueuePayload},
+    identity::{QueueItemId, RequestId, RuntimeLease, SessionKey},
+    requests::RequestPhase,
 };
+use minipi_domain::session::DraftMode;
 
 use super::{CommandCompletion, LocalBackendWorker, RetainedOutcome};
-use crate::domain::SessionId;
-use crate::pi::protocol::{RpcResponse, decode_cleared_queue};
-use crate::sessions::resource::ClosePhase;
-use crate::sessions::runtime::host::PendingCommand;
-use crate::sessions::service::RuntimeAdapter;
+use crate::{
+    domain::SessionId,
+    pi::protocol::{RpcResponse, decode_cleared_queue},
+    sessions::{
+        resource::ClosePhase,
+        runtime::host::{AcceptedPrompt, PendingCommand},
+        service::{CaptureAttemptError, RuntimeAdapter},
+    },
+};
 
 pub(super) const QUEUE_TIMEOUT: Duration = Duration::from_secs(30);
 

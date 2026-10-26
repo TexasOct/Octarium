@@ -8,15 +8,19 @@
 //!
 //! Only the root group of the center region is hosted. A split center keeps
 //! every pane's own row inside the dock, unchanged.
+use std::cell::RefCell;
+
+use gpui_kit::{
+    App, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
+    TestSupportExt as _, Window,
+    component::{
+        StyledExt as _,
+        dock::{DockArea, DockPlacement, PaneRef, TabGroup},
+    },
+};
+
 use super::skin::{TabBar, TabBarStyle, center_tabs_node};
 use crate::DockActions;
-use gpui_kit::component::StyledExt as _;
-use gpui_kit::component::dock::{DockArea, DockPlacement, PaneRef, TabGroup};
-use gpui_kit::{
-    App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    Styled as _, Subscription, TestSupportExt as _, Window, div,
-};
-use std::cell::RefCell;
 
 /// The center root group's tab row, for a host that draws it in its own chrome.
 pub struct DockTabStrip {
@@ -83,14 +87,12 @@ impl DockTabStrip {
 
 impl Render for DockTabStrip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let row = div()
-            .id("dock-tab-strip")
+        let row = minipi_component::pane_tabs::pane_control_tier("dock-tab-strip")
             .test_support()
             .h_flex()
             .items_center()
             .flex_1()
-            .min_w_0()
-            .h_full();
+            .min_w_0();
         let Some(group) = self.group(cx) else {
             return row;
         };

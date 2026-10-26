@@ -1,13 +1,13 @@
 //! Adversarial public layout probes across retained constraint changes.
-use super::Payload;
-use gpui_kit::base::TextSelectionHandle;
-use gpui_kit::test::TestWindowExt as _;
+use std::{cell::Cell, rc::Rc};
+
 use gpui_kit::{
     AppContext as _, AvailableSpace, Bounds, Context, Element as _, IntoElement,
-    ParentElement as _, Render, SharedString, StyledText, TestAppContext, Window, canvas, div,
-    size,
+    ParentElement as _, Render, SharedString, StyledText, TestAppContext, Window,
+    base::TextSelectionHandle, canvas, div, size, test::TestWindowExt as _,
 };
-use std::{cell::Cell, rc::Rc};
+
+use super::Payload;
 
 struct Probe(Rc<Cell<bool>>);
 impl Render for Probe {
@@ -26,6 +26,26 @@ impl Render for Probe {
                     source.clone(),
                     window.text_style(),
                     window,
+                );
+                let color = window.text_style().color;
+                payload.set_highlights(
+                    vec![
+                        (
+                            0..7,
+                            gpui_kit::HighlightStyle {
+                                color: Some(color),
+                                ..Default::default()
+                            },
+                        ),
+                        (
+                            7..source.len(),
+                            gpui_kit::HighlightStyle {
+                                color: Some(color.alpha(0.7)),
+                                ..Default::default()
+                            },
+                        ),
+                    ]
+                    .into(),
                 );
                 // A cached definite width followed by an intrinsic question
                 // must still expose complete current geometry. Revisit both
@@ -58,6 +78,34 @@ impl Render for Probe {
                         window,
                         cx,
                     );
+                    let colored_layout = payload.colored.as_ref().unwrap().layout();
+                    for byte in source
+                        .char_indices()
+                        .map(|(byte, _)| byte)
+                        .chain(std::iter::once(source.len()))
+                    {
+                        assert_eq!(
+                            colored_layout.position_for_index(byte),
+                            payload.styled.layout().position_for_index(byte),
+                            "foreground must not change glyph geometry at {byte}"
+                        );
+                    }
+                    let prepared_before = payload.prepared.clone();
+                    let old_size = payload.prepared.borrow().current().size;
+                    let old_geometry = payload.styled.layout().position_for_index(7);
+                    payload.set_highlights(
+                        vec![(
+                            0..source.len(),
+                            gpui_kit::HighlightStyle {
+                                color: Some(color.alpha(0.7)),
+                                ..Default::default()
+                            },
+                        )]
+                        .into(),
+                    );
+                    assert!(Rc::ptr_eq(&prepared_before, &payload.prepared));
+                    assert_eq!(payload.prepared.borrow().current().size, old_size);
+                    assert_eq!(payload.styled.layout().position_for_index(7), old_geometry);
                     assert_eq!(
                         payload.styled.layout().line_height(),
                         stock.layout().line_height()

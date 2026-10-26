@@ -1,22 +1,32 @@
-use super::super::*;
-use crate::app::RuntimeDependencies;
-use crate::app::backend_host::default_session_root;
-use crate::domain::SessionId;
-use crate::domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
-use crate::persistence::{DraftStore, UiMetadataStore, UiStateV3, paths_for_metadata_store};
-use crate::pi::history::saved::RecordedSelection;
-use crate::pi::protocol::ExtensionUiResponse;
-use crate::pi::protocol::ExtensionUiResponsePayload;
-use crate::pi::runtime::RuntimeEventKind;
-use crate::pi::runtime::{
-    EventReadyWake, RuntimeCommandError, RuntimeEvent, RuntimeStatus, RuntimeStopOutcome,
+use std::{
+    path::PathBuf,
+    sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Instant,
 };
-use crate::sessions::RuntimeAdapter;
+
 use minipi_api::{Command, CommandResult, Query, QueryResult, RequestPoll, WorkspaceKey};
-use std::path::PathBuf;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Instant;
+
+use super::super::*;
+use crate::{
+    app::{RuntimeDependencies, backend_host::default_session_root},
+    domain::{
+        SessionId,
+        workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId},
+    },
+    persistence::{DraftStore, UiMetadataStore, UiStateV3, paths_for_metadata_store},
+    pi::{
+        history::saved::RecordedSelection,
+        protocol::{ExtensionUiResponse, ExtensionUiResponsePayload},
+        runtime::{
+            EventReadyWake, RuntimeCommandError, RuntimeEvent, RuntimeEventKind, RuntimeStatus,
+            RuntimeStopOutcome,
+        },
+    },
+    sessions::RuntimeAdapter,
+};
 
 #[derive(Default)]
 struct Trace {

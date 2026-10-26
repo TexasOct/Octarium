@@ -1,6 +1,7 @@
+use serde_json::{Value, json};
+
 use super::{ContentBlockWire, normalize_block};
 use crate::protocol::ContentBlock;
-use serde_json::{Value, json};
 
 #[test]
 fn content_wire_normal_variants_and_spellings() {

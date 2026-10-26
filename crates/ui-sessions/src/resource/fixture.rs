@@ -4,11 +4,12 @@
 //! the existing canonical resource and snapshots use the production projector.
 //! This fixture has no worker, runtime attachment or transport receipt control.
 
-use super::SessionResource;
-use crate::domain::SessionSummary;
 use gpui_kit::{AppContext, Entity};
 use minipi_api::{BackendId, ServiceId, SessionKey, WorkspaceKey, identity::EventCursor};
 use minipi_domain::workspace::WorkspaceId;
+
+use super::SessionResource;
+use crate::domain::SessionSummary;
 
 pub(crate) struct PresentationSource {
     pub(crate) resource: minipi_backend::sessions::SessionResource,

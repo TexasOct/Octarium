@@ -1,5 +1,7 @@
-use minipi_domain::ConversationDrafts;
-use minipi_domain::session::{DraftMode, PromptImage};
+use minipi_domain::{
+    ConversationDrafts,
+    session::{DraftMode, PromptImage},
+};
 
 use super::{DraftBinding, DraftSlot};
 

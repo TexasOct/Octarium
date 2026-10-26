@@ -1,12 +1,14 @@
 //! Canonical Backend policy with per-resource completion ownership.
-use crate::file_drafts::LocalDraftCapture;
+use std::sync::{Arc, Mutex, mpsc};
+
 use minipi_backend::{
     files::*,
     persistence::{DraftSourceState, DraftStore, FileDraft},
 };
 use minipi_domain::workspace::{WorkspaceFileId, WorkspaceId};
 use minipi_ui_files::client::*;
-use std::sync::{Arc, Mutex, mpsc};
+
+use crate::file_drafts::LocalDraftCapture;
 
 pub struct LocalFileFactory {
     pub service: WorkspaceService,

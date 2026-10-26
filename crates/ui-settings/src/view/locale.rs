@@ -1,20 +1,22 @@
 //! Language page leaves: retained locale selector, menu open state and reset.
-use super::SettingsView;
-use crate::SettingsIntent;
+use std::rc::Rc;
+
 #[cfg(test)]
 use gpui_kit::App;
-use gpui_kit::component::StyledExt as _;
 #[cfg(test)]
 use gpui_kit::component::select::SelectState;
 use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, Window, div, px,
+    Context, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, Window,
+    component::StyledExt as _, div, px,
 };
 #[cfg(test)]
 use minipi_component::selector::Choices;
 use minipi_component::{selector::Choice, settings::value_select};
 use minipi_domain::settings::locale::{LocalePreference, SupportedLocale};
 use minipi_i18n::message::MessageId;
-use std::rc::Rc;
+
+use super::SettingsView;
+use crate::SettingsIntent;
 
 /// Language selection uses the same retained Kit Select as other value controls.
 pub(super) fn page(

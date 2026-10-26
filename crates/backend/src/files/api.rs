@@ -6,15 +6,16 @@
 //! values, tracking a file generation so a stale stat/save result cannot be
 //! mistaken for the current disk baseline.
 
-use std::collections::HashMap;
-use std::sync::Mutex;
+use std::{collections::HashMap, sync::Mutex};
 
-use minipi_api::error::{BackendError, ErrorCode};
-use minipi_api::files::{
-    DirectoryEntry, EditableText as ApiEditableText, FileFingerprint as ApiFingerprint, Preview,
-    SaveTarget,
+use minipi_api::{
+    error::{BackendError, ErrorCode},
+    files::{
+        DirectoryEntry, EditableText as ApiEditableText, FileFingerprint as ApiFingerprint,
+        Preview, SaveTarget,
+    },
+    identity::{FileKey, WorkspaceKey},
 };
-use minipi_api::identity::{FileKey, WorkspaceKey};
 use minipi_domain::workspace::WorkspaceFileId;
 
 use super::service::{FileOperationError, PreviewState, WorkspaceError, WorkspaceService};

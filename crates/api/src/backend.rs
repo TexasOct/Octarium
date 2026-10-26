@@ -1,7 +1,6 @@
-use crate::events::Wake;
-use crate::identity::ResourceKey;
-use crate::*;
 use std::sync::Arc;
+
+use crate::{events::Wake, identity::ResourceKey, *};
 
 pub type BackendHandle = Arc<dyn Backend>;
 /// Commands and queries perform admission only; execution and waiting belong to workers.

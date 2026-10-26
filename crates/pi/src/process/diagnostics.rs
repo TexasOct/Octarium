@@ -1,12 +1,15 @@
 //! Payload-free diagnostics on the existing application stderr channel.
+use std::{
+    io::Write,
+    sync::{OnceLock, mpsc},
+};
+
+use serde_json::{Value, json};
+
 use crate::{
     domain::SessionId,
     protocol::{DecodedRecord, PiEvent},
 };
-use serde_json::{Value, json};
-
-use std::io::Write;
-use std::sync::{OnceLock, mpsc};
 
 // At most this many pending records plus one being written, process-wide.
 const QUEUE_CAPACITY: usize = 256;

@@ -1,12 +1,11 @@
 //! Empty centers keep creation with the same retained action owners as tabs.
-use super::*;
-use gpui_kit::InteractiveElement as _;
-use gpui_kit::component::StyledExt as _;
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Context, IntoElement, ParentElement as _, Render, Styled as _, TestSupportExt as _, div, px,
+    Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _,
+    TestSupportExt as _, component::StyledExt as _, div, prelude::FluentBuilder as _, px,
 };
 use minipi_ui_theme::{self as theme, MaterialTokens};
+
+use super::*;
 
 pub fn center_placeholder_card(
     title: impl Into<gpui_kit::SharedString>,

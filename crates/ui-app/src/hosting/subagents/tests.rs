@@ -1,5 +1,6 @@
-use super::*;
 use gpui_kit::{IntoElement, Render, Styled as _, TestAppContext, div};
+
+use super::*;
 struct ColdBackend(minipi_api::ServiceId);
 impl minipi_api::Backend for ColdBackend {
     fn identity(&self) -> minipi_api::ServiceId {

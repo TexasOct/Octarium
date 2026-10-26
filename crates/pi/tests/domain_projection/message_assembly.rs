@@ -1,7 +1,9 @@
-use minipi_domain::session::activity::ActivityState;
-use minipi_domain::session::conversation::ConversationPhase;
-use minipi_domain::session::message::{ContentBlock, MessageRole, NormalizedMessage};
-use minipi_domain::session::projection::*;
+use minipi_domain::session::{
+    activity::ActivityState,
+    conversation::ConversationPhase,
+    message::{ContentBlock, MessageRole, NormalizedMessage},
+    projection::*,
+};
 use minipi_pi::protocol::{MessageDelta, PiEvent};
 use serde_json::json;
 

@@ -55,33 +55,48 @@ fn verify_source(
             draw(cx);
             cx.update(|window, cx| {
                 if case == "code-sentence" {
+                    let text_background =
+                        gpui_kit::Background::from(gpui_kit::rgb(TEXT_BACKGROUND));
+                    let code_background = gpui_kit::Background::from(
+                        crate::theme::MaterialTokens::current(cx).surface_container_low,
+                    );
+                    // Each cell clips its real text/chips to its own bounds.
+                    // Observe that geometry instead of requiring vertical rules.
                     let mut columns = window
                         .painted_quads()
                         .into_iter()
                         .filter(|quad| {
-                            quad.border_widths.right.0 > 0.
-                                && quad.border_widths.left.0 == 0.
-                                && quad.border_widths.top.0 == 0.
-                                && quad.border_widths.bottom.0 == 0.
+                            quad.background == text_background || quad.background == code_background
                         })
                         .map(|quad| {
+                            let bounds = quad.content_mask.bounds;
                             (
-                                quad.bounds.left().0,
-                                quad.bounds.right().0,
-                                quad.bounds.top().0,
-                                quad.bounds.bottom().0,
+                                bounds.left().0,
+                                bounds.right().0,
+                                bounds.top().0,
+                                bounds.bottom().0,
                             )
                         })
                         .collect::<Vec<_>>();
-                    // Border painting emits several primitives for each cell.
-                    // Retain vertical bounds so aligned rows stay distinct.
+                    columns.sort_by(|a, b| {
+                        a.2.total_cmp(&b.2)
+                            .then(a.0.total_cmp(&b.0))
+                            .then(a.1.total_cmp(&b.1))
+                            .then(a.3.total_cmp(&b.3))
+                    });
                     columns.dedup();
+                    let left = columns
+                        .iter()
+                        .map(|column| column.0)
+                        .min_by(f32::total_cmp)
+                        .expect("table text must paint inside a cell");
+                    let tolerance = window.scale_factor() * 0.5;
+                    columns.retain(|column| (column.0 - left).abs() <= tolerance);
                     assert_eq!(
                         columns.len(),
                         2,
                         "both first-column cells must paint: {columns:?}"
                     );
-                    let tolerance = window.scale_factor() * 0.5;
                     assert!(
                         (columns[0].0 - columns[1].0).abs() <= tolerance
                             && (columns[0].1 - columns[1].1).abs() <= tolerance,

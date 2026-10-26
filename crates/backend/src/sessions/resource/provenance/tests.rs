@@ -1,11 +1,18 @@
-use crate::domain::session::message::{
-    ContentBlock, MessageDelta, MessageRole, MessageVisibility, NormalizedMessage,
-};
-use crate::domain::{DiagnosticOrigin, RuntimeState, SessionId, SessionSummary, TimelineItem};
-use crate::pi::protocol::{DecodedRecord, PiEvent};
-use crate::pi::runtime::{RuntimeEvent, RuntimeEventKind};
-use crate::sessions::resource::{BlockIdentity, EventRejection, RoutedEvent, SessionResource};
 use serde_json::json;
+
+use crate::{
+    domain::{
+        DiagnosticOrigin, RuntimeState, SessionId, SessionSummary, TimelineItem,
+        session::message::{
+            ContentBlock, MessageDelta, MessageRole, MessageVisibility, NormalizedMessage,
+        },
+    },
+    pi::{
+        protocol::{DecodedRecord, PiEvent},
+        runtime::{RuntimeEvent, RuntimeEventKind},
+    },
+    sessions::resource::{BlockIdentity, EventRejection, RoutedEvent, SessionResource},
+};
 
 fn resource() -> SessionResource {
     let mut r = SessionResource::new(SessionSummary {

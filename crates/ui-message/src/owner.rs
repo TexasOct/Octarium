@@ -1,13 +1,14 @@
 //! Retained stream presentation state. Session commands and drafts stay with the host.
-use super::{groups, information, presentation, scroller};
-use crate::domain::ConversationPhase;
-use crate::transcript_input::StoredRevision;
-use gpui_kit::Entity;
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     rc::Rc,
 };
+
+use gpui_kit::Entity;
+
+use super::{groups, information, presentation, scroller};
+use crate::{domain::ConversationPhase, transcript_input::StoredRevision};
 
 /// Pane measurements are shared with prepaint probes without re-entering the host.
 /// A pane can resize while its window stays fixed; one follow-up refresh composes

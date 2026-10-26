@@ -1,9 +1,10 @@
 //! Consuming transfer keeps the original writer and absolute deadline.
+use std::time::Instant;
+
 use minipi_backend::persistence::{
     PersistenceCoordinator, PersistenceEvent, PersistenceFinalization, UiStateV3,
 };
 use minipi_ui_app::ports::ClientWriterPort;
-use std::time::Instant;
 pub struct LocalClientWriter(pub PersistenceCoordinator);
 pub struct LocalPreferenceWriter(pub minipi_backend::persistence::ClientPreferenceCoordinator);
 pub struct LocalMetadataFinalization(PersistenceFinalization);

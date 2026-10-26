@@ -1,14 +1,16 @@
 //! Complete read-only child evidence on the existing backend worker pool.
-use super::*;
+use std::{
+    path::{Path, PathBuf},
+    sync::mpsc,
+};
+
 use minipi_api::identity::RuntimeLease;
 use minipi_domain::session::{
     history::HistoryBatch,
     subagents::{ChildSessionHistory, SubagentInspectionRequest},
 };
-use std::{
-    path::{Path, PathBuf},
-    sync::mpsc,
-};
+
+use super::*;
 mod watch;
 use watch::HistoryWatch;
 

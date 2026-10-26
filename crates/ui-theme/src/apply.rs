@@ -1,10 +1,13 @@
+use gpui_kit::{
+    App, Window, WindowAppearance,
+    component::{Theme, ThemeMode, ThemeRegistry},
+};
+pub use minipi_domain::settings::appearance::AppearancePreference;
+
 use super::{
     palette::theme_set_value,
     preset::{ThemePreset, ThemePresetExt},
 };
-use gpui_kit::component::{Theme, ThemeMode, ThemeRegistry};
-use gpui_kit::{App, Window, WindowAppearance};
-pub use minipi_domain::settings::appearance::AppearancePreference;
 
 pub fn register_themes(cx: &mut App) {
     let content = serde_json::to_string(&theme_set_value()).expect("MiniPi themes serialize");

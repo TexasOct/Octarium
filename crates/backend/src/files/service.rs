@@ -1,10 +1,12 @@
-use std::borrow::Cow;
-use std::fs::{self};
-use std::io::{self, Read, Write};
-use std::path::{Component, Path, PathBuf};
 #[cfg(unix)]
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::{
+    borrow::Cow,
+    fs::{self},
+    io::{self, Read, Write},
+    path::{Component, Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use anyhow::{Context as _, Result, anyhow};
 use sha2::{Digest, Sha256};
@@ -1390,10 +1392,10 @@ fn detect_line_ending(text: &str) -> LineEnding {
 ///
 /// - [`LineEnding::Lf`] collapses `\r\n` and lone `\r` to `\n`;
 /// - [`LineEnding::CrLf`] and [`LineEnding::Cr`] first collapse, then expand;
-/// - [`LineEnding::None`] has no stored convention, so the buffer is written
-///   as it is — LF for anything the user typed;
-/// - [`LineEnding::Mixed`] describes a file that was already mixed, so the
-///   buffer is written as it is rather than guessing one convention.
+/// - [`LineEnding::None`] has no stored convention, so the buffer is written as it is — LF for
+///   anything the user typed;
+/// - [`LineEnding::Mixed`] describes a file that was already mixed, so the buffer is written as it
+///   is rather than guessing one convention.
 ///
 /// Returns a borrow when the text needs no change, so an LF buffer costs no
 /// extra allocation at the write handoff.
@@ -1619,13 +1621,17 @@ fn portable_temporary(path: &Path) -> Result<(fs::File, PortableGuard), FileOper
 
 #[cfg(unix)]
 mod unix_file {
-    use std::ffi::{CString, OsStr, OsString};
-    use std::fs::File;
-    use std::io;
-    use std::os::fd::{AsRawFd, FromRawFd};
-    use std::os::unix::ffi::{OsStrExt, OsStringExt};
-    use std::path::Path;
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::{
+        ffi::{CString, OsStr, OsString},
+        fs::File,
+        io,
+        os::{
+            fd::{AsRawFd, FromRawFd},
+            unix::ffi::{OsStrExt, OsStringExt},
+        },
+        path::Path,
+        sync::atomic::{AtomicU64, Ordering},
+    };
 
     static NEXT: AtomicU64 = AtomicU64::new(1);
 

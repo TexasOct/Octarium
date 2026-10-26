@@ -3,9 +3,12 @@
 //! All synchronous methods are memory-only. Jobs run on a background executor.
 //! Implementations retain canonical operation tokens until adoption; dropping a
 //! job is never an acknowledgement of successful IO or durable draft removal.
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
+
 use minipi_domain::workspace::{WorkspaceFileId, WorkspaceId};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 

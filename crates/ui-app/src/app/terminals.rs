@@ -1,10 +1,11 @@
 //! Terminal admission and settlement stay with the original resource owners.
-use super::{AppView, RootStartupResources};
-use crate::client::SelectedBinding as _;
 use gpui_kit::{AppContext as _, Context, Window};
 use minipi_domain::workspace::WorkspaceTerminalId;
 use minipi_ui_framework::{CloseRequest, PanelRegistration, RestoreRequest};
 use minipi_ui_terminal::{TerminalPanel, runtime::TerminalRuntime};
+
+use super::{AppView, RootStartupResources};
+use crate::client::SelectedBinding as _;
 
 pub(super) enum Placement {
     New(gpui_kit::component::dock::NodeId),

@@ -9,17 +9,18 @@
 //! This seam moved here from the desktop controller so the process driver is
 //! owned by the backend rather than by a view entity.
 
-use std::path::Path;
-use std::sync::Arc;
-use std::thread;
-use std::time::Duration;
+use std::{path::Path, sync::Arc, thread, time::Duration};
 
-use crate::domain::SessionId;
-use crate::pi::history::saved::RecordedSelection;
-use crate::pi::protocol::ExtensionUiResponse;
-use crate::pi::runtime::{
-    EventReadyWake, RuntimeCommandError, RuntimeEvent, RuntimeStatus, RuntimeStopOutcome,
-    RuntimeSupervisor,
+use crate::{
+    domain::SessionId,
+    pi::{
+        history::saved::RecordedSelection,
+        protocol::ExtensionUiResponse,
+        runtime::{
+            EventReadyWake, RuntimeCommandError, RuntimeEvent, RuntimeStatus, RuntimeStopOutcome,
+            RuntimeSupervisor,
+        },
+    },
 };
 
 /// One session's runtime transport.

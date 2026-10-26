@@ -1,12 +1,33 @@
 use super::*;
 impl SubagentsSurface {
-    pub(super) fn render_row(
-        &mut self,
-        row: Row,
-        select_gap: gpui_kit::Pixels,
-        cx: &mut Context<Self>,
+    pub(super) fn status_icon(
+        &self,
+        row: &Row,
+        icon: Icon,
+        namespace: &str,
     ) -> gpui_kit::AnyElement {
+        if row.state == SubagentState::Running
+            && (row.observation.is_none() || self.observation_connected)
+            && row
+                .freshness
+                .is_none_or(|freshness| freshness == ObservationFreshness::Live)
+        {
+            icon.with_animation(
+                SharedString::from(format!("{namespace}-{}", row.key)),
+                Animation::new(Duration::from_secs(1))
+                    .repeat_synced()
+                    .with_easing(linear),
+                |icon, phase| icon.transform(Transformation::rotate(percentage(phase))),
+            )
+            .into_any_element()
+        } else {
+            icon.into_any_element()
+        }
+    }
+
+    pub(super) fn render_row(&mut self, row: Row, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let tokens = theme::MaterialTokens::current(cx);
+        let selected_fill = theme::MaterialTokens::raised(cx);
         let selected = self.selected.as_ref().is_some_and(|s| s.key == row.key);
         let row_button = ButtonCustomVariant::new(cx).foreground(tokens.on_surface);
         let label = row.label.clone();
@@ -21,35 +42,9 @@ impl SubagentsSurface {
             SubagentState::Stopped => (IconName::Ban, tokens.on_surface_variant),
         };
         let status_icon = Icon::new(state_icon)
-            .size(px(if row.state == SubagentState::Running {
-                10.
-            } else {
-                12.
-            }))
+            .size(theme::typography::INTERFACE_SECONDARY.size)
             .text_color(state_color);
-        let status_icon = if row.state == SubagentState::Running
-            && row
-                .freshness
-                .is_none_or(|freshness| freshness == ObservationFreshness::Live)
-        {
-            status_icon
-                .with_animation(
-                    SharedString::from(format!("sa-spin-{}", row.key)),
-                    Animation::new(Duration::from_secs(1))
-                        .repeat_synced()
-                        .with_easing(linear),
-                    |icon, phase| icon.transform(Transformation::rotate(percentage(phase))),
-                )
-                .into_any_element()
-        } else {
-            status_icon.into_any_element()
-        };
-        let kind_icon = match row.kind {
-            minipi_domain::session::subagents::SubagentNodeKind::Subagent => IconName::Bot,
-            minipi_domain::session::subagents::SubagentNodeKind::Workflow => IconName::Network,
-            minipi_domain::session::subagents::SubagentNodeKind::Step => IconName::Settings2,
-            minipi_domain::session::subagents::SubagentNodeKind::HostStep => IconName::Info,
-        };
+        let status_icon = self.status_icon(&row, status_icon, "sa-spin");
         let kind = self.text(match row.kind {
             minipi_domain::session::subagents::SubagentNodeKind::Subagent => {
                 MessageId::SubagentsKindSubagent
@@ -89,7 +84,7 @@ impl SubagentsSurface {
                     } else {
                         IconName::ChevronDown
                     })
-                    .size(px(14.)),
+                    .size(gpui_kit::rems(0.875)),
                     disclosure,
                 )
                 .custom(
@@ -98,8 +93,8 @@ impl SubagentsSurface {
                         .hover(tokens.on_surface.alpha(0.06))
                         .active(tokens.on_surface.alpha(0.06)),
                 )
-                .w(px(20.))
-                .h(px(28.))
+                .w(gpui_kit::rems(1.))
+                .h(gpui_kit::rems(1.75))
                 .flex_shrink_0()
                 .on_click(cx.listener(move |surface, _, _, cx| {
                     if !surface.collapsed.remove(&key) {
@@ -108,28 +103,13 @@ impl SubagentsSurface {
                     cx.notify();
                 })),
             );
-        } else {
-            header = header.child(div().w(px(20.)).flex_shrink_0());
+        } else if self.full_tree {
+            header = header.child(div().w(gpui_kit::rems(1.)).flex_shrink_0());
         }
-        let activity = row.activity.as_ref().map(|activity| {
-            let mut text = activity.current_tool.clone().unwrap_or_default();
-            for (count, message) in [
-                (activity.turn_count, MessageId::SubagentsTurns),
-                (activity.tool_count, MessageId::SubagentsTools),
-            ] {
-                if let Some(count) = count {
-                    if !text.is_empty() {
-                        text.push_str(" · ");
-                    }
-                    text.push_str(
-                        &self
-                            .i18n
-                            .tr(message, &[("count", UiValue::Unsigned(count))]),
-                    );
-                }
-            }
-            text
-        });
+        let activity = row
+            .activity
+            .as_ref()
+            .and_then(|activity| activity.current_tool.clone());
         let hint = match row
             .activity
             .as_ref()
@@ -141,12 +121,18 @@ impl SubagentsSurface {
             )),
             _ => None,
         };
-        let mut metadata = kind.to_string();
+        let mut metadata = if self.full_tree {
+            kind.to_string()
+        } else {
+            String::new()
+        };
         if let Some(freshness) = row
             .freshness
             .filter(|freshness| *freshness != ObservationFreshness::Live)
         {
-            metadata.push_str(" · ");
+            if !metadata.is_empty() {
+                metadata.push_str(" · ");
+            }
             metadata.push_str(&self.i18n.tr(
                 if freshness == ObservationFreshness::Disconnected {
                     MessageId::SubagentsDisconnected
@@ -157,16 +143,41 @@ impl SubagentsSurface {
             ));
         }
         if let Some(activity) = activity.filter(|activity| !activity.is_empty()) {
-            metadata.push_str(" · ");
+            if !metadata.is_empty() {
+                metadata.push_str(" · ");
+            }
             metadata.push_str(&activity);
         }
+        let mut tooltip = format!("{label} · {state} · {metadata}");
+        if let Some(activity) = &row.activity {
+            for (count, message) in [
+                (activity.turn_count, MessageId::SubagentsTurns),
+                (activity.tool_count, MessageId::SubagentsTools),
+            ] {
+                if let Some(count) = count {
+                    tooltip.push_str(" · ");
+                    tooltip.push_str(
+                        &self
+                            .i18n
+                            .tr(message, &[("count", UiValue::Unsigned(count))]),
+                    );
+                }
+            }
+        }
+        if let Some((text, _)) = &hint {
+            tooltip.push_str(" · ");
+            tooltip.push_str(text);
+        }
         let target = row.clone();
-        header = header
-            .child(
-                minipi_component::controls::button(SharedString::from(format!(
-                    "sa-node-{}",
-                    row.key
-                )))
+        let elapsed = row.elapsed.map(|duration| {
+            if duration.as_secs() < 3600 {
+                format!("{}:{:02}", duration.as_secs() / 60, duration.as_secs() % 60)
+            } else {
+                minipi_ui_message::work_time::duration_text(duration)
+            }
+        });
+        header = header.child(
+            minipi_component::controls::button(SharedString::from(format!("sa-node-{}", row.key)))
                 // The outer row owns all fills; ghost buttons paint another
                 // hover/pressed surface in the pinned Kit implementation.
                 .custom(row_button)
@@ -174,41 +185,33 @@ impl SubagentsSurface {
                 .tab_stop(true)
                 .flex_1()
                 .min_w_0()
-                .h(px(50.))
+                .h(gpui_kit::rems(3.5))
                 .rounded(theme::spacing::XS)
                 .px_0()
                 .accessibility_label(label.clone())
-                .tooltip(label.clone())
+                .tooltip(tooltip)
                 .child(
                     div()
                         .h_flex()
                         .w_full()
                         .min_w_0()
-                        .items_start()
+                        .items_center()
                         .font_weight(gpui_kit::FontWeight::NORMAL)
-                        .gap(select_gap)
-                        .child(
-                            Icon::new(kind_icon)
-                                .size(px(16.))
-                                .flex_shrink_0()
-                                .mt(px(2.))
-                                .text_color(if row.state == SubagentState::Running {
-                                    tokens.primary
-                                } else {
-                                    tokens.on_surface_variant
-                                }),
-                        )
                         .child(
                             div()
                                 .v_flex()
                                 .flex_1()
                                 .min_w_0()
-                                .gap(px(2.))
+                                .gap_1()
                                 .child(
                                     div()
-                                        .text_size(px(12.))
-                                        .font_weight(gpui_kit::FontWeight::NORMAL)
-                                        .line_height(px(20.))
+                                        .id(format!("sa-node-title-{}", row.key))
+                                        .test_support()
+                                        .text_size(theme::typography::INTERFACE_TITLE.size)
+                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                        .line_height(
+                                            theme::typography::INTERFACE_PRIMARY.line_height,
+                                        )
                                         .text_ellipsis()
                                         .child(label),
                                 )
@@ -216,10 +219,27 @@ impl SubagentsSurface {
                                     div()
                                         .h_flex()
                                         .min_w_0()
-                                        .gap(px(6.))
-                                        .text_size(px(10.))
-                                        .line_height(px(16.))
+                                        .gap(theme::spacing::XS)
+                                        .text_size(theme::typography::INTERFACE_SECONDARY.size)
+                                        .line_height(
+                                            theme::typography::INTERFACE_SECONDARY.line_height,
+                                        )
                                         .text_color(tokens.on_surface_variant)
+                                        .child(
+                                            div()
+                                                .id(SharedString::from(format!(
+                                                    "sa-node-status-{}",
+                                                    row.key
+                                                )))
+                                                .test_support()
+                                                .h_flex()
+                                                .gap(theme::spacing::XS)
+                                                .flex_shrink_0()
+                                                .role(gpui_kit::Role::Label)
+                                                .aria_value(state.clone())
+                                                .child(status_icon)
+                                                .child(state),
+                                        )
                                         .child(
                                             div()
                                                 .id(SharedString::from(format!(
@@ -242,53 +262,53 @@ impl SubagentsSurface {
                                                         row.key
                                                     )))
                                                     .test_support()
-                                                    .flex_shrink_0()
+                                                    .min_w_0()
+                                                    .text_ellipsis()
                                                     .text_color(color)
                                                     .role(gpui_kit::Role::Label)
                                                     .aria_value(text.clone())
                                                     .child(text),
                                             )
-                                        }),
+                                        })
+                                        .children(elapsed.map(|text| {
+                                            div()
+                                                .id(format!("sa-node-elapsed-{}", row.key))
+                                                .test_support()
+                                                .aria_label(text.clone())
+                                                .flex_shrink_0()
+                                                .child(text)
+                                        })),
                                 ),
                         ),
                 )
                 .on_click(
                     cx.listener(move |surface, _, _, cx| surface.inspect(target.clone(), cx)),
                 ),
-            )
-            .child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .gap(theme::spacing::XS)
-                    .ml(theme::spacing::SM)
-                    .flex_shrink_0()
-                    .whitespace_nowrap()
-                    .text_size(theme::typography::LABEL_SMALL.size)
-                    .line_height(theme::typography::LABEL_SMALL.line_height)
-                    .text_color(state_color)
-                    .child(status_icon)
-                    .child(state),
-            );
+        );
         let body = div()
             .id(SharedString::from(format!("sa-row-{}", row.key)))
             .test_support()
             .v_flex()
             .flex_1()
             .min_w_0()
-            .h(px(ROW_HEIGHT))
-            // Match the leading 20 px disclosure slot plus the 4 px header gap.
-            .pr(theme::spacing::XL)
-            .py(px(2.))
+            .justify_center()
+            .h(gpui_kit::rems(ROW_HEIGHT / 16.))
+            .px_2()
+            .border_1()
+            .border_color(if selected {
+                tokens.outline
+            } else {
+                tokens.outline.alpha(0.)
+            })
             .rounded(theme::shape::ROW)
             .hover(move |style| {
                 style.bg(if selected {
-                    tokens.primary.alpha(0.07)
+                    selected_fill
                 } else {
                     tokens.on_surface.alpha(0.04)
                 })
             })
-            .when(selected, |body| body.bg(tokens.primary.alpha(0.07)))
+            .when(selected, |body| body.bg(selected_fill))
             .child(header);
         let depth = row.depth;
         div()
@@ -300,22 +320,24 @@ impl SubagentsSurface {
                     canvas(
                         |_, _, _| (),
                         move |bounds, _, window, _| {
+                            let scale = window.rem_size() / 16.;
                             for level in 0..depth {
                                 window.paint_quad(fill(
                                     Bounds::new(
                                         point(
-                                            bounds.left() + px(level as f32 * TREE_ADVANCE + 10.),
+                                            bounds.left()
+                                                + scale * (level as f32 * TREE_ADVANCE + 8.),
                                             bounds.top(),
                                         ),
-                                        size(px(1.), px(ROW_HEIGHT)),
+                                        size(px(1.), scale * ROW_HEIGHT),
                                     ),
                                     tokens.outline_variant,
                                 ));
                             }
                         },
                     )
-                    .w(px(depth as f32 * TREE_ADVANCE))
-                    .h(px(ROW_HEIGHT))
+                    .w(gpui_kit::rems(depth as f32 * TREE_ADVANCE / 16.))
+                    .h(gpui_kit::rems(ROW_HEIGHT / 16.))
                     .flex_shrink_0(),
                 )
             })

@@ -2,11 +2,16 @@
 //! barrier answers establish forwarding, not native reader/reap acceptance.
 //! Stage3 supervisor controls separately exercise the actual bounded sender,
 //! reader thread, refcounts, old generation and join/drain implementation.
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    sync::Mutex,
+};
+
 use super::*;
-use crate::pi::protocol::{DecodedRecord, decode_record};
-use crate::pi::runtime::RuntimeEventKind;
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::Mutex;
+use crate::pi::{
+    protocol::{DecodedRecord, decode_record},
+    runtime::RuntimeEventKind,
+};
 
 #[derive(Default)]
 struct Trace {
@@ -267,8 +272,7 @@ fn boxed_unsupported_adapter_cannot_claim_custody_or_a_drain_barrier() {
 #[cfg(unix)]
 #[test]
 fn native_supervisor_compositions_forward_custody_reservation_drain_and_release() {
-    use std::os::unix::fs::PermissionsExt as _;
-    use std::time::Instant;
+    use std::{os::unix::fs::PermissionsExt as _, time::Instant};
 
     for reserved in [false, true] {
         let directory = tempfile::tempdir().unwrap();

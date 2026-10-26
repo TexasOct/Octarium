@@ -1,8 +1,10 @@
 //! Native navigation dispatcher controls. Registry durability has separate Desktop controls.
-use super::*;
+use std::{cell::RefCell, rc::Rc};
+
 use minipi_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
 use minipi_ui_workspace::navigation::NavigationRenameTarget;
-use std::{cell::RefCell, rc::Rc};
+
+use super::*;
 
 struct NavigationResources {
     inner: Resources,
@@ -346,6 +348,76 @@ fn settle(root: &NavigationRoot, cx: &mut gpui_kit::VisualTestContext) {
     cx.update(|window, cx| window.render_frame(cx));
 }
 #[gpui_kit::test]
+fn production_dock_band_aligns_with_navigation_and_drawer_at_zoom(cx: &mut TestAppContext) {
+    use gpui_kit::{component::Theme, px};
+
+    let (root, _, visual) = navigation_app(cx, true);
+    settle(&root, visual);
+    root.update_in(visual, |root, window, cx| {
+        let features = root.selected.as_mut().unwrap();
+        let session = minipi_domain::SessionId::new("anchor");
+        features.open_session(&session, None, window, cx).unwrap();
+        assert!(features.sessions.read().panel(&session).is_some());
+        root.shell.update(cx, |shell, cx| {
+            let mut panels = shell.panel_preferences();
+            panels.session_visible = true;
+            panels.workspace_visible = true;
+            shell.adopt_panel_preferences(panels, cx);
+        });
+    });
+    for rem in [16., 20.] {
+        visual.update(|window, cx| {
+            Theme::update(cx, |theme| theme.font_size = px(rem));
+            window.render_frame(cx);
+            window.render_frame(cx);
+            assert_eq!(window.rem_size(), px(rem));
+            // Inspect the actual nonempty Dock skin, not the optional shell tab slot.
+            assert!(window.try_find("center-tab-band").is_none());
+            let dock = window
+                .within("dock-area")
+                .find("framework-tab-band")
+                .bounds();
+            let tab = window.within("dock-area").find(0usize).bounds();
+            assert!(tab.size.height > px(0.));
+            assert!(tab.top() >= dock.top() && tab.bottom() <= dock.bottom());
+            assert!(dock.size.height > tab.size.height);
+            let chrome = window.find("conversation-chrome").bounds();
+            assert_eq!(dock.top(), chrome.bottom());
+            // Geometry alone does not establish the Quiet layer hierarchy.
+            // The real top band, Dock strip and drawer heading paint chrome,
+            // not the darker outer canvas or sidebar surface.
+            let tokens = minipi_ui_theme::MaterialTokens::current(cx);
+            let scale = window.scale_factor();
+            for bounds in [chrome, dock, window.find("drawer-heading").bounds()] {
+                assert!(
+                    window.painted_quads().into_iter().any(|quad| {
+                        quad.background.as_solid() == Some(tokens.surface_container_high)
+                            && (quad.bounds.left().as_f32() / scale - bounds.left().as_f32()).abs()
+                                < 1.
+                            && (quad.bounds.top().as_f32() / scale - bounds.top().as_f32()).abs()
+                                < 1.
+                            && (quad.bounds.size.width.as_f32() / scale
+                                - bounds.size.width.as_f32())
+                            .abs()
+                                < 1.
+                            && (quad.bounds.size.height.as_f32() / scale
+                                - bounds.size.height.as_f32())
+                            .abs()
+                                < 1.
+                    }),
+                    "chrome role missing for {bounds:?} at rem {rem}",
+                );
+            }
+            for id in ["navigator-heading", "drawer-heading"] {
+                let heading = window.find(id).bounds();
+                assert_eq!(heading.top(), dock.top(), "{id} top at rem {rem}");
+                assert_eq!(heading.bottom(), dock.bottom(), "{id} bottom at rem {rem}");
+            }
+        });
+    }
+}
+
+#[gpui_kit::test]
 fn navigation_empty_root_selects_and_retains_full_workspace_on_return(cx: &mut TestAppContext) {
     let (root, calls, visual) = navigation_app(cx, false);
     root.read_with(visual, |root, _| assert!(root.selected.is_none()));
@@ -417,7 +489,27 @@ fn workspace_chrome_title_tracks_the_active_workspace_rename(cx: &mut TestAppCon
         window.click("first", cx);
     });
     settle(&root, visual);
+    let project_name = root.read_with(visual, |root, cx| {
+        let navigator = root.navigator.as_ref().unwrap().read(cx);
+        let active = navigator.active_workspace().unwrap();
+        navigator
+            .projects()
+            .iter()
+            .find(|project| {
+                project
+                    .workspaces
+                    .iter()
+                    .any(|workspace| &workspace.id == active)
+            })
+            .unwrap()
+            .display_name
+            .clone()
+    });
     visual.update(|window, cx| {
+        assert_eq!(
+            window.find("chrome-project").label(),
+            Some(project_name.as_str())
+        );
         assert_eq!(window.find("chrome-title").label(), Some("First"));
         window.click("workspace-menu-first", cx);
         window.render_frame(cx);

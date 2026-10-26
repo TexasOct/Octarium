@@ -1,7 +1,57 @@
-use super::super::{ShellLabels, ShellSlots, ShellView};
-use super::support::Child;
-use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, TestAppContext};
+use gpui_kit::{AppContext as _, TestAppContext, test::TestWindowExt as _};
+
+use super::{
+    super::{ShellLabels, ShellSlots, ShellView},
+    support::Child,
+};
+
+#[gpui_kit::test]
+fn root_keyboard_path_keeps_settings_and_retained_focus_after_hydration(cx: &mut TestAppContext) {
+    use std::{cell::Cell, rc::Rc};
+
+    use super::super::ShellAction;
+    let (view, cx) = super::support::bare_shell(cx);
+    let opened = Rc::new(Cell::new(false));
+    let sink = opened.clone();
+    let _subscription = cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, action: &ShellAction, _| {
+            if matches!(action, ShellAction::OpenSettings) {
+                sink.set(true);
+            }
+        })
+    });
+    let (focus, navigator, center) = view.read_with(cx, |view, _| {
+        (
+            view.focus.clone(),
+            view.slots.navigator.entity_id(),
+            view.slots.center.entity_id(),
+        )
+    });
+    view.update(cx, |view, cx| {
+        view.hydrate_slots(view.slots.clone(), cx);
+        view.set_chrome_project(Some("A real project".into()), cx);
+        view.set_chrome_title("A real workspace".into(), cx);
+    });
+    cx.update(|window, cx| {
+        focus.focus(window, cx);
+        window.render_frame(cx);
+        for _ in 0..8 {
+            if window.find("open-settings").focused() == Some(true) {
+                break;
+            }
+            window.press("tab", cx);
+            window.render_frame(cx);
+        }
+        assert_eq!(window.find("open-settings").focused(), Some(true));
+        window.press("enter", cx);
+    });
+    assert!(opened.get());
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.focus, focus);
+        assert_eq!(view.slots.navigator.entity_id(), navigator);
+        assert_eq!(view.slots.center.entity_id(), center);
+    });
+}
 
 #[gpui_kit::test]
 fn retained_slots_survive_drawer_toggle(cx: &mut TestAppContext) {

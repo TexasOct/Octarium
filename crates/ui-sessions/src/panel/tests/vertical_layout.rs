@@ -4,26 +4,22 @@
 //! follow. This module keeps the window fixed and changes the panel's own
 //! allocated pane instead, so it pins the two behaviours the panel owns:
 //!
-//! * the retained transcript composition keys off the panel's actual bounds,
-//!   not the window viewport, and a geometry-only change re-composes without
-//!   reshaping or reparsing the source; and
-//! * header, notices, widgets and composer stay in one vertical stack, so a
-//!   growing notice or composer shrinks the stream instead of pushing the
-//!   composer controls out of the pane.
+//! * the retained transcript composition keys off the panel's actual bounds, not the window
+//!   viewport, and a geometry-only change re-composes without reshaping or reparsing the source;
+//!   and
+//! * header, notices, widgets and composer stay in one vertical stack, so a growing notice or
+//!   composer shrinks the stream instead of pushing the composer controls out of the pane.
 //!
 //! They mount the production panel inside the stock `Root` and drive it through
 //! real window frames; they do not open a native window.
 
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
-use gpui_kit::component::StyledExt as _;
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AppContext as _, Bounds, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, Render, ScrollDelta, Size, Styled as _, TestAppContext,
-    TestSupportExt as _, VisualTestContext, Window, div, point, px, size,
+    TestSupportExt as _, VisualTestContext, Window, component::StyledExt as _, div, point,
+    prelude::FluentBuilder as _, px, size, test::TestWindowExt as _,
 };
 
 use super::{SessionPanel, SessionResource, activate, message, paint, seed, summary};
@@ -209,28 +205,31 @@ fn composer_growth_in_a_short_pane_shrinks_the_stream(cx: &mut TestAppContext) {
     let (root, _presentation_source, _resource, panel, cx) =
         setup(cx, size(px(1180.), px(420.)), 20);
     activate(&panel, true, cx);
-    settle(&panel, cx);
-
-    let wide_composer =
-        cx.update(|window, _| window.find("session-composer-column").bounds().size.height);
-    let wide_stream = stream_viewport(&panel, cx).size.height;
-
-    // A narrow pane wraps the composer toolbar onto more rows, which grows the
-    // composer; the stream must absorb that growth rather than the pane.
     set_pane(&root, 220., 420., cx);
     settle(&panel, cx);
 
-    let narrow_composer =
+    let initial_composer =
         cx.update(|window, _| window.find("session-composer-column").bounds().size.height);
-    let narrow_stream = stream_viewport(&panel, cx).size.height;
+    let initial_stream = stream_viewport(&panel, cx).size.height;
+
+    // The compact icon toolbar need not wrap. Grow the actual retained editor
+    // while keeping the same short pane; the stream must absorb that growth.
+    panel.update_in(cx, |panel, window, cx| {
+        panel.set_composer_value("A retained multiline draft\n".repeat(12), window, cx);
+    });
+    settle(&panel, cx);
+
+    let grown_composer =
+        cx.update(|window, _| window.find("session-composer-column").bounds().size.height);
+    let grown_stream = stream_viewport(&panel, cx).size.height;
 
     assert!(
-        narrow_composer > wide_composer,
-        "the composer must grow when its toolbar wraps: {wide_composer:?} -> {narrow_composer:?}"
+        grown_composer > initial_composer,
+        "the editor must actually grow: {initial_composer:?} -> {grown_composer:?}"
     );
     assert!(
-        narrow_stream < wide_stream,
-        "composer growth must shrink the stream: {wide_stream:?} -> {narrow_stream:?}"
+        grown_stream < initial_stream,
+        "composer growth must shrink the stream: {initial_stream:?} -> {grown_stream:?}"
     );
 
     cx.update(|window, _| {

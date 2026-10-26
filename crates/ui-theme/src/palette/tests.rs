@@ -1,8 +1,9 @@
+use std::collections::{HashMap, HashSet};
+
+use gpui_kit::component::{ThemeConfig, ThemeMode, ThemeSet};
+
 use super::{color_key_bytes, color_key_len, theme_set_value};
 use crate::preset::{ThemePreset, ThemePresetExt};
-use gpui_kit::component::ThemeMode;
-use gpui_kit::component::{ThemeConfig, ThemeSet};
-use std::collections::{HashMap, HashSet};
 
 fn parsed_themes() -> Vec<ThemeConfig> {
     serde_json::from_value::<ThemeSet>(theme_set_value())
@@ -42,45 +43,37 @@ fn color_key_rule_preserves_compounds_and_dotted_segments() {
 }
 
 #[test]
-fn wire_matches_sixteen_theme_output() {
-    // FNV-1a snapshots of the complete Value JSON. Per-theme snapshots cover
-    // the palettes; the set snapshot also covers metadata and ordering.
-    fn fingerprint(value: &serde_json::Value) -> u64 {
-        serde_json::to_string(value)
-            .unwrap()
-            .bytes()
-            .fold(0xcbf29ce484222325, |hash, byte| {
-                (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
-            })
-    }
+fn quiet_preserves_preset_primary_identity_and_mixes_opaque_containers() {
     let expected = [
-        0x420a0cb9e5babfe0, // Teal Light
-        0x045af32fc88bf3e1, // Teal Dark
-        0xa0327a080f56d5ba, // Cyan Light
-        0x9a14b7949875abef, // Cyan Dark
-        0x2ed0a7006489547d, // Blue Light
-        0x3b1afb3037d3b24d, // Blue Dark
-        0xcc61122057025c4a, // Indigo Light
-        0x51566be12314a061, // Indigo Dark
-        0x2d63ba5488eb20bd, // Violet Light
-        0xe1826b27763adefa, // Violet Dark
-        0xd712902d598b5e30, // Rose Light
-        0xc87157b41b1ed69b, // Rose Dark
-        0x1d9c8619cd0ca167, // Amber Light
-        0xe1e329538dc178e9, // Amber Dark
-        0x0e9d3019be401d12, // Green Light
-        0x473e296feffef43b, // Green Dark
+        ("Teal", "#006A6A", "#4FD8D8"),
+        ("Cyan", "#006781", "#55D6F5"),
+        ("Blue", "#405F91", "#AAC7FF"),
+        ("Indigo", "#505F79", "#B9C7E4"),
+        ("Violet", "#6750A4", "#CFBCFF"),
+        ("Rose", "#8C4A60", "#FFB0CB"),
+        ("Amber", "#8B5000", "#FFB86E"),
+        ("Green", "#386A20", "#9CD67D"),
     ];
     let raw = theme_set_value();
     let themes = raw["themes"].as_array().unwrap();
-    assert_eq!(themes.len(), expected.len());
-    assert_eq!(
-        (
-            themes.iter().map(fingerprint).collect::<Vec<_>>(),
-            fingerprint(&raw)
-        ),
-        (expected.to_vec(), 0x888542e796d6016d)
-    );
+    assert_eq!(themes.len(), expected.len() * 2);
+    for (ix, (label, light, dark)) in expected.into_iter().enumerate() {
+        for (offset, mode, primary, pane, alpha) in [
+            (0, "Light", light, "#FAFBFC", 0.12),
+            (1, "Dark", dark, "#1A1D22", 0.17),
+        ] {
+            let theme = &themes[ix * 2 + offset];
+            assert_eq!(theme["name"], format!("MiniPi Material {label} {mode}"));
+            let colors = &theme["colors"];
+            assert_eq!(colors["primary.background"], primary);
+            assert_eq!(colors["button.primary.background"], primary);
+            assert_eq!(colors["accent.foreground"], primary);
+            assert_eq!(
+                parse_hex(colors["accent.background"].as_str().unwrap()),
+                composite(primary, pane, alpha)
+            );
+        }
+    }
 }
 
 #[test]
@@ -108,9 +101,9 @@ fn wire_preserves_fixed_shape_types_order_and_gpui_defaults() {
             assert!(value["mono_font.size"].as_number().unwrap().is_f64());
             assert_eq!(value["font.size"].as_f64(), Some(14.0));
             assert_eq!(value["mono_font.size"].as_f64(), Some(12.0));
-            assert_eq!(value["radius"].as_u64(), Some(8));
-            assert_eq!(value["radius.lg"].as_u64(), Some(8));
-            assert_eq!(value["shadow"].as_bool(), Some(true));
+            assert_eq!(value["radius"].as_u64(), Some(6));
+            assert_eq!(value["radius.lg"].as_u64(), Some(12));
+            assert_eq!(value["shadow"].as_bool(), Some(false));
             assert!(value.get("font").is_none());
             assert!(value.get("font.family").is_none());
             assert!(value.get("mono_font.family").is_none());
@@ -119,8 +112,12 @@ fn wire_preserves_fixed_shape_types_order_and_gpui_defaults() {
             let colors = value["colors"].as_object().unwrap();
             assert_eq!(colors.len(), 127);
             assert!(colors.values().all(|color| color.as_str().is_some()));
-            assert_eq!(colors["tab.background"], "#00000000");
-            assert_eq!(colors["scrollbar.background"], "#00000000");
+            // Only the modal scrim may retain transparency, never a paint surface.
+            for (role, color) in colors {
+                if role != "overlay" {
+                    assert_eq!(color.as_str().unwrap().len(), 7, "{role} must be opaque");
+                }
+            }
             assert_eq!(
                 colors["overlay"],
                 if mode.is_dark() {
@@ -133,9 +130,9 @@ fn wire_preserves_fixed_shape_types_order_and_gpui_defaults() {
             assert_eq!(config.mode, mode);
             assert_eq!(config.font_size, Some(14.0));
             assert_eq!(config.mono_font_size, Some(12.0));
-            assert_eq!(config.radius, Some(8));
-            assert_eq!(config.radius_lg, Some(8));
-            assert_eq!(config.shadow, Some(true));
+            assert_eq!(config.radius, Some(6));
+            assert_eq!(config.radius_lg, Some(12));
+            assert_eq!(config.shadow, Some(false));
             assert!(config.font_family.is_none());
             assert!(config.mono_font_family.is_none());
             assert!(config.highlight.is_none());
@@ -219,7 +216,7 @@ fn core_text_and_status_pairs_meet_contrast_targets() {
             );
         }
 
-        let surface = colors["background"].as_str().unwrap();
+        let surface = colors["list.background"].as_str().unwrap();
         for role in ["success", "warning", "danger", "info"] {
             let foreground = colors
                 .get(&format!("{role}.background"))
@@ -285,7 +282,7 @@ fn presets_have_documented_unique_seeds_and_independent_status_colors() {
 }
 
 #[test]
-fn neutral_surfaces_keep_the_same_tonal_hierarchy_for_every_preset() {
+fn quiet_neutrals_match_preview_for_every_preset() {
     let raw = theme_set_value();
     let mut light_neutrals = HashSet::new();
     let mut dark_neutrals = HashSet::new();
@@ -298,25 +295,40 @@ fn neutral_surfaces_keep_the_same_tonal_hierarchy_for_every_preset() {
         let raised = colors["popover.background"].as_str().unwrap();
         let foreground = colors["foreground"].as_str().unwrap();
         let neutral_key = [background, sidebar, surface, raised].join(":");
-        let luminances = [background, sidebar, surface, raised]
-            .map(parse_hex)
-            .map(luminance);
-
-        if theme["mode"].as_str().unwrap() == ThemeMode::Dark.name() {
+        let expected = if theme["mode"] == ThemeMode::Dark.name() {
             dark_neutrals.insert(neutral_key);
-            assert!(luminances[0] < 0.01, "dark canvas must remain near-black");
+            [
+                "#121418", "#171A1F", "#1A1D22", "#1E2126", "#1F232A", "#282D35", "#303640",
+                "#353C46", "#2B3139", "#E4E8EF", "#A9B2C1",
+            ]
         } else {
             light_neutrals.insert(neutral_key);
-            assert!(
-                luminances[0] > 0.75,
-                "light canvas must remain a light low-chroma tone"
-            );
+            [
+                "#E5E9EF", "#F1F3F5", "#FAFBFC", "#F5F6F8", "#F1F3F6", "#EBEDF1", "#E4E7EC",
+                "#D5DAE1", "#E4E8ED", "#252A32", "#5C6573",
+            ]
+        };
+        for (role, expected) in [
+            "background",
+            "sidebar.background",
+            "list.background",
+            "popover.background",
+            "muted.background",
+            "tab.active.background",
+            "list.hover.background",
+            "border",
+            "sidebar.border",
+            "foreground",
+            "muted.foreground",
+        ]
+        .into_iter()
+        .zip(expected)
+        {
+            assert_eq!(colors[role], expected, "{} {role}", theme["name"]);
         }
-        assert!(
-            luminances.windows(2).all(|pair| pair[0] < pair[1]),
-            "{} must progress from canvas to raised surface",
-            theme["name"].as_str().unwrap()
-        );
+        assert_eq!(colors["tab_bar.background"], colors["popover.background"]);
+        assert_eq!(colors["title_bar.background"], colors["popover.background"]);
+        assert_ne!(colors["tab.active.background"], colors["accent.background"]);
         for role in [sidebar, surface, raised] {
             assert!(contrast(foreground, role) >= 4.5);
         }
@@ -324,6 +336,86 @@ fn neutral_surfaces_keep_the_same_tonal_hierarchy_for_every_preset() {
 
     assert_eq!(light_neutrals.len(), 1);
     assert_eq!(dark_neutrals.len(), 1);
+}
+
+#[test]
+fn material_projection_keeps_opaque_surfaces_and_status_containers() {
+    use gpui_kit::{Hsla, Rgba, component::Theme};
+    fn assert_color(actual: Hsla, expected: &str) {
+        let actual = Rgba::from(actual);
+        let expected = parse_hex(expected);
+        for (actual, expected) in [actual.r, actual.g, actual.b].into_iter().zip(expected) {
+            assert!((actual * 255.0 - f32::from(expected)).abs() < 0.01);
+        }
+        assert_eq!(actual.a, 1.0);
+    }
+    for config in parsed_themes() {
+        let colors = config.colors.clone();
+        let mut theme = Theme::default();
+        theme.apply_config(&std::rc::Rc::new(config));
+        let tokens = crate::MaterialTokens::from_theme(&theme);
+        let rgb = |color: Hsla| {
+            let color = Rgba::from(color);
+            [color.r, color.g, color.b].map(|value| (value * 255.).round() as u8)
+        };
+        assert_eq!(tokens.question_surface.a, 1.);
+        let separation = contrast_rgb(rgb(tokens.question_surface), rgb(tokens.surface));
+        let minimum = if tokens.surface.l < tokens.on_surface.l {
+            1.5
+        } else {
+            1.22
+        };
+        assert!(
+            separation >= minimum,
+            "user card must remain distinct from the pane: {separation}"
+        );
+        assert!(
+            contrast_rgb(rgb(tokens.on_surface), rgb(tokens.question_surface)) >= 4.5,
+            "stronger card fill must retain readable message text"
+        );
+        for (actual, expected) in [
+            (tokens.outer_canvas, colors.background.as_ref().unwrap()),
+            (tokens.surface, colors.list.as_ref().unwrap()),
+            (
+                tokens.surface_container_low,
+                colors.sidebar.as_ref().unwrap(),
+            ),
+            (tokens.surface_container, colors.muted.as_ref().unwrap()),
+            (
+                tokens.surface_container_high,
+                colors.popover.as_ref().unwrap(),
+            ),
+        ] {
+            assert_color(actual, expected.as_str());
+        }
+        for (container, foreground) in [
+            (tokens.info_container, tokens.tertiary),
+            (tokens.warning_container, tokens.warning),
+            (tokens.error_container, tokens.error),
+        ] {
+            assert_eq!(container.a, 1.0);
+            let rgb = |color: Hsla| {
+                let color = Rgba::from(color);
+                [color.r, color.g, color.b].map(|v| (v * 255.0).round() as u8)
+            };
+            assert!(contrast_rgb(rgb(foreground), rgb(container)) >= 4.5);
+        }
+    }
+}
+
+#[test]
+fn quiet_shape_roles_preserve_containment_and_legacy_panel() {
+    use gpui_kit::px;
+
+    use crate::shape;
+    assert_eq!(shape::CONTROL, px(6.0));
+    assert_eq!(shape::INPUT, px(10.0));
+    assert_eq!(shape::MESSAGE, shape::INPUT);
+    assert_eq!(shape::WINDOW, px(12.0));
+    assert_eq!(shape::DIALOG, shape::WINDOW);
+    assert_eq!(shape::PANEL, px(8.0));
+    assert_eq!(shape::SEGMENTED_CONTAINER - px(3.0), shape::SEGMENTED_ITEM);
+    assert!(shape::CONTROL < shape::INPUT && shape::INPUT < shape::DIALOG);
 }
 
 fn contrast(foreground: &str, background: &str) -> f64 {

@@ -1,7 +1,10 @@
+use std::{
+    cell::Cell,
+    sync::mpsc,
+    time::{Duration, Instant},
+};
+
 use super::{CloseFlushOutcome, finalize_close_writers, spawn_writer_retirement};
-use std::cell::Cell;
-use std::sync::mpsc;
-use std::time::{Duration, Instant};
 
 struct RetirementWindow;
 

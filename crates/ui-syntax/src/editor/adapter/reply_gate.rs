@@ -1,5 +1,4 @@
 //! Single-job parser reply control for deterministic retained-owner tests only.
-use super::{ScopeDocument, mpsc};
 use std::{
     future::{Future, poll_fn},
     path::PathBuf,
@@ -9,6 +8,8 @@ use std::{
     },
     task::{Poll, Waker},
 };
+
+use super::{ScopeDocument, mpsc};
 
 type Reply = Result<Option<Arc<ScopeDocument>>, String>;
 pub(super) type ReplyFuture = std::pin::Pin<Box<dyn Future<Output = Reply>>>;

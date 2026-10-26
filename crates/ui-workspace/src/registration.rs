@@ -1,8 +1,10 @@
 //! Neutral retained panel registration at the application/workspace boundary.
 use std::{collections::HashMap, sync::Arc};
 
-use gpui_kit::AppContext as _;
-use gpui_kit::component::dock::{BasePanelView, NodeId};
+use gpui_kit::{
+    AppContext as _,
+    component::dock::{BasePanelView, NodeId},
+};
 use minipi_domain::workspace::WorkspaceTabKey;
 pub(crate) mod placeholder;
 

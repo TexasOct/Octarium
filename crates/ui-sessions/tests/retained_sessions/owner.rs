@@ -1,3 +1,9 @@
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
 use minipi_api::{BackendId, Capabilities, CommandResult, WorkspaceKey};
 use minipi_backend::{
     backend::{LocalBackend, LocalBackendConfig, LocalBackendWorker, allocate_service_id},
@@ -6,12 +12,9 @@ use minipi_backend::{
     sessions::service::{RuntimeAdapter, RuntimeService, WorkerSpawner},
     workspaces::WorkspaceRegistryAdapter,
 };
-use minipi_domain::workspace::{WorkspaceDefinition, WorkspaceId};
-use minipi_domain::{RuntimeState, SessionId, SessionSummary};
-use std::{
-    path::{Path, PathBuf},
-    sync::{Arc, Mutex},
-    time::Duration,
+use minipi_domain::{
+    RuntimeState, SessionId, SessionSummary,
+    workspace::{WorkspaceDefinition, WorkspaceId},
 };
 
 #[derive(Default)]

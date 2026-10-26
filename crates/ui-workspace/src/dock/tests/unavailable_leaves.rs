@@ -1,16 +1,18 @@
 //! Saved unavailable leaves close by their exact mounted identity.
+use gpui_kit::{TestAppContext, component::dock::PanelState};
+
 use crate::dock::WorkspaceDockHandle;
-use gpui_kit::TestAppContext;
-use gpui_kit::component::dock::PanelState;
 
 #[gpui_kit::test]
 fn unavailable_saved_keys_per_name_locale_and_identity_preflight(cx: &mut TestAppContext) {
-    use crate::dock::presentation::{PlaceholderPresentation, PresentationLabels};
+    use std::sync::{Arc, Mutex};
+
     use gpui_kit::{
         component::dock::{DockPlacement, InsertTarget, PaneRef, PanelInfo},
         test::TestWindowExt as _,
     };
-    use std::sync::{Arc, Mutex};
+
+    use crate::dock::presentation::{PlaceholderPresentation, PresentationLabels};
     fn formatter(
         locale: crate::domain::settings::locale::SupportedLocale,
     ) -> Arc<crate::dock::presentation::UnavailableTitleFormatter> {
@@ -189,11 +191,12 @@ fn unavailable_saved_keys_per_name_locale_and_identity_preflight(cx: &mut TestAp
 
 #[gpui_kit::test]
 fn restored_duplicate_unavailable_close_preserves_exact_target(cx: &mut TestAppContext) {
+    use std::sync::{Arc, Mutex};
+
     use gpui_kit::{
         component::dock::{DockPlacement, PanelInfo},
         test::TestWindowExt as _,
     };
-    use std::sync::{Arc, Mutex};
     cx.update(|cx| {
         gpui_kit::init(cx);
         crate::theme::register_themes(cx);

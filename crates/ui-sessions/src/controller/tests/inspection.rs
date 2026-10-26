@@ -1,6 +1,7 @@
+use minipi_domain::session::subagents::{SubagentEvent, SubagentInspectRequest, SubagentSnapshot};
+
 use super::*;
 use crate::controller::InspectionDispatchState;
-use minipi_domain::session::subagents::{SubagentEvent, SubagentInspectRequest, SubagentSnapshot};
 mod observation;
 
 fn live_generation(probe: &Probe, id: &SessionId) -> Option<u64> {
@@ -882,8 +883,9 @@ fn final_dispatch_rechecks_registration_barrier(cx: &mut TestAppContext) {
 fn backend_inspection_uses_typed_dispatch_and_original_completion_without_legacy_jobs(
     cx: &mut TestAppContext,
 ) {
-    use super::super::typed_client::tests::CommandBackend;
     use minipi_api::{Command, CommandResult};
+
+    use super::super::typed_client::tests::CommandBackend;
     let backend = CommandBackend::new(8);
     let (probe, cx) = super::probe_with_backend(cx, backend.clone(), backend.workspace.clone());
     let id = SessionId::new("backend-inspection");
@@ -931,8 +933,9 @@ fn backend_inspection_uses_typed_dispatch_and_original_completion_without_legacy
 
 #[gpui_kit::test]
 fn backend_inspection_deadline_completion_preserves_ui_drafts(cx: &mut TestAppContext) {
-    use super::super::typed_client::tests::CommandBackend;
     use minipi_api::{BackendError, Command, CommandResult, ErrorCode};
+
+    use super::super::typed_client::tests::CommandBackend;
     let backend = CommandBackend::new(8);
     let (probe, cx) = super::probe_with_backend(cx, backend.clone(), backend.workspace.clone());
     let id = SessionId::new("backend-inspection-timeout");

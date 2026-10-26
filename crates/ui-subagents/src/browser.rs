@@ -1,16 +1,19 @@
 //! A workspace-scoped conversation selector. Each tree retains its own owning session.
-use crate::{SubagentPlacement, SubagentsSurface, WorkspaceBrowserActions, theme};
-use gpui_kit::AppContext as _;
-use gpui_kit::component::IndexPath;
-use gpui_kit::component::StyledExt as _;
-use gpui_kit::component::select::{SelectEvent, SelectItem, SelectState};
 use gpui_kit::{
-    Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    TestSupportExt as _, Window, div, px,
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    TestSupportExt as _, Window,
+    component::{
+        IndexPath, Sizable as _, StyledExt as _,
+        select::{SelectEvent, SelectItem, SelectState},
+    },
+    div,
+    prelude::FluentBuilder as _,
 };
 use minipi_domain::{SessionId, settings::locale::SupportedLocale};
 use minipi_i18n::{I18n, message::MessageId};
+
+use crate::{SubagentPlacement, SubagentsSurface, WorkspaceBrowserActions, theme};
 
 #[derive(Clone, PartialEq, Eq)]
 struct ConversationChoice {
@@ -169,7 +172,8 @@ impl SubagentsBrowser {
         for source in &self.sources {
             if let Some(surface) = &source.surface {
                 surface.update(cx, |surface, cx| {
-                    surface.set_browser_group(self.scope.is_none(), cx)
+                    surface.set_browser_group(self.scope.is_none(), cx);
+                    surface.set_origin_title(source.title.clone(), cx);
                 });
             }
         }
@@ -301,18 +305,21 @@ impl Render for SubagentsBrowser {
                     .v_flex()
                     .w_full()
                     .min_w_0()
-                    .child(
-                        div()
-                            .id("sa-conversation-title")
-                            .test_support()
-                            .p(theme::spacing::SM)
-                            .text_size(px(12.))
-                            .bg(tokens.surface_container_low)
-                            .truncate()
-                            .role(gpui_kit::Role::Label)
-                            .aria_value(source.title.clone())
-                            .child(source.title.lines().collect::<Vec<_>>().join(" ")),
-                    )
+                    .when(self.sources.len() > 1, |group| {
+                        group.child(
+                            div()
+                                .id("sa-conversation-title")
+                                .test_support()
+                                .p(theme::spacing::SM)
+                                .text_size(theme::typography::INTERFACE_SECONDARY.size)
+                                .line_height(theme::typography::INTERFACE_SECONDARY.line_height)
+                                .bg(tokens.surface_container_low)
+                                .truncate()
+                                .role(gpui_kit::Role::Label)
+                                .aria_value(source.title.clone())
+                                .child(source.title.lines().collect::<Vec<_>>().join(" ")),
+                        )
+                    })
                     .child(surface.clone());
                 body = body.child(group);
             }
@@ -324,32 +331,68 @@ impl Render for SubagentsBrowser {
             }
         }
         let split = self.split_cards;
-        let mut toolbar = div()
+        let task_surfaces = self
+            .sources
+            .iter()
+            .filter(|source| self.scope.as_ref().is_none_or(|scope| scope == &source.id))
+            .filter_map(|source| source.surface.clone())
+            .collect::<Vec<_>>();
+        let full_tree = !task_surfaces.is_empty()
+            && task_surfaces
+                .iter()
+                .all(|surface| surface.read(cx).full_tree);
+        let tree_choice: Option<crate::controls::TreeChoice> =
+            (!task_surfaces.is_empty()).then(|| {
+                (
+                    full_tree,
+                    std::rc::Rc::new(move |window: &mut Window, cx: &mut gpui_kit::App| {
+                        for surface in &task_surfaces {
+                            surface.update(cx, |surface, cx| {
+                                surface.set_full_tree(!full_tree, window, cx);
+                            });
+                        }
+                    }) as std::rc::Rc<dyn Fn(&mut Window, &mut gpui_kit::App)>,
+                )
+            });
+        let selector = div()
+            .id("sa-browser-scope")
+            .test_support()
+            .h_flex()
+            .items_center()
+            .flex_1()
+            .min_w_0()
+            .child(
+                minipi_component::selector::select(
+                    "sa-conversation-selector",
+                    &self.selector,
+                    self.i18n.tr(MessageId::SubagentsConversation, &[]),
+                    cx,
+                )
+                .small()
+                .h(theme::typography::INTERFACE_CONTROL_HEIGHT)
+                .px_2()
+                .text_size(theme::typography::INTERFACE_PRIMARY.size)
+                .line_height(theme::typography::INTERFACE_PRIMARY.line_height)
+                .text_color(tokens.on_surface_variant)
+                .placeholder(self.i18n.tr(MessageId::SubagentsOwnerUnavailable, &[]))
+                .accessibility_label(self.i18n.tr(MessageId::SubagentsConversation, &[])),
+            );
+        let toolbar = div()
             .id("sa-browser-toolbar")
             .test_support()
             .h_flex()
             .items_center()
             .flex_shrink_0()
             .min_w_0()
-            .p(theme::spacing::SM)
-            .gap(theme::spacing::SM);
-        toolbar = toolbar
-            .child(
-                div().flex_1().min_w_0().child(
-                    minipi_component::selector::select(
-                        "sa-conversation-selector",
-                        &self.selector,
-                        self.i18n.tr(MessageId::SubagentsConversation, &[]),
-                        cx,
-                    )
-                    .placeholder(self.i18n.tr(MessageId::SubagentsOwnerUnavailable, &[]))
-                    .accessibility_label(self.i18n.tr(MessageId::SubagentsConversation, &[])),
-                ),
-            )
-            .child(crate::controls::workspace_placement_controls(
+            .p_4()
+            .bg(tokens.surface)
+            .gap(theme::spacing::XS)
+            .child(selector)
+            .child(crate::controls::workspace_placement_menu(
                 self.header.placement,
                 self.header.owner.clone(),
                 cx,
+                tree_choice,
             ));
         if !split {
             return div()
@@ -359,6 +402,7 @@ impl Render for SubagentsBrowser {
                 .size_full()
                 .min_h_0()
                 .min_w_0()
+                .bg(tokens.surface_container_high)
                 .child(toolbar)
                 .child(body);
         }

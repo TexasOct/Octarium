@@ -1,7 +1,8 @@
 //! Production authority and stock Root controls over the real local Backend.
+use minipi_api::commands::{ModelChoice, PromptMode, ThinkingChoice};
+
 use super::*;
 use crate::SessionsHandle;
-use minipi_api::commands::{ModelChoice, PromptMode, ThinkingChoice};
 
 impl Fixture {
     /// The same opaque production owner used by workspace; Backend/worker stays

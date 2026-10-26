@@ -1,6 +1,144 @@
 //! Production Root keyboard and geometry controls; no synthetic buffer rows.
+use gpui_kit::{Styled as _, px, size, test::TestWindowExt as _};
+
 use super::{TestAppContext, activate, paint, setup};
-use gpui_kit::{px, size, test::TestWindowExt as _};
+
+#[gpui_kit::test]
+fn quiet_composer_owns_an_opaque_input_surface_without_clipping_focus(cx: &mut TestAppContext) {
+    let (_, _, cx) = setup(cx, 0);
+    cx.update(|_, cx| crate::theme::register_themes(cx));
+    for appearance in [
+        crate::theme::AppearancePreference::Light,
+        crate::theme::AppearancePreference::Dark,
+    ] {
+        cx.update(|window, cx| {
+            crate::theme::apply_theme(crate::theme::ThemePreset::Teal, appearance, window, cx);
+            let tokens = crate::theme::MaterialTokens::current(cx);
+            let mut frame = super::super::composer::composer_input_frame(&tokens);
+            let mut unclipped = gpui_kit::div();
+            let style = frame.style();
+            assert_eq!(style.background, Some(tokens.surface_container.into()));
+            assert_eq!(tokens.surface_container.a, 1.);
+            assert_eq!(style.border_color, Some(tokens.outline_variant));
+            assert_eq!(tokens.outline_variant.a, 1.);
+            assert_eq!(
+                style.corner_radii.top_left,
+                Some(crate::theme::shape::INPUT.into())
+            );
+            assert_eq!(style.overflow, unclipped.style().overflow);
+            assert!(style.box_shadow.is_none());
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn toolbar_keeps_one_row_inside_the_shared_reading_column(cx: &mut TestAppContext) {
+    let (_, panel, cx) = setup(cx, 2);
+    activate(&panel, true, cx);
+    let mut toolbar_heights = Vec::new();
+    for width in [2400., 560., 2400.] {
+        cx.simulate_resize(size(px(width), px(900.)));
+        for _ in 0..4 {
+            paint(&panel, cx);
+        }
+        cx.update(|window, _| {
+            let frame = window.find("session-composer-column").bounds();
+            let reading = window.find("session-reading-column-0").bounds();
+            assert_eq!(frame.origin.x, reading.origin.x);
+            assert_eq!(frame.size.width, reading.size.width);
+            let input = window.find("session-composer-input").bounds();
+            let toolbar = window.find("session-composer-toolbar").bounds();
+            let send = window.find("session-composer-send").bounds();
+            let attach = window.find("session-attach-images").bounds();
+            assert!(input.bottom() <= toolbar.top());
+            for control in [send, attach] {
+                assert!(control.left() >= toolbar.left());
+                assert!(control.right() <= toolbar.right());
+                assert!(control.top() >= toolbar.top());
+                assert!(control.bottom() <= toolbar.bottom());
+            }
+            assert!(toolbar.bottom() < frame.bottom());
+            toolbar_heights.push(toolbar.size.height);
+        });
+    }
+    assert_eq!(toolbar_heights[1], toolbar_heights[0]);
+    assert_eq!(toolbar_heights[0], toolbar_heights[2]);
+}
+
+#[gpui_kit::test]
+fn long_model_and_factual_context_keep_toolbar_lanes_inside_both_appearances(
+    cx: &mut TestAppContext,
+) {
+    let (mut source, resource, panel, cx) = super::setup_source(cx, 0);
+    let name = "A long model name with extended capabilities and a shared provider identity";
+    source.resource.settings.local = Some(crate::pi::protocol::decode_selection(
+        serde_json::json!({
+            "sessionId":"session-probe",
+            "model":{"provider":"alpha","id":"shared","name":name,"reasoning":true,"contextWindow":100000},
+            "thinkingLevel":"xhigh"
+        })
+    ).unwrap());
+    source.resource.settings.levels = vec![crate::pi::protocol::ThinkingLevel::Xhigh];
+    source.resource.settings.levels_model = Some(
+        crate::pi::protocol::decode_model(
+            serde_json::json!({"provider":"alpha","id":"shared","name":name,"reasoning":true}),
+        )
+        .unwrap()
+        .identity(),
+    );
+    source.resource.conversation_mut().context_tokens = Some(28000);
+    source.publish(&resource, cx);
+    activate(&panel, true, cx);
+    cx.update(|_, cx| crate::theme::register_themes(cx));
+    let editor = panel.read_with(cx, |panel, _| panel.composer_state.composer.clone());
+    for appearance in [
+        crate::theme::AppearancePreference::Light,
+        crate::theme::AppearancePreference::Dark,
+    ] {
+        cx.update(|window, cx| {
+            crate::theme::apply_theme(crate::theme::ThemePreset::Teal, appearance, window, cx);
+        });
+        for width in [2400., 560., 2400.] {
+            cx.simulate_resize(size(px(width), px(900.)));
+            for _ in 0..4 {
+                paint(&panel, cx);
+            }
+            cx.update(|window, _| {
+                let toolbar = window.find("session-composer-toolbar").bounds();
+                let model = window.find("session-model-context");
+                assert!(
+                    model
+                        .label()
+                        .is_some_and(|label| label.contains(name) && label.contains("alpha"))
+                );
+                assert!(
+                    model.bounds().size.width <= gpui_kit::rems(11.25).to_pixels(window.rem_size())
+                );
+                for id in [
+                    "session-model-context",
+                    "session-thinking-level",
+                    "session-attach-images",
+                    "session-context-usage",
+                    "session-composer-send",
+                ] {
+                    let control = window.find(id).bounds();
+                    assert!(control.left() >= toolbar.left(), "{id} left");
+                    assert!(control.right() <= toolbar.right(), "{id} right");
+                    assert!(control.top() >= toolbar.top(), "{id} top");
+                    assert!(control.bottom() <= toolbar.bottom(), "{id} bottom");
+                }
+                let context = window.find("session-context-usage").bounds();
+                let send = window.find("session-composer-send").bounds();
+                assert!(context.right() <= send.left());
+                assert_eq!(context.center().y, send.center().y);
+            });
+            assert_eq!(
+                editor.entity_id(),
+                panel.read_with(cx, |panel, _| panel.composer_state.composer.entity_id())
+            );
+        }
+    }
+}
 
 #[gpui_kit::test]
 fn visible_frame_padding_acquires_the_retained_content_sized_editor(cx: &mut TestAppContext) {
@@ -51,7 +189,11 @@ fn newline_growth_caps_scrolls_and_shrinks_without_replacing_editor(cx: &mut Tes
         window.click(target.clone(), cx);
         window.input("first", cx);
         let initial = window.find(target.clone()).bounds().size.height;
-        assert_eq!(initial, crate::theme::sizing::TEXTAREA_HEIGHT);
+        assert_eq!(
+            initial,
+            super::super::composer::COMPOSER_MIN_HEIGHT.to_pixels(window.rem_size())
+        );
+        assert!(initial < crate::theme::sizing::TEXTAREA_HEIGHT);
         for _ in 0..6 {
             window.press("shift-enter", cx);
         }
@@ -137,5 +279,121 @@ fn long_tokens_reflow_at_real_pane_width_without_mutating_source(cx: &mut TestAp
         }
         assert!(heights[1] > heights[0]);
         assert_eq!(heights[0], heights[2]);
+    }
+}
+
+#[gpui_kit::test]
+fn quiet_initial_height_and_toolbar_insets_survive_short_multiline_panes(cx: &mut TestAppContext) {
+    let (_, panel, cx) = setup(cx, 0);
+    activate(&panel, true, cx);
+    cx.simulate_resize(size(px(1120.), px(400.)));
+    for _ in 0..4 {
+        paint(&panel, cx);
+    }
+    let editor = panel.read_with(cx, |panel, _| panel.composer_state.composer.clone());
+    let target = gpui_kit::ElementId::from(("input", editor.entity_id()));
+    cx.update(|window, cx| {
+        let frame = window.find("session-composer-column").bounds();
+        let input = window.find(target.clone()).bounds();
+        let toolbar = window.find("session-composer-toolbar").bounds();
+        let send = window.find("session-composer-send").bounds();
+        assert_eq!(
+            input.size.height,
+            gpui_kit::rems(5.5).to_pixels(window.rem_size())
+        );
+        let first_line = editor.read(cx).input_bounds();
+        assert!(first_line.top() - frame.top() <= px(16.));
+        assert!(first_line.top() > frame.top());
+        assert!(send.top() - toolbar.top() >= px(4.));
+        assert!(toolbar.bottom() - send.bottom() >= px(4.));
+        assert!(
+            frame.size.height <= px(144.),
+            "comfortable initial frame: {frame:?}"
+        );
+        window.click(target.clone(), cx);
+        window.input("first\nsecond\nthird\nfourth\nfifth", cx);
+        let grown = window.find(target.clone()).bounds();
+        assert!(grown.size.height > input.size.height);
+        assert!(grown.size.height <= px(240.));
+        let frame = window.find("session-composer-column").bounds();
+        let send = window.find("session-composer-send").bounds();
+        assert!(send.top() >= grown.bottom());
+        assert!(send.bottom() < frame.bottom());
+        assert!(frame.bottom() <= window.viewport_size().height);
+        assert_eq!(
+            editor.read(cx).value(),
+            "first\nsecond\nthird\nfourth\nfifth"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn preview_blank_and_single_line_have_readable_writing_and_toolbar_bounds(cx: &mut TestAppContext) {
+    let (_, panel, cx) = setup(cx, 0);
+    activate(&panel, true, cx);
+    let editor = panel.read_with(cx, |panel, _| panel.composer_state.composer.clone());
+    for rem in [16., 20.] {
+        cx.update(|window, cx| {
+            gpui_kit::component::Theme::global_mut(cx).font_size = px(rem);
+            window.set_rem_size(px(rem));
+            cx.notify(panel.entity_id());
+        });
+        cx.simulate_resize(size(px(1120.), px(400.)));
+        for text in ["", "写下你的问题 A readable single line"] {
+            cx.update(|window, cx| {
+                editor.update(cx, |state, cx| state.set_value(text, window, cx))
+            });
+            for _ in 0..4 {
+                paint(&panel, cx);
+            }
+            cx.update(|window, cx| {
+                let frame = window.find("session-composer-column").bounds();
+                let input = window.find("session-composer-input").bounds();
+                let toolbar = window.find("session-composer-toolbar").bounds();
+                let send = window.find("session-composer-send").bounds();
+                let attach = window.find("session-attach-images").bounds();
+                assert_eq!(send.size.height, px(rem * 2.));
+                assert_eq!(send.size.width, px(rem * 2.));
+                assert_eq!(attach.size.height, send.size.height);
+                assert_eq!(attach.size.width, px(rem * 1.75));
+                assert_eq!(
+                    window
+                        .find("session-composer-send-icon")
+                        .bounds()
+                        .size
+                        .height,
+                    px(rem * 1.125)
+                );
+                assert_eq!(
+                    window.viewport_size().height - frame.bottom(),
+                    px(rem * 1.25)
+                );
+                assert_eq!(
+                    window.find("session-model-value").bounds().size.height,
+                    px(rem * 1.25)
+                );
+                assert_eq!(
+                    window.find("session-thinking-value").bounds().size.height,
+                    px(rem * 1.25)
+                );
+                assert_eq!(
+                    window.find("session-thinking-icon").bounds().size.height,
+                    px(rem)
+                );
+                assert_eq!(toolbar.bottom() - send.bottom(), px(rem * 0.5));
+                assert!(
+                    input.size.height >= px(5.5 * rem),
+                    "writing area must exceed the old 4rem frame"
+                );
+                assert!(frame.size.height >= px(110. * rem / 16.));
+                assert!(frame.size.height <= px(144. * rem / 16.));
+                assert!(input.bottom() <= toolbar.top());
+                assert!(send.bottom() < frame.bottom());
+                assert!(frame.bottom() <= window.viewport_size().height);
+                let first = editor.read(cx).input_bounds();
+                assert!(first.top() - frame.top() >= px(8.));
+                assert!(first.top() - frame.top() <= px(16. * rem / 16.));
+            });
+        }
     }
 }

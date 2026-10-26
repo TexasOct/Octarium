@@ -1,26 +1,22 @@
 //! One retained session surface, transferred between workspace hosts.
-use crate::{
-    domain::SessionId,
-    i18n::{
-        I18n,
-        message::{MessageId, UiValue},
-    },
-    theme,
-};
-use gpui_kit::AppContext as _;
-use gpui_kit::base::SelectableText;
-use gpui_kit::component::{
-    Disableable as _, Icon, IconName, StyledExt as _,
-    button::{ButtonCustomVariant, ButtonVariants as _},
-};
-use gpui_kit::prelude::FluentBuilder as _;
+use std::{collections::HashSet, rc::Rc, time::Duration};
+
 use gpui_kit::{
-    Animation, AnimationExt as _, App, Bounds, Context, Entity, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, TestSupportExt as _,
-    Transformation, Window, canvas, div, fill, linear, percentage, point, px, size,
+    Animation, AnimationExt as _, App, AppContext as _, Bounds, Context, Entity, FocusHandle,
+    Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
+    TestSupportExt as _, Transformation, Window,
+    base::SelectableText,
+    canvas,
+    component::{
+        Disableable as _, Icon, IconName, StyledExt as _,
+        button::{ButtonCustomVariant, ButtonVariants as _},
+    },
+    div, fill, linear, percentage, point,
+    prelude::FluentBuilder as _,
+    px, size,
 };
-use minipi_component::controls::icon_action;
+use minipi_component::{controls::icon_action, menu::DropdownMenu as _};
 use minipi_domain::{
     session::subagents::{
         SubagentInspection, SubagentInspectionRequest, SubagentInspectionTarget, SubagentSnapshot,
@@ -31,24 +27,34 @@ use minipi_domain::{
 use minipi_ui_sessions::{
     InspectionDispatchState, SessionObservation, SubagentInspectionSink, WeakSessionsHandle,
 };
-use std::{collections::HashSet, rc::Rc, time::Duration};
+
+use crate::{
+    domain::SessionId,
+    i18n::{
+        I18n,
+        message::{MessageId, UiValue},
+    },
+    theme,
+};
 mod control;
 mod details;
 mod model;
 #[cfg(test)]
 mod tests;
 mod tree;
-use minipi_domain::session::subagents::observation::{
-    ObservationFreshness, ObservationIdentity, ObservationInspection, ObservationSnapshot,
+#[cfg(test)]
+use minipi_domain::session::subagents::observation::ObservationIdentity;
+use minipi_domain::{
+    session::subagents::observation::{
+        ObservationFreshness, ObservationInspection, ObservationSnapshot,
+    },
+    workspace::AgentIdentity,
 };
-use minipi_domain::workspace::AgentIdentity;
 use model::{DetailTab, Row};
 
-// M3 Dock children: 10 px margin + 1 px guide + 8 px padding.
-const TREE_ADVANCE: f32 = 19.;
-// The reference has a 52px minimum; its 50px selector plus 2px
-// top/bottom row padding measures 54px in the browser.
-const ROW_HEIGHT: f32 = 54.;
+// Base-rem geometry shared by tree rows and grouped scroll reservation.
+const TREE_ADVANCE: f32 = 16.;
+const ROW_HEIGHT: f32 = 60.;
 
 pub struct SubagentsSurface {
     id: SessionId,
@@ -63,6 +69,7 @@ pub struct SubagentsSurface {
     selected: Option<Row>,
     request: Option<SubagentInspectionRequest>,
     reply: Option<SubagentInspection>,
+    child_observables: model::ChildObservables,
     observed_reply: Option<ObservationInspection>,
     failure: Option<String>,
     loading: bool,
@@ -70,6 +77,8 @@ pub struct SubagentsSurface {
     focus: FocusHandle,
     scroll: ScrollHandle,
     detail_scroll: ScrollHandle,
+    task_expanded: bool,
+    pub(crate) full_tree: bool,
     child_transcript: Entity<crate::stream::canonical::ChildTranscript>,
     i18n: I18n,
     _observation: Option<Subscription>,
@@ -77,6 +86,7 @@ pub struct SubagentsSurface {
     agent: Option<control::AgentViewState>,
     open_agent: Option<OpenAgentSink>,
     browser_group: bool,
+    origin_title: Option<String>,
     detail_dirty: bool,
     inspection_suspended: bool,
     refresh_scheduled: bool,
@@ -121,9 +131,45 @@ impl SubagentsSurface {
             cx.notify();
         }
     }
+    pub(crate) fn set_origin_title(&mut self, title: String, cx: &mut Context<Self>) {
+        if self.origin_title.as_ref() != Some(&title) {
+            self.origin_title = Some(title);
+            cx.notify();
+        }
+    }
+    pub(crate) fn set_full_tree(
+        &mut self,
+        full_tree: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.full_tree == full_tree {
+            return;
+        }
+        let identity = self
+            .selected
+            .as_ref()
+            .and_then(|row| self.row_identity(row));
+        self.full_tree = full_tree;
+        if !full_tree && self.selected.is_some() {
+            let replacement = self
+                .display_rows()
+                .into_iter()
+                .find(|row| identity.is_some() && self.row_identity(row) == identity);
+            if let Some(row) = replacement {
+                self.selected = Some(row);
+            } else {
+                self.close_inspection(cx);
+                self.focus.focus(window, cx);
+            }
+        }
+        cx.notify();
+    }
     pub(crate) fn browser_group_height(&self) -> Option<f32> {
-        let rows = self.rows(&self.collapsed).len();
-        (rows > 0).then(|| (rows as f32 * ROW_HEIGHT + 40.).clamp(100., 620.))
+        let rows = self.display_rows().len();
+        (rows > 0).then(|| {
+            (rows as f32 * ROW_HEIGHT + rows.saturating_sub(1) as f32 * 8. + 56.).clamp(120., 620.)
+        })
     }
 
     pub fn new(
@@ -152,6 +198,7 @@ impl SubagentsSurface {
             selected: None,
             request: None,
             reply: None,
+            child_observables: model::ChildObservables::default(),
             observed_reply: None,
             failure: None,
             loading: false,
@@ -159,6 +206,8 @@ impl SubagentsSurface {
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             detail_scroll: ScrollHandle::new(),
+            task_expanded: false,
+            full_tree: false,
             child_transcript: cx.new(crate::stream::canonical::ChildTranscript::new),
             i18n: I18n::new(locale),
             _observation: Some(observation),
@@ -166,6 +215,7 @@ impl SubagentsSurface {
             agent: None,
             open_agent: None,
             browser_group: false,
+            origin_title: None,
             detail_dirty: false,
             inspection_suspended: false,
             refresh_scheduled: false,
@@ -247,7 +297,7 @@ impl SubagentsSurface {
         self.inspection_suspended = true;
         self.cancel_deferred(cx);
         self.selected = None;
-        self.reply = None;
+        self.replace_reply(None);
         self.observed_reply = None;
         self.loading = false;
         self.failure = None;
@@ -351,7 +401,7 @@ impl SubagentsSurface {
                 };
                 if let Some(reply) = received {
                     if self.reply.as_ref() != Some(&reply) {
-                        self.reply = Some(reply);
+                        self.replace_reply(Some(reply));
                     }
                     self.loading = false;
                     self.failure = None;
@@ -469,8 +519,20 @@ impl SubagentsSurface {
         let reply = self.reply.clone();
         let observed = self.observed_reply.clone();
         self.inspect(row, cx);
-        self.reply = reply;
+        self.replace_reply(reply);
         self.observed_reply = observed;
+    }
+
+    fn replace_reply(&mut self, reply: Option<SubagentInspection>) {
+        if self.reply.as_ref().and_then(|reply| reply.history.as_ref())
+            != reply.as_ref().and_then(|reply| reply.history.as_ref())
+        {
+            self.child_observables = reply
+                .as_ref()
+                .map(model::child_observables)
+                .unwrap_or_default();
+        }
+        self.reply = reply;
     }
 
     fn inspect(&mut self, row: Row, cx: &mut Context<Self>) {
@@ -493,7 +555,8 @@ impl SubagentsSurface {
         });
         self.selected = Some(row.clone());
         if !preserve {
-            self.reply = None;
+            self.task_expanded = false;
+            self.replace_reply(None);
             self.observed_reply = None;
         }
         self.failure = None;
@@ -518,7 +581,7 @@ impl SubagentsSurface {
             });
             if let Some(history) = history {
                 let reply = model::saved_inspection(&history, target.clone());
-                self.reply = Some(model::adapt_inspection(&reply));
+                self.replace_reply(Some(model::adapt_inspection(&reply)));
                 self.observed_reply = Some(reply);
                 self.loading = false;
                 self.stale = true;
@@ -537,7 +600,7 @@ impl SubagentsSurface {
                 })
             });
             if let Some(reply) = retained {
-                self.reply = Some(model::adapt_inspection(&reply));
+                self.replace_reply(Some(model::adapt_inspection(&reply)));
                 self.observed_reply = Some(reply);
             } else {
                 self.failure = Some("NotRunning".into());
@@ -620,7 +683,19 @@ impl SubagentsSurface {
             .and_then(|reply| model::source(reply, tab))
     }
     fn rows(&self, collapsed: &HashSet<String>) -> Vec<Row> {
-        model::inventory_rows(self.snapshot.as_ref(), self.observed.as_ref(), collapsed)
+        model::inventory_rows_with_tree(
+            self.snapshot.as_ref(),
+            self.observed.as_ref(),
+            collapsed,
+            self.full_tree,
+        )
+    }
+    fn display_rows(&self) -> Vec<Row> {
+        if self.full_tree {
+            self.rows(&self.collapsed)
+        } else {
+            model::task_rows(self.rows(&HashSet::new()))
+        }
     }
 }
 fn state_message(state: SubagentState) -> MessageId {
@@ -652,8 +727,83 @@ impl Render for SubagentsSurface {
             return self.render_agent(window, cx).into_any_element();
         }
         let tokens = theme::MaterialTokens::current(cx);
-        let rows = self.rows(&self.collapsed);
-        let mut tree = div().v_flex().min_w_0();
+        let rows = self.display_rows();
+        let inventory = model::inventory_rows(
+            self.snapshot.as_ref(),
+            self.observed.as_ref(),
+            &HashSet::new(),
+        );
+        let count = model::task_count(&inventory);
+        let heading = self.i18n.tr(
+            MessageId::SubagentsTasksCount,
+            &[("count", UiValue::Unsigned(count as u64))],
+        );
+        let total = self.i18n.tr(
+            MessageId::SubagentsTaskCount,
+            &[("count", UiValue::Unsigned(count as u64))],
+        );
+        let tree_label = self.text(if self.full_tree {
+            MessageId::SubagentsTaskList
+        } else {
+            MessageId::SubagentsFullTree
+        });
+        let menu_owner = cx.weak_entity();
+        let mut tree = div().v_flex().min_w_0().child(
+            div()
+                .id("sa-task-heading")
+                .test_support()
+                .aria_label(heading)
+                .h_flex()
+                .flex_wrap()
+                .items_center()
+                .gap(theme::spacing::XS)
+                .min_w_0()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(theme::typography::INTERFACE_PRIMARY.size)
+                        .line_height(theme::typography::INTERFACE_PRIMARY.line_height)
+                        .text_color(tokens.on_surface_variant)
+                        .child(self.text(MessageId::SubagentsTask)),
+                )
+                .child(
+                    div()
+                        .id("sa-task-count")
+                        .test_support()
+                        .aria_label(total.clone())
+                        .text_size(theme::typography::INTERFACE_SECONDARY.size)
+                        .text_color(tokens.on_surface_variant)
+                        .child(total),
+                )
+                .when(self.origin_title.is_none(), |heading| {
+                    heading.child(
+                        minipi_component::controls::quiet_action("sa-full-tree")
+                            .icon(IconName::Ellipsis)
+                            .tooltip(tree_label.clone())
+                            .accessibility_label(tree_label.clone())
+                            .dropdown_menu(move |menu, _, _| {
+                                let owner = menu_owner.clone();
+                                menu.item(
+                                    gpui_kit::component::menu::PopupMenuItem::new(
+                                        tree_label.clone(),
+                                    )
+                                    .on_click(
+                                        move |_, window, cx| {
+                                            let _ = owner.update(cx, |surface, cx| {
+                                                surface.set_full_tree(
+                                                    !surface.full_tree,
+                                                    window,
+                                                    cx,
+                                                );
+                                            });
+                                        },
+                                    ),
+                                )
+                            }),
+                    )
+                }),
+        );
         if rows.is_empty() {
             tree = if self.protocol_error.is_some() {
                 tree.child(self.text(MessageId::SubagentsSnapshotUnavailable))
@@ -664,18 +814,13 @@ impl Render for SubagentsSurface {
                 ))
             };
         }
-        let select_gap = if window.viewport_size().width <= px(1100.) {
-            theme::spacing::XS
-        } else {
-            theme::spacing::SM
-        };
         for (index, row) in rows.into_iter().enumerate() {
             let separate_root = index > 0 && row.depth == 0;
             tree = tree.child(
                 div()
                     .min_w_0()
-                    .when(separate_root, |wrapper| wrapper.mt(theme::spacing::XS))
-                    .child(self.render_row(row, select_gap, cx)),
+                    .when(separate_root, |wrapper| wrapper.mt_2())
+                    .child(self.render_row(row, cx)),
             );
         }
         if let Some(snapshot) = &self.observed {
@@ -749,7 +894,8 @@ impl Render for SubagentsSurface {
             .min_h_0()
             .track_focus(&self.focus)
             .text_color(tokens.on_surface)
-            .text_size(px(13.))
+            .text_size(theme::typography::INTERFACE_PRIMARY.size)
+            .line_height(theme::typography::INTERFACE_PRIMARY.line_height)
             .child(
                 div()
                     .id("sa-tree-scroll")
@@ -761,12 +907,13 @@ impl Render for SubagentsSurface {
                     })
                     .when(self.browser_group, |tree| {
                         tree.flex_none()
-                            .h(px(self.browser_group_height().unwrap_or(100.)))
+                            .h(window.rem_size()
+                                * (self.browser_group_height().unwrap_or(100.) / 16.))
                     })
                     .min_w_0()
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
-                    .p(theme::spacing::MD)
+                    .p_4()
                     .child(tree),
             )
             .when_some(inspector, |root, inspector| root.child(inspector))

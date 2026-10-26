@@ -1,7 +1,8 @@
 //! Original navigator folder validation, executed by the caller's background job.
+use std::path::PathBuf;
+
 use minipi_backend::workspaces::registry::ProjectIdExt as _;
 use minipi_domain::workspace::{ProjectId, ProjectMetadata};
-use std::path::PathBuf;
 
 /// Owns only the chosen path. Construction performs no filesystem work.
 pub struct ProjectValidationJob {

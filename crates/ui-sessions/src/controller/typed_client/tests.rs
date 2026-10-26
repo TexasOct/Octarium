@@ -1,8 +1,12 @@
-use super::{ClientObservation, CommandOwner, TypedSessionClient};
-use crate::domain::{
-    SessionId,
-    workspace::{ProjectId, WorkspaceDefinition, WorkspaceId},
+use std::{
+    num::NonZeroUsize,
+    path::Path,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
 };
+
 use minipi_api::{
     Backend, BackendError, BackendHandle, BackendId, BackendSnapshot, Cancellation, Capabilities,
     Command, CommandResult, ErrorCode, LocalLifetimePolicy, Query, QueryResult, RequestHandle,
@@ -16,13 +20,11 @@ use minipi_api::{
     },
     snapshots::RegistrySnapshot,
 };
-use std::{
-    num::NonZeroUsize,
-    path::Path,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
-    },
+
+use super::{ClientObservation, CommandOwner, TypedSessionClient};
+use crate::domain::{
+    SessionId,
+    workspace::{ProjectId, WorkspaceDefinition, WorkspaceId},
 };
 
 #[test]

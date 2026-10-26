@@ -1,11 +1,16 @@
-use super::supervisor::{EventSender, RuntimeEvent};
-use crate::pi::protocol::JsonlDecoder;
-use std::io::{self, Write};
 #[cfg(unix)]
 use std::os::fd::AsRawFd;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::TrySendError;
-use std::thread;
+use std::{
+    io::{self, Write},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc::TrySendError,
+    },
+    thread,
+};
+
+use super::supervisor::{EventSender, RuntimeEvent};
+use crate::pi::protocol::JsonlDecoder;
 
 #[cfg(unix)]
 pub(super) fn set_nonblocking(pipe: &impl AsRawFd) -> io::Result<()> {

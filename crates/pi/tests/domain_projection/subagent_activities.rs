@@ -1,8 +1,12 @@
-use minipi_domain::session::activity::{ActivityKind, ActivityState};
-use minipi_domain::session::conversation::{HistoryApplyMode, TimelineItem};
-use minipi_domain::session::projection::*;
-use minipi_pi::history::entry::decode_history_batch;
-use minipi_pi::protocol::{PiEvent, normalize_message};
+use minipi_domain::session::{
+    activity::{ActivityKind, ActivityState},
+    conversation::{HistoryApplyMode, TimelineItem},
+    projection::*,
+};
+use minipi_pi::{
+    history::entry::decode_history_batch,
+    protocol::{PiEvent, normalize_message},
+};
 use serde_json::json;
 
 #[test]

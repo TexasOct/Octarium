@@ -1,14 +1,19 @@
 //! Initial preflight and late replacement over the actual current Kit tree.
-use crate::close::Target;
-use crate::{HostScope, PanelKey, PanelRegistration, PanelRegistry};
-use gpui_kit::component::dock::{
-    BasePanelView, DockArea, DockLayout, DockPlacement, PaneNode, PaneRef, PanelInfo, PanelState,
-};
-use gpui_kit::{App, Axis, Entity, px};
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
 };
+
+use gpui_kit::{
+    App, Axis, Entity,
+    component::dock::{
+        BasePanelView, DockArea, DockLayout, DockPlacement, PaneNode, PaneRef, PanelInfo,
+        PanelState,
+    },
+    px,
+};
+
+use crate::{HostScope, PanelKey, PanelRegistration, PanelRegistry, close::Target};
 
 /// Original validated saved-slot correlation. A key alone cannot recreate it.
 #[derive(Clone)]

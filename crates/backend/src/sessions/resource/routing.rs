@@ -1,5 +1,7 @@
-use super::{ClosePhase, EventRejection, RoutedEvent, SessionResource};
-use super::{DecodedRecord, PiEvent, RuntimeEvent, RuntimeEventKind, RuntimeState, SessionId};
+use super::{
+    ClosePhase, DecodedRecord, EventRejection, PiEvent, RoutedEvent, RuntimeEvent,
+    RuntimeEventKind, RuntimeState, SessionId, SessionResource,
+};
 use crate::domain::{ActivityState, ConversationPhase, DiagnosticOrigin};
 
 impl SessionResource {
@@ -119,6 +121,7 @@ impl SessionResource {
             // A background session raises its badge; the foreground session does not.
             self.summary.unread_activity = !self.presentation.is_active();
         }
+        self.observe_tool_clock(&pi_event, now);
         let source_len = self.conversation.timeline.len();
         let generation = self.runtime_generation();
         match &pi_event {
@@ -223,6 +226,7 @@ impl SessionResource {
     }
 
     pub fn note_exit(&mut self, code: Option<i32>) {
+        self.omit_running_tool_timings();
         self.conversation.subagent_observation.disconnect();
         self.conversation.subagents = None;
         self.conversation.subagent_inspections.clear();
@@ -253,6 +257,95 @@ impl SessionResource {
         self.transcript_revision.retire();
         if self.conversation.finish_work(std::time::Instant::now()) {
             self.transcript_revision.sources += 1;
+        }
+    }
+
+    /// Omit unfinished observations at confirmed terminal boundaries. A stop
+    /// request alone is not a completion; no fabricated end time is recorded.
+    pub(super) fn omit_running_tool_timings(&mut self) {
+        use minipi_domain::session::activity::ActivityTiming;
+        self.conversation
+            .tool_timings
+            .retain(|_, observed| !matches!(observed.timing, ActivityTiming::Running { .. }));
+        for observed in self.tool_clocks.values_mut() {
+            if observed
+                .as_ref()
+                .is_some_and(|value| matches!(value.timing, ActivityTiming::Running { .. }))
+            {
+                *observed = None;
+            }
+        }
+    }
+
+    fn observe_tool_clock(&mut self, event: &PiEvent, now: std::time::Instant) {
+        use minipi_domain::session::activity::{ActivityTiming, ObservedToolTiming};
+        let (id, name, start) = match event {
+            PiEvent::ToolStart {
+                tool_call_id,
+                tool_name,
+                ..
+            } => (tool_call_id, tool_name, true),
+            PiEvent::ToolEnd {
+                tool_call_id,
+                tool_name,
+                ..
+            } => (tool_call_id, tool_name, false),
+            PiEvent::AgentSettled => {
+                self.omit_running_tool_timings();
+                return;
+            }
+            PiEvent::MessageEnd { message } if message.was_aborted() => {
+                self.omit_running_tool_timings();
+                return;
+            }
+            _ => return,
+        };
+        // Only an attached runtime can establish local event observations.
+        if !self.runtime.attached {
+            return;
+        }
+        use std::collections::btree_map::Entry;
+        match self.tool_clocks.entry(id.clone()) {
+            Entry::Vacant(entry) => {
+                // A reused ID from an earlier generation cannot borrow its
+                // completed value or safely identify a new transcript row.
+                let observed =
+                    (start && !self.conversation.tool_timings.contains_key(id)).then(|| {
+                        ObservedToolTiming {
+                            tool_name: name.clone(),
+                            timing: ActivityTiming::Running { started_at: now },
+                        }
+                    });
+                entry.insert(observed);
+            }
+            Entry::Occupied(mut entry) => {
+                // History reconciliation may have invalidated this identity.
+                // A delayed/duplicate completion must not resurrect its value.
+                if !self.conversation.tool_timings.contains_key(id) {
+                    *entry.get_mut() = None;
+                }
+                if let Some(observed) = entry.get_mut() {
+                    if observed.tool_name != *name
+                        || (start && matches!(observed.timing, ActivityTiming::Completed { .. }))
+                    {
+                        // No attempt sequence exists: duplicate vs ID reuse is
+                        // ambiguous after completion, so omit rather than lie.
+                        *entry.get_mut() = None;
+                    } else if !start && let ActivityTiming::Running { started_at } = observed.timing
+                    {
+                        observed.timing = ActivityTiming::Completed {
+                            elapsed: now.saturating_duration_since(started_at),
+                        };
+                    }
+                }
+            }
+        }
+        if let Some(observed) = self.tool_clocks.get(id).and_then(Option::as_ref) {
+            self.conversation
+                .tool_timings
+                .insert(id.clone(), observed.clone());
+        } else {
+            self.conversation.tool_timings.remove(id);
         }
     }
 

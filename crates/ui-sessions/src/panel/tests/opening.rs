@@ -1,8 +1,8 @@
-use super::{TestAppContext, activate, paint, setup_source, setup_with_source};
-use crate::domain::{HistoryApplyMode, SessionId};
-use crate::i18n::message::MessageId;
 use gpui_kit::test::TestWindowExt as _;
 use serde_json::json;
+
+use super::{TestAppContext, activate, paint, setup_source, setup_with_source};
+use crate::domain::{HistoryApplyMode, SessionId};
 
 #[gpui_kit::test]
 fn asynchronous_saved_history_first_paints_tail_and_refresh_preserves_paused_reader(
@@ -94,7 +94,6 @@ fn composer_omits_last_known_for_recorded_and_detached_settings_in_both_locales(
     ] {
         panel.update_in(cx, |p, window, cx| p.set_locale(locale, window, cx));
         paint(&panel, cx);
-        let high = panel.read_with(cx, |p, _| p.text(MessageId::SessionThinkingHigh));
         cx.update(|window, _| {
             // The composer has no Last Known footer: none of the deprecated
             // footer selectors exist, regardless of locale.
@@ -107,7 +106,7 @@ fn composer_omits_last_known_for_recorded_and_detached_settings_in_both_locales(
             let thinking_control = window.find("session-thinking-level");
             let thinking = thinking_control.label().unwrap_or_default();
             assert!(
-                thinking.contains(&high),
+                thinking.contains("High"),
                 "displayed thinking choice in {locale:?}: {thinking}"
             );
         });

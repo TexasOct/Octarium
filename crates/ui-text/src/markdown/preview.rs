@@ -1,6 +1,7 @@
 //! Immutable Files-only diagram capability; conversational Markdown never receives it.
-use gpui_kit::{Image, ParentElement, Styled, StyledImage};
 use std::{collections::HashMap, sync::Arc};
+
+use gpui_kit::{Image, ParentElement, Styled, StyledImage};
 #[derive(Clone)]
 pub enum DiagramResult {
     Ready {
@@ -20,6 +21,9 @@ impl PreparedPreview {
         self.0.get(source)
     }
     pub fn render(&self, source: &str) -> gpui_kit::Div {
+        self.render_with_appearance(source, false)
+    }
+    pub(super) fn render_with_appearance(&self, source: &str, dark: bool) -> gpui_kit::Div {
         match self.get(source) {
             Some(DiagramResult::Ready {
                 image,
@@ -35,9 +39,11 @@ impl PreparedPreview {
             Some(DiagramResult::Failed(error)) => {
                 gpui_kit::div()
                     .child(error.clone())
-                    .child(super::super::retained_text::render(
+                    .child(super::code::CodeText::new(
                         "mermaid-source".into(),
                         gpui_kit::SharedString::from(source.to_owned()),
+                        Some("mermaid".into()),
+                        dark,
                     ))
             }
             None => gpui_kit::div().child(gpui_kit::component::spinner::Spinner::new()),

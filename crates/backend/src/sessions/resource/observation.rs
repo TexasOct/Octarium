@@ -1,10 +1,11 @@
 //! Presentation adoption after a client validates its Backend cursor and scope.
-use super::{RuntimeSlot, SessionResource};
-use crate::pi::protocol::{AvailableModel, ModelIdentity, SelectionSnapshot, ThinkingLevel};
 use minipi_api::{
     BackendError, ErrorCode,
     snapshots::{Selection, SessionSnapshot, SettingsSnapshot},
 };
+
+use super::{RuntimeSlot, SessionResource};
+use crate::pi::protocol::{AvailableModel, ModelIdentity, SelectionSnapshot, ThinkingLevel};
 
 impl SessionResource {
     /// Adopt authoritative facts without running a reducer or changing local

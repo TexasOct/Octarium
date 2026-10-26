@@ -1,4 +1,3 @@
-use super::{CompletionWake, Wait};
 use std::{
     future::Future,
     pin::Pin,
@@ -8,6 +7,8 @@ use std::{
     },
     task::{Context, Wake, Waker},
 };
+
+use super::{CompletionWake, Wait};
 struct Counter(AtomicUsize);
 impl Wake for Counter {
     fn wake(self: Arc<Self>) {

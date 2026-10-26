@@ -19,6 +19,8 @@
 //! production text actually used. This observes the real app-owned seam without
 //! touching the maintained AST, the Base renderer or the source mapping.
 
+use std::panic::Location;
+
 #[cfg(test)]
 use gpui_kit::StyledText;
 #[cfg(test)]
@@ -29,7 +31,6 @@ use gpui_kit::{
     AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
     LayoutId, Pixels, Window,
 };
-use std::panic::Location;
 
 /// One text root's resolved layout inputs for a frame.
 ///
@@ -103,9 +104,7 @@ pub(crate) fn shape_lines(
     window: &mut Window,
     cx: &mut App,
 ) -> ShapedText {
-    use gpui_kit::AvailableSpace;
-    use gpui_kit::Refineable as _;
-    use gpui_kit::SharedString;
+    use gpui_kit::{AvailableSpace, Refineable as _, SharedString};
 
     let mut styled = StyledText::new(SharedString::from(text.to_owned()));
     window.with_rem_size(Some(root.rem_size), |window| {

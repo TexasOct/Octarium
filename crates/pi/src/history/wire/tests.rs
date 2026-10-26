@@ -1,5 +1,6 @@
-use super::*;
 use serde_json::json;
+
+use super::*;
 
 #[test]
 fn header_version_retains_legacy_default_and_unsigned_policy() {

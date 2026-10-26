@@ -1,6 +1,6 @@
+use gpui_kit::{AppContext as _, TestAppContext, component::dock::PanelInfo};
+
 use super::*;
-use gpui_kit::component::dock::PanelInfo;
-use gpui_kit::{AppContext as _, TestAppContext};
 
 #[gpui_kit::test]
 fn future_leaf_retains_exact_payload_and_focus(cx: &mut TestAppContext) {

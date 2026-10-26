@@ -1,5 +1,6 @@
-use super::{SessionSettings, SettingsFailureKind, SettingsStage};
 use std::time::Instant;
+
+use super::{SessionSettings, SettingsFailureKind, SettingsStage};
 #[test]
 fn only_successful_explicit_current_context_recovers_uncertain_failure() {
     for kind in [

@@ -1,5 +1,6 @@
-use super::*;
 use minipi_api::{CommandResult, identity::RuntimeLease};
+
+use super::*;
 
 fn idle(h: &mut Harness, name: &str) -> (minipi_api::SessionKey, RuntimeLease) {
     let key = open_and_attach(h, name);

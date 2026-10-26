@@ -1,9 +1,10 @@
 //! Exercise the production AppView bridge by clicking painted Stream links.
-use super::*;
-use minipi_domain::workspace::{WorkspaceFileId, WorkspaceId};
-use minipi_ui_files::client::Wake;
-use minipi_ui_files::client::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+use minipi_domain::workspace::{WorkspaceFileId, WorkspaceId};
+use minipi_ui_files::client::{Wake, *};
+
+use super::*;
 
 struct Factory(Arc<AtomicUsize>);
 struct Resolve(WorkspaceFileId);

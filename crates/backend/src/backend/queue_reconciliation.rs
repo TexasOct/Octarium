@@ -2,13 +2,17 @@
 //!
 //! This ledger never owns a transport ID or extends an observer deadline. Host
 //! correlation and physical process evidence remain RuntimeService's job.
-use std::collections::{HashMap, VecDeque};
-use std::hash::{Hash, Hasher};
-use std::time::Instant;
+use std::{
+    collections::{HashMap, VecDeque},
+    hash::{Hash, Hasher},
+    time::Instant,
+};
 
-use minipi_api::commands::QueuePayload;
-use minipi_api::identity::{QueueItemId, RequestId, RuntimeLease};
-use minipi_api::{BackendError, ErrorCode};
+use minipi_api::{
+    BackendError, ErrorCode,
+    commands::QueuePayload,
+    identity::{QueueItemId, RequestId, RuntimeLease},
+};
 
 /// Match the existing retained queue observer count, with a separate budget.
 const MAX_RESERVATIONS: usize = super::OUTCOME_CAPACITY;

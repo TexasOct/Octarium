@@ -1,10 +1,14 @@
 //! Retained neutral Dock ownership. The supplied area keeps its renderer and callbacks.
-use crate::registration::PanelRegistry;
-use gpui_kit::component::dock::{BasePanelView, DockArea, DockAreaState};
-use gpui_kit::{AnyView, App, Entity, Window};
+use std::sync::Arc;
+
+use gpui_kit::{
+    AnyView, App, Entity, Window,
+    component::dock::{BasePanelView, DockArea, DockAreaState},
+};
 pub use material::{MaterialCallbacks, MaterialIntent};
 use minipi_domain::workspace::WorkspaceTabKey;
-use std::sync::Arc;
+
+use crate::registration::PanelRegistry;
 pub mod material;
 pub mod presentation;
 
@@ -294,12 +298,13 @@ impl WorkspaceDockHandle {
 fn terminal_slots_from_state(
     state: &DockAreaState,
 ) -> std::collections::HashMap<minipi_domain::workspace::WorkspaceTerminalId, bool> {
+    use std::collections::HashMap;
+
     use gpui_kit::component::dock::{PanelInfo, PanelState};
     use minipi_domain::workspace::{
         DecodedPanelPayload, TERMINAL_PANEL_NAME, WorkspacePanelPayload, WorkspaceTerminalId,
         decode_panel_payload,
     };
-    use std::collections::HashMap;
     fn visit(node: &PanelState, active: bool, slots: &mut HashMap<WorkspaceTerminalId, bool>) {
         if let PanelInfo::Panel(payload) = &node.info {
             if node.panel_name == TERMINAL_PANEL_NAME

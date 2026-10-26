@@ -1,19 +1,22 @@
 //! Retained compatibility wrapper over GPUI's public virtual ListState.
-use gpui_kit::TestSupportExt as _;
-use gpui_kit::component::button::ButtonVariants as _;
-use gpui_kit::component::scroll::{ScrollableElement as _, ScrollableMask, ScrollbarHandle};
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _};
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{
-    AnyElement, App, Axis, Bounds, Context, Entity, FollowMode, IntoElement, ListAlignment,
-    ListOffset, ListState, ParentElement as _, Pixels, Point, Role, SharedString, Size,
-    Styled as _, Window, div, list, px,
-};
-use gpui_kit::{InteractiveElement as _, StatefulInteractiveElement as _};
-use std::ops::Range;
 use std::{
     cell::{Cell, RefCell},
+    ops::Range,
     rc::Rc,
+};
+
+use gpui_kit::{
+    AnyElement, App, Axis, Bounds, Context, Entity, FollowMode, InteractiveElement as _,
+    IntoElement, ListAlignment, ListOffset, ListState, ParentElement as _, Pixels, Point, Role,
+    SharedString, Size, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    component::{
+        ActiveTheme as _, Disableable as _, IconName, Sizable as _,
+        button::ButtonVariants as _,
+        scroll::{ScrollableElement as _, ScrollableMask, ScrollbarHandle},
+    },
+    div, list,
+    prelude::FluentBuilder as _,
+    px,
 };
 
 use super::layout;
@@ -95,6 +98,10 @@ pub struct TranscriptScrollerState {
     scrollbar: TranscriptScrollbarHandle,
     callback_pending: bool,
     renderer: Option<RowRenderer>,
+    pub(crate) tool_timers: std::collections::HashMap<
+        super::presentation::DisplayKey,
+        Entity<super::tool_time::ToolTimer>,
+    >,
     jump_label: SharedString,
     /// Last viewport size the retained list was laid out against. A change
     /// means the actual pane/viewport geometry moved, so a paused reader is
@@ -132,6 +139,7 @@ impl TranscriptScrollerState {
             scrollbar,
             callback_pending: false,
             renderer: None,
+            tool_timers: Default::default(),
             jump_label: SharedString::default(),
             last_viewport: None,
             last_anchor: None,

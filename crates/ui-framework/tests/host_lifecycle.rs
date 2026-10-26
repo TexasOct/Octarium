@@ -1,5 +1,4 @@
-use gpui_kit::component::dock::DockArea;
-use gpui_kit::{AppContext as _, TestAppContext};
+use gpui_kit::{AppContext as _, TestAppContext, component::dock::DockArea};
 use minipi_ui_framework::{
     CloseResolution, DockHost, PanelKey, PanelKind, PanelRegistration, PanelRegistry,
     UnavailablePanel,

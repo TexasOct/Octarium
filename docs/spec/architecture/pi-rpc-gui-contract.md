@@ -164,7 +164,7 @@ Follow [Composer Model and Thinking](../sessions/session-settings-contract.md) f
    | Tool result has only errorMessage | Failed Output with complete readable error; no detached success adoption |
    | Terminal compaction error with readable reason | Direct diagnostic and retained Failed outcome |
    | Compaction retries or is explicitly aborted | Preserve retry/cancellation semantics; no terminal-error diagnostic |
-   | Failed generation before AgentSettled | Runtime remains busy; no model mutation or fabricated quiet exit |
+   | Failed generation before AgentSettled | Runtime remains busy; model/thinking changes remain available under settings admission; no fabricated quiet exit |
    | Failed generation after AgentSettled | Idle close and model selection remain usable; healthy runtime is reusable |
 
 5. **Good/base/bad cases:** An HTTP/2 failure remains visible after settlement

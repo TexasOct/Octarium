@@ -1,14 +1,17 @@
 //! Direct overview/child registrations over retained Subagents surfaces.
-use crate::SubagentDockPanel;
 use gpui_kit::{App, Entity, SharedString};
-use minipi_domain::workspace::{
-    AGENT_PANEL_NAME, DecodedPanelPayload, SUBAGENTS_PANEL_NAME, WorkspacePanelPayload,
-    decode_panel_payload, encode_panel_payload,
+use minipi_domain::{
+    SessionId,
+    workspace::{
+        AGENT_PANEL_NAME, AgentIdentity, DecodedPanelPayload, SUBAGENTS_PANEL_NAME,
+        WorkspacePanelPayload, decode_panel_payload, encode_panel_payload,
+    },
 };
-use minipi_domain::{SessionId, workspace::AgentIdentity};
 use minipi_ui_framework::{
     HostScope, PanelKey, PanelKind, PanelPresentation, PanelRegistration, PanelRegistry,
 };
+
+use crate::SubagentDockPanel;
 
 pub fn subagents_key(scope: HostScope, session: &SessionId) -> Result<PanelKey, String> {
     let payload = encode_panel_payload(&WorkspacePanelPayload::Subagents(session.clone()));

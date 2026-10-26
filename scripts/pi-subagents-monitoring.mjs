@@ -109,7 +109,7 @@ export function monitoringCapabilities(ctx) {
   const owner = ctx?.sessionManager.getSessionId();
   if (!token(owner)) return {};
   const hub = hubFor(owner);
-  return { runObservation: { version: 1 }, eventMonitoring: { version: 1, stream: 1, inventory: 'full-tree', transport: 'registered-atomic-snapshot', epoch: hub.epoch } };
+  return { runObservation: { version: 1 }, eventMonitoring: { version: 1, stream: 1, toolIdentity: 1, inventory: 'full-tree', transport: 'registered-atomic-snapshot', epoch: hub.epoch } };
 }
 export function attachMonitoring(options) {
   let attached, offTerminal;
@@ -166,7 +166,7 @@ export function monitoringQuery(request, options, readHistory) {
   let history;
   if (capture.sessionFile) history = readHistory(capture.sessionFile, limit, [dirname(capture.sessionFile)], [capture.sessionFile]);
   if (history && history.sessionId !== capture.sessionId) history = undefined;
-  const messages = capture.messages.slice(-MAX_MESSAGES).map(({ key, phase, canonicalId, ...message }) => message);
+  const messages = capture.messages.slice(-MAX_MESSAGES).map(({ key, canonicalId, ...message }) => message);
   const reply = { version: 1, requestId: request.requestId, target: request.params.target, revision: hub.revision,
     kind: 'agent', label: capture.label, status: capture.state, ...(history ? { history } : {}),
     ...(capture.task ? { task: capture.task } : {}), messages,
@@ -174,7 +174,7 @@ export function monitoringQuery(request, options, readHistory) {
       ...(capture.committedThrough ? { committedThrough: capture.committedThrough } : {}), messages: capture.messages },
     fields: { task: capture.task ? 'available' : 'absent', transcript: 'available', output: 'absent' },
     truncated: { task: false, messages: capture.omitted ?? 0, finalOutput: false, transcript: !!capture.omitted },
-    ...(run.error || hub.error ? { fieldErrors: { transcript: text(run.error ?? hub.error, 1900) } } : {}) };
+    ...(run.error || hub.error || capture.contentTruncated ? { fieldErrors: { transcript: text(run.error ?? hub.error ?? "Structured live content exceeded its 1,000-byte bound; only bounded evidence is available until canonical history commits.", 1900) } } : {}) };
   while (Buffer.byteLength(JSON.stringify(reply)) > 60 * 1024 && reply.messages.length) {
     reply.messages.shift(); reply.truncated.messages++;
   }
@@ -202,6 +202,8 @@ function validateRemote(value, descriptor, run) {
       if (!token(message.key) || !['streaming', 'complete'].includes(message.phase) || !['text', 'toolCall', 'toolResult'].includes(message.kind)
           || typeof message.role !== 'string' || message.role.length > 32 || typeof message.text !== 'string' || Buffer.byteLength(message.text) > 1000
           || (message.name !== undefined && (typeof message.name !== 'string' || message.name.length > 96))
+          || (message.toolCallId !== undefined && !token(message.toolCallId))
+          || (message.content !== undefined && (!Array.isArray(message.content) || Buffer.byteLength(JSON.stringify(message.content)) > 1000))
           || (message.canonicalId !== undefined && !token(message.canonicalId))) throw new Error('Invalid monitoring message');
     }
     const prior = run.captures.get(capture.nodeId);
@@ -361,11 +363,30 @@ function createMonitoringCaptureImpl(meta, session) {
   };
   const project = (message, key, phase) => {
     const role = text(message.role ?? 'assistant', 32), parts = typeof message.content === 'string' ? [{ type: 'text', text: message.content }] : message.content ?? [];
-    return parts.filter(part => ['text', 'toolCall'].includes(part.type)).map((part, index) => ({
-      key: `${key}:${index}`, role, kind: message.role === 'toolResult' ? 'toolResult' : part.type, text: text(part.type === 'toolCall' ? JSON.stringify(part.arguments ?? {}) : part.text),
-      ...(part.name || message.toolName ? { name: text(part.name ?? message.toolName, 96) } : {}),
-      ...(message.isError ? { isError: true } : {}), phase,
-    }));
+    const envelope = (content, kind, index, toolCallId, name, value) => {
+      const contentFits = Buffer.byteLength(JSON.stringify(content)) <= 1000;
+      if (!contentFits || Buffer.byteLength(String(value ?? '')) > 1000) capture.contentTruncated = true;
+      return { key: `${key}:${index}`, role, kind, text: text(value),
+        ...(token(toolCallId) ? { toolCallId } : {}), ...(contentFits ? { content } : {}),
+        ...(name ? { name: text(name, 96) } : {}),
+        ...(typeof message.isError === 'boolean' ? { isError: message.isError } : {}), phase };
+    };
+    // A toolResult is one message, regardless of its number or kinds of blocks.
+    if (message.role === 'toolResult') return [envelope(parts, 'toolResult', 0, message.toolCallId, message.toolName,
+      parts.map(part => part.type === 'text' ? part.text : JSON.stringify(part)).join('\n'))];
+    return parts.map((part, index) => {
+      let content = [part];
+      if (part.type === 'toolCall' && typeof part.argument_buffer === 'string' && part.argument_buffer.length) {
+        // The live buffer is execution input, not the last successfully parsed JSON.
+        let args;
+        try { args = JSON.parse(part.argument_buffer); } catch { args = part.argument_buffer; }
+        content = [{ ...part, arguments: args }];
+      }
+      return envelope(content, part.type === 'toolCall' ? 'toolCall' : 'text', index,
+        part.type === 'toolCall' ? part.id : undefined, part.name,
+        part.type === 'toolCall' ? (part.argument_buffer || JSON.stringify(part.arguments ?? {}))
+          : part.type === 'thinking' ? part.thinking : part.type === 'text' ? part.text : JSON.stringify(part));
+    });
   };
   const commit = (message, projections) => {
     const identity = session.monitorCommit?.(message);
@@ -400,9 +421,13 @@ function createMonitoringCaptureImpl(meta, session) {
     } else if (event.type.startsWith('tool_execution_') && token(event.toolCallId)) {
       const key = `tool-${event.toolCallId}`;
       let part = capture.messages.find(part => part.key === key);
-      if (!part) part = append({ key, role: 'toolResult', kind: 'toolResult', text: '', name: text(event.toolName, 96), phase: 'streaming' });
+      if (!part) part = append({ key, toolCallId: event.toolCallId, role: 'toolResult', kind: 'toolResult', text: '', name: text(event.toolName, 96), phase: 'streaming' });
       const result = event.result ?? event.partialResult;
-      if (result?.content) part.text = text(result.content.filter(item => item.type === 'text').map(item => item.text).join('\n'));
+      if (result?.content) {
+        part.text = text(result.content.filter(item => item.type === 'text').map(item => item.text).join('\n'));
+        if (Buffer.byteLength(JSON.stringify(result.content)) <= 1000) part.content = result.content;
+        else { delete part.content; capture.contentTruncated = true; }
+      }
       part.phase = event.type === 'tool_execution_end' ? 'complete' : 'streaming';
       if (event.isError) part.isError = true;
       capture.currentTool = part.phase === 'complete' ? undefined : part.name;

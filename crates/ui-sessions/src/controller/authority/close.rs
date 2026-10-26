@@ -1,17 +1,18 @@
 //! Exact close intent survives delayed preparation and dialog dismissal.
-use super::super::typed_client::CommandOutcome;
-use super::{
-    AppContext, ClosePhase, CommandFeedback, Pending, Purpose, SessionController, SessionId,
-    feedback,
-};
-use crate::resource::{CloseRequest, StopDirective};
+use std::{collections::HashMap, time::Instant};
+
 use minipi_api::{
     BackendError, Command, CommandResult, ErrorCode, QueryResult, RequestHandle, RequestId,
     RequestPoll, ServiceId, SessionKey,
     identity::{PreparationToken, RuntimeLease},
     requests::{RequestPhase, RetainedOutcome},
 };
-use std::{collections::HashMap, time::Instant};
+
+use super::{
+    super::typed_client::CommandOutcome, AppContext, ClosePhase, CommandFeedback, Pending, Purpose,
+    SessionController, SessionId, feedback,
+};
+use crate::resource::{CloseRequest, StopDirective};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CloseIntentKey {

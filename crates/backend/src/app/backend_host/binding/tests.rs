@@ -1,7 +1,10 @@
-use super::*;
-use crate::domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
-use crate::persistence::{DraftStore, UiMetadataStore, UiStateV3};
 use tempfile::TempDir;
+
+use super::*;
+use crate::{
+    domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId},
+    persistence::{DraftStore, UiMetadataStore, UiStateV3},
+};
 
 mod runtime_dependencies;
 

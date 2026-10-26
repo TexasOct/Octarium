@@ -6,9 +6,10 @@
 //! document. The legacy v3 document and the backend document must stay
 //! untouched, and an invalid client document must never partially hydrate.
 
-use std::fs;
-use std::time::Duration;
+use std::{fs, time::Duration};
 
+use minipi_api::BackendId;
+use minipi_domain::settings::appearance::{AppearancePreference, ThemePreset};
 use tempfile::tempdir;
 
 use super::*;
@@ -16,8 +17,6 @@ use crate::persistence::{
     ClientPreferenceError, ClientPreferenceStore, ClientPreferences, DraftStore, MigrationOutcome,
     MigrationRequest, SplitStorePaths, UiMetadataStore, migrate, paths_for_metadata_store,
 };
-use minipi_api::BackendId;
-use minipi_domain::settings::appearance::{AppearancePreference, ThemePreset};
 
 fn backend_id() -> BackendId {
     BackendId::parse("local-client-store").unwrap()
@@ -25,8 +24,9 @@ fn backend_id() -> BackendId {
 
 #[test]
 fn fonts_default_on_old_documents_and_coalesce_without_erasing_other_preferences() {
-    use crate::persistence::ClientPreferenceCoordinator;
     use minipi_domain::settings::fonts::{FontPreferences, FontTarget};
+
+    use crate::persistence::ClientPreferenceCoordinator;
     let dir = tempdir().unwrap();
     let (store, paths, client_path, legacy) = activated(dir.path());
     let backend_before = fs::read(paths.backend_state_path("gen-one")).unwrap();
@@ -156,10 +156,11 @@ fn captured_client_removal_expired_original_deadline_never_writes_or_replays() {
 #[test]
 #[cfg(unix)]
 fn captured_client_removal_real_write_failure_is_sticky_through_unrelated_success() {
+    use std::os::unix::fs::PermissionsExt;
+
     use crate::persistence::{
         CapturedClientWorkspaceRemoval, ClientPreferenceCoordinator, ClientWorkspaceRemoval,
     };
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempdir().unwrap();
     let (source, a, project) = rich_v3(dir.path());
     let metadata = UiMetadataStore::new(dir.path().join("write-captured.json"));
@@ -364,8 +365,10 @@ fn captured_client_removal_original_receipt_refuses_real_mutation_without_replay
 
 #[test]
 fn scoped_removal_flush_prunes_only_affected_refs_before_registry_deletion() {
-    use crate::domain::workspace::ProjectMetadata;
-    use crate::persistence::{ClientPreferenceCoordinator, ClientStateV4, ClientWorkspaceRemoval};
+    use crate::{
+        domain::workspace::ProjectMetadata,
+        persistence::{ClientPreferenceCoordinator, ClientStateV4, ClientWorkspaceRemoval},
+    };
     let dir = tempdir().unwrap();
     let (mut source, a, project_a) = rich_v3(dir.path());
     let root_b = dir.path().join("unrelated-b");
@@ -552,9 +555,13 @@ fn activated(
 /// A v3 document with a project, workspace and selection so migration produces
 /// a registry the client store can validate against.
 fn rich_v3(root: &std::path::Path) -> (UiStateV3, WorkspaceId, ProjectId) {
-    use crate::domain::SessionId;
-    use crate::domain::workspace::{ProjectMetadata, WorkspaceDefinition};
-    use crate::workspaces::dock::WorkspaceSnapshot;
+    use crate::{
+        domain::{
+            SessionId,
+            workspace::{ProjectMetadata, WorkspaceDefinition},
+        },
+        workspaces::dock::WorkspaceSnapshot,
+    };
 
     let project = ProjectId::from_persisted_path(&root.canonicalize().unwrap()).unwrap();
     let mut state = UiStateV3 {
@@ -662,10 +669,15 @@ fn old_client_view_decode_defaults_and_additive_roundtrip_preserve_other_owners(
 
 #[test]
 fn syntax_file_navigation_snapshot_and_legacy_preferences_coalesce_in_both_orders() {
-    use crate::files::WorkspaceService;
-    use crate::persistence::{ClientNavigation, ClientPreferenceCoordinator, ClientStateV4};
-    use minipi_domain::settings::syntax::{SyntaxThemePatch, SyntaxThemePreferences};
-    use minipi_domain::workspace::{ProjectMetadata, WorkspaceFileId};
+    use minipi_domain::{
+        settings::syntax::{SyntaxThemePatch, SyntaxThemePreferences},
+        workspace::{ProjectMetadata, WorkspaceFileId},
+    };
+
+    use crate::{
+        files::WorkspaceService,
+        persistence::{ClientNavigation, ClientPreferenceCoordinator, ClientStateV4},
+    };
     for view_last in [false, true] {
         let dir = tempdir().unwrap();
         let second_root = dir.path().join("other-root");
@@ -888,8 +900,9 @@ fn invalid_stored_view_preferences_never_hydrate_or_overwrite_original_bytes() {
 #[cfg(unix)]
 #[test]
 fn canonical_file_patch_rechecks_alias_scope_and_refuses_stale_targets() {
-    use crate::files::WorkspaceService;
     use std::os::unix::fs::symlink;
+
+    use crate::files::WorkspaceService;
     let dir = tempdir().unwrap();
     let (store, paths, client_path, _) = activated(dir.path());
     let workspace = WorkspaceId::parse("ws-one").unwrap();
@@ -986,8 +999,9 @@ fn external_editor_language_patch_roundtrips_in_its_owning_workspace() {
 
 #[test]
 fn view_worker_failure_is_retained_and_can_retry_without_changing_invalid_bytes() {
-    use crate::persistence::{ClientPreferenceCoordinator, PersistenceEvent};
     use minipi_domain::settings::syntax::SyntaxThemePatch;
+
+    use crate::persistence::{ClientPreferenceCoordinator, PersistenceEvent};
     let dir = tempdir().unwrap();
     let (store, paths, client_path, legacy) = activated(dir.path());
     let original = fs::read(&client_path).unwrap();
@@ -1038,9 +1052,11 @@ fn view_worker_failure_is_retained_and_can_retry_without_changing_invalid_bytes(
 #[cfg(unix)]
 #[test]
 fn filesystem_view_write_failure_preserves_all_addressed_bytes_and_reports_failure() {
-    use crate::persistence::{ClientPreferenceCoordinator, PersistenceEvent};
-    use minipi_domain::settings::syntax::SyntaxThemePatch;
     use std::os::unix::fs::PermissionsExt;
+
+    use minipi_domain::settings::syntax::SyntaxThemePatch;
+
+    use crate::persistence::{ClientPreferenceCoordinator, PersistenceEvent};
     // A root process bypasses directory write permissions. This control is
     // executed under the ordinary product user on supported Unix hosts.
     if unsafe { libc::geteuid() } == 0 {

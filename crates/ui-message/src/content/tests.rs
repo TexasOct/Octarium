@@ -1,7 +1,10 @@
-use super::{Content, ContentKind, metadata};
-use crate::domain::MarkerKind;
-use crate::domain::session::message::{ContentBlock, MessageRole};
 use serde_json::json;
+
+use super::{Content, ContentKind, metadata};
+use crate::domain::{
+    MarkerKind,
+    session::message::{ContentBlock, MessageRole},
+};
 
 #[test]
 fn compaction_metadata_does_not_repeat_the_represented_summary() {

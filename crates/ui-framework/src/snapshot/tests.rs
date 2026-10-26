@@ -1,10 +1,11 @@
-use super::{dock_from_gpui, dock_to_gpui};
 use gpui_kit::component::dock::DockAreaState;
 use minipi_backend::workspaces::dock::{
     DockSnapshot, PanelSnapshotInfo, WorkspaceRestoreError, WorkspaceSnapshot,
     WorkspaceSnapshotAdapter, empty_dock_state,
 };
 use serde_json::{Value, json};
+
+use super::{dock_from_gpui, dock_to_gpui};
 
 // Frozen gpui-base 0.6.4 fixture data, kept here independently of the Cargo cache.
 const LAYOUT: &str = r#"{
@@ -402,9 +403,11 @@ fn invalid_geometry_survives_conversion_and_keeps_validation_errors() {
 #[test]
 fn shared_panel_codec_preserves_every_existing_leaf_and_exact_wire_bytes() {
     use minipi_backend::workspaces::dock::encode_panel_snapshot;
-    use minipi_domain::SessionId;
-    use minipi_domain::session::subagents::observation::ObservationIdentity;
-    use minipi_domain::workspace::{WorkspaceFileId, WorkspacePanelPayload, WorkspaceTerminalId};
+    use minipi_domain::{
+        SessionId,
+        session::subagents::observation::ObservationIdentity,
+        workspace::{WorkspaceFileId, WorkspacePanelPayload, WorkspaceTerminalId},
+    };
 
     let session = SessionId::new("saved-会話");
     for payload in [

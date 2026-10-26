@@ -1,8 +1,8 @@
-# ui-theme — Material identity, roles and live fonts
+# ui-theme — Quiet roles, stable identities and live fonts
 
 [Surfaces](../../docs/code-index/surfaces/README.md) · [Code index](../../docs/code-index/README.md)
 
-`minipi-ui-theme` owns Material theme identity, embedded palette projection,
+`minipi-ui-theme` owns stable preset identities, Quiet palette projection,
 compact shared tokens, application theme registration/application and retained
 font resolution. Domain owns persisted appearance/font identities; feature
 controls choose values and application composition persists them.
@@ -43,6 +43,32 @@ terminal area font consumers are [ui-files](../ui-files/README.md) and
 [GPUI Kit skill](../../.agents/skills/gpui-kit/SKILL.md) and
 [design guides skill](../../.agents/skills/gpui-kit-design-guides/SKILL.md) when
 changing visual behavior. This index supplies navigation, not replacement rules.
+
+## Quiet presentation foundation
+
+The eight persisted preset names, seeds and primary colors remain compatible.
+`MaterialTokens::current(cx)` retains its public field names: `outer_canvas` is
+canvas, `surface` is pane, `surface_container_low` is sidebar,
+`surface_container` is inset, and `surface_container_high` is chrome. Neutral
+selected Dock/inspector fill is available through `MaterialTokens::raised(cx)`
+(and Kit `tab_active`); accent navigation/list selection uses
+`primary_container` with a readable preset foreground. Accent containers are
+precomputed opaque primary-over-pane mixes (light 12%, dark 17%). Status colors
+remain independent of the preset; status containers are composited onto pane
+before painting, never returned as translucent surfaces.
+
+User-message cards use the separate opaque `question_surface` role. It mixes
+foreground into pane (light 12%, dark 16%) to distinguish cards from the transcript
+without changing popup, inset or sidebar colors. Palette tests check card/pane
+separation and primary-text contrast in both appearances.
+
+Shared recipes can adopt `shape::CONTROL` (6), `INPUT` / `MESSAGE` (10), and
+`WINDOW` / `DIALOG` (12). `PANEL` stays 8 for existing consumers;
+`SEGMENTED_CONTAINER` / `SEGMENTED_ITEM` (8 / 5) describe nested inspector
+choices. Typography, font inheritance and zoom are unchanged. Kit's theme
+shadow policy is disabled; internal Kit 0.7 shadows/animations without a public
+seam are not patched or replaced. Recipe and feature adoption, native appearance
+and layout acceptance are separate follow-up work, not proven by palette tests.
 
 ## Tests and scoped checks
 

@@ -1,13 +1,18 @@
 //! A selected read lease preserves compound identity checks and Busy chronology.
 //! The controller and its mutable implementation never escape the feature.
-use super::super::controller::{
-    CloseDecisionStatus, CloseIntentKey, CommandFeedback, InspectionDispatchState,
-    SessionController,
-};
-use super::super::{panel::SessionPanel, resource::SessionResource};
-use crate::domain::SessionId;
-use gpui_kit::{AppContext, Entity};
 use std::cell::Ref;
+
+use gpui_kit::{AppContext, Entity};
+
+use super::super::{
+    controller::{
+        CloseDecisionStatus, CloseIntentKey, CommandFeedback, InspectionDispatchState,
+        SessionController,
+    },
+    panel::SessionPanel,
+    resource::SessionResource,
+};
+use crate::domain::SessionId;
 
 /// Retains the actual client resource while exposing immutable observations only.
 #[derive(Clone)]

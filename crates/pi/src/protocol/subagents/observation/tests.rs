@@ -1,8 +1,8 @@
-use super::*;
 use base64::Engine as _;
-use minipi_domain::ConversationState;
-use minipi_domain::session::event::SessionEvent;
+use minipi_domain::{ConversationState, session::event::SessionEvent};
 use serde_json::json;
+
+use super::*;
 
 #[test]
 fn stream_capture_decodes_exact_ids_and_rejects_unbounded_or_uncommitted_identity() {
@@ -488,4 +488,40 @@ fn observed_external_history_selects_active_branch_and_copy_records() {
         json!({"leafId":"b","entries":[entries[0],entries[2]]}),
     );
     assert_eq!(child.history, Some(expected));
+}
+
+#[test]
+fn structured_tool_identity_content_and_legacy_decode_with_bounded_evidence() {
+    let mut value = json!({"kind":OBSERVATION_INSPECTION_KIND,"version":1,"requestId":"inspect",
+    "target":{"epoch":"epoch","ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"run","nodeId":"node"},
+    "revision":1,"messages":[],"fields":{"task":"absent","transcript":"available","output":"absent"},
+    "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false},
+    "stream":{"attempt":"attempt","sequence":1,"sessionId":"child","messages":[
+        {"key":"display-key","role":"assistant","kind":"toolCall","name":"bash","text":"{}","toolCallId":"actual-call","content":[{"type":"toolCall","id":"actual-call","name":"bash","arguments":{}}],"phase":"streaming"}
+    ]}});
+    let decode = |value: &Value| {
+        decode_widget(&json!({"widgetKey":OBSERVATION_INSPECT_WIDGET_KEY,"widgetLines":[format!("{OBSERVATION_INSPECT_WIDGET_PREFIX}{value}")]})).unwrap()
+    };
+    let SubagentEvent::Observation(ObservationEvent::Inspection(Some(inspection))) = decode(&value)
+    else {
+        panic!("structured reply");
+    };
+    let message = &inspection.reply.stream.unwrap().messages[0];
+    assert_eq!(message.tool_call_id.as_deref(), Some("actual-call"));
+    assert_eq!(message.content.as_ref().unwrap()[0]["id"], "actual-call");
+    let mut bad = value.clone();
+    bad["stream"]["messages"][0]["toolCallId"] = json!("");
+    assert!(matches!(decode(&bad), SubagentEvent::Malformed { .. }));
+    bad = value.clone();
+    bad["stream"]["messages"][0]["content"] = json!([{"type":"text","text":"x".repeat(1001)}]);
+    assert!(matches!(decode(&bad), SubagentEvent::Malformed { .. }));
+    value["stream"]["messages"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("toolCallId");
+    value["stream"]["messages"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("content");
+    assert!(!matches!(decode(&value), SubagentEvent::Malformed { .. }));
 }

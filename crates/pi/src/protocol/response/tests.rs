@@ -1,6 +1,7 @@
+use serde_json::{Value, json};
+
 use super::RpcResponseWire;
 use crate::protocol::{DecodedRecord, decode_record};
-use serde_json::{Value, json};
 
 #[test]
 fn clear_queue_semantics_filter_lists_without_changing_response_raw_or_presence() {

@@ -1,14 +1,19 @@
-use super::{A, B, held_import, loaded};
-use crate::domain::{RuntimeState, SessionId};
-use crate::panel::{
-    DraftSlot,
-    tests::{activate, focus_composer, paint, setup_source},
-};
-use crate::pi::protocol::decode_record;
-use crate::pi::runtime::{RuntimeEvent, RuntimeEventKind};
-use crate::sessions::RoutedEvent;
 use gpui_kit::TestAppContext;
 use serde_json::json;
+
+use super::{A, B, held_import, loaded};
+use crate::{
+    domain::{RuntimeState, SessionId},
+    panel::{
+        DraftSlot,
+        tests::{activate, focus_composer, paint, setup_source},
+    },
+    pi::{
+        protocol::decode_record,
+        runtime::{RuntimeEvent, RuntimeEventKind},
+    },
+    sessions::RoutedEvent,
+};
 
 #[gpui_kit::test]
 fn background_message_interleaving_keeps_pending_image_job_and_exact_payload_owner(

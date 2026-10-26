@@ -1,13 +1,16 @@
+use std::time::{Duration, Instant};
+
+use minipi_api::{
+    commands::{ModelChoice, SettingsIntent, ThinkingChoice},
+    snapshots::SettingsStage,
+};
+use serde_json::{Value, json};
+
 use super::{
     Probe, SessionId, TestAppContext, VisualTestContext, WorkerCell, attach, exited, generation,
     open, pi_event, probe, resource_entity, response_event,
 };
-use crate::domain::ConversationPhase;
-use crate::pi::protocol::PiEvent;
-use minipi_api::commands::{ModelChoice, SettingsIntent, ThinkingChoice};
-use minipi_api::snapshots::SettingsStage;
-use serde_json::{Value, json};
-use std::time::{Duration, Instant};
+use crate::{domain::ConversationPhase, pi::protocol::PiEvent};
 
 fn model(id: &str) -> Value {
     json!({"provider":"p","id":id,"name":id,"reasoning":true})
@@ -43,7 +46,7 @@ fn reply(p: &Probe, id: &SessionId, kind: &str, data: Option<Value>, cx: &mut Vi
 }
 
 #[gpui_kit::test]
-fn provider_error_allows_model_choice_only_after_runtime_settlement(cx: &mut TestAppContext) {
+fn provider_error_allows_model_choice_before_runtime_settlement(cx: &mut TestAppContext) {
     let (p, cx) = super::probe_with_reader(
         cx,
         std::sync::Arc::new(|_| {
@@ -128,15 +131,12 @@ fn provider_error_allows_model_choice_only_after_runtime_settlement(cx: &mut Tes
         id: "b".into(),
     });
     let count = p.owner.runtime.lock().unwrap().commands.len();
-    p.controller
-        .borrow_mut()
-        .settings_intent(&id, choice.clone(), cx);
+    p.controller.borrow_mut().settings_intent(&id, choice, cx);
     p.owner.worker.borrow_mut().run_once();
     super::drain_all(&p, cx);
-    assert_eq!(p.owner.runtime.lock().unwrap().commands.len(), count);
+    assert_eq!(p.owner.runtime.lock().unwrap().commands.len(), count + 1);
 
     route(&p, pi_event(&id, live, PiEvent::AgentSettled), cx);
-    p.controller.borrow_mut().settings_intent(&id, choice, cx);
     p.owner.worker.borrow_mut().run_once();
     super::drain_all(&p, cx);
     assert_eq!(
@@ -216,15 +216,37 @@ fn unsent_startup_busy_delivery_timeout_exit_and_idle_protection(cx: &mut TestAp
         .settings_intent(&id, SettingsIntent::Model(choice("b")), cx);
     super::drain_all(&p, cx);
     assert_eq!(
-        count,
+        count + 1,
         p.owner.runtime.lock().unwrap().commands.len(),
-        "an unsettled turn refuses the model setter before Pi"
+        "an active turn permits the model setter"
     );
+    p.controller.borrow_mut().settings_intent(
+        &id,
+        SettingsIntent::Thinking(ThinkingChoice("high".into())),
+        cx,
+    );
+    super::drain_all(&p, cx);
+    assert_eq!(p.owner.runtime.lock().unwrap().commands.len(), count + 1);
     assert_eq!(
         p.controller.borrow().feedback(&id),
-        Some(&crate::controller::CommandFeedback::Busy)
+        Some(&crate::controller::CommandFeedback::Busy),
+        "overlapping settings operations remain refused"
     );
     let live = generation(&p, &id);
+    let setter = request(&p, "set_model");
+    route(
+        &p,
+        response_event(
+            &id,
+            live,
+            Some(&setter),
+            "set_model",
+            false,
+            None,
+            Some("model unavailable"),
+        ),
+        cx,
+    );
     route(&p, pi_event(&id, live, PiEvent::AgentSettled), cx);
     p.owner.runtime.lock().unwrap().send_error =
         Some(crate::pi::runtime::RuntimeCommandError::Disconnected {

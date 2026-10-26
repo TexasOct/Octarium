@@ -1,5 +1,6 @@
-use super::*;
 use std::{task::Context, time::Duration};
+
+use super::*;
 
 fn job() -> ReplyJob {
     ReplyJob {

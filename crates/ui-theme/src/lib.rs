@@ -1,4 +1,4 @@
-//! MiniPi's Material 3 theme identity and compact desktop design tokens.
+//! MiniPi's stable theme identities and Quiet desktop design tokens.
 //!
 //! GPUI Kit owns component styling and active light/dark configuration. This
 //! module owns palette identity, Material role mapping, and the fixed spacing,
@@ -10,11 +10,9 @@ mod palette;
 mod preset;
 
 pub use apply::{AppearancePreference, apply_theme, effective_mode, register_themes};
+use gpui_kit::{App, Hsla, Pixels, component::Theme, rgb};
 pub use palette::{ThemeColorsWire, ThemeConfigWire, ThemeSetWire, theme_set_wire};
 pub use preset::{ThemePreset, ThemePresetExt};
-
-use gpui_kit::component::Theme;
-use gpui_kit::{App, Hsla, Pixels, rgb};
 
 /// Compact spacing on a 4 px base grid.
 pub mod spacing {
@@ -80,19 +78,29 @@ pub mod sizing {
     pub const PANE_HEADER_HEIGHT: Pixels = px(40.0);
 }
 
-/// Material shape roles adapted to dense desktop controls.
+/// Quiet containment roles; existing pixel tokens remain compatible with callers.
 pub mod shape {
     use gpui_kit::{Pixels, px};
     pub const BADGE: Pixels = px(4.0);
-    pub const ROW: Pixels = px(8.0);
+    pub const ROW: Pixels = px(6.0);
     pub const CONTROL: Pixels = ROW;
-    pub const SURFACE: Pixels = ROW;
+    /// Shared Input/Textarea recipe and composer frame.
+    pub const INPUT: Pixels = px(10.0);
+    /// Message surface; kept separate from fields for downstream message recipes.
+    pub const MESSAGE: Pixels = px(10.0);
+    pub const SURFACE: Pixels = MESSAGE;
     pub const PREVIEW_TILE: Pixels = px(12.0);
-    // Workspace containers share the radius of their inset Dock controls.
-    pub const PANEL: Pixels = CONTROL;
-    pub const OVERLAY: Pixels = PANEL;
+    /// Legacy panel geometry retained for existing workspace consumers.
+    pub const PANEL: Pixels = px(8.0);
+    pub const OVERLAY: Pixels = CONTROL;
     pub const APPEARANCE_PANEL: Pixels = PANEL;
-    pub const MAJOR_SURFACE: Pixels = PANEL;
+    /// Native window and shared dialog silhouettes.
+    pub const WINDOW: Pixels = px(12.0);
+    pub const DIALOG: Pixels = WINDOW;
+    pub const MAJOR_SURFACE: Pixels = WINDOW;
+    /// Inspector segmented tabs: concentric outer and inset control silhouettes.
+    pub const SEGMENTED_CONTAINER: Pixels = PANEL;
+    pub const SEGMENTED_ITEM: Pixels = px(5.0);
     pub const FULL: Pixels = px(9999.0);
 }
 
@@ -104,8 +112,13 @@ pub struct TypeToken {
 
 /// Fixed desktop typography; weights are applied with GPUI style methods.
 pub mod typography {
-    use super::TypeToken;
     use gpui_kit::px;
+
+    use super::TypeToken;
+
+    /// The product's default Root rem. Document pixel roles resolve their zoom
+    /// from this same anchor, preserving their default metrics at 14px UI size.
+    pub const DEFAULT_INTERFACE_REM: gpui_kit::Pixels = px(14.);
 
     // Pinned Base InlineFlow wraps ordinary spans using isolated-character
     // widths. CoreText's system UI font can widen mixed CJK/Latin runs after
@@ -114,6 +127,28 @@ pub mod typography {
     pub const MARKDOWN_FONT_FAMILY: &str = "Helvetica Neue";
     #[cfg(not(target_os = "macos"))]
     pub const MARKDOWN_FONT_FAMILY: &str = ".SystemUIFont";
+
+    /// Opt-in chrome typography. These roles scale with the interface rem,
+    /// while document/body metrics remain unchanged for readable transcripts.
+    #[derive(Clone, Copy, Debug)]
+    pub struct InterfaceType {
+        pub size: gpui_kit::Rems,
+        pub line_height: gpui_kit::Rems,
+    }
+    pub const INTERFACE_PRIMARY: InterfaceType = InterfaceType {
+        size: gpui_kit::rems(13. / 16.),
+        line_height: gpui_kit::rems(20. / 16.),
+    };
+    pub const INTERFACE_SECONDARY: InterfaceType = InterfaceType {
+        size: gpui_kit::rems(12. / 16.),
+        line_height: gpui_kit::rems(18. / 16.),
+    };
+    pub const INTERFACE_TITLE: InterfaceType = InterfaceType {
+        size: gpui_kit::rems(14. / 16.),
+        line_height: gpui_kit::rems(20. / 16.),
+    };
+    pub const INTERFACE_CONTROL_HEIGHT: gpui_kit::Rems = gpui_kit::rems(1.75);
+    pub const INTERFACE_ICON: gpui_kit::Rems = gpui_kit::rems(1.);
 
     pub const LABEL_SMALL: TypeToken = TypeToken {
         size: px(11.0),
@@ -161,6 +196,8 @@ pub struct MaterialTokens {
     pub surface_container_low: Hsla,
     pub surface_container: Hsla,
     pub surface_container_high: Hsla,
+    /// Opaque neutral fill that separates user messages from the transcript.
+    pub question_surface: Hsla,
     pub on_surface: Hsla,
     pub on_surface_variant: Hsla,
     pub outline: Hsla,
@@ -186,14 +223,30 @@ pub struct MaterialTokens {
 }
 
 impl MaterialTokens {
+    /// Neutral selected fill for Dock tabs and nested inspector choices.
+    /// This is not the accent selection container used by navigation/list rows.
+    pub fn raised(cx: &App) -> Hsla {
+        Theme::global(cx).tab_active
+    }
+
     pub fn current(cx: &App) -> Self {
-        let theme = Theme::global(cx);
+        Self::from_theme(Theme::global(cx))
+    }
+
+    fn from_theme(theme: &Theme) -> Self {
         Self {
             outer_canvas: theme.background,
             surface: theme.colors.list,
             surface_container_low: theme.sidebar,
-            surface_container: theme.colors.list,
+            surface_container: theme.muted,
             surface_container_high: theme.popover,
+            question_surface: theme.colors.list.alpha(1.).blend(theme.foreground.alpha(
+                if theme.colors.list.l < theme.foreground.l {
+                    0.16
+                } else {
+                    0.12
+                },
+            )),
             on_surface: theme.foreground,
             on_surface_variant: theme.muted_foreground,
             outline: theme.border,
@@ -207,15 +260,15 @@ impl MaterialTokens {
             success: theme.success,
             warning: theme.warning,
             error: theme.danger,
-            info_container: theme.info.alpha(0.14),
-            warning_container: theme.warning.alpha(0.14),
-            error_container: theme.danger.alpha(0.14),
+            info_container: theme.colors.list.blend(theme.info.alpha(0.14)),
+            warning_container: theme.colors.list.blend(theme.warning.alpha(0.14)),
+            error_container: theme.colors.list.blend(theme.danger.alpha(0.14)),
             hover: theme.list_hover,
             focus: theme.ring,
-            preview_light_canvas: rgb(0xE9EEEB).into(),
-            preview_light_surface: rgb(0xFFFFFF).into(),
-            preview_dark_canvas: rgb(0x090B0B).into(),
-            preview_dark_surface: rgb(0x232825).into(),
+            preview_light_canvas: rgb(0xE5E9EF).into(),
+            preview_light_surface: rgb(0xFAFBFC).into(),
+            preview_dark_canvas: rgb(0x121418).into(),
+            preview_dark_surface: rgb(0x1A1D22).into(),
         }
     }
 }

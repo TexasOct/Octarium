@@ -5,14 +5,14 @@ pub(crate) mod runtime;
 
 pub mod service;
 
-pub use resource::settings::{
-    SessionSettings, SettingsFailure, SettingsFailureKind, SettingsIntent, SettingsOperation,
-    SettingsStage,
-};
 pub use resource::{
     BlockIdentity, ClosePhase, CloseRequest, CloseStateError, ComposerMode, EventRejection,
     RoutedEvent, RuntimeAttachError, RuntimeLease, SessionResource, StopDirective,
     TranscriptRevision, WorkspaceSwitchCommit, WorkspaceSwitchError, WorkspaceSwitchPrepare,
+    settings::{
+        SessionSettings, SettingsFailure, SettingsFailureKind, SettingsIntent, SettingsOperation,
+        SettingsStage,
+    },
 };
 pub use runtime::host::{
     AcceptedPrompt, DeferredIntent, PendingCommand, PendingIntent, PromptReceipt,

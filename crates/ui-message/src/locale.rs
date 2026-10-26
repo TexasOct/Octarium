@@ -1,12 +1,15 @@
 //! Per-panel localization and presentation-only mapping of semantic states.
-use crate::domain::settings::locale::SupportedLocale;
-use crate::domain::{ActivityState, ConversationPhase, RuntimeState};
-use crate::i18n::{
-    I18n,
-    message::{MessageId, UiText, UiValue},
-};
-use minipi_domain::session::message::{ExtensionMethod, MessageRole};
 use std::{cell::RefCell, rc::Rc};
+
+use minipi_domain::session::message::{ExtensionMethod, MessageRole};
+
+use crate::{
+    domain::{ActivityState, ConversationPhase, RuntimeState, settings::locale::SupportedLocale},
+    i18n::{
+        I18n,
+        message::{MessageId, UiText, UiValue},
+    },
+};
 
 #[derive(Clone)]
 pub struct SessionLocale(Rc<RefCell<I18n>>);

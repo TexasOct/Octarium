@@ -1,15 +1,17 @@
-use super::layout;
-use super::{ComposerMode, Context, IconName, MaterialTokens, SessionResource, Window, div, theme};
-use super::{SessionNotice, SessionPanel};
-use crate::i18n::message::{MessageId, UiText};
-use gpui_kit::component::StyledExt as _;
-use gpui_kit::component::button::ButtonVariants as _;
-use gpui_kit::component::{Disableable as _, Sizable as _};
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::px;
-use gpui_kit::{Focusable as _, IntoElement as _};
-use gpui_kit::{InteractiveElement as _, ParentElement as _, Styled as _, TestSupportExt as _};
+use gpui_kit::{
+    Focusable as _, InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _,
+    TestSupportExt as _,
+    component::{Disableable as _, Sizable as _, StyledExt as _, button::ButtonVariants as _},
+    prelude::FluentBuilder as _,
+    px,
+};
 use minipi_component::controls::icon_action;
+
+use super::{
+    ComposerMode, Context, IconName, MaterialTokens, SessionNotice, SessionPanel, SessionResource,
+    Window, div, layout, theme,
+};
+use crate::i18n::message::{MessageId, UiText};
 
 /// Copied editor state for shell presentation and focus restoration.
 pub struct ComposerSnapshot {
@@ -27,32 +29,30 @@ pub(super) enum DraftSlot {
     FollowUp,
 }
 
+/// Comfortable initial writing area; Medium editor metrics, intrinsic growth and
+/// the shared 240px cap stay intact. Relative to UI zoom, not raster pixels.
+pub(super) const COMPOSER_MIN_HEIGHT: gpui_kit::Rems = gpui_kit::rems(5.5);
+pub(super) const COMPOSER_ACTION_SIZE: gpui_kit::Rems = gpui_kit::rems(2.);
+pub(super) const COMPOSER_ACTION_ICON_SIZE: gpui_kit::Rems = gpui_kit::rems(1.125);
+
 pub(super) fn composer_spacing() -> gpui_kit::Div {
-    div()
-        .flex_shrink_0()
-        .min_w_0()
-        .px(layout::GUTTER)
-        .pb(theme::spacing::MD)
+    div().flex_shrink_0().min_w_0().px(layout::GUTTER).pb_5()
 }
 
-/// The composer's input area, exposed directly on the stream surface instead of
-/// nesting a container of its own: it draws one border and no fill. The radius is
-/// `shape::ROW` (8 px): a 16 px corner arc reached to within two pixels of the
-/// first text line, so the border curve cut across it.
-/// `composer_spacing` still supplies the side insets that hold the composer and the
-/// stream content on one reading column, and the input/toolbar padding below
-/// (`layout::composer_input_padding` / `composer_toolbar_padding`) carries the
-/// draft text and the controls to the shared text inset inside this frame.
+/// One opaque Quiet inset for the retained editor and its toolbar. The frame
+/// paints its own INPUT silhouette; it must not clip descendant focus rings.
+/// Shared column and padding owners keep draft, controls and transcript on the
+/// same reading spine without changing editor metrics or draft ownership.
 pub(super) fn composer_input_frame(tokens: &MaterialTokens) -> gpui_kit::Div {
     // The same column the transcript's reading column uses, so the stream's
     // containing block and this frame are one pair of edges rather than two
     // expressions that have to agree.
     layout::column()
         .v_flex()
-        .overflow_hidden()
-        .rounded(theme::shape::ROW)
+        .rounded(theme::shape::INPUT)
+        .bg(tokens.surface_container)
         .border_1()
-        .border_color(tokens.outline_variant.alpha(0.65))
+        .border_color(tokens.outline_variant)
 }
 
 impl SessionPanel {
@@ -169,10 +169,12 @@ impl SessionPanel {
             self.image_submit_sink.is_some()
         };
         if !connected {
-            self.notice = Some(SessionNotice::warning(UiText::message(
-                MessageId::SessionCommandDisconnected,
-            )));
-            cx.notify();
+            self.set_notice(
+                Some(SessionNotice::warning(UiText::message(
+                    MessageId::SessionCommandDisconnected,
+                ))),
+                cx,
+            );
             return;
         }
         let accepted = if images.is_empty() {
@@ -186,7 +188,7 @@ impl SessionPanel {
             )
         };
         if accepted {
-            self.notice = None;
+            self.set_notice(None, cx);
             self.resource.update(cx, |resource, _| {
                 let drafts = resource.drafts_mut();
                 drafts.replace_if_matches(
@@ -220,9 +222,12 @@ impl SessionPanel {
                 .refused(submitted_slot, restored);
             self.set_composer_value(value, window, cx);
             self.load_draft(window, cx);
-            self.notice = Some(SessionNotice::error(UiText::message(
-                MessageId::SessionCommandRefused,
-            )));
+            self.set_notice(
+                Some(SessionNotice::error(UiText::message(
+                    MessageId::SessionCommandRefused,
+                ))),
+                cx,
+            );
         }
         cx.notify();
     }
@@ -256,10 +261,16 @@ impl SessionPanel {
                 events: cx.weak_entity(),
                 locale: &self.locale,
                 active_generation,
+                stop_enabled: !matches!(
+                    resource.runtime_state(),
+                    crate::domain::RuntimeState::Stopping
+                ),
                 has_draft,
                 send_enabled,
                 queue_busy: self.queue_busy,
-                completion: self.render_completion(tokens, cx).into_any_element(),
+                completion: self
+                    .render_completion(tokens, window, cx)
+                    .into_any_element(),
                 queue: self.render_queue_cards(tokens, cx).into_any_element(),
                 attachments: self
                     .render_attachments(tokens, cx)
@@ -332,10 +343,12 @@ impl SessionPanel {
                             .as_ref()
                             .is_some_and(|sink| sink(&panel.session_id, name.clone(), cx));
                         if !accepted {
-                            panel.notice = Some(SessionNotice::error(UiText::message(
-                                MessageId::SessionCommandRefused,
-                            )));
-                            cx.notify();
+                            panel.set_notice(
+                                Some(SessionNotice::error(UiText::message(
+                                    MessageId::SessionCommandRefused,
+                                ))),
+                                cx,
+                            );
                         }
                         accepted
                     })
@@ -428,6 +441,7 @@ struct ComposerRender<'a> {
     editor: &'a gpui_kit::Entity<super::TextareaState>,
     locale: &'a super::locale::SessionLocale,
     active_generation: bool,
+    stop_enabled: bool,
     has_draft: bool,
     send_enabled: bool,
     queue_busy: bool,
@@ -450,6 +464,7 @@ fn render_composer(
         editor,
         locale,
         active_generation,
+        stop_enabled,
         has_draft,
         send_enabled,
         queue_busy,
@@ -550,7 +565,10 @@ fn render_composer(
                                 // Kit centers a content-sized editor in its
                                 // minimum frame unless alignment is explicit.
                                 .items_start()
-                                .min_h(theme::sizing::TEXTAREA_HEIGHT)
+                                // Medium contributes 8px internally at either
+                                // edge; only the leading inset needs a top-up.
+                                .pt(gpui_kit::rems(5. / 16.))
+                                .min_h(COMPOSER_MIN_HEIGHT)
                                 .max_h(layout::COMPOSER_MAX_HEIGHT)
                                 .w_full()
                                 .min_w_0()
@@ -573,27 +591,35 @@ fn render_composer(
                 )
                 .child(
                     div()
+                        .id("session-composer-toolbar")
+                        .test_support()
                         .h_flex()
                         .items_center()
                         .justify_between()
                         .flex_wrap()
-                        .gap(theme::spacing::SM)
+                        .gap(gpui_kit::rems(0.375))
                         .px(layout::composer_toolbar_padding())
-                        .pb(theme::spacing::SM)
+                        .pt_1()
+                        .pb_2()
                         .child(
                             div()
                                 .h_flex()
                                 .flex_1()
                                 .min_w_0()
-                                .flex_wrap()
-                                .gap(theme::spacing::SM)
+                                .items_center()
+                                .gap(gpui_kit::rems(0.375))
                                 .child(
                                     icon_action(
                                         "session-attach-images",
-                                        gpui_kit::assets::IconName::Paperclip,
+                                        gpui_kit::component::Icon::new(
+                                            gpui_kit::assets::IconName::Paperclip,
+                                        )
+                                        .size(theme::typography::INTERFACE_ICON),
                                         locale.text(MessageId::SessionAttachImages),
                                     )
                                     .small()
+                                    .size(theme::typography::INTERFACE_CONTROL_HEIGHT)
+                                    .h(COMPOSER_ACTION_SIZE)
                                     .on_click(cx.listener(
                                         |panel, _, window, cx| {
                                             panel.composer_event(ComposerEvent::Attach, window, cx)
@@ -601,21 +627,56 @@ fn render_composer(
                                     )),
                                 )
                                 .child(model)
-                                .child(thinking)
-                                .child(context),
+                                .child(
+                                    div()
+                                        .h_flex()
+                                        .min_w_0()
+                                        .items_center()
+                                        .gap(theme::spacing::XS)
+                                        // Keep the short rule and trigger in one
+                                        // wrap item: the divider cannot dangle.
+                                        .child(
+                                            div()
+                                                .id("session-thinking-divider")
+                                                .test_support()
+                                                .flex_shrink_0()
+                                                .w(px(1.))
+                                                .h(theme::typography::INTERFACE_PRIMARY.line_height)
+                                                .bg(tokens.outline_variant),
+                                        )
+                                        .child(thinking),
+                                ),
                         )
                         .child(
                             div()
+                                .id("session-composer-actions")
+                                .test_support()
                                 .h_flex()
+                                .items_center()
                                 .flex_shrink_0()
-                                .gap(theme::spacing::SM)
+                                .gap(theme::spacing::XS)
+                                .child(context)
                                 .when(active_generation, |this| {
                                     this.child(
-                                        minipi_component::controls::button("session-stop")
+                                        minipi_component::controls::action("session-stop")
+                                            .size(COMPOSER_ACTION_SIZE)
+                                            .p_0()
                                             .danger()
                                             .outline()
-                                            .small()
-                                            .icon(IconName::Close)
+                                            .disabled(!stop_enabled)
+                                            .child(
+                                                div()
+                                                    .id("session-stop-icon")
+                                                    .test_support()
+                                                    .flex_none()
+                                                    .size(COMPOSER_ACTION_ICON_SIZE)
+                                                    .child(
+                                                        gpui_kit::component::Icon::new(
+                                                            gpui_kit::assets::IconName::Square,
+                                                        )
+                                                        .size(COMPOSER_ACTION_ICON_SIZE),
+                                                    ),
+                                            )
                                             .tooltip(locale.text(MessageId::SessionStop))
                                             .accessibility_label(
                                                 locale.text(MessageId::SessionStopAccessibility),
@@ -631,11 +692,23 @@ fn render_composer(
                                 })
                                 .when(has_draft || !active_generation, |actions| {
                                     actions.child(
-                                        minipi_component::controls::button("session-composer-send")
+                                        minipi_component::controls::action("session-composer-send")
+                                            .size(COMPOSER_ACTION_SIZE)
+                                            .p_0()
                                             .primary()
-                                            .outline()
-                                            .small()
-                                            .icon(IconName::ArrowUp)
+                                            .child(
+                                                div()
+                                                    .id("session-composer-send-icon")
+                                                    .test_support()
+                                                    .flex_none()
+                                                    .size(COMPOSER_ACTION_ICON_SIZE)
+                                                    .child(
+                                                        gpui_kit::component::Icon::new(
+                                                            IconName::ArrowUp,
+                                                        )
+                                                        .size(COMPOSER_ACTION_ICON_SIZE),
+                                                    ),
+                                            )
                                             .tooltip(locale.text(if active_generation {
                                                 MessageId::SessionQueueAddHint
                                             } else {

@@ -1,5 +1,6 @@
 //! Files owns requests and rasterization; no Mermaid work runs on the UI thread.
-use super::RetainedEditor;
+use std::{collections::HashMap, sync::Arc};
+
 use gpui_kit::{Context, Hsla, Rgba, Window};
 use mermaid_rs_renderer::{LayoutConfig, Theme};
 use minipi_ui_text::markdown::preview::{DiagramResult, PreparedPreview};
@@ -7,7 +8,8 @@ use minipi_ui_theme::{
     MaterialTokens,
     fonts::{self, FontTarget},
 };
-use std::{collections::HashMap, sync::Arc};
+
+use super::RetainedEditor;
 #[derive(Clone, Debug, PartialEq)]
 struct Request {
     owner: String,

@@ -3,8 +3,10 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-use gpui_kit::component::dock::{DockArea, DockPlacement, InsertTarget, PanelInfo, PanelState};
-use gpui_kit::{AppContext as _, TestAppContext};
+use gpui_kit::{
+    AppContext as _, TestAppContext,
+    component::dock::{DockArea, DockPlacement, InsertTarget, PanelInfo, PanelState},
+};
 use minipi_backend::{
     files::WorkspaceService,
     workspaces::dock::{WorkspaceSnapshot, WorkspaceSnapshotAdapter},

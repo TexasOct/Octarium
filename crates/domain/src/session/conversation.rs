@@ -1,6 +1,9 @@
-use super::activity::ActivityState;
-use super::message::{ExtensionNotificationLevel, NormalizedMessage};
 use serde_json::Value;
+
+use super::{
+    activity::ActivityState,
+    message::{ExtensionNotificationLevel, NormalizedMessage},
+};
 
 /// Where a stream diagnostic came from.
 ///

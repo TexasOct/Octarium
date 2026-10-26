@@ -4,28 +4,37 @@ mod schema;
 mod split;
 mod store;
 mod validation;
-use crate::workspaces::registry::ProjectIdExt as _;
-
-use std::cell::Cell;
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::rc::Rc;
-use std::thread;
-use std::time::{Duration, Instant};
+use std::{
+    cell::Cell,
+    fs,
+    path::{Path, PathBuf},
+    rc::Rc,
+    thread,
+    time::{Duration, Instant},
+};
 
 use tempfile::tempdir;
 
-use super::validation::{MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES, MAX_WORKSPACES};
-use super::*;
-use crate::domain::SessionId;
-use crate::domain::settings::appearance::{AppearancePreference, ThemePreset};
-use crate::domain::workspace::{
-    IdentityError, ProjectId, ProjectMetadata, RestorePathError, RestoredPathStatus,
-    WorkspaceFileId, WorkspaceId, WorkspacePanelPayload, WorkspaceRestoreResolver,
+use super::{
+    validation::{MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES, MAX_WORKSPACES},
+    *,
 };
-use crate::workspaces::dock::{
-    NavigatorMode, PanelSnapshot, PanelSnapshotInfo, TAB_PANEL_NAME, WorkspaceSnapshot,
-    WorkspaceSnapshotAdapter, encode_panel_snapshot,
+use crate::{
+    domain::{
+        SessionId,
+        settings::appearance::{AppearancePreference, ThemePreset},
+        workspace::{
+            IdentityError, ProjectId, ProjectMetadata, RestorePathError, RestoredPathStatus,
+            WorkspaceFileId, WorkspaceId, WorkspacePanelPayload, WorkspaceRestoreResolver,
+        },
+    },
+    workspaces::{
+        dock::{
+            NavigatorMode, PanelSnapshot, PanelSnapshotInfo, TAB_PANEL_NAME, WorkspaceSnapshot,
+            WorkspaceSnapshotAdapter, encode_panel_snapshot,
+        },
+        registry::ProjectIdExt as _,
+    },
 };
 
 #[derive(Debug)]

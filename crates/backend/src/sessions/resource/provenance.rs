@@ -1,9 +1,11 @@
 //! Transient presentation invalidation and verified stream completion locations.
 use std::collections::BTreeMap;
 
-use crate::domain::TimelineItem;
-use crate::domain::session::message::{ContentBlock, MessageRole};
 pub use crate::domain::session::provenance::{BlockIdentity, CompletionHandoff, StreamEpoch};
+use crate::domain::{
+    TimelineItem,
+    session::message::{ContentBlock, MessageRole},
+};
 
 #[cfg(test)]
 mod tests;

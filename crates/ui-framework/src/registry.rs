@@ -1,12 +1,16 @@
 //! The sole retained instance map. Business codecs are supplied by composition.
 use std::{collections::HashMap, sync::Arc};
 
-use gpui_kit::component::dock::{BasePanelView, DockArea, DockLayout, PanelInfo, PanelState};
-use gpui_kit::{App, AppContext as _, Entity, Window};
+use gpui_kit::{
+    App, AppContext as _, Entity, Window,
+    component::dock::{BasePanelView, DockArea, DockLayout, PanelInfo, PanelState},
+};
 use serde_json::Value;
 
-use crate::dock::{placeholder::PlaceholderPanel, restore};
-use crate::{HostScope, PanelKey, PanelKind, RestoreOutcome, RestoreRequest};
+use crate::{
+    HostScope, PanelKey, PanelKind, RestoreOutcome, RestoreRequest,
+    dock::{placeholder::PlaceholderPanel, restore},
+};
 
 /// Bound by the actual feature owner to its original acquisition context.
 pub type PanelFactory =

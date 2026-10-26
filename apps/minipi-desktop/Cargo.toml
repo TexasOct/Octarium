@@ -1,31 +1,31 @@
 [package]
-name = "minipi-desktop"
-version.workspace = true
 edition.workspace = true
+name              = "minipi-desktop"
+version.workspace = true
 
 [[bin]]
 name = "minipi-ui"
 path = "src/main.rs"
 
 [dependencies]
-minipi-backend.workspace = true
-minipi-ui-app.workspace = true
+alacritty_terminal.workspace  = true
+gpui-kit.workspace            = true
+markdown.workspace            = true
+minipi-api.workspace          = true
+minipi-backend.workspace      = true
+minipi-domain.workspace       = true
+minipi-pi.workspace           = true
+minipi-ui-app.workspace       = true
+minipi-ui-files.workspace     = true
 minipi-ui-framework.workspace = true
-minipi-ui-settings.workspace = true
-minipi-ui-shell.workspace = true
-minipi-api.workspace = true
-minipi-domain.workspace = true
-minipi-pi.workspace = true
-minipi-ui-terminal.workspace = true
-minipi-ui-files.workspace = true
-alacritty_terminal.workspace = true
-minipi-ui-theme.workspace = true
+minipi-ui-sessions.workspace  = true
+minipi-ui-settings.workspace  = true
+minipi-ui-shell.workspace     = true
+minipi-ui-terminal.workspace  = true
+minipi-ui-theme.workspace     = true
 minipi-ui-workspace.workspace = true
-minipi-ui-sessions.workspace = true
-gpui-kit.workspace = true
-markdown.workspace = true
 
 [dev-dependencies]
+gpui-kit             = { workspace = true, features = ["test-support"] }
 serde_json.workspace = true
-gpui-kit = { workspace = true, features = ["test-support"] }
-tempfile.workspace = true
+tempfile.workspace   = true

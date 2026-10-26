@@ -17,6 +17,10 @@ AC-B1–AC-B5 均通过**，见 [已归档 PRD](../../.archive/10-04-extract-bac
 
 新增发行规划：[桌面三平台打包与发行方案](desktop-distribution/design.md)（提案，尚未实施）。
 
+新增日志设计：[统一客户端日志库](unified-client-logging/design.md)（提案，尚未实施）。
+覆盖可读格式、分级过滤、安全关联字段、非阻塞落盘与轮转、丢失观测和现有诊断迁移；
+远端仅预留身份与进程归属，不引入日志上传或远端链路。
+
 Session UI 拆分已按用户要求归档，见
 [Session UI 拆分实施记录](../../.archive/session-ui-split/implementation.md)。
 消息展示实现已迁入 `minipi-ui-message`，宿主通过单向依赖保留资源和

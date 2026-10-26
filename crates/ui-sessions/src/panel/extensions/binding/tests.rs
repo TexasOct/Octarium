@@ -1,5 +1,6 @@
-use super::{DialogValues, ExtensionBinding};
 use minipi_domain::session::message::{ExtensionMethod, ExtensionRequest};
+
+use super::{DialogValues, ExtensionBinding};
 
 fn request(id: &str, prefill: &str) -> ExtensionRequest {
     ExtensionRequest {

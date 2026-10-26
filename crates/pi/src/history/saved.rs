@@ -1,16 +1,22 @@
 //! Read-only saved-session hydration. Append order and active ancestry are distinct.
-use std::collections::{HashMap, HashSet};
-use std::fs::File;
-use std::io::{BufRead, BufReader};
-use std::path::Path;
+use std::{
+    collections::{HashMap, HashSet},
+    fs::File,
+    io::{BufRead, BufReader},
+    path::Path,
+};
 
 use anyhow::{Context as _, Result, bail};
 use serde_json::Value;
 
-use super::entry::{HistoryBatch, SessionEntryKind, decode_history_wire};
-use super::{HistoryBatchWire, SessionHeaderWire};
-use crate::domain::SessionId;
-use crate::pi::protocol::{ModelIdentity, ThinkingLevel};
+use super::{
+    HistoryBatchWire, SessionHeaderWire,
+    entry::{HistoryBatch, SessionEntryKind, decode_history_wire},
+};
+use crate::{
+    domain::SessionId,
+    pi::protocol::{ModelIdentity, ThinkingLevel},
+};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RecordedSelection {

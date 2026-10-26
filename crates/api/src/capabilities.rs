@@ -1,5 +1,6 @@
-use serde::{Deserialize, Serialize};
 use std::{num::NonZeroUsize, time::Duration};
+
+use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Capabilities {

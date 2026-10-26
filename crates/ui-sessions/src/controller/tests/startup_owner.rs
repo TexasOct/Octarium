@@ -1,10 +1,11 @@
 //! B5-37-B successors through the real Backend and typed UI consumer.
 //! Historical ignored bodies remain in startup/deferred until review retires them.
+use minipi_api::{Backend as _, Command, CommandResult, ErrorCode, RequestHandle, RequestPoll};
+
 use super::{
     CommandFeedback, Duration, Instant, Probe, RuntimeState, SessionId, TestAppContext,
     VisualTestContext, WorkerCell, diagnostics, generation, probe, resource_entity, run_jobs,
 };
-use minipi_api::{Backend as _, Command, CommandResult, ErrorCode, RequestHandle, RequestPoll};
 
 fn open(probe: &Probe, cx: &mut VisualTestContext, id: &SessionId) {
     super::open(probe, cx, &id.0);

@@ -1,8 +1,7 @@
 use super::dock::{
     ValidatedWorkspaceSnapshot, WorkspaceRestoreError, WorkspaceSnapshot, WorkspaceSnapshotAdapter,
 };
-use crate::domain::SessionId;
-use crate::domain::workspace::WorkspaceRestoreResolver;
+use crate::domain::{SessionId, workspace::WorkspaceRestoreResolver};
 
 /// Validate the entire stored layout before handing its descriptors to a UI mount.
 pub fn validate_restore(

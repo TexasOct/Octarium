@@ -1,15 +1,18 @@
-use super::DropdownMenu as _;
-use crate::{controls::button, test_support::init_themed_app};
-use gpui_kit::component::{Root, menu::PopupMenuItem};
-use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{
-    AppContext as _, Context, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, TestAppContext, VisualTestContext, Window, div,
-};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
+
+use gpui_kit::{
+    AppContext as _, Context, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, TestAppContext, VisualTestContext, Window,
+    component::{Root, menu::PopupMenuItem},
+    div,
+    test::TestWindowExt as _,
+};
+
+use super::DropdownMenu as _;
+use crate::{controls::button, test_support::init_themed_app};
 
 struct LongMenu {
     chosen: Rc<Cell<Option<usize>>>,

@@ -1,18 +1,25 @@
-use super::{answer, attach, discovery, draft_parity, open, probe, prompt_count, seed};
-use crate::controller::{CommandFeedback, InspectionDispatchState};
-use crate::{domain::SessionId, pi::protocol::PiEvent};
 use base64::Engine as _;
 use gpui_kit::{TestAppContext, VisualTestContext};
-use minipi_domain::session::subagents::observation::{ObservationEvent, ObservationTarget};
-use minipi_domain::session::subagents::{SubagentEvent, SubagentInspectionTarget};
+use minipi_domain::session::subagents::{
+    SubagentEvent, SubagentInspectionTarget,
+    observation::{ObservationEvent, ObservationTarget},
+};
 use serde_json::json;
+
+use super::{answer, attach, discovery, draft_parity, open, probe, prompt_count, seed};
+use crate::{
+    controller::{CommandFeedback, InspectionDispatchState},
+    domain::SessionId,
+    pi::protocol::PiEvent,
+};
 
 #[gpui_kit::test]
 fn simultaneous_typed_readers_keep_independent_completions_and_cancel_only_the_selected_request(
     cx: &mut TestAppContext,
 ) {
-    use super::super::super::typed_client::tests::CommandBackend;
     use minipi_api::{Command, CommandResult};
+
+    use super::super::super::typed_client::tests::CommandBackend;
     let backend = CommandBackend::new(8);
     let (probe, cx) =
         super::super::probe_with_backend(cx, backend.clone(), backend.workspace.clone());
@@ -98,8 +105,9 @@ fn simultaneous_typed_readers_keep_independent_completions_and_cancel_only_the_s
 fn child_control_and_receipt_query_keep_the_original_id_and_never_use_parent_delivery(
     cx: &mut TestAppContext,
 ) {
-    use super::super::super::typed_client::tests::CommandBackend;
     use minipi_api::{Command, CommandResult};
+
+    use super::super::super::typed_client::tests::CommandBackend;
     let backend = CommandBackend::new(8);
     let (probe, cx) =
         super::super::probe_with_backend(cx, backend.clone(), backend.workspace.clone());
@@ -226,9 +234,10 @@ fn observed(
 fn observation_inspection_uses_typed_backend_completion_without_legacy_runtime_work(
     cx: &mut TestAppContext,
 ) {
-    use super::super::super::typed_client::tests::CommandBackend;
     use minipi_api::{Command, CommandResult};
     use minipi_domain::session::subagents::SubagentInspectionRequest;
+
+    use super::super::super::typed_client::tests::CommandBackend;
     let backend = CommandBackend::new(8);
     let (probe, cx) =
         super::super::probe_with_backend(cx, backend.clone(), backend.workspace.clone());

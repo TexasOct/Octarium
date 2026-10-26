@@ -1,18 +1,18 @@
 //! Correlated attached settings reads. Transport admission never confirms selection.
 use std::time::Instant;
 
-use minipi_api::identity::SessionKey;
-use minipi_api::{BackendError, CommandResult, ErrorCode};
+use minipi_api::{BackendError, CommandResult, ErrorCode, identity::SessionKey};
 use serde_json::{Value, json};
 
-use crate::domain::{HistoryApplyMode, HistoryEffect, RuntimeState, SessionId};
-use crate::pi::protocol::{
-    RpcResponse, decode_levels, decode_model, decode_models, decode_selection,
-};
-use crate::sessions::service::{ExecutionFeedback, RuntimeAdapter};
-use crate::sessions::{SettingsFailureKind, SettingsStage};
-
 use super::LocalBackendWorker;
+use crate::{
+    domain::{HistoryApplyMode, HistoryEffect, RuntimeState, SessionId},
+    pi::protocol::{RpcResponse, decode_levels, decode_model, decode_models, decode_selection},
+    sessions::{
+        SettingsFailureKind, SettingsStage,
+        service::{ExecutionFeedback, RuntimeAdapter},
+    },
+};
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(super) fn bootstrap_attached_settings(

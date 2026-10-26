@@ -1,12 +1,14 @@
 //! Native composition over the one acquired resource bundle and retained AppView.
-use crate::startup::{LocalStartup, NativeSelectedDescriptor, NativeStartupResources};
-use gpui_kit::{App, AppContext as _, Context, Entity, IntoElement, Render, Window};
-use minipi_ui_app::{client::*, ports::StartupPort};
 use std::{
     rc::Rc,
     sync::{Arc, mpsc},
     time::{Duration, Instant},
 };
+
+use gpui_kit::{App, AppContext as _, Context, Entity, IntoElement, Render, Window};
+use minipi_ui_app::{client::*, ports::StartupPort};
+
+use crate::startup::{LocalStartup, NativeSelectedDescriptor, NativeStartupResources};
 
 pub struct NativeStartup(pub LocalStartup);
 impl StartupPort for NativeStartup {

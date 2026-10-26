@@ -1,10 +1,15 @@
 //! Atomic snapshot/listener registration and bounded per-observer delivery.
-use crate::requests::{failed, lock_error};
-use crate::{BackendError, ErrorCode, ServiceId, identity::*, snapshots::*};
 use std::{
     collections::{BTreeMap, VecDeque},
     num::NonZeroUsize,
     sync::{Arc, Mutex, Weak},
+};
+
+use crate::{
+    BackendError, ErrorCode, ServiceId,
+    identity::*,
+    requests::{failed, lock_error},
+    snapshots::*,
 };
 
 pub type Wake = Arc<dyn Fn() + Send + Sync>;

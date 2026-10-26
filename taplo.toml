@@ -1,0 +1,23 @@
+# TOML formatting/linting rules for this repo. Calibrated to match the
+# project's rustfmt conventions (100-column width, 4-space indent) plus
+# deterministic key ordering so review diffs stay small and predictable.
+#
+# reorder_keys only sorts keys within an unbroken run (no blank line between
+# them), so blank-line-separated groups (e.g. "# local crates" vs external
+# dependencies in [workspace.dependencies]) keep their intended grouping and
+# only get sorted inside each group.
+
+exclude = ["target/**", "**/target/**", ".trellis/tasks/**"]
+include = ["**/*.toml"]
+
+[formatting]
+align_entries         = true
+array_auto_collapse   = true
+array_auto_expand     = true
+array_trailing_comma  = true
+column_width          = 100
+compact_arrays        = true
+compact_inline_tables = false
+indent_string         = "    "
+reorder_keys          = true
+trailing_newline      = true

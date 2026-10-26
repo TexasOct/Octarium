@@ -1,6 +1,7 @@
 //! Desktop supplies the concrete PTY adapter. Cleanup must observe actual runtime completion.
-use alacritty_terminal::{Term, event::EventListener, vte::ansi::Rgb};
 use std::{path::Path, sync::Arc, time::Instant};
+
+use alacritty_terminal::{Term, event::EventListener, vte::ansi::Rgb};
 mod absent;
 pub use absent::{NoTerminalEvents, NoTerminalRuntime};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

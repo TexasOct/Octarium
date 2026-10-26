@@ -11,16 +11,18 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 mod native {
-    use gpui_kit::base::{TextView, TextViewStyle};
-    use gpui_kit::component::Root;
-    use gpui_kit::test::TestWindowExt as _;
+    use std::{cell::RefCell, rc::Rc};
+
     use gpui_kit::{
         AppContext as _, Background, Context, Entity, InteractiveElement as _, IntoElement,
         ParentElement as _, Pixels, Render, Styled as _, TestAppContext, TestDispatcher,
-        TestSupportExt as _, VisualTestContext, Window, div, px, rgb, size,
+        TestSupportExt as _, VisualTestContext, Window,
+        base::{TextView, TextViewStyle},
+        component::Root,
+        div, px, rgb, size,
+        test::TestWindowExt as _,
     };
     use minipi_ui_theme::typography;
-    use std::{cell::RefCell, rc::Rc};
 
     const TEXT_MARKER: u32 = 0x20f0b0;
     const CODE_MARKER: u32 = 0xf020b0;

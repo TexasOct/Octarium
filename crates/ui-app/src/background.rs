@@ -1,9 +1,13 @@
-use std::future::poll_fn;
-use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
-use std::sync::{Arc, Mutex};
-use std::task::{Poll, Waker};
 #[cfg(test)]
 use std::thread;
+use std::{
+    future::poll_fn,
+    sync::{
+        Arc, Mutex,
+        mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError},
+    },
+    task::{Poll, Waker},
+};
 
 /// A worker posts at most one pending wake. The background executor waits for
 /// it without occupying a thread, then the foreground schedules a GPUI frame.

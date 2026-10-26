@@ -1,10 +1,10 @@
 //! Dialog chrome: the fixed Material rail and footer above the scrolling page.
+use std::{cell::RefCell, rc::Rc};
+
+use gpui_kit::{AppContext as _, TestAppContext, component::Root, test::TestWindowExt};
+
 use super::support::{Shell, reveal};
 use crate::SettingsView;
-use gpui_kit::component::Root;
-use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AppContext as _, TestAppContext};
-use std::{cell::RefCell, rc::Rc};
 
 #[gpui_kit::test]
 async fn rework_fixed_footer_wheel_reveals_retained_font_controls(cx: &mut TestAppContext) {

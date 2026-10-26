@@ -1,6 +1,7 @@
 //! Transient transcript revisions and verified stream-to-history correspondence.
-use super::message::{ContentBlock, MessageRole};
 use std::collections::BTreeMap;
+
+use super::message::{ContentBlock, MessageRole};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BlockIdentity {

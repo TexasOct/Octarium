@@ -1,5 +1,6 @@
-use crate::domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
 use std::collections::HashMap;
+
+use crate::domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
 
 /// Looks up a registered workspace and its owning project without deriving a root from cwd.
 pub fn registered_target<'a>(

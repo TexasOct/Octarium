@@ -1,11 +1,15 @@
 //! Public Backend composition for the shared UI fixture, without UI execution.
-use super::{Arc, Duration, FakeRuntime, Mutex, Path, SessionId};
-use minipi_api::{BackendId, CommandResult, WorkspaceKey};
-use minipi_backend::backend::{LocalBackend, LocalBackendConfig, LocalBackendWorker};
-use minipi_backend::persistence::{DraftStore, UiMetadataStore};
-use minipi_backend::sessions::service::{RuntimeAdapter, WorkerJob, WorkerSpawner};
-use minipi_backend::workspaces::WorkspaceRegistryAdapter;
 use std::collections::VecDeque;
+
+use minipi_api::{BackendId, CommandResult, WorkspaceKey};
+use minipi_backend::{
+    backend::{LocalBackend, LocalBackendConfig, LocalBackendWorker},
+    persistence::{DraftStore, UiMetadataStore},
+    sessions::service::{RuntimeAdapter, WorkerJob, WorkerSpawner},
+    workspaces::WorkspaceRegistryAdapter,
+};
+
+use super::{Arc, Duration, FakeRuntime, Mutex, Path, SessionId};
 
 pub(super) type StartPause = (
     std::sync::mpsc::SyncSender<()>,

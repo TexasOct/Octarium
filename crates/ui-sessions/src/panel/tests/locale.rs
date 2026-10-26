@@ -3,13 +3,12 @@ use crate::domain::settings::locale::SupportedLocale;
 
 #[gpui_kit::test]
 async fn rename_dialog_localizes_live_and_preserves_guarded_save(cx: &mut TestAppContext) {
-    use gpui_kit::component::WindowExt as _;
-    use gpui_kit::test::TestWindowExt as _;
-    use gpui_kit::{px, size};
     use std::{
         cell::{Cell, RefCell},
         rc::Rc,
     };
+
+    use gpui_kit::{component::WindowExt as _, px, size, test::TestWindowExt as _};
     let (_, panel, cx) = setup(cx, 0);
     activate(&panel, true, cx);
     focus_composer(&panel, cx);

@@ -1,8 +1,3 @@
-use minipi_api::{
-    events::EventHub,
-    requests::{RequestPhase, RequestQueue},
-    *,
-};
 use std::{
     num::NonZeroUsize,
     sync::{
@@ -12,13 +7,21 @@ use std::{
     time::Duration,
 };
 
+use minipi_api::{
+    events::EventHub,
+    requests::{RequestPhase, RequestQueue},
+    *,
+};
+
 #[test]
 fn extension_versions_are_required_nonzero_values_and_observation_retains_the_token() {
-    use minipi_api::commands::ExtensionAnswer;
-    use minipi_api::identity::{ExtensionRequestVersion, RuntimeLease};
-    use serde::Deserialize;
-    use serde::de::value::{
-        Error, I64Deserializer, StrDeserializer, U64Deserializer, UnitDeserializer,
+    use minipi_api::{
+        commands::ExtensionAnswer,
+        identity::{ExtensionRequestVersion, RuntimeLease},
+    };
+    use serde::{
+        Deserialize,
+        de::value::{Error, I64Deserializer, StrDeserializer, U64Deserializer, UnitDeserializer},
     };
     let version = ExtensionRequestVersion::new(std::num::NonZeroU64::new(7).unwrap());
     assert_eq!(version.get(), 7);
@@ -514,8 +517,7 @@ fn concurrent_bootstrap_cannot_lose_a_committed_update() {
 
 #[test]
 fn authoritative_projection_keeps_history_and_queue_without_client_drafts() {
-    use minipi_domain::session::event::SessionEvent;
-    use minipi_domain::{ConversationSnapshot, ConversationState};
+    use minipi_domain::{ConversationSnapshot, ConversationState, session::event::SessionEvent};
     let mut state = ConversationState::default();
     state.drafts.prompt = "private unsubmitted client text".into();
     // Drive the existing reducer, not a manufactured API backend state.
@@ -579,9 +581,9 @@ fn exact_release_validation_rejects_old_lifetimes_generations_and_owners() {
 
 #[test]
 fn settings_projection_metadata_and_progress_survive_overflow_rebootstrap() {
-    use minipi_api::commands::{ModelChoice, ThinkingChoice};
-    use minipi_api::snapshots::{
-        SelectedModel, Selection, SettingsProgress, SettingsSnapshot, SettingsStage,
+    use minipi_api::{
+        commands::{ModelChoice, ThinkingChoice},
+        snapshots::{SelectedModel, Selection, SettingsProgress, SettingsSnapshot, SettingsStage},
     };
     let identity = ModelChoice {
         provider: "missing-provider".into(),
@@ -645,8 +647,10 @@ fn settings_projection_metadata_and_progress_survive_overflow_rebootstrap() {
 
 #[test]
 fn context_window_capacity_and_usage_remain_independent_through_atomic_rebootstrap() {
-    use minipi_api::commands::ModelChoice;
-    use minipi_api::snapshots::{ModelOption, SelectedModel, Selection, SettingsSnapshot};
+    use minipi_api::{
+        commands::ModelChoice,
+        snapshots::{ModelOption, SelectedModel, Selection, SettingsSnapshot},
+    };
     for capacity_value in [None, Some(0), Some(u64::MAX)] {
         let identity = ModelChoice {
             provider: "p".into(),
@@ -741,10 +745,14 @@ fn context_window_capacity_and_usage_remain_independent_through_atomic_rebootstr
 
 #[test]
 fn editor_text_versions_are_nonzero_and_latest_empty_intent_survives_resync() {
-    use minipi_api::identity::{EditorTextVersion, RuntimeLease};
-    use minipi_api::snapshots::EditorTextObservation;
-    use serde::Deserialize;
-    use serde::de::value::{Error, I64Deserializer, U64Deserializer};
+    use minipi_api::{
+        identity::{EditorTextVersion, RuntimeLease},
+        snapshots::EditorTextObservation,
+    };
+    use serde::{
+        Deserialize,
+        de::value::{Error, I64Deserializer, U64Deserializer},
+    };
     let version = EditorTextVersion::new(std::num::NonZeroU64::new(u64::MAX).unwrap());
     assert_eq!(version.get(), u64::MAX);
     assert_eq!(

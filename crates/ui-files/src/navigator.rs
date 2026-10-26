@@ -2,37 +2,37 @@
 
 mod model;
 mod projection;
+#[cfg(test)]
+use std::cell::RefCell;
+use std::{collections::BTreeMap, rc::Rc};
+
+use gpui_kit::{
+    App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Task, TestSupportExt as _, Window,
+    component::{
+        IconName, StyledExt as _,
+        list::ListItem,
+        tree::{Tree, TreeEntry, TreeEvent, TreeItem, TreeState},
+    },
+    div,
+    prelude::FluentBuilder as _,
+    px,
+};
+use minipi_domain::workspace::{IdentityError, WorkspaceFileId, WorkspaceId};
+use minipi_ui_theme::MaterialTokens;
 pub use model::*;
 pub use projection::{
     TreeProjectionItem, TreeProjectionKey, TreeProjectionKind, TreeProjectionModel,
 };
 
-#[cfg(test)]
-use std::cell::RefCell;
-use std::collections::BTreeMap;
-use std::rc::Rc;
-
-use gpui_kit::component::IconName;
-use gpui_kit::component::StyledExt as _;
-use gpui_kit::component::list::ListItem;
-use gpui_kit::component::tree::{Tree, TreeEntry, TreeEvent, TreeItem, TreeState};
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{
-    App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, TestSupportExt as _, Window, div, px,
-};
-
 use super::copy::{FilesCopy, FilesText, english_copy};
-use minipi_domain::workspace::{IdentityError, WorkspaceFileId, WorkspaceId};
-
 use crate::{WorkspaceError, WorkspaceNode, WorkspaceService};
-use minipi_ui_theme::MaterialTokens;
 
 /// The card's outer gutter, matching the panes' `8px` inset in the preview.
 const CARD_GUTTER: gpui_kit::Pixels = px(0.);
-/// `.tree-item { margin: 0 10px }`: rows sit inside the card as inset pills.
-const ROW_INSET: gpui_kit::Pixels = px(10.);
+/// Tree rows share the panel's compact content inset.
+const ROW_INSET: gpui_kit::Pixels = minipi_ui_theme::spacing::SM;
 const ROW_RADIUS: gpui_kit::Pixels = minipi_ui_theme::shape::ROW;
 
 /// Pane placement belongs to the controller's injected panel command.
@@ -513,25 +513,67 @@ fn render_row(
             copy(FilesText::OpenFile),
         ),
     };
+    // The compact tree tier scales as one unit; the UI/font preference is inherited.
+    let relative = |value: gpui_kit::Pixels| gpui_kit::rems(value / px(16.));
+    let typography = minipi_ui_theme::typography::INTERFACE_PRIMARY;
+    let glyph_size = minipi_ui_theme::typography::INTERFACE_ICON;
+    let tooltip = format!("{label} — {tooltip}");
     ListItem::new(("files-row", index))
-        .h(px(28.))
-        .mx(ROW_INSET)
-        .rounded(ROW_RADIUS)
+        .h(minipi_ui_theme::typography::INTERFACE_CONTROL_HEIGHT)
+        .mx(relative(ROW_INSET))
+        .px_2()
+        .rounded(relative(ROW_RADIUS))
         .py_0()
-        .text_size(minipi_ui_theme::typography::BODY_SMALL.size)
-        .text_color(tokens.on_surface)
+        .min_w_0()
+        .accessibility_label(label.clone())
+        .text_size(typography.size)
+        .line_height(typography.line_height)
+        .text_color(if selected {
+            tokens.on_primary_container
+        } else {
+            tokens.on_surface
+        })
         .tooltip(move |window, cx| {
             minipi_component::overlay::tooltip(tooltip.clone()).build(window, cx)
         })
         .child(
             div()
+                .id(("files-row-content", index))
+                .test_support()
                 .flex()
                 .flex_row()
+                .w_full()
+                .min_w_0()
                 .items_center()
-                .gap(px(6.))
-                .pl(px(depth as f32 * 16.))
-                .child(div().flex_none().w(px(18.)).text_color(color).child(icon))
-                .child(div().min_w_0().overflow_hidden().child(label)),
+                .gap_1p5()
+                .pl(gpui_kit::rems(depth as f32))
+                .child(
+                    div()
+                        .id(("files-row-icon", index))
+                        .test_support()
+                        .flex_none()
+                        .size_4()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(if selected {
+                            tokens.on_primary_container
+                        } else {
+                            color
+                        })
+                        .child(gpui_kit::component::Icon::new(icon).size(glyph_size)),
+                )
+                .child(
+                    div()
+                        .id(("files-row-label", index))
+                        .test_support()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(typography.size)
+                        .line_height(typography.line_height)
+                        .truncate()
+                        .child(label),
+                ),
         )
         .when(!entry.is_disabled() && !entry.is_folder(), |row| {
             row.on_click(move |_, window, cx| {

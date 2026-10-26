@@ -1,13 +1,14 @@
 //! Close acceptance keeps the exact mounted panel and captured wrapper scope.
-use crate::dock::WorkspaceDockHandle;
 use gpui_kit::TestAppContext;
 
 use super::support::ResourcePanel;
+use crate::dock::WorkspaceDockHandle;
 
 #[gpui_kit::test]
 fn mounted_labels_and_cancel_keep_exact_panel_and_close_scope(cx: &mut TestAppContext) {
-    use gpui_kit::{AppContext as _, test::TestWindowExt as _};
     use std::sync::{Arc, Mutex};
+
+    use gpui_kit::{AppContext as _, test::TestWindowExt as _};
     cx.update(|cx| {
         gpui_kit::init(cx);
         crate::theme::register_themes(cx);
@@ -148,12 +149,13 @@ fn mounted_labels_and_cancel_keep_exact_panel_and_close_scope(cx: &mut TestAppCo
 
 #[gpui_kit::test]
 fn opaque_registered_acceptance_moves_and_refuses_retired_wrappers(cx: &mut TestAppContext) {
+    use std::sync::{Arc, Mutex};
+
     use gpui_kit::{
         AppContext as _,
         component::dock::{DockLayout, DockPlacement, InsertTarget, PaneRef},
         test::TestWindowExt as _,
     };
-    use std::sync::{Arc, Mutex};
     cx.update(gpui_kit::init);
     let events = Arc::new(Mutex::new(Vec::new()));
     let captured = std::rc::Rc::new(std::cell::RefCell::new(None));

@@ -1,4 +1,18 @@
 //! Backend-owned discovery and hidden inspection transport. Replies remain snapshots.
+use std::time::{Duration, Instant};
+
+use minipi_api::{
+    BackendError, CommandResult, ErrorCode,
+    identity::RuntimeLease,
+    requests::{RequestPhase, RetainedOutcome},
+};
+use minipi_domain::session::subagents::{
+    SubagentInspectionRequest, SubagentNode, SubagentNodeKind,
+    observation::{
+        ObservationNode, ObservationNodeKind, ObservationSteerRequest, ObservationTarget,
+    },
+};
+
 use super::{CommandCompletion, LocalBackendWorker};
 use crate::{
     domain::SessionId,
@@ -11,18 +25,6 @@ use crate::{
         service::{InspectionAttemptError, RuntimeAdapter},
     },
 };
-use minipi_api::{
-    BackendError, CommandResult, ErrorCode,
-    identity::RuntimeLease,
-    requests::{RequestPhase, RetainedOutcome},
-};
-use minipi_domain::session::subagents::observation::{
-    ObservationNode, ObservationNodeKind, ObservationSteerRequest, ObservationTarget,
-};
-use minipi_domain::session::subagents::{
-    SubagentInspectionRequest, SubagentNode, SubagentNodeKind,
-};
-use std::time::{Duration, Instant};
 
 pub(super) struct PendingInspection {
     lease: RuntimeLease,

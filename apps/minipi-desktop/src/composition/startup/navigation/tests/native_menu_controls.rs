@@ -1,6 +1,6 @@
+use gpui_kit::{AppContext as _, TestAppContext, test::TestWindowExt as _};
+
 use super::super::*;
-use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, TestAppContext};
 #[track_caller]
 fn persisted(
     cx: &mut gpui_kit::VisualTestContext,

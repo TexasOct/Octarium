@@ -1,13 +1,14 @@
 //! Retained presentation identity. No command or runtime authority lives here.
-use minipi_domain::session::subagents::observation::{
-    ObservationFreshness, ObservationInspection, ObservationNode, ObservationNodeKind,
-    ObservationSnapshot, ObservationTarget,
-};
+use std::collections::HashSet;
+
 use minipi_domain::session::subagents::{
     SubagentActivity, SubagentHostStep, SubagentInspection, SubagentNode, SubagentNodeKind,
     SubagentSnapshot, SubagentState,
+    observation::{
+        ObservationFreshness, ObservationInspection, ObservationNode, ObservationNodeKind,
+        ObservationSnapshot, ObservationTarget,
+    },
 };
-use std::collections::HashSet;
 
 #[derive(Clone, Debug)]
 pub(super) struct Row {
@@ -24,6 +25,7 @@ pub(super) struct Row {
     pub branch: bool,
     pub observation: Option<ObservationTarget>,
     pub freshness: Option<ObservationFreshness>,
+    pub elapsed: Option<std::time::Duration>,
 }
 
 fn folded_step(node: &SubagentNode) -> Option<&SubagentNode> {
@@ -31,6 +33,10 @@ fn folded_step(node: &SubagentNode) -> Option<&SubagentNode> {
         && child.kind == SubagentNodeKind::Step
         && child.label == node.label
         && child.state == node.state
+        && child.host_step.is_none()
+        && node.host_step.is_none()
+        && child.observation_target.is_none()
+        && node.observation_target.is_none()
     {
         Some(child)
     } else {
@@ -59,6 +65,14 @@ fn activity(node: &SubagentNode) -> Option<SubagentActivity> {
 }
 
 pub(super) fn rows(snapshot: &SubagentSnapshot, collapsed: &HashSet<String>) -> Vec<Row> {
+    legacy_rows(snapshot, collapsed, false)
+}
+
+fn legacy_rows(
+    snapshot: &SubagentSnapshot,
+    collapsed: &HashSet<String>,
+    full_tree: bool,
+) -> Vec<Row> {
     fn visit(
         node: &SubagentNode,
         run: &str,
@@ -66,10 +80,15 @@ pub(super) fn rows(snapshot: &SubagentSnapshot, collapsed: &HashSet<String>) -> 
         depth: usize,
         collapsed: &HashSet<String>,
         out: &mut Vec<Row>,
+        full_tree: bool,
     ) {
         // Length framing keeps arbitrary separators in extension IDs unambiguous.
         let key = format!("{parent}/{}:{}", node.id.len(), node.id);
-        let nested = children(node);
+        let nested = if full_tree {
+            &node.children
+        } else {
+            children(node)
+        };
         out.push(Row {
             key: key.clone(),
             run: run.into(),
@@ -93,16 +112,17 @@ pub(super) fn rows(snapshot: &SubagentSnapshot, collapsed: &HashSet<String>) -> 
                 .clone()
                 .or_else(|| folded_step(node)?.observation_target.clone()),
             freshness: None,
+            elapsed: finished_elapsed(node.state, node.started_at, node.ended_at),
         });
         if !collapsed.contains(&key) {
             for child in nested {
-                visit(child, run, &key, depth + 1, collapsed, out);
+                visit(child, run, &key, depth + 1, collapsed, out, full_tree);
             }
         }
     }
     let mut out = Vec::new();
     for run in &snapshot.runs {
-        visit(run, &run.id, "", 0, collapsed, &mut out);
+        visit(run, &run.id, "", 0, collapsed, &mut out, full_tree);
     }
     out
 }
@@ -114,16 +134,27 @@ pub(super) fn inventory_rows(
     observed: Option<&ObservationSnapshot>,
     collapsed: &HashSet<String>,
 ) -> Vec<Row> {
+    inventory_rows_with_tree(inventory, observed, collapsed, false)
+}
+
+pub(super) fn inventory_rows_with_tree(
+    inventory: Option<&SubagentSnapshot>,
+    observed: Option<&ObservationSnapshot>,
+    collapsed: &HashSet<String>,
+    full_tree: bool,
+) -> Vec<Row> {
     let companion = observed
         .is_some_and(|s| s.inventory_mode.as_deref() == Some("full-tree-companion"))
         || inventory.is_some_and(|s| s.observation_companion.is_some());
     if !companion {
         return observed
-            .map(|s| observed_rows(s, collapsed))
-            .or_else(|| inventory.map(|s| rows(s, collapsed)))
+            .map(|s| observation_rows(s, collapsed, full_tree))
+            .or_else(|| inventory.map(|s| legacy_rows(s, collapsed, full_tree)))
             .unwrap_or_default();
     }
-    let mut result = inventory.map(|s| rows(s, collapsed)).unwrap_or_default();
+    let mut result = inventory
+        .map(|s| legacy_rows(s, collapsed, full_tree))
+        .unwrap_or_default();
     let advertised: std::collections::HashMap<_, _> = observed
         .into_iter()
         .flat_map(|s| observed_rows(s, &HashSet::new()))
@@ -192,7 +223,7 @@ pub(super) fn inventory_rows(
             };
             let mut foreground = snapshot.clone();
             foreground.roots = vec![root];
-            let projected = observed_rows(&foreground, collapsed);
+            let projected = observation_rows(&foreground, collapsed, full_tree);
             result.extend(projected);
         }
     }
@@ -203,21 +234,40 @@ pub(super) fn observed_rows(
     snapshot: &ObservationSnapshot,
     collapsed: &HashSet<String>,
 ) -> Vec<Row> {
+    observation_rows(snapshot, collapsed, false)
+}
+
+fn observation_rows(
+    snapshot: &ObservationSnapshot,
+    collapsed: &HashSet<String>,
+    full_tree: bool,
+) -> Vec<Row> {
     fn visit(
         node: &ObservationNode,
         snapshot: &ObservationSnapshot,
         depth: usize,
         collapsed: &HashSet<String>,
         out: &mut Vec<Row>,
+        full_tree: bool,
     ) {
-        // Fold only a single same-execution wrapper; its agent remains the exact query target.
-        if node.kind == ObservationNodeKind::Run
+        // Preserve all wrappers in the explicit full-tree view.
+        if !full_tree
+            && node.kind == ObservationNodeKind::Run
             && node.mode.as_deref() != Some("workflow")
             && let [child] = node.children.as_slice()
             && child.kind == ObservationNodeKind::Agent
             && child.identity.run_id == node.identity.run_id
+            && child.identity.owner_session_uuid == node.identity.owner_session_uuid
+            && child.identity.provider_id == node.identity.provider_id
+            && child.parent.as_ref().is_none_or(|parent| parent == &node.identity)
+            && node.host_step.is_none()
+            && child.host_step.is_none()
+            // A single-run container names its mode, not a separate task.
+            // Its full evidence remains reachable in the explicit tree.
+            && (node.mode.as_deref() == Some("single") || node.label == child.label)
+            && node.state == child.state
         {
-            visit(child, snapshot, depth, collapsed, out);
+            visit(child, snapshot, depth, collapsed, out, full_tree);
             return;
         }
         let identity = &node.identity;
@@ -253,16 +303,17 @@ pub(super) fn observed_rows(
                 epoch: snapshot.epoch.clone(),
             }),
             freshness: node.freshness,
+            elapsed: finished_elapsed(node.state, node.started_at, node.ended_at),
         });
         if !collapsed.contains(&key) {
             for child in &node.children {
-                visit(child, snapshot, depth + 1, collapsed, out);
+                visit(child, snapshot, depth + 1, collapsed, out, full_tree);
             }
         }
     }
     let mut rows = Vec::new();
     for root in &snapshot.roots {
-        visit(root, snapshot, 0, collapsed, &mut rows);
+        visit(root, snapshot, 0, collapsed, &mut rows, full_tree);
     }
     rows
 }
@@ -370,9 +421,158 @@ pub(super) enum DetailTab {
     Output,
 }
 
+/// A deterministic Unicode-scalar preview; Copy always reads the unmodified source.
+pub(super) fn task_snippet(source: &str) -> (String, bool) {
+    let characters_end = source.char_indices().nth(160).map(|(offset, _)| offset);
+    let lines_end = source.match_indices('\n').nth(3).map(|(offset, _)| offset);
+    let end = characters_end.into_iter().chain(lines_end).min();
+    match end {
+        Some(end) => (format!("{}…", &source[..end]), true),
+        None => (source.to_owned(), false),
+    }
+}
+
+/// Count executions with no nested execution in the complete inventory. Host
+/// evidence below an agent does not turn that agent into a structural wrapper.
+/// Workflow/run containers and host evidence are not additional task entries.
+pub(super) fn task_count(rows: &[Row]) -> usize {
+    (0..rows.len())
+        .filter(|index| is_task_card(rows, *index))
+        .count()
+}
+
+fn is_task_card(rows: &[Row], index: usize) -> bool {
+    let row = &rows[index];
+    matches!(
+        row.kind,
+        SubagentNodeKind::Subagent | SubagentNodeKind::Step
+    ) && !rows
+        .iter()
+        .skip(index + 1)
+        .take_while(|child| child.depth > row.depth)
+        .any(|child| {
+            matches!(
+                child.kind,
+                SubagentNodeKind::Subagent | SubagentNodeKind::Step
+            )
+        })
+}
+
+/// Default task cards omit structural containers; the full tree keeps every
+/// original key, target and host record available for inspection.
+pub(super) fn task_rows(rows: Vec<Row>) -> Vec<Row> {
+    let visible = (0..rows.len())
+        .map(|index| is_task_card(&rows, index))
+        .collect::<Vec<_>>();
+    rows.into_iter()
+        .zip(visible)
+        .filter(|(_, visible)| *visible)
+        .map(|(mut row, _)| {
+            row.depth = 0;
+            row.branch = false;
+            row
+        })
+        .collect()
+}
+
+fn finished_elapsed(
+    state: SubagentState,
+    start: Option<f64>,
+    end: Option<f64>,
+) -> Option<std::time::Duration> {
+    if matches!(
+        state,
+        SubagentState::Queued | SubagentState::Running | SubagentState::Paused
+    ) {
+        return None;
+    }
+    let (start, end) = (start?, end?);
+    if !start.is_finite() || !end.is_finite() || start < 0. || end < start {
+        return None;
+    }
+    // Producer v1 timestamps are Unix milliseconds. No wall-clock inference
+    // from updatedAt and no borrowing the lifetime of a tool invocation.
+    std::time::Duration::try_from_secs_f64((end - start) / 1000.).ok()
+}
+
+/// Last recorded facts from the exact child's active ancestry, not live runtime
+/// settings. Missing history never inherits the parent session's settings.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct ChildObservables {
+    pub model: Option<String>,
+    pub provider: Option<String>,
+    pub thinking: Option<String>,
+    pub context_tokens: Option<u64>,
+}
+
+pub(super) fn child_observables(inspection: &SubagentInspection) -> ChildObservables {
+    use minipi_domain::{
+        HistoryApplyMode,
+        session::{history::SessionEntryKind, message::MessageRole, projection::ConversationState},
+    };
+    let Some(batch) = inspection
+        .history
+        .as_ref()
+        .and_then(|batch| minipi_pi::protocol::subagents::validate_child_history_batch(batch).ok())
+    else {
+        return ChildObservables::default();
+    };
+    let identity = batch
+        .entries
+        .iter()
+        .rev()
+        .find_map(|entry| match &entry.kind {
+            SessionEntryKind::Message(message)
+                if message.role == MessageRole::Assistant && message.raw["api"] != "pi-virtual" =>
+            {
+                let model = message.raw["model"]
+                    .as_str()
+                    .filter(|model| !model.is_empty())?;
+                let provider = message.raw["provider"]
+                    .as_str()
+                    .filter(|provider| !provider.is_empty());
+                Some((model.to_owned(), provider.map(str::to_owned)))
+            }
+            SessionEntryKind::ModelChange {
+                model_id: Some(model),
+                provider,
+            } if !model.is_empty() => Some((
+                model.clone(),
+                provider.clone().filter(|provider| !provider.is_empty()),
+            )),
+            _ => None,
+        });
+    // Reuse the main session's usage/record semantics. Replay effects have no
+    // authority here and must not execute commands or start a runtime.
+    let mut recorded = ConversationState::default();
+    let _ = recorded.apply_history_batch(batch, HistoryApplyMode::Full);
+    let (model, provider) =
+        identity.map_or((None, None), |(model, provider)| (Some(model), provider));
+    ChildObservables {
+        model,
+        provider,
+        thinking: recorded
+            .current_thinking_level
+            .filter(|level| !level.is_empty()),
+        context_tokens: recorded.context_tokens,
+    }
+}
+
 pub(super) fn source(inspection: &SubagentInspection, tab: DetailTab) -> Option<String> {
     match tab {
-        DetailTab::Task => inspection.reply.task.clone(),
+        DetailTab::Task => inspection.reply.task.clone().or_else(|| {
+            use minipi_domain::session::{history::SessionEntryKind, message::MessageRole};
+            let batch = minipi_pi::protocol::subagents::validate_child_history_batch(
+                inspection.history.as_ref()?,
+            )
+            .ok()?;
+            batch.entries.iter().find_map(|entry| match &entry.kind {
+                SessionEntryKind::Message(message) if message.role == MessageRole::User => {
+                    Some(message.plain_text())
+                }
+                _ => None,
+            })
+        }),
         DetailTab::Output => inspection.reply.final_output.clone(),
         DetailTab::Transcript if inspection.history.is_some() => {
             minipi_pi::protocol::subagents::validate_child_history_batch(
@@ -412,5 +612,7 @@ pub(super) fn truncated(inspection: &SubagentInspection, tab: DetailTab) -> bool
         })
 }
 
+#[cfg(test)]
+mod task_view_tests;
 #[cfg(test)]
 mod tests;

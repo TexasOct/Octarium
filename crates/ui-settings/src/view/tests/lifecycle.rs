@@ -1,17 +1,23 @@
 //! Dialog lifecycle: opening and closing the owned dialog without replacing it,
 //! scoped resets while it stays mounted, and refusal during a pending close.
+use std::{cell::RefCell, rc::Rc};
+
+use gpui_kit::{
+    AppContext as _, TestAppContext,
+    component::{Root, WindowExt},
+    test::TestWindowExt,
+};
+
 use super::support::{Shell, fixture, page};
 use crate::{SettingsIntent, SettingsPage, SettingsView};
-use gpui_kit::component::{Root, WindowExt};
-use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AppContext as _, TestAppContext};
-use std::{cell::RefCell, rc::Rc};
 
 #[gpui_kit::test]
 async fn painted_dialog_retains_live_pages_selectors_and_scoped_reset(cx: &mut TestAppContext) {
-    use minipi_domain::settings::appearance::{AppearancePreference, ThemePreset};
-    use minipi_domain::settings::fonts::FontPreferences;
-    use minipi_domain::settings::locale::LocalePreference;
+    use minipi_domain::settings::{
+        appearance::{AppearancePreference, ThemePreset},
+        fonts::FontPreferences,
+        locale::LocalePreference,
+    };
     let (view, changes, cx) = fixture(cx);
     let identity = view.entity_id();
     // Category tabs are real tabs; the pointer selects a page before reset.

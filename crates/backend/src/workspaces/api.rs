@@ -5,21 +5,26 @@
 //! then reference the returned identities without racing an unflushed registry
 //! change.
 
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 
-use minipi_api::commands::CommandResult;
-use minipi_api::error::{BackendError, ErrorCode};
-use minipi_api::identity::{ResourceKey, WorkspaceKey};
-use minipi_api::snapshots::RegistrySnapshot;
-use minipi_domain::SessionId;
-use minipi_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
+use minipi_api::{
+    commands::CommandResult,
+    error::{BackendError, ErrorCode},
+    identity::{ResourceKey, WorkspaceKey},
+    snapshots::RegistrySnapshot,
+};
+use minipi_domain::{
+    SessionId,
+    workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId},
+};
 
 use crate::persistence::{
-    BackendStateError, BackendStateV1, MigrationError, MigrationOutcome, MigrationRequest,
-    SplitStorePaths, migrate, paths_for_metadata_store,
+    BackendStateError, BackendStateV1, DraftStore, MigrationError, MigrationOutcome,
+    MigrationRequest, SplitStorePaths, UiMetadataStore, migrate, paths_for_metadata_store,
 };
-use crate::persistence::{DraftStore, UiMetadataStore};
 
 #[cfg(test)]
 mod tests;

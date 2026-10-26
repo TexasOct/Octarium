@@ -8,31 +8,38 @@
 //! admission, nonblocking completion, cancellation phases, atomic
 //! snapshot+subscription bootstrap, scoped identity and retained outcomes.
 
-use std::collections::{HashMap, VecDeque};
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::{
+    collections::{HashMap, VecDeque},
+    fs,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
+use minipi_api::{
+    Backend, ErrorCode, QueryResult,
+    commands::Command,
+    identity::{BackendId, WorkspaceKey},
+    queries::Query,
+    requests::{Cancellation, RequestPoll},
+};
+use minipi_domain::workspace::{WorkspaceDefinition, WorkspaceFileId, WorkspaceId};
 use tempfile::tempdir;
 
 use super::{LocalBackend, LocalBackendConfig, LocalBackendWorker, REQUEST_CAPACITY};
-use crate::domain::SessionId;
-use crate::files::WorkspaceService;
-use crate::files::api::FileServiceAdapter;
-use crate::persistence::{DraftStore, UiMetadataStore};
-use crate::pi::history::saved::RecordedSelection;
-use crate::pi::runtime::{
-    EventReadyWake, RuntimeCommandError, RuntimeEvent, RuntimeStatus, RuntimeStopOutcome,
+use crate::{
+    domain::SessionId,
+    files::{WorkspaceService, api::FileServiceAdapter},
+    persistence::{DraftStore, UiMetadataStore},
+    pi::{
+        history::saved::RecordedSelection,
+        runtime::{
+            EventReadyWake, RuntimeCommandError, RuntimeEvent, RuntimeStatus, RuntimeStopOutcome,
+        },
+    },
+    sessions::service::{RuntimeAdapter, RuntimeService, WorkerJob, WorkerSpawner},
+    workspaces::api::WorkspaceRegistryAdapter,
 };
-use crate::sessions::service::{RuntimeAdapter, RuntimeService, WorkerJob, WorkerSpawner};
-use crate::workspaces::api::WorkspaceRegistryAdapter;
-use minipi_api::commands::Command;
-use minipi_api::identity::{BackendId, WorkspaceKey};
-use minipi_api::queries::Query;
-use minipi_api::requests::{Cancellation, RequestPoll};
-use minipi_api::{Backend, ErrorCode, QueryResult};
-use minipi_domain::workspace::{WorkspaceDefinition, WorkspaceFileId, WorkspaceId};
 
 type JobQueue = Arc<Mutex<VecDeque<WorkerJob>>>;
 
@@ -384,9 +391,13 @@ fn production_service_prefix_checks_time_width_zero_and_fixed_boundaries() {
 
 #[test]
 fn production_service_prefix_failure_is_cached_without_spending_or_resetting_sequence() {
-    use std::sync::OnceLock;
-    use std::sync::atomic::{AtomicU64, Ordering};
-    use std::time::UNIX_EPOCH;
+    use std::{
+        sync::{
+            OnceLock,
+            atomic::{AtomicU64, Ordering},
+        },
+        time::UNIX_EPOCH,
+    };
     let backend = BackendId::parse("checked-prefix-cache").unwrap();
     let counter = AtomicU64::new(19);
     let cache = OnceLock::new();
@@ -7015,8 +7026,10 @@ fn attached_settings_rejection_is_visible_in_query_and_event() {
 
 #[test]
 fn dormant_choices_preserve_accepted_setter_failure_until_explicit_recovery() {
-    use minipi_api::commands::{ModelChoice, SettingsIntent, ThinkingChoice};
-    use minipi_api::events::{BackendEvent, SubscriptionPoll};
+    use minipi_api::{
+        commands::{ModelChoice, SettingsIntent, ThinkingChoice},
+        events::{BackendEvent, SubscriptionPoll},
+    };
     for (acknowledge, expected, recovery) in [
         (false, ErrorCode::UnknownOutcome, SettingsIntent::Retry),
         (
@@ -8566,8 +8579,10 @@ fn extension_error(handle: &minipi_api::RequestHandle<minipi_api::CommandResult>
 
 #[test]
 fn extension_dialog_methods_use_dedicated_wire_shape_and_coherent_publication() {
-    use minipi_api::commands::ExtensionAnswer;
-    use minipi_api::events::{BackendEvent, SubscriptionPoll};
+    use minipi_api::{
+        commands::ExtensionAnswer,
+        events::{BackendEvent, SubscriptionPoll},
+    };
     for (method, answer, payload) in [
         (
             "select",

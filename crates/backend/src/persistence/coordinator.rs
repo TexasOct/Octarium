@@ -1,11 +1,15 @@
-use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::{
+    path::PathBuf,
+    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
 
-use super::client_store::{ClientPreferenceStore, ClientPreferences, ClientStateUpdate};
-use super::schema::UiStateV3;
-use super::store::UiMetadataStore;
+use super::{
+    client_store::{ClientPreferenceStore, ClientPreferences, ClientStateUpdate},
+    schema::UiStateV3,
+    store::UiMetadataStore,
+};
 use crate::workspaces::dock::WorkspaceSnapshot;
 
 pub const DEFAULT_PERSISTENCE_DEBOUNCE: Duration = Duration::from_millis(300);

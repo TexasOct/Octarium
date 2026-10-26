@@ -1,15 +1,17 @@
 //! Native Window close consumes original preparations, captures and finalizers.
-use super::AppView;
-use crate::client::{
-    NativeWindowResources, SessionCapture, WorkspaceCapture, WorkspaceLayoutCapture,
+use std::{
+    sync::mpsc::{self, Receiver},
+    time::{Duration, Instant},
 };
+
 use gpui_kit::{Context, Window};
 use minipi_ui_framework::{CloseResolution, WindowCloseRequest, WindowHost};
 use minipi_ui_sessions::{CloseDecisionStatus, CloseIntentKey};
 use minipi_ui_terminal::runtime::TerminalRuntime;
-use std::{
-    sync::mpsc::{self, Receiver},
-    time::{Duration, Instant},
+
+use super::AppView;
+use crate::client::{
+    NativeWindowResources, SessionCapture, WorkspaceCapture, WorkspaceLayoutCapture,
 };
 
 type DraftResult = Result<Vec<minipi_ui_files::client::DraftPersisted>, String>;

@@ -1,7 +1,10 @@
 //! Live restore reuses the exact retained entities and rejects mismatched panels.
+use gpui_kit::{
+    TestAppContext,
+    component::dock::{DockArea, DockPlacement, PanelInfo, PanelState},
+};
+
 use crate::registration::PanelRegistry;
-use gpui_kit::TestAppContext;
-use gpui_kit::component::dock::{DockArea, DockPlacement, PanelInfo, PanelState};
 
 #[gpui_kit::test]
 fn repeated_live_restore_retains_identical_future_entities(cx: &mut TestAppContext) {

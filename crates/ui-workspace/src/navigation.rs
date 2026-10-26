@@ -1,15 +1,15 @@
 //! Ordered navigation projection and retained view, independent of application ownership.
-use crate::theme::{self, MaterialTokens};
-use gpui_kit::component::button::ButtonVariants as _;
-use gpui_kit::component::{Icon, IconName, StyledExt as _, menu::PopupMenuItem};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Context, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div, px,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
+    component::{Icon, IconName, StyledExt as _, button::ButtonVariants as _, menu::PopupMenuItem},
+    div,
+    prelude::FluentBuilder as _,
 };
-use minipi_component::controls::icon_action;
-use minipi_component::menu::DropdownMenu as _;
+use minipi_component::{controls::icon_action, menu::DropdownMenu as _};
 use minipi_domain::workspace::{ProjectId, WorkspaceId};
+
+use crate::theme::{self, MaterialTokens};
 
 #[derive(Clone)]
 pub struct WorkspaceRow {
@@ -78,7 +78,7 @@ impl NavigationLabels {
         use minipi_i18n::message::MessageId;
         let mut i18n = minipi_i18n::I18n::new(locale);
         Self {
-            projects: i18n.tr(MessageId::NavigatorProjects, &[]),
+            projects: i18n.tr(MessageId::NavigatorWorkspaces, &[]),
             add_project: i18n.tr(MessageId::NavigatorAddProject, &[]),
             new_workspace: i18n.tr(MessageId::NavigatorNewWorkspace, &[]),
             project_options: i18n.tr(MessageId::NavigatorProjectOptions, &[]),
@@ -99,7 +99,7 @@ impl NavigationLabels {
 impl Default for NavigationLabels {
     fn default() -> Self {
         Self {
-            projects: "Projects".into(),
+            projects: "Workspaces".into(),
             add_project: "Add project".into(),
             new_workspace: "New workspace".into(),
             project_options: "Project options".into(),
@@ -191,14 +191,54 @@ impl Navigator {
         self.root_unavailable = root_unavailable;
         cx.notify();
     }
+    fn render_heading(
+        &self,
+        tokens: MaterialTokens,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + gpui_kit::Styled {
+        let labels = &self.labels;
+        div()
+            .id("navigator-heading")
+            .test_support()
+            .h_flex()
+            .items_center()
+            .justify_between()
+            .flex_shrink_0()
+            .px_3()
+            .py_1()
+            .child(
+                div()
+                    .h_flex()
+                    .id("navigator-heading-label")
+                    .test_support()
+                    // The heading shares the project glyph spine and the pane control tier.
+                    .ml_2()
+                    .h_8()
+                    .min_w_0()
+                    .items_center()
+                    .gap_2()
+                    .text_color(tokens.on_surface_variant)
+                    .child(div().min_w_0().truncate().child(labels.projects.clone()))
+                    .when(self.busy, |header| {
+                        header.child(gpui_kit::component::spinner::Spinner::new())
+                    }),
+            )
+            .child(
+                icon_action("add-project", IconName::Plus, labels.add_project.clone())
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(NavigationIntent::AddProject))),
+            )
+    }
+
     fn begin_rename(
         &mut self,
         target: NavigationRenameTarget,
         window: &mut gpui_kit::Window,
         cx: &mut Context<Self>,
     ) {
-        use gpui_kit::AppContext as _;
-        use gpui_kit::component::input::{InputEvent, InputState};
+        use gpui_kit::{
+            AppContext as _,
+            component::input::{InputEvent, InputState},
+        };
         let name = match &target {
             NavigationRenameTarget::Project(id) => self
                 .projects
@@ -294,35 +334,20 @@ impl Navigator {
                     .h_flex()
                     .items_center()
                     .min_w_0()
-                    .gap(if project {
-                        theme::spacing::XS
-                    } else {
-                        theme::spacing::SM
-                    })
-                    .mx(theme::spacing::XS)
-                    .pl(if project {
-                        theme::spacing::MD
-                    } else {
-                        theme::spacing::LG
-                    })
-                    .pr(theme::spacing::MD)
-                    .py(theme::spacing::SM)
+                    .gap_2()
+                    .ml(gpui_kit::rems(if project { 0.75 } else { 1.75 }))
+                    .mr_3()
+                    .pl_2()
+                    .pr_2()
+                    .py_1()
                     .rounded(theme::shape::ROW)
-                    .bg(if project {
+                    .bg(if active {
+                        workspace_selection_colors(&tokens, active).0
+                    } else {
                         tokens.surface_container_low
-                    } else if active {
-                        tokens.primary_container
-                    } else {
-                        tokens.outer_canvas
                     })
-                    .text_color(if project {
-                        tokens.primary
-                    } else if active {
-                        tokens.on_primary_container
-                    } else {
-                        tokens.on_surface
-                    })
-                    .when(project, |row| row.font_semibold())
+                    .text_color(workspace_selection_colors(&tokens, active).1)
+                    .text_sm()
                     .child(
                         div()
                             .flex_1()
@@ -384,7 +409,7 @@ impl Render for Navigator {
     fn render(&mut self, _: &mut gpui_kit::Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = MaterialTokens::current(cx);
         let labels = &self.labels;
-        let mut list = div()
+        let list = div()
             .id(if self.busy {
                 "navigator-pending"
             } else {
@@ -394,39 +419,32 @@ impl Render for Navigator {
             .size_full()
             .v_flex()
             .min_h_0()
-            .bg(tokens.outer_canvas)
+            .min_w_0()
+            .text_size(theme::typography::INTERFACE_PRIMARY.size)
+            .line_height(theme::typography::INTERFACE_PRIMARY.line_height)
+            .bg(tokens.surface_container_low)
             .text_color(tokens.on_surface)
-            .child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .justify_between()
-                    .px(theme::spacing::MD)
-                    .py(theme::spacing::SM)
-                    .child(
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .gap(theme::spacing::SM)
-                            .child(
-                                Icon::new(gpui_kit::assets::IconName::FolderKanban)
-                                    .size(px(16.))
-                                    .flex_shrink_0()
-                                    .text_color(tokens.on_surface_variant),
-                            )
-                            .child(labels.projects.clone())
-                            .when(self.busy, |header| {
-                                header.child(gpui_kit::component::spinner::Spinner::new())
-                            }),
-                    )
-                    .child(
-                        icon_action("add-project", IconName::Plus, labels.add_project.clone())
-                            .on_click(
-                                cx.listener(|_, _, _, cx| cx.emit(NavigationIntent::AddProject)),
-                            ),
-                    ),
-            );
-        for project in &self.projects {
+            .child(self.render_heading(tokens, cx));
+        // The header stays fixed; only project/workspace groups own scrolling.
+        let mut projects = div()
+            .id("navigator-projects")
+            .test_support()
+            .v_flex()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .overflow_y_scroll();
+        for (index, project) in self.projects.iter().enumerate() {
+            // Quiet: 10px after heading, 18px between projects, 4px from
+            // project to its workspaces; siblings share contiguous row edges.
+            let mut group = div()
+                .id(format!("project-group-{}", project.id.as_str()))
+                .test_support()
+                .v_flex()
+                .min_w_0()
+                .flex_shrink_0()
+                .mt(gpui_kit::rems(if index == 0 { 0.625 } else { 1.125 }));
+            let mut workspaces = div().v_flex().min_w_0().mt_1();
             let project_id = project.id.clone();
             let rename = labels.rename.clone();
             let remove = labels.remove_project.clone();
@@ -436,16 +454,33 @@ impl Render for Navigator {
                 .h_flex()
                 .items_center()
                 .min_w_0()
-                .gap(theme::spacing::XS)
-                .mx(theme::spacing::XS)
-                .px(theme::spacing::MD)
-                .py(theme::spacing::SM)
+                .gap_2()
+                .mx_3()
+                .px_2()
+                .py_1()
+                .aria_label(project.display_name.clone())
                 .rounded(theme::shape::ROW)
-                .bg(tokens.surface_container_low)
-                .font_semibold()
-                .text_color(tokens.primary)
+                .bg(project_selection_color(
+                    &tokens,
+                    project
+                        .workspaces
+                        .iter()
+                        .any(|workspace| self.active_workspace.as_ref() == Some(&workspace.id)),
+                ))
+                .text_color(tokens.on_surface)
                 .child(
                     div()
+                        .id(format!("project-icon-{}", project.id.as_str()))
+                        .test_support()
+                        .size_4()
+                        .flex_shrink_0()
+                        .child(Icon::new(IconName::Folder).size_4()),
+                )
+                .child(
+                    div()
+                        .id(format!("project-label-{}", project.id.as_str()))
+                        .test_support()
+                        .aria_label(project.display_name.clone())
                         .flex_1()
                         .min_w_0()
                         .truncate()
@@ -453,9 +488,24 @@ impl Render for Navigator {
                 )
                 .child(
                     div()
+                        .id(format!("project-actions-{}", project.id.as_str()))
+                        .test_support()
                         .h_flex()
+                        .items_center()
+                        .justify_end()
+                        .w(gpui_kit::rems(5.25))
                         .flex_shrink_0()
-                        .gap(theme::spacing::XS)
+                        .gap_1()
+                        .child(
+                            div()
+                                .id(format!("project-workspace-count-{}", project.id.as_str()))
+                                .test_support()
+                                .aria_label(project.workspaces.len().to_string())
+                                .text_size(theme::typography::INTERFACE_SECONDARY.size)
+                                .line_height(theme::typography::INTERFACE_SECONDARY.line_height)
+                                .text_color(tokens.on_surface_variant)
+                                .child(project.workspaces.len().to_string()),
+                        )
                         .child(
                             icon_action(
                                 format!("new-workspace-{}", project.id.as_str()),
@@ -512,7 +562,7 @@ impl Render for Navigator {
                             }),
                         ),
                 );
-            list = list.child(
+            group = group.child(
                 if self.rename.as_ref().is_some_and(|edit| {
                     edit.target == NavigationRenameTarget::Project(project.id.clone())
                 }) {
@@ -533,28 +583,42 @@ impl Render for Navigator {
                     .test_support()
                     .h_flex()
                     .items_center()
-                    .gap(theme::spacing::SM)
-                    .pl(theme::spacing::LG)
-                    .pr(theme::spacing::MD)
-                    .py(theme::spacing::SM)
+                    .min_w_0()
+                    .gap_2()
+                    .pl_2()
+                    .pr_2()
+                    .py_1()
+                    .aria_label(workspace.name.clone())
                     .rounded(theme::shape::ROW)
-                    .mx(theme::spacing::XS)
-                    .bg(if active {
-                        tokens.primary_container
-                    } else {
-                        tokens.outer_canvas
+                    .ml_7()
+                    .mr_3()
+                    .bg(workspace_selection_colors(&tokens, active).0)
+                    .text_color(workspace_selection_colors(&tokens, active).1)
+                    .when(active, |row| row.font_medium())
+                    .hover(move |style| {
+                        style.bg(if active {
+                            workspace_selection_colors(&tokens, active).0
+                        } else {
+                            tokens.hover
+                        })
                     })
-                    .text_color(if active {
-                        tokens.on_primary_container
-                    } else {
-                        tokens.on_surface
-                    })
-                    .cursor_pointer()
+                    .cursor_default()
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(NavigationIntent::SelectWorkspace(target.clone()));
                     }))
                     .child(
                         div()
+                            .id(format!("workspace-icon-{}", workspace.id.as_str()))
+                            .test_support()
+                            .size_4()
+                            .flex_shrink_0()
+                            .child(Icon::new(gpui_kit::assets::IconName::PanelsTopLeft).size_4()),
+                    )
+                    .child(
+                        div()
+                            .id(format!("workspace-label-{}", workspace.id.as_str()))
+                            .test_support()
+                            .aria_label(workspace.name.clone())
                             .flex_1()
                             .min_w_0()
                             .truncate()
@@ -583,6 +647,7 @@ impl Render for Navigator {
                             IconName::Ellipsis,
                             labels.workspace_options.clone(),
                         )
+                        .flex_shrink_0()
                         .dropdown_menu({
                             let weak = cx.weak_entity();
                             move |menu, _, _| {
@@ -615,7 +680,7 @@ impl Render for Navigator {
                             }
                         }),
                     );
-                list = list.child(
+                workspaces = workspaces.child(
                     if self.rename.as_ref().is_some_and(|edit| {
                         edit.target == NavigationRenameTarget::Workspace(workspace.id.clone())
                     }) {
@@ -625,9 +690,12 @@ impl Render for Navigator {
                     },
                 );
             }
+            projects = projects.child(group.when(!project.workspaces.is_empty(), |group| {
+                group.child(workspaces)
+            }));
         }
         if self.projects.is_empty() {
-            list = list.child(
+            projects = projects.child(
                 div()
                     .px(theme::spacing::MD)
                     .py(theme::spacing::LG)
@@ -636,7 +704,7 @@ impl Render for Navigator {
             );
         }
         if self.active_workspace.is_none() {
-            list = list.child(
+            projects = projects.child(
                 div()
                     .px(theme::spacing::MD)
                     .py(theme::spacing::SM)
@@ -644,7 +712,28 @@ impl Render for Navigator {
                     .child(labels.no_workspace.clone()),
             );
         }
-        list
+        list.child(projects)
+    }
+}
+
+/// Parent context is derived from the active child, not a second selection.
+fn project_selection_color(tokens: &MaterialTokens, active: bool) -> gpui_kit::Hsla {
+    if active {
+        tokens.surface_container
+    } else {
+        tokens.surface_container_low
+    }
+}
+
+/// Navigation selection is accent, unlike the neutral Dock/drawer choices.
+fn workspace_selection_colors(
+    tokens: &MaterialTokens,
+    active: bool,
+) -> (gpui_kit::Hsla, gpui_kit::Hsla) {
+    if active {
+        (tokens.primary_container, tokens.on_primary_container)
+    } else {
+        (tokens.surface_container_low, tokens.on_surface)
     }
 }
 

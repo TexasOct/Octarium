@@ -1,13 +1,18 @@
 mod schema;
 pub use schema::{EventWire, KnownEventWire};
-
-use crate::domain::session::conversation::DiagnosticOrigin;
-use crate::domain::session::event::SessionEvent;
-use crate::domain::session::message::{
-    ExtensionNotificationLevel, ExtensionRequest, MessageDelta, MessageRole, NormalizedMessage,
-};
-use crate::pi::activity::{adapt_custom_message, adapt_tool_result};
 use serde_json::Value;
+
+use crate::{
+    domain::session::{
+        conversation::DiagnosticOrigin,
+        event::SessionEvent,
+        message::{
+            ExtensionNotificationLevel, ExtensionRequest, MessageDelta, MessageRole,
+            NormalizedMessage,
+        },
+    },
+    pi::activity::{adapt_custom_message, adapt_tool_result},
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum PiEvent {

@@ -1,10 +1,11 @@
+use minipi_api::Backend as _;
+
 use super::{
     CommandFeedback, Duration, Instant, PiEvent, Probe, RuntimeCommandError, RuntimeState,
     SessionId, TestAppContext, TimelineItem, Value, VisualTestContext, attach, diagnostic_event,
     diagnostics, drain_all as drain_once, generation, history, json, open, pi_event, probe,
     push_event, resource_entity, response_event, run_jobs,
 };
-use minipi_api::Backend as _;
 
 // Intake, original queued poll, Backend projection, then UI adoption are
 // separate stages. Count actual adopted work across the bounded progression.

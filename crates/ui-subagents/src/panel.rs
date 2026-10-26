@@ -1,18 +1,21 @@
-use crate::controls::copy;
-use crate::*;
-use gpui_kit::component::{
-    Icon, IconName, StyledExt as _,
-    dock::{BasePanel, Panel, PanelEvent, PanelState},
-};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, TestSupportExt as _, Window, div, px,
+    Styled as _, Subscription, TestSupportExt as _, Window,
+    component::{
+        Icon, IconName, StyledExt as _,
+        dock::{BasePanel, Panel, PanelEvent, PanelState},
+    },
+    div,
+    prelude::FluentBuilder as _,
+    px,
 };
-use minipi_domain::workspace::AgentIdentity;
-use minipi_domain::workspace::{AGENT_PANEL_NAME, SUBAGENTS_PANEL_NAME, WorkspacePanelPayload};
+use minipi_domain::workspace::{
+    AGENT_PANEL_NAME, AgentIdentity, SUBAGENTS_PANEL_NAME, WorkspacePanelPayload,
+};
 use minipi_i18n::message::MessageId;
+
+use crate::{controls::copy, *};
 
 /// The panes' outer gutter in the preview (`.panes { padding: 8px }`), shared
 /// with the Files navigator's card so both dock panels keep one edge.
@@ -184,6 +187,48 @@ impl BasePanel for SubagentDockPanel {
     }
 }
 impl Panel for SubagentDockPanel {
+    fn dropdown_menu(
+        &mut self,
+        menu: gpui_kit::component::menu::PopupMenu,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::component::menu::PopupMenu {
+        if self.agent.is_none() {
+            return menu;
+        }
+        let refresh = self.surface.clone();
+        let copy_source = self.surface.clone();
+        let bounded = self.surface.read(cx).agent_is_bounded();
+        let refreshing = self.surface.read(cx).agent_refreshing();
+        let has_source = self.surface.read(cx).agent_source().is_some();
+        menu.when(bounded, |menu| {
+            menu.item(
+                gpui_kit::component::menu::PopupMenuItem::new(copy(
+                    MessageId::SubagentsPartialCoverage,
+                ))
+                .disabled(true),
+            )
+            .separator()
+        })
+        .item(
+            gpui_kit::component::menu::PopupMenuItem::new(copy(MessageId::SubagentsRefresh))
+                .disabled(refreshing)
+                .icon(IconName::RefreshCw)
+                .on_click(move |_, _, cx| {
+                    refresh.update(cx, |surface, cx| surface.manual_refresh_agent(cx));
+                }),
+        )
+        .item(
+            gpui_kit::component::menu::PopupMenuItem::new(copy(MessageId::SubagentsCopy))
+                .disabled(!has_source)
+                .icon(IconName::Copy)
+                .on_click(move |_, _, cx| {
+                    if let Some(source) = copy_source.read(cx).agent_source() {
+                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(source));
+                    }
+                }),
+        )
+    }
     fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
             .h_flex()
@@ -216,12 +261,17 @@ impl Render for SubagentDockPanel {
             || self.surface.clone().into_any_element(),
             IntoElement::into_any_element,
         );
-        let toolbar = self.agent.as_ref().map(|_| {
-            self.surface
-                .update(cx, |surface, cx| surface.render_agent_toolbar(cx))
-                .into_any_element()
-        });
-        render_card(tokens, self.heading().into(), leading, toolbar, body)
+        if self.agent.is_some() {
+            div()
+                .v_flex()
+                .size_full()
+                .min_h_0()
+                .min_w_0()
+                .bg(tokens.surface)
+                .child(body)
+        } else {
+            render_card(tokens, self.heading().into(), leading, None, body)
+        }
     }
 }
 

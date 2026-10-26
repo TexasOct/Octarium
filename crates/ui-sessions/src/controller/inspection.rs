@@ -1,11 +1,12 @@
 //! Retained inspection presentation over Backend-owned admission and discovery.
-use super::{AppContext, ClosePhase, CommandFeedback, Instant, SessionController, SessionId};
 #[cfg(test)]
 use minipi_domain::session::subagents::SubagentInspectRequest;
-use minipi_domain::session::subagents::observation::{ObservationNode, ObservationTarget};
 use minipi_domain::session::subagents::{
     SubagentInspectionRequest, SubagentInspectionTarget, SubagentNode, SubagentNodeKind,
+    observation::{ObservationNode, ObservationTarget},
 };
+
+use super::{AppContext, ClosePhase, CommandFeedback, Instant, SessionController, SessionId};
 
 pub type SubagentInspectionSink = std::rc::Rc<
     dyn Fn(

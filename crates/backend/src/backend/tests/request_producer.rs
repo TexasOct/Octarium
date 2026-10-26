@@ -1,7 +1,10 @@
 //! Typed API request production uses the canonical Pi allocator and validation.
+use minipi_domain::session::subagents::{
+    SubagentInspectionRequest, SubagentInspectionTarget,
+    observation::{ObservationIdentity, ObservationTarget},
+};
+
 use super::{Backend, ErrorCode, harness};
-use minipi_domain::session::subagents::observation::{ObservationIdentity, ObservationTarget};
-use minipi_domain::session::subagents::{SubagentInspectionRequest, SubagentInspectionTarget};
 
 fn target() -> ObservationTarget {
     ObservationTarget {

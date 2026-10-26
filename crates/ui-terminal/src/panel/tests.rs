@@ -1,6 +1,7 @@
+use gpui_kit::{AppContext as _, TestAppContext};
+
 use super::*;
 use crate::test_support::Fixture;
-use gpui_kit::{AppContext as _, TestAppContext};
 
 struct Factory(Arc<Fixture>);
 struct FailedFactory;
@@ -55,11 +56,13 @@ impl TerminalFactory for WithheldFactory {
 
 #[gpui_kit::test]
 fn withheld_physical_launch_survives_dead_entity_and_dropped_ui_task(cx: &mut TestAppContext) {
-    use std::sync::{
-        atomic::{AtomicUsize, Ordering},
-        mpsc,
+    use std::{
+        sync::{
+            atomic::{AtomicUsize, Ordering},
+            mpsc,
+        },
+        time::{Duration, Instant},
     };
-    use std::time::{Duration, Instant};
     cx.update(|cx| {
         gpui_kit::init(cx);
         minipi_ui_theme::register_themes(cx);

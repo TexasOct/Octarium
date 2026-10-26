@@ -1,10 +1,16 @@
 //! Private cache invariants use borrowed domain inputs without a session host.
-use super::{DisplayBody, InformationKind, Presentation};
-use crate::domain::session::message::{ContentBlock, MessageRole, NormalizedMessage};
-use crate::domain::{ActivityItem, ConversationPhase, TimelineItem};
-use crate::transcript_input::{TranscriptRead, TranscriptRevision};
-use serde_json::json;
 use std::collections::BTreeMap;
+
+use serde_json::json;
+
+use super::{DisplayBody, InformationKind, Presentation};
+use crate::{
+    domain::{
+        ActivityItem, ConversationPhase, TimelineItem,
+        session::message::{ContentBlock, MessageRole, NormalizedMessage},
+    },
+    transcript_input::{TranscriptRead, TranscriptRevision},
+};
 
 fn read<'a>(
     timeline: &'a [TimelineItem],
@@ -16,6 +22,7 @@ fn read<'a>(
         streaming_hidden: false,
         phase: &ConversationPhase::Settled,
         activities,
+        tool_timings: None,
         sources: TranscriptRevision::Canonical(0),
         stream: TranscriptRevision::NoStream,
         active: None,
@@ -101,4 +108,102 @@ fn reply_workflow_sibling_text_invalidates_cached_designation() {
         matches!(folded[0].row.body, DisplayBody::Prose { .. }),
         "same original row and calls cannot hide sibling ambiguity"
     );
+}
+
+#[test]
+fn tool_timing_only_transition_preserves_source_and_format_cache() {
+    use std::time::{Duration, Instant};
+
+    use minipi_domain::session::activity::{ActivityTiming, ObservedToolTiming};
+    let timeline = vec![TimelineItem::Message(NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![ContentBlock::ToolCall {
+            id: "timed".into(),
+            name: "read".into(),
+            arguments: json!({"path":"完整源.rs"}),
+            argument_buffer: String::new(),
+        }],
+        json!({}),
+    ))];
+    let activities = BTreeMap::new();
+    let mut p = Presentation::default();
+    p.update_read(read(&timeline, &activities), |_, _| true);
+    let original = p.rows[0].clone();
+    let formatted = p.formatted_atoms;
+    assert!(matches!(&original.body, DisplayBody::Information(info) if info.timing.is_none()));
+    let start = Instant::now();
+    for timing in [
+        ActivityTiming::Running { started_at: start },
+        ActivityTiming::Running {
+            started_at: start + Duration::from_secs(1),
+        },
+        ActivityTiming::Completed {
+            elapsed: Duration::from_secs(7),
+        },
+    ] {
+        let timings = BTreeMap::from([(
+            "timed".into(),
+            ObservedToolTiming {
+                tool_name: "read".into(),
+                timing,
+            },
+        )]);
+        let mut input = read(&timeline, &activities);
+        input.tool_timings = Some(&timings);
+        assert!(p.tool_states_changed(input));
+        assert!(p.update_read(input, |_, _| true));
+        assert_eq!(p.rows[0].key, original.key);
+        assert_eq!(p.rows[0].sources, original.sources);
+        assert_eq!(p.formatted_atoms, formatted);
+        let DisplayBody::Information(info) = &p.rows[0].body else {
+            panic!()
+        };
+        let DisplayBody::Information(before) = &original.body else {
+            panic!()
+        };
+        assert_eq!(info.sections, before.sections);
+        assert_eq!(info.timing, Some(timing));
+        assert!(!p.update_read(input, |_, _| true));
+    }
+}
+
+#[test]
+fn tool_timing_rejects_wrong_name_and_unknown_history_and_clears_removed_sidecar() {
+    use minipi_domain::session::activity::{ActivityTiming, ObservedToolTiming};
+    let timeline = vec![TimelineItem::Message(NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![ContentBlock::ToolCall {
+            id: "same".into(),
+            name: "read".into(),
+            arguments: json!({}),
+            argument_buffer: String::new(),
+        }],
+        json!({}),
+    ))];
+    let activities = BTreeMap::new();
+    let mut p = Presentation::default();
+    let timing = ActivityTiming::Completed {
+        elapsed: std::time::Duration::from_secs(12),
+    };
+    let timings = BTreeMap::from([(
+        "same".into(),
+        ObservedToolTiming {
+            tool_name: "bash".into(),
+            timing,
+        },
+    )]);
+    let mut input = read(&timeline, &activities);
+    input.tool_timings = Some(&timings);
+    p.update_read(input, |_, _| true);
+    assert!(matches!(&p.rows[0].body, DisplayBody::Information(info) if info.timing.is_none()));
+    let mut timings = timings.clone();
+    timings.get_mut("same").unwrap().tool_name = "read".into();
+    input.tool_timings = Some(&timings);
+    p.update_read(input, |_, _| true);
+    assert!(
+        matches!(&p.rows[0].body, DisplayBody::Information(info) if info.timing == Some(timing))
+    );
+    input.tool_timings = None;
+    p.update_read(input, |_, _| true);
+    assert!(matches!(&p.rows[0].body, DisplayBody::Information(info) if info.timing.is_none()));
 }

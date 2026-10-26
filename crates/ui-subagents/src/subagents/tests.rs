@@ -1,17 +1,19 @@
-use super::SubagentsSurface;
-use crate::pi::protocol::PiEvent;
-use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use std::{cell::RefCell, rc::Rc};
+
+use gpui_kit::{Entity, TestAppContext, VisualTestContext, test::TestWindowExt as _};
 use minipi_domain::session::subagents::{
     SubagentEvent, SubagentInspectRequest, SubagentInspection,
 };
 use serde_json::json;
-use std::{cell::RefCell, rc::Rc};
+
+use super::SubagentsSurface;
+use crate::pi::protocol::PiEvent;
 
 mod observation;
 mod support;
+mod task_view;
 
-use support::{SessionSource, draw, setup};
+use support::{SessionSource, draw, setup, toggle_tree};
 
 fn reply(request: &SubagentInspectRequest, task: &str) -> SubagentInspection {
     let value = json!({"kind":"pi-subagents.inspect-reply","version":1,"requestId":request.request_id,
@@ -101,6 +103,19 @@ fn selection_and_refresh_ignore_predecessor_and_host_monitor_never_uses_rpc(
     cx.update(|window, cx| window.click("sa-refresh", cx));
     draw(cx);
     assert_eq!(requests.borrow().len(), 3);
+    cx.update(|window, cx| {
+        assert!(
+            window.find("sa-detail-source").visible(),
+            "keep retained task during refresh"
+        );
+        window.click("sa-refresh", cx);
+    });
+    draw(cx);
+    assert_eq!(
+        requests.borrow().len(),
+        3,
+        "duplicate refresh is not dispatched"
+    );
     emit(&mut source, reply(&current, "old refresh"), cx);
     assert_eq!(
         surface.read_with(cx, |surface, _| surface
@@ -110,6 +125,7 @@ fn selection_and_refresh_ignore_predecessor_and_host_monitor_never_uses_rpc(
         Some("current task".into()),
         "retain good evidence while rejecting the old request's replacement"
     );
+    toggle_tree(cx);
     cx.update(|window, cx| window.click("sa-node-/2:ci", cx));
     draw(cx);
     assert_eq!(requests.borrow().len(), 3);
@@ -230,6 +246,7 @@ fn failed_inspection_keeps_original_evidence_without_a_raw_tab(cx: &mut TestAppC
 #[gpui_kit::test]
 fn nested_selection_and_disclosure_preserve_the_exact_inspection_target(cx: &mut TestAppContext) {
     let (surface, _source, requests, cx) = setup(cx);
+    toggle_tree(cx);
     cx.update(|window, cx| window.click("sa-node-/3:two/6:step:0", cx));
     draw(cx);
     assert_eq!(
@@ -521,4 +538,153 @@ fn grouped_details_grow_from_content_below_reserved_tree(cx: &mut TestAppContext
         assert!(long.top() >= tree.bottom());
         assert!(long.size.height <= window.rem_size() * 20.);
     });
+}
+
+#[gpui_kit::test]
+fn quiet_task_list_and_detail_fit_narrow_cjk_at_both_rem_sizes(cx: &mut TestAppContext) {
+    let (surface, mut source, requests, cx) = setup(cx);
+    let opened = Rc::new(RefCell::new(0));
+    let capture = opened.clone();
+    surface.update(cx, |surface, cx| {
+        surface.set_locale(minipi_domain::settings::locale::SupportedLocale::ZhCn, cx);
+        surface.set_open_agent_sink(Rc::new(move |_, _, _, _, _| *capture.borrow_mut() += 1));
+    });
+    source.update(cx, |resource| {
+        let root = &mut resource.conversation_mut().subagents.as_mut().unwrap().runs[1];
+        root.children[0].label = "很长的真实子代理任务名称用于检查窄侧栏布局".repeat(8);
+    });
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(180.), gpui_kit::px(800.)));
+    draw(cx);
+    cx.update(|window, cx| window.click("sa-node-/3:two/6:step:0", cx));
+    draw(cx);
+    let request = requests.borrow().last().unwrap().clone();
+    emit(
+        &mut source,
+        reply(&request, "真实任务详情，不应撑开侧栏。"),
+        cx,
+    );
+    for locale in [
+        minipi_domain::settings::locale::SupportedLocale::ZhCn,
+        minipi_domain::settings::locale::SupportedLocale::EnUs,
+    ] {
+        surface.update(cx, |surface, cx| surface.set_locale(locale, cx));
+        for mode in [
+            gpui_kit::component::ThemeMode::Light,
+            gpui_kit::component::ThemeMode::Dark,
+        ] {
+            for rem in [16., 20.] {
+                cx.update(|window, cx| {
+                    gpui_kit::component::Theme::change(mode, Some(window), cx);
+                    gpui_kit::component::Theme::update(cx, |theme| {
+                        theme.font_size = gpui_kit::px(rem)
+                    });
+                    window.set_rem_size(gpui_kit::px(rem));
+                });
+                draw(cx);
+                cx.update(|window, _| {
+                    let surface = window.find("subagents-surface").bounds();
+                    let row = window.find("sa-row-/3:two/6:step:0").bounds();
+                    let status = window.find("sa-node-status-/3:two/6:step:0").bounds();
+                    let title = window.find("sa-node-title-/3:two/6:step:0").bounds();
+                    assert_eq!(title.size.height, gpui_kit::px(rem * 1.25));
+                    assert_eq!(status.size.height, gpui_kit::px(rem * 1.125));
+                    assert_eq!(row.size.height, gpui_kit::px(rem * 3.75));
+                    assert!(row.left() >= surface.left() && row.right() <= surface.right());
+                    assert!(status.left() >= row.left() && status.right() <= row.right());
+                    assert!(status.size.width > gpui_kit::px(24.));
+                    let detail = window.find("sa-inspector").bounds();
+                    let tree = window.find("sa-tree-scroll").bounds();
+                    assert!(detail.top() >= tree.bottom());
+                    assert!(detail.bottom() <= surface.bottom());
+                    let footer = window.find("sa-detail-footer").bounds();
+                    let detail_body = window.find("sa-detail-scroll").bounds();
+                    let open = window.find("sa-open-agent").bounds();
+                    assert!(footer.top() >= detail_body.bottom());
+                    assert!(open.top() >= footer.top() && open.bottom() <= footer.bottom());
+                    assert_eq!(open.left() - footer.left(), footer.right() - open.right());
+                    for id in [
+                        "sa-refresh",
+                        "sa-copy",
+                        "sa-inspector-close",
+                        "sa-open-agent",
+                    ] {
+                        let control = window.find(id);
+                        let bounds = control.bounds();
+                        assert!(control.visible(), "{id}");
+                        assert!(
+                            bounds.left() >= surface.left() && bounds.right() <= surface.right(),
+                            "{id}: {bounds:?}"
+                        );
+                    }
+                });
+            }
+        }
+    }
+    let focus = surface.read_with(cx, |surface, _| surface.focus.clone());
+    cx.update(|window, cx| focus.focus(window, cx));
+    let mut reached = std::collections::HashSet::new();
+    for _ in 0..20 {
+        cx.update(|window, cx| {
+            window.press("tab", cx);
+            for id in [
+                "sa-refresh",
+                "sa-copy",
+                "sa-inspector-close",
+                "sa-open-agent",
+            ] {
+                if window.find(id).focused() == Some(true) {
+                    reached.insert(id);
+                    if id == "sa-open-agent" && *opened.borrow() == 0 {
+                        window.press("enter", cx);
+                    }
+                }
+            }
+        });
+        draw(cx);
+        if reached.len() == 4 {
+            break;
+        }
+    }
+    assert_eq!(
+        reached.len(),
+        4,
+        "all detail commands remain keyboard reachable"
+    );
+    assert_eq!(*opened.borrow(), 1);
+}
+
+#[gpui_kit::test]
+fn task_preview_expands_unicode_copies_full_source_and_retains_on_refresh(cx: &mut TestAppContext) {
+    let (surface, mut source, requests, cx) = setup(cx);
+    cx.update(|window, cx| window.click("sa-node-/3:one", cx));
+    draw(cx);
+    let task = format!("  {}\n完整结尾🦀", "任务说明😀".repeat(60));
+    let request = requests.borrow()[0].clone();
+    emit(&mut source, reply(&request, &task), cx);
+    assert!(!surface.read_with(cx, |surface, _| surface.task_expanded));
+    cx.update(|window, cx| {
+        assert!(window.find("sa-task-disclosure").visible());
+        window.click("sa-copy", cx);
+        assert_eq!(cx.read_from_clipboard().unwrap().text().unwrap(), task);
+        window.click("sa-task-disclosure", cx);
+    });
+    draw(cx);
+    assert!(surface.read_with(cx, |surface, _| surface.task_expanded));
+    cx.update(|window, cx| window.click("sa-refresh", cx));
+    draw(cx);
+    assert!(surface.read_with(cx, |surface, _| surface.task_expanded && surface.loading));
+    emit(&mut source, reply(&request, "old reply"), cx);
+    assert_eq!(
+        surface.read_with(cx, |surface, _| surface.source(super::DetailTab::Task)),
+        Some(task.clone())
+    );
+    let refresh = requests.borrow().last().unwrap().clone();
+    emit(&mut source, reply(&refresh, &task), cx);
+    assert!(surface.read_with(cx, |surface, _| surface.task_expanded));
+    cx.update(|window, cx| window.click("sa-inspector-close", cx));
+    draw(cx);
+    cx.update(|window, cx| assert!(surface.read(cx).focus.is_focused(window)));
+    cx.update(|window, cx| window.click("sa-node-/3:two/6:step:0", cx));
+    draw(cx);
+    assert!(!surface.read_with(cx, |surface, _| surface.task_expanded));
 }

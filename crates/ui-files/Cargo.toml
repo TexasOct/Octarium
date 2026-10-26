@@ -1,21 +1,21 @@
 [package]
-name = "minipi-ui-files"
-version.workspace = true
 edition.workspace = true
+name              = "minipi-ui-files"
+version.workspace = true
 
 [dependencies]
-minipi-domain.workspace = true
-minipi-ui-syntax.workspace = true
-minipi-ui-theme.workspace = true
-minipi-component.workspace = true
-minipi-ui-text.workspace = true
-minipi-ui-framework.workspace = true
-minipi-i18n.workspace = true
-gpui-kit.workspace = true
+gpui-kit.workspace            = true
+markdown.workspace            = true
 mermaid-rs-renderer.workspace = true
-markdown.workspace = true
-tempfile.workspace = true
+minipi-component.workspace    = true
+minipi-domain.workspace       = true
+minipi-i18n.workspace         = true
+minipi-ui-framework.workspace = true
+minipi-ui-syntax.workspace    = true
+minipi-ui-text.workspace      = true
+minipi-ui-theme.workspace     = true
+tempfile.workspace            = true
 [dev-dependencies]
+gpui-kit                 = { workspace = true, features = ["test-support"] }
 minipi-backend.workspace = true
-serde_json.workspace = true
-gpui-kit = { workspace = true, features = ["test-support"] }
+serde_json.workspace     = true

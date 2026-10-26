@@ -14,19 +14,18 @@ mod commands;
 mod viewport;
 
 #[cfg(test)]
-pub(super) use viewport::metrics;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::{cell::RefCell, rc::Rc};
 
-use gpui_kit::base::TextSelectionHandle;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Element, ElementId, Entity, FocusHandle,
     GlobalElementId, InspectorElementId, IntoElement, LayoutId, Pixels, RenderOnce, SharedString,
-    TextStyle, Window,
+    TextStyle, Window, base::TextSelectionHandle,
 };
-use std::cell::RefCell;
-use std::rc::Rc;
-
 #[cfg(test)]
-use std::sync::atomic::{AtomicUsize, Ordering};
+pub(super) use viewport::metrics;
+#[cfg(test)]
+pub(crate) use viewport::{COLORED_FALLBACKS, COLORED_PAINT};
 
 #[cfg(test)]
 static CONSTRUCTIONS: AtomicUsize = AtomicUsize::new(0);
@@ -100,6 +99,7 @@ impl RetainedTextState {
         &mut self,
         identity: Option<&GlobalElementId>,
         source: &SharedString,
+        highlights: &minipi_ui_syntax::ForegroundHighlights,
         window: &mut Window,
         cx: &mut App,
     ) -> (viewport::Payload, Rc<RefCell<Slot>>) {
@@ -166,7 +166,7 @@ impl RetainedTextState {
             .instance
             .take()
             .filter(|_| !source_changed && !style_changed);
-        let selectable = if let Some(selectable) = existing {
+        let mut selectable = if let Some(selectable) = existing {
             #[cfg(test)]
             REUSE.fetch_add(1, Ordering::Relaxed);
             selectable
@@ -181,6 +181,7 @@ impl RetainedTextState {
                 window,
             )
         };
+        selectable.set_highlights(highlights.clone());
         retained.leased = true;
         drop(retained);
         (selectable, slot)
@@ -213,7 +214,11 @@ impl Drop for LeasedText {
 
 /// Entry point returned by content and Markdown code/literal renderers.
 pub fn render(key: String, source: SharedString) -> RetainedText {
-    RetainedText { key, source }
+    RetainedText {
+        key,
+        source,
+        highlights: std::sync::Arc::from([]),
+    }
 }
 
 #[cfg(test)]
@@ -231,6 +236,7 @@ pub(super) fn test_shared_state(
         key: key.into(),
         source,
         state,
+        highlights: std::sync::Arc::from([]),
     }
 }
 
@@ -238,6 +244,16 @@ pub(super) fn test_shared_state(
 pub struct RetainedText {
     key: String,
     source: SharedString,
+    highlights: minipi_ui_syntax::ForegroundHighlights,
+}
+impl RetainedText {
+    pub(crate) fn with_highlights(
+        mut self,
+        highlights: minipi_ui_syntax::ForegroundHighlights,
+    ) -> Self {
+        self.highlights = highlights;
+        self
+    }
 }
 
 impl RenderOnce for RetainedText {
@@ -251,6 +267,7 @@ impl RenderOnce for RetainedText {
             key: self.key,
             source: self.source,
             state,
+            highlights: self.highlights,
         }
     }
 }
@@ -259,6 +276,7 @@ struct RetainedTextElement {
     key: String,
     source: SharedString,
     state: Entity<RetainedTextState>,
+    highlights: minipi_ui_syntax::ForegroundHighlights,
 }
 
 impl IntoElement for RetainedTextElement {
@@ -290,7 +308,7 @@ impl Element for RetainedTextElement {
     ) -> (LayoutId, AnyElement) {
         let source = self.source.clone();
         let (selectable, handle, focus, slot) = cx.update_entity(&self.state, |state, cx| {
-            let (selectable, slot) = state.checkout(id, &source, window, cx);
+            let (selectable, slot) = state.checkout(id, &source, &self.highlights, window, cx);
             let (handle, focus) = {
                 let retained = slot.borrow();
                 (retained.handle.clone(), retained.focus.clone())

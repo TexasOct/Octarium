@@ -1,5 +1,6 @@
-use serde_json::json;
 use std::collections::HashMap;
+
+use serde_json::json;
 use tempfile::{TempDir, tempdir};
 
 use super::*;

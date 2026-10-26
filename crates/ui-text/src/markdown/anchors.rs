@@ -1,6 +1,7 @@
 //! Document-scoped heading destinations; offsets also identify virtualized chunks.
-use super::*;
 use std::sync::{Arc, Mutex};
+
+use super::*;
 
 #[derive(Clone)]
 pub(super) struct Anchors {

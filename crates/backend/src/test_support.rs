@@ -5,21 +5,30 @@
 //! with two real unit-test consumers live here; each tree keeps its own harness
 //! and cases.
 
-use std::collections::{HashMap, VecDeque};
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, mpsc};
-use std::time::Duration;
-
-use crate::domain::SessionId;
-use crate::domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
-use crate::persistence::{DraftStore, UiMetadataStore, UiStateV3, paths_for_metadata_store};
-use crate::pi::history::saved::RecordedSelection;
-use crate::pi::protocol::{DecodedRecord, ExtensionUiResponse, PiEvent, RpcResponse};
-use crate::pi::runtime::{
-    RuntimeCommandError, RuntimeEvent, RuntimeEventKind, RuntimeStatus, RuntimeStopOutcome,
+use std::{
+    collections::{HashMap, VecDeque},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, mpsc},
+    time::Duration,
 };
-use crate::sessions::RuntimeAdapter;
+
 use minipi_api::WorkspaceKey;
+
+use crate::{
+    domain::{
+        SessionId,
+        workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId},
+    },
+    persistence::{DraftStore, UiMetadataStore, UiStateV3, paths_for_metadata_store},
+    pi::{
+        history::saved::RecordedSelection,
+        protocol::{DecodedRecord, ExtensionUiResponse, PiEvent, RpcResponse},
+        runtime::{
+            RuntimeCommandError, RuntimeEvent, RuntimeEventKind, RuntimeStatus, RuntimeStopOutcome,
+        },
+    },
+    sessions::RuntimeAdapter,
+};
 
 #[derive(Default)]
 pub(crate) struct Trace {

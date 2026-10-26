@@ -7,8 +7,29 @@ MiniPi's current style definitions have two shared owners:
 into controls. Feature crates compose the controls and own their state and
 commands. Use these existing owners when changing appearance.
 
-This guide describes the implemented system. The
-[style tuning entry table](ui-module-guidelines.md#style-tuning-entry-points)
+The shared foundation now targets [Quiet](../../previews/visual-languages-20261025/README.md),
+not Material 3. Theme roles are implemented; shared recipes and feature overrides
+are adopted in stages, not a completed whole-product restyle. The readonly browser
+preview is a visual reference, not native GPUI acceptance. The second stage adopts
+continuous Shell/production Dock surfaces, quiet project navigation and creation
+commands, the nested drawer choice and an opaque inset Composer. Feature-internal
+Files/Subagents surfaces and other legacy overrides are not a completed migration;
+session structure and behavior remain with their existing owners. The third stage
+adopts the Quiet question geometry and tool-chain surfaces, the internal code/table
+skin, natural-width drawer choices and aligned completion surfaces. The two latest
+content screenshots supplied for that stage are preview design targets, not native
+acceptance evidence. Existing data supplies factual operation counts and language
+labels; unavailable per-tool times, filenames and diff statistics are not fabricated.
+The fourth stage aligns the whole-window chrome/project context, navigation icon
+lanes, labeled Settings footer and lower Dock/drawer bands. These bands share the
+relative control tier under zoom, while the native top band stays 42 logical px.
+Chrome, the right inspector and expanded tool-chain surfaces use the chrome role;
+code uses the opaque inset role with a 10 px surface radius and no perimeter
+outline. Composer model/thinking use readable dropdown labels, with real context
+usage in the trailing action lane. Search, branch and task metadata are not filled
+with preview example values when no current source exists.
+
+The [style tuning entry table](ui-module-guidelines.md#style-tuning-entry-points)
 maps each kind of change to its source file. The project
 [Design Guides](../../../.agents/skills/gpui-kit-design-guides/references/design-guides.md)
 and [Coding Guides](../../../.agents/skills/gpui-kit/references/coding-guides.md)
@@ -34,32 +55,41 @@ owner changes the whole family.
 
 Read active colors with `MaterialTokens::current(cx)` during rendering. These
 roles project the active Kit theme; they are not a second palette to cache in a
-view. Theme changes go through the existing theme application path.
+view. `MaterialTokens` is a compatibility API name, not a Material visual target;
+do not rename it across consumers. Theme changes use the existing application path.
+Keep the eight persisted preset identities, primary/seed values and independent
+status roles. The preview's temporary accent picker does not add persisted colors.
 
 | Role | Use |
 | --- | --- |
 | `outer_canvas` | Window/workspace canvas |
-| `surface` | Main content surface |
-| `surface_container_low` | Sidebar and subdued control/payload surfaces |
-| `surface_container` | Neutral settings value controls |
-| `surface_container_high` | Raised cards, popovers and message surfaces where the existing composition calls for them |
+| `surface` | Main content pane |
+| `surface_container_low` | Sidebar; existing payload consumers remain staged |
+| `surface_container` | Inset field/value surface |
+| `surface_container_high` | Chrome and popup surface, not neutral selected fill |
+| `question_surface` | Opaque user-message card fill with stronger separation from the transcript pane; independent of popup and inset surfaces |
+| `MaterialTokens::raised(cx)` / `hover` | Neutral Dock/nested-choice selected fill / separate hover fill; navigation uses the accent selection roles |
 | `on_surface` | Primary interface text |
 | `on_surface_variant` | Supporting copy and metadata |
 | `outline_variant` | Quiet boundaries |
 | `outline`, `focus` | Stronger boundaries and focus treatment |
-| `primary_container` / `on_primary_container` | Selected-item fill and its foreground |
+| `primary_container` / `on_primary_container` | Accent selection fill and foreground where emphasis is intended; not Dock selection |
 | `error`, `warning`, `success` | Actual status, accompanied by a label or meaningful icon |
 
 Do not select colors by their current appearance: a green-looking primary is
 still an action/selection role, not a success signal. Keep raw palette values in
-the theme definitions, and data/syntax colors with their data owner.
+the theme definitions, and data/syntax colors with their data owner. Quiet light
+and dark surfaces are opaque, with fine borders and distinct pane/sidebar/inset/
+chrome/raised/hover roles. Accent and status containers are precomposited against
+the pane; only modal scrims may remain transparent. Do not add glass, gradients
+or decorative elevation; the immutable Kit exceptions are listed below.
 
 Use the existing scales by relationship:
 
 | Scale | Available roles | Selection rule |
 | --- | --- | --- |
 | `spacing` | `XS`, `SM`, `MD`, `LG`, `XL`, `XXL` | Control parts, related controls, groups, panel insets, sections, major regions |
-| `shape` | `BADGE`, `ROW`, `CONTROL`, `SURFACE`, `PREVIEW_TILE`, `PANEL`, `OVERLAY`, `APPEARANCE_PANEL`, `MAJOR_SURFACE`, `FULL` | Name the surface's purpose; reserve `FULL` for intentional circles/pills |
+| `shape` | `CONTROL` / `ROW` 6; `INPUT` / `MESSAGE` 10; `WINDOW` / `DIALOG` 12; `SEGMENTED_CONTAINER` 8 / `SEGMENTED_ITEM` 5 | Use containment roles; legacy `PANEL` remains 8; `FULL` is only for circles/pills |
 | `typography` | `LABEL_SMALL`, `LABEL_MEDIUM`, `FIELD_LABEL`, `BODY_SMALL`, `BODY_MEDIUM`, `TITLE_SMALL`, `TITLE_MEDIUM` | Supporting labels, field names, prose and headings; apply weight separately |
 | `sizing` | `VALUE_CONTROL_HEIGHT`, `PANE_HEADER_HEIGHT`, settings/preview/content roles | Use a shared dimension only for the same product responsibility |
 | `fonts` | Resolved UI, Terminal and File families | Retain inherited preferences and use the existing resolution path |
@@ -69,11 +99,11 @@ The Rust definitions are the source of truth for values and aliases. A
 text. Existing consumers that only set size retain inherited line height during
 this consolidation, to avoid changing their layout silently.
 
-The current product scales are fixed `Pixels`; this consolidation preserves
-their geometry. New layout should use rem helpers and semantic component sizes.
-Do not assume that applying custom spacing to the Kit global theme stores it:
-Kit projects its default spacing scale. A future product-wide zoom migration
-must change token ownership and consumers together, with rendered verification.
+The current product scales include fixed `Pixels`; Quiet changes named shape
+roles, not the font fallback, rem or zoom paths. New layout should use rem helpers
+and semantic component sizes. Kit projects its default spacing scale rather than
+storing application spacing overrides. A product-wide zoom migration must change
+ownership and consumers together, with rendered verification.
 
 ## Component recipes
 
@@ -86,16 +116,17 @@ an application styling abstraction.
 | --- | --- | --- |
 | `controls::{button,content_button}` | Product-owned radius for standard and content-shaped commands | Kit variants, sizes, content, eligibility and callbacks |
 | `controls::{action,quiet_action}` | Small default/ghost commands for resource and list toolbars; standard icon/label composition | Content, eligibility, callbacks and an explicit xsmall choice in dense contexts |
+| `controls::segmented_choice` | Compact natural-width neutral choice with shrinking under constraint; inset track remains with the parent | Labels, controlled selection, identity and callbacks |
 | `controls::selection_tile` | Neutral preview/swatch surface, selected border and toggled semantics | Theme snapshot, content, dimensions, localized names and preference callbacks |
 | `controls::icon_action` | Compact ghost Button, localized tooltip and accessible name | Icon, stable ID, disabled/selected state, callback and any local size override |
 | `controls::compact_outline` | Compact outlined Button | Label, state and command |
-| `input::{input,textarea}` | Shared field silhouette and stock themed field states | Retained entities, drafts, validation, readonly/disabled state and embedded presentation |
-| `overlay::{tooltip,tooltip_element,hover_card,popover}` | Shared overlay radius and stock themed surfaces | Content, trigger, open state, focus and dismissal |
+| `input::{input,textarea}` | Quiet field silhouette; dynamic background limitation below | Retained entities, drafts, validation, readonly/disabled state and embedded presentation |
+| `overlay::{tooltip,tooltip_element,hover_card,popover,framed_popover}` | Shared overlay radius; model uses framed themed hairline/no shadow, raw popup stays unframed | Content, trigger, open state, focus and dismissal |
 | `menu::{popup_menu,DropdownMenu,ContextMenuExt}` | Bounded, scrollable menu defaults on construction/opening | Items, shortcuts, eligibility, callbacks and anchors |
 | `selector::select` | Full-width Select, shared frame/inset/radius and semantic colors | Retained `SelectState`, accessible name, choices, selection and commit |
 | `settings::value_select` | Settings Select surface and focused/open border without an outer ring | Everything above, plus parent width and responsive placement |
 | `dialog::{surface,confirmation,actions}` | Dialog surface chrome and trailing decision actions | Modal state, command eligibility, wrapping/alignment, callbacks, focus trapping and dismissal |
-| `pane_tabs::{dock_tab,dock_tabs}` | Adopted Dock tab geometry, typography, selection and hover | Tab identity, visible positions, activation, scroll, drag/drop and close policy |
+| `pane_tabs::{themed_dock_tab,dock_tabs}` | Production Dock recipe with exact neutral raised selection, separate hover and on-surface text; original `dock_tab` stays compatible | Tab identity, visible positions, activation, scroll, drag/drop and close policy |
 | `pane_tabs::{pane_header,pane_tabs,pane_tab,pane_tab_icon}` | Registered sidebar presentation, currently without production callers | Tab identity, selection, activation, scroll and panel policy |
 
 For example, a settings field builds its retained state through the existing
@@ -116,7 +147,22 @@ edit the field's parent in `ui-settings`; it owns that layout.
 
 The Shell imports the same `controls::icon_action` recipe as feature consumers.
 Changing that recipe therefore updates the shared icon command treatment rather
-than requiring a second Shell implementation.
+than requiring a second Shell implementation. Production Dock creation controls
+use small, compact `quiet_action`, retaining their original insertion targets,
+menu items and callbacks.
+
+Shell panes and production Dock frames now fill their resizable slots without
+outer card gutters; fine boundaries separate regions. The drawer choice uses an
+inset track with `SEGMENTED_CONTAINER` (8) / `SEGMENTED_ITEM` (5), neutral raised
+selection and stock small Buttons. Composer owns an opaque `surface_container`
+frame with `shape::INPUT` (10), an opaque `outline_variant` hairline and no clipping
+or shadow; its local initial textarea minimum is 4.5 rem, with the existing 240 px
+cap. Shared reading geometry and Medium editor metrics are unchanged. See
+[workspace appearance](ui-module-guidelines.md#workspace-dock-appearance) and the
+[composer contract](../sessions/session-composer-transitions-contract.md#public-composer-input-and-card-container)
+for behavior and geometry constraints. Legacy `PANEL`, `APPEARANCE_PANEL` and
+`TEXTAREA_HEIGHT` tokens remain for other consumers; these adoptions do not remove
+them globally.
 
 ## Required common-control entry points
 
@@ -171,10 +217,23 @@ refine them for an actual product need. A nested stock submenu builder must appl
 - PopupMenu exposes dimensions, scrolling and item builders, but no public
   per-menu surface/row styling API. Its surface and rows consume the shared Kit
   theme. The app retains that implementation rather than copying menu behavior.
-- Button's text-tooltip builder is internal. Implicit Button tooltips retain
-  Kit's themed tooltip; explicit text/rich tooltips enter through `overlay`.
-  Both use the same themed popup surface and the current MiniPi overlay radius.
-  Changing their common appearance requires coordinated theme and recipe changes.
+- PopupMenu and Select internally apply `popover_shadow`; their public APIs do
+  not expose a removal seam. The theme disables configurable shadows, but does
+  not eliminate these internal shadows.
+- No-context `overlay::popover` and `hover_card` retain Kit's combined ring/shadow;
+  clearing shadows alone would delete the only edge. The model popup adopts
+  `framed_popover(id, cx)` with explicit `theme.border` and no shadow. Thinking's
+  raw `popover().appearance(false)` receives no extra border.
+- Button's implicit tooltip construction is internal. Explicit tooltips use
+  `overlay`; the implicit tooltip still follows Kit's own geometry and styling.
+  Do not claim that explicit recipe changes also restyle every implicit tooltip.
+- Stock Dialog animation has no public disabling seam. Keep it, Kit's overlay
+  behavior and the pinned 0.7 dependency; do not patch/upgrade or reproduce
+  behavior merely to eliminate these visual exceptions.
+- `input(state) -> Input` and `textarea(state) -> Textarea` retain their no-`cx`
+  API and `appearance(false)` escape hatch. Quiet field geometry can be applied
+  without changing it, but the background may not dynamically follow the inset
+  token. Do not describe that background adoption as complete.
 - Menu bounds are snapshots at construction. Reopening resolves current rem and
   viewport values; changing zoom/viewport while an existing menu stays open is
   not claimed as live remeasurement support.
@@ -235,8 +294,9 @@ Exercise actual controls and their outcomes rather than adding tests that only
 repeat token constants. Shared recipes need their component and real consumer
 regressions; theme/frame changes also need the affected layout consumers.
 
-Run the Design Guides' accessibility and design-review checklists. In a real
-window, inspect light/dark themes, narrow/wide panes, longer localized labels,
+Run the Design Guides' accessibility and design-review checklists. Theme/recipe
+tests and browser preview checks are not whole-product or native acceptance.
+In a real window, inspect light/dark themes, narrow/wide panes, longer localized labels,
 keyboard focus, open/closed/disabled states and larger text. Compare intended
 alignment edges and gaps through resolved bounds. Virtual-window tests establish
 their asserted behavior and geometry; native appearance and display scaling

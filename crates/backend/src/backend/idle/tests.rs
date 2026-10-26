@@ -1,20 +1,26 @@
-use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 
-use crate::backend::{LocalBackend, LocalBackendConfig, LocalBackendWorker};
-use crate::domain::SessionId;
-use crate::files::WorkspaceService;
-use crate::files::api::FileServiceAdapter;
-use crate::persistence::paths_for_metadata_store;
-use crate::pi::history::saved::RecordedSelection;
-use crate::pi::protocol::{DecodedRecord, PiEvent};
-use crate::pi::runtime::{RuntimeEvent, RuntimeEventKind, RuntimeStatus};
-use crate::sessions::service::{RuntimeService, WorkerJob, WorkerSpawner};
-use crate::test_support::{Runtime, Stores, Trace, event, reader, stores};
-use crate::workspaces::api::WorkspaceRegistryAdapter;
 use minipi_api::{
     Backend, Command, CommandResult, ErrorCode, Query, QueryResult, RequestPoll, SessionKey,
+};
+
+use crate::{
+    backend::{LocalBackend, LocalBackendConfig, LocalBackendWorker},
+    domain::SessionId,
+    files::{WorkspaceService, api::FileServiceAdapter},
+    persistence::paths_for_metadata_store,
+    pi::{
+        history::saved::RecordedSelection,
+        protocol::{DecodedRecord, PiEvent},
+        runtime::{RuntimeEvent, RuntimeEventKind, RuntimeStatus},
+    },
+    sessions::service::{RuntimeService, WorkerJob, WorkerSpawner},
+    test_support::{Runtime, Stores, Trace, event, reader, stores},
+    workspaces::api::WorkspaceRegistryAdapter,
 };
 
 struct Harness {

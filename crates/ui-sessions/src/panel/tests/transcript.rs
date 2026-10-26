@@ -1,20 +1,22 @@
-use super::setup_source;
-use super::setup_with_source;
+use gpui_kit::{
+    AppContext as _, Entity, Styled as _, VisualTestContext,
+    component::{ActiveTheme as _, dock::Panel as _},
+    test::TestWindowExt as _,
+};
+use minipi_api::commands::SettingsIntent;
+
 use super::{
     ContentBlock, MessageRole, NormalizedMessage, PiEvent, RoutedEvent, RuntimeEvent,
     RuntimeEventKind, RuntimeState, SessionPanel, SessionResource, TestAppContext, TimelineItem,
-    TimelineMarker, activate, json, message, paint_revealed as paint, setup,
+    TimelineMarker, activate, json, message, paint_revealed as paint, setup, setup_source,
+    setup_with_source,
 };
-use crate::domain::{ConversationPhase, DiagnosticOrigin, StreamingMessage};
-use crate::panel::presentation::SectionKind;
-use crate::resource::fixture::PresentationSource;
-use crate::sessions::SettingsStage;
-use gpui_kit::AppContext as _;
-use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::component::dock::Panel as _;
-use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Entity, Styled as _, VisualTestContext};
-use minipi_api::commands::SettingsIntent;
+use crate::{
+    domain::{ConversationPhase, DiagnosticOrigin, StreamingMessage},
+    panel::presentation::SectionKind,
+    resource::fixture::PresentationSource,
+    sessions::SettingsStage,
+};
 
 fn key(
     panel: &Entity<SessionPanel>,
@@ -1005,9 +1007,11 @@ fn prose_and_plain_output_render_markdown_structure(cx: &mut TestAppContext) {
 fn working_dots_bounce_in_sequence_only_while_visible_and_motion_is_allowed(
     cx: &mut TestAppContext,
 ) {
-    use crate::domain::settings::locale::SupportedLocale;
-    use gpui_kit::px;
     use std::time::Duration;
+
+    use gpui_kit::px;
+
+    use crate::domain::settings::locale::SupportedLocale;
 
     let (mut presentation_source, r, p, cx) = setup_source(cx, 0);
     activate(&p, true, cx);
@@ -1545,9 +1549,10 @@ fn full_markers_keep_localized_activity_states_visible_and_accessible(cx: &mut T
 /// TestPlatform establishes mounted geometry and accessibility labels here;
 /// colours and glyph shapes require style/source inspection or native pixels.
 #[gpui_kit::test]
-fn tool_headers_keep_icon_only_status_inside_the_right_slot(cx: &mut TestAppContext) {
-    use crate::domain::settings::locale::SupportedLocale;
-    use crate::domain::{ActivityItem, ActivityKind, ActivityState};
+fn tool_headers_keep_real_icon_only_status_in_the_leading_slot(cx: &mut TestAppContext) {
+    use crate::domain::{
+        ActivityItem, ActivityKind, ActivityState, settings::locale::SupportedLocale,
+    };
     let (mut source, resource, panel, cx) = setup_source(cx, 0);
     activate(&panel, true, cx);
     install_source(
@@ -1607,14 +1612,14 @@ fn tool_headers_keep_icon_only_status_inside_the_right_slot(cx: &mut TestAppCont
                         assert_eq!(
                             status.bounds().size,
                             gpui_kit::size(
-                                super::super::information::STATUS_SLOT,
-                                super::super::information::STATUS_SLOT
+                                super::super::information::SEMANTIC_ICON_SIZE,
+                                super::super::information::SEMANTIC_ICON_SIZE
                             )
                         );
                         assert!(header.bounds().contains(&status.bounds().center()));
                         assert!(
-                            row.find("session-detail-text-column").bounds().right()
-                                <= status.bounds().left()
+                            status.bounds().right()
+                                <= row.find("session-detail-text-column").bounds().left()
                         );
                         assert_ne!(
                             row.find("session-detail-leading-chevron").visible(),
@@ -2219,11 +2224,118 @@ fn mixed_stream_rows_have_compact_rendered_gaps(cx: &mut TestAppContext) {
                 let b = w.find(pair[1].clone()).bounds();
                 assert_eq!(
                     b.origin.y - a.origin.y - a.size.height,
-                    crate::theme::spacing::XS
+                    gpui_kit::px(1.) // one separator owned by the following row
                 );
                 assert!(a.size.height < gpui_kit::px(80.));
             }
         });
+    }
+}
+
+#[gpui_kit::test]
+fn quiet_action_chain_is_flat_when_closed_and_has_one_inset_surface(cx: &mut TestAppContext) {
+    let (mut source, resource, panel, cx) = setup_source(cx, 0);
+    install_source(
+        &mut source,
+        &resource,
+        vec![
+            call("quiet-pair", json!({"path":"real-file.rs"})),
+            result("quiet-pair", "actual output\n\twith spaces  \n"),
+            thinking("A separate retained record"),
+        ],
+        cx,
+    );
+    activate(&panel, true, cx);
+    for appearance in [
+        crate::theme::AppearancePreference::Light,
+        crate::theme::AppearancePreference::Dark,
+    ] {
+        theme(appearance, cx);
+        for width in [360., 1200.] {
+            cx.simulate_resize(gpui_kit::size(
+                gpui_kit::px(width * 2.),
+                gpui_kit::px(1600.),
+            ));
+            let group = panel.read_with(cx, |panel, _| {
+                *panel
+                    .transcript
+                    .activity_groups
+                    .borrow()
+                    .headers
+                    .keys()
+                    .next()
+                    .unwrap()
+            });
+            panel.update(cx, |panel, cx| {
+                if panel.resource.read(cx).is_expanded(&group.disclosure()) {
+                    panel.toggle_activity_group(group, cx);
+                }
+            });
+            for _ in 0..4 {
+                super::paint(&panel, cx);
+            }
+            let viewport_id = format!("{}-chain-viewport", group.disclosure());
+            cx.update(|window, _| {
+                let header = window.find("session-activity-group");
+                assert_eq!(header.expanded(), Some(false));
+                assert_eq!(
+                    header.bounds().size.height,
+                    super::super::information::DISCLOSURE_HEADER_HEIGHT
+                );
+                assert!(window.try_find(viewport_id.clone()).is_none());
+                let count = window.find("session-activity-count");
+                assert_eq!(
+                    count.label(),
+                    Some("2 operations"),
+                    "a call/result pair counts once"
+                );
+                assert!(
+                    count.bounds().left()
+                        >= window.find("session-activity-latest").bounds().right()
+                );
+            });
+            cx.update(|window, cx| window.click(format!("{}-header", group.disclosure()), cx));
+            for _ in 0..4 {
+                super::paint(&panel, cx);
+            }
+            cx.update(|window, cx| {
+                let column = window.find("session-reading-column-0").bounds();
+                let viewport = window.find(viewport_id.clone()).bounds();
+                assert_eq!(
+                    viewport.left(),
+                    column.left() + crate::theme::sizing::STREAM_CONTENT_INSET
+                );
+                assert_eq!(
+                    viewport.right(),
+                    column.right() - crate::theme::sizing::STREAM_CONTENT_INSET
+                );
+                let scale = window.scale_factor();
+                let tokens = crate::theme::MaterialTokens::current(cx);
+                let surface = window
+                    .painted_quads()
+                    .into_iter()
+                    .find(|quad| {
+                        quad.background.as_solid() == Some(tokens.surface_container_high)
+                            && (quad.bounds.origin.x.as_f32() / scale - viewport.left().as_f32())
+                                .abs()
+                                < 1.
+                            && (quad.bounds.origin.y.as_f32() / scale - viewport.top().as_f32())
+                                .abs()
+                                < 1.
+                            && (quad.bounds.size.width.as_f32() / scale
+                                - viewport.size.width.as_f32())
+                            .abs()
+                                < 1.
+                    })
+                    .expect("expanded list paints its shared opaque inset surface");
+                assert_eq!(
+                    surface.corner_radii.top_left.as_f32() / scale,
+                    crate::theme::shape::CONTROL.as_f32()
+                );
+                assert_eq!(surface.background.as_solid().unwrap().a, 1.);
+                assert!(viewport.size.height <= super::super::information::CHAIN_MAX_HEIGHT);
+            });
+        }
     }
 }
 
@@ -2243,7 +2355,7 @@ fn user_bubbles_size_align_and_wrap_for_live_and_history_messages(cx: &mut TestA
             TimelineItem::HistoryMessage(NormalizedMessage::new(
                 MessageRole::User,
                 vec![ContentBlock::Text(
-                    "A long history message must wrap in a narrow panel. ".repeat(8),
+                    "A long history message must wrap in a narrow panel. ".repeat(16),
                 )],
                 json!({"role":"user"}),
             )),
@@ -2257,7 +2369,16 @@ fn user_bubbles_size_align_and_wrap_for_live_and_history_messages(cx: &mut TestA
         crate::theme::AppearancePreference::Dark,
     ] {
         theme(appearance, cx);
-        for width in [1200., 360.] {
+        // Same pane crosses T=640 in both directions. Real Markdown must
+        // remain contained and intrinsic; the production recipe's exact tier
+        // sizing is tested with an oversized child in ui-message::rows::tests.
+        for (width, expected_narrow) in [
+            (1200., false),
+            (703., true),
+            (705., false),
+            (360., true),
+            (1200., false),
+        ] {
             cx.simulate_resize(gpui_kit::size(
                 gpui_kit::px(width * 2.),
                 gpui_kit::px(1600.),
@@ -2274,8 +2395,57 @@ fn user_bubbles_size_align_and_wrap_for_live_and_history_messages(cx: &mut TestA
                     .find("session-user-bubble")
                     .bounds();
                 assert!(short.size.width < column.size.width * 0.5);
-                assert!(short.right() > column.origin.x + column.size.width * 0.95);
-                assert!(long.right() > column.origin.x + column.size.width * 0.95);
+                let inset = crate::theme::sizing::STREAM_CONTENT_INSET;
+                assert_eq!(short.right(), column.right() - inset);
+                assert_eq!(long.right(), column.right() - inset);
+                let available = column.size.width - inset * 2.;
+                let ratio = if available <= gpui_kit::px(640.) {
+                    0.78
+                } else {
+                    0.74
+                };
+                assert_eq!(
+                    available <= gpui_kit::px(640.),
+                    expected_narrow,
+                    "pane {width}: T={available:?}"
+                );
+                assert!(
+                    long.size.width <= available * ratio + gpui_kit::px(1.),
+                    "pane {width}: bubble {:?}, T {available:?}, ratio {ratio}",
+                    long.size.width
+                );
+                // Verify the actual painted surface and radius, not a source
+                // assertion or an accessibility label standing in for pixels.
+                let scale = w.scale_factor();
+                let painted = w
+                    .painted_quads()
+                    .into_iter()
+                    .find(|quad| {
+                        (quad.bounds.origin.x.as_f32() / scale - short.left().as_f32()).abs() < 1.
+                            && (quad.bounds.origin.y.as_f32() / scale - short.top().as_f32()).abs()
+                                < 1.
+                            && (quad.bounds.size.width.as_f32() / scale - short.size.width.as_f32())
+                                .abs()
+                                < 1.
+                            && quad
+                                .background
+                                .as_solid()
+                                .is_some_and(|color| color.a == 1.)
+                    })
+                    .expect("the question paints one opaque surface");
+                assert_eq!(
+                    painted.corner_radii.top_left.as_f32() / scale,
+                    crate::theme::shape::MESSAGE.as_f32()
+                );
+                let prose = w
+                    .within("session-row-1")
+                    .find("session-message-prose")
+                    .bounds();
+                assert_eq!(
+                    prose.left() - short.left(),
+                    super::super::rows::BUBBLE_PADDING
+                );
+                assert_eq!(prose.top() - short.top(), crate::theme::spacing::MD);
                 assert!(
                     long.left()
                         >= column.left() + crate::theme::sizing::STREAM_CONTENT_INSET
@@ -2297,10 +2467,10 @@ fn user_bubbles_size_align_and_wrap_for_live_and_history_messages(cx: &mut TestA
                     .within("session-row-0")
                     .find("session-message-surface")
                     .bounds();
-                let paragraph_gap = crate::theme::typography::BODY_MEDIUM.line_height;
-                assert!(short.top() - lead.bottom() >= paragraph_gap);
-                assert!(long.top() - short.bottom() >= paragraph_gap);
-                assert!(assistant.top() - long.bottom() >= paragraph_gap);
+                let turn_gap = crate::theme::spacing::LG;
+                assert!(short.top() - lead.bottom() >= turn_gap);
+                assert!(long.top() - short.bottom() >= turn_gap);
+                assert!(assistant.top() - long.bottom() >= turn_gap);
                 assert_eq!(
                     assistant.origin.x,
                     column.origin.x + crate::theme::sizing::STREAM_CONTENT_INSET
@@ -2371,13 +2541,13 @@ fn short_panel_keeps_single_frame_composer_visible_below_shrinking_transcript(
         assert!(outer.style().background.is_none());
         assert!(outer.style().border_color.is_none());
         assert_eq!(outer.style().border_widths, default.style().border_widths);
-        // The input area is exposed on the stream surface: no fill of its own, and
-        // one resting outline in the outline-variant role that focus recolours.
-        assert!(inner.style().background.is_none());
+        // Quiet gives the retained editor one opaque inset and a single soft
+        // outline; the existing focus treatment recolours that boundary.
         assert_eq!(
-            inner.style().border_color,
-            Some(tokens.outline_variant.alpha(0.65))
+            inner.style().background,
+            Some(tokens.surface_container.into())
         );
+        assert_eq!(inner.style().border_color, Some(tokens.outline_variant));
     });
     activate(&p, true, cx);
     cx.simulate_resize(gpui_kit::size(gpui_kit::px(720.), gpui_kit::px(420.)));
@@ -3284,8 +3454,9 @@ fn tools_and_direct_information_share_icon_and_text_columns(cx: &mut TestAppCont
     }
 }
 
-/// Each row swaps its semantic icon for the current disclosure arrow on hover,
-/// including hover over the expanded body, without moving neighbouring rows.
+/// Non-tool disclosures swap their semantic icon on hover without moving
+/// neighbouring rows. Tool rows with a real state keep that state visible; the
+/// separate all-state tool-header regression covers that path.
 #[gpui_kit::test]
 fn semantic_icons_swap_to_disclosure_arrows_only_on_the_hovered_row(cx: &mut TestAppContext) {
     let (mut presentation_source, r, p, cx) = setup_source(cx, 0);
@@ -3294,8 +3465,8 @@ fn semantic_icons_swap_to_disclosure_arrows_only_on_the_hovered_row(cx: &mut Tes
         &mut presentation_source,
         &r,
         vec![
-            call("first-affordance", json!({"path":"/repo/first.rs"})),
-            call("second-affordance", json!({"path":"/repo/second.rs"})),
+            thinking("first expandable thinking record"),
+            thinking("second expandable thinking record"),
             TimelineItem::Diagnostic {
                 message: "directly visible detail".into(),
                 origin: crate::domain::DiagnosticOrigin::Unspecified,
@@ -3525,8 +3696,7 @@ fn rich_tool_output_stays_secondary_to_prose_and_copies_its_source(cx: &mut Test
 /// argument buffer reads as unfinished JSON rather than as complete input.
 #[gpui_kit::test]
 fn labelled_sections_name_their_payload_format(cx: &mut TestAppContext) {
-    use crate::domain::settings::locale::SupportedLocale;
-    use crate::i18n::message::MessageId;
+    use crate::{domain::settings::locale::SupportedLocale, i18n::message::MessageId};
     let (mut presentation_source, r, p, cx) = setup_source(cx, 0);
     activate(&p, true, cx);
     // Streaming arguments differ from their parsed value, which is what selects
@@ -3655,9 +3825,9 @@ fn labelled_sections_name_their_payload_format(cx: &mut TestAppContext) {
 /// beside the selection-Copy path rather than replacing it.
 #[gpui_kit::test]
 fn expanded_payload_copy_controls_write_their_own_source(cx: &mut TestAppContext) {
-    use crate::domain::settings::locale::SupportedLocale;
-    use crate::i18n::message::MessageId;
     use gpui_kit::ClipboardItem;
+
+    use crate::{domain::settings::locale::SupportedLocale, i18n::message::MessageId};
     const SENTINEL: &str = "minipi-copy-sentinel";
     let clipboard = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| {
@@ -3742,12 +3912,19 @@ fn expanded_payload_copy_controls_write_their_own_source(cx: &mut TestAppContext
                 cx.update(|_, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(SENTINEL.into()))
                 });
-                cx.update(|window, cx| window.click(control_id, cx));
+                cx.update(|window, cx| window.click(control_id.clone(), cx));
                 assert_eq!(
                     clipboard(cx),
                     expected,
                     "{name}: {section} copy wrote the wrong source"
                 );
+                // The same visible quiet Button remains the keyboard entry,
+                // including whitespace that must never come from shaped text.
+                cx.update(|window, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(SENTINEL.into()));
+                    window.press("space", cx);
+                });
+                assert_eq!(clipboard(cx), expected, "{name}: keyboard Copy source");
             }
         }
     }
@@ -4539,7 +4716,7 @@ fn scroller_rejects_invalid_indexes_sanitizes_offsets_and_clamps_collapse(cx: &m
         let group = &groups.headers[&groups.parent(0).unwrap()];
         assert_eq!(
             group.scroll.bounds_for_item(0).unwrap().size.height,
-            super::super::information::DISCLOSURE_HEADER_HEIGHT + crate::theme::spacing::XS
+            super::super::information::DISCLOSURE_HEADER_HEIGHT
         );
     });
     p.update(cx, |p, cx| {

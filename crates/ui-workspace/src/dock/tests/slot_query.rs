@@ -1,9 +1,11 @@
 //! Live slot query follows the mounted tree, not the registry.
-use crate::dock::WorkspaceDockHandle;
-use gpui_kit::TestAppContext;
-use gpui_kit::component::dock::{DockArea, PanelState};
+use gpui_kit::{
+    TestAppContext,
+    component::dock::{DockArea, PanelState},
+};
 
 use super::support::ResourcePanel;
+use crate::dock::WorkspaceDockHandle;
 
 #[gpui_kit::test]
 fn slot_query_tracks_live_moved_placeholder_not_registry(cx: &mut TestAppContext) {

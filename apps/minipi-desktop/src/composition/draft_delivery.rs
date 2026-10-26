@@ -1,11 +1,12 @@
 //! Factory-local leases for original persisted draft payloads.
-use minipi_backend::persistence::{DraftStore, FileDraft};
-use minipi_domain::workspace::{WorkspaceFileId, WorkspaceId};
-use minipi_ui_files::client::*;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
 };
+
+use minipi_backend::persistence::{DraftStore, FileDraft};
+use minipi_domain::workspace::{WorkspaceFileId, WorkspaceId};
+use minipi_ui_files::client::*;
 
 #[derive(Clone, Default)]
 pub struct DraftDelivery {

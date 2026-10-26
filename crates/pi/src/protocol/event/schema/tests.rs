@@ -1,6 +1,7 @@
+use serde_json::json;
+
 use super::*;
 use crate::protocol::{DecodedRecord, MessageVisibility, decode_record};
-use serde_json::json;
 
 fn event(raw: Value) -> PiEvent {
     let DecodedRecord::Event(event) = decode_record(raw) else {

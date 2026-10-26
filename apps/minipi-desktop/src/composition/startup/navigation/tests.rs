@@ -1,7 +1,8 @@
 #[path = "tests/native_menu_controls.rs"]
 mod native_menu_controls;
-use super::*;
 use minipi_ui_app::client::{NativeWindowResources as _, StartupView as _};
+
+use super::*;
 fn empty() -> (tempfile::TempDir, NativeStartupResources) {
     let dir = tempfile::tempdir().unwrap();
     let resources = NativeStartupResources::new(

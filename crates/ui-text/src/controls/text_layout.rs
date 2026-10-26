@@ -13,22 +13,80 @@
 //! foundation: the observed text width must equal the column's resolved text
 //! width for the real pane.
 
-use crate::theme::{MaterialTokens, typography};
+use std::{cell::RefCell, rc::Rc};
 
-use gpui_kit::component::StyledExt as _;
-use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AppContext as _, Bounds, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, Render, SharedString, Styled as _, TestAppContext,
-    TestSupportExt as _, VisualTestContext, Window, div, point, px, rgb, size,
+    TestSupportExt as _, VisualTestContext, Window, component::StyledExt as _, div, point, px, rgb,
+    size, test::TestWindowExt as _,
 };
-use std::{cell::RefCell, rc::Rc};
+
+use crate::theme::{MaterialTokens, typography};
 
 const MARKER: u32 = 0x20f0b0;
 
 struct ProseFrameFixture {
     document: crate::TextDocument,
     width: f32,
+}
+
+#[gpui_kit::test]
+fn ordinary_body_and_interface_controls_keep_their_ratio_at_both_zoom_levels(
+    cx: &mut TestAppContext,
+) {
+    crate::init_themed_app(cx);
+    let source = "正文与控件保持比例。Read **this body** with `inline code`.\n\n```rust\nlet value = 1;\n```\n\n| 名称 | 数量 |\n| --- | --- |\n| source | 1 |\n";
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let fixture = cx.new(|_| ProseFrameFixture {
+            document: crate::TextDocument::new("body-interface-zoom", source.into()),
+            width: 400.,
+        });
+        gpui_kit::component::Root::new(fixture, window, cx)
+    });
+    cx.simulate_resize(size(px(600.), px(1000.)));
+    draw(cx);
+    let replacements = crate::markdown::document_state_replacements();
+    let mut family = None;
+    for rem in [14., 16., 20., 14.] {
+        cx.update(|window, cx| {
+            gpui_kit::component::Theme::update(cx, |theme| theme.font_size = px(rem));
+            window.set_rem_size(px(rem));
+        });
+        crate::markdown::clear_text_root_observations();
+        draw(cx);
+        let roots = crate::markdown::text_root_observations();
+        let body = roots
+            .iter()
+            .find(|root| root.text_style.font_size.to_pixels(root.rem_size) == px(rem))
+            .expect("the actual Markdown text root must scale its 14px default with UI rem");
+        let font = body.text_style.font_size.to_pixels(body.rem_size);
+        let leading = body
+            .text_style
+            .line_height
+            .to_pixels(body.text_style.font_size, body.rem_size);
+        assert_eq!(
+            leading,
+            typography::BODY_MEDIUM.line_height * (px(rem) / typography::DEFAULT_INTERFACE_REM)
+        );
+        let control = typography::INTERFACE_PRIMARY.size.to_pixels(body.rem_size);
+        assert!(
+            control < font,
+            "zoom must never make a control label larger than body text"
+        );
+        assert!((control / font - 13. / 16.).abs() < 0.001);
+        if let Some(family) = &family {
+            assert_eq!(&body.text_style.font_family, family);
+        } else {
+            family = Some(body.text_style.font_family.clone());
+        }
+        assert_eq!(
+            crate::markdown::document_state_replacements(),
+            replacements,
+            "zoom changes geometry, not the retained document or source"
+        );
+        assert_eq!(copy_all(cx), source);
+    }
 }
 
 impl Render for ProseFrameFixture {
@@ -425,7 +483,7 @@ fn inherited_typography_wraps_at_the_observed_width(cx: &mut TestAppContext) {
             .expect("a text root records");
         assert_eq!(
             root.text_style.font_size.to_pixels(root.rem_size),
-            typography::BODY_MEDIUM.size,
+            typography::BODY_MEDIUM.size * (root.rem_size / typography::DEFAULT_INTERFACE_REM),
             "width {width}: body font size reaches the text root"
         );
         assert_eq!(
@@ -636,9 +694,15 @@ fn proportional_headings_render_all_levels_and_mapped_nested_paths(cx: &mut Test
     cx.simulate_resize(size(px(900.), px(1400.)));
     // Tool output has a smaller font but deliberately retains 20px leading.
     for (body_size, body_height) in [(14., 20.), (12., 20.), (18., 25.)] {
+        let scale = if body_size == 14. && body_height == 20. {
+            cx.update(|window, _| window.rem_size() / typography::DEFAULT_INTERFACE_REM)
+        } else {
+            1.
+        };
         for level in 1..=6 {
-            let expected_size = body_size * [24., 20., 18., 16., 15., 14.][level - 1] / 14.;
-            let expected_height = body_height * [32., 28., 26., 24., 22., 20.][level - 1] / 20.;
+            let expected_size = body_size * scale * [24., 20., 18., 16., 15., 14.][level - 1] / 14.;
+            let expected_height =
+                body_height * scale * [32., 28., 26., 24., 22., 20.][level - 1] / 20.;
             for kind in [
                 "ordinary",
                 "reference",

@@ -1,9 +1,9 @@
-use minipi_domain::session::subagents::observation::*;
+use std::collections::HashSet;
+
 use minipi_domain::session::subagents::{
-    MAX_INSPECTION_BYTES, MAX_INSPECTION_MESSAGES, SubagentEvent,
+    MAX_INSPECTION_BYTES, MAX_INSPECTION_MESSAGES, SubagentEvent, observation::*,
 };
 use serde_json::Value;
-use std::collections::HashSet;
 
 pub const OBSERVATION_WIDGET_KEY: &str = "minipi-subagents";
 pub const OBSERVATION_WIDGET_PREFIX: &str = "MINIPI_SUBAGENTS_JSON:";
@@ -153,6 +153,20 @@ pub(crate) fn snapshot(value: &ObservationSnapshot) -> Result<(), String> {
     }
     Ok(())
 }
+fn structured_evidence(id: Option<&str>, content: Option<&Vec<Value>>) -> Result<(), String> {
+    if let Some(id) = id {
+        token(id)?;
+    }
+    if let Some(content) = content
+        && serde_json::to_vec(content)
+            .map_err(|e| e.to_string())?
+            .len()
+            > 1000
+    {
+        return Err("observation structured content exceeds byte bound".into());
+    }
+    Ok(())
+}
 fn reply(value: &ObservationInspectReply) -> Result<(), String> {
     if !super::request_id_valid(&value.request_id) || value.messages.len() > MAX_INSPECTION_MESSAGES
     {
@@ -186,6 +200,7 @@ fn reply(value: &ObservationInspectReply) -> Result<(), String> {
         optional(&errors.output, 2000)?;
     }
     for message in &value.messages {
+        structured_evidence(message.tool_call_id.as_deref(), message.content.as_ref())?;
         text(&message.role, 32)?;
         optional(&message.name, 96)?;
         if message.text.len() > 1000 {
@@ -212,6 +227,7 @@ fn reply(value: &ObservationInspectReply) -> Result<(), String> {
         }
         let mut keys = HashSet::new();
         for message in &stream.messages {
+            structured_evidence(message.tool_call_id.as_deref(), message.content.as_ref())?;
             token(&message.key)?;
             if !keys.insert(&message.key) {
                 return Err("duplicate observation stream key".into());

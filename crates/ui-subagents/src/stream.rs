@@ -1,21 +1,21 @@
 //! Read-only child conversation rendering, without a SessionResource or submit path.
 pub(crate) mod canonical;
+use gpui_kit::{
+    AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    Styled as _, TestSupportExt as _,
+    base::SelectableText,
+    component::{ActiveTheme as _, StyledExt as _},
+    div,
+    prelude::FluentBuilder as _,
+};
+use minipi_domain::session::subagents::{InspectionMessage, observation::ObservationInspection};
+use minipi_ui_text::markdown;
+
 use crate::{
     domain::settings::locale::SupportedLocale,
     i18n::{I18n, message::MessageId},
     theme,
 };
-use gpui_kit::base::SelectableText;
-use gpui_kit::component::{ActiveTheme as _, StyledExt as _};
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{
-    AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
-};
-use minipi_domain::session::subagents::{
-    InspectionMessage, InspectionMessageKind, observation::ObservationInspection,
-};
-use minipi_ui_text::markdown;
 
 /// Render only producer-returned child evidence using the conversation's Markdown
 /// implementation. The caller owns scrolling, freshness, refresh and exact steering.
@@ -27,22 +27,15 @@ pub fn render_subagent_stream(
     cx: &App,
 ) -> AnyElement {
     if let Some(batch) = &inspection.history {
-        let canonical = canonical::ChildEvidence {
+        let live = live_projections(inspection);
+        return canonical::ChildEvidence {
             id: format!("{id}:{:?}", inspection.reply.target),
             batch: batch.clone(),
-            evidence: serde_json::to_string(&inspection.reply.history).expect("history JSON"),
+            evidence: format!("{batch:?}:{live:?}"),
+            live,
             locale,
         }
         .into_any_element();
-        let live = live_messages(inspection);
-        return div()
-            .v_flex()
-            .min_w_0()
-            .child(canonical)
-            .when(!live.is_empty(), |body| {
-                body.child(render_messages(id, &live, locale, cx))
-            })
-            .into_any_element();
     }
     let live = live_messages(inspection);
     render_stream(
@@ -68,6 +61,9 @@ pub(crate) fn live_messages(inspection: &ObservationInspection) -> Vec<Inspectio
     live_projections(inspection)
         .iter()
         .map(|message| InspectionMessage {
+            tool_call_id: message.tool_call_id.clone(),
+            content: message.content.clone(),
+            phase: Some(message.phase),
             role: message.role.clone(),
             kind: message.kind,
             text: message.text.clone(),
@@ -153,25 +149,6 @@ pub(crate) fn coherent_inspection(
     result
 }
 
-pub(crate) fn render_messages(
-    id: &str,
-    messages: &[InspectionMessage],
-    locale: SupportedLocale,
-    cx: &App,
-) -> AnyElement {
-    render_stream(
-        id,
-        StreamEvidence {
-            messages,
-            transcript: None,
-            task: None,
-            final_output: None,
-        },
-        locale,
-        cx,
-    )
-}
-
 struct StreamEvidence<'a> {
     messages: &'a [InspectionMessage],
     transcript: Option<&'a str>,
@@ -185,6 +162,22 @@ fn render_stream(
     locale: SupportedLocale,
     cx: &App,
 ) -> AnyElement {
+    if !reply.messages.is_empty() {
+        return div()
+            .id("agent-stream-content")
+            .test_support()
+            .v_flex()
+            .w_full()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .child(canonical::ChildMessages {
+                id: id.to_owned(),
+                messages: reply.messages.to_vec(),
+                locale,
+            })
+            .into_any_element();
+    }
     let tokens = theme::MaterialTokens::current(cx);
     let mono = cx.theme().mono_font_family.clone();
     let mut i18n = I18n::new(locale);
@@ -195,64 +188,6 @@ fn render_stream(
         .w_full()
         .min_w_0()
         .gap(theme::spacing::MD);
-    // Prefer attributable structured messages over any alternate transcript source.
-    for (index, message) in reply.messages.iter().enumerate() {
-        let key = format!("{id}-message-{index}");
-        let tool = message.kind != InspectionMessageKind::Text;
-        let mut row = div()
-            .id(SharedString::from(format!("{key}-row")))
-            .test_support()
-            .role(gpui_kit::Role::Group)
-            .aria_label(message.role.clone())
-            .v_flex()
-            .min_w_0()
-            .gap(theme::spacing::XS);
-        if tool {
-            let label = i18n.tr(
-                match message.kind {
-                    InspectionMessageKind::ToolCall => MessageId::SubagentsToolCall,
-                    _ => MessageId::SubagentsToolResult,
-                },
-                &[],
-            );
-            row = row
-                .text_size(theme::typography::LABEL_MEDIUM.size)
-                .text_color(if message.is_error == Some(true) {
-                    tokens.error
-                } else {
-                    tokens.on_surface_variant
-                })
-                .child(
-                    div()
-                        .id(("sa-message-kind", index))
-                        .test_support()
-                        .aria_label(label.clone())
-                        .child(format!(
-                            "{} {}",
-                            label,
-                            message.name.as_deref().unwrap_or("")
-                        )),
-                )
-                .child(
-                    div()
-                        .min_w_0()
-                        .font_family(mono.clone())
-                        .child(SelectableText::new(
-                            SharedString::from(key),
-                            message.text.clone(),
-                        )),
-                );
-        } else {
-            row = row.child(markdown::render_shared(
-                key,
-                message.text.clone().into(),
-                &tokens,
-                mono.clone(),
-            ));
-        }
-        let content = row.w_full().into_any_element();
-        stream = stream.child(content);
-    }
     if reply.messages.is_empty() {
         if let Some(transcript) = &reply.transcript {
             stream = stream.child(SelectableText::new(
@@ -270,6 +205,14 @@ fn render_stream(
                 (MessageId::SubagentsOutput, &reply.final_output),
             ] {
                 if let Some(text) = text {
+                    if label == MessageId::SubagentsTask {
+                        stream = stream.child(TaskEvidence {
+                            id: format!("{id}-task"),
+                            text: (*text).to_owned(),
+                            locale,
+                        });
+                        continue;
+                    }
                     stream = stream
                         .child(
                             div()
@@ -305,6 +248,7 @@ pub(crate) fn render_legacy_stream(
             ),
             batch: batch.clone(),
             evidence: format!("{batch:?}"),
+            live: Vec::new(),
             locale,
         }
         .into_any_element();
@@ -320,4 +264,66 @@ pub(crate) fn render_legacy_stream(
         locale,
         cx,
     )
+}
+
+/// Retains disclosure without parsing or rewriting the producer's task text.
+#[derive(gpui_kit::IntoElement)]
+struct TaskEvidence {
+    id: String,
+    text: String,
+    locale: SupportedLocale,
+}
+impl gpui_kit::RenderOnce for TaskEvidence {
+    fn render(self, window: &mut gpui_kit::Window, cx: &mut App) -> impl IntoElement {
+        let expanded = window.use_keyed_state(self.id.clone(), cx, |_, _| false);
+        let mut i18n = I18n::new(self.locale);
+        let tokens = theme::MaterialTokens::current(cx);
+        let copy = self.text.clone();
+        let toggle = expanded.clone();
+        div()
+            .v_flex()
+            .min_w_0()
+            .child(
+                div()
+                    .h_flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .min_w_0()
+                    .child(
+                        minipi_component::controls::quiet_action("child-task-disclosure")
+                            .icon(if *expanded.read(cx) {
+                                gpui_kit::component::IconName::ChevronDown
+                            } else {
+                                gpui_kit::component::IconName::ChevronRight
+                            })
+                            .label(i18n.tr(MessageId::SubagentsTask, &[]))
+                            .compact()
+                            .on_click(move |_, _, cx| {
+                                toggle.update(cx, |open, cx| {
+                                    *open = !*open;
+                                    cx.notify();
+                                })
+                            }),
+                    )
+                    .child(
+                        minipi_component::controls::quiet_action("child-task-copy")
+                            .icon(gpui_kit::component::IconName::Copy)
+                            .label(i18n.tr(MessageId::SubagentsCopy, &[]))
+                            .compact()
+                            .on_click(move |_, _, cx| {
+                                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                                    copy.clone(),
+                                ))
+                            }),
+                    ),
+            )
+            .when(*expanded.read(cx), |body| {
+                body.child(markdown::render_shared(
+                    format!("{}-source", self.id),
+                    self.text.into(),
+                    &tokens,
+                    cx.theme().mono_font_family.clone(),
+                ))
+            })
+    }
 }

@@ -1,13 +1,16 @@
-use super::setting_trigger;
-use gpui_kit::base::actions::{Cancel, Confirm};
-use gpui_kit::component::{Root, button::Button, popover::Popover};
-use gpui_kit::test::TestWindowExt as _;
+use std::{cell::RefCell, rc::Rc};
+
 use gpui_kit::{
     AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, Role, Styled as _, TestAppContext, TestSupportExt as _,
-    VisualTestContext, Window, div,
+    VisualTestContext, Window,
+    base::actions::{Cancel, Confirm},
+    component::{Root, button::Button, popover::Popover},
+    div,
+    test::TestWindowExt as _,
 };
-use std::{cell::RefCell, rc::Rc};
+
+use super::setting_trigger;
 
 struct Probe {
     focus: FocusHandle,

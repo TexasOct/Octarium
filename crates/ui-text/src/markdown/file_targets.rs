@@ -1,5 +1,6 @@
-use gpui_kit::{App, SharedString, Window};
 use std::{path::PathBuf, sync::Arc};
+
+use gpui_kit::{App, SharedString, Window};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileTarget {

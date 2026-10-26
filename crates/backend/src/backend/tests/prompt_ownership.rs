@@ -1,7 +1,8 @@
 //! B5-37-A: actual settings ownership must retire unsent prompt observers.
+use minipi_api::CommandResult;
+
 use super::*;
 use crate::pi::runtime::RuntimeEventKind;
-use minipi_api::CommandResult;
 
 #[test]
 fn real_settings_uncertainty_refuses_new_and_buffered_unsent_prompts_without_delivery() {

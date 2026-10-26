@@ -1,11 +1,10 @@
-use super::event::PiEvent;
-use super::response::RpcResponseWire;
-use super::rpc::DecodedRecord;
-use crate::domain::session::message::{
-    ContentBlock, MessageRole, MessageVisibility, NormalizedMessage,
-};
-use crate::pi::activity::{adapt_custom_message, adapt_tool_result};
 use serde_json::Value;
+
+use super::{event::PiEvent, response::RpcResponseWire, rpc::DecodedRecord};
+use crate::{
+    domain::session::message::{ContentBlock, MessageRole, MessageVisibility, NormalizedMessage},
+    pi::activity::{adapt_custom_message, adapt_tool_result},
+};
 
 pub fn decode_record(raw: Value) -> DecodedRecord {
     let Some(kind) = raw.get("type").and_then(Value::as_str).map(str::to_owned) else {

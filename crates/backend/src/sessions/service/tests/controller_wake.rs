@@ -1,13 +1,19 @@
 //! Original controller poll/wake cases at their canonical execution/resource owners.
+use std::{sync::atomic::Ordering, time::Instant};
+
 use super::{Arc, Duration, Harness};
-use crate::domain::{DiagnosticOrigin, SessionId, TimelineItem};
-use crate::pi::history::saved::RecordedSelection;
-use crate::pi::protocol::{DecodedRecord, PiEvent};
-use crate::pi::runtime::{RuntimeEvent, RuntimeEventKind};
-use crate::sessions::resource::SessionResource;
-use crate::sessions::service::{ExecutionFeedback, RoutedExecutionEvent};
-use std::sync::atomic::Ordering;
-use std::time::Instant;
+use crate::{
+    domain::{DiagnosticOrigin, SessionId, TimelineItem},
+    pi::{
+        history::saved::RecordedSelection,
+        protocol::{DecodedRecord, PiEvent},
+        runtime::{RuntimeEvent, RuntimeEventKind},
+    },
+    sessions::{
+        resource::SessionResource,
+        service::{ExecutionFeedback, RoutedExecutionEvent},
+    },
+};
 
 fn attached(probe: &mut Harness, id: &SessionId) -> SessionResource {
     probe.open(&id.0);

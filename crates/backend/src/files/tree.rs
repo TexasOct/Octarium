@@ -1,6 +1,8 @@
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 use super::service::{WorkspaceError, WorkspaceNode};
 use crate::domain::workspace::{IdentityError, WorkspaceFileId, WorkspaceId};

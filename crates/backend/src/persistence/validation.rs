@@ -1,15 +1,17 @@
-use std::collections::HashSet;
-use std::fmt;
+use std::{collections::HashSet, fmt};
 
 use serde_json::Value;
 
-use crate::domain::SessionId;
-use crate::domain::workspace::{
-    ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId, WorkspaceTabKey,
-};
-use crate::workspaces::dock::{WorkspaceSnapshot, WorkspaceSnapshotAdapter};
-
 use super::schema::{METADATA_VERSION, UiStateV3};
+use crate::{
+    domain::{
+        SessionId,
+        workspace::{
+            ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId, WorkspaceTabKey,
+        },
+    },
+    workspaces::dock::{WorkspaceSnapshot, WorkspaceSnapshotAdapter},
+};
 
 pub(super) const MAX_PROJECTS: usize = 16;
 pub(super) const MAX_WORKSPACES: usize = 16;

@@ -1,8 +1,7 @@
 use super::{
-    ClosePhase, SessionResource, WorkspacePreparation, WorkspaceSwitchCommit, WorkspaceSwitchError,
-    WorkspaceSwitchPrepare,
+    ClosePhase, Instant, RuntimeState, SessionResource, WorkspacePreparation,
+    WorkspaceSwitchCommit, WorkspaceSwitchError, WorkspaceSwitchPrepare,
 };
-use super::{Instant, RuntimeState};
 
 impl SessionResource {
     /// True while a workspace switch has captured this resource but has not

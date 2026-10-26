@@ -19,24 +19,36 @@
 //! [`RuntimeSupervisor`]; tests inject a deterministic fake. `RuntimeSupervisor`
 //! remains the single low-level process owner underneath this service.
 
-use std::collections::{HashMap, VecDeque};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex, PoisonError, TryLockError};
-use std::time::{Duration, Instant};
-
-use crate::domain::{SessionId, SessionSummary};
-use crate::pi::history::saved::RecordedSelection;
-use crate::pi::runtime::{
-    EventReadyWake, RuntimeCommandError, RuntimeEvent, RuntimeEventKind, RuntimeStatus,
-    RuntimeStopOutcome, RuntimeSupervisor,
+use std::{
+    collections::{HashMap, VecDeque},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex, PoisonError, TryLockError,
+        atomic::{AtomicU64, Ordering},
+        mpsc::{self, Receiver, Sender},
+    },
+    time::{Duration, Instant},
 };
-use minipi_api::identity::{RuntimeLease, ServiceId, SessionKey, WorkspaceKey};
-use minipi_api::{BackendError, ErrorCode};
 
-use super::resource::ComposerMode;
-use super::runtime::host::{DeferredIntent, PendingCommand, PromptReceipt, SessionRuntimeHost};
+use minipi_api::{
+    BackendError, ErrorCode,
+    identity::{RuntimeLease, ServiceId, SessionKey, WorkspaceKey},
+};
+
+use super::{
+    resource::ComposerMode,
+    runtime::host::{DeferredIntent, PendingCommand, PromptReceipt, SessionRuntimeHost},
+};
+use crate::{
+    domain::{SessionId, SessionSummary},
+    pi::{
+        history::saved::RecordedSelection,
+        runtime::{
+            EventReadyWake, RuntimeCommandError, RuntimeEvent, RuntimeEventKind, RuntimeStatus,
+            RuntimeStopOutcome, RuntimeSupervisor,
+        },
+    },
+};
 
 mod adapter;
 #[cfg(test)]

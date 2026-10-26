@@ -1,15 +1,21 @@
 //! The future retained client state consumes actual public Backend observations.
-use super::{BOUND, Fixture, Presentation};
-use crate::domain::session::message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage};
-use crate::domain::session::{DraftMode, PromptImage};
-use crate::resource::SessionsViewPolicy;
-use crate::resource::client::ClientPresentation;
-use minipi_api::identity::EventCursor;
-use minipi_api::snapshots::SessionSnapshot;
-use minipi_api::{Backend, Command, CommandResult, ErrorCode, Query, QueryResult};
+use std::time::Instant;
+
+use minipi_api::{
+    Backend, Command, CommandResult, ErrorCode, Query, QueryResult, identity::EventCursor,
+    snapshots::SessionSnapshot,
+};
 use minipi_pi::protocol::PiEvent;
 use serde_json::json;
-use std::time::Instant;
+
+use super::{BOUND, Fixture, Presentation};
+use crate::{
+    domain::session::{
+        DraftMode, PromptImage,
+        message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage},
+    },
+    resource::{SessionsViewPolicy, client::ClientPresentation},
+};
 
 fn observe(fixture: &mut Fixture) -> (EventCursor, SessionSnapshot) {
     fixture.observation()
@@ -215,9 +221,27 @@ fn client_presentation_preserves_sparse_stream_cache_and_completion_source_keys(
         if streaming {
             if sparse {
                 assert_eq!(projection.committed_visits(), visits);
-                assert_eq!(projection.rows.last().unwrap().sources[0].block_index, 7);
+                assert_eq!(
+                    projection
+                        .rows
+                        .iter()
+                        .rev()
+                        .find(|row| !row.sources.is_empty())
+                        .unwrap()
+                        .sources[0]
+                        .block_index,
+                    7
+                );
             }
-            key = Some(projection.rows.last().unwrap().key);
+            key = Some(
+                projection
+                    .rows
+                    .iter()
+                    .rev()
+                    .find(|row| !row.sources.is_empty())
+                    .unwrap()
+                    .key,
+            );
         } else if !sparse {
             assert!(!client.snapshot().unwrap().transcript.completed.is_empty());
             let (row, _) = projection

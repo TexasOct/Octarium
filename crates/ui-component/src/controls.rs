@@ -1,15 +1,17 @@
-use gpui_kit::component::{
-    Icon, Selectable as _, Sizable as _,
-    button::{Button, ButtonCustomVariant, ButtonVariants as _},
+use gpui_kit::{
+    App, ElementId, SharedString, Styled as _,
+    component::{
+        Icon, Selectable as _, Sizable as _,
+        button::{Button, ButtonCustomVariant, ButtonVariants as _},
+    },
 };
-use gpui_kit::{App, ElementId, SharedString, Styled as _};
 use minipi_ui_theme::{MaterialTokens, shape, spacing};
 
 /// Standard MiniPi command. Keep Kit variants, sizes and focus behavior while
 /// giving every feature the same product-owned control silhouette.
 #[inline]
 pub fn button(id: impl Into<ElementId>) -> Button {
-    Button::new(id).rounded(shape::CONTROL)
+    Button::new(id).rounded(shape::CONTROL).shadow_none()
 }
 
 /// Neutral small command in a management/resource toolbar. Kit sizes its icon,
@@ -24,6 +26,41 @@ pub fn action(id: impl Into<ElementId>) -> Button {
 #[inline]
 pub fn quiet_action(id: impl Into<ElementId>) -> Button {
     action(id).ghost()
+}
+
+/// Neutral choice inside an inset segmented track. The caller owns the selected
+/// value, accessible content and activation; Kit retains focus and keyboard input.
+#[inline]
+pub fn segmented_choice(
+    id: impl Into<ElementId>,
+    selected: bool,
+    tokens: &MaterialTokens,
+    cx: &App,
+) -> Button {
+    let raised = MaterialTokens::raised(cx);
+    button(id)
+        .small()
+        .compact()
+        .flex_shrink_1()
+        .min_w_0()
+        .rounded(shape::SEGMENTED_ITEM)
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .color(if selected {
+                    raised
+                } else {
+                    tokens.surface_container
+                })
+                .foreground(if selected {
+                    tokens.on_surface
+                } else {
+                    tokens.on_surface_variant
+                })
+                .hover(if selected { raised } else { tokens.hover })
+                .active(raised),
+        )
+        .selected(selected)
+        .toggled(selected)
 }
 
 /// Controlled choice surface for previews/swatches, distinct from a command.
@@ -41,7 +78,7 @@ pub fn selection_tile(
                 .color(tokens.surface_container)
                 .foreground(tokens.on_surface)
                 .hover(tokens.hover)
-                .active(tokens.surface_container),
+                .active(MaterialTokens::raised(cx)),
         )
         .p(spacing::XS)
         .border_1()
@@ -66,7 +103,7 @@ pub fn content_button(id: impl Into<ElementId>) -> gpui_kit::base::Button {
 /// Compact outlined action for notices and decisions.
 #[inline]
 pub fn compact_outline(id: &'static str) -> Button {
-    button(id).outline().compact()
+    action(id).outline().compact()
 }
 
 /// Compact ghost icon action with one localized tooltip and accessible name.
@@ -78,8 +115,7 @@ pub fn icon_action(
     label: impl Into<SharedString>,
 ) -> Button {
     let label = label.into();
-    button(id)
-        .ghost()
+    quiet_action(id)
         .compact()
         .icon(icon.into())
         .tooltip(label.clone())

@@ -1,16 +1,18 @@
 //! Background startup retains rollback input and the activated writer pair.
 #[path = "startup/request_wait.rs"]
 mod request_wait;
-use crate::{persistence::LocalClientWriter, workspaces::LocalWorkspaces};
+use std::{
+    num::NonZeroUsize,
+    time::{Duration, Instant},
+};
+
 use minipi_backend::{
     app::{AppServices, LocalBackendOwner},
     persistence::*,
 };
 use minipi_ui_app::ports::{StartupPort, StartupResources, StartupScope};
-use std::{
-    num::NonZeroUsize,
-    time::{Duration, Instant},
-};
+
+use crate::{persistence::LocalClientWriter, workspaces::LocalWorkspaces};
 
 pub struct LocalStartup(pub AppServices);
 fn available_session_id(

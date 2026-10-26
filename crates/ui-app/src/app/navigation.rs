@@ -1,10 +1,11 @@
 //! Window navigation keeps foreground selection separate from retained resources.
+use gpui_kit::AppContext as _;
+use minipi_ui_workspace::navigation::{NavigationIntent, Navigator, ProjectRow, WorkspaceRow};
+
 use super::*;
 use crate::client::{
     NativeWindowResources, NavigationOperation, WorkspaceCapture, WorkspaceLayoutCapture,
 };
-use gpui_kit::AppContext as _;
-use minipi_ui_workspace::navigation::{NavigationIntent, Navigator, ProjectRow, WorkspaceRow};
 
 pub(super) struct Resident {
     pub(super) features: crate::client::SelectedFeatures,
@@ -150,7 +151,8 @@ where
             return;
         }
         if self.switching {
-            // Keep the latest explicit selection; every other mutation waits for its original owner.
+            // Keep the latest explicit selection; every other mutation waits for its original
+            // owner.
             if matches!(intent, NavigationIntent::SelectWorkspace(_)) {
                 self.queued_navigation = Some(intent);
             }
@@ -499,8 +501,7 @@ impl<R: RootStartupResources, T: minipi_ui_terminal::runtime::TerminalRuntime> R
     for EmptyWorkspace<R, T>
 {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        use gpui_kit::component::button::ButtonVariants as _;
-        use gpui_kit::{ParentElement as _, Styled as _};
+        use gpui_kit::{ParentElement as _, Styled as _, component::button::ButtonVariants as _};
         let locale = self
             .root
             .upgrade()

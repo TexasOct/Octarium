@@ -1,7 +1,8 @@
 //! Background-only removal using the original release and writer receipts.
-use super::*;
 use minipi_api::{Command, CommandResult, Query, QueryResult, RequestHandle};
 use minipi_ui_app::client::NavigationRemoval;
+
+use super::*;
 
 fn wait<T: Clone>(request: RequestHandle<T>, deadline: Instant) -> Result<T, String> {
     super::request_wait::wait(

@@ -1,8 +1,12 @@
-use super::*;
-use minipi_api::CommandResult;
-use minipi_api::commands::{PromptMode, QueueItemAction, QueueItemDisposition, QueueItemReceipt};
-use minipi_api::identity::{QueueItemId, RuntimeLease, SessionKey};
 use std::time::Instant;
+
+use minipi_api::{
+    CommandResult,
+    commands::{PromptMode, QueueItemAction, QueueItemDisposition, QueueItemReceipt},
+    identity::{QueueItemId, RuntimeLease, SessionKey},
+};
+
+use super::*;
 
 #[test]
 fn typed_queue_delete_waits_for_poll_contention_before_admission() {

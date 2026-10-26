@@ -1,17 +1,19 @@
-use gpui_kit::component::{
-    button::Button,
-    dock::{DockArea, DockPlacement, DockSkin, InsertTarget, PanelInfo, PanelState},
-};
-use gpui_kit::test::TestWindowExt as _;
+use std::sync::{Arc, Mutex};
+
 use gpui_kit::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Styled as _, TestAppContext, Window, div,
+    IntoElement, ParentElement as _, Render, Styled as _, TestAppContext, Window,
+    component::{
+        button::Button,
+        dock::{DockArea, DockPlacement, DockSkin, InsertTarget, PanelInfo, PanelState},
+    },
+    div,
+    test::TestWindowExt as _,
 };
 use minipi_ui_framework::{
     CloseRequest, CloseResolution, DockHost, HostScope, PanelKey, PanelKind, PanelPresentation,
     PanelRegistration, PanelRegistry,
 };
-use std::sync::{Arc, Mutex};
 
 // Deliberately no Kit Panel or EventEmitter implementation.
 struct DraftPage {

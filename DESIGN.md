@@ -1,8 +1,8 @@
 # MiniPi 设计规范
 
 本文是 MiniPi 固定的产品设计与样式约束入口，适用于新增界面、组件开发、
-样式修改和 UI 评审。目标是延续当前已实现的桌面界面，并让同一类视觉调整
-能够在共同入口完成。
+样式修改和 UI 评审。当前共享基础层以最新 Quiet 为视觉目标，让同一类视觉调整
+在共同入口完成；这不表示全部页面和局部覆盖已经迁移。
 
 本文定义产品规则，Rust token 和组件源码定义实际取值，
 [UI 样式系统指南](docs/spec/ui/ui-style-system.md)说明具体修改方法。
@@ -48,30 +48,35 @@ MiniPi 是面向本地 Pi 会话的桌面工作区。会话阅读与输入是主
 
 ## 3. 颜色与表面
 
-页面渲染时通过 `MaterialTokens::current(cx)` 读取当前 Material 语义角色；
+页面渲染时通过 `MaterialTokens::current(cx)` 读取当前 Quiet 语义角色；
+`MaterialTokens` 名称只保留为兼容 API，不再表示 Material 3 视觉目标。
 标准控件沿用活动的 GPUI Kit 主题。不要把某次读取的颜色长期缓存到视图中。
 
 | 角色 | 用途 |
 | --- | --- |
 | `outer_canvas` | 窗口与工作区外层画布 |
-| `surface` | 主要内容表面 |
-| `surface_container_low` | 侧栏、较弱的控件或载荷表面 |
-| `surface_container` | 设置页中性的值选择控件 |
-| `surface_container_high` | 既有组合中的浮层、抬升表面与消息表面 |
+| `surface` | 主要内容 pane 表面 |
+| `surface_container_low` | sidebar 表面；既有载荷消费者分阶段采用 |
+| `surface_container` | inset 输入与值选择表面 |
+| `surface_container_high` | chrome 与浮层表面，不等同于中性选中填充 |
+| `MaterialTokens::raised(cx)`、`hover` | Dock / 嵌套选择的中性选中填充、独立悬停填充 |
 | `on_surface` | 主要文字 |
 | `on_surface_variant` | 说明、元信息和次要文字 |
 | `outline_variant` | 安静的分隔与边界 |
 | `outline`、`focus` | 较强边界与焦点提示 |
 | `primary` | 主操作或选择强调 |
-| `primary_container`、`on_primary_container` | 选中项的背景和文字 |
+| `primary_container`、`on_primary_container` | 需要强调色的选择背景和文字，不用于 Dock 中性选中 |
 | `success`、`warning`、`error` | 对应的真实状态，配合文字或有意义的图标 |
 
 应用视图不得新增原始 hex、`rgb`、`rgba` 或 `hsla` 调色值。
 缺少重复使用的颜色角色时，在主题层增加语义角色。语法高亮、图片和颜色数据
 沿用其数据所有者，不强制映射为界面色。
 
-同类表面保持相同处理。基础工作区优先使用背景差异和单条分隔线；
-阴影用于解释浮层堆叠。普通元信息保持普通文字，Badge 只用于有扫描价值的
+Quiet 通过浅深两套不透明底色与细分隔线表达层级，不新增模糊、渐变或装饰投影；
+modal scrim 可透明。Kit 0.7 无公开换肤 seam 的内部阴影/动画例外见
+[样式指南](docs/spec/ui/ui-style-system.md#kit-07-boundaries)，不为消除它们 patch 依赖。
+保留原有八个持久化 preset 的身份、primary 与 seed；不持久化 preview 的临时自定义
+accent。状态色独立于强调色。普通元信息保持普通文字，Badge 只用于有扫描价值的
 短状态、数量或分类；Alert 只用于需要当前任务注意的异常信息。
 
 ## 4. 间距、圆角、文字与尺寸
@@ -82,8 +87,8 @@ MiniPi 是面向本地 Pi 会话的桌面工作区。会话阅读与输入是主
 | 系统 | 当前刻度或角色 | 使用规则 |
 | --- | --- | --- |
 | 间距 | `XS` 4、`SM` 8、`MD` 12、`LG` 16、`XL` 24、`XXL` 32 | 分别表达控件内部、相关控件、内容组、面板内边距、章节、主要区域之间的关系 |
-| 常用圆角 | `BADGE` 4、`ROW` 8、`CONTROL` 8、`PREVIEW_TILE` 12 | 按表面职责选择；`FULL` 仅用于有意设计的圆形或胶囊 |
-| 面板圆角 | `PANEL`、`OVERLAY`、`APPEARANCE_PANEL`、`MAJOR_SURFACE` 当前均继承 8 | 保留共同边界；不要在页面自行改成另一套圆角 |
+| 控件圆角 | `BADGE` 4、`ROW` / `CONTROL` 6、`INPUT` / `MESSAGE` 10 | 按职责选择；`FULL` 仅用于有意设计的圆形或胶囊 |
+| 容器圆角 | `WINDOW` / `DIALOG` 12、`SEGMENTED_CONTAINER` 8 / `SEGMENTED_ITEM` 5 | 嵌套内外圆角随间距递减；legacy `PANEL` / `APPEARANCE_PANEL` 保留 8，`OVERLAY` 随 `CONTROL`，`MAJOR_SURFACE` 随 `WINDOW` |
 | 辅助标签 | `LABEL_SMALL` 11/16、`LABEL_MEDIUM` 12/16 | 次要标签和紧凑界面文字 |
 | 字段名称 | `FIELD_LABEL` 13/16 | 设置表单字段名称 |
 | 正文 | `BODY_SMALL` 12/18、`BODY_MEDIUM` 14/20 | 辅助正文与主要阅读内容 |
@@ -112,7 +117,7 @@ GPUI 中圆角父级不自动裁切子背景。裁切方案不得隐藏键盘焦
 | `controls::selection_tile` | 模式预览和色板选择面的中性表面、状态边框与选中语义 | 内容、预览尺寸、标签和偏好提交 |
 | [controls::icon_action](crates/ui-component/src/controls.rs) | 紧凑 ghost 图标按钮、当前语言的 tooltip 与可访问名称 | 稳定 ID、图标、禁用/选中状态与回调 |
 | `controls::compact_outline` | 紧凑 outline 按钮 | 标签、状态和命令 |
-| [input::input、input::textarea](crates/ui-component/src/input.rs) | 输入框与多行输入框的统一控件圆角和 Kit 主题表现 | 输入实体、草稿、校验、readonly/禁用和专用透明布局 |
+| [input::input、input::textarea](crates/ui-component/src/input.rs) | Quiet 字段圆角目标；无 cx 的 API 保留，动态底色限制见样式指南 | 输入实体、草稿、校验、readonly/禁用和专用透明布局 |
 | [overlay](crates/ui-component/src/overlay.rs) | Tooltip、HoverCard、Popover 的统一浮层边界与 Kit 主题表面 | 内容、触发器、展开状态、焦点与关闭 |
 | [menu](crates/ui-component/src/menu.rs) | 有界、可滚动的 PopupMenu、DropdownMenu 和 ContextMenu | 菜单项、快捷键、命令可用性、锚点与展开回调 |
 | [selector::select](crates/ui-component/src/selector.rs) | 公共 Select 外框、内边距、圆角和语义颜色 | 保留的 `SelectState`、选项、当前值和提交行为 |
@@ -221,4 +226,7 @@ Escape 关闭最上层可关闭表面，焦点回到触发器或下一个合理�
 
 更细的实现边界见 [UI module guidelines](docs/spec/ui/ui-module-guidelines.md)
 与 [UI component foundations](docs/spec/ui/ui-component-foundations-contract.md)。
-设计预览与历史验收可作参考；当前源码、有效契约和本次验证证据决定实际结论。
+最新 [Quiet preview](docs/previews/visual-languages-20261025/README.md) 为只读视觉参考，
+不等同于原生实现或验收。首波仅统一主题与共享配方，不重做 Shell、布局、会话结构、
+Composer、文件或子代理页面；字体 fallback、rem 与 zoom 路径保持不变。
+历史验收只适用于原范围；当前源码、有效契约和本次验证证据决定实际结论。

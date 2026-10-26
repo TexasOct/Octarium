@@ -1,14 +1,19 @@
 //! Drives the real Backend worker and adopts its observations into the UI.
 
-use super::owner::{FixtureOwner, Runtime, WorkerCell};
-use super::runtime::FakeRuntime;
-use super::{CommandFeedback, DrainResult, SessionController, SessionId};
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+use minipi_backend::{backend::LocalBackendWorker, sessions::service::WorkerJob};
+
+use super::{
+    CommandFeedback, DrainResult, SessionController, SessionId,
+    owner::{FixtureOwner, Runtime, WorkerCell},
+    runtime::FakeRuntime,
+};
 use crate::pi::runtime::RuntimeEvent;
-use minipi_backend::backend::LocalBackendWorker;
-use minipi_backend::sessions::service::WorkerJob;
-use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
 pub(super) struct TestController {
     pub(super) inner: SessionController,

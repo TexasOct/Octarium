@@ -1,10 +1,17 @@
+use std::{
+    sync::{Arc, Mutex, mpsc},
+    time::Instant,
+};
+
+use minipi_api::{
+    Command, CommandResult, Query, QueryResult, RequestPoll, SessionKey, snapshots::SessionSnapshot,
+};
+
 use super::super::*;
-use crate::pi::protocol::PiEvent;
-use crate::test_support::{Runtime, Trace, event, reader, stores};
-use minipi_api::snapshots::SessionSnapshot;
-use minipi_api::{Command, CommandResult, Query, QueryResult, RequestPoll, SessionKey};
-use std::sync::{Arc, Mutex, mpsc};
-use std::time::Instant;
+use crate::{
+    pi::protocol::PiEvent,
+    test_support::{Runtime, Trace, event, reader, stores},
+};
 
 fn admitted<T>(mut attempt: impl FnMut() -> Result<T, minipi_api::BackendError>) -> T {
     let deadline = Instant::now() + Duration::from_secs(2);

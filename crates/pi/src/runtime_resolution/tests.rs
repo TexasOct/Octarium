@@ -1,5 +1,6 @@
-use super::*;
 use std::os::unix::fs::PermissionsExt;
+
+use super::*;
 
 fn fixture(mac: bool) -> (tempfile::TempDir, RuntimeOptions, PathBuf) {
     let temp = tempfile::Builder::new()

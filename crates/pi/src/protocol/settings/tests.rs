@@ -1,5 +1,6 @@
-use super::{ThinkingLevel, decode_levels, decode_model, decode_models, decode_selection};
 use serde_json::json;
+
+use super::{ThinkingLevel, decode_levels, decode_model, decode_models, decode_selection};
 #[test]
 fn string_serde_and_conversion_apis_preserve_known_and_future_levels() {
     let cases = [

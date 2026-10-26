@@ -1,5 +1,6 @@
-use super::{bounded, input};
 use serde_json::json;
+
+use super::{bounded, input};
 #[test]
 fn targets_are_explicit_and_not_repeated_in_preview() {
     let header = input(

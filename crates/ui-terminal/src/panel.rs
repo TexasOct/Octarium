@@ -1,14 +1,5 @@
-use crate::runtime::{TerminalFactory, TerminalRuntime, TerminalSize};
-use crate::{
-    domain::{
-        settings::locale::SupportedLocale,
-        workspace::{TERMINAL_PANEL_NAME, WorkspacePanelPayload, WorkspaceTerminalId},
-    },
-    i18n::{
-        I18n,
-        message::{MessageId, UiValue},
-    },
-};
+use std::{ops::Range, path::PathBuf, sync::Arc};
+
 use alacritty_terminal::{
     grid::Scroll,
     index::{Column, Line, Point as TermPoint, Side},
@@ -28,7 +19,18 @@ use gpui_kit::{
     px,
 };
 use minipi_ui_theme as theme;
-use std::{ops::Range, path::PathBuf, sync::Arc};
+
+use crate::{
+    domain::{
+        settings::locale::SupportedLocale,
+        workspace::{TERMINAL_PANEL_NAME, WorkspacePanelPayload, WorkspaceTerminalId},
+    },
+    i18n::{
+        I18n,
+        message::{MessageId, UiValue},
+    },
+    runtime::{TerminalFactory, TerminalRuntime, TerminalSize},
+};
 
 mod input;
 mod paint;

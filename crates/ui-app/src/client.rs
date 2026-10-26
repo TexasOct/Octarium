@@ -1,10 +1,12 @@
 //! UI commands translated by Desktop into its activated client writer.
-use minipi_domain::settings::{
-    appearance::{AppearancePreference, ThemePreset},
-    fonts::FontPreferences,
-    syntax::SyntaxThemePatch,
+use minipi_domain::{
+    settings::{
+        appearance::{AppearancePreference, ThemePreset},
+        fonts::FontPreferences,
+        syntax::SyntaxThemePatch,
+    },
+    workspace::{ProjectId, WorkspaceId},
 };
-use minipi_domain::workspace::{ProjectId, WorkspaceId};
 
 /// An ordinary client preference edit, without a persisted document version.
 #[derive(Clone, Debug, PartialEq)]

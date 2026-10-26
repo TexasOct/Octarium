@@ -1,18 +1,20 @@
 //! TestPlatform roots prove callback routing, not native chrome/compositor behavior.
-use gpui_kit::base::Root;
-use gpui_kit::component::{
-    StyledExt as _, WindowExt as _,
-    button::Button,
-    menu::{DropdownMenu as _, PopupMenuItem},
-};
-use gpui_kit::test::{TestAppContextExt as _, TestWindowExt as _};
+use std::{cell::RefCell, rc::Rc, time::Duration};
+
 use gpui_kit::{
     AnyWindowHandle, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, Styled as _, TestAppContext, TestSupportExt as _,
-    VisualTestContext, WeakEntity, Window, WindowOptions, div,
+    VisualTestContext, WeakEntity, Window, WindowOptions,
+    base::Root,
+    component::{
+        StyledExt as _, WindowExt as _,
+        button::Button,
+        menu::{DropdownMenu as _, PopupMenuItem},
+    },
+    div,
+    test::{TestAppContextExt as _, TestWindowExt as _},
 };
 use minipi_ui_framework::{CloseResolution, WindowCloseRequest, WindowHost, WindowSpec};
-use std::{cell::RefCell, rc::Rc, time::Duration};
 
 struct Page {
     host: WindowHost,

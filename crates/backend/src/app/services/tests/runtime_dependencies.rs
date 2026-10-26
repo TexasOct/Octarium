@@ -1,12 +1,21 @@
+use std::{
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
+
 use super::super::*;
-use crate::domain::SessionId;
-use crate::pi::history::saved::RecordedSelection;
-use crate::pi::protocol::ExtensionUiResponse;
-use crate::pi::runtime::{RuntimeCommandError, RuntimeEvent, RuntimeStatus, RuntimeStopOutcome};
-use crate::sessions::RuntimeAdapter;
-use std::path::Path;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use crate::{
+    domain::SessionId,
+    pi::{
+        history::saved::RecordedSelection,
+        protocol::ExtensionUiResponse,
+        runtime::{RuntimeCommandError, RuntimeEvent, RuntimeStatus, RuntimeStopOutcome},
+    },
+    sessions::RuntimeAdapter,
+};
 
 struct ObservedRuntime;
 
@@ -62,8 +71,10 @@ fn services_clone_discovery_executor_controls_public_discovery() {
 }
 
 fn exercise_services_dependencies(controlled: bool, separate_discovery: bool) {
-    use crate::domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
-    use crate::persistence::UiStateV3;
+    use crate::{
+        domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId},
+        persistence::UiStateV3,
+    };
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().join("project");
     std::fs::create_dir(&root).unwrap();

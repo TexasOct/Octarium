@@ -1,5 +1,6 @@
-use super::*;
 use minipi_api::{CommandResult, SessionKey};
+
+use super::*;
 
 #[test]
 fn runtime_intent_public_close_reopen_never_attaches_old_observer_to_new_owner() {

@@ -1,5 +1,6 @@
-use gpui_kit::{App, SharedString, Window};
 use std::sync::{Arc, Mutex};
+
+use gpui_kit::{App, SharedString, Window};
 
 type Title = dyn Fn(&App) -> SharedString + Send + Sync;
 type Active = dyn Fn(bool, &mut Window, &mut App) + Send + Sync;

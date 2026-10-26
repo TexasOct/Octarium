@@ -1,13 +1,16 @@
-use crate::markdown;
-use gpui_kit::base::{SelectionFormat, TextView, TextViewState};
-use gpui_kit::component::StyledExt as _;
-use gpui_kit::test::TestWindowExt as _;
+use std::{cell::RefCell, rc::Rc};
+
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     Render, SharedString, Styled as _, TestAppContext, TestSupportExt as _, VisualTestContext,
-    Window, div, point, px,
+    Window,
+    base::{SelectionFormat, TextView, TextViewState},
+    component::StyledExt as _,
+    div, point, px,
+    test::TestWindowExt as _,
 };
-use std::{cell::RefCell, rc::Rc};
+
+use crate::markdown;
 
 #[derive(Clone)]
 struct Painted {

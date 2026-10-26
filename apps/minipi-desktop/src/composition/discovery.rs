@@ -1,7 +1,8 @@
 //! Original scoped request ownership; actual completion establishes eligibility.
-use crate::startup::NativeStartupResources;
 use minipi_api::{Query, QueryResult, RequestHandle, RequestPoll, WorkspaceKey};
 use minipi_backend::app::WorkspaceAcquireToken;
+
+use crate::startup::NativeStartupResources;
 pub struct SeedDiscovery {
     handle: minipi_api::BackendHandle,
     prior: Option<minipi_backend::workspaces::dock::WorkspaceSnapshot>,

@@ -1,8 +1,10 @@
 //! Panel identity and payload validation; no recursive layout state lives here.
+use std::fmt;
+
+use serde_json::Value;
+
 use super::{WorkspaceFileId, WorkspaceTabKey, WorkspaceTerminalId};
 use crate::SessionId;
-use serde_json::Value;
-use std::fmt;
 
 mod payload_wire;
 use payload_wire::{FuturePanelFieldsWire, PanelKindWire};

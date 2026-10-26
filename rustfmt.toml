@@ -1,0 +1,17 @@
+# Formatting rules for this workspace. The style knobs below (edition, width,
+# newline convention) pin rustfmt's already-in-effect defaults explicitly so
+# they don't silently drift with a future rustfmt/edition bump. The rest are
+# genuine additions on top of stock defaults, gated behind unstable_features
+# because the toolchain is pinned to a nightly that carries the rustfmt
+# component (see rust-toolchain.toml).
+edition       = "2024"
+max_width     = 100
+newline_style = "Unix"
+
+comment_width               = 100
+format_code_in_doc_comments = true
+group_imports               = "StdExternalCrate"
+imports_granularity         = "Crate"
+normalize_comments          = true
+unstable_features           = true
+wrap_comments               = true

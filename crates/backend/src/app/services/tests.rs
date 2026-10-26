@@ -1,8 +1,7 @@
 mod configured;
 mod runtime_dependencies;
 
-use std::path::PathBuf;
-use std::time::Duration;
+use std::{path::PathBuf, time::Duration};
 
 use super::*;
 use crate::persistence::{SplitStorePaths, UiStateV3, load_activation};

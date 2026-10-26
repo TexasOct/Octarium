@@ -1,8 +1,9 @@
 //! Desktop implements these boundaries with its original owner and writer.
 //! Associated types keep acquisition/admission and pending operations intact.
 
-use minipi_api::{BackendError, BackendHandle, WorkspaceKey};
 use std::time::Instant;
+
+use minipi_api::{BackendError, BackendHandle, WorkspaceKey};
 
 pub enum Poll<T> {
     Pending,

@@ -8,17 +8,33 @@ pub(crate) mod metrics;
 #[cfg(test)]
 mod tests;
 
-use gpui_kit::base::{
-    SelectableText, TextSelection, TextSelectionHandle, TextSelectionRegistration, TextSelectionRun,
-};
+use std::{cell::RefCell, ops::Range, rc::Rc};
+
 use gpui_kit::{
     App, AvailableSpace, Bounds, Element, GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior,
     Hsla, InspectorElementId, LayoutId, Pixels, SharedString, StyledText, TextAlign, TextLayout,
     TextStyle, WhiteSpace, Window,
+    base::{
+        SelectableText, TextSelection, TextSelectionHandle, TextSelectionRegistration,
+        TextSelectionRun,
+    },
 };
-use std::{cell::RefCell, ops::Range, rc::Rc};
-
 use index::Prepared;
+
+#[cfg(test)]
+pub(crate) static COLORED_PAINT: std::sync::Mutex<Vec<(usize, Hsla)>> =
+    std::sync::Mutex::new(Vec::new());
+#[cfg(test)]
+fn record_glyph(byte: usize, color: Hsla) {
+    let mut paint = COLORED_PAINT.lock().unwrap();
+    if paint.len() > 100_000 {
+        paint.clear();
+    }
+    paint.push((byte, color));
+}
+#[cfg(test)]
+pub(crate) static COLORED_FALLBACKS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
 
 /// Layout asks both intrinsic and definite-width questions on each frame.
 /// Keep the intrinsic answer and one actual wrapped constraint independently
@@ -62,6 +78,8 @@ pub(super) struct Payload {
     line_height: Pixels,
     verified: Option<(Option<Pixels>, bool)>,
     selected_background: Option<(Hsla, StyledText)>,
+    highlights: minipi_ui_syntax::ForegroundHighlights,
+    colored: Option<StyledText>,
 }
 
 pub(crate) struct Frame {
@@ -103,7 +121,20 @@ impl Payload {
             line_height,
             verified: None,
             selected_background: None,
+            highlights: std::sync::Arc::from([]),
+            colored: None,
         }
+    }
+
+    /// Colors never invalidate the measured/indexed geometry or Copy handle.
+    pub(super) fn set_highlights(&mut self, highlights: minipi_ui_syntax::ForegroundHighlights) {
+        if std::sync::Arc::ptr_eq(&self.highlights, &highlights) || self.highlights == highlights {
+            return;
+        }
+        self.colored = (!highlights.is_empty()).then(|| {
+            StyledText::new(self.source.clone()).with_highlights(highlights.iter().cloned())
+        });
+        self.highlights = highlights;
     }
 
     pub(super) fn request_layout(
@@ -262,6 +293,13 @@ impl Payload {
             window.compute_layout(layout, complete_available(bounds), cx);
             background.prepaint(id, inspector, bounds, &mut (), window, cx);
         }
+        // The complete highlighted painter is independent of the plain public
+        // geometry, so colors do not split shaping or change source positions.
+        if let Some(colored) = &mut self.colored {
+            let (layout, ()) = colored.request_layout(id, inspector, window, cx);
+            window.compute_layout(layout, complete_available(bounds), cx);
+            colored.prepaint(id, inspector, bounds, &mut (), window, cx);
+        }
         fallback |= selected;
         #[cfg(test)]
         if selected {
@@ -327,8 +365,35 @@ impl Payload {
             }
             #[cfg(test)]
             metrics::add(metrics::Kind::FallbackPaint, 1);
-            self.fallback
-                .paint(ids.0, ids.1, bounds, handle, &mut frame.hitbox, window, cx);
+            if let Some(colored) = &mut self.colored {
+                // Base 0.7 SelectableText has no highlights setter. Its
+                // prepaint still owns registration; use the same public run
+                // projection and selection fills, then paint colored glyphs
+                // once (including emoji), never overlay monochrome ink.
+                let before = TextSelection::selected_text(window, cx);
+                let layout = self.styled.layout().clone();
+                let projection = handle.update_runs(
+                    &[TextSelectionRun::new(
+                        self.source.clone(),
+                        layout.clone(),
+                        bounds,
+                    )],
+                    cx,
+                );
+                if before != TextSelection::selected_text(window, cx) {
+                    window.refresh();
+                }
+                let color = gpui_kit::base::Theme::global(cx).tokens.colors.selection;
+                for range in projection.ranges().iter().flatten().cloned() {
+                    paint_selection(&layout, range, color, window);
+                }
+                #[cfg(test)]
+                COLORED_FALLBACKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                colored.paint(ids.0, ids.1, bounds, &mut (), &mut (), window, cx);
+            } else {
+                self.fallback
+                    .paint(ids.0, ids.1, bounds, handle, &mut frame.hitbox, window, cx);
+            }
             return;
         }
         // A complete run universe is required for offscreen endpoints,
@@ -348,7 +413,13 @@ impl Payload {
         let start = frame.rows.start.max(current.start);
         let end = frame.rows.end.min(current.end).max(start);
         let rows = start..end;
-        cache.paint(rows, bounds.origin, self.style.color, window);
+        cache.paint(
+            rows,
+            bounds.origin,
+            self.style.color,
+            &self.highlights,
+            window,
+        );
     }
 
     pub(super) fn copy_layout(&self) -> TextLayout {
@@ -361,6 +432,51 @@ impl Payload {
             .borrow()
             .current()
             .physical_visits(frame.rows.clone())
+    }
+}
+
+// Matches the locked public SelectableText selection projection geometry.
+// The handle, not syntax colors, decides all selected byte ranges.
+fn paint_selection(layout: &TextLayout, range: Range<usize>, color: Hsla, window: &mut Window) {
+    let (Some(start), Some(end)) = (
+        layout.position_for_index(range.start),
+        layout.position_for_index(range.end),
+    ) else {
+        return;
+    };
+    let bounds = layout.bounds();
+    let height = layout.line_height();
+    let mut quads = Vec::new();
+    if start.y == end.y {
+        quads.push(Bounds::from_corners(
+            start,
+            gpui_kit::point(end.x, end.y + height),
+        ));
+    } else {
+        quads.push(Bounds::from_corners(
+            start,
+            gpui_kit::point(bounds.right(), start.y + height),
+        ));
+        if end.y > start.y + height {
+            quads.push(Bounds::from_corners(
+                gpui_kit::point(bounds.left(), start.y + height),
+                gpui_kit::point(bounds.right(), end.y),
+            ));
+        }
+        quads.push(Bounds::from_corners(
+            gpui_kit::point(bounds.left(), end.y),
+            gpui_kit::point(end.x, end.y + height),
+        ));
+    }
+    for bounds in quads {
+        window.paint_quad(gpui_kit::PaintQuad {
+            bounds,
+            background: color.into(),
+            corner_radii: Default::default(),
+            border_widths: Default::default(),
+            border_color: gpui_kit::transparent_black(),
+            border_style: Default::default(),
+        });
     }
 }
 

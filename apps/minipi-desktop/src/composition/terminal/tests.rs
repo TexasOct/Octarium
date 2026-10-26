@@ -1,5 +1,6 @@
-use super::*;
 use std::time::Duration;
+
+use super::*;
 #[test]
 fn adapter_shutdown_waits_for_real_pty_cleanup() {
     let root = std::env::current_dir().unwrap();

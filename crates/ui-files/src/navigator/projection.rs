@@ -1,7 +1,6 @@
 //! Toolkit-facing snapshot of the lazy file tree. Labels and sentinel rows stay in UI.
 
-use crate::WorkspaceError;
-use crate::{FileNode, FileNodeKind, FileNodeState, FilesTreeModel, FilesTreePath};
+use crate::{FileNode, FileNodeKind, FileNodeState, FilesTreeModel, FilesTreePath, WorkspaceError};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TreeProjectionKind {

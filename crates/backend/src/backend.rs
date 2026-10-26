@@ -13,41 +13,49 @@
 //!
 //! Contract boundaries deliberately preserved here:
 //!
-//! - admission is nonblocking; a full or closed queue is a structured error and
-//!   never an accepted operation;
+//! - admission is nonblocking; a full or closed queue is a structured error and never an accepted
+//!   operation;
 //! - dropping a handle does not replay or cancel an admitted operation;
 //! - snapshot capture and listener registration share one revision barrier;
 //! - request outcomes are retained separately from the event stream.
 
-use std::collections::{HashMap, VecDeque};
-use std::num::NonZeroUsize;
 #[cfg(test)]
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::{
+    collections::{HashMap, VecDeque},
+    num::NonZeroUsize,
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{SystemTime, UNIX_EPOCH},
+};
 
-use minipi_api::events::{BackendEvent, EventHub};
-use minipi_api::files::SaveTarget;
-use minipi_api::identity::{
-    BackendId, EventCursor, RequestId, ResourceKey, ServiceId, SessionKey, WorkspaceKey,
-};
-use minipi_api::requests::{
-    AdmittedRequest, Completion, RequestHandle, RequestQueue, RequestReceiver, RequestSequence,
-    RetainedOutcome,
-};
-use minipi_api::snapshots::SessionSnapshot;
 use minipi_api::{
     Backend, BackendError, BackendHandle, BackendSnapshot, Capabilities, Command, CommandResult,
     ErrorCode, Query, QueryResult, SnapshotSubscription,
+    events::{BackendEvent, EventHub},
+    files::SaveTarget,
+    identity::{
+        BackendId, EventCursor, RequestId, ResourceKey, ServiceId, SessionKey, WorkspaceKey,
+    },
+    requests::{
+        AdmittedRequest, Completion, RequestHandle, RequestQueue, RequestReceiver, RequestSequence,
+        RetainedOutcome,
+    },
+    snapshots::SessionSnapshot,
 };
-
-use crate::domain::SessionId;
-use crate::files::api::FileServiceAdapter;
-use crate::sessions::resource::SessionResource;
-use crate::sessions::service::{RuntimeAdapter, RuntimeService};
-use crate::workspaces::api::WorkspaceRegistryAdapter;
 use minipi_domain::session::catalog::SessionCatalog;
+
+use crate::{
+    domain::SessionId,
+    files::api::FileServiceAdapter,
+    sessions::{
+        resource::SessionResource,
+        service::{RuntimeAdapter, RuntimeService},
+    },
+    workspaces::api::WorkspaceRegistryAdapter,
+};
 
 /// Bounded admission capacity for the local service queue.
 pub const REQUEST_CAPACITY: usize = 256;

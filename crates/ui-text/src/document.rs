@@ -1,6 +1,8 @@
-use crate::{markdown, retained_text, theme};
-use gpui_kit::{IntoElement, SharedString};
 use std::rc::Rc;
+
+use gpui_kit::{IntoElement, SharedString};
+
+use crate::{markdown, retained_text, theme};
 
 /// Immutable rendering request retained with the caller's prepared payload.
 /// Layout and selection remain owned by the mounted renderer.

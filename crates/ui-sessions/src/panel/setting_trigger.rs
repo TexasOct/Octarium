@@ -1,9 +1,9 @@
 //! Retained keyboard focus for composer setting controls.
 
-use gpui_kit::base::actions::Confirm;
 use gpui_kit::{
     App, Div, ElementId, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
-    Role, SharedString, Stateful, StatefulInteractiveElement as _, Window, div,
+    Role, SharedString, Stateful, StatefulInteractiveElement as _, Window, base::actions::Confirm,
+    div,
 };
 
 /// Wrap a configured control without changing its stock pointer/popover behavior.

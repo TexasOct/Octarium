@@ -1,18 +1,16 @@
 #[cfg(test)]
+use std::time::Duration;
+
+#[cfg(test)]
 use super::CloseProgress;
 #[cfg(test)]
 use super::TimelineScrollState;
 use super::{
-    ClosePhase, ComposerMode, DEFAULT_STOP_GRACE, PresentationState, RuntimeAttachError,
-    RuntimeLease, RuntimeSlot, SessionResource,
-};
-use super::{CloseRequest, CloseStateError, Instant, StopDirective};
-use super::{
-    ConversationDrafts, ConversationState, PathBuf, RuntimeState, SessionId, SessionSummary,
+    ClosePhase, CloseRequest, CloseStateError, ComposerMode, ConversationDrafts, ConversationState,
+    DEFAULT_STOP_GRACE, Instant, PathBuf, PresentationState, RuntimeAttachError, RuntimeLease,
+    RuntimeSlot, RuntimeState, SessionId, SessionResource, SessionSummary, StopDirective,
 };
 use crate::domain::ConversationPhase;
-#[cfg(test)]
-use std::time::Duration;
 
 impl SessionResource {
     /// Creates the retained state for one session tab.
@@ -28,6 +26,7 @@ impl SessionResource {
             summary,
             runtime: RuntimeSlot::default(),
             conversation: ConversationState::default(),
+            tool_clocks: Default::default(),
             transcript_revision: super::TranscriptRevision::default(),
             presentation: PresentationState::default(),
             #[cfg(test)]
@@ -135,6 +134,9 @@ impl SessionResource {
     /// Records an externally observed runtime state, such as a shell-level
     /// command failure, without touching conversation state.
     pub fn set_runtime_state(&mut self, state: RuntimeState) {
+        if matches!(state, RuntimeState::Dormant | RuntimeState::Crashed { .. }) {
+            self.omit_running_tool_timings();
+        }
         self.summary.runtime_state = state;
         self.observe_work_clock(Instant::now());
     }
@@ -169,6 +171,12 @@ impl SessionResource {
                 generation,
                 latest: self.runtime.latest,
             });
+        }
+        self.omit_running_tool_timings();
+        // Retain only ID tombstones: a later generation cannot safely reuse
+        // a call ID already present in this retained transcript.
+        for observed in self.tool_clocks.values_mut() {
+            *observed = None;
         }
         self.runtime = RuntimeSlot {
             generation,
@@ -329,7 +337,6 @@ impl SessionResource {
     /// the caller stops that generation and acknowledges with
     /// [`Self::note_stopped`], and the resource keeps ownership until then.
     /// An idle close never prompts the user.
-    ///
     pub fn request_close(&mut self, now: Instant) -> CloseRequest {
         match self.close {
             ClosePhase::Open => {
@@ -461,6 +468,7 @@ impl SessionResource {
             return false;
         }
         self.close = ClosePhase::Closed;
+        self.omit_running_tool_timings();
         if self.conversation.finish_work(Instant::now()) {
             self.transcript_revision.sources += 1;
         }

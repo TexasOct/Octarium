@@ -5,24 +5,31 @@
 //! [`RuntimeSupervisor`]; workers run on an explicit queue so each scheduling
 //! decision is asserted in order.
 
-use std::collections::{HashMap, VecDeque};
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::{
+    collections::{HashMap, VecDeque},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 
-use super::adapter::{WorkerJob, WorkerSpawner};
+use minipi_api::identity::{BackendId, RuntimeLease, ServiceId, WorkspaceKey};
+use minipi_domain::workspace::WorkspaceId;
+
 use super::{
     ExecutionFeedback, ExecutionReady, RetiringStart, RoutedExecutionEvent, RuntimeService,
     StartOutcome,
+    adapter::{WorkerJob, WorkerSpawner},
 };
-use crate::domain::{RuntimeState, SessionId, SessionSummary};
-use crate::pi::history::saved::RecordedSelection;
-use crate::pi::runtime::{
-    EventReadyWake, RuntimeCommandError, RuntimeEvent, RuntimeEventKind, RuntimeStatus,
-    RuntimeStopOutcome,
+use crate::{
+    domain::{RuntimeState, SessionId, SessionSummary},
+    pi::{
+        history::saved::RecordedSelection,
+        runtime::{
+            EventReadyWake, RuntimeCommandError, RuntimeEvent, RuntimeEventKind, RuntimeStatus,
+            RuntimeStopOutcome,
+        },
+    },
 };
-use minipi_api::identity::{BackendId, RuntimeLease, ServiceId, WorkspaceKey};
-use minipi_domain::workspace::WorkspaceId;
 
 type JobQueue = Arc<Mutex<VecDeque<WorkerJob>>>;
 
@@ -1150,8 +1157,9 @@ fn response(id: &SessionId, generation: u64, request: &str) -> RuntimeEvent {
 /// second intent cannot replace its original token or schedule another start.
 #[test]
 fn controller_start_reservation_invariant_has_canonical_owner() {
-    use super::START_TIMEOUT;
     use std::time::Instant;
+
+    use super::START_TIMEOUT;
     let mut h = Harness::new();
     let id = SessionId::new("controller-reservation-owner");
     h.open(&id.0);
@@ -1714,9 +1722,11 @@ impl<A: super::RuntimeAdapter + 'static> RuntimeService<A> {
 }
 
 mod unsubmitted_exact_stop {
-    use super::{Arc, Duration, Harness, SessionId};
-    use minipi_api::ErrorCode;
     use std::time::Instant;
+
+    use minipi_api::ErrorCode;
+
+    use super::{Arc, Duration, Harness, SessionId};
 
     fn attached() -> (Harness, SessionId, u64) {
         let mut h = Harness::new();
@@ -1734,11 +1744,14 @@ mod unsubmitted_exact_stop {
 
     #[test]
     fn actual_release_observers_wait_for_stop_registration() {
-        use crate::backend::{LocalBackend, LocalBackendConfig};
-        use crate::files::{WorkspaceService, api::FileServiceAdapter};
-        use crate::persistence::{DraftStore, UiMetadataStore};
-        use crate::workspaces::api::WorkspaceRegistryAdapter;
         use minipi_api::{Backend as _, Command, CommandResult, RequestPoll};
+
+        use crate::{
+            backend::{LocalBackend, LocalBackendConfig},
+            files::{WorkspaceService, api::FileServiceAdapter},
+            persistence::{DraftStore, UiMetadataStore},
+            workspaces::api::WorkspaceRegistryAdapter,
+        };
         let (mut h, id, generation) = attached();
         let workspace = super::workspace_key();
         let root = h._root.path().to_path_buf();

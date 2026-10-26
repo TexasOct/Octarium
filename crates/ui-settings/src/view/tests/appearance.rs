@@ -1,8 +1,8 @@
 //! Appearance page painting, anchor navigation and scoped leaf reset.
+use gpui_kit::{TestAppContext, px, size, test::TestWindowExt as _};
+
 use super::support::{fixture, page};
 use crate::{SettingsIntent, SettingsPage};
-use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{TestAppContext, px, size};
 
 #[gpui_kit::test]
 async fn appearance_labels_jump_in_one_retained_list(cx: &mut TestAppContext) {
@@ -71,8 +71,7 @@ async fn appearance_labels_jump_in_one_retained_list(cx: &mut TestAppContext) {
 async fn appearance_page_paints_localized_sections_modes_presets_and_sample(
     cx: &mut TestAppContext,
 ) {
-    use minipi_domain::settings::appearance::ThemePreset;
-    use minipi_domain::settings::locale::SupportedLocale;
+    use minipi_domain::settings::{appearance::ThemePreset, locale::SupportedLocale};
     let (view, changes, cx) = fixture(cx);
     cx.update(|window, cx| {
         window.render_frame(cx);

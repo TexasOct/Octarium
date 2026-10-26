@@ -13,21 +13,18 @@
 //! active: a single-chunk document keeps the original one-`TextView` path and
 //! is checked separately.
 
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
-use gpui_kit::component::Root;
-use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, TestAppContext, VisualTestContext,
-    Window, div, px, size,
+    Window, component::Root, div, px, size, test::TestWindowExt as _,
 };
 
-use crate::markdown::chunk_layout::{ChunkLayout, LayoutKey, TextMetrics};
 use crate::markdown::{
-    ChunkGeometry, block_render_visits, chunk_geometry_for, document_state_replacements,
-    fragment_builds_for, render_shared,
+    ChunkGeometry, block_render_visits, chunk_geometry_for,
+    chunk_layout::{ChunkLayout, LayoutKey, TextMetrics},
+    document_state_replacements, fragment_builds_for, render_shared,
 };
 
 const MONO: &str = "Menlo";
@@ -39,8 +36,7 @@ struct SkillTraversalHost {
 
 impl Render for SkillTraversalHost {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        use gpui_kit::StatefulInteractiveElement as _;
-        use gpui_kit::TestSupportExt as _;
+        use gpui_kit::{StatefulInteractiveElement as _, TestSupportExt as _};
         let mut tokens = crate::theme::MaterialTokens::current(cx);
         tokens.on_surface = tokens.on_surface_variant;
         div()

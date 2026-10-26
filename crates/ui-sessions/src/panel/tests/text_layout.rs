@@ -1,15 +1,15 @@
 //! Mounted reading-column counterpart of Text's private root/frame width controls.
-use super::{activate, message, summary};
-use crate::resource::SessionResource;
-use crate::theme::MaterialTokens;
-use gpui_kit::component::StyledExt as _;
-use gpui_kit::test::TestWindowExt as _;
+use std::{cell::RefCell, rc::Rc};
+
 use gpui_kit::{
     AppContext as _, Bounds, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, Render, Styled as _, TestAppContext, TestSupportExt as _,
-    VisualTestContext, Window, div, point, px, rgb, size,
+    VisualTestContext, Window, component::StyledExt as _, div, point, px, rgb, size,
+    test::TestWindowExt as _,
 };
-use std::{cell::RefCell, rc::Rc};
+
+use super::{activate, message, summary};
+use crate::{resource::SessionResource, theme::MaterialTokens};
 
 const MARKER: u32 = 0x20f0b0;
 

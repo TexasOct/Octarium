@@ -1,12 +1,14 @@
 //! Retains closing views until their runtime reports actual cleanup.
-use crate::{TerminalPanel, runtime::TerminalRuntime};
-use gpui_kit::{App, BackgroundExecutor, Entity, Task};
-use minipi_domain::workspace::{WorkspaceId, WorkspaceTerminalId};
 use std::{
     collections::HashMap,
     sync::Arc,
     time::{Duration, Instant},
 };
+
+use gpui_kit::{App, BackgroundExecutor, Entity, Task};
+use minipi_domain::workspace::{WorkspaceId, WorkspaceTerminalId};
+
+use crate::{TerminalPanel, runtime::TerminalRuntime};
 
 /// The single deadline shared by every terminal in one deferred close.
 pub const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(3);

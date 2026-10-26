@@ -1,7 +1,8 @@
 //! Completion reads the contained backend; accepting a command edits the draft only.
-use super::*;
 use gpui_kit::TestSupportExt as _;
 use minipi_api::{Query, QueryResult, RequestPoll};
+
+use super::*;
 
 #[derive(Default)]
 pub(super) struct Completion {
@@ -469,9 +470,10 @@ impl SessionPanel {
     pub(super) fn render_completion(
         &self,
         tokens: &MaterialTokens,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let mut menu = div()
+        let mut menu = super::layout::column()
             .id("composer-completion")
             .test_support()
             .v_flex()
@@ -519,9 +521,6 @@ impl SessionPanel {
                     .text_color(tokens.on_surface)
             };
             menu = menu
-                .w_full()
-                .max_w(theme::sizing::SESSION_CONTENT_MAX_WIDTH)
-                .mx_auto()
                 .flex_shrink_0()
                 .gap(theme::spacing::XS)
                 .on_mouse_down_out(cx.listener(|panel, _, _, cx| {
@@ -656,12 +655,43 @@ impl SessionPanel {
             }
             return menu.child(list.vertical_scrollbar(&completion.scroll));
         }
+        // File suggestions share the composer's vertical stack. Keep extra
+        // visible rows bounded by this pane, including a grown editor, rather
+        // than borrowing space from a different pane in the same window.
+        let rem = window.rem_size();
+        let pane_height = self
+            .transcript
+            .pane_geometry
+            .measured
+            .get()
+            .unwrap_or_else(|| window.viewport_size())
+            .height;
+        let editor_height = super::composer::COMPOSER_MIN_HEIGHT.to_pixels(rem).max(
+            self.composer_state
+                .composer
+                .read(cx)
+                .input_bounds()
+                .size
+                .height
+                + gpui_kit::rems(0.5).to_pixels(rem),
+        );
+        // Toolbar, outer bottom inset, two stack gaps and the input border.
+        let available =
+            (pane_height - editor_height - gpui_kit::rems(4.).to_pixels(rem) - gpui_kit::px(18.))
+                .max(gpui_kit::px(0.));
+        let maximum_height = gpui_kit::rems(14.)
+            .to_pixels(rem)
+            .min(pane_height * 0.3)
+            .min(available);
         menu = menu
             .w_full()
-            .max_h(gpui_kit::px(160.))
+            .max_h(maximum_height)
+            .min_w_0()
             .overflow_y_scroll()
             .track_scroll(&self.composer_state.completion.scroll)
             .rounded(theme::shape::ROW)
+            .border_1()
+            .border_color(tokens.outline_variant)
             .bg(tokens.surface_container_low)
             .p(theme::spacing::XS)
             .on_mouse_down_out(cx.listener(|panel, _, _, cx| {
@@ -669,24 +699,54 @@ impl SessionPanel {
                 panel.composer_state.completion.revision += 1;
                 cx.notify();
             }));
-        if self.composer_state.completion.loading
-            && self.composer_state.completion.entries.is_empty()
-        {
-            return menu.child(self.locale.text(MessageId::SessionSettingsLoading));
+        let status = || {
+            div()
+                .id("composer-file-completion-status")
+                .test_support()
+                .h_flex()
+                .items_center()
+                .h(gpui_kit::rems(1.75))
+                .min_w_0()
+                .px(theme::spacing::SM)
+                .gap(theme::spacing::SM)
+                .text_size(theme::typography::INTERFACE_PRIMARY.size)
+                .line_height(theme::typography::INTERFACE_PRIMARY.line_height)
+                .text_color(tokens.on_surface_variant)
+        };
+        let status_message = |text: String| {
+            let summary = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            div()
+                .id("composer-file-completion-status-message")
+                .test_support()
+                .aria_label(text)
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(summary)
+        };
+        if self.composer_state.completion.loading {
+            return menu.child(status().child(status_message(
+                self.locale.text(MessageId::SessionCompletionLoading),
+            )));
         }
         if let Some(error) = &self.composer_state.completion.error {
-            menu = menu.child(error.clone()).child(
-                minipi_component::controls::button("retry-composer-completion")
-                    .label(self.locale.text(MessageId::SessionSettingsRetry))
-                    .on_click(cx.listener(|panel, _, _, cx| {
-                        panel.composer_state.completion.query = None;
-                        panel.refresh_completion(cx);
-                        cx.notify();
-                    })),
+            return menu.child(
+                status().child(status_message(error.clone())).child(
+                    minipi_component::controls::button("retry-composer-completion")
+                        .tooltip(error.clone())
+                        .label(self.locale.text(MessageId::SessionSettingsRetry))
+                        .on_click(cx.listener(|panel, _, _, cx| {
+                            panel.composer_state.completion.query = None;
+                            panel.refresh_completion(cx);
+                            cx.notify();
+                        })),
+                ),
             );
         }
         if self.composer_state.completion.entries.is_empty() {
-            return menu.child("No matches");
+            return menu.child(status().child(status_message(
+                self.locale.text(MessageId::SessionCompletionEmpty),
+            )));
         }
         for (ix, name) in self.composer_state.completion.entries.iter().enumerate() {
             menu = menu.child(
@@ -694,7 +754,12 @@ impl SessionPanel {
                     .id(("composer-completion-item", ix))
                     .test_support()
                     .px(theme::spacing::SM)
-                    .py(theme::spacing::XS)
+                    .h(gpui_kit::rems(1.75))
+                    .flex_shrink_0()
+                    .min_w_0()
+                    .items_center()
+                    .text_size(theme::typography::INTERFACE_PRIMARY.size)
+                    .line_height(theme::typography::INTERFACE_PRIMARY.line_height)
                     .rounded(theme::shape::CONTROL)
                     .bg(if ix == self.composer_state.completion.selected {
                         tokens.primary_container
@@ -704,68 +769,63 @@ impl SessionPanel {
                     .h_flex()
                     .gap(theme::spacing::SM)
                     .child(
-                        gpui_kit::component::Icon::new(
-                            if self
-                                .composer_state
-                                .completion
-                                .query
-                                .as_ref()
-                                .is_some_and(|q| q.0 == '/')
-                            {
-                                if super::native_commands::NATIVE_COMMANDS
-                                    .iter()
-                                    .any(|(n, _)| n == name)
-                                {
-                                    gpui_kit::assets::IconName::Settings2
-                                } else if self
-                                    .composer_state
-                                    .completion
-                                    .metadata
-                                    .iter()
-                                    .any(|c| &c.name == name && c.source == "skill")
-                                {
-                                    gpui_kit::assets::IconName::FileText
-                                } else if self
-                                    .composer_state
-                                    .completion
-                                    .metadata
-                                    .iter()
-                                    .any(|c| &c.name == name && c.source == "prompt")
-                                {
-                                    gpui_kit::assets::IconName::File
-                                } else {
-                                    gpui_kit::assets::IconName::Terminal
-                                }
-                            } else if name.ends_with('/') {
-                                gpui_kit::assets::IconName::Folder
-                            } else {
-                                gpui_kit::assets::IconName::File
-                            },
-                        )
-                        .size_4(),
+                        div()
+                            .id(("composer-file-completion-icon", ix))
+                            .test_support()
+                            .flex_shrink_0()
+                            .size(theme::typography::INTERFACE_ICON)
+                            .child(
+                                gpui_kit::component::Icon::new(
+                                    if self
+                                        .composer_state
+                                        .completion
+                                        .query
+                                        .as_ref()
+                                        .is_some_and(|q| q.0 == '/')
+                                    {
+                                        if super::native_commands::NATIVE_COMMANDS
+                                            .iter()
+                                            .any(|(n, _)| n == name)
+                                        {
+                                            gpui_kit::assets::IconName::Settings2
+                                        } else if self
+                                            .composer_state
+                                            .completion
+                                            .metadata
+                                            .iter()
+                                            .any(|c| &c.name == name && c.source == "skill")
+                                        {
+                                            gpui_kit::assets::IconName::FileText
+                                        } else if self
+                                            .composer_state
+                                            .completion
+                                            .metadata
+                                            .iter()
+                                            .any(|c| &c.name == name && c.source == "prompt")
+                                        {
+                                            gpui_kit::assets::IconName::File
+                                        } else {
+                                            gpui_kit::assets::IconName::Terminal
+                                        }
+                                    } else if name.ends_with('/') {
+                                        gpui_kit::assets::IconName::Folder
+                                    } else {
+                                        gpui_kit::assets::IconName::File
+                                    },
+                                )
+                                .size(theme::typography::INTERFACE_ICON),
+                            ),
                     )
-                    .child(div().v_flex().child(name.clone()).child({
-                        let builtin = super::native_commands::NATIVE_COMMANDS
-                            .iter()
-                            .find(|(n, _)| n == name);
-                        let metadata = self
-                            .composer_state
-                            .completion
-                            .metadata
-                            .iter()
-                            .find(|c| &c.name == name);
-                        if let Some((_, description)) = builtin {
-                            format!("Native · {description}")
-                        } else if let Some(command) = metadata {
-                            format!(
-                                "{} · {}",
-                                command.source,
-                                command.description.as_deref().unwrap_or("")
-                            )
-                        } else {
-                            String::new()
-                        }
-                    }))
+                    .child(
+                        div()
+                            .id(("composer-file-completion-name", ix))
+                            .test_support()
+                            .aria_label(name.clone())
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(name.clone()),
+                    )
                     .on_mouse_down(
                         gpui_kit::MouseButton::Left,
                         cx.listener(move |panel, _, window, cx| {

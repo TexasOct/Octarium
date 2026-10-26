@@ -1,5 +1,5 @@
-//! Material dialog presentation shared by feature-owned modal state machines.
-use gpui_kit::{App, Div, IntoElement, ParentElement, Styled, div, px};
+//! Quiet dialog presentation shared by feature-owned modal state machines.
+use gpui_kit::{App, Div, IntoElement, ParentElement, Styled, div, rems};
 use minipi_ui_theme::{MaterialTokens, shape, spacing};
 
 /// Apply the same chrome to Kit dialogs and retained confirmation surfaces.
@@ -7,12 +7,13 @@ use minipi_ui_theme::{MaterialTokens, shape, spacing};
 pub fn surface<S: Styled>(element: S, cx: &App) -> S {
     let tokens = MaterialTokens::current(cx);
     element
-        .p(spacing::XL)
+        .p_6()
         .bg(tokens.surface)
         .text_color(tokens.on_surface)
         .border_1()
         .border_color(tokens.outline_variant)
-        .rounded(shape::APPEARANCE_PANEL)
+        .rounded(shape::DIALOG)
+        .shadow_none()
 }
 
 /// Trailing decision actions. Callers retain wrapping, width and cross-axis
@@ -40,7 +41,7 @@ pub fn confirmation(
         .bg(tokens.outer_canvas.alpha(0.7))
         .child(
             surface(div(), cx)
-                .w(px(440.))
+                .w(rems(27.5))
                 .max_w_full()
                 .flex()
                 .flex_col()

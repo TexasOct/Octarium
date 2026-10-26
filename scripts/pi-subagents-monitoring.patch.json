@@ -1,5 +1,5 @@
 {
-  "moduleSha256": "c6a2da7c35c786b5a5f5f495b80b00c45b41137e14d7d749e0a5766225cc2785",
+  "moduleSha256": "b10091ec74ce8f7e6380a472e9d6ae49d5919cb563c7a00bc79f89d1b859e9cf",
   "files": [
     {"path":"src/extension/rpc.js","sha256":"9bdd0585ec70d67c0d19c9a903b4eb7570eca1cd6f795ce800b6443c8589b0aa","patchedSha256":"adb7c1686681b145332d910866a98332c7c1898b65b7463718cf96c11309a87a"},
     {"path":"src/runs/foreground/execution.js","sha256":"ab27f10dcac1babbe38e7775bb2bbe8bbf9e16d98e23dfe2d8507998c03cb06c","patchedSha256":"79c6d0b54589cc0ad564339136c7d2a29fac161c43d974d7ba3cccc5c4cfd4a0"},

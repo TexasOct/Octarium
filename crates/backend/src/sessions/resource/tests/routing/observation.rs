@@ -1,9 +1,10 @@
-use super::{
-    EventRejection, PiEvent, RoutedEvent, RuntimeEventKind, event, json, pi_event, resource,
-};
 use minipi_domain::session::subagents::{
     SubagentEvent,
     observation::{ObservationEvent, ObservationFreshness},
+};
+
+use super::{
+    EventRejection, PiEvent, RoutedEvent, RuntimeEventKind, event, json, pi_event, resource,
 };
 
 fn snapshot(owner: &str, epoch: &str) -> PiEvent {

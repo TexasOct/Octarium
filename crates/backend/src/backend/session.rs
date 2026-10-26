@@ -10,35 +10,42 @@
 //!
 //! Contract boundaries preserved:
 //!
-//! - a dormant `OpenSession`/`CreateSession` reads history and catalogs without
-//!   starting Pi; a first prompt captures the selected argv;
-//! - accepted-command receipts and deferred prompts come from the runtime
-//!   service's own host, so dropping an observation never replays a command;
-//! - close and release are staged: prepare captures exact generations, commit
-//!   is the only step that acts, and a capture that no longer matches is a
-//!   typed stale refusal;
-//! - every emitted `BackendEvent` is published under the hub's revision barrier
-//!   with stable resource identity.
+//! - a dormant `OpenSession`/`CreateSession` reads history and catalogs without starting Pi; a
+//!   first prompt captures the selected argv;
+//! - accepted-command receipts and deferred prompts come from the runtime service's own host, so
+//!   dropping an observation never replays a command;
+//! - close and release are staged: prepare captures exact generations, commit is the only step that
+//!   acts, and a capture that no longer matches is a typed stale refusal;
+//! - every emitted `BackendEvent` is published under the hub's revision barrier with stable
+//!   resource identity.
 
-use std::path::PathBuf;
-use std::time::{Instant, UNIX_EPOCH};
-
-use minipi_api::commands::{
-    CommandResult, ExtensionAnswer, PromptMode, ReleasePreparation, SettingsIntent, ThinkingChoice,
+use std::{
+    path::PathBuf,
+    time::{Instant, UNIX_EPOCH},
 };
-use minipi_api::events::BackendEvent;
-use minipi_api::identity::{PreparationToken, RuntimeLease, SessionKey, WorkspaceKey};
-use minipi_api::queries::QueryResult;
-use minipi_api::snapshots::{ReleaseProgress, SessionRecord};
-use minipi_api::{BackendError, ErrorCode};
 
-use crate::domain::{RuntimeState, SessionId, SessionSummary};
-use crate::pi::history::saved::RecordedSelection;
-use crate::sessions::resource::{ComposerMode, SessionResource};
-use crate::sessions::service::{ExecutionFeedback, ExecutionReady, RuntimeAdapter};
-use crate::sessions::{SettingsFailureKind, SettingsStage};
+use minipi_api::{
+    BackendError, ErrorCode,
+    commands::{
+        CommandResult, ExtensionAnswer, PromptMode, ReleasePreparation, SettingsIntent,
+        ThinkingChoice,
+    },
+    events::BackendEvent,
+    identity::{PreparationToken, RuntimeLease, SessionKey, WorkspaceKey},
+    queries::QueryResult,
+    snapshots::{ReleaseProgress, SessionRecord},
+};
 
 use super::{LocalBackendWorker, SessionClosePreparation, WorkspaceReleasePreparation};
+use crate::{
+    domain::{RuntimeState, SessionId, SessionSummary},
+    pi::history::saved::RecordedSelection,
+    sessions::{
+        SettingsFailureKind, SettingsStage,
+        resource::{ComposerMode, SessionResource},
+        service::{ExecutionFeedback, ExecutionReady, RuntimeAdapter},
+    },
+};
 
 /// Maps an execution refusal onto the API error vocabulary. Refusals are typed
 /// and carry no fabricated receipt.
@@ -562,15 +569,6 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 result
             }
             SettingsIntent::Model(choice) => {
-                // Model switches wait for the owned turn to finish, including
-                // provider failures whose runtime has not settled yet.
-                // Thinking changes retain their separate mid-turn path.
-                if !self.state.sessions[&session.session].has_finished_turn() {
-                    return Err(BackendError::new(
-                        ErrorCode::Busy,
-                        "Wait until the session settles",
-                    ));
-                }
                 let identity = crate::pi::protocol::ModelIdentity {
                     provider: choice.provider.clone(),
                     id: choice.id.clone(),

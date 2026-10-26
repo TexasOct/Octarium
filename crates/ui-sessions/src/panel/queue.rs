@@ -1,15 +1,18 @@
 //! Retained queue cards dispatch exact targets through the controller sink.
-use super::{Context, MaterialTokens, QueueSink, SessionPanel, div, layout, theme};
-use crate::controller::{QueueAction, QueueCard, QueueTarget};
-use crate::i18n::message::{MessageId, UiText};
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{Disableable as _, Icon, Sizable as _, StyledExt as _};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
     TestSupportExt as _,
+    assets::IconName,
+    component::{Disableable as _, Icon, Sizable as _, StyledExt as _},
+    prelude::FluentBuilder as _,
 };
 use minipi_component::controls::icon_action;
+
+use super::{Context, MaterialTokens, QueueSink, SessionPanel, div, layout, theme};
+use crate::{
+    controller::{QueueAction, QueueCard, QueueTarget},
+    i18n::message::{MessageId, UiText},
+};
 
 impl SessionPanel {
     pub(crate) fn finish_queue_action(&mut self, cx: &mut Context<Self>) {
@@ -52,10 +55,12 @@ impl SessionPanel {
             self.queue_busy = true;
             cx.notify();
         } else {
-            self.notice = Some(super::SessionNotice::warning(UiText::message(
-                MessageId::SessionCommandRefused,
-            )));
-            cx.notify();
+            self.set_notice(
+                Some(super::SessionNotice::warning(UiText::message(
+                    MessageId::SessionCommandRefused,
+                ))),
+                cx,
+            );
         }
     }
 

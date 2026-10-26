@@ -1,12 +1,15 @@
 //! Desktop commands for one independently retained selection participant.
 
-use super::Slot;
-use gpui_kit::base::{TextSelection, TextSelectionHandle, TextSelectionRun, input::SelectAll};
+use std::{cell::RefCell, rc::Rc};
+
 use gpui_kit::{
     App, FocusHandle, Global, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _,
-    Styled as _, div,
+    Styled as _,
+    base::{TextSelection, TextSelectionHandle, TextSelectionRun, input::SelectAll},
+    div,
 };
-use std::{cell::RefCell, rc::Rc};
+
+use super::Slot;
 
 const CONTEXT: &str = "SessionDetailText";
 

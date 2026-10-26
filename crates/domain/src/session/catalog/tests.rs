@@ -1,6 +1,7 @@
+use std::path::PathBuf;
+
 use super::{RuntimeState, SessionCatalog, SessionSummary};
 use crate::session::identity::SessionId;
-use std::path::PathBuf;
 
 fn summary(id: &str, activity: u64) -> SessionSummary {
     SessionSummary {

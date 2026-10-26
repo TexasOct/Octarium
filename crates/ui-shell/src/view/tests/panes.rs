@@ -1,10 +1,9 @@
-use super::super::{PANE_CARD_INSET, ShellPanelPreferences};
-use super::support::bare_shell;
-use gpui_kit::TestAppContext;
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{TestAppContext, test::TestWindowExt as _};
+
+use super::{super::ShellPanelPreferences, support::bare_shell};
 
 #[gpui_kit::test]
-fn pane_cards_keep_the_eight_pixel_gutters_and_share_one_top(cx: &mut TestAppContext) {
+fn continuous_panes_fill_their_slots_and_share_one_top(cx: &mut TestAppContext) {
     let (view, cx) = bare_shell(cx);
     view.update(cx, |view, cx| {
         view.adopt_panel_preferences(
@@ -25,18 +24,21 @@ fn pane_cards_keep_the_eight_pixel_gutters_and_share_one_top(cx: &mut TestAppCon
         let sessions = window.find("sessions-pane").bounds();
         let workspace = window.find("workspace-window").bounds();
         let drawer = window.find("subagents-drawer").bounds();
-        let gutter = minipi_ui_theme::spacing::SM;
-        // Every pane card is one card in the same row: one top, one bottom,
-        // and one gutter between neighbours and against the window edges.
+        // No nested card gutters: panes touch at the resize boundary and
+        // extend to the window edges, retaining their independent columns.
         assert_eq!(sessions.top(), workspace.top());
-        assert_eq!(sessions.top() + PANE_CARD_INSET, drawer.top());
+        assert_eq!(sessions.top(), window.find("drawer-heading").bounds().top());
+        assert_eq!(
+            drawer.top(),
+            window.find("drawer-heading").bounds().bottom()
+        );
         assert_eq!(sessions.top(), crate::chrome::main_chrome_strip_height());
         assert_eq!(sessions.bottom(), workspace.bottom());
-        assert_eq!(sessions.bottom() - PANE_CARD_INSET, drawer.bottom());
-        assert_eq!(sessions.left(), gutter);
-        assert_eq!(workspace.left() - sessions.right(), gutter);
-        assert_eq!(drawer.left() - workspace.right(), gutter + PANE_CARD_INSET);
-        assert_eq!(width - drawer.right(), gutter);
+        assert_eq!(sessions.bottom(), drawer.bottom());
+        assert_eq!(sessions.left(), gpui_kit::px(0.));
+        assert_eq!(workspace.left(), sessions.right());
+        assert_eq!(drawer.left(), workspace.right());
+        assert_eq!(width, drawer.right());
         assert_eq!(
             width - drawer.right(),
             gpui_kit::px(900.) - drawer.bottom(),
@@ -68,10 +70,14 @@ fn workspace_toggle_and_navigator_footer_keep_their_owners(cx: &mut TestAppConte
                 window.find("toggle-workspace-files").bounds().top()
             );
             assert!(
-                toggle.left() >= workspace.left(),
+                toggle.left() >= gpui_kit::px(0.),
                 "visible={visible}: toggle={toggle:?}, workspace={workspace:?}"
             );
             assert!(toggle.right() < workspace.right());
+            let chrome = window.find("conversation-chrome").bounds();
+            assert_eq!(chrome.left(), gpui_kit::px(0.));
+            assert_eq!(chrome.right(), gpui_kit::px(1400.));
+            assert_eq!(chrome.bottom(), workspace.top());
             assert_eq!(window.try_find("open-settings").is_some(), visible);
             if visible {
                 let footer = window.find("navigator-footer").bounds();
@@ -86,7 +92,7 @@ fn workspace_toggle_and_navigator_footer_keep_their_owners(cx: &mut TestAppConte
 
 #[cfg(target_os = "macos")]
 #[gpui_kit::test]
-fn fullscreen_reclaims_only_the_navigator_titlebar_space(cx: &mut TestAppContext) {
+fn fullscreen_preserves_global_band_and_only_releases_native_clearance(cx: &mut TestAppContext) {
     let (_, cx) = bare_shell(cx);
     cx.update(|window, cx| window.render_frame(cx));
     let normal = cx.update(|window, _| window.find("sessions-pane").bounds());
@@ -99,16 +105,14 @@ fn fullscreen_reclaims_only_the_navigator_titlebar_space(cx: &mut TestAppContext
         cx.update(|window, _| {
             let navigator = window.find("sessions-pane").bounds();
             assert_eq!(navigator.bottom(), normal.bottom());
-            assert_eq!(
-                navigator.top(),
-                normal.top()
-                    - if fullscreen {
-                        crate::chrome::MAIN_CHROME_HEIGHT
-                    } else {
-                        gpui_kit::px(0.)
-                    }
-            );
+            assert_eq!(navigator.top(), normal.top());
             assert_eq!(window.find("workspace-window").bounds().top(), normal.top());
+            let brand = window.find("window-brand").bounds();
+            if fullscreen {
+                assert!(brand.left() < crate::chrome::MACOS_TRAFFIC_LIGHT_INSET);
+            } else {
+                assert!(brand.left() >= crate::chrome::MACOS_TRAFFIC_LIGHT_INSET);
+            }
         });
     }
 }

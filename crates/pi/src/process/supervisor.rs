@@ -1,25 +1,32 @@
-use super::lifecycle::{RuntimeStartError, RuntimeStatus, RuntimeStopOutcome};
-use super::liveness_bridge::LivenessBridge;
-use super::transport::{
-    count_decoder_tail, count_stderr_records, send_until_reaped, set_nonblocking, write_command,
+use std::{
+    collections::HashMap,
+    fmt,
+    io::{self, Read},
+    path::{Path, PathBuf},
+    process::{Child, Command, ExitStatus, Stdio},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError},
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
 };
-use std::collections::HashMap;
-use std::fmt;
-use std::io::{self, Read};
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::Arc;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError};
-use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
 use serde_json::{Value, json};
 
-use crate::domain::SessionId;
-use crate::pi::protocol::{DecodedRecord, FrameResult, JsonlDecoder};
+use super::{
+    lifecycle::{RuntimeStartError, RuntimeStatus, RuntimeStopOutcome},
+    liveness_bridge::LivenessBridge,
+    transport::{
+        count_decoder_tail, count_stderr_records, send_until_reaped, set_nonblocking, write_command,
+    },
+};
+use crate::{
+    domain::SessionId,
+    pi::protocol::{DecodedRecord, FrameResult, JsonlDecoder},
+};
 
 /// Bounded capacity of one runtime's UI-to-process command queue.
 const CHANNEL_CAPACITY: usize = 256;

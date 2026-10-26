@@ -1,13 +1,19 @@
 //! Deterministic runtime transport for the canonical Backend fixture.
 
-use crate::domain::SessionId;
-use crate::pi::runtime::{
-    EventReadyWake, RuntimeCommandError, RuntimeEvent, RuntimeStatus, RuntimeStopOutcome,
+use std::{
+    collections::{HashMap, VecDeque},
+    path::Path,
+    time::Duration,
 };
+
 use serde_json::Value;
-use std::collections::{HashMap, VecDeque};
-use std::path::Path;
-use std::time::Duration;
+
+use crate::{
+    domain::SessionId,
+    pi::runtime::{
+        EventReadyWake, RuntimeCommandError, RuntimeEvent, RuntimeStatus, RuntimeStopOutcome,
+    },
+};
 
 #[derive(Clone, Debug)]
 pub(super) struct StartAttempt {

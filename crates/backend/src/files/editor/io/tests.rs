@@ -1,11 +1,15 @@
 use std::sync::Arc;
 
 use super::{FileIoExecutor, FileIoOutcome, FileIoRequest, FileOpenRequest};
-use crate::domain::workspace::{WorkspaceFileId, WorkspaceId};
-use crate::files::resource::{FileLoadRequest, FileSaveRequest, FileSaveTarget, FileStatRequest};
 #[cfg(unix)]
 use crate::files::service::WorkspaceError;
-use crate::files::service::{FileOperationError, LineEnding, WorkspaceService};
+use crate::{
+    domain::workspace::{WorkspaceFileId, WorkspaceId},
+    files::{
+        resource::{FileLoadRequest, FileSaveRequest, FileSaveTarget, FileStatRequest},
+        service::{FileOperationError, LineEnding, WorkspaceService},
+    },
+};
 
 /// A save request whose logical text uses `\n`, as the editor produces it.
 fn save_request(
@@ -111,10 +115,12 @@ fn explicit_external_file_opens_saves_and_restores_without_widening_the_tree() {
         executor.service().restored_path_status(&restored).unwrap(),
         crate::domain::workspace::RestoredPathStatus::File
     );
-    use crate::domain::workspace::{WorkspacePanelPayload, WorkspaceTabKey};
-    use crate::workspaces::dock::{
-        PanelSnapshot, PanelSnapshotInfo, RestoredTabDescriptor, WorkspaceRestoreError,
-        WorkspaceSnapshot, WorkspaceSnapshotAdapter, encode_panel_snapshot,
+    use crate::{
+        domain::workspace::{WorkspacePanelPayload, WorkspaceTabKey},
+        workspaces::dock::{
+            PanelSnapshot, PanelSnapshotInfo, RestoredTabDescriptor, WorkspaceRestoreError,
+            WorkspaceSnapshot, WorkspaceSnapshotAdapter, encode_panel_snapshot,
+        },
     };
     let mut snapshot = WorkspaceSnapshot::empty(executor.service()).unwrap();
     snapshot.dock.center.children.push(PanelSnapshot {

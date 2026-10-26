@@ -1,14 +1,18 @@
-use super::{LinkPolicy, has_markdown_structure, link_policy};
-use gpui_kit::base::{SelectionFormat, TextView, TextViewState};
-use gpui_kit::component::StyledExt as _;
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::test::TestWindowExt as _;
+use std::{cell::RefCell, rc::Rc};
+
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     Render, SharedString, Styled as _, TestAppContext, TestSupportExt as _, VisualTestContext,
-    Window, div, point, px,
+    Window,
+    base::{SelectionFormat, TextView, TextViewState},
+    component::StyledExt as _,
+    div, point,
+    prelude::FluentBuilder as _,
+    px,
+    test::TestWindowExt as _,
 };
-use std::{cell::RefCell, rc::Rc};
+
+use super::{LinkPolicy, has_markdown_structure, link_policy};
 
 const TEXT_BACKGROUND: u32 = 0x20f0b0;
 
@@ -165,6 +169,112 @@ fn replace(harness: &Entity<Harness>, source: &str, cx: &mut VisualTestContext) 
         cx.notify();
     });
     draw(cx);
+}
+
+#[gpui_kit::test]
+fn quiet_code_and_table_styles_follow_light_and_dark_tokens(cx: &mut TestAppContext) {
+    let (_, cx) = setup(cx, "initial", 400.);
+    for appearance in [
+        crate::theme::AppearancePreference::Light,
+        crate::theme::AppearancePreference::Dark,
+    ] {
+        cx.update(|window, cx| {
+            crate::theme::apply_theme(crate::theme::ThemePreset::Teal, appearance, window, cx);
+            let tokens = crate::theme::MaterialTokens::current(cx);
+            let typography = crate::theme::typography::BODY_MEDIUM;
+            let style = super::text_style(&tokens, "Menlo".into(), typography);
+            let code = style.code_block();
+            assert_eq!(tokens.surface_container.a, 1.);
+            assert_eq!(code.background, Some(tokens.surface_container.into()));
+            assert_ne!(code.background, Some(tokens.surface_container_low.into()));
+            assert_eq!(code.border_widths.left, Some(px(0.).into()));
+            assert_eq!(code.border_widths.top, Some(px(0.).into()));
+            assert_eq!(
+                code.corner_radii.top_left,
+                Some(crate::theme::shape::SURFACE.into())
+            );
+            assert!(code.box_shadow.as_ref().is_none_or(Vec::is_empty));
+            let mut retained = super::render_code(
+                "quiet-code-style",
+                &super::CodeContent {
+                    value: "-old\n+new".into(),
+                    language: Some("diff".to_owned()),
+                },
+                &tokens,
+                "Menlo".into(),
+                typography,
+                None,
+            );
+            assert_eq!(retained.style().background, code.background);
+            assert_eq!(retained.style().border_widths, code.border_widths);
+            assert_eq!(retained.style().corner_radii, code.corner_radii);
+            assert_eq!(retained.style().text, code.text);
+            assert_eq!(style.table().overflow.x, Some(gpui_kit::Overflow::Scroll));
+            assert_eq!(style.table().border_widths.left, Some(px(0.).into()));
+            assert_eq!(style.table().corner_radii.top_left, Some(px(0.).into()));
+            assert_eq!(style.table().background, Some(tokens.surface.into()));
+            assert_eq!(tokens.surface_container.a, 1.);
+            assert_eq!(
+                style.table_head().background,
+                Some(tokens.surface_container.into())
+            );
+            assert_ne!(style.table_head().background, style.table().background);
+            assert_eq!(style.table_cell().border_widths.right, Some(px(0.).into()));
+            assert_eq!(style.table_cell().margin.right, Some((-px(1.)).into()));
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn quiet_diff_and_table_render_and_copy_exact_source_across_themes(cx: &mut TestAppContext) {
+    let source = "~~~diff\n-old\t \n+new 中文 😀\n~~~\n\n| Item | Before | After |\n|:---|---:|---:|\n| count | 10 | 12 |\n";
+    let (h, cx) = setup(cx, source, 400.);
+    assert_eq!(copy_all(&h, cx), source);
+    production(&h, cx);
+    for appearance in [
+        crate::theme::AppearancePreference::Light,
+        crate::theme::AppearancePreference::Dark,
+    ] {
+        cx.update(|window, cx| {
+            crate::theme::apply_theme(crate::theme::ThemePreset::Teal, appearance, window, cx)
+        });
+        for width in [360., 880.] {
+            cx.simulate_resize(gpui_kit::size(px(width), px(900.)));
+            h.update(cx, |h, cx| {
+                h.width = width;
+                cx.notify();
+            });
+            draw(cx);
+            let focus = cx.update(|window, cx| {
+                let tokens = crate::theme::MaterialTokens::current(cx);
+                let quads = window.painted_quads();
+                let surface = quads
+                    .iter()
+                    .find(|quad| {
+                        quad.background == tokens.surface_container.into()
+                            && quad.corner_radii.top_left.as_f32() > 0.
+                    })
+                    .expect("real code must paint its opaque rounded inset");
+                assert_eq!(surface.background.as_solid().unwrap().a, 1.);
+                assert_eq!(surface.border_widths.left.as_f32(), 0.);
+                assert_eq!(surface.border_widths.top.as_f32(), 0.);
+                assert!(
+                    quads.iter().any(|quad| {
+                        quad.border_color == tokens.outline_variant
+                            && quad.border_widths.bottom.as_f32() > 0.
+                            && quad.border_widths.left.as_f32() == 0.
+                            && quad.border_widths.top.as_f32() == 0.
+                    }),
+                    "{appearance:?}/{width}: real language header keeps only its separator"
+                );
+                let leaf = window.within("document-a").find("probe-markdown-0");
+                assert_eq!(leaf.label(), Some("-old\t \n+new 中文 😀"));
+                assert!(leaf.bounds().right() <= px(width + 1.));
+                leaf.bounds().origin + point(px(40.), px(10.))
+            });
+            assert_eq!(copy_production_at(focus, cx), source);
+        }
+    }
 }
 
 #[gpui_kit::test]

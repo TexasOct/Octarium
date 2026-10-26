@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use minipi_backend::{
     app::{AppServices, StartupConfig},
     persistence::*,
@@ -12,7 +14,6 @@ use minipi_ui_app::{
     },
     ports::StartupPort,
 };
-use std::time::Duration;
 
 #[test]
 fn original_nonempty_scoped_discovery_partitions_catalog_and_restores_prior_history() {

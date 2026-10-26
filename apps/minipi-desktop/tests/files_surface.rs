@@ -1,3 +1,10 @@
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
 use gpui_kit::{
     AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _, TestAppContext,
     Window, test::TestWindowExt as _,
@@ -11,12 +18,6 @@ use minipi_desktop::startup::{LocalStartup, NativeStartupResources};
 use minipi_domain::workspace::*;
 use minipi_ui_app::ports::StartupPort;
 use minipi_ui_files::{FilesSurface, client::EditorStatus};
-use std::{
-    cell::RefCell,
-    rc::Rc,
-    sync::Arc,
-    time::{Duration, Instant},
-};
 struct Host {
     files: FilesSurface,
 }

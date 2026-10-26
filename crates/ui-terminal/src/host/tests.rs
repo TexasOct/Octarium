@@ -1,7 +1,7 @@
-use super::*;
-use gpui_kit::component::dock::DockArea;
-use gpui_kit::{AppContext as _, TestAppContext};
+use gpui_kit::{AppContext as _, TestAppContext, component::dock::DockArea};
 use minipi_ui_framework::{CloseResolution, DockHost};
+
+use super::*;
 
 #[gpui_kit::test]
 fn terminal_host_preserves_entity_wire_and_exact_close_request(cx: &mut TestAppContext) {

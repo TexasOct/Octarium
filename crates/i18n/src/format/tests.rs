@@ -1,13 +1,17 @@
 //! Locale-sensitive display formatting cases.
 
-use crate::catalog::Catalog;
-use crate::format::{
-    TimeZoneError, TimeZoneSource, format_absolute, format_bytes, format_count, format_countdown,
-    format_relative,
-};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
 use jiff::tz::TimeZone;
 use minipi_domain::settings::locale::SupportedLocale::{EnUs, ZhCn};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use crate::{
+    catalog::Catalog,
+    format::{
+        TimeZoneError, TimeZoneSource, format_absolute, format_bytes, format_count,
+        format_countdown, format_relative,
+    },
+};
 
 struct Utc;
 impl TimeZoneSource for Utc {

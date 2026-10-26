@@ -1,21 +1,27 @@
 //! Process admission shared by every workspace retained by one application.
 
-use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Read};
-use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::{
+    collections::HashMap,
+    io::{BufRead, BufReader, Read},
+    path::{Component, Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use anyhow::{Context as _, Result, bail};
 use minipi_api::ServiceId;
 
-use crate::domain::SessionId;
-use crate::pi::history::{SessionHeaderWire, saved::RecordedSelection};
-use crate::pi::protocol::ExtensionUiResponse;
-use crate::pi::runtime::{
-    EventReadyWake, RuntimeCommandError, RuntimeEvent, RuntimeStatus, RuntimeStopOutcome,
+use crate::{
+    domain::SessionId,
+    pi::{
+        history::{SessionHeaderWire, saved::RecordedSelection},
+        protocol::ExtensionUiResponse,
+        runtime::{
+            EventReadyWake, RuntimeCommandError, RuntimeEvent, RuntimeStatus, RuntimeStopOutcome,
+        },
+    },
+    sessions::RuntimeAdapter,
 };
-use crate::sessions::RuntimeAdapter;
 
 const MAX_HEADER_BYTES: u64 = 8192;
 const MAX_RESERVATIONS: usize = 256;

@@ -408,8 +408,14 @@ parent queues remain controlled by their original owner.
 ### 1. Scope / trigger
 
 The selected tree row's lower inspector shows Task only. Transcript, Output and
-Raw data are no longer tabs. An observed Agent leaf offers the text-labelled
-“打开对话” / “Open conversation” action. Run/workflow/host wrappers and legacy rows
+Raw data are no longer tabs. Its supporting metadata may show the exact child's
+recorded model/provider, thinking level and latest request context tokens when
+validated active-ancestry history supplies them. Missing evidence stays omitted;
+parent settings never supply child defaults. Context uses the main session's
+usage projection (prompt input plus cache reads/writes, total-token fallback),
+not a measurement of the currently assembled prompt. Compute these facts when
+history changes, not on every animation frame. An observed Agent leaf offers the
+text-labelled “打开对话” / “Open conversation” action. Run/workflow/host wrappers and legacy rows
 without an exact observation identity do not invent a child target.
 
 ### 2. Signatures
@@ -434,7 +440,10 @@ task/output separately; never fabricate messages from final output or delivery
 receipts. Field errors remain visible; ordinary history-limit and truncation
 notices are omitted from the child window. During a correlated refresh, retain
 the last reply until the new reply arrives, including unrelated resource
-notifications between the two.
+notifications between the two. The inspector keeps both its task and settled
+empty state in place; only first loading inserts loading text. Descendant running
+steps use the same stable, freshness-gated animation as tree rows and honor
+reduced motion; disconnected/last-known facts do not animate.
 
 ### 4. Validation and error matrix
 
@@ -567,3 +576,21 @@ silent remote writer/runner failure need not be detected immediately. Existing
 execution-owned liveness maintenance remains separate and does not provide a
 monitoring polling fallback. Independent final review, original-root merge and
 real runtime/desktop adoption acceptance remain separate gates.
+
+### Structured live tool evidence compatibility
+
+The monitoring companion's optional `eventMonitoring.toolIdentity: 1` capability
+adds `toolCallId` and `content` to live projections and compatibility messages.
+IDs are copied only from the original tool-call block or tool-result event;
+projection keys and canonical record IDs are not tool identities. `content`
+retains Pi block semantics (including thinking), with a 1,000-byte serialized
+bound per projection. Oversized structured content is omitted with a visible
+transcript field error; bounded text and canonical file history remain separate
+sources. Optional `phase` on compatibility messages preserves streaming progress
+without treating partial tool output as successful completion. Legacy producers
+without identity remain unpaired and bounded-only views show partial coverage.
+
+This requires the repository monitoring module in a **fresh Pi runtime**; a
+rebuilt UI does not upgrade an existing runtime. The guarded installer still
+rejects unknown installed module hashes. Restoring a previously installed patch
+must use its matching original patch version before adopting this version.

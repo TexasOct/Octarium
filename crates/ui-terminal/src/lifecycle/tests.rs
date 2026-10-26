@@ -1,13 +1,14 @@
-use super::*;
-use crate::runtime::TerminalFactory;
-use crate::test_support::Fixture;
+use std::{path::PathBuf, sync::Arc};
+
 use gpui_kit::{
     TestAppContext, VisualContext as _,
     component::dock::{DockArea, DockPlacement, DockSkin, PanelHandle, PanelId},
 };
 use minipi_domain::workspace::{WorkspacePanelPayload, WorkspaceTabKey};
 use minipi_ui_workspace::dock::WorkspaceDockHandle;
-use std::{path::PathBuf, sync::Arc};
+
+use super::*;
+use crate::{runtime::TerminalFactory, test_support::Fixture};
 
 fn started_panel(
     cx: &mut gpui_kit::VisualTestContext,

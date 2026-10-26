@@ -1,7 +1,6 @@
-use super::super::{PANE_CARD_INSET, ShellPanelPreferences};
-use super::support::bare_shell;
-use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{TestAppContext, VisualTestContext};
+use gpui_kit::{TestAppContext, VisualTestContext, test::TestWindowExt as _};
+
+use super::{super::ShellPanelPreferences, support::bare_shell};
 
 #[gpui_kit::test]
 fn workspace_header_and_drawer_menu_follow_live_divider_widths(cx: &mut TestAppContext) {
@@ -26,10 +25,17 @@ fn workspace_header_and_drawer_menu_follow_live_divider_widths(cx: &mut TestAppC
         cx.update(|window, _| {
             let header = window.find("conversation-chrome").bounds();
             let content = window.find("workspace-window").bounds();
-            let menu = window.find("drawer-menu").bounds();
+            let menu = window.find("drawer-heading").bounds();
             let drawer = window.find("subagents-drawer").bounds();
-            assert_eq!(header.left(), content.left());
-            assert_eq!(header.right(), content.right());
+            assert_eq!(header.left(), gpui_kit::px(0.));
+            assert_eq!(header.right(), gpui_kit::px(1500.));
+            assert_eq!(header.bottom(), content.top());
+            let toggle = window.find("toggle-sessions").bounds();
+            assert_eq!(
+                toggle.left(),
+                content.left() + crate::chrome::MAIN_CHROME_GAP
+            );
+            assert_eq!(header.bottom(), menu.top());
             assert_eq!(menu.left(), drawer.left());
             assert_eq!(menu.right(), drawer.right());
         })
@@ -46,9 +52,9 @@ fn workspace_header_and_drawer_menu_follow_live_divider_widths(cx: &mut TestAppC
                 })
                 .bounds();
             if panel == 0 {
-                card.right() + PANE_CARD_INSET
+                card.right()
             } else {
-                card.left() - PANE_CARD_INSET * 2.
+                card.left()
             }
         });
         let start = point(boundary - px(2.), px(200.));

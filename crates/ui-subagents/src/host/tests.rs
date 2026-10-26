@@ -1,6 +1,7 @@
-use super::*;
 use minipi_domain::session::subagents::observation::ObservationIdentity;
 use serde_json::json;
+
+use super::*;
 
 #[test]
 fn host_adapter_subagent_codecs_keep_exact_owner_provider_run_node_and_wire() {
@@ -53,14 +54,16 @@ fn host_adapter_subagent_codecs_keep_exact_owner_provider_run_node_and_wire() {
 fn host_adapter_overview_reuses_surface_across_dock_removal_and_return(
     cx: &mut gpui_kit::TestAppContext,
 ) {
-    use crate::{BrowserActions, SubagentsSurface};
+    use std::rc::Rc;
+
     use gpui_kit::{AppContext as _, Focusable as _};
     use minipi_api::{BackendId, WorkspaceKey};
     use minipi_domain::workspace::WorkspaceId;
     use minipi_test_support::backend::ControlledBackend;
     use minipi_ui_framework::{CloseResolution, DockHost};
     use minipi_ui_sessions::SessionsHandle;
-    use std::rc::Rc;
+
+    use crate::{BrowserActions, SubagentsSurface};
     cx.update(gpui_kit::init);
     let (area, cx) = cx.add_window_view(|window, cx| {
         gpui_kit::component::dock::DockArea::new("overview-adapter", Some(1), window, cx)

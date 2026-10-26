@@ -1,7 +1,8 @@
-use super::preset::{ThemePreset, ThemePresetExt};
 use gpui_kit::component::ThemeMode;
 use serde::Serialize;
 use serde_json::Value;
+
+use super::preset::{ThemePreset, ThemePresetExt};
 
 /// The fixed embedded theme-set schema. Optional GPUI fields are omitted.
 #[derive(Serialize)]
@@ -233,70 +234,72 @@ pub(super) struct PresetPalette {
 
 // [primary, hover, active, container, on-container] for light and
 // [primary, hover, active, on-primary, container, on-container] for dark.
+// Containers are opaque sRGB mixes of primary over Quiet pane: 12% in light,
+// 17% in dark. Foregrounds retain each preset's readable primary identity.
 // The roles are precomputed and embedded; rendering never generates a palette.
 pub(super) const PRESET_PALETTES: [PresetPalette; 8] = [
     PresetPalette {
         label: "Teal",
         seed: 0x006A6A,
-        light: ["#006A6A", "#005D5D", "#004F50", "#9CF1F0", "#002020"],
+        light: ["#006A6A", "#005D5D", "#004F50", "#DCEAEA", "#006A6A"],
         dark: [
-            "#4FD8D8", "#6EE4E3", "#8AEEED", "#003737", "#004F50", "#9CF1F0",
+            "#4FD8D8", "#6EE4E3", "#8AEEED", "#003737", "#233D41", "#4FD8D8",
         ],
     },
     PresetPalette {
         label: "Cyan",
         seed: 0x006781,
-        light: ["#006781", "#005A72", "#004D62", "#B9EAFF", "#001F29"],
+        light: ["#006781", "#005A72", "#004D62", "#DCE9ED", "#006781"],
         dark: [
-            "#55D6F5", "#73E0FB", "#91E9FF", "#003543", "#004D62", "#B9EAFF",
+            "#55D6F5", "#73E0FB", "#91E9FF", "#003543", "#243C46", "#55D6F5",
         ],
     },
     PresetPalette {
         label: "Blue",
         seed: 0x405F91,
-        light: ["#405F91", "#345481", "#284873", "#D6E3FF", "#001B3E"],
+        light: ["#405F91", "#345481", "#284873", "#E4E8EF", "#405F91"],
         dark: [
-            "#AAC7FF", "#BDD3FF", "#D0DEFF", "#0A305F", "#284873", "#D6E3FF",
+            "#AAC7FF", "#BDD3FF", "#D0DEFF", "#0A305F", "#323A48", "#AAC7FF",
         ],
     },
     PresetPalette {
         label: "Indigo",
         seed: 0x505F79,
-        light: ["#505F79", "#44536C", "#38475F", "#D9E3F8", "#0C1C32"],
+        light: ["#505F79", "#44536C", "#38475F", "#E6E8EC", "#505F79"],
         dark: [
-            "#B9C7E4", "#C8D3EB", "#D6DFF1", "#223147", "#38475F", "#D9E3F8",
+            "#B9C7E4", "#C8D3EB", "#D6DFF1", "#223147", "#353A43", "#B9C7E4",
         ],
     },
     PresetPalette {
         label: "Violet",
         seed: 0x6750A4,
-        light: ["#6750A4", "#5B4597", "#4F378A", "#E9DDFF", "#21005D"],
+        light: ["#6750A4", "#5B4597", "#4F378A", "#E8E6F1", "#6750A4"],
         dark: [
-            "#CFBCFF", "#DAC9FF", "#E5D6FF", "#381E72", "#4F378A", "#E9DDFF",
+            "#CFBCFF", "#DAC9FF", "#E5D6FF", "#381E72", "#393848", "#CFBCFF",
         ],
     },
     PresetPalette {
         label: "Rose",
         seed: 0x8C4A60,
-        light: ["#8C4A60", "#7D3F54", "#703448", "#FFD9E2", "#3A071D"],
+        light: ["#8C4A60", "#7D3F54", "#703448", "#EDE6E9", "#8C4A60"],
         dark: [
-            "#FFB0CB", "#FFC1D2", "#FFD0DD", "#541D32", "#713447", "#FFD9E2",
+            "#FFB0CB", "#FFC1D2", "#FFD0DD", "#541D32", "#41363F", "#FFB0CB",
         ],
     },
     PresetPalette {
         label: "Amber",
         seed: 0x8B5000,
-        light: ["#8B5000", "#7B4600", "#693C00", "#FFDDB9", "#2C1600"],
+        light: ["#8B5000", "#7B4600", "#693C00", "#EDE6DE", "#8B5000"],
         dark: [
-            "#FFB86E", "#FFC685", "#FFD39D", "#4A2800", "#693C00", "#FFDDB9",
+            "#FFB86E", "#FFC685", "#FFD39D", "#4A2800", "#41372F", "#FFB86E",
         ],
     },
     PresetPalette {
         label: "Green",
         seed: 0x386A20,
-        light: ["#386A20", "#2E5E17", "#25520F", "#BAF398", "#0B2000"],
+        light: ["#386A20", "#2E5E17", "#25520F", "#E3EAE2", "#386A20"],
         dark: [
-            "#9CD67D", "#ADE18E", "#BEEBA0", "#143800", "#25520F", "#BAF398",
+            "#9CD67D", "#ADE18E", "#BEEBA0", "#143800", "#303C31", "#9CD67D",
         ],
     },
 ];
@@ -350,25 +353,25 @@ fn theme_config_wire(preset: ThemePreset, mode: ThemeMode) -> ThemeConfigWire {
         };
     let roles = if dark {
         [
-            "#080C0A",
-            "#E4E8E5",
-            "#101512",
-            "#171E1B",
-            "#232825",
-            "#2B312E",
-            "#BAC3BE",
-            "#87918C",
-            "#353C38",
+            "#121418", // canvas
+            "#E4E8EF", // text
+            "#171A1F", // sidebar
+            "#1A1D22", // pane
+            "#1E2126", // chrome
+            "#1F232A", // inset
+            "#A9B2C1", // supporting text
+            "#353C46", // line
+            "#2B3139", // soft line
             "#B1CCCA",
             "#C0DAD8",
             "#1C3534",
-            "#9BD7A6",
+            "#8FC8AA",
             "#ADE3B6",
             "#00391A",
             "#F3C04E",
             "#FFD069",
             "#402D00",
-            "#FFB4AB",
+            "#E4A09D",
             "#FFC5BE",
             "#690005",
             "#94CCFF",
@@ -380,25 +383,25 @@ fn theme_config_wire(preset: ThemePreset, mode: ThemeMode) -> ThemeConfigWire {
         ]
     } else {
         [
-            "#E9EEEB",
-            "#191C1B",
-            "#F0F4F1",
-            "#F7FAF8",
-            "#FFFFFF",
-            "#E1E7E3",
-            "#4F5753",
-            "#747D78",
-            "#C4CCC7",
+            "#E5E9EF", // canvas
+            "#252A32", // text
+            "#F1F3F5", // sidebar
+            "#FAFBFC", // pane
+            "#F5F6F8", // chrome
+            "#F1F3F6", // inset
+            "#5C6573", // supporting text
+            "#D5DAE1", // line
+            "#E4E8ED", // soft line
             "#4A635D",
             "#3D5651",
             "#FFFFFF",
-            "#146C2E",
+            "#306E55", // Quiet green darkened for readable composited status chips
             "#0A5D25",
             "#FFFFFF",
             "#795900",
             "#694D00",
             "#FFFFFF",
-            "#B31519",
+            "#A44145",
             "#A80710",
             "#FFFFFF",
             "#00639A",
@@ -439,14 +442,20 @@ fn theme_config_wire(preset: ThemePreset, mode: ThemeMode) -> ThemeConfigWire {
         overlay,
     ] = roles;
 
+    let (raised, hover) = if dark {
+        ("#282D35", "#303640")
+    } else {
+        ("#EBEDF1", "#E4E7EC")
+    };
+
     ThemeConfigWire {
         name,
         mode: mode.name(),
-        font_size: 14.0,
+        font_size: f64::from(crate::typography::DEFAULT_INTERFACE_REM.as_f32()),
         mono_font_size: 12.0,
-        radius: 8,
-        radius_lg: 8,
-        shadow: true,
+        radius: 6,
+        radius_lg: 12,
+        shadow: false,
         colors: ThemeColorsWire {
             background,
             foreground,
@@ -454,10 +463,10 @@ fn theme_config_wire(preset: ThemePreset, mode: ThemeMode) -> ThemeConfigWire {
             accent__background: container,
             accent__foreground: on_container,
             accordion__background: surface,
-            button__background: surface_high,
+            button__background: muted,
             button__foreground: foreground,
-            button__hover__background: container,
-            button__active__background: muted,
+            button__hover__background: hover,
+            button__active__background: raised,
             button__primary__background: primary,
             button__primary__foreground: on_primary,
             button__primary__hover__background: primary_hover,
@@ -504,7 +513,7 @@ fn theme_config_wire(preset: ThemePreset, mode: ThemeMode) -> ThemeConfigWire {
             list__active__border: primary,
             list__even__background: surface_low,
             list__head__background: surface_low,
-            list__hover__background: muted,
+            list__hover__background: hover,
             muted__background: muted,
             muted__foreground: muted_fg,
             popover__background: surface_high,
@@ -515,7 +524,7 @@ fn theme_config_wire(preset: ThemePreset, mode: ThemeMode) -> ThemeConfigWire {
             primary__active__background: primary_active,
             progress_bar__background: primary,
             ring: primary,
-            scrollbar__background: "#00000000",
+            scrollbar__background: surface,
             scrollbar__thumb__background: scrollbar,
             scrollbar__thumb__hover__background: scrollbar_hover,
             secondary__background: secondary,
@@ -539,11 +548,11 @@ fn theme_config_wire(preset: ThemePreset, mode: ThemeMode) -> ThemeConfigWire {
             success__active__background: success_hover,
             switch__background: outline_variant,
             switch__thumb__background: surface_high,
-            tab__background: "#00000000",
+            tab__background: surface_high,
             tab__foreground: muted_fg,
-            tab__active__background: surface_high,
+            tab__active__background: raised,
             tab__active__foreground: foreground,
-            tab_bar__background: surface_low,
+            tab_bar__background: surface_high,
             tab_bar__segmented__background: muted,
             table__background: surface,
             table__active__background: container,
@@ -551,18 +560,18 @@ fn theme_config_wire(preset: ThemePreset, mode: ThemeMode) -> ThemeConfigWire {
             table__even__background: surface_low,
             table__head__background: surface_low,
             table__head__foreground: muted_fg,
-            table__hover__background: muted,
+            table__hover__background: hover,
             table__row__border: outline_variant,
-            title_bar__background: surface_low,
+            title_bar__background: surface_high,
             title_bar__border: outline_variant,
-            status_bar__background: surface_low,
+            status_bar__background: surface_high,
             status_bar__border: outline_variant,
             warning__background: warning,
             warning__foreground: on_warning,
             warning__hover__background: warning_hover,
             warning__active__background: warning_hover,
             overlay,
-            window__border: outline_variant,
+            window__border: outline,
             base__red: danger,
             base__red__light: danger_hover,
             base__green: success,

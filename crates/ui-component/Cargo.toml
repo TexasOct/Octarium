@@ -1,10 +1,10 @@
 [package]
-name = "minipi-component"
-version.workspace = true
 edition.workspace = true
+name              = "minipi-component"
+version.workspace = true
 
 [dependencies]
-gpui-kit.workspace = true
+gpui-kit.workspace        = true
 minipi-ui-theme.workspace = true
 
 [dev-dependencies]

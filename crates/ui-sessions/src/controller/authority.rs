@@ -1,13 +1,15 @@
 //! Backend execution authority with retained GPUI presentation entities.
-use super::{
-    AppContext, ClosePhase, CommandFeedback, DrainResult, EVENT_QUOTA, Instant, SessionController,
-    SessionId, typed_client::ClientObservation,
-};
+use std::collections::{HashMap, VecDeque};
+
 use minipi_api::{
     BackendError, BackendHandle, Command, CommandResult, ErrorCode, RequestId, SessionKey, Wake,
     WorkspaceKey,
 };
-use std::collections::{HashMap, VecDeque};
+
+use super::{
+    AppContext, ClosePhase, CommandFeedback, DrainResult, EVENT_QUOTA, Instant, SessionController,
+    SessionId, typed_client::ClientObservation,
+};
 
 mod close;
 pub use close::{CloseDecisionStatus, CloseIntentKey};
@@ -475,8 +477,9 @@ impl SessionController {
         images: Vec<crate::domain::session::PromptImage>,
         cx: &mut C,
     ) -> Result<String, CommandFeedback> {
-        use crate::domain::session::DraftMode;
         use minipi_api::commands::PromptMode;
+
+        use crate::domain::session::DraftMode;
         if text.trim().is_empty() && images.is_empty() {
             return Err(CommandFeedback::InvalidCommand);
         }
@@ -867,8 +870,9 @@ impl SessionController {
                     .panel
                     .update(cx, |panel, cx| panel.prepare_queue_restoration(cx));
                 self.resource(&id).unwrap().update(cx, |resource, cx| {
-                    use crate::domain::session::DraftMode;
                     use minipi_api::commands::PromptMode;
+
+                    use crate::domain::session::DraftMode;
                     let idle = !resource.uses_queue_drafts();
                     for (mode, slot) in [
                         (PromptMode::Prompt, DraftMode::Prompt),
@@ -1158,10 +1162,11 @@ impl SessionController {
                             .panel
                             .update(cx, |panel, cx| panel.prepare_queue_restoration(cx));
                         resource.update(cx, |resource, cx| {
-                            use crate::domain::session::DraftMode;
                             use minipi_api::commands::{
                                 PromptMode, QueueItemAction, QueueItemDisposition,
                             };
+
+                            use crate::domain::session::DraftMode;
                             let edit_slot = if !resource.uses_queue_drafts() {
                                 Some(DraftMode::Prompt)
                             } else {

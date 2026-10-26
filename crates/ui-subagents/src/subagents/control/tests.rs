@@ -1,16 +1,18 @@
-use super::*;
-use crate::pi::protocol::PiEvent;
-use crate::test_support::backend::ControlledBackend;
-use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{TestAppContext, VisualTestContext, Window};
-use minipi_api::snapshots::OpeningSnapshot;
-use minipi_api::{BackendId, Command, CommandResult, SessionKey, WorkspaceKey};
-use minipi_domain::session::DraftMode;
-use minipi_domain::session::subagents::{SubagentEvent, observation::ObservationEvent};
+use std::{cell::RefCell, rc::Rc, sync::Arc};
+
+use gpui_kit::{TestAppContext, VisualTestContext, Window, test::TestWindowExt as _};
+use minipi_api::{
+    BackendId, Command, CommandResult, SessionKey, WorkspaceKey, snapshots::OpeningSnapshot,
+};
+use minipi_domain::session::{
+    DraftMode,
+    subagents::{SubagentEvent, observation::ObservationEvent},
+};
 use minipi_ui_sessions::{SessionObservation, SessionsHandle};
 use serde_json::json;
-use std::sync::Arc;
-use std::{cell::RefCell, rc::Rc};
+
+use super::*;
+use crate::{pi::protocol::PiEvent, test_support::backend::ControlledBackend};
 
 fn draw(cx: &mut VisualTestContext) {
     for _ in 0..3 {
@@ -117,7 +119,33 @@ fn setup(cx: &mut TestAppContext) -> (Fixture, &mut VisualTestContext) {
     setup_with_owner(cx, "agent-owner".into())
 }
 
+// Protocol fixtures expose explicit test controls separately from the production panel.
+struct ControlFixture {
+    panel: Entity<crate::SubagentDockPanel>,
+    surface: Entity<SubagentsSurface>,
+}
+impl gpui_kit::Render for ControlFixture {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl gpui_kit::IntoElement {
+        div()
+            .v_flex()
+            .size_full()
+            .child(
+                self.surface
+                    .update(cx, |surface, cx| surface.render_agent_toolbar(cx)),
+            )
+            .child(div().flex_1().min_h_0().child(self.panel.clone()))
+    }
+}
+
 fn setup_with_owner(cx: &mut TestAppContext, owner: String) -> (Fixture, &mut VisualTestContext) {
+    setup_panel(cx, owner, true)
+}
+
+fn setup_panel(
+    cx: &mut TestAppContext,
+    owner: String,
+    controls: bool,
+) -> (Fixture, &mut VisualTestContext) {
     crate::test_support::app::init_themed_app(cx);
     let capture = Rc::new(RefCell::new(None));
     let saved = capture.clone();
@@ -165,7 +193,12 @@ fn setup_with_owner(cx: &mut TestAppContext, owner: String) -> (Fixture, &mut Vi
             )
         });
         *saved.borrow_mut() = Some((surface.clone(), source, resource));
-        gpui_kit::component::Root::new(panel, window, cx)
+        let view: gpui_kit::AnyView = if controls {
+            cx.new(|_| ControlFixture { panel, surface }).into()
+        } else {
+            panel.into()
+        };
+        gpui_kit::component::Root::new(view, window, cx)
     });
     let fixture = capture.borrow_mut().take().unwrap();
     draw(cx);
@@ -1143,9 +1176,7 @@ fn monitoring_history_before_commit_mapping_keeps_coherent_capture_until_exact_i
 fn type_draft(surface: &Entity<SubagentsSurface>, text: &str, cx: &mut VisualTestContext) {
     let input = surface.read_with(cx, |surface, _| surface.agent_draft());
     cx.update(|window, cx| {
-        window.click(("input", input.entity_id()), cx);
-        window.press("cmd-a", cx);
-        window.input(text, cx);
+        input.update(cx, |input, cx| input.set_value(text, window, cx));
     });
     draw(cx);
 }
@@ -1182,9 +1213,9 @@ fn exact_send_keeps_edits_and_parent_draft_and_clears_only_matching_accepted_tex
         Command::InspectSubagentObservation { .. }
     ));
     type_draft(&surface, " original 😀\n", cx);
-    cx.update(|window, cx| {
-        window.click("agent-send", cx);
-        window.click("agent-send", cx);
+    cx.update(|_, cx| {
+        surface.update(cx, |surface, cx| surface.send_child_steer(cx));
+        surface.update(cx, |surface, cx| surface.send_child_steer(cx));
     });
     draw(cx);
     let command = source.backend.next();
@@ -1228,7 +1259,7 @@ fn exact_send_keeps_edits_and_parent_draft_and_clears_only_matching_accepted_tex
         "parent draft"
     );
     type_draft(&surface, "exact next", cx);
-    cx.update(|window, cx| window.click("agent-send", cx));
+    cx.update(|_, cx| surface.update(cx, |surface, cx| surface.send_child_steer(cx)));
     draw(cx);
     let next = source.backend.next();
     let Command::SteerSubagentObservation { request: next, .. } = next.payload else {
@@ -1248,7 +1279,7 @@ fn failed_receipt_read_preserves_unknown_original_and_never_reenables_resend(
     let ((surface, mut source, resource), cx) = setup(cx);
     let _ = source.backend.next();
     type_draft(&surface, "uncertain original", cx);
-    cx.update(|window, cx| window.click("agent-send", cx));
+    cx.update(|_, cx| surface.update(cx, |surface, cx| surface.send_child_steer(cx)));
     draw(cx);
     let command = source.backend.next();
     let Command::SteerSubagentObservation { request, .. } = command.payload else {
@@ -1265,7 +1296,7 @@ fn failed_receipt_read_preserves_unknown_original_and_never_reenables_resend(
         source.sessions.drain(cx);
     }
     receipt(&mut source, &request, ControlDeliveryState::Unknown, cx);
-    cx.update(|window, cx| window.click("agent-receipt", cx));
+    cx.update(|_, cx| surface.update(cx, |surface, cx| surface.check_child_receipt(cx)));
     draw(cx);
     let query = source.backend.next();
     assert!(
@@ -1346,7 +1377,7 @@ fn inactive_agent_pauses_reads_preserves_draft_and_withdraws_only_inspection(
         panic!()
     };
     type_draft(&surface, "close during send", cx);
-    cx.update(|window, cx| window.click("agent-send", cx));
+    cx.update(|_, cx| surface.update(cx, |surface, cx| surface.send_child_steer(cx)));
     draw(cx);
     let sending = source.backend.next();
     let Command::SteerSubagentObservation {
@@ -1374,9 +1405,12 @@ fn inactive_agent_pauses_reads_preserves_draft_and_withdraws_only_inspection(
 fn host_adapter_child_close_reopen_keeps_exact_surface_draft_and_accepted_steer(
     cx: &mut TestAppContext,
 ) {
-    use crate::host::{register_agent_kind, register_subagents_kind, subagent_registration};
-    use crate::{BrowserActions, SubagentDockPanel};
     use minipi_ui_framework::{CloseResolution, DockHost, PanelRegistry};
+
+    use crate::{
+        BrowserActions, SubagentDockPanel,
+        host::{register_agent_kind, register_subagents_kind, subagent_registration},
+    };
     let ((surface, mut source, resource), cx) = setup(cx);
     let inspection = source.backend.next();
     let Command::InspectSubagentObservation {
@@ -1386,7 +1420,7 @@ fn host_adapter_child_close_reopen_keeps_exact_surface_draft_and_accepted_steer(
         panic!("original child inspection")
     };
     type_draft(&surface, "close while accepted", cx);
-    cx.update(|window, cx| window.click("agent-send", cx));
+    cx.update(|_, cx| surface.update(cx, |surface, cx| surface.send_child_steer(cx)));
     draw(cx);
     let sending = source.backend.next();
     let Command::SteerSubagentObservation {
@@ -1558,7 +1592,7 @@ fn rework_retired_original_agent_and_title_update_preserve_accepted_steer_and_dr
         panic!("original inspection")
     };
     type_draft(&surface, "original accepted draft", cx);
-    cx.update(|window, cx| window.click("agent-send", cx));
+    cx.update(|_, cx| surface.update(cx, |surface, cx| surface.send_child_steer(cx)));
     draw(cx);
     let sending = source.backend.next();
     let Command::SteerSubagentObservation {
@@ -1697,179 +1731,64 @@ fn canonical_toolbar_copy_uses_original_records_without_querying(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
-fn title_toolbar_preserves_viewport_errors_and_refresh_geometry(cx: &mut TestAppContext) {
-    let owner = "long-owner-session-".repeat(6);
-    let ((surface, mut source, _), cx) = setup_with_owner(cx, owner.clone());
-    assert_eq!(
-        surface.read_with(cx, |surface, _| surface.id.0.clone()),
-        owner
-    );
+fn child_dock_reader_has_shared_body_without_fixed_chrome_or_input(cx: &mut TestAppContext) {
+    let ((surface, mut source, _), cx) = setup_panel(cx, "agent-owner".into(), false);
     let command = source.backend.next();
     let Command::InspectSubagentObservation { request, .. } = command.payload else {
-        panic!("inspection only")
+        panic!("inspection")
     };
-    let entries: Vec<_> = (0..80usize).map(|n| json!({
-        "type":"message", "id":format!("m{n}"),
-        "parentId":n.checked_sub(1).map(|p|format!("m{p}")),
-        "message":{"role":"user","content":format!("Message {n}\n\nReading the complete child conversation.")}
-    })).collect();
-    let reply = json!({"kind":"minipi.subagents.inspect-reply","version":1,
+    let raw = json!({"kind":"minipi.subagents.inspect-reply","version":1,
         "requestId":request.request_id,"target":request.target,"revision":1,
-        "task":"task", "messages":[],"transcript":"wire tail",
+        "task":"inspection task is not a user message", "messages":[
+          {"role":"user","kind":"text","text":"Actual user question"},
+          {"role":"assistant","kind":"text","text":"Actual child answer"}],
         "fields":{"task":"available","transcript":"available","output":"absent"},
-        "truncated":{"task":false,"messages":79,"finalOutput":false,"transcript":true},
-        "history":{"version":1,"sessionId":"child","leafId":"m79","entries":entries,
-            "truncated":{"earlier":false,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}}});
+        "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false}});
     let inspection = minipi_domain::session::subagents::observation::ObservationInspection {
-        history: Some(crate::pi::history::entry::decode_history_batch(
-            json!({"entries":entries,"leafId":"m79"}),
-        )),
-        source: reply.to_string(),
-        reply: serde_json::from_value(reply).unwrap(),
+        history: None,
+        source: raw.to_string(),
+        reply: serde_json::from_value(raw).unwrap(),
     };
     source.update(cx, |resource| {
         resource
             .conversation_mut()
             .apply(PiEvent::Subagents(SubagentEvent::Observation(
                 ObservationEvent::Inspection(Some(Box::new(inspection))),
-            )));
+            )))
     });
-    draw(cx);
-    let viewport = cx.update(|window, _| {
-        let toolbar = window.find("agent-toolbar").bounds();
-        let title = window.find("subagents-card-title");
-        let heading = window.find("subagents-card-heading").bounds();
-        let refresh = window.find("sa-refresh").bounds();
-        let copy = window.find("sa-copy").bounds();
-        assert!(window.try_find("agent-owner").is_none());
-        assert!(window.try_find("agent-chrome").is_none());
-        assert!(window.try_find("agent-history-tail").is_none());
-        assert!(title.bounds().size.width > px(0.));
-        assert!(title.bounds().right() <= toolbar.left());
-        assert!(toolbar.right() <= heading.right());
-        assert!(refresh.right() <= copy.left());
-        assert!(copy.right() <= toolbar.right());
-        assert!(refresh.top() >= toolbar.top() && refresh.bottom() <= toolbar.bottom());
-        assert!(copy.top() >= toolbar.top() && copy.bottom() <= toolbar.bottom());
-        assert!(
-            window.try_find("agent-truncated").is_none(),
-            "complete history supersedes wire tail limits"
-        );
-        let body = window.find("agent-stream-body").bounds();
-        let viewport = window.find("session-conversation").bounds();
-        let composer = window.find("agent-composer").bounds();
-        assert_eq!(heading.bottom(), body.top());
-        assert_eq!(viewport.top(), body.top());
-        assert_eq!(viewport.bottom(), body.bottom());
-        assert_eq!(body.bottom(), composer.top());
-        assert!(viewport.size.height > px(100.));
-        viewport
-    });
-    cx.update(|window, cx| {
-        window.scroll(
-            "session-conversation",
-            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(500.))),
-            cx,
-        );
-    });
+    type_draft(&surface, "retained independent draft", cx);
     draw(cx);
     cx.update(|window, _| {
-        assert!(
-            window.try_find("session-conversation-navigation").is_some(),
-            "wheel moves away from the tail"
-        );
-        assert_eq!(window.find("session-conversation").bounds(), viewport);
+        for id in [
+            "subagents-card",
+            "subagents-card-heading",
+            "subagents-card-title",
+            "agent-toolbar",
+            "agent-composer",
+            "agent-send",
+            "child-task-disclosure",
+        ] {
+            assert!(
+                window.try_find(id).is_none(),
+                "unexpected child chrome: {id}"
+            );
+        }
+        assert!(window.find("session-user-bubble").visible());
+        let body = window.find("agent-stream-body").bounds();
+        let viewport = window.find("session-conversation").bounds();
+        assert_eq!(body, viewport);
+        assert!(window.find("session-reading-column-0").visible());
     });
-    // Ordinary omission/stale notices stay hidden; actual errors remain visible.
-    surface.update(cx, |surface, cx| {
-        let reply = &mut surface.observed_reply.as_mut().unwrap().reply;
-        reply.truncated.task = true;
-        reply.history.as_mut().unwrap().truncated.earlier = true;
-        reply.history.as_mut().unwrap().error = Some("Cannot read child history".into());
-        surface.stale = true;
-        surface.failure =
-            Some("A recoverable child history error with details that should wrap. ".repeat(6));
-        cx.notify();
-    });
-    draw(cx);
-    cx.update(|window, cx| {
-        assert!(window.try_find("agent-truncated").is_none());
-        assert!(window.try_find("agent-history-tail").is_none());
-        assert!(window.find("agent-history-error").visible());
-        let warning = window.find("agent-error").bounds();
-        let toolbar = window.find("agent-toolbar").bounds();
-        assert_eq!(
-            warning.left(),
-            window.find("session-conversation").bounds().left() + theme::spacing::MD
-        );
-        assert!(
-            warning.size.height > toolbar.size.height,
-            "long warning wraps"
-        );
-        assert!(window.find("session-conversation").bounds().size.height > px(0.));
-        window.click("sa-copy", cx);
-        assert_eq!(
-            cx.read_from_clipboard().and_then(|item| item.text()),
-            Some(
-                entries
-                    .iter()
-                    .map(|e| serde_json::to_string(e).unwrap())
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            )
-        );
-    });
-    let idle = cx.update(|window, cx| {
-        let bounds = (
-            window.find("sa-refresh").bounds(),
-            window.find("sa-copy").bounds(),
-            window.find("subagents-card-title").bounds(),
-        );
-        window.blur(cx);
-        window.focus_next(cx);
-        window.render_frame(cx);
-        assert_eq!(window.find("sa-refresh").focused(), Some(true));
-        window.press("enter", cx);
-        window.press("enter", cx);
-        window.click("sa-refresh", cx);
-        bounds
-    });
-    draw(cx);
-    assert!(surface.read_with(cx, |surface, _| surface.loading));
-    surface.update(cx, |surface, cx| surface.refresh_agent(cx));
-    cx.update(|window, cx| {
-        assert_eq!(window.find("sa-refresh").bounds(), idle.0);
-        assert_eq!(window.find("sa-copy").bounds(), idle.1);
-        assert_eq!(window.find("subagents-card-title").bounds(), idle.2);
-        window.press("tab", cx);
-        assert_eq!(window.find("sa-copy").focused(), Some(true));
-        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("sentinel".into()));
-        window.press("enter", cx);
-    });
-    draw(cx);
-    cx.update(|_, cx| {
-        assert_ne!(
-            cx.read_from_clipboard().and_then(|item| item.text()),
-            Some("sentinel".into())
-        )
-    });
-    let mut refresh = source.backend.next();
-    if matches!(refresh.payload, Command::CancelSubagentInspection { .. }) {
-        refresh = source.backend.next();
-    }
-    assert!(
-        matches!(refresh.payload, Command::InspectSubagentObservation { .. }),
-        "keyboard refresh remains available beside a long title"
+    assert_eq!(
+        surface.read_with(cx, |s, cx| s.agent_draft().read(cx).value().to_string()),
+        "retained independent draft"
     );
-    if let Some(withdrawal) = source.backend.try_next() {
-        assert!(matches!(
-            withdrawal.payload,
-            Command::CancelSubagentInspection { .. }
-        ));
-    }
+    assert!(surface.read_with(cx, |s, _| {
+        s.agent_source().unwrap().contains("Actual user question")
+    }));
     assert!(
         source.backend.try_next().is_none(),
-        "busy refresh must not resubmit or cancel the in-flight request"
+        "reading must not execute"
     );
 }
 
@@ -1945,4 +1864,226 @@ fn agent_same_wire_history_adopts_full_batches_and_copies_selected_records(
         });
     }
     assert!(source.backend.try_next().is_none());
+}
+
+#[gpui_kit::test]
+fn bounded_tool_evidence_toolbar_copies_exact_original_transcript_source(cx: &mut TestAppContext) {
+    let ((surface, mut source, _), cx) = setup(cx);
+    let command = source.backend.next();
+    let Command::InspectSubagentObservation { request, .. } = command.payload else {
+        panic!("inspection only")
+    };
+    let answer = "Actual assistant output";
+    let input = " {\"path\":\"中文.rs\"} ";
+    let result = "original result\n".repeat(1000);
+    let raw = json!({"kind":"minipi.subagents.inspect-reply","version":1,
+        "requestId":request.request_id,"target":request.target,"revision":1,
+        "messages":[
+            {"role":"assistant","kind":"text","text":answer},
+            {"role":"assistant","kind":"toolCall","name":"read","text":input},
+            {"role":"toolResult","kind":"toolResult","name":"read","text":result}
+        ],
+        "fields":{"task":"absent","transcript":"available","output":"absent"},
+        "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false}});
+    let inspection = ObservationInspection {
+        history: None,
+        source: raw.to_string(),
+        reply: serde_json::from_value(raw).unwrap(),
+    };
+    source.update(cx, |resource| {
+        resource
+            .conversation_mut()
+            .apply(PiEvent::Subagents(SubagentEvent::Observation(
+                ObservationEvent::Inspection(Some(Box::new(inspection))),
+            )));
+    });
+    draw(cx);
+    assert!(surface.read_with(cx, |surface, _| {
+        surface
+            .observed_reply
+            .as_ref()
+            .is_some_and(|reply| reply.history.is_none())
+    }));
+    cx.update(|window, cx| {
+        assert!(window.find("child-canonical-conversation").visible());
+        window.click("sa-copy", cx);
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some([answer, input, &result].join("\n\n"))
+        );
+    });
+    assert!(
+        source.backend.try_next().is_none(),
+        "source Copy neither inspects nor submits"
+    );
+}
+
+#[gpui_kit::test]
+fn mounted_stream_resource_updates_render_partial_output_without_refresh(cx: &mut TestAppContext) {
+    use minipi_ui_message::presentation::DisplayBody;
+    let ((surface, mut source, _), cx) = setup(cx);
+    source.backend.next();
+    let SubagentInspectionRequest::Observation(request) =
+        surface.read_with(cx, |s, _| s.request.clone().unwrap())
+    else {
+        panic!("observation")
+    };
+    let mut raw = json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":1,
+        "messages":[],"fields":{"task":"absent","transcript":"available","output":"absent"},"truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false},
+        "stream":{"attempt":"mounted","sequence":1,"sessionId":"child","messages":[
+            {"key":"task","role":"user","kind":"text","text":"long original task ".repeat(60),"phase":"complete"},
+            {"key":"call","role":"assistant","kind":"toolCall","name":"bash","text":"{}","toolCallId":"mounted-call","content":[{"type":"toolCall","id":"mounted-call","name":"bash","arguments":{"command":"printf partial"}}],"phase":"complete"},
+            {"key":"result","role":"toolResult","kind":"toolResult","name":"bash","text":"first partial","toolCallId":"mounted-call","content":[{"type":"text","text":"first partial"}],"phase":"streaming"}]}});
+    let publish =
+        |source: &mut SessionSource, raw: &serde_json::Value, cx: &mut VisualTestContext| {
+            let inspection = ObservationInspection {
+                history: raw.get("history").map(|history| {
+                    crate::pi::history::entry::decode_history_batch(history.clone())
+                }),
+                source: raw.to_string(),
+                reply: serde_json::from_value(raw.clone()).unwrap(),
+            };
+            source.update(cx, |r| {
+                r.conversation_mut()
+                    .apply(PiEvent::Subagents(SubagentEvent::Observation(
+                        ObservationEvent::Inspection(Some(Box::new(inspection))),
+                    )));
+            });
+            draw(cx);
+        };
+    publish(&mut source, &raw, cx);
+    let transcript = surface.read_with(cx, |s, _| s.child_transcript.clone());
+    let (key, group) = transcript.read_with(cx, |view, _| {
+        let state = view.transcript_state();
+        let presentation = state.presentation.borrow();
+        let (index, row) = presentation.rows.iter().enumerate().find(|(_, row)| matches!(&row.body, DisplayBody::Information(info) if info.kind.is_tool())).expect("the real invocation is a tool or terminal row");
+        let group = state.activity_groups.borrow().headers.iter().find(|(_, group)| group.range.contains(&index)).map(|(key, _)| key.disclosure());
+        (row.key.disclosure(), group)
+    });
+    if let Some(group) = group {
+        cx.update(|window, cx| window.click(format!("{group}-header"), cx));
+        draw(cx);
+    }
+    cx.update(|window, cx| window.click(format!("{key}-header"), cx));
+    draw(cx);
+    for (sequence, text) in [(1, "first partial"), (2, "second partial")] {
+        if sequence == 2 {
+            raw["stream"]["sequence"] = json!(sequence);
+            raw["stream"]["messages"][2]["text"] = json!(text);
+            raw["stream"]["messages"][2]["content"][0]["text"] = json!(text);
+            publish(&mut source, &raw, cx);
+        }
+        cx.update(|window, cx| {
+            let payload = window.find(format!("{key}-payload-1-0"));
+            assert!(payload.visible());
+            assert_eq!(payload.label(), Some(text));
+            window.click(format!("{key}-payload-1-0-copy-control"), cx);
+            assert_eq!(
+                cx.read_from_clipboard().and_then(|item| item.text()),
+                Some(text.into())
+            );
+        });
+        transcript.read_with(cx, |view, _| {
+            let state = view.transcript_state();
+            let presentation = state.presentation.borrow();
+            assert_eq!(
+                presentation.rows.len(),
+                2,
+                "a normal user message and one actual-ID tool"
+            );
+            assert!(matches!(
+                &presentation.rows[0].body,
+                DisplayBody::Prose {
+                    role: minipi_domain::session::message::MessageRole::User,
+                    ..
+                }
+            ));
+            let DisplayBody::Information(info) = &presentation.rows[1].body else {
+                panic!("tool")
+            };
+            assert_eq!(info.state, Some(minipi_domain::ActivityState::Running));
+        });
+    }
+    raw["stream"]["sequence"] = json!(3);
+    raw["stream"]["messages"][2]["phase"] = json!("complete");
+    raw["stream"]["messages"][2]["text"] = json!("final output");
+    raw["stream"]["messages"][2]["content"][0]["text"] = json!("final output");
+    publish(&mut source, &raw, cx);
+    transcript.read_with(cx, |view, _| {
+        let state = view.transcript_state();
+        let presentation = state.presentation.borrow();
+        assert_eq!(presentation.rows.len(), 2);
+        let DisplayBody::Information(info) = &presentation.rows[1].body else {
+            panic!("tool")
+        };
+        assert_eq!(info.state, Some(minipi_domain::ActivityState::Succeeded));
+    });
+    raw["stream"]["sequence"] = json!(4);
+    raw["stream"]["messages"][0]["canonicalId"] = json!("task-record");
+    raw["stream"]["messages"][1]["canonicalId"] = json!("call-record");
+    raw["stream"]["messages"][2]["canonicalId"] = json!("result-record");
+    raw["history"] = json!({
+        "version":1,"sessionId":"child","leafId":"result-record",
+        "entries":[
+            {"type":"message","id":"task-record","parentId":null,"message":{"role":"user","content":raw["stream"]["messages"][0]["text"]}},
+            {"type":"message","id":"call-record","parentId":"task-record","message":{"role":"assistant","content":raw["stream"]["messages"][1]["content"]}},
+            {"type":"message","id":"result-record","parentId":"call-record","message":{"role":"toolResult","toolCallId":"mounted-call","toolName":"bash","content":[{"type":"text","text":"final output"}]}}
+        ],
+        "truncated":{"earlier":false,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0},"error":null
+    });
+    publish(&mut source, &raw, cx);
+    let (final_key, final_group) = transcript.read_with(cx, |view, _| {
+        assert_eq!(view.retained_history().len(), 3);
+        let state = view.transcript_state();
+        let presentation = state.presentation.borrow();
+        assert_eq!(
+            presentation.rows.len(),
+            2,
+            "canonical handoff must not duplicate live records"
+        );
+        let DisplayBody::Information(info) = &presentation.rows[1].body else {
+            panic!("tool")
+        };
+        assert_eq!(info.state, Some(minipi_domain::ActivityState::Succeeded));
+        let output: Vec<_> = info
+            .sections
+            .iter()
+            .filter(|section| section.kind == minipi_ui_message::presentation::SectionKind::Output)
+            .flat_map(|section| {
+                section
+                    .contents
+                    .iter()
+                    .map(|content| content.text.to_string())
+            })
+            .collect();
+        assert_eq!(output, vec!["final output"]);
+        let group = state
+            .activity_groups
+            .borrow()
+            .headers
+            .iter()
+            .find(|(_, group)| group.range.contains(&1))
+            .map(|(key, _)| key.disclosure());
+        (presentation.rows[1].key.disclosure(), group)
+    });
+    if let Some(group) = final_group {
+        let collapsed =
+            cx.update(|window, _| window.try_find(format!("{final_key}-header")).is_none());
+        if collapsed {
+            cx.update(|window, cx| window.click(format!("{group}-header"), cx));
+            draw(cx);
+        }
+    }
+    cx.update(|window, _| {
+        assert!(
+            window
+                .within(final_key)
+                .find("session-detail-summary")
+                .visible()
+        );
+    });
+    assert!(
+        source.backend.try_next().is_none(),
+        "resource publications do not request Refresh"
+    );
 }

@@ -1,10 +1,12 @@
-use super::*;
-use crate::domain::SessionId;
+use std::time::{Duration, Instant};
+
 use notify::{
     EventKind,
     event::{AccessKind, Flag, ModifyKind},
 };
-use std::time::{Duration, Instant};
+
+use super::*;
+use crate::domain::SessionId;
 
 fn deliver(watch: &HistoryWatch, event: notify::Result<Event>) {
     signal(

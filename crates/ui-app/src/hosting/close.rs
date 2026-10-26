@@ -1,11 +1,12 @@
 //! Original owner outcomes resolve original framework requests only.
-use crate::app::AppView;
-use crate::hosting::SessionClose;
+use std::time::Instant;
+
 use gpui_kit::{Context, Window};
 use minipi_ui_framework::CloseResolution;
 use minipi_ui_sessions::{CloseDecisionStatus, CloseIntentKey};
 use minipi_ui_terminal::runtime::TerminalRuntime;
-use std::time::Instant;
+
+use crate::{app::AppView, hosting::SessionClose};
 
 impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
     pub(crate) fn poll_hosting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -320,19 +321,22 @@ impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
     }
 
     fn sync_subagents_launcher(&mut self, cx: &mut Context<Self>) {
-        let title = self.navigator.as_ref().map(|navigator| {
+        let chrome = self.navigator.as_ref().map(|navigator| {
             let navigator = navigator.read(cx);
             navigator
                 .active_workspace()
                 .and_then(|id| {
-                    navigator
-                        .projects()
-                        .iter()
-                        .flat_map(|project| &project.workspaces)
-                        .find(|workspace| &workspace.id == id)
+                    navigator.projects().iter().find_map(|project| {
+                        project
+                            .workspaces
+                            .iter()
+                            .find(|workspace| &workspace.id == id)
+                            .map(|workspace| {
+                                (Some(project.display_name.clone()), workspace.name.clone())
+                            })
+                    })
                 })
-                .map_or("MiniPi", |workspace| workspace.name.as_str())
-                .to_owned()
+                .unwrap_or_else(|| (None, "MiniPi".to_owned()))
         });
         let launcher = self
             .selected
@@ -341,7 +345,8 @@ impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
         self.shell.update(cx, |shell, cx| {
             // The window navigator is hydrated from the registry on selection
             // and rename. Retained feature-local navigators can be stale.
-            if let Some(title) = title {
+            if let Some((project, title)) = chrome {
+                shell.set_chrome_project(project.map(Into::into), cx);
                 shell.set_chrome_title(title.into(), cx);
             }
             shell.set_subagents_launcher(launcher, cx);

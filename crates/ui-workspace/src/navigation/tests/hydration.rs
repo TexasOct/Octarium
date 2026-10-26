@@ -1,14 +1,82 @@
 //! Hydration keeps the retained entity, row order and captured intent ids.
-use crate::navigation::{
-    NavigationIntent, NavigationLabels, NavigationRenameTarget, Navigator, ProjectRow, WorkspaceRow,
-};
+
+#[gpui_kit::test]
+fn long_navigation_labels_keep_icon_and_action_lanes_at_narrow_zoom(cx: &mut TestAppContext) {
+    use gpui_kit::{component::Theme, px, size, test::TestWindowExt as _};
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        minipi_ui_theme::register_themes(cx);
+    });
+    let project =
+        ProjectId::from_persisted_path(std::path::Path::new("/tmp/long-project")).unwrap();
+    let workspace = WorkspaceId::parse("long-workspace").unwrap();
+    let name = "A deliberately long project or workspace name that must remain accessible";
+    let id = project.clone();
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        let navigator = cx.new(|_| {
+            Navigator::new(
+                vec![ProjectRow {
+                    id,
+                    display_name: name.into(),
+                    workspaces: vec![WorkspaceRow {
+                        id: workspace,
+                        name: name.into(),
+                    }],
+                }],
+                None,
+            )
+        });
+        gpui_kit::component::Root::new(navigator, window, cx)
+    });
+    cx.simulate_resize(size(px(280.), px(640.)));
+    for rem in [16., 20.] {
+        cx.update(|window, cx| {
+            Theme::update(cx, |theme| theme.font_size = px(rem));
+            window.render_frame(cx);
+            window.render_frame(cx);
+            for (icon, label, action) in [
+                (
+                    format!("project-icon-{}", project.as_str()),
+                    format!("project-label-{}", project.as_str()),
+                    format!("new-workspace-{}", project.as_str()),
+                ),
+                (
+                    "workspace-icon-long-workspace".into(),
+                    "workspace-label-long-workspace".into(),
+                    "workspace-menu-long-workspace".into(),
+                ),
+            ] {
+                let icon = window.find(icon).bounds();
+                let node = window.find(label);
+                assert_eq!(node.label(), Some(name));
+                let label = node.bounds();
+                let action = window.find(action).bounds();
+                assert_eq!(icon.size.width, px(rem));
+                assert!(icon.right() <= label.left());
+                assert!(label.right() <= action.left());
+                assert!(action.right() <= px(280.));
+            }
+            assert_eq!(
+                window
+                    .find(format!("project-workspace-count-{}", project.as_str()))
+                    .label(),
+                Some("1")
+            );
+        });
+    }
+}
 use gpui_kit::{AppContext as _, TestAppContext};
 use minipi_domain::workspace::{ProjectId, WorkspaceId};
 
+use crate::navigation::{
+    NavigationIntent, NavigationLabels, NavigationRenameTarget, Navigator, ProjectRow, WorkspaceRow,
+};
+
 #[gpui_kit::test]
 fn mounted_rows_and_open_menu_capture_ids_across_hydration(cx: &mut TestAppContext) {
-    use gpui_kit::test::TestWindowExt as _;
     use std::{cell::RefCell, rc::Rc};
+
+    use gpui_kit::test::TestWindowExt as _;
     cx.update(gpui_kit::init);
     let project = ProjectId::from_persisted_path(std::path::Path::new("/tmp/project-a")).unwrap();
     let first = WorkspaceId::parse("first").unwrap();

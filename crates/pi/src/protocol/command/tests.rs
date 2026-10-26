@@ -1,6 +1,7 @@
+use serde_json::json;
+
 use super::{PiCommand, PiRequest, StreamingBehavior};
 use crate::protocol::ThinkingLevel;
-use serde_json::json;
 
 #[test]
 fn commands_match_existing_wire_shapes() {

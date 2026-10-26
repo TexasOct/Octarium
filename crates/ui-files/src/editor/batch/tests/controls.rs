@@ -1,17 +1,20 @@
 //! Typed UI-port fixtures; canonical Backend policy remains tested by Desktop.
-use crate::client::{
-    DraftCapture, DraftPersisted, EditorEffect, EditorRead, EditorStatus, FileIntent, FileJob,
-    FilePolicy, Wake,
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
-use crate::client::{DraftDeliveryScope, DraftRestoreTicket, RestoredText};
-use crate::editor::batch::{DraftBatch, RetainedEditor};
+
 use gpui_kit::{
     AppContext as _, Context, Entity, IntoElement, Render, TestAppContext, Window, div,
 };
 use minipi_domain::workspace::{WorkspaceFileId, WorkspaceId};
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, AtomicUsize, Ordering},
+
+use crate::{
+    client::{
+        DraftCapture, DraftDeliveryScope, DraftPersisted, DraftRestoreTicket, EditorEffect,
+        EditorRead, EditorStatus, FileIntent, FileJob, FilePolicy, RestoredText, Wake,
+    },
+    editor::batch::{DraftBatch, RetainedEditor},
 };
 
 #[derive(Default)]

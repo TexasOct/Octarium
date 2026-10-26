@@ -1,14 +1,16 @@
-use super::{DocumentUpdates, OBSERVATIONS, Observation};
-use gpui_kit::base::markdown_ast::Node;
-use gpui_kit::base::{SelectionFormat, TextView, TextViewState};
-use gpui_kit::component::StyledExt as _;
-use gpui_kit::test::TestWindowExt as _;
+use std::{cell::RefCell, rc::Rc, sync::Arc};
+
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     Render, SharedString, Styled as _, TestAppContext, TestSupportExt as _, VisualTestContext,
-    Window, div, point, px,
+    Window,
+    base::{SelectionFormat, TextView, TextViewState, markdown_ast::Node},
+    component::StyledExt as _,
+    div, point, px,
+    test::TestWindowExt as _,
 };
-use std::{cell::RefCell, rc::Rc, sync::Arc};
+
+use super::{DocumentUpdates, OBSERVATIONS, Observation};
 
 #[test]
 fn stable_and_equal_buffers_skip_definition_work() {

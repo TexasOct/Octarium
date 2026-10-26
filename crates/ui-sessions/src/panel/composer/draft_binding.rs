@@ -1,7 +1,6 @@
 //! Exact text synchronization; payload admission and image ownership stay with callers.
 
-use minipi_domain::ConversationDrafts;
-use minipi_domain::session::PromptImage;
+use minipi_domain::{ConversationDrafts, session::PromptImage};
 
 use super::DraftSlot;
 

@@ -1,23 +1,29 @@
 //! Isolated tests for the versioned split client/backend store and migration.
 
-use std::fs;
-use std::path::Path;
+use std::{fs, path::Path};
 
+use minipi_api::BackendId;
+use minipi_domain::{
+    settings::appearance::{AppearancePreference, ThemePreset},
+    workspace::WorkspaceDefinition,
+};
 use tempfile::tempdir;
 
 use super::*;
-use crate::domain::SessionId;
-use crate::domain::workspace::{ProjectId, ProjectMetadata, WorkspaceId};
-use crate::persistence::drafts::{DraftSourceState, FileDraft};
-use crate::persistence::{
-    BackendStateV1, DraftScope, GenerationDraftStore, MigrationError, MigrationOutcome,
-    MigrationRequest, SplitStorePaths, load_activation, migrate, paths_for_metadata_store,
-    plan_generation, read_generation, valid_generation_name, valid_workspace_reference,
+use crate::{
+    domain::{
+        SessionId,
+        workspace::{ProjectId, ProjectMetadata, WorkspaceId},
+    },
+    persistence::{
+        BackendStateV1, DraftScope, GenerationDraftStore, MigrationError, MigrationOutcome,
+        MigrationRequest, SplitStorePaths,
+        drafts::{DraftSourceState, FileDraft},
+        load_activation, migrate, paths_for_metadata_store, plan_generation, read_generation,
+        valid_generation_name, valid_workspace_reference,
+    },
+    workspaces::dock::WorkspaceSnapshot,
 };
-use crate::workspaces::dock::WorkspaceSnapshot;
-use minipi_api::BackendId;
-use minipi_domain::settings::appearance::{AppearancePreference, ThemePreset};
-use minipi_domain::workspace::WorkspaceDefinition;
 
 fn backend_id() -> BackendId {
     BackendId::parse("local-test-backend").unwrap()

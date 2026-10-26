@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="zh-CN" data-design="quiet" data-appearance="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>MiniPi · 工作台设计研究</title>
+  <link rel="stylesheet" href="preview.css">
+  <link rel="stylesheet" href="quiet.css">
+  <script src="preview.js" defer></script>
+</head>
+<body>
+  <header class="preview-bar" aria-label="设计预览控制台">
+    <div class="preview-brand"><span class="lab-mark">m<span> / </span>p</span><div><strong>MiniPi <span>Design studies</span></strong><small>交互原型 · 全部内容为示例数据</small></div></div>
+    <div class="design-switch" role="group" aria-label="设计方案">
+      <button data-design-choice="graphite" aria-pressed="false"><span>01</span> Graphite<small>精密工作台</small></button>
+      <button data-design-choice="paper" aria-pressed="false"><span>02</span> Paper<small>编辑室</small></button>
+      <button data-design-choice="studio" aria-pressed="false"><span>03</span> Studio<small>分层画布</small></button>
+      <button data-design-choice="quiet" aria-pressed="true"><span>04</span> Quiet<small>清晰对话</small></button>
+    </div>
+    <div class="preview-tools">
+      <span class="accent-label">强调色</span>
+      <div class="swatches" role="group" aria-label="强调色预设">
+        <button class="swatch" data-accent="#7498ee" style="--swatch:#7498ee" aria-label="蓝色" aria-pressed="true"></button>
+        <button class="swatch" data-accent="#9a83d8" style="--swatch:#9a83d8" aria-label="紫色" aria-pressed="false"></button>
+        <button class="swatch" data-accent="#4a9b82" style="--swatch:#4a9b82" aria-label="青绿色" aria-pressed="false"></button>
+        <button class="swatch" data-accent="#c88c45" style="--swatch:#c88c45" aria-label="琥珀色" aria-pressed="false"></button>
+        <button class="swatch" data-accent="#c4778c" style="--swatch:#c4778c" aria-label="玫瑰色" aria-pressed="false"></button>
+      </div>
+      <label class="custom-accent" title="自定义强调色"><input id="accent-picker" type="color" value="#7498ee" aria-label="自定义强调色"><span data-icon="sliders"></span></label>
+      <button class="preview-icon appearance-toggle quiet-only" id="quiet-appearance" aria-label="切换到深色外观" aria-pressed="false" title="切换明暗外观"><span data-icon="monitor"></span><span id="appearance-label">浅色</span></button>
+      <button class="preview-icon" id="design-notes" aria-label="查看方案说明" title="方案说明"><span data-icon="info"></span></button>
+      <button class="preview-icon" id="focus-preview" aria-label="专注预览，隐藏设计控制台" title="专注预览"><span data-icon="maximize"></span></button>
+    </div>
+  </header>
+  <button id="restore-preview" class="restore-preview" hidden><span data-icon="sliders"></span> 返回方案切换</button>
+
+  <main class="app-frame" id="app" aria-label="MiniPi 工作台原型">
+    <header class="window-bar">
+      <div class="window-brand"><div class="window-dots" aria-hidden="true"><i></i><i></i><i></i></div><span class="app-wordmark">minipi<span class="wordmark-dot">.</span></span></div>
+      <div class="workspace-path"><button class="icon-button" id="toggle-nav" aria-label="隐藏项目导航" aria-expanded="true" title="项目导航"><span data-icon="sidebar"></span></button><span class="path-project">minipi-ui</span><span class="path-slash">/</span><strong class="current-workspace">自我迭代</strong><span class="branch-label"><span data-icon="branch"></span> main</span></div>
+      <div class="window-actions"><span class="local-status"><i class="status-dot"></i> 本地工作区</span><span class="prototype-note quiet-only">交互预览 · 示例数据</span><button class="icon-button" id="toggle-split" aria-label="切换为单栏会话" aria-pressed="true" title="单栏 / 双栏"><span data-icon="columns"></span></button><button class="icon-button" id="toggle-inspector" aria-label="隐藏辅助面板" aria-expanded="true" title="文件与子代理"><span data-icon="panel"></span></button></div>
+    </header>
+
+    <div class="workbench">
+      <nav class="studio-rail" aria-label="快捷工具">
+        <div class="rail-logo" aria-hidden="true">m</div>
+        <button class="icon-button rail-active" data-command="navigation" aria-label="显示项目导航" title="项目"><span data-icon="folder"></span></button>
+        <button class="icon-button" data-command="search" aria-label="搜索会话" title="搜索会话"><span data-icon="search"></span></button>
+        <button class="icon-button" data-command="files" aria-label="打开文件面板" title="文件"><span data-icon="file"></span></button>
+        <button class="icon-button" data-command="agents" aria-label="打开子代理面板" title="子代理"><span data-icon="agent"></span></button>
+        <div class="rail-spacer"></div><button class="icon-button" data-command="settings" aria-label="打开外观设置" title="外观"><span data-icon="settings"></span></button>
+      </nav>
+      <aside class="navigation" id="navigation" aria-label="项目与工作区">
+        <div class="nav-top"><span class="section-label">工作空间</span><button class="icon-button" data-command="new-project" aria-label="新建项目" title="新建项目"><span data-icon="plus"></span></button></div>
+        <button class="search-button" data-command="search"><span data-icon="search"></span><span>搜索会话</span><kbd>⌘ K</kbd></button>
+        <div class="nav-projects" id="project-list"></div>
+        <div class="nav-bottom"><div class="workspace-note"><span data-icon="monitor"></span><div><strong>在自己的节奏里</strong><span>所有工作，都在这里</span></div></div><button class="settings-button" data-command="settings"><span data-icon="settings"></span><span>外观设置</span><span class="settings-shortcut">↗</span></button><div class="nav-version"><span>MiniPi</span><span>本地预览</span></div></div>
+      </aside>
+
+      <section class="workspace" aria-label="会话工作区">
+        <div class="workspace-heading"><div><span class="eyebrow">你的工作，保持连贯</span><h1 class="current-workspace">自我迭代</h1></div><div class="workspace-heading-meta"><span>2 个会话视图</span><button class="quiet-button" data-command="new-session"><span data-icon="plus"></span> 新会话</button></div></div>
+        <div class="mobile-pane-switch" role="group" aria-label="当前会话栏"><button data-mobile-pane="0" aria-pressed="true">会话一 · UI 整理</button><button data-mobile-pane="1" aria-pressed="false">会话二 · pi-crew 适配</button></div>
+        <div class="pane-layout" id="pane-layout">
+          <section class="conversation-pane" data-pane="0" aria-label="会话一">
+            <header class="pane-tabs-bar"><div class="pane-tabs" id="tabs-0" role="tablist" aria-label="会话一标签"></div><button class="icon-button add-tab" data-new-pane="0" aria-label="在会话一新建标签" title="新会话"><span data-icon="plus"></span></button><button class="icon-button quiet-only" data-session-info="0" aria-label="会话一信息" title="会话信息"><span data-icon="more"></span></button></header>
+            <div class="pane-subheader"><span class="session-caption" id="caption-0"></span><button class="icon-button" data-session-info="0" aria-label="会话一信息" title="会话信息"><span data-icon="more"></span></button></div>
+            <div class="chat-scroll" id="messages-0" role="tabpanel" tabindex="0"></div>
+            <div class="composer-area">
+              <div class="execution-status" id="execution-0"></div>
+              <form class="composer" data-composer="0">
+                <label class="sr-only" for="draft-0">发送给会话一的消息</label>
+                <textarea id="draft-0" rows="2" placeholder="继续这个想法，或描述下一步…"></textarea>
+                <div class="attachment-list" id="attachments-0"></div><div class="queued-messages" id="queue-0"></div>
+                <div class="composer-toolbar">
+                  <div class="composer-options">
+                    <label class="icon-button attachment-button" title="添加附件"><input type="file" data-file-input="0" multiple aria-label="为会话一添加附件"><span data-icon="paperclip"></span></label>
+                    <span class="model-symbol" data-icon="spark"></span><select data-model="0" aria-label="会话一模型"><option>GPT-6.1 Sol</option><option>本地模型（示例）</option></select>
+                    <span class="composer-divider"></span><span class="thinking-label quiet-only">思考</span><select data-thinking="0" aria-label="会话一思考强度"><option>极高</option><option>高</option><option>中</option></select>
+                  </div>
+                  <div class="composer-commit">
+                    <button class="context-button quiet-only" type="button" data-context="0" aria-label="查看会话一上下文用量：28%" title="上下文用量"><span data-icon="context"></span>28%</button>
+                    <button class="icon-button stop-button" type="button" data-stop="0" aria-label="停止会话一的模拟任务" title="停止"><span data-icon="stop"></span></button>
+                    <button class="send-button" type="submit" aria-label="发送到会话一" title="发送 · ⌘ Enter"><span data-icon="arrow-up"></span></button>
+                  </div>
+                </div>
+              </form>
+              <div class="composer-footnote"><span>⌘ Enter 发送 <span class="footnote-separator">·</span> Shift Enter 换行</span><span class="context-usage"><span data-icon="context"></span> 28%</span></div>
+            </div>
+          </section>
+          <div class="pane-resizer" id="pane-resizer" role="separator" aria-label="调整两栏会话宽度" aria-orientation="vertical" aria-valuemin="35" aria-valuemax="65" aria-valuenow="50" tabindex="0"><span></span></div>
+          <section class="conversation-pane" data-pane="1" aria-label="会话二">
+            <header class="pane-tabs-bar"><div class="pane-tabs" id="tabs-1" role="tablist" aria-label="会话二标签"></div><button class="icon-button add-tab" data-new-pane="1" aria-label="在会话二新建标签" title="新会话"><span data-icon="plus"></span></button><button class="icon-button quiet-only" data-session-info="1" aria-label="会话二信息" title="会话信息"><span data-icon="more"></span></button></header>
+            <div class="pane-subheader"><span class="session-caption" id="caption-1"></span><button class="icon-button" data-session-info="1" aria-label="会话二信息" title="会话信息"><span data-icon="more"></span></button></div>
+            <div class="chat-scroll" id="messages-1" role="tabpanel" tabindex="0"></div>
+            <div class="composer-area">
+              <div class="execution-status" id="execution-1"></div>
+              <form class="composer" data-composer="1">
+                <label class="sr-only" for="draft-1">发送给会话二的消息</label>
+                <textarea id="draft-1" rows="2" placeholder="发送消息，继续一起解决…"></textarea>
+                <div class="attachment-list" id="attachments-1"></div><div class="queued-messages" id="queue-1"></div>
+                <div class="composer-toolbar">
+                  <div class="composer-options">
+                    <label class="icon-button attachment-button" title="添加附件"><input type="file" data-file-input="1" multiple aria-label="为会话二添加附件"><span data-icon="paperclip"></span></label>
+                    <span class="model-symbol" data-icon="spark"></span><select data-model="1" aria-label="会话二模型"><option>GPT-6.1 Sol</option><option>本地模型（示例）</option></select>
+                    <span class="composer-divider"></span><span class="thinking-label quiet-only">思考</span><select data-thinking="1" aria-label="会话二思考强度"><option>极高</option><option>高</option><option>中</option></select>
+                  </div>
+                  <div class="composer-commit">
+                    <button class="context-button quiet-only" type="button" data-context="1" aria-label="查看会话二上下文用量：16%" title="上下文用量"><span data-icon="context"></span>16%</button>
+                    <button class="icon-button stop-button" type="button" data-stop="1" aria-label="停止会话二的模拟任务" title="停止" hidden><span data-icon="stop"></span></button>
+                    <button class="send-button" type="submit" aria-label="发送到会话二" title="发送 · ⌘ Enter"><span data-icon="arrow-up"></span></button>
+                  </div>
+                </div>
+              </form>
+              <div class="composer-footnote"><span>⌘ Enter 发送 <span class="footnote-separator">·</span> Shift Enter 换行</span><span class="context-usage"><span data-icon="context"></span> 16%</span></div>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <aside class="inspector" id="inspector" aria-label="文件与子代理">
+        <header class="inspector-header"><div class="inspector-tabs" role="tablist" aria-label="辅助工具"><button data-inspector="files" role="tab" aria-selected="false" aria-controls="inspector-body" id="inspector-files"><span data-icon="file"></span> 文件</button><button data-inspector="agents" role="tab" aria-selected="true" aria-controls="inspector-body" id="inspector-agents"><span data-icon="agent"></span> 子代理 <span class="tiny-count">3</span></button></div><button class="icon-button" id="close-inspector" aria-label="关闭辅助面板"><span data-icon="x"></span></button></header>
+        <div class="inspector-body" id="inspector-body" role="tabpanel"></div>
+        <footer class="inspector-footer"><span class="status-dot"></span><span>预览数据 · 不连接运行时</span></footer>
+      </aside>
+    </div>
+    <footer class="status-bar"><span><span data-icon="branch"></span> main <span class="status-separator">/</span> <span class="path-project">minipi-ui</span></span><span class="status-middle">专注于正在发生的工作</span><span><span class="status-dot"></span> 交互原型 <span class="status-separator">·</span> <span id="design-status">Graphite</span></span></footer>
+  </main>
+
+  <dialog id="modal" aria-labelledby="modal-title"><form method="dialog" class="dialog-shell" id="dialog-form"><header><div><span class="eyebrow" id="modal-eyebrow">MiniPi</span><h2 id="modal-title"></h2></div><button type="button" class="icon-button" id="close-modal" aria-label="关闭弹窗"><span data-icon="x"></span></button></header><div id="modal-body"></div><footer id="modal-footer"></footer></form></dialog>
+  <div id="announcement" class="sr-only" role="status" aria-live="polite"></div>
+  <div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>

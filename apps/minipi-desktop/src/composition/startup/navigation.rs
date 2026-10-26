@@ -1,8 +1,9 @@
 //! Background-only navigator registration, rename and retained owner acquisition.
-use super::*;
 use minipi_domain::workspace::*;
 use minipi_ui_app::client::{ClientPreferencesWriter as _, Navigation, NavigationOperation};
 use minipi_ui_workspace::navigation::NavigationRenameTarget;
+
+use super::*;
 
 impl NativeStartupResources {
     pub(crate) fn refresh_navigation_view(&mut self) {

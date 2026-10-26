@@ -1,16 +1,14 @@
-use super::{
-    AnyElement, Context, ExtensionMethod, IconName, Instant, IntoElement, MaterialTokens, Value,
-    Window, div, json, theme,
-};
-use super::{SessionNotice, SessionPanel};
-use crate::i18n::message::{MessageId, UiText, UiValue};
-
-use gpui_kit::component::StyledExt as _;
-use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::{
     InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
     TestSupportExt as _,
+    component::{StyledExt as _, button::ButtonVariants as _},
 };
+
+use super::{
+    AnyElement, Context, ExtensionMethod, IconName, Instant, IntoElement, MaterialTokens,
+    SessionNotice, SessionPanel, Value, Window, div, json, theme,
+};
+use crate::i18n::message::{MessageId, UiText, UiValue};
 
 impl SessionPanel {
     /// Rebinds the dialog entities to this session's current extension request.
@@ -60,29 +58,35 @@ impl SessionPanel {
                 .conversation()
                 .and_then(|conversation| conversation.pending_extension_request.as_ref()),
         ) {
-            self.notice = Some(SessionNotice::warning(UiText::message(
-                MessageId::SessionExtensionStale,
-            )));
-            cx.notify();
+            self.set_notice(
+                Some(SessionNotice::warning(UiText::message(
+                    MessageId::SessionExtensionStale,
+                ))),
+                cx,
+            );
             return;
         }
         let Some(sink) = self.extension_sink.clone() else {
-            self.notice = Some(SessionNotice::warning(UiText::message(
-                MessageId::SessionExtensionDisconnected,
-            )));
-            cx.notify();
+            self.set_notice(
+                Some(SessionNotice::warning(UiText::message(
+                    MessageId::SessionExtensionDisconnected,
+                ))),
+                cx,
+            );
             return;
         };
         let accepted = sink(&self.session_id, value, cx);
         self.extension_binding.answer_result(request_id, accepted);
         if accepted {
-            self.notice = None;
+            self.set_notice(None, cx);
         } else {
-            self.notice = Some(SessionNotice::error(UiText::message(
-                MessageId::SessionExtensionRefused,
-            )));
+            self.set_notice(
+                Some(SessionNotice::error(UiText::message(
+                    MessageId::SessionExtensionRefused,
+                ))),
+                cx,
+            );
         }
-        cx.notify();
     }
 
     /// Fire-and-forget `setWidget` payloads, shown as read-only cards.

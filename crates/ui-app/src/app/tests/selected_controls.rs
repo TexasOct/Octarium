@@ -1,11 +1,10 @@
 //! Root routing fixture; registration is a spy, not canonical persistence proof.
-use crate::app::*;
-use crate::client::*;
-use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext, ParentElement, Styled, TestAppContext, div};
-use minipi_api::identity::ResourceKey;
-use minipi_api::*;
 use std::sync::{Arc, Mutex};
+
+use gpui_kit::{AppContext, ParentElement, Styled, TestAppContext, div, test::TestWindowExt as _};
+use minipi_api::{identity::ResourceKey, *};
+
+use crate::{app::*, client::*};
 mod file_controls;
 
 struct Controlled(ServiceId);
@@ -2177,8 +2176,9 @@ fn retired_targets_are_inert_and_same_key_restore_requires_original_current_slot
 fn saved_terminal_adopts_original_request_without_moving_active_tab_or_focus(
     cx: &mut TestAppContext,
 ) {
-    use gpui_kit::Focusable as _;
     use std::sync::atomic::Ordering::SeqCst;
+
+    use gpui_kit::Focusable as _;
     let runtime = terminal_runtime();
     let (root, spy, cx) = mounted_app(cx, ClosingBackend::new(false), Some(runtime.clone()));
     let id = minipi_domain::workspace::WorkspaceTerminalId::parse("restored-terminal").unwrap();
@@ -3928,9 +3928,10 @@ fn retirement_direct_pending_accepted_keeps_new_instance_after_late_receipt(
 }
 
 fn navigator_removal_case(cx: &mut TestAppContext, remove_project: bool, failure: Option<bool>) {
+    use std::rc::Rc;
+
     use minipi_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
     use minipi_ui_workspace::navigation::{Navigator, ProjectRow, WorkspaceRow};
-    use std::rc::Rc;
     let backend = ClosingBackend::new(false);
     let (root, _, spy, mut visual) = mounted_native_app(cx, backend, None);
     spy.lock().unwrap().navigation_removal_failure = failure;

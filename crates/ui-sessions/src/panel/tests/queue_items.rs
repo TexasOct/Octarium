@@ -1,9 +1,10 @@
+use gpui_kit::test::TestWindowExt as _;
+
 use super::{
     Cell, ConversationPhase, Rc, RefCell, RuntimeState, TestAppContext, activate, focus_composer,
     paint, setup, setup_source, visible_draft,
 };
 use crate::controller::{QueueAction, QueueCard, QueueTarget};
-use gpui_kit::test::TestWindowExt as _;
 
 #[gpui_kit::test]
 fn many_cards_scroll_without_displacing_editor_send_or_stop(cx: &mut TestAppContext) {

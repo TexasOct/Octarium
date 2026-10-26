@@ -2,13 +2,15 @@
 
 use std::fs;
 
+use minipi_api::BackendId;
+use minipi_domain::{
+    SessionId,
+    workspace::{WorkspaceDefinition, WorkspaceId},
+};
 use tempfile::tempdir;
 
 use super::WorkspaceRegistryAdapter;
 use crate::persistence::{DraftStore, SplitStorePaths, UiMetadataStore};
-use minipi_api::BackendId;
-use minipi_domain::SessionId;
-use minipi_domain::workspace::{WorkspaceDefinition, WorkspaceId};
 
 fn backend_id() -> BackendId {
     BackendId::parse("local-registry").unwrap()

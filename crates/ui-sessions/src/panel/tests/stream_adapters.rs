@@ -1,7 +1,9 @@
 //! Legacy backend fixtures enter stream tests through host-side adapters only.
-use crate::panel::presentation::{DisplayRow, Presentation};
-use crate::sessions::SessionResource;
-use crate::transcript_input::{TranscriptRead, TranscriptRevision};
+use crate::{
+    panel::presentation::{DisplayRow, Presentation},
+    sessions::SessionResource,
+    transcript_input::{TranscriptRead, TranscriptRevision},
+};
 
 pub(crate) trait LegacyTranscriptRead<'a> {
     fn from_legacy(resource: &'a SessionResource) -> Self;

@@ -4,22 +4,24 @@ pub(crate) mod placeholder;
 pub(crate) mod restore;
 pub(crate) mod skin;
 pub(crate) mod strip;
-pub use empty::center_placeholder_card;
+use std::sync::Arc;
 
-use crate::close::{CloseProtocol, Target};
+pub use empty::center_placeholder_card;
+use gpui_kit::{
+    AnyView, App, AppContext as _, Entity, SharedString, Window,
+    component::dock::{DockArea, DockAreaState, DockPlacement, InsertTarget, NodeId, PaneRef},
+};
+use minipi_domain::workspace::DOCK_STATE_VERSION;
+use skin::HostedTabRow;
+use strip::DockTabStrip;
+
 use crate::{
     CloseRequest, CloseResolution, CloseSink, DockActions, MaterialDockSkin, PanelKey,
     PanelPresentation, PanelRegistration, PanelRegistry, RestoreOutcome, RestoreReport,
-    RestoreRequest, panel,
+    RestoreRequest,
+    close::{CloseProtocol, Target},
+    panel,
 };
-use gpui_kit::component::dock::{
-    DockArea, DockAreaState, DockPlacement, InsertTarget, NodeId, PaneRef,
-};
-use gpui_kit::{AnyView, App, AppContext as _, Entity, SharedString, Window};
-use minipi_domain::workspace::DOCK_STATE_VERSION;
-use skin::HostedTabRow;
-use std::sync::Arc;
-use strip::DockTabStrip;
 
 /// Resource acquisition, dirty decisions and final settlement stay caller-owned.
 pub struct DockHost {

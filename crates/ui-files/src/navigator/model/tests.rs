@@ -1,11 +1,12 @@
 use std::path::PathBuf;
 
-use super::{FileNodeState, FilesTreeModel, FilesTreePath};
-use crate::navigator::projection::{
-    TreeProjectionKey, TreeProjectionKind, TreeProjectionModel as _,
-};
-use crate::ports::{WorkspaceError, WorkspaceNode};
 use minipi_domain::workspace::{WorkspaceFileId, WorkspaceId};
+
+use super::{FileNodeState, FilesTreeModel, FilesTreePath};
+use crate::{
+    navigator::projection::{TreeProjectionKey, TreeProjectionKind, TreeProjectionModel as _},
+    ports::{WorkspaceError, WorkspaceNode},
+};
 
 fn workspace_id() -> WorkspaceId {
     WorkspaceId::new()
@@ -51,8 +52,7 @@ fn file(path: &str) -> WorkspaceNode {
 /// such a name to exist.
 #[cfg(unix)]
 fn unsupported_file(relative: &[u8]) -> WorkspaceNode {
-    use std::ffi::OsString;
-    use std::os::unix::ffi::OsStringExt as _;
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt as _};
 
     let relative_path = PathBuf::from(OsString::from_vec(relative.to_vec()));
     assert!(

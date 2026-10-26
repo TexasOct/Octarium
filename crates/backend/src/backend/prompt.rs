@@ -1,18 +1,26 @@
 //! Original API observers for the runtime host's single unsent prompt slot.
 use std::time::{Duration, Instant};
 
-use minipi_api::commands::{DeliveryReceipt, PromptMode};
-use minipi_api::identity::SessionKey;
-use minipi_api::requests::{RequestPhase, RetainedOutcome};
-use minipi_api::{BackendError, CommandResult, ErrorCode};
+use minipi_api::{
+    BackendError, CommandResult, ErrorCode,
+    commands::{DeliveryReceipt, PromptMode},
+    identity::SessionKey,
+    requests::{RequestPhase, RetainedOutcome},
+};
 
-use super::opening::session_error;
-use super::session::{composer_for, feedback_error};
-use super::{CommandCompletion, LocalBackendWorker};
-use crate::domain::SessionId;
-use crate::sessions::SettingsFailureKind;
-use crate::sessions::resource::ClosePhase;
-use crate::sessions::service::{ExecutionFeedback, PromptFailure, RuntimeAdapter};
+use super::{
+    CommandCompletion, LocalBackendWorker,
+    opening::session_error,
+    session::{composer_for, feedback_error},
+};
+use crate::{
+    domain::SessionId,
+    sessions::{
+        SettingsFailureKind,
+        resource::ClosePhase,
+        service::{ExecutionFeedback, PromptFailure, RuntimeAdapter},
+    },
+};
 
 pub(super) struct PendingPrompt {
     key: SessionKey,

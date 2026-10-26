@@ -1,0 +1,166 @@
+use minipi_domain::session::activity::ActivityTiming;
+
+use super::*;
+
+fn start(id: &str) -> PiEvent {
+    PiEvent::ToolStart {
+        tool_call_id: id.into(),
+        tool_name: "bash".into(),
+        args: json!({}),
+    }
+}
+
+fn end(id: &str, failed: bool) -> PiEvent {
+    PiEvent::ToolEnd {
+        tool_call_id: id.into(),
+        tool_name: "bash".into(),
+        result: json!({}),
+        is_error: failed,
+    }
+}
+
+#[test]
+fn tool_timing_running_duplicate_start_end_and_failed_result_are_monotonic() {
+    for failed in [false, true] {
+        let mut session = resource("timed");
+        session.attach_runtime(1).unwrap();
+        let now = Instant::now();
+        session.apply_pi_event_at(start("a"), now);
+        session.apply_pi_event_at(start("a"), now + Duration::from_secs(2));
+        assert_eq!(
+            session.conversation().tool_timings["a"].timing,
+            ActivityTiming::Running { started_at: now }
+        );
+        // The retained observation is cloned, not mutated by a ticking clock.
+        let snapshot =
+            crate::domain::session::projection::ConversationSnapshot::from(session.conversation());
+        assert_eq!(snapshot.tool_timings, session.conversation().tool_timings);
+        session.apply_pi_event_at(end("a", failed), now + Duration::from_secs(5));
+        session.apply_pi_event_at(end("a", failed), now + Duration::from_secs(9));
+        assert_eq!(
+            session.conversation().tool_timings["a"].timing,
+            ActivityTiming::Completed {
+                elapsed: Duration::from_secs(5)
+            }
+        );
+        assert_eq!(
+            session.conversation().activities["a"].state,
+            if failed {
+                crate::domain::ActivityState::Failed
+            } else {
+                crate::domain::ActivityState::Succeeded
+            }
+        );
+        session.apply_pi_event_at(start("a"), now + Duration::from_secs(10));
+        assert!(!session.conversation().tool_timings.contains_key("a"));
+    }
+}
+
+#[test]
+fn tool_timing_unmatched_end_reuse_and_foreign_generation_do_not_invent_duration() {
+    let mut session = resource("timed");
+    session.attach_runtime(1).unwrap();
+    let now = Instant::now();
+    session.apply_pi_event_at(end("unmatched", false), now);
+    session.apply_pi_event_at(start("unmatched"), now);
+    assert!(session.conversation().tool_timings.is_empty());
+    session.apply_pi_event_at(start("a"), now);
+    session.apply_pi_event_at(end("a", false), now + Duration::from_secs(2));
+    session.note_exit(Some(0));
+    session.attach_runtime(2).unwrap();
+    assert!(matches!(
+        session.route_runtime_event(pi_event("timed", 1, start("late"))),
+        RoutedEvent::Rejected(EventRejection::StaleGeneration)
+    ));
+    assert!(matches!(
+        session.route_runtime_event(pi_event("foreign", 2, start("foreign"))),
+        RoutedEvent::Rejected(EventRejection::ForeignSession)
+    ));
+    assert_eq!(session.conversation().tool_timings.len(), 1);
+    session.apply_pi_event_at(start("a"), now + Duration::from_secs(10));
+    assert!(session.conversation().tool_timings.is_empty());
+}
+
+#[test]
+fn tool_timing_omits_unfinished_on_settlement_abort_exit_and_matching_stop_only() {
+    for terminal in [
+        PiEvent::AgentSettled,
+        PiEvent::MessageEnd {
+            message: NormalizedMessage {
+                stop_reason: Some("aborted".into()),
+                ..NormalizedMessage::new(MessageRole::Assistant, vec![], json!({}))
+            },
+        },
+    ] {
+        let mut session = resource("timed");
+        session.attach_runtime(1).unwrap();
+        let now = Instant::now();
+        session.apply_pi_event_at(start("a"), now);
+        session.apply_pi_event_at(terminal, now + Duration::from_secs(2));
+        assert!(session.conversation().tool_timings.is_empty());
+        session.apply_pi_event_at(end("a", false), now + Duration::from_secs(3));
+        assert!(session.conversation().tool_timings.is_empty());
+    }
+    let mut session = resource("timed");
+    session.attach_runtime(1).unwrap();
+    session.apply_pi_event_at(start("a"), Instant::now());
+    session.note_exit(Some(1));
+    session.note_exit(Some(1));
+    assert!(session.conversation().tool_timings.is_empty());
+    session.attach_runtime(2).unwrap();
+    session.apply_pi_event_at(start("b"), Instant::now());
+    assert_eq!(
+        session.request_close(Instant::now()),
+        CloseRequest::AwaitDecision
+    );
+    session.confirm_stop_and_close(Instant::now()).unwrap();
+    assert!(!session.note_stopped(1));
+    assert_eq!(session.conversation().tool_timings.len(), 1);
+    assert!(session.note_stopped(2));
+    assert!(session.conversation().tool_timings.is_empty());
+    assert!(!session.note_stopped(2));
+}
+
+#[test]
+fn tool_timing_replaced_detached_projection_retains_only_tool_identity() {
+    let mut session = resource("timed");
+    session.attach_runtime(1).unwrap();
+    let now = Instant::now();
+    session.apply_pi_event_at(start("launch"), now);
+    let mut event = end("launch", false);
+    if let PiEvent::ToolEnd { result, .. } = &mut event {
+        *result = json!({"details":{"task":{"id":"background","name":"build","status":"running"}}});
+    }
+    session.apply_pi_event_at(event, now + Duration::from_secs(3));
+    assert!(!session.conversation().activities.contains_key("launch"));
+    assert!(
+        !session
+            .conversation()
+            .tool_timings
+            .contains_key("background-task:background")
+    );
+    assert_eq!(
+        session.conversation().tool_timings["launch"].timing,
+        ActivityTiming::Completed {
+            elapsed: Duration::from_secs(3)
+        }
+    );
+}
+
+#[test]
+fn tool_timing_interrupted_id_cannot_be_reused_in_a_new_generation() {
+    let mut session = resource("timed");
+    session.attach_runtime(1).unwrap();
+    let now = Instant::now();
+    session.apply_pi_event_at(start("a"), now);
+    session.note_exit(Some(1));
+    session.attach_runtime(2).unwrap();
+    session.apply_pi_event_at(start("a"), now + Duration::from_secs(10));
+    session.apply_pi_event_at(end("a", false), now + Duration::from_secs(11));
+    assert!(session.conversation().tool_timings.is_empty());
+    session.apply_pi_event_at(start("b"), now + Duration::from_secs(12));
+    session.set_runtime_state(RuntimeState::Crashed {
+        reason: "lost".into(),
+    });
+    assert!(session.conversation().tool_timings.is_empty());
+}

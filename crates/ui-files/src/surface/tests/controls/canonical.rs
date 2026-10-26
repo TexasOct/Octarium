@@ -1,10 +1,12 @@
 //! Narrow test composition of the public original Backend policy and IO jobs.
-use super::*;
+use std::sync::mpsc;
+
 use minipi_backend::files::{
     CloseDecision, ConflictDecision, FileIoExecutor, FileIoOutcome, FileIoRequest, FileOpenRequest,
     FileResource, FileResourceCommand, FileResourceState, RecreateDecision,
 };
-use std::sync::mpsc;
+
+use super::*;
 type Hold = Arc<Mutex<Option<Vec<Box<dyn FileJob>>>>>;
 struct SplitHost {
     files: FilesSurface,
@@ -34,8 +36,7 @@ impl Render for SplitHost {
 async fn rendered_save_shortcut_and_action_write_only_focused_canonical_buffer(
     cx: &mut TestAppContext,
 ) {
-    use gpui_kit::Action as _;
-    use gpui_kit::test::TestAppContextExt as _;
+    use gpui_kit::{Action as _, test::TestAppContextExt as _};
     let dir = tempfile::tempdir().unwrap();
     let a_source = "alpha Ω\r\n";
     let b_source = "beta 中文\r\n";
@@ -841,9 +842,10 @@ impl Render for AdapterHost {
 async fn host_adapter_retains_canonical_editor_dirty_cancel_save_discard_and_stale_target(
     cx: &mut TestAppContext,
 ) {
-    use crate::{FilePanel, host::*};
     use gpui_kit::test::TestAppContextExt as _;
     use minipi_ui_framework::{CloseResolution, DockActions, DockHost, PanelRegistry};
+
+    use crate::{FilePanel, host::*};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("a.txt");
     std::fs::write(&path, "original Ω\n").unwrap();

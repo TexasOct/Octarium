@@ -5,23 +5,25 @@
 //! flat "languages & themes" resource block. Only the heading of that block
 //! carries an id the tests own (`syntax-settings-panel`); the copy around it
 //! describes the real accepted inventory instead of design-only placeholders.
-use super::SettingsView;
-use crate::SettingsIntent;
-use gpui_kit::StatefulInteractiveElement as _;
-use gpui_kit::assets::IconName;
-use gpui_kit::base::input::EditorState;
-use gpui_kit::component::input::Editor;
-use gpui_kit::component::{Icon, StyledExt as _};
-use gpui_kit::prelude::FluentBuilder as _;
+use std::rc::Rc;
+
 use gpui_kit::{
     AppContext as _, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Styled as _, TestSupportExt as _, Window, div, px,
+    Pixels, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    assets::IconName,
+    base::input::EditorState,
+    component::{Icon, StyledExt as _, input::Editor},
+    div,
+    prelude::FluentBuilder as _,
+    px,
 };
 use minipi_component::{selector::Choice, settings::value_select};
 use minipi_i18n::message::MessageId;
 use minipi_ui_syntax::{EditorSyntax, SyntaxAppearance};
 use minipi_ui_theme::{self as theme, MaterialTokens};
-use std::rc::Rc;
+
+use super::SettingsView;
+use crate::SettingsIntent;
 
 /// The retained preview's file identity and caption name.
 const PREVIEW_FILE: &str = "hello.rs";

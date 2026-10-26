@@ -1,6 +1,7 @@
+use serde_json::json;
+
 use super::*;
 use crate::protocol::{DecodedRecord, decode_record};
-use serde_json::json;
 
 fn wire(payload: Value) -> Value {
     json!({"type":"extension_ui_request","method":"setStatus",

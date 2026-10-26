@@ -1,15 +1,19 @@
 //! Full extents, selection and actual current-mask text work.
-use crate::retained_text::{self, metrics};
-use gpui_kit::base::{SelectableText, TextSelection};
-use gpui_kit::component::StyledExt as _;
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::test::TestWindowExt as _;
+use std::{cell::RefCell, rc::Rc};
+
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
-    TestAppContext, TestSupportExt as _, VisualTestContext, Window, div, px,
+    TestAppContext, TestSupportExt as _, VisualTestContext, Window,
+    base::{SelectableText, TextSelection},
+    component::StyledExt as _,
+    div,
+    prelude::FluentBuilder as _,
+    px,
+    test::TestWindowExt as _,
 };
-use std::{cell::RefCell, rc::Rc};
+
+use crate::retained_text::{self, metrics};
 
 struct Host {
     source: SharedString,

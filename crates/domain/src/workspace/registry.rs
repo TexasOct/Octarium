@@ -1,6 +1,7 @@
+use serde::{Deserialize, Serialize};
+
 use super::{ProjectId, WorkspaceId};
 use crate::SessionId;
-use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

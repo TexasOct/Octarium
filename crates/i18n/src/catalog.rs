@@ -1,11 +1,13 @@
 //! Embedded Fluent resources, active-to-English fallback, and safe diagnostics.
 
 use fluent_bundle::{FluentArgs, FluentBundle, FluentResource};
+use minipi_domain::settings::locale::SupportedLocale;
 use unic_langid::LanguageIdentifier;
 
-use super::diagnostics::{DiagnosticKind, Diagnostics};
-use super::message::{MessageId, UiText, UiValue};
-use minipi_domain::settings::locale::SupportedLocale;
+use super::{
+    diagnostics::{DiagnosticKind, Diagnostics},
+    message::{MessageId, UiText, UiValue},
+};
 
 const ENGLISH_RESOURCE: &str = include_str!("../locales/en-US.ftl");
 const CHINESE_RESOURCE: &str = include_str!("../locales/zh-CN.ftl");

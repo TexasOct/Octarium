@@ -1,6 +1,6 @@
-use crate::workspaces::registry::ProjectIdExt as _;
-use std::borrow::Cow;
-use std::fs;
+use std::{borrow::Cow, fs};
+
+use tempfile::tempdir;
 
 use super::{
     FileOperationError, LineEnding, MAX_EDITABLE_BYTES, MAX_EDITABLE_LOGICAL_LINES,
@@ -8,10 +8,13 @@ use super::{
     WorkspaceService, encode_line_endings, logical_line_count, portable_directory_sync_policy,
     read_editable_bytes, read_preview_bytes, run_portable_write,
 };
-use crate::domain::workspace::{
-    RestorePathError, RestoredPathStatus, WorkspaceFileId, WorkspaceId, WorkspaceRestoreResolver,
+use crate::{
+    domain::workspace::{
+        RestorePathError, RestoredPathStatus, WorkspaceFileId, WorkspaceId,
+        WorkspaceRestoreResolver,
+    },
+    workspaces::registry::ProjectIdExt as _,
 };
-use tempfile::tempdir;
 
 struct CountingReader {
     bytes_read: u64,
@@ -27,8 +30,7 @@ impl std::io::Read for CountingReader {
 
 #[cfg(unix)]
 fn create_fifo(path: &std::path::Path) {
-    use std::ffi::CString;
-    use std::os::unix::ffi::OsStrExt as _;
+    use std::{ffi::CString, os::unix::ffi::OsStrExt as _};
 
     let path = CString::new(path.as_os_str().as_bytes()).unwrap();
     let result = unsafe { libc::mkfifo(path.as_ptr(), 0o600) };
@@ -42,8 +44,7 @@ fn create_fifo(path: &std::path::Path) {
 
 #[cfg(unix)]
 fn matching_open_descriptor_count(metadata: &fs::Metadata) -> usize {
-    use std::mem::MaybeUninit;
-    use std::os::unix::fs::MetadataExt as _;
+    use std::{mem::MaybeUninit, os::unix::fs::MetadataExt as _};
 
     let descriptors = fs::read_dir("/dev/fd")
         .or_else(|_| fs::read_dir("/proc/self/fd"))
@@ -85,9 +86,7 @@ fn directories_sort_before_files() {
 #[cfg(unix)]
 #[test]
 fn list_dir_preserves_raw_names_when_the_filesystem_stores_them() {
-    use std::ffi::OsString;
-    use std::os::unix::ffi::OsStringExt as _;
-    use std::path::PathBuf;
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt as _, path::PathBuf};
 
     let directory = tempdir().unwrap();
     let raw = OsString::from_vec(b"invalid-\xff".to_vec());
@@ -939,8 +938,7 @@ fn stat_rejects_final_symlink_substitution_without_leaking_a_descriptor() {
 #[cfg(unix)]
 #[test]
 fn editable_load_rejects_a_fifo_without_blocking_or_leaking_a_descriptor() {
-    use std::sync::mpsc;
-    use std::time::Duration;
+    use std::{sync::mpsc, time::Duration};
 
     let workspace = tempdir().unwrap();
     fs::write(workspace.path().join("note"), "inside").unwrap();
@@ -973,8 +971,7 @@ fn editable_load_rejects_a_fifo_without_blocking_or_leaking_a_descriptor() {
 #[cfg(unix)]
 #[test]
 fn stat_rejects_a_fifo_without_blocking_or_leaking_a_descriptor() {
-    use std::sync::mpsc;
-    use std::time::Duration;
+    use std::{sync::mpsc, time::Duration};
 
     let workspace = tempdir().unwrap();
     fs::write(workspace.path().join("note"), "inside").unwrap();

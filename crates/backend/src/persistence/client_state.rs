@@ -6,17 +6,23 @@
 //! backend-owned, and unsubmitted drafts live in their own client namespace.
 //! A client entry therefore only *references* backend identities by scope.
 
-use minipi_api::{BackendId, WorkspaceKey};
-use minipi_domain::settings::appearance::{AppearancePreference, ThemePreset};
-use minipi_domain::settings::syntax::{FileLanguageOverrides, SyntaxThemePreferences};
-use minipi_domain::workspace::{ProjectId, WorkspaceId};
-use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
-use crate::workspaces::dock::{WorkspaceSnapshot, WorkspaceSnapshotAdapter};
+use minipi_api::{BackendId, WorkspaceKey};
+use minipi_domain::{
+    settings::{
+        appearance::{AppearancePreference, ThemePreset},
+        syntax::{FileLanguageOverrides, SyntaxThemePreferences},
+    },
+    workspace::{ProjectId, WorkspaceId},
+};
+use serde::{Deserialize, Serialize};
 
-use super::activation::valid_generation_name;
-use super::validation::{MAX_WORKSPACES, valid_text};
+use super::{
+    activation::valid_generation_name,
+    validation::{MAX_WORKSPACES, valid_text},
+};
+use crate::workspaces::dock::{WorkspaceSnapshot, WorkspaceSnapshotAdapter};
 
 pub const CLIENT_STATE_VERSION: u32 = 4;
 const MAX_CLIENT_BACKENDS: usize = 16;

@@ -1,7 +1,8 @@
 //! Actual mounted consumer reads during notification and painting.
-use super::*;
 use gpui_kit::{AppContext, Context, IntoElement, ParentElement, Render, Subscription, Window};
 use minipi_ui_sessions::{SessionObservation, WeakSessionsHandle};
+
+use super::*;
 
 const DRAFT: &str = "  exact 中文 🦀\n\t";
 

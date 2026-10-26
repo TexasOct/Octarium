@@ -1,6 +1,7 @@
 //! Client view preferences. IDs are opaque resource IDs, not parser objects.
-use serde::{Deserialize, Deserializer, Serialize, de};
 use std::collections::BTreeMap;
+
+use serde::{Deserialize, Deserializer, Serialize, de};
 
 use crate::workspace::WorkspaceFileId;
 

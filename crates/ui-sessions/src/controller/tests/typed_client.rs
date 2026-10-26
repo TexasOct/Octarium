@@ -1,18 +1,3 @@
-use super::super::typed_client::{ClientObservation, TypedSessionClient};
-use super::{
-    Duration, EVENT_QUOTA, Instant, SessionId, TestAppContext, diagnostic_event, drain_all, open,
-    pi_event, push_event, resource_entity, run_jobs, summary,
-};
-use crate::domain::workspace::{ProjectId, WorkspaceDefinition, WorkspaceId};
-use minipi_api::{
-    Backend, BackendError, BackendHandle, BackendId, BackendSnapshot, Cancellation, Capabilities,
-    Command, CommandResult, ErrorCode, LocalLifetimePolicy, Query, QueryResult, RequestHandle,
-    RequestId, ServiceId, SessionKey, SnapshotSubscription, Wake, WorkspaceKey,
-    events::{BackendEvent, Event, EventHub},
-    identity::{EventCursor, ResourceKey},
-    requests::{AdmittedRequest, RequestQueue, RequestReceiver},
-    snapshots::{RegistrySnapshot, SessionRecord},
-};
 use std::{
     num::NonZeroUsize,
     path::Path,
@@ -22,6 +7,23 @@ use std::{
         mpsc,
     },
 };
+
+use minipi_api::{
+    Backend, BackendError, BackendHandle, BackendId, BackendSnapshot, Cancellation, Capabilities,
+    Command, CommandResult, ErrorCode, LocalLifetimePolicy, Query, QueryResult, RequestHandle,
+    RequestId, ServiceId, SessionKey, SnapshotSubscription, Wake, WorkspaceKey,
+    events::{BackendEvent, Event, EventHub},
+    identity::{EventCursor, ResourceKey},
+    requests::{AdmittedRequest, RequestQueue, RequestReceiver},
+    snapshots::{RegistrySnapshot, SessionRecord},
+};
+
+use super::{
+    super::typed_client::{ClientObservation, TypedSessionClient},
+    Duration, EVENT_QUOTA, Instant, SessionId, TestAppContext, diagnostic_event, drain_all, open,
+    pi_event, push_event, resource_entity, run_jobs, summary,
+};
+use crate::domain::workspace::{ProjectId, WorkspaceDefinition, WorkspaceId};
 
 #[gpui_kit::test]
 fn d_late_recovery_survives_ack_retry_and_resnapshot_without_duplicate_payloads(
@@ -38,9 +40,10 @@ fn d_late_empty_caption_occurrences_survive_ack_retry_and_resnapshot(cx: &mut Te
 }
 
 fn late_recovery_ack_retry(cx: &mut TestAppContext, empty: bool, count: usize) {
+    use minipi_api::commands::{PromptMode, QueuePayload, QueueRecoveryKey, QueueRecoverySnapshot};
+
     use super::super::typed_client::tests::CommandBackend;
     use crate::domain::session::{DraftMode, PromptImage};
-    use minipi_api::commands::{PromptMode, QueuePayload, QueueRecoveryKey, QueueRecoverySnapshot};
     for running in [false, true] {
         let backend = CommandBackend::new(16);
         let (p, cx) = super::probe_with_backend(cx, backend.clone(), backend.workspace.clone());
@@ -421,8 +424,10 @@ fn replacement_closed_keeps_original_receipt_and_later_image_draft(cx: &mut Test
 fn mixed_slot_overlap_permutations_keep_the_original_slot_until_actual_adoption(
     cx: &mut TestAppContext,
 ) {
-    use super::super::{CommandFeedback, typed_client::tests::CommandBackend};
-    use super::{ComposerMode, ConversationPhase, RuntimeState};
+    use super::{
+        super::{CommandFeedback, typed_client::tests::CommandBackend},
+        ComposerMode, ConversationPhase, RuntimeState,
+    };
     use crate::domain::session::{DraftMode, PromptImage};
     for original_slot in 0..3 {
         for completion_first in [false, true] {
@@ -907,8 +912,9 @@ fn pending_follow_up_after_settlement_refuses_prompt_overlap_and_recovers_origin
 fn d_fresh_stop_reports_retained_reconciliation_and_abort_errors_without_new_clear(
     cx: &mut TestAppContext,
 ) {
-    use super::super::typed_client::tests::CommandBackend;
     use minipi_api::commands::QueueRecoveryKey;
+
+    use super::super::typed_client::tests::CommandBackend;
     for failure in [0, 1, 2] {
         let backend = CommandBackend::new(16);
         let (p, cx) = super::probe_with_backend(cx, backend.clone(), backend.workspace.clone());
@@ -978,12 +984,15 @@ fn d_fresh_stop_reports_retained_reconciliation_and_abort_errors_without_new_cle
 fn d_unknown_tail_recovery_is_adopted_once_without_replaying_accepted_prefix(
     cx: &mut TestAppContext,
 ) {
+    use minipi_api::{
+        commands::{
+            PromptMode, QueueItemAction, QueueItemDisposition, QueueItemReceipt, QueuePayload,
+        },
+        identity::QueueItemId,
+    };
+
     use super::super::{QueueAction, QueueTarget, typed_client::tests::CommandBackend};
     use crate::domain::session::{DraftMode, PromptImage};
-    use minipi_api::commands::{
-        PromptMode, QueueItemAction, QueueItemDisposition, QueueItemReceipt, QueuePayload,
-    };
-    use minipi_api::identity::QueueItemId;
     let backend = CommandBackend::new(16);
     let (p, cx) = super::probe_with_backend(cx, backend.clone(), backend.workspace.clone());
     let id = SessionId::new("d-unknown-tail");
@@ -1177,13 +1186,16 @@ fn d_unknown_tail_recovery_is_adopted_once_without_replaying_accepted_prefix(
 
 #[gpui_kit::test]
 fn typed_queue_canonical_recovery_survives_both_stop_receipt_orders(cx: &mut TestAppContext) {
+    use minipi_api::{
+        commands::{
+            PromptMode, QueueControlKind, QueueControlReceipt, QueueItemAction,
+            QueueItemDisposition, QueueItemReceipt, QueuePayload,
+        },
+        identity::QueueItemId,
+    };
+
     use super::super::{QueueAction, QueueTarget, typed_client::tests::CommandBackend};
     use crate::domain::session::{DraftMode, PromptImage};
-    use minipi_api::commands::{
-        PromptMode, QueueControlKind, QueueControlReceipt, QueueItemAction, QueueItemDisposition,
-        QueueItemReceipt, QueuePayload,
-    };
-    use minipi_api::identity::QueueItemId;
     for stop_first in [true, false] {
         for unknown in [true, false] {
             for settled in [true, false] {
@@ -2022,8 +2034,9 @@ fn overflow_atomic_resync_and_zero_budget_leave_retained_client_state_in_place(
 
 #[gpui_kit::test]
 fn typed_close_cancellation_waits_for_the_original_preparation(cx: &mut TestAppContext) {
-    use super::super::typed_client::tests::CommandBackend;
     use minipi_api::identity::PreparationToken;
+
+    use super::super::typed_client::tests::CommandBackend;
     let backend = CommandBackend::new(8);
     let (probe, cx) = super::probe_with_backend(cx, backend.clone(), backend.workspace.clone());
     let id = SessionId::new("cancel-before-prepared");
@@ -2112,8 +2125,9 @@ fn typed_close_cancellation_waits_for_the_original_preparation(cx: &mut TestAppC
 
 #[gpui_kit::test]
 fn typed_close_commit_survives_on_close_and_removes_only_after_receipt(cx: &mut TestAppContext) {
-    use super::super::typed_client::tests::CommandBackend;
     use minipi_api::identity::PreparationToken;
+
+    use super::super::typed_client::tests::CommandBackend;
     let backend = CommandBackend::new(8);
     let (probe, cx) = super::probe_with_backend(cx, backend.clone(), backend.workspace.clone());
     let id = SessionId::new("commit-before-prepared");
@@ -2189,8 +2203,9 @@ fn typed_close_commit_survives_on_close_and_removes_only_after_receipt(cx: &mut 
 fn typed_close_preserves_uncertain_effects_and_recovers_only_from_original_refusal(
     cx: &mut TestAppContext,
 ) {
-    use super::super::typed_client::tests::CommandBackend;
     use minipi_api::identity::PreparationToken;
+
+    use super::super::typed_client::tests::CommandBackend;
     for original_refusal in [false, true] {
         let backend = CommandBackend::new(8);
         let (probe, cx) = super::probe_with_backend(cx, backend.clone(), backend.workspace.clone());
@@ -2309,8 +2324,9 @@ fn typed_close_preserves_uncertain_effects_and_recovers_only_from_original_refus
 
 #[gpui_kit::test]
 fn typed_backend_opening_keeps_explicit_history_provenance(cx: &mut TestAppContext) {
-    use super::super::typed_client::tests::CommandBackend;
     use minipi_api::commands::SessionOpenSource;
+
+    use super::super::typed_client::tests::CommandBackend;
     for path in [
         Some(std::path::PathBuf::from(
             "/previous-session-root/original.jsonl",
@@ -2359,8 +2375,9 @@ fn typed_backend_opening_keeps_explicit_history_provenance(cx: &mut TestAppConte
 fn backend_authority_opens_and_delivers_through_original_handles_without_legacy_jobs(
     cx: &mut TestAppContext,
 ) {
-    use super::super::{CommandFeedback, typed_client::tests::CommandBackend};
     use minipi_api::commands::DeliveryReceipt;
+
+    use super::super::{CommandFeedback, typed_client::tests::CommandBackend};
     let backend = CommandBackend::new(8);
     let (probe, cx) = super::probe_with_backend(cx, backend.clone(), backend.workspace.clone());
     let id = SessionId::new("backend-parent");
@@ -2554,8 +2571,9 @@ fn backend_refusal_restores_original_payload_beside_edits_and_preserves_settings
 
 #[gpui_kit::test]
 fn backend_authority_refuses_adoption_over_an_existing_legacy_resource(cx: &mut TestAppContext) {
-    use super::super::typed_client::tests::CommandBackend;
     use gpui_kit::AppContext as _;
+
+    use super::super::typed_client::tests::CommandBackend;
     // This pre-binding guard needs a fresh owner, not the already-bound probe.
     // Match the original initializer; never withdraw an existing authority.
     cx.update(gpui_kit::init);
@@ -2634,11 +2652,12 @@ fn backend_authority_refuses_adoption_over_an_existing_legacy_resource(cx: &mut 
 fn backend_command_adapters_keep_images_exact_drafts_settings_queue_and_editor_ownership(
     cx: &mut TestAppContext,
 ) {
-    use super::super::{CommandFeedback, typed_client::tests::CommandBackend};
-    use crate::domain::session::{DraftMode, PromptImage};
     use minipi_api::commands::{
         DeliveryReceipt, QueueControlKind, QueueControlReceipt, QueuedText,
     };
+
+    use super::super::{CommandFeedback, typed_client::tests::CommandBackend};
+    use crate::domain::session::{DraftMode, PromptImage};
     let backend = CommandBackend::new(16);
     let (probe, cx) = super::probe_with_backend(cx, backend.clone(), backend.workspace.clone());
     let id = SessionId::new("typed-payloads");

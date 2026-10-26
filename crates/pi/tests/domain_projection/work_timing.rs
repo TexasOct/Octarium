@@ -1,9 +1,14 @@
-use minipi_domain::session::conversation::{HistoryApplyMode, TimelineItem};
-use minipi_domain::session::projection::*;
-use minipi_pi::history::entry::decode_history_batch;
-use minipi_pi::protocol::{PiEvent, normalize_message};
-use serde_json::json;
 use std::time::Instant;
+
+use minipi_domain::session::{
+    conversation::{HistoryApplyMode, TimelineItem},
+    projection::*,
+};
+use minipi_pi::{
+    history::entry::decode_history_batch,
+    protocol::{PiEvent, normalize_message},
+};
+use serde_json::json;
 
 #[test]
 fn measured_work_boundaries_survive_full_incremental_and_repeated_history_replay() {

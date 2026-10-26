@@ -1,12 +1,14 @@
 //! Public read-only rendering: real Markdown selection, tool attribution and refresh.
-use gpui_kit::component::{Root, StyledExt as _};
-use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     App, AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _,
-    TestAppContext, VisualTestContext, Window, div, px,
+    TestAppContext, VisualTestContext, Window,
+    component::{Root, StyledExt as _},
+    div, px,
+    test::TestWindowExt as _,
 };
-use minipi_domain::session::subagents::observation::ObservationInspection;
-use minipi_domain::settings::locale::SupportedLocale;
+use minipi_domain::{
+    session::subagents::observation::ObservationInspection, settings::locale::SupportedLocale,
+};
 use minipi_ui_subagents::render_subagent_stream;
 use serde_json::json;
 
@@ -88,19 +90,24 @@ fn child_messages_render_directly_and_markdown_copy_preserves_exact_source(
     });
     draw(cx);
     cx.update(|window, _| {
-        assert!(window.find("agent-stream-content").visible());
-        assert_eq!(
-            window.find(("sa-message-kind", 2usize)).label(),
-            Some("Tool call")
-        );
-        assert_eq!(
-            window.find(("sa-message-kind", 3usize)).label(),
-            Some("Tool result")
-        );
+        assert!(window.find("child-canonical-conversation").visible());
+        assert!(window.find("session-user-bubble").visible());
         assert!(window.try_find("subagents-transcript").is_none());
         assert!(window.try_find("subagents-raw").is_none());
     });
-    assert_eq!(copy_markdown("child-one-message-1", cx), expected);
+    let position = cx.update(|window, _| {
+        let bounds = window
+            .within("session-message-surface")
+            .find("session-message-prose")
+            .bounds();
+        gpui_kit::point(bounds.left() + px(6.), bounds.top() + px(8.))
+    });
+    cx.simulate_click(position, Default::default());
+    draw(cx);
+    cx.simulate_keystrokes("cmd-a");
+    draw(cx);
+    cx.simulate_keystrokes("cmd-c");
+    assert_eq!(copied(cx), expected);
 }
 
 #[gpui_kit::test]
@@ -133,7 +140,61 @@ fn history_fallback_is_readable_without_fabricated_messages_and_refresh_keeps_cu
     });
     draw(cx);
     assert_eq!(
-        copy_markdown("child-one-message-0", cx),
+        copy_markdown("session-message-prose", cx),
         "refreshed *answer*\n"
     );
+}
+
+#[gpui_kit::test]
+fn bounded_child_real_user_message_uses_session_geometry_at_narrow_zoom(cx: &mut TestAppContext) {
+    init(cx);
+    let task = "Task 中文原始派工，不应冒充任务标题。\n".repeat(90);
+    let data = inspection(json!([
+        {"role":"user", "kind":"text", "text":task},
+        {"role":"assistant", "kind":"text", "text":"真实助手结论"},
+        {"role":"assistant", "kind":"toolCall", "name":"read", "text":"{\"path\":\"x\"}"},
+        {"role":"toolResult", "kind":"toolResult", "name":"read", "text":"大工具输出".repeat(2000)}
+    ]));
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        Root::new(cx.new(|_| StreamFixture { inspection: data }), window, cx)
+    });
+    for rem in [16., 20.] {
+        cx.update(|_, cx| {
+            gpui_kit::component::Theme::update(cx, |theme| theme.font_size = px(rem))
+        });
+        cx.simulate_resize(gpui_kit::size(px(180.), px(700.)));
+        draw(cx);
+        cx.update(|window, _| {
+            assert!(window.try_find("session-user-bubble").is_some());
+            assert!(window.try_find("child-task-disclosure").is_none());
+            let column = window.find("session-reading-column-0").bounds();
+            assert!(column.left() >= px(0.) && column.right() <= px(180.));
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn task_output_fallback_discloses_original_task_without_hiding_output(cx: &mut TestAppContext) {
+    init(cx);
+    let task = " exact Task 中文\n".repeat(100);
+    let original = task.clone();
+    let mut data = inspection(json!([]));
+    data.reply.task = Some(task);
+    data.reply.final_output = Some("真实输出，不是历史会话".into());
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        Root::new(cx.new(|_| StreamFixture { inspection: data }), window, cx)
+    });
+    draw(cx);
+    cx.update(|window, cx| {
+        assert!(window.try_find("child-one-task-source").is_none());
+        assert!(window.find("child-one-subagents-output").visible());
+        window.click("child-task-copy", cx);
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some(original)
+        );
+        window.click("child-task-disclosure", cx);
+    });
+    draw(cx);
+    cx.update(|window, _| assert!(window.try_find("child-one-task-source").is_some()));
 }

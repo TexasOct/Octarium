@@ -1,6 +1,8 @@
-use super::*;
-use serde_json::json;
 use std::io::Write;
+
+use serde_json::json;
+
+use super::*;
 
 fn record(index: usize) -> serde_json::Value {
     json!({"type":"message","id":format!("m{index}"),"parentId": index.checked_sub(1).map(|n|format!("m{n}")),"message":{"role":"user","content":[{"type":"text","text":"x".repeat(2048)}]}})

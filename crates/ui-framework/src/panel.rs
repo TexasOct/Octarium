@@ -1,14 +1,14 @@
 //! Retained content; only the framework needs Kit's Panel mechanics.
 mod handle;
 mod presentation;
-pub use presentation::PanelPresentation;
 use std::sync::Arc;
 
-use gpui_kit::component::dock::{BasePanel, BasePanelView, Panel, PanelEvent, PanelState};
 use gpui_kit::{
     AnyView, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
     IntoElement, Render, Window,
+    component::dock::{BasePanel, BasePanelView, Panel, PanelEvent, PanelState},
 };
+pub use presentation::PanelPresentation;
 
 use crate::{
     PanelKey,

@@ -5,19 +5,20 @@
 //! stops painting one copy, the retained strip paints the other, and the two
 //! are the same row — same tabs, same order, same behaviour, because both
 //! render from the group's own context.
-use gpui_kit::component::StyledExt as _;
-use gpui_kit::component::{IconName, dock::NodeId};
-use gpui_kit::test::TestWindowExt as _;
+use std::sync::{Arc, Mutex};
+
 use gpui_kit::{
     App, AppContext as _, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Styled as _, TestAppContext, TestSupportExt as _, Window, div,
+    ParentElement as _, Render, Styled as _, TestAppContext, TestSupportExt as _, Window,
+    component::{IconName, StyledExt as _, dock::NodeId},
+    div,
+    test::TestWindowExt as _,
 };
 use minipi_ui_framework::{
     DockAction, DockActions, DockHost, DockTabStrip, PanelKey, PanelKind, PanelPresentation,
     PanelRegistration, PanelRegistry,
 };
 use serde_json::json;
-use std::sync::{Arc, Mutex};
 
 struct Page {
     label: &'static str,
@@ -137,6 +138,16 @@ fn the_hosted_row_replaces_the_docks_own_copy_of_that_one_row(cx: &mut TestAppCo
             "the dock must not paint the hosted row"
         );
         window.within("dock-tab-strip").find(0usize);
+        let band = window.find("framework-tab-band").bounds();
+        let last = window.within("dock-tab-strip").find(1usize).bounds();
+        let create = window.find("new-sample").bounds();
+        let menu = window.find("framework-panel-menu").bounds();
+        assert_eq!(create.left() - last.right(), minipi_ui_theme::spacing::XS);
+        assert_eq!(
+            menu.right(),
+            band.right(),
+            "hosted strip owns no extra inset"
+        );
         let strip = window.find("dock-tab-strip").bounds();
         let group = window.find("tab-panel").bounds();
         assert!(
@@ -173,4 +184,32 @@ fn clicking_a_strip_tab_selects_through_the_groups_own_callbacks(cx: &mut TestAp
         // it is no longer the displayed tab.
         assert!(log.contains(&("beta", false)), "{log:?}");
     });
+}
+
+#[gpui_kit::test]
+fn hosted_chrome_uses_the_same_rem_control_tier(cx: &mut TestAppContext) {
+    let (_, cx) = harness(cx);
+    cx.run_until_parked();
+    for rem in [14., 16., 20.] {
+        for width in [640., 1200.] {
+            cx.simulate_resize(gpui_kit::size(gpui_kit::px(width), gpui_kit::px(800.)));
+            cx.update(|window, cx| {
+                gpui_kit::component::Theme::update(cx, |theme| theme.font_size = gpui_kit::px(rem));
+                window.set_rem_size(gpui_kit::px(rem));
+                window.render_frame(cx);
+                window.render_frame(cx);
+                let strip = window.find("dock-tab-strip").bounds();
+                let band = window.find("framework-tab-band").bounds();
+                let tab = window.within("dock-tab-strip").find(0usize).bounds();
+                let action = window.find("new-sample").bounds();
+                assert_eq!(strip.size.height, gpui_kit::px(rem * 2.));
+                assert_eq!(band.top(), strip.top());
+                assert_eq!(band.bottom(), strip.bottom());
+                assert_eq!(tab.size.height, gpui_kit::px(rem * 1.75));
+                assert!(tab.size.height < strip.size.height);
+                assert!((tab.center().y - strip.center().y).abs() <= gpui_kit::px(0.5));
+                assert!(action.top() >= tab.top() && action.bottom() <= tab.bottom());
+            });
+        }
+    }
 }

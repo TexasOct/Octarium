@@ -1,12 +1,15 @@
-use super::{InputState, TextareaState, input, textarea};
-use crate::test_support::init_themed_app;
-use gpui_kit::component::{Root, StyledExt as _};
-use gpui_kit::test::TestWindowExt as _;
+use std::{cell::RefCell, rc::Rc};
+
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, Styled as _, TestAppContext, TestSupportExt as _, VisualTestContext, Window, div,
+    Render, Styled as _, TestAppContext, TestSupportExt as _, VisualTestContext, Window,
+    component::{Root, StyledExt as _},
+    div,
+    test::TestWindowExt as _,
 };
-use std::{cell::RefCell, rc::Rc};
+
+use super::{InputState, TextareaState, input, textarea};
+use crate::test_support::init_themed_app;
 
 struct Fields {
     name: Entity<InputState>,
@@ -41,6 +44,23 @@ fn draw(cx: &mut VisualTestContext) {
         cx.update(|window, cx| window.render_frame(cx));
         cx.run_until_parked();
     }
+}
+
+#[gpui_kit::test]
+fn quiet_fields_use_input_shape_without_changing_appearance_override(cx: &mut TestAppContext) {
+    init_themed_app(cx);
+    let cx = cx.add_empty_window();
+    cx.update(|window, cx| {
+        let name = cx.new(|cx| InputState::new(window, cx));
+        let notes = cx.new(|cx| TextareaState::new(window, cx));
+        let radius = Some(minipi_ui_theme::shape::INPUT.into());
+        assert_eq!(input(&name).style().corner_radii.top_left, radius);
+        assert_eq!(textarea(&notes).style().corner_radii.top_left, radius);
+        assert_eq!(
+            input(&name).appearance(false).style().corner_radii.top_left,
+            radius
+        );
+    });
 }
 
 #[gpui_kit::test]

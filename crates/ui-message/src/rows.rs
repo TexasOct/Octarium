@@ -1,29 +1,33 @@
 //! Prose and placeholder adapters; information layout lives in information.rs.
 use std::time::Duration;
 
-use super::image_tile::{ImageTile, Presentation};
-use super::layout;
-use super::locale::SessionLocale;
-use crate::domain::MarkerKind;
-#[cfg(any(test, feature = "test-support"))]
-use crate::domain::session::message::NormalizedMessage;
-use crate::i18n::message::MessageId;
-use crate::theme::{self, MaterialTokens};
-use gpui_kit::component::StyledExt as _;
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Animation, AnimationExt as _, InteractiveElement as _, IntoElement as _, ParentElement as _,
     Pixels, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
+    component::{IconName, StyledExt as _},
+    div,
+    prelude::FluentBuilder as _,
 };
-use gpui_kit::{component::IconName, div};
 use minipi_domain::session::message::MessageRole;
 
-/// Horizontal padding the user bubble draws inside its tonal surface on each
-/// side. The bubble is a surface: its own frame reaches one padding past the
-/// shared text right edge so the text at the bubble's inner edge lands on the
-/// same boundary unboxed prose uses, rather than stopping one padding short of
-/// it. With the 16 px text inset this puts the bubble's outer right edge four
-/// pixels inside the reading column.
+use super::{
+    image_tile::{ImageTile, Presentation},
+    layout,
+    locale::SessionLocale,
+};
+#[cfg(any(test, feature = "test-support"))]
+use crate::domain::session::message::NormalizedMessage;
+use crate::{
+    domain::MarkerKind,
+    i18n::message::MessageId,
+    theme::{self, MaterialTokens},
+};
+
+#[cfg(test)]
+mod tests;
+
+/// Horizontal inset inside the Quiet question surface. Its outer trailing edge
+/// shares the prose reading boundary; the question text remains left aligned.
 pub const BUBBLE_PADDING: Pixels = theme::spacing::MD;
 
 /// Width a user bubble takes once it holds images: two tiles fit side by side
@@ -82,7 +86,7 @@ pub(crate) fn prose_row(
     mono: gpui_kit::SharedString,
     file_host: Option<super::FileOpenHost>,
 ) -> (bool, gpui_kit::Div) {
-    prose_row_with_images(role, blocks, tokens, locale, mono, file_host, None)
+    prose_row_with_images(role, blocks, tokens, locale, mono, file_host, None, None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -94,6 +98,7 @@ pub(crate) fn prose_row_with_images(
     mono: gpui_kit::SharedString,
     file_host: Option<super::FileOpenHost>,
     open_image: Option<super::information::ImageOpenSink>,
+    reading_width: Option<Pixels>,
 ) -> (bool, gpui_kit::Div) {
     let user = *role == MessageRole::User;
     let image_count = blocks.iter().filter(|block| block.image.is_some()).count();
@@ -225,19 +230,7 @@ pub(crate) fn prose_row_with_images(
     }
     let mut content = div().v_flex().min_w_0().whitespace_normal().child(body);
     if user {
-        content = content
-            .w_auto()
-            .when(has_images, |bubble| bubble.w(GALLERY_BUBBLE_WIDTH))
-            .max_w(gpui_kit::relative(1.0))
-            // The bubble's own right frame reaches one padding past the shared
-            // text right edge, so its inner text right edge lands on `T.right`
-            // and matches unboxed prose. The user row gives this surface its
-            // extra right-side room, keeping full-width bubbles at the shared
-            // left text boundary without a negative margin.
-            .rounded(theme::shape::APPEARANCE_PANEL)
-            .bg(tokens.surface_container_high)
-            .px(BUBBLE_PADDING)
-            .py(theme::spacing::MD);
+        content = question_surface(content, has_images, reading_width, tokens);
     } else {
         // A Markdown body needs a definite render width, not a fit-content one.
         // With `w_auto` the document measured its own natural width, so a wide
@@ -256,16 +249,11 @@ pub(crate) fn prose_row_with_images(
             .min_w_0()
             .items_start()
             .when(user, |row| row.items_end())
-            // Unboxed text uses the shared inset on both sides. User surfaces
-            // keep that left boundary and extend one internal padding past
-            // the right text edge, inside the reading/input frame.
             .px(layout::TEXT_INSET)
-            .py(theme::spacing::XS)
-            .when(user, |row| {
-                row.pr(layout::TEXT_INSET - BUBBLE_PADDING)
-                    // One Markdown body line above and below the bubble, at
-                    // least the current 20 px paragraph gap.
-                    .py(theme::typography::BODY_MEDIUM.line_height)
+            .py(if user {
+                theme::spacing::MD
+            } else {
+                theme::spacing::XS
             })
             .child(
                 div()
@@ -287,6 +275,33 @@ pub(crate) fn prose_row_with_images(
                     ),
             ),
     )
+}
+
+fn question_surface(
+    content: gpui_kit::Div,
+    has_images: bool,
+    reading_width: Option<Pixels>,
+    tokens: &MaterialTokens,
+) -> gpui_kit::Div {
+    content
+        .w_auto()
+        .when(has_images, |bubble| bubble.w(GALLERY_BUBBLE_WIDTH))
+        // Resolve the tier from the actual shared reading region, never the
+        // window (which may contain several independently sized panes).
+        .max_w(gpui_kit::relative(question_width_ratio(reading_width)))
+        .rounded(theme::shape::MESSAGE)
+        .overflow_hidden()
+        .bg(tokens.question_surface)
+        .px(BUBBLE_PADDING)
+        .py(theme::spacing::MD)
+}
+
+fn question_width_ratio(reading_width: Option<Pixels>) -> f32 {
+    if reading_width.is_some_and(|width| width <= gpui_kit::px(640.)) {
+        0.78
+    } else {
+        0.74
+    }
 }
 
 pub(crate) fn working_placeholder_row(

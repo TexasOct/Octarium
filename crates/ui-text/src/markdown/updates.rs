@@ -1,6 +1,7 @@
 //! Retained cumulative source and exact document-definition freshness.
-use super::{Definitions, document_plan};
 use gpui_kit::SharedString;
+
+use super::{Definitions, document_plan};
 
 pub(super) struct DocumentUpdates {
     source: SharedString,

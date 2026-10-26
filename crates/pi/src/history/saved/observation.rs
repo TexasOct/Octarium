@@ -1,12 +1,14 @@
 //! Bounded owner-index hydration. Artifact paths are not opened here.
-use crate::domain::SessionId;
+use std::{collections::HashSet, fs::OpenOptions, io::Read as _, path::Path};
+
 use minipi_domain::session::subagents::observation::{
     OBSERVATION_KIND, ObservationCoverage, ObservationFreshness, ObservationIdentity,
     ObservationNode, ObservationOmitted, ObservationSavedDetail, ObservationSnapshot,
     RetainedObservation,
 };
 use serde::Deserialize;
-use std::{collections::HashSet, fs::OpenOptions, io::Read as _, path::Path};
+
+use crate::domain::SessionId;
 const MAX_BYTES: u64 = 1024 * 1024;
 
 #[derive(Deserialize)]

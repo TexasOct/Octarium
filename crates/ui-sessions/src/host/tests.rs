@@ -1,7 +1,7 @@
-use super::*;
-use gpui_kit::component::dock::DockArea;
-use gpui_kit::{AppContext as _, TestAppContext};
+use gpui_kit::{AppContext as _, TestAppContext, component::dock::DockArea};
 use minipi_ui_framework::{CloseResolution, DockHost};
+
+use super::*;
 
 #[gpui_kit::test]
 fn retained_session_uses_legacy_wire_and_rejects_mismatched_admission(cx: &mut TestAppContext) {

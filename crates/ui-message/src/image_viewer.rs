@@ -4,18 +4,18 @@
 //! own render tree: locale changes reformat its title and close label in place,
 //! and closing the session drops the overlay with the panel instead of leaving a
 //! window-level dialog behind.
-use super::locale::SessionLocale;
-use crate::i18n::message::MessageId;
-use crate::theme;
-use gpui_kit::component::{IconName, StyledExt as _};
-use gpui_kit::prelude::FluentBuilder as _;
+use std::{rc::Rc, sync::Arc};
+
 use gpui_kit::{
     App, ClickEvent, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, StyledImage as _, TestSupportExt as _, Window,
+    component::{IconName, StyledExt as _},
     div,
+    prelude::FluentBuilder as _,
 };
-use std::rc::Rc;
-use std::sync::Arc;
+
+use super::locale::SessionLocale;
+use crate::{i18n::message::MessageId, theme};
 
 /// One image opened from a payload thumbnail, with the text representation it
 /// replaced so the overlay can keep an accessible description.

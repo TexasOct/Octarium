@@ -1,8 +1,9 @@
 //! Lossless conversion between persisted snapshots and the live dock's wire state.
 
-use gpui_kit::component::dock::{DockAreaState, DockPlacement, DockState, PanelInfo, PanelState};
-use gpui_kit::px;
-
+use gpui_kit::{
+    component::dock::{DockAreaState, DockPlacement, DockState, PanelInfo, PanelState},
+    px,
+};
 use minipi_domain::workspace::{
     DockSidePlacement, DockSnapshot, PanelSnapshot, PanelSnapshotInfo, SideDockSnapshot,
     WorkspacePanelPayload, encode_panel_payload,

@@ -1,23 +1,28 @@
+use gpui_kit::{
+    Anchor, InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _,
+    Styled as _, TestSupportExt as _,
+    component::{
+        Disableable as _, Selectable as _, Sizable as _, Size, StyledExt as _,
+        button::{ButtonCustomVariant, ButtonVariants as _},
+        list::List,
+        menu::PopupMenuItem,
+        progress::ProgressCircle,
+    },
+    prelude::FluentBuilder as _,
+};
+use minipi_api::{
+    ErrorCode,
+    commands::{SettingsIntent, ThinkingChoice},
+    snapshots::SettingsSnapshot,
+};
+
 use super::{
     App, Context, Entity, Focusable, IntoElement, MessageId, SessionPanel, Window, div, px,
 };
-use crate::i18n::message::UiValue;
-use crate::theme::{self, MaterialTokens};
-use gpui_kit::Anchor;
-use gpui_kit::component::Disableable as _;
-use gpui_kit::component::button::{ButtonCustomVariant, ButtonVariants as _};
-use gpui_kit::component::list::List;
-use gpui_kit::component::menu::PopupMenuItem;
-use gpui_kit::component::progress::ProgressCircle;
-use gpui_kit::component::{Sizable as _, Size, StyledExt as _};
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{
-    InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _,
+use crate::{
+    i18n::message::UiValue,
+    theme::{self, MaterialTokens},
 };
-use minipi_api::ErrorCode;
-use minipi_api::commands::{SettingsIntent, ThinkingChoice};
-use minipi_api::snapshots::SettingsSnapshot;
 mod model_list;
 pub(super) use model_list::{ModelList, new_model_list};
 
@@ -30,15 +35,16 @@ fn uncertain(settings: &SettingsSnapshot) -> bool {
     })
 }
 
-fn known_thinking_label(level: &ThinkingChoice) -> Option<MessageId> {
+/// Protocol level names are product vocabulary, shared by every UI locale.
+fn known_thinking_label(level: &ThinkingChoice) -> Option<&'static str> {
     Some(match level.0.as_str() {
-        "off" => MessageId::SessionThinkingOff,
-        "minimal" => MessageId::SessionThinkingMinimal,
-        "low" => MessageId::SessionThinkingLow,
-        "medium" => MessageId::SessionThinkingMedium,
-        "high" => MessageId::SessionThinkingHigh,
-        "xhigh" => MessageId::SessionThinkingXhigh,
-        "max" => MessageId::SessionThinkingMax,
+        "off" => "Off",
+        "minimal" => "Minimal",
+        "low" => "Low",
+        "medium" => "Medium",
+        "high" => "High",
+        "xhigh" => "Xhigh",
+        "max" => "Max",
         _ => return None,
     })
 }
@@ -64,8 +70,8 @@ fn setting_trigger_variant(cx: &App) -> ButtonCustomVariant {
     let tokens = MaterialTokens::current(cx);
     ButtonCustomVariant::new(cx)
         .foreground(tokens.on_surface)
-        .hover(tokens.primary.alpha(0.14))
-        .active(tokens.primary.alpha(0.28))
+        .hover(tokens.hover)
+        .active(MaterialTokens::raised(cx))
 }
 
 impl SessionPanel {
@@ -161,7 +167,7 @@ impl SessionPanel {
         }
         cx.notify();
     }
-    fn thinking_eligible(&self, cx: &App) -> bool {
+    fn settings_eligible(&self, cx: &App) -> bool {
         let r = self.resource.read(cx);
         matches!(r.close_phase(), super::super::resource::ClosePhase::Open)
             && !r.transition_prepared()
@@ -173,7 +179,7 @@ impl SessionPanel {
         let Some(settings) = self.resource.read(cx).settings() else {
             return false;
         };
-        self.thinking_eligible(cx)
+        self.settings_eligible(cx)
             && settings
                 .levels
                 .iter()
@@ -202,7 +208,7 @@ impl SessionPanel {
                     level.0
                 )
             },
-            |message| self.text(message),
+            str::to_owned,
         )
     }
     fn send_setting_intent(&self, intent: SettingsIntent, cx: &mut App) {
@@ -212,15 +218,6 @@ impl SessionPanel {
     }
     pub(super) fn retry_model_discovery(&mut self, cx: &mut App) {
         self.send_setting_intent(SettingsIntent::Refresh, cx);
-    }
-    fn settings_eligible(&self, cx: &App) -> bool {
-        let r = self.resource.read(cx);
-        r.has_finished_turn()
-            && matches!(r.close_phase(), super::super::resource::ClosePhase::Open)
-            && !r.transition_prepared()
-            && r.settings().is_some_and(|settings| {
-                settings.operation.is_none() && !settings.catalog_loading && !uncertain(settings)
-            })
     }
     fn confirm_setting(
         &mut self,
@@ -250,9 +247,12 @@ impl SessionPanel {
         if eligible {
             self.send_setting_intent(intent, cx);
         } else {
-            self.notice = Some(super::SessionNotice::warning(
-                crate::i18n::message::UiText::message(MessageId::SessionSettingsBusy),
-            ));
+            self.set_notice(
+                Some(super::SessionNotice::warning(
+                    crate::i18n::message::UiText::message(MessageId::SessionSettingsBusy),
+                )),
+                cx,
+            );
         }
         self.model_open = false;
         self.clear_model_search_later(window, cx);
@@ -304,11 +304,31 @@ impl SessionPanel {
         let Some(settings) = self.resource.read(cx).settings() else {
             return div().into_any_element();
         };
-        let value =
+        // The toolbar names the model; provider/ID remain in the full name and
+        // tooltip, and the retained popup still selects exact provider/ID pairs.
+        let (value, detail) =
             if let Some(model) = settings.displayed().and_then(|s| s.selected_model.as_ref()) {
-                format!("{} / {}", model.identity.provider, model.name)
-            } else if let Some(model) = settings.recorded_model.as_ref() {
-                format!("{} / {}", model.provider, model.id)
+                (
+                    model.name.clone(),
+                    format!(
+                        "{} / {} ({})",
+                        model.identity.provider, model.name, model.identity.id
+                    ),
+                )
+            } else if let Some(pair) = settings
+                .displayed()
+                .and_then(|s| s.model.as_ref())
+                .or(settings.recorded_model.as_ref())
+            {
+                let name = settings
+                    .models
+                    .iter()
+                    .find(|model| model.identity == *pair)
+                    .map_or_else(|| pair.id.clone(), |model| model.name.clone());
+                (
+                    name.clone(),
+                    format!("{} / {} ({})", pair.provider, name, pair.id),
+                )
             } else {
                 match self
                     .resource
@@ -316,40 +336,61 @@ impl SessionPanel {
                     .conversation()
                     .map(|c| (&c.current_provider, &c.current_model))
                 {
-                    Some((Some(p), Some(m))) => format!("{p} / {m}"),
-                    _ => self.text(MessageId::SessionModelUnavailable),
+                    Some((Some(provider), Some(id))) => {
+                        let name = settings
+                            .models
+                            .iter()
+                            .find(|model| {
+                                model.identity.provider == *provider && model.identity.id == *id
+                            })
+                            .map_or_else(|| id.clone(), |model| model.name.clone());
+                        (name.clone(), format!("{provider} / {name} ({id})"))
+                    }
+                    _ => {
+                        let unavailable = self.text(MessageId::SessionModelUnavailable);
+                        (unavailable.clone(), unavailable)
+                    }
                 }
             };
         let label = self.locale.tr(
             MessageId::SessionModelSelect,
-            &[("model", UiValue::Text(value.clone()))],
+            &[("model", UiValue::Text(detail.clone()))],
         );
         let loading = settings.catalog_loading;
         let error = settings.catalog_error.clone();
         let list = self.model_list.clone();
         let search = self.text(MessageId::SessionModelSearch);
         let loading_text = self.text(MessageId::SessionSettingsLoading);
-        let busy = !self.resource.read(cx).has_finished_turn();
-        let busy_text = self.text(MessageId::SessionSettingsBusy);
         let weak = cx.weak_entity();
         let retry_weak = weak.clone();
         let keyboard = weak.clone();
         let retry = self.text(MessageId::SessionSettingsRetry);
-        let popover = minipi_component::overlay::popover("session-model-popover")
+        let popover = minipi_component::overlay::framed_popover("session-model-popover", cx)
             .p(theme::spacing::XS)
             .anchor(Anchor::BottomLeft)
             .open(self.model_open)
             .track_focus(&list.read(cx).focus_handle(cx))
             .trigger(
-                minipi_component::controls::button("session-model-context")
-                    .icon(gpui_kit::assets::IconName::Bot)
+                minipi_component::controls::quiet_action("session-model-context")
                     .custom(setting_trigger_variant(cx))
-                    .small()
-                    .label(value.clone())
-                    .tooltip(value)
+                    .h(super::composer::COMPOSER_ACTION_SIZE)
+                    .open(self.model_open)
+                    .dropdown_caret(true)
+                    .child(
+                        div()
+                            .id("session-model-value")
+                            .test_support()
+                            .min_w_0()
+                            .text_ellipsis()
+                            .text_size(theme::typography::INTERFACE_PRIMARY.size)
+                            .line_height(theme::typography::INTERFACE_PRIMARY.line_height)
+                            .child(value),
+                    )
+                    .tooltip(detail)
                     .accessibility_label(label.clone())
-                    .max_w(px(180.))
-                    .overflow_hidden(),
+                    .w_full()
+                    .min_w_0()
+                    .max_w(gpui_kit::rems(11.25)),
             )
             .on_open_change(move |open, window, cx| {
                 let _ = weak.update(cx, |panel, cx| panel.change_model_open(*open, window, cx));
@@ -364,12 +405,6 @@ impl SessionPanel {
                     .text_sm()
                     .line_height(theme::typography::BODY_SMALL.line_height)
                     .text_color(MaterialTokens::current(cx).on_surface_variant)
-                    .children(busy.then(|| {
-                        div()
-                            .px(theme::spacing::MD)
-                            .py(theme::spacing::SM)
-                            .child(busy_text.clone())
-                    }))
                     .child(if loading {
                         div()
                             .px(theme::spacing::MD)
@@ -414,6 +449,9 @@ impl SessionPanel {
                 });
             },
         )
+        .flex_1()
+        .min_w_0()
+        .max_w(gpui_kit::rems(11.25))
         .into_any_element()
     }
     pub(super) fn render_thinking_control(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
@@ -456,19 +494,59 @@ impl SessionPanel {
             .open(self.thinking_open)
             .overlay_closable(false)
             .trigger(
-                minipi_component::controls::button("session-thinking-level")
-                    .icon(gpui_kit::assets::IconName::Brain)
+                minipi_component::controls::quiet_action("session-thinking-level")
                     .custom(setting_trigger_variant(cx))
-                    .small()
-                    .label(value)
+                    .h(super::composer::COMPOSER_ACTION_SIZE)
+                    .open(self.thinking_open)
+                    .dropdown_caret(true)
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap(theme::spacing::XS)
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .id("session-thinking-icon")
+                                    .test_support()
+                                    .aria_label(self.text(MessageId::SessionThinking))
+                                    .size(theme::typography::INTERFACE_ICON)
+                                    .flex_shrink_0()
+                                    .text_color(MaterialTokens::current(cx).on_surface_variant)
+                                    .child(
+                                        gpui_kit::component::Icon::new(
+                                            gpui_kit::assets::IconName::BrainCircuit,
+                                        )
+                                        .size(theme::typography::INTERFACE_ICON),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id("session-thinking-value")
+                                    .test_support()
+                                    .aria_label(value.clone())
+                                    .min_w_0()
+                                    .text_ellipsis()
+                                    .text_size(theme::typography::INTERFACE_PRIMARY.size)
+                                    .line_height(theme::typography::INTERFACE_PRIMARY.line_height)
+                                    .child(value),
+                            ),
+                    )
+                    .max_w(gpui_kit::rems(12.))
                     .accessibility_label(label.clone())
                     .disabled(disabled)
                     .tooltip(if unsupported {
-                        self.text(MessageId::SessionThinkingUnsupported)
+                        format!(
+                            "{label}\n{}",
+                            self.text(MessageId::SessionThinkingUnsupported)
+                        )
                     } else if busy {
-                        self.text(MessageId::SessionSettingsBusy)
+                        format!("{label}\n{}", self.text(MessageId::SessionSettingsBusy))
                     } else if disabled {
-                        self.text(MessageId::SessionThinkingUnavailable)
+                        format!(
+                            "{label}\n{}",
+                            self.text(MessageId::SessionThinkingUnavailable)
+                        )
                     } else {
                         label.clone()
                     }),
@@ -532,7 +610,7 @@ impl SessionPanel {
         } else if percent >= 75. {
             tokens.warning
         } else {
-            tokens.primary
+            tokens.on_surface_variant
         };
         let label = self.locale.tr(
             MessageId::SessionContextUsage,
@@ -548,7 +626,15 @@ impl SessionPanel {
         );
         div()
             .id("session-context-usage")
+            .h(super::composer::COMPOSER_ACTION_SIZE)
+            .h_flex()
+            .gap_1()
             .flex_shrink_0()
+            .items_center()
+            .text_size(theme::typography::INTERFACE_SECONDARY.size)
+            .line_height(theme::typography::INTERFACE_SECONDARY.line_height)
+            .text_color(color)
+            .aria_label(label.clone())
             .tooltip(move |window, cx| {
                 let percent_text = percent_text.clone();
                 let detail = detail.clone();
@@ -581,8 +667,9 @@ impl SessionPanel {
                     .value(percent)
                     .color(color)
                     .accessibility_label(label)
-                    .with_size(Size::Size(px(16.))),
+                    .with_size(Size::Small),
             )
+            .child(format!("{percent:.0}%"))
             .test_support()
             .into_any_element()
     }
@@ -592,19 +679,33 @@ impl SessionPanel {
         if let Some(model) = settings
             .displayed()
             .and_then(|selection| selection.selected_model.as_ref())
+            && let Some(window) = model.context_window.filter(|window| *window > 0)
         {
-            return model.context_window;
+            return Some(window);
         }
-        let model = {
-            let conversation = resource.conversation()?;
-            let provider = conversation.current_provider.as_deref()?;
-            let id = conversation.current_model.as_deref()?;
-            settings
-                .models
-                .iter()
-                .find(|model| model.identity.provider == provider && model.identity.id == id)
-        }?;
-        model.context_window
+        // Catalog metadata may arrive separately from the selected-model
+        // snapshot. Resolve only the same effective identity, never a stale
+        // conversation model when a different local/runtime choice is shown.
+        let pair = settings
+            .displayed()
+            .and_then(|selection| selection.model.as_ref());
+        let conversation = resource.conversation();
+        let (provider, id) = match pair {
+            Some(pair) => (pair.provider.as_str(), pair.id.as_str()),
+            None => {
+                let conversation = conversation?;
+                (
+                    conversation.current_provider.as_deref()?,
+                    conversation.current_model.as_deref()?,
+                )
+            }
+        };
+        settings
+            .models
+            .iter()
+            .find(|model| model.identity.provider == provider && model.identity.id == id)
+            .and_then(|model| model.context_window)
+            .filter(|window| *window > 0)
     }
 }
 

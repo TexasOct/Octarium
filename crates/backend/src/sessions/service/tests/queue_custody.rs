@@ -1,8 +1,11 @@
 //! Causal producer-accounting controls; no adapter-native barrier is invented.
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    mpsc,
+};
+
 use super::*;
 use crate::sessions::RuntimeAdapter;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc;
 
 #[test]
 fn claimed_empty_poll_waits_for_original_guard_then_leaves_a_maintenance_turn() {

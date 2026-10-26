@@ -1,6 +1,7 @@
+use serde_json::{Value, json};
+
 use super::MessageDeltaWire;
 use crate::protocol::{ContentBlock, DecodedRecord, MessageDelta, PiEvent, decode_record};
-use serde_json::{Value, json};
 
 fn decode(raw: Value) -> MessageDelta {
     let DecodedRecord::Event(event) =

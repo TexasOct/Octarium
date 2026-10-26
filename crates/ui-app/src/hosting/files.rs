@@ -1,11 +1,13 @@
 //! File navigation belongs to the AppView that owns the source SessionPanel.
-use super::AppView;
-use crate::hosting::SelectedFeatures;
+use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
+
 use gpui_kit::{App, Context, Entity, EntityId, Window};
 use minipi_domain::{SessionId, workspace::WorkspaceFileId};
 use minipi_ui_files::{FilePanel, FilesChange, FilesEvent, FilesSurface};
 use minipi_ui_framework::{CloseRequest, CloseResolution, PanelRegistration};
-use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
+
+use super::AppView;
+use crate::hosting::SelectedFeatures;
 
 pub(crate) struct FileHosting {
     identity: Arc<()>,

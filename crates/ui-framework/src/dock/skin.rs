@@ -1,29 +1,32 @@
 //! Material appearance over Kit's engine; all creation actions are injected.
-use gpui_kit::base::{InteractiveElementExt as _, ResizeHandleContext};
-use gpui_kit::component::{
-    IconName, Selectable as _, Sizable as _, StyledExt as _,
-    button::ButtonVariants as _,
-    dock::{
-        AnyDrag, BasePanelView, DockArea, DockAreaRenderer, DockContext, DockPlacement, DockSkin,
-        DragPanel, DropIndicator, NodeId, PaneRef, PanelHandle, PanelId, PanelState,
-        TabGroupContext, TabGroupRenderer, ToggleZoom,
-    },
-    menu::{PopupMenu, PopupMenuItem},
-};
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{
-    Anchor, AnyElement, AnyView, App, AppContext as _, Axis, Context, Div, Empty,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
-    Stateful, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, WeakEntity,
-    Window, div, px, size,
-};
-use minipi_component::menu::{ContextMenuExt as _, DropdownMenu as _};
-use minipi_ui_theme::{self as theme, MaterialTokens};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
     sync::Arc,
 };
+
+use gpui_kit::{
+    Anchor, AnyElement, AnyView, App, AppContext as _, Axis, Context, Div, Empty,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
+    Stateful, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, WeakEntity,
+    Window,
+    base::{InteractiveElementExt as _, ResizeHandleContext},
+    component::{
+        IconName, Selectable as _, Sizable as _, StyledExt as _,
+        button::ButtonVariants as _,
+        dock::{
+            AnyDrag, BasePanelView, DockArea, DockAreaRenderer, DockContext, DockPlacement,
+            DockSkin, DragPanel, DropIndicator, NodeId, PaneRef, PanelHandle, PanelId, PanelState,
+            TabGroupContext, TabGroupRenderer, ToggleZoom,
+        },
+        menu::{PopupMenu, PopupMenuItem},
+    },
+    div,
+    prelude::FluentBuilder as _,
+    px, size,
+};
+use minipi_component::menu::{ContextMenuExt as _, DropdownMenu as _};
+use minipi_ui_theme::{self as theme, MaterialTokens};
 
 type Action = dyn Fn(NodeId, &mut Window, &mut App);
 
@@ -199,7 +202,7 @@ impl DockAreaRenderer for MaterialDockSkin {
     fn split_frame(&self, node: NodeId, _: Axis, _: &mut Window, cx: &mut App) -> Stateful<Div> {
         div()
             .id(("dock-split-frame", node.as_u64()))
-            .bg(MaterialTokens::current(cx).outer_canvas)
+            .bg(MaterialTokens::current(cx).surface)
     }
     fn render_split_handle(
         &self,
@@ -213,9 +216,8 @@ impl DockAreaRenderer for MaterialDockSkin {
                 .bg(if handle.is_active() {
                     tokens.focus
                 } else {
-                    tokens.outer_canvas
+                    tokens.outline_variant
                 })
-                .rounded(theme::shape::FULL)
                 .map(|line| match handle.axis() {
                     Axis::Horizontal => line.w(px(1.)).h_full(),
                     Axis::Vertical => line.h(px(1.)).w_full(),
@@ -271,8 +273,8 @@ impl TabGroupRenderer for MaterialTabs {
     fn frame(&self, group: &TabGroupContext, window: &mut Window, cx: &mut App) -> Stateful<Div> {
         self.stock
             .frame(group, window, cx)
-            .p(theme::spacing::XS)
-            .bg(MaterialTokens::current(cx).outer_canvas)
+            .p_0()
+            .bg(MaterialTokens::current(cx).surface)
     }
     fn content_frame(
         &self,
@@ -283,7 +285,7 @@ impl TabGroupRenderer for MaterialTabs {
         self.stock
             .content_frame(group, window, cx)
             .pt_0()
-            .rounded_b(theme::shape::APPEARANCE_PANEL)
+            .rounded(px(0.))
             .overflow_hidden()
             .bg(MaterialTokens::current(cx).surface)
     }
@@ -385,8 +387,10 @@ impl TabBar {
             .map(|(visible_ix, (ix, panel))| {
                 let ix = *ix;
                 let selected = !group.is_collapsed() && Some(panel.panel_id(cx)) == displayed;
-                minipi_component::pane_tabs::dock_tab(visible_ix, selected, &tokens)
-                    .set_position(visible_ix + 1, visible.len())
+                let tab = minipi_component::pane_tabs::themed_dock_tab(
+                    visible_ix, selected, false, &tokens, cx,
+                );
+                tab.set_position(visible_ix + 1, visible.len())
                     .child(panel_title(panel, window, cx))
                     .on_click({
                         let group = group.clone();
@@ -463,8 +467,8 @@ impl TabBar {
             .id("tab-bar-empty-space")
             .test_support()
             .flex_1()
-            .min_w(px(32.))
-            .h(px(32.))
+            .min_w_0()
+            .h(minipi_component::pane_tabs::PANE_CONTROL_HEIGHT)
             .rounded(theme::shape::CONTROL)
             .when(!group.is_collapsed() && group.is_droppable(), |space| {
                 space
@@ -489,33 +493,48 @@ impl TabBar {
                         }
                     })
             });
-        let bar = minipi_component::pane_tabs::dock_tabs("tab-bar").child(
-            div().id("tabs").flex_1().min_w_0().overflow_hidden().child(
+        let bar = minipi_component::pane_tabs::dock_tabs("tab-bar")
+            .w_full()
+            .min_w_0()
+            .child(
                 div()
-                    .id("tabs-inner")
-                    .h_flex()
-                    .gap(theme::spacing::XS)
-                    .overflow_x_scroll()
-                    .lock_scroll_axis()
-                    .track_scroll(&self.scroll)
-                    .children(tabs)
-                    .child(empty_space),
-            ),
-        );
-        let bar = match style {
-            TabBarStyle::Pane => bar
-                .p(theme::spacing::SM)
-                .rounded_t(theme::shape::APPEARANCE_PANEL)
-                .bg(tokens.surface_container_low),
-            // The host's card is this row's container: the strip is one row of
-            // a card that already carries the fill, the radius and the inset,
-            // so it draws only the 32 px control line inside it.
-            TabBarStyle::Chrome => bar.h(px(32.)),
+                    .id("tabs")
+                    .test_support()
+                    .flex_shrink_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .id("tabs-inner")
+                            .h_flex()
+                            .gap(theme::spacing::XS)
+                            .overflow_x_scroll()
+                            .lock_scroll_axis()
+                            .track_scroll(&self.scroll)
+                            .children(tabs)
+                            .test_support(),
+                    ),
+            )
+            .when(!group.is_collapsed(), |bar| {
+                bar.children(primary_action(&group, &self.actions))
+            })
+            // Only unused band space grows: the primary stays next to the
+            // final fitting tab, while the remaining tools own the far edge.
+            .child(empty_space);
+        let band = match style {
+            TabBarStyle::Pane => minipi_component::pane_tabs::pane_band("framework-tab-band", cx),
+            // Hosted chrome supplies the outer inset and separator exactly once.
+            TabBarStyle::Chrome => {
+                minipi_component::pane_tabs::pane_control_tier("framework-tab-band")
+            }
         };
-        bar.when(!group.is_collapsed(), |bar| {
-            bar.child(toolbar(&group, &self.actions, window, cx))
-        })
-        .into_any_element()
+        band.test_support()
+            .w_full()
+            .min_w_0()
+            .child(bar.when(!group.is_collapsed(), |bar| {
+                bar.child(toolbar(&group, &self.actions, window, cx))
+            }))
+            .into_any_element()
     }
 }
 
@@ -542,6 +561,53 @@ fn panel_title(panel: &Arc<dyn BasePanelView>, window: &mut Window, cx: &mut App
         .map(|handle| handle.title(window, cx))
         .unwrap_or_else(|| panel.panel_name(cx).into_any_element())
 }
+/// The group's primary command belongs beside its tabs, not in the trailing tools.
+fn primary_action(group: &Rc<TabGroupContext>, actions: &DockActions) -> Option<AnyElement> {
+    let (action, menu_actions) = {
+        let actions = actions.0.borrow();
+        (actions.primary.clone()?, actions.menu.clone())
+    };
+    let target = group.node();
+    let button = minipi_component::controls::quiet_action(action.id.clone())
+        .compact()
+        .flex_shrink_0()
+        .icon(action.icon.clone())
+        .tooltip(action.label.clone())
+        .accessibility_label(action.label.clone());
+    if action.id.as_ref() != "new-session" {
+        return Some(
+            button
+                .on_click(move |_, window, cx| (action.invoke)(target, window, cx))
+                .into_any_element(),
+        );
+    }
+    let create_actions = menu_actions
+        .into_iter()
+        .filter(|action| action.id.as_ref() == "new-terminal")
+        .collect::<Vec<_>>();
+    Some(
+        button
+            .dropdown_menu(move |menu, _, _| {
+                let invoke = action.invoke.clone();
+                let mut menu = menu.item(
+                    PopupMenuItem::new(action.label.clone())
+                        .icon(action.icon.clone())
+                        .on_click(move |_, window, cx| invoke(target, window, cx)),
+                );
+                for action in &create_actions {
+                    let invoke = action.invoke.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(action.label.clone())
+                            .icon(action.icon.clone())
+                            .on_click(move |_, window, cx| invoke(target, window, cx)),
+                    );
+                }
+                menu
+            })
+            .into_any_element(),
+    )
+}
+
 fn toolbar(
     group: &Rc<TabGroupContext>,
     actions: &DockActions,
@@ -576,12 +642,8 @@ fn toolbar(
         )
     };
     let menu_zoom_label = zoom_label.clone();
-    div()
-        .id(("framework-tab-group", group.node().as_u64()))
+    minipi_component::pane_tabs::pane_control_tier(("framework-tab-group", group.node().as_u64()))
         .test_support()
-        .h_flex()
-        .flex_shrink_0()
-        .items_center()
         .gap(theme::spacing::XS)
         .occlude()
         .when_some(
@@ -615,50 +677,6 @@ fn toolbar(
                     .on_click({
                         let group = group.clone();
                         move |_, window, cx| group.toggle_zoom(window, cx)
-                    }),
-            )
-        })
-        .when_some(primary.clone(), |bar, action| {
-            let target = group.node();
-            if action.id.as_ref() != "new-session" {
-                return bar.child(
-                    minipi_component::controls::button(action.id.clone())
-                        .primary()
-                        .compact()
-                        .icon(action.icon.clone())
-                        .tooltip(action.label.clone())
-                        .accessibility_label(action.label.clone())
-                        .on_click(move |_, window, cx| (action.invoke)(target, window, cx)),
-                );
-            }
-            let create_actions = menu_actions
-                .iter()
-                .filter(|action| action.id.as_ref() == "new-terminal")
-                .cloned()
-                .collect::<Vec<_>>();
-            bar.child(
-                minipi_component::controls::button(action.id.clone())
-                    .primary()
-                    .compact()
-                    .icon(action.icon.clone())
-                    .tooltip(action.label.clone())
-                    .accessibility_label(action.label.clone())
-                    .dropdown_menu(move |menu, _, _| {
-                        let invoke = action.invoke.clone();
-                        let mut menu = menu.item(
-                            PopupMenuItem::new(action.label.clone())
-                                .icon(action.icon.clone())
-                                .on_click(move |_, window, cx| invoke(target, window, cx)),
-                        );
-                        for action in &create_actions {
-                            let invoke = action.invoke.clone();
-                            menu = menu.item(
-                                PopupMenuItem::new(action.label.clone())
-                                    .icon(action.icon.clone())
-                                    .on_click(move |_, window, cx| invoke(target, window, cx)),
-                            );
-                        }
-                        menu
                     }),
             )
         })

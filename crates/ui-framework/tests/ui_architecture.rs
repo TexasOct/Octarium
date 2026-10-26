@@ -1,9 +1,11 @@
 //! Source-level guardrails for the UI extraction. These tests use only std so
 //! the hierarchy can be checked without compiling or launching GPUI.
 
-use std::collections::{HashMap, HashSet};
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    path::{Path, PathBuf},
+};
 
 const UI_CRATES: &[&str] = &[
     "minipi-ui-theme",

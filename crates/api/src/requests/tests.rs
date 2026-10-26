@@ -1,5 +1,6 @@
-use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+use super::*;
 
 fn request() -> (RequestHandle<u8>, Completion<u8>) {
     let service = ServiceId {

@@ -1,7 +1,7 @@
 //! Rendered preview anchor jumps across virtualized chunks and their fallbacks.
+use gpui_kit::{Context, Render, TestAppContext, test::TestWindowExt as _};
+
 use super::super::*;
-use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Context, Render, TestAppContext};
 struct Preview {
     source: SharedString,
     scroll: gpui_kit::ScrollHandle,

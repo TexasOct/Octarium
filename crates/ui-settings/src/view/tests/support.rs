@@ -1,9 +1,11 @@
 //! Shared harness for the retained settings dialog behavior shards.
-use crate::{PreferenceChange, SettingsPage, SettingsView};
-use gpui_kit::component::Root;
-use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, Entity, TestAppContext, px, size};
 use std::{cell::RefCell, rc::Rc};
+
+use gpui_kit::{
+    AppContext as _, Entity, TestAppContext, component::Root, px, size, test::TestWindowExt as _,
+};
+
+use crate::{PreferenceChange, SettingsPage, SettingsView};
 
 pub(super) struct Shell;
 

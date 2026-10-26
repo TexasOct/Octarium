@@ -1,15 +1,16 @@
 //! Latest accepted editor intent, independent of opening and transcript identity.
-use std::collections::HashMap;
-use std::num::NonZeroU64;
+use std::{collections::HashMap, num::NonZeroU64};
 
-use minipi_api::identity::{EditorTextVersion, RuntimeLease};
-use minipi_api::snapshots::EditorTextObservation;
-
-use crate::domain::{RuntimeState, SessionId};
-use crate::sessions::resource::ClosePhase;
-use crate::sessions::service::RuntimeAdapter;
+use minipi_api::{
+    identity::{EditorTextVersion, RuntimeLease},
+    snapshots::EditorTextObservation,
+};
 
 use super::LocalBackendWorker;
+use crate::{
+    domain::{RuntimeState, SessionId},
+    sessions::{resource::ClosePhase, service::RuntimeAdapter},
+};
 
 #[derive(Default)]
 pub(super) struct EditorTextState {

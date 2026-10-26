@@ -2,28 +2,32 @@
 
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
-use gpui_kit::base::{InteractiveElementExt as _, ResizeHandleContext};
-use gpui_kit::component::{
-    IconName, Selectable as _, Sizable as _, StyledExt as _,
-    button::ButtonVariants as _,
-    dock::{
-        AnyDrag, BasePanelView, ClosePanel, DockArea, DockAreaRenderer, DockContext, DockSkin,
-        DragPanel, DropIndicator, NodeId, PanelHandle, PanelId, PanelState, TabGroupContext,
-        TabGroupRenderer, ToggleZoom,
-    },
-};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, AnyElement, AnyView, App, AppContext as _, Axis, Context, Div, Empty, Entity,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle, Stateful,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div, px, size,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    base::{InteractiveElementExt as _, ResizeHandleContext},
+    component::{
+        IconName, Selectable as _, Sizable as _, StyledExt as _,
+        button::ButtonVariants as _,
+        dock::{
+            AnyDrag, BasePanelView, ClosePanel, DockArea, DockAreaRenderer, DockContext, DockSkin,
+            DragPanel, DropIndicator, NodeId, PanelHandle, PanelId, PanelState, TabGroupContext,
+            TabGroupRenderer, ToggleZoom,
+        },
+    },
+    div,
+    prelude::FluentBuilder as _,
+    px, size,
 };
-
-use crate::domain::settings::locale::SupportedLocale;
-use crate::i18n::{I18n, message::MessageId};
-use crate::theme::{self, MaterialTokens};
 use minipi_component::menu::DropdownMenu as _;
 use minipi_domain::workspace::DOCK_STATE_VERSION;
+
+use crate::{
+    domain::settings::locale::SupportedLocale,
+    i18n::{I18n, message::MessageId},
+    theme::{self, MaterialTokens},
+};
 
 #[derive(Clone)]
 pub enum MaterialIntent {
@@ -202,8 +206,10 @@ impl TabGroupRenderer for MaterialTabGroup {
                 let ix = *ix;
                 let selected = !group.is_collapsed() && Some(panel.panel_id(cx)) == displayed;
                 let title = panel_title(panel, window, cx);
-                minipi_component::pane_tabs::dock_tab(visible_ix, selected, &tokens)
-                    .set_position(visible_ix + 1, visible.len())
+                let tab = minipi_component::pane_tabs::themed_dock_tab(
+                    visible_ix, selected, false, &tokens, cx,
+                );
+                tab.set_position(visible_ix + 1, visible.len())
                     .child(title)
                     .on_click({
                         let group = group.clone();

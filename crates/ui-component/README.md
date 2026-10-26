@@ -47,6 +47,27 @@ For command eligibility or persistence, follow the real consumer into
 [sessions](../ui-sessions/README.md). Selector synchronization is not a
 feature command; pane recipes do not become Dock layout owners.
 
+## Quiet recipe adoption
+
+Shared command/toolbar/icon controls keep Kit variants and a 6 px silhouette;
+Input/Textarea and Select triggers use `shape::INPUT` (10 px), dialog surfaces
+use `shape::DIALOG` (12 px), and the registered pane tabs use the nested 8/5 px
+container/item tokens. Ordinary updated geometry uses rem helpers or Kit sizes.
+Select triggers share the neutral inset fill; the existing no-context Input
+entry point keeps Kit's dynamic background and `appearance(false)` behavior.
+Explicit tooltip, `framed_popover(id, cx)` and shared dialog recipes remove
+controllable shadows. The model popup uses the framed recipe's `theme.border`
+hairline; thinking keeps `popover().appearance(false)` without an added frame.
+No-context Popover/HoverCard factories retain Kit's ring/shadow: removing it
+would also delete their only edge. Kit's private menu/Select shadows, implicit
+Button tooltips and Dialog animation shadow remain limitations, not native acceptance.
+
+Framework and Workspace consume `themed_dock_tab`/`dock_tabs`, with exact
+`MaterialTokens::raised(cx)` selection, persistent selected hover and no disabled
+hover feedback. The original `dock_tab(..., &MaterialTokens)` remains compatible
+with its neutral inset snapshot. The unused pane recipe is not production
+adoption. Menus retain their stock themed surfaces, viewport bounds and behavior.
+
 ## Tests and scoped checks
 
 - [Control tests](src/controls/tests.rs) exercise

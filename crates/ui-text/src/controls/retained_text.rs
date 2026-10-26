@@ -2,16 +2,14 @@
 //! A settled body must reuse its retained layout across ordinary redraws; a
 //! real source/style change rebuilds it exactly once; width changes reuse the
 //! internal wrap guard; unmounting releases the keyed state.
-use gpui_kit::base::TextSelection;
-use gpui_kit::component::StyledExt as _;
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::test::TestWindowExt as _;
+use std::{cell::RefCell, rc::Rc};
+
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     Render, SharedString, Styled as _, TestAppContext, TestSupportExt as _, VisualTestContext,
-    Window, div, px,
+    Window, base::TextSelection, component::StyledExt as _, div, prelude::FluentBuilder as _, px,
+    test::TestWindowExt as _,
 };
-use std::{cell::RefCell, rc::Rc};
 
 struct Host {
     source: SharedString,

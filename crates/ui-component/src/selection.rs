@@ -1,13 +1,15 @@
 //! Locale controls intercept presses before Base's window selection layer.
 
-use gpui_kit::base::{Root, RootPlugin};
+use std::{cell::RefCell, rc::Rc};
+
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Context, Element, ElementId, EntityId, GlobalElementId,
     Hitbox, HitboxBehavior, InspectorElementId, IntoElement, KeyDownEvent, LayoutId, MouseButton,
     MouseClickEvent, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Render, Subscription,
-    Window, div,
+    Window,
+    base::{Root, RootPlugin},
+    div,
 };
-use std::{cell::RefCell, rc::Rc};
 
 pub type Activation = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type Dismiss = Rc<dyn Fn(&mut Window, &mut App)>;

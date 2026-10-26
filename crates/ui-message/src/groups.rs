@@ -1,8 +1,11 @@
 //! A second disclosure level over canonical rows. Children keep their original
 //! identities and document slots, and expanded chains remain virtual list items.
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+};
+
 use super::presentation::{DisplayBody, DisplayKey, DisplayRow};
-use std::collections::{HashMap, HashSet};
-use std::ops::Range;
 
 #[path = "groups/summary.rs"]
 mod summary;

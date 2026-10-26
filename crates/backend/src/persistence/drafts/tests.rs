@@ -1,6 +1,8 @@
 use super::{DraftSourceState, DraftStore, FileDraft};
-use crate::domain::workspace::{WorkspaceFileId, WorkspaceId};
-use crate::files::service::LineEnding;
+use crate::{
+    domain::workspace::{WorkspaceFileId, WorkspaceId},
+    files::service::LineEnding,
+};
 
 #[test]
 fn invalid_and_unwritable_records_do_not_replace_a_saved_draft() {
