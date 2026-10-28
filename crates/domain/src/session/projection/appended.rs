@@ -1,0 +1,190 @@
+//! Committed entry observations share projection, but not history receipt authority.
+use std::collections::{HashSet, VecDeque};
+
+use super::{
+    ConversationState, HistoryEffect, MessageVisibility, NormalizedMessage, SessionEntry,
+    SessionEntryKind, TimelineItem, TimelineSource,
+};
+
+/// Confirmed and provisional rows share exact source identities. Content-only
+/// matching remains limited to the existing history-to-live reconciliation.
+pub(super) fn same_projection(history: &TimelineItem, candidate: &TimelineItem) -> bool {
+    let same_id = |left: Option<&str>, right: Option<&str>| left.is_some() && left == right;
+    match (history, candidate) {
+        (TimelineItem::HistoryMessage(left), TimelineItem::HistoryMessage(right)) => same_id(
+            left.source_entry_id.as_deref(),
+            right.source_entry_id.as_deref(),
+        ),
+        (TimelineItem::Unknown(left), TimelineItem::Unknown(right)) => same_id(
+            left.source_entry_id.as_deref(),
+            right.source_entry_id.as_deref(),
+        ),
+        (TimelineItem::Marker(left), TimelineItem::Marker(right))
+            if left.source == TimelineSource::History
+                && right.source == TimelineSource::History =>
+        {
+            left.id == right.id
+        }
+        _ => history.replaces_live_projection(candidate),
+    }
+}
+
+pub(super) fn belongs_to_pending(item: &TimelineItem, pending: &[SessionEntry]) -> bool {
+    pending.iter().any(|entry| {
+        let Some(id) = entry.meta.id.as_ref() else {
+            return false;
+        };
+        match item {
+            TimelineItem::HistoryMessage(message) => message.source_entry_id.as_ref() == Some(id),
+            TimelineItem::Unknown(item) => item.source_entry_id.as_ref() == Some(id),
+            TimelineItem::Marker(marker) if marker.source == TimelineSource::History => {
+                match &entry.kind {
+                    SessionEntryKind::ModelChange { .. } => marker.id == format!("{id}:model"),
+                    SessionEntryKind::ThinkingLevelChange { .. } => {
+                        marker.id == format!("{id}:thinking")
+                    }
+                    SessionEntryKind::Message(message)
+                    | SessionEntryKind::CustomMessage(message)
+                    | SessionEntryKind::Compaction(message)
+                    | SessionEntryKind::BranchSummary(message) => {
+                        message.detached_custom.as_ref().is_some_and(|snapshots| {
+                            snapshots
+                                .iter()
+                                .any(|snapshot| marker.id == format!("{id}:{}", snapshot.key()))
+                        })
+                    }
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    })
+}
+
+impl ConversationState {
+    /// The producer can omit ordinary entries from this event stream. Keep the
+    /// observation without advancing the last confirmed append cursor or leaf.
+    pub fn apply_appended_entry(&mut self, entry: SessionEntry) -> Vec<HistoryEffect> {
+        let durations = self.take_work_boundaries();
+        let start = self.timeline.len();
+        let mut effects = Vec::new();
+        self.project_appended_entry(entry, &mut effects);
+        self.reconcile_history_tail(start, false);
+        self.restore_work_boundaries(durations);
+        effects
+    }
+
+    pub(super) fn project_appended_entry(
+        &mut self,
+        entry: SessionEntry,
+        effects: &mut Vec<HistoryEffect>,
+    ) {
+        let Some(id) = entry.meta.id.as_ref().filter(|id| !id.trim().is_empty()) else {
+            return;
+        };
+        if !self.applied_history_entry_ids.insert(id.clone()) {
+            return;
+        }
+        self.history_entries.push(entry.meta.clone());
+        self.pending_appended_entries.push(entry.clone());
+        self.apply_history_entry(entry, effects);
+    }
+
+    /// Remove provisional metadata, keeping timeline positions as reconciliation
+    /// anchors. The response re-registers entries in authoritative append order.
+    pub(super) fn take_appended_entries(&mut self) -> Vec<SessionEntry> {
+        let pending = std::mem::take(&mut self.pending_appended_entries);
+        if pending.is_empty() {
+            return pending;
+        }
+        let ids = pending
+            .iter()
+            .filter_map(|entry| entry.meta.id.as_deref())
+            .collect::<HashSet<_>>();
+
+        self.history_entries
+            .retain(|meta| !meta.id.as_deref().is_some_and(|id| ids.contains(id)));
+        for entry in &pending {
+            if let Some(id) = &entry.meta.id {
+                self.applied_history_entry_ids.remove(id);
+            }
+            let projected_raw = match &entry.kind {
+                SessionEntryKind::Message(message)
+                | SessionEntryKind::CustomMessage(message)
+                | SessionEntryKind::BranchSummary(message)
+                | SessionEntryKind::Compaction(message) => &message.raw,
+                _ => &entry.meta.raw,
+            };
+            if let Some(index) = self
+                .hidden_history_entries
+                .iter()
+                .position(|raw| raw == projected_raw)
+            {
+                self.hidden_history_entries.remove(index);
+            }
+        }
+        pending
+    }
+
+    pub(super) fn reconcile_hidden_live_message(&mut self, history: &NormalizedMessage) {
+        if history.visibility != MessageVisibility::Hidden {
+            return;
+        }
+        let history = TimelineItem::HistoryMessage(history.clone());
+        if let Some(index) = self
+            .hidden_live_messages
+            .iter()
+            .position(|live| history.replaces_live_projection(&TimelineItem::Message(live.clone())))
+        {
+            self.hidden_live_messages.remove(index);
+        }
+    }
+
+    pub(super) fn reconcile_history_tail(&mut self, start: usize, full: bool) {
+        let mut history_items = self.timeline.drain(start..).collect::<VecDeque<_>>();
+        let mut floor = 0;
+        while let Some(history_item) = history_items.pop_front() {
+            // A response owns append order even when provisional observations
+            // were delivered out of order. Move an earlier exact-ID anchor,
+            // rather than leaving it behind and inserting a second row.
+            if let Some(index) = self.timeline[..floor].iter().position(|candidate| {
+                same_projection(&history_item, candidate) && candidate.is_history_derived()
+            }) {
+                self.timeline.remove(index);
+                floor -= 1;
+                self.timeline.insert(floor, history_item);
+                floor += 1;
+                continue;
+            }
+            if let Some(index) =
+                self.timeline
+                    .iter()
+                    .enumerate()
+                    .skip(floor)
+                    .find_map(|(index, candidate)| {
+                        same_projection(&history_item, candidate).then_some(index)
+                    })
+            {
+                // Replace in place: unrelated live rows between confirmed entries
+                // must not be pushed past the whole history batch.
+                self.timeline[index] = history_item;
+                floor = index + 1;
+            } else {
+                let insertion = self
+                    .timeline
+                    .iter()
+                    .enumerate()
+                    .skip(floor)
+                    .find_map(|(index, candidate)| {
+                        history_items
+                            .iter()
+                            .any(|next| same_projection(next, candidate))
+                            .then_some(index)
+                    })
+                    .unwrap_or(if full { floor } else { self.timeline.len() });
+                self.timeline.insert(insertion, history_item);
+                floor = insertion + 1;
+            }
+        }
+    }
+}

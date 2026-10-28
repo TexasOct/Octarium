@@ -462,10 +462,18 @@ fn action_chain_and_tool_detail_have_independent_bounded_scroll_regions(cx: &mut
             .find(format!("{}-chain-viewport", group.disclosure()))
             .bounds()
     });
+    let (chain_limit, detail_limit) = cx.update(|window, _| {
+        let height = window.viewport_size().height;
+        (
+            crate::panel::information::CHAIN_MAX_HEIGHT.min(height * 0.70),
+            crate::panel::information::DETAIL_MAX_HEIGHT.min(height * 0.60),
+        )
+    });
     assert!(
-        chain.size.height > gpui_kit::px(100.)
-            && chain.size.height <= crate::panel::information::CHAIN_MAX_HEIGHT
+        chain.size.height > gpui_kit::px(320.),
+        "approved expanded group must be larger"
     );
+    assert!(chain.size.height <= chain_limit);
     let outer = panel.read_with(cx, |p, cx| {
         p.transcript.scroller.read(cx).logical_scroll_top()
     });
@@ -514,9 +522,10 @@ fn action_chain_and_tool_detail_have_independent_bounded_scroll_regions(cx: &mut
     draw(&panel, cx);
     let detail = cx.update(|window, _| window.find(format!("{child}-detail-viewport")).bounds());
     assert!(
-        detail.size.height > gpui_kit::px(100.)
-            && detail.size.height <= crate::panel::information::DETAIL_MAX_HEIGHT
+        detail.size.height > gpui_kit::px(240.),
+        "approved expanded output must be larger"
     );
+    assert!(detail.size.height <= detail_limit);
     let inner_before = panel.read_with(cx, |p, _| {
         p.transcript.activity_groups.borrow().headers[&group]
             .scroll
@@ -596,6 +605,40 @@ fn action_chain_and_tool_detail_have_independent_bounded_scroll_regions(cx: &mut
         position(preserved),
         "an appended action must preserve the inner list's reading position"
     );
+    // Height-only resize must rebuild captured limits and invalidate nested and
+    // outer list measurements without resetting canonical group/disclosure IDs.
+    for height in [640., 1200.] {
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(height)));
+        draw(&panel, cx);
+        panel.update(cx, |panel, cx| {
+            panel.transcript.activity_groups.borrow().headers[&group]
+                .scroll
+                .scroll_to(gpui_kit::ListOffset {
+                    item_ix: 0,
+                    offset_in_item: gpui_kit::px(0.),
+                });
+            cx.notify();
+        });
+        draw(&panel, cx);
+        cx.update(|window, _| {
+            let chain = window
+                .find(format!("{}-chain-viewport", group.disclosure()))
+                .bounds();
+            let detail = window.find(format!("{child}-detail-viewport")).bounds();
+            assert!(
+                chain.size.height
+                    <= crate::panel::information::CHAIN_MAX_HEIGHT
+                        .min(window.viewport_size().height * 0.70)
+            );
+            assert!(
+                detail.size.height
+                    <= crate::panel::information::DETAIL_MAX_HEIGHT
+                        .min(window.viewport_size().height * 0.60)
+            );
+        });
+        assert!(expanded(&panel, 0, 0, cx));
+        assert_eq!(group_key(&panel, cx), group);
+    }
 }
 
 #[gpui_kit::test]
@@ -898,7 +941,22 @@ fn streaming_code_preview_uses_code_group_and_disclosure(cx: &mut TestAppContext
     draw(&panel, cx);
     panel.read_with(cx, |panel, _| {
         assert!(panel.transcript.activity_groups.borrow().headers.is_empty());
-        assert!(panel.transcript.presentation.borrow().rows.is_empty());
+        // The independent work-clock footer is not hidden message content.
+        // Every stream/body row must still be absent.
+        assert!(
+            panel
+                .transcript
+                .presentation
+                .borrow()
+                .rows
+                .iter()
+                .all(|row| {
+                    matches!(
+                        row.body,
+                        crate::panel::presentation::DisplayBody::LiveWorkTimer
+                    ) && row.sources.is_empty()
+                })
+        );
     });
     source.resource.conversation_mut().streaming_hidden = false;
     source.publish(&resource, cx);

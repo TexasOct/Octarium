@@ -14,6 +14,71 @@ use super::*;
 mod watch;
 use watch::HistoryWatch;
 
+/// Upper bound on retained child-history payload, independent of the entry-count
+/// limits below. A count limit alone lets one very large child history displace
+/// dozens of small ones; eviction here is oldest-first, matching the existing
+/// count policy, and never drops the capture that was just retained.
+const MAX_RETAINED_BYTES: usize = 64 * 1024 * 1024;
+
+/// Allocation-free byte sink for the retained-size estimate.
+struct ByteCount(usize);
+impl std::fmt::Write for ByteCount {
+    fn write_str(&mut self, text: &str) -> std::fmt::Result {
+        self.0 = self.0.saturating_add(text.len());
+        Ok(())
+    }
+}
+
+/// Conservative heap estimate for one retained batch.
+///
+/// `Debug` covers every retained field, and writing it into a counting sink keeps
+/// the estimate allocation-free. Escaping makes it over-count slightly, so the
+/// budget errs towards evicting earlier rather than retaining more.
+fn retained_bytes(batch: &HistoryBatch) -> usize {
+    use std::fmt::Write as _;
+    let mut count = ByteCount(0);
+    let _ = write!(&mut count, "{batch:?}");
+    count.0
+}
+
+/// Insert a withdrawn capture under the same identity and count limits as before,
+/// plus a byte budget. The newest capture is always kept.
+fn retain_child_batch(
+    retained: &mut std::collections::VecDeque<RetainedBatch>,
+    batch: RetainedBatch,
+    max_bytes: usize,
+) {
+    retained.retain(|r| {
+        r.lease != batch.lease
+            || r.target != batch.target
+            || r.path != batch.path
+            || r.session != batch.session
+    });
+    while retained
+        .iter()
+        .filter(|r| r.lease.session.session == batch.lease.session.session)
+        .count()
+        >= 8
+    {
+        let index = retained
+            .iter()
+            .position(|r| r.lease.session.session == batch.lease.session.session)
+            .expect("counted retained batch");
+        retained.remove(index);
+    }
+    while retained.len() >= 256 {
+        retained.pop_front();
+    }
+    retained.push_back(batch);
+    let mut total: usize = retained.iter().map(|r| r.bytes).sum();
+    while total > max_bytes && retained.len() > 1 {
+        let Some(dropped) = retained.pop_front() else {
+            break;
+        };
+        total = total.saturating_sub(dropped.bytes);
+    }
+}
+
 pub(super) struct ChildHistoryState {
     tx: mpsc::Sender<Loaded>,
     rx: mpsc::Receiver<Loaded>,
@@ -28,6 +93,8 @@ struct RetainedBatch {
     path: PathBuf,
     session: SessionId,
     batch: HistoryBatch,
+    /// Estimated heap bytes, computed once when the capture is retained.
+    bytes: usize,
 }
 struct Reader {
     lease: RuntimeLease,
@@ -217,34 +284,19 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             if let Some(batch) = pending.batch {
                 let retained = &mut self.state.child_history.retained;
                 let target = pending.request.target();
-                retained.retain(|r| {
-                    r.lease != pending.lease
-                        || r.target != target
-                        || r.path != pending.path
-                        || r.session != pending.session
-                });
-                while retained
-                    .iter()
-                    .filter(|r| r.lease.session.session == lease.session.session)
-                    .count()
-                    >= 8
-                {
-                    let index = retained
-                        .iter()
-                        .position(|r| r.lease.session.session == lease.session.session)
-                        .unwrap();
-                    retained.remove(index);
-                }
-                while retained.len() >= 256 {
-                    retained.pop_front();
-                }
-                retained.push_back(RetainedBatch {
-                    lease: pending.lease,
-                    target,
-                    path: pending.path,
-                    session: pending.session,
-                    batch,
-                });
+                let bytes = retained_bytes(&batch);
+                retain_child_batch(
+                    retained,
+                    RetainedBatch {
+                        lease: pending.lease,
+                        target,
+                        path: pending.path,
+                        session: pending.session,
+                        batch,
+                        bytes,
+                    },
+                    MAX_RETAINED_BYTES,
+                );
             }
             // Dropping Pending always closes the old watcher and revokes its serial.
         }

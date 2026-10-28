@@ -170,7 +170,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         if summary.name.is_none() {
             summary.name = initial.name;
         }
-        let mut resource = SessionResource::new(summary.clone());
+        let mut resource =
+            SessionResource::new(summary.clone()).with_logger(self.state.runtime.logger().cloned());
         if initial.model.is_some() || initial.thinking.is_some() {
             resource.settings.local = Some(crate::pi::protocol::SelectionSnapshot {
                 session_id: key.session.0.clone(),
@@ -223,6 +224,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             !self.session_preparations(&key).is_empty(),
         );
         snapshot.queue = self.projected_queue(&key);
+        let snapshot = std::sync::Arc::new(snapshot);
         self.inner.hub.publish(|state| {
             match state
                 .sessions
@@ -232,7 +234,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 Some(slot) => *slot = snapshot.clone(),
                 None => state.sessions.push(snapshot.clone()),
             }
-            BackendEvent::SessionChanged(Box::new(snapshot.clone()))
+            BackendEvent::SessionChanged(snapshot.clone())
         })?;
         Ok(())
     }

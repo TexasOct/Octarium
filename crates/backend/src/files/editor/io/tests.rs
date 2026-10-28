@@ -460,3 +460,224 @@ fn oversized_and_binary_inputs_stay_typed() {
         Err(FileOperationError::Binary | FileOperationError::UnsupportedEncoding)
     ));
 }
+
+#[test]
+fn physical_save_logging_preserves_write_and_stale_adoption_authority_and_privacy() {
+    let (_directory, executor, workspace, file) = setup();
+    let logs = tempfile::tempdir().unwrap();
+    let guard = minipi_logging::start(
+        minipi_logging::LoggingOptions::new()
+            .with_directory(logs.path())
+            .unwrap()
+            .with_filter("minipi=debug")
+            .unwrap()
+            .with_stderr(false),
+    )
+    .unwrap();
+    let logger = guard.logger();
+    let directory = logger.directory().unwrap().to_path_buf();
+    let executor =
+        FileIoExecutor::new(executor.service().clone().with_logger(Some(logger.clone())));
+    let operation_context = minipi_logging::LogContext::new().with_reference(
+        minipi_logging::IdentityKind::Operation,
+        logger
+            .reference(
+                minipi_logging::IdentityKind::Operation,
+                None,
+                "PRIVATE_OPERATION_SENTINEL",
+            )
+            .unwrap(),
+    );
+    let executor = executor.with_log_context(operation_context.clone());
+    let loaded = executor
+        .service()
+        .load_editable_text(&workspace, &file)
+        .unwrap();
+    let mut resource = crate::files::FileResource::new(workspace.clone(), file.clone())
+        .with_logger(Some(logger.clone()));
+    resource.set_log_context(operation_context.clone());
+    let load = resource.begin_load().unwrap();
+    resource.finish_load(load.generation, Ok(loaded.clone()));
+    resource.observe_dirty(true);
+    let crate::files::FileResourceCommand::Save(request) = resource
+        .begin_save(|| "PRIVATE_CONTENT_SENTINEL".into())
+        .unwrap()
+    else {
+        panic!("save not admitted");
+    };
+    let generation = request.generation;
+    let super::FileIoOutcome::Saved { result, .. } = executor.run(FileIoRequest::Save(request))
+    else {
+        panic!("not saved");
+    };
+    assert!(result.is_ok());
+    assert!(matches!(
+        resource.finish_save(generation + 1, result.clone(), false),
+        crate::files::FileResourceCommand::IgnoredStale
+    ));
+    resource.finish_save(generation, result, false);
+    assert_eq!(
+        std::fs::read_to_string(executor.service().root().join("main.rs")).unwrap(),
+        "PRIVATE_CONTENT_SENTINEL"
+    );
+    assert_eq!(logger.health().invalid_fields(), 0);
+    assert!(
+        guard
+            .shutdown(std::time::Duration::from_millis(500))
+            .is_completed()
+    );
+    let mut events = Vec::new();
+    for entry in std::fs::read_dir(directory).unwrap().flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|e| e == "log" || e == "jsonl") {
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert!(!text.contains("PRIVATE_CONTENT_SENTINEL"));
+            assert!(!text.contains(executor.service().root().to_str().unwrap()));
+            if path.extension().unwrap() == "jsonl" {
+                events.extend(text.lines().map(|line| {
+                    let record: serde_json::Value = serde_json::from_str(line).unwrap();
+                    if record["event"] != "files.save.discarded"
+                        && record["event"]
+                            .as_str()
+                            .is_some_and(|name| name.starts_with("files.save."))
+                    {
+                        assert_eq!(
+                            record["context"],
+                            serde_json::to_value(&operation_context).unwrap()
+                        );
+                    }
+                    record["event"].as_str().unwrap().to_owned()
+                }));
+            }
+        }
+    }
+    for event in [
+        "files.save.written",
+        "files.save.adopted",
+        "files.save.discarded",
+        "files.save.disposition",
+    ] {
+        assert_eq!(events.iter().filter(|name| *name == event).count(), 1);
+    }
+}
+
+#[test]
+fn two_real_saves_old_and_unknown_results_never_borrow_newer_operation() {
+    let (_root, executor, workspace, file) = setup();
+    let logs = tempfile::tempdir().unwrap();
+    let guard = minipi_logging::start(
+        minipi_logging::LoggingOptions::new()
+            .with_directory(logs.path())
+            .unwrap()
+            .with_filter("minipi=debug")
+            .unwrap()
+            .with_stderr(false),
+    )
+    .unwrap();
+    let logger = guard.logger();
+    let directory = logger.directory().unwrap().to_path_buf();
+    let executor =
+        FileIoExecutor::new(executor.service().clone().with_logger(Some(logger.clone())));
+    let mut resource = crate::files::FileResource::new(workspace.clone(), file.clone())
+        .with_logger(Some(logger.clone()));
+    let loaded = executor
+        .service()
+        .load_editable_text(&workspace, &file)
+        .unwrap();
+    let load = resource.begin_load().unwrap();
+    resource.finish_load(load.generation, Ok(loaded));
+    let context = |name| {
+        minipi_logging::LogContext::new().with_reference(
+            minipi_logging::IdentityKind::Operation,
+            logger
+                .reference(minipi_logging::IdentityKind::Operation, None, name)
+                .unwrap(),
+        )
+    };
+    let first = context("old");
+    let second = context("new");
+    resource.set_log_context(first.clone());
+    resource.observe_dirty(true);
+    let crate::files::FileResourceCommand::Save(write1) =
+        resource.begin_save(|| "one".into()).unwrap()
+    else {
+        panic!("first real save")
+    };
+    let generation1 = write1.generation;
+    let FileIoOutcome::Saved {
+        result: result1, ..
+    } = executor
+        .clone()
+        .with_log_context(first.clone())
+        .run(FileIoRequest::Save(write1))
+    else {
+        unreachable!()
+    };
+    resource.finish_save(generation1, result1.clone(), false);
+    resource.set_log_context(second.clone());
+    resource.observe_dirty(true);
+    let crate::files::FileResourceCommand::Save(write2) =
+        resource.begin_save(|| "two".into()).unwrap()
+    else {
+        panic!("second real save")
+    };
+    let generation2 = write2.generation;
+    let FileIoOutcome::Saved {
+        result: result2, ..
+    } = executor
+        .with_log_context(second.clone())
+        .run(FileIoRequest::Save(write2))
+    else {
+        unreachable!()
+    };
+    assert!(matches!(
+        resource.finish_save(generation1, result1.clone(), false),
+        crate::files::FileResourceCommand::IgnoredStale
+    ));
+    assert!(matches!(
+        resource.finish_save(999, result1, false),
+        crate::files::FileResourceCommand::IgnoredStale
+    ));
+    resource.finish_save(generation2, result2, false);
+    assert_eq!(resource.state(), &crate::files::FileResourceState::Clean);
+    assert!(
+        guard
+            .shutdown(std::time::Duration::from_millis(500))
+            .is_completed()
+    );
+    let mut records = Vec::new();
+    for entry in std::fs::read_dir(directory).unwrap().flatten() {
+        if entry.path().extension().is_some_and(|e| e == "jsonl") {
+            records.extend(
+                std::fs::read_to_string(entry.path())
+                    .unwrap()
+                    .lines()
+                    .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+            );
+        }
+    }
+    let fallback = serde_json::to_value(
+        crate::files::instrumentation::context(&logger, workspace.as_str(), file.as_path()).0,
+    )
+    .unwrap();
+    let stale: Vec<_> = records
+        .iter()
+        .filter(|r| r["event"] == "files.save.discarded")
+        .collect();
+    assert_eq!(stale.len(), 2);
+    for record in stale {
+        assert_eq!(record["context"], fallback);
+        assert_ne!(record["context"], serde_json::to_value(&second).unwrap());
+        assert_eq!(
+            record["fields"]["file_ref"],
+            records
+                .iter()
+                .find(|r| r["event"] == "files.save.written")
+                .unwrap()["fields"]["file_ref"]
+        );
+        assert!(
+            [generation1, 999].contains(&record["fields"]["write_generation"].as_u64().unwrap())
+        );
+        assert_eq!(record["fields"]["changed_during_save"], false);
+    }
+}

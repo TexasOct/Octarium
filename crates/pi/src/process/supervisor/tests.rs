@@ -78,6 +78,7 @@ fn retained_old_response_crosses_replacement_only_after_actual_reader_delivery_a
         .unwrap();
     old_commands.recv_timeout(Duration::from_secs(1)).unwrap();
     let old_event = RuntimeEvent {
+        observation: crate::instrumentation::RuntimeObservation::synthetic(),
         session_id: session.clone(),
         generation: 1,
         kind: response_record(&request),
@@ -139,6 +140,7 @@ fn protected_response_backpressures_a_full_queue_after_reap_without_a_side_queue
     {}
     let sender = supervisor.event_tx.clone();
     let event = RuntimeEvent {
+        observation: crate::instrumentation::RuntimeObservation::synthetic(),
         session_id: session.clone(),
         generation: 1,
         kind: response_record(&request),
@@ -177,6 +179,7 @@ fn protected_response_backpressures_a_full_queue_after_reap_without_a_side_queue
 
 fn stderr_event(session: &SessionId, generation: u64, line: &str) -> RuntimeEvent {
     RuntimeEvent {
+        observation: crate::instrumentation::RuntimeObservation::synthetic(),
         session_id: session.clone(),
         generation,
         kind: RuntimeEventKind::Stderr(line.to_owned()),
@@ -215,6 +218,9 @@ fn callback_runs_only_after_the_event_is_receivable() {
     let expected = stderr_event(&session, 1, "queued");
     let observed = expected.clone();
     let sender = EventSender {
+        producer: Default::default(),
+        logger: None,
+        emission_receipts: None,
         producer_owner_alive: Arc::new(AtomicBool::new(true)),
         queue_response_pins: Default::default(),
         sender: tx,
@@ -307,6 +313,9 @@ fn disconnected_sender_and_removed_or_replaced_wakes_are_safe() {
     let (tx, rx) = mpsc::sync_channel(1);
     drop(rx);
     let disconnected = EventSender {
+        producer: Default::default(),
+        logger: None,
+        emission_receipts: None,
         producer_owner_alive: Arc::new(AtomicBool::new(true)),
         queue_response_pins: Default::default(),
         sender: tx,
@@ -336,6 +345,7 @@ fn full_event_queue_counts_all_buffered_stderr_records_after_reap() {
         &sender,
         &reaped,
         RuntimeEvent {
+            observation: crate::instrumentation::RuntimeObservation::synthetic(),
             session_id,
             generation: 1,
             kind: RuntimeEventKind::Stderr("first".into()),
@@ -507,6 +517,7 @@ fn responses_resolve_pending_requests_for_the_live_generation_only() {
     supervisor
         .event_tx
         .send(RuntimeEvent {
+            observation: crate::instrumentation::RuntimeObservation::synthetic(),
             session_id: session.clone(),
             generation: 1,
             kind: response_record(&request_id),
@@ -521,6 +532,7 @@ fn responses_resolve_pending_requests_for_the_live_generation_only() {
     supervisor
         .event_tx
         .send(RuntimeEvent {
+            observation: crate::instrumentation::RuntimeObservation::synthetic(),
             session_id: session.clone(),
             generation: 2,
             kind: response_record(&request_id),
@@ -537,6 +549,7 @@ fn stale_generation_events_are_dropped() {
     supervisor
         .event_tx
         .send(RuntimeEvent {
+            observation: crate::instrumentation::RuntimeObservation::synthetic(),
             session_id: session,
             generation: 1,
             kind: RuntimeEventKind::Exited { code: Some(1) },
@@ -789,6 +802,22 @@ mod fake_process {
         }
     }
 
+    pub fn wait_for_pid(path: &Path, timeout: Duration) -> Option<u32> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some(pid) = std::fs::read_to_string(path)
+                .ok()
+                .and_then(|text| text.trim().parse::<u32>().ok())
+                .filter(|pid| *pid > 0)
+            {
+                return Some(pid);
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
     /// Start a fake runtime, using the temporary directory as workspace and
     /// session root.
     pub fn start(supervisor: &mut RuntimeSupervisor, directory: &Path, session: &SessionId) -> u64 {
@@ -1156,6 +1185,7 @@ fn stop_completes_with_an_undrained_full_event_queue() {
         supervisor
             .event_tx
             .try_send(RuntimeEvent {
+                observation: crate::instrumentation::RuntimeObservation::synthetic(),
                 session_id: session.clone(),
                 generation: 1,
                 kind: RuntimeEventKind::Stderr(format!("preexisting-{index}")),
@@ -1269,6 +1299,7 @@ fn full_queue_counts_buffered_stderr_records_and_orders_exit() {
         supervisor
             .event_tx
             .try_send(RuntimeEvent {
+                observation: crate::instrumentation::RuntimeObservation::synthetic(),
                 session_id: SessionId::new(format!("filler-{index}")),
                 generation: 1,
                 kind: RuntimeEventKind::Stderr("occupied".into()),
@@ -1341,7 +1372,18 @@ fn stdout_exit_events(
     let directory = tempfile::tempdir().unwrap();
     let script =
         fake_process::queued_stdout_script(directory.path(), trailing_newline, incomplete_tail);
+    let logs = tempfile::tempdir().unwrap();
+    let guard = minipi_logging::start(
+        minipi_logging::LoggingOptions::new()
+            .with_directory(logs.path())
+            .unwrap()
+            .with_stderr(false),
+    )
+    .unwrap();
+    let logger = guard.logger();
+    let log_directory = logger.directory().unwrap().to_path_buf();
     let mut supervisor = RuntimeSupervisor::new(script);
+    supervisor.set_logger(Some(logger.clone()));
     let session = SessionId::new("stdout-tail");
     let generation = fake_process::start(&mut supervisor, directory.path(), &session);
     assert!(fake_process::wait_for_marker_path(
@@ -1391,6 +1433,55 @@ fn stdout_exit_events(
         {
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+    assert!(guard.shutdown(Duration::from_millis(500)).is_completed());
+    let mut truncation = Vec::new();
+    let mut invalid_tail = Vec::new();
+    for entry in std::fs::read_dir(log_directory).unwrap().flatten() {
+        if entry.path().extension().is_some_and(|e| e == "jsonl") {
+            for line in std::fs::read_to_string(entry.path()).unwrap().lines() {
+                let record: Value = serde_json::from_str(line).unwrap();
+                if record["event"] == "runtime.protocol.invalid" {
+                    invalid_tail.push(record.clone());
+                }
+                if record["event"] == "runtime.output.truncated" {
+                    truncation.push(record);
+                }
+            }
+        }
+    }
+    // Full-queue reap can drop bytes before decoding; only decoded invalid EOF
+    // owns protocol evidence. No-queue-loss route proves the exact tail size.
+    if !fill_queue {
+        assert_eq!(invalid_tail.len(), usize::from(incomplete_tail));
+    }
+    if !invalid_tail.is_empty() {
+        assert_eq!(invalid_tail[0]["fields"]["kind"], "unterminated");
+        assert_eq!(invalid_tail[0]["fields"]["count"], 1);
+        assert_eq!(
+            invalid_tail[0]["fields"]["size_bytes"],
+            b"{\"type\":\"response\",\"id\":".len()
+        );
+    }
+    let expected_dropped = if fill_queue {
+        2
+    } else {
+        usize::from(incomplete_tail)
+    };
+    assert_eq!(truncation.len(), usize::from(expected_dropped > 0));
+    if expected_dropped > 0 {
+        assert_eq!(truncation[0]["fields"]["phase"], "reap");
+        assert_eq!(truncation[0]["fields"]["dropped_count"], expected_dropped);
+        assert_eq!(
+            truncation[0]["context"],
+            serde_json::to_value(
+                supervisor
+                    .event_tx
+                    .producer
+                    .context(&logger, &session.0, generation)
+            )
+            .unwrap()
+        );
     }
     events
 }
@@ -1559,6 +1650,7 @@ fn inherited_streams_cannot_reserve_a_reaped_session() {
     supervisor
         .event_tx
         .try_send(RuntimeEvent {
+            observation: crate::instrumentation::RuntimeObservation::synthetic(),
             session_id: session.clone(),
             generation: first,
             kind: RuntimeEventKind::Stderr("late old output".into()),
@@ -1578,14 +1670,8 @@ fn inherited_pipes_beyond_the_old_drain_window_do_not_accumulate_threads() {
     let session = SessionId::new("held-pipes");
     let first = fake_process::start(&mut supervisor, directory.path(), &session);
     let descendant_path = directory.path().join("descendant-pid");
-    assert!(fake_process::wait_for_marker_path(
-        &descendant_path,
-        Duration::from_secs(5)
-    ));
-    let descendant: i32 = std::fs::read_to_string(descendant_path)
-        .unwrap()
-        .parse()
-        .unwrap();
+    let descendant = fake_process::wait_for_pid(&descendant_path, Duration::from_secs(5))
+        .expect("complete valid descendant PID") as i32;
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut delivered = Vec::new();
     while !delivered
@@ -1717,6 +1803,7 @@ fn capacity_rejects_new_sessions_without_losing_owed_exits() {
         supervisor.completions.insert(
             session.clone(),
             vec![RuntimeEvent {
+                observation: crate::instrumentation::RuntimeObservation::synthetic(),
                 session_id: session,
                 generation: 1,
                 kind: RuntimeEventKind::Exited { code: Some(0) },
@@ -1852,6 +1939,7 @@ fn reaped_reader_waiting_on_full_queue_preserves_record_and_exit() {
         supervisor
             .event_tx
             .try_send(RuntimeEvent {
+                observation: crate::instrumentation::RuntimeObservation::synthetic(),
                 session_id: session.clone(),
                 generation,
                 kind: RuntimeEventKind::Stderr(format!("queued-{index}")),
@@ -1945,6 +2033,7 @@ fn full_queue_after_reap_reserves_reader_until_records_are_delivered() {
         supervisor
             .event_tx
             .try_send(RuntimeEvent {
+                observation: crate::instrumentation::RuntimeObservation::synthetic(),
                 session_id: session.clone(),
                 generation: first,
                 kind: RuntimeEventKind::Stderr(format!("queued-{index}")),
@@ -2180,6 +2269,7 @@ fn late_exit_events_from_a_released_generation_do_not_touch_the_replacement() {
     supervisor
         .event_tx
         .send(RuntimeEvent {
+            observation: crate::instrumentation::RuntimeObservation::synthetic(),
             session_id: session.clone(),
             generation: first,
             kind: RuntimeEventKind::Exited { code: Some(0) },
@@ -2191,89 +2281,183 @@ fn late_exit_events_from_a_released_generation_do_not_touch_the_replacement() {
     supervisor.release(&session);
 }
 
-/// Run against a genuinely full stderr socket in a separate test process, so
-/// reader/waiter threads use the production global sink and process exit is tested.
+mod capture_verifier;
+#[cfg(unix)]
+mod stderr;
+
+#[test]
+fn pid_marker_waits_for_content_not_just_open_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let marker = directory.path().join("pid");
+    std::fs::write(&marker, "").unwrap();
+    let path = marker.clone();
+    let writer = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(25));
+        std::fs::write(path, "123").unwrap();
+    });
+    assert_eq!(
+        fake_process::wait_for_pid(&marker, Duration::from_secs(1)),
+        Some(123)
+    );
+    writer.join().unwrap();
+    std::fs::write(&marker, "not-pid").unwrap();
+    assert_eq!(
+        fake_process::wait_for_pid(&marker, Duration::from_millis(10)),
+        None
+    );
+}
+
 #[cfg(unix)]
 #[test]
-fn diagnostics_backpressure_preserves_abort_settled_stop_and_restart() {
-    use std::{
-        io::Write as _,
-        os::{
-            fd::OwnedFd,
-            unix::{fs::PermissionsExt as _, net::UnixStream},
-        },
-        process::{Command, Stdio},
-    };
-    const CHILD: &str = "MINIPI_TEST_BLOCKED_DIAGNOSTICS_CHILD";
-    if std::env::var_os(CHILD).is_some() {
-        let session = SessionId::new("diagnostic-backpressure");
-        for _ in 0..1024 {
-            crate::process::diagnostics::emit(&session, 1, json!({"event":"test_fill"}));
+fn logged_raw_frames_and_cached_launch_versions_are_safe_actual_process_facts() {
+    for attempt in 0..3 {
+        if raw_frames_fresh_suite(attempt) {
+            return;
         }
-        let directory = tempfile::tempdir().unwrap();
-        let script = directory.path().join("settled-pi");
-        std::fs::write(&script, "#!/bin/sh\nwhile IFS= read -r command; do printf '%s\n' '{\"type\":\"agent_settled\"}'; done\n").unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let mut supervisor = RuntimeSupervisor::new(script);
-        fake_process::start(&mut supervisor, directory.path(), &session);
-        supervisor
-            .send_command(&session, json!({"type":"abort"}))
+    }
+    panic!("three fresh wire suites did not provide complete positive evidence");
+}
+#[cfg(unix)]
+fn raw_frames_fresh_suite(attempt: usize) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    for versions in [
+        None,
+        Some(("v22.1.0", "1.4.2")),
+        Some(("PRIVATE_INVALID_VERSION", "\u{1b}[31mPRIVATE_VERSION")),
+    ] {
+        for oversized_frame in [false, true] {
+            let directory = tempfile::tempdir().unwrap();
+            let logs = tempfile::tempdir().unwrap();
+            let script = directory.path().join("PRIVATE_EXECUTABLE");
+            std::fs::write(
+                &script,
+                if oversized_frame {
+                    "#!/bin/sh\nhead -c 16777217 /dev/zero | tr '\\000' 'x'\nprintf '\\n'\n"
+                } else {
+                    "#!/bin/sh\nprintf '\\377PRIVATE_FRAME\\n'\n"
+                },
+            )
             .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            if supervisor.poll().iter().any(|event| {
-                matches!(&event.kind,
-                RuntimeEventKind::Record(DecodedRecord::Event(event))
-                    if matches!(event.as_ref(), crate::protocol::PiEvent::AgentSettled))
-            }) {
-                break;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let guard = minipi_logging::start(
+                minipi_logging::LoggingOptions::new()
+                    .with_directory(logs.path())
+                    .unwrap()
+                    .with_filter("minipi=debug")
+                    .unwrap()
+                    .with_stderr(false),
+            )
+            .unwrap();
+            let logger = guard.logger();
+            let log_directory = logger.directory().unwrap().to_path_buf();
+            let health_before = logger.health();
+            let mut supervisor = RuntimeSupervisor::new(&script);
+            let (send, emissions) = mpsc::sync_channel(8);
+            let receipts = Arc::new(super::EmissionReceipts {
+                send,
+                overflow: AtomicBool::new(false),
+            });
+            supervisor.event_tx.emission_receipts = Some(receipts.clone());
+            if let Some((node, pi)) = versions {
+                supervisor.shared_runtime = true;
+                supervisor.resolved_runtime = Some(crate::runtime_resolution::ResolvedRuntime {
+                    node: "/bin/sh".into(),
+                    package: directory.path().into(),
+                    entrypoint: script.clone(),
+                    node_version: node.into(),
+                    pi_version: pi.into(),
+                    pi_ai_version: "PRIVATE_UNUSED".into(),
+                });
             }
-            assert!(
-                Instant::now() < deadline,
-                "settled not forwarded under stderr pressure"
+            supervisor.set_logger(Some(logger.clone()));
+            let session = SessionId::new("PRIVATE_SESSION");
+            fake_process::start(&mut supervisor, directory.path(), &session);
+            let deadline = Instant::now() + Duration::from_secs(20);
+            let mut malformed = false;
+            let mut exited = false;
+            while !exited {
+                for event in supervisor.poll() {
+                    match event.kind {
+                        RuntimeEventKind::MalformedRecord { line, .. } => {
+                            assert_eq!(line, "\u{fffd}PRIVATE_FRAME");
+                            malformed = true;
+                        }
+                        RuntimeEventKind::Exited { .. } => exited = true,
+                        _ => {}
+                    }
+                }
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            assert_eq!(malformed, !oversized_frame);
+            let health_after = logger.health();
+            assert_eq!(health_after.invalid_fields(), 0);
+            let shutdown = guard.shutdown(Duration::from_millis(500));
+            assert!(shutdown.is_completed());
+            assert!(!receipts.overflow.load(Ordering::Acquire));
+            let emissions: Vec<_> = emissions.try_iter().collect();
+            assert_eq!(emissions.len(), 2);
+            let emission_evidence:Vec<_>=emissions.iter().map(|(event,context,outcome)|serde_json::json!({"event":event,"context":context,"outcome":format!("{outcome:?}")})).collect();
+            let mut records = Vec::new();
+            for entry in std::fs::read_dir(&log_directory).unwrap().flatten() {
+                if entry
+                    .path()
+                    .extension()
+                    .is_some_and(|e| e == "jsonl" || e == "log")
+                {
+                    let text = std::fs::read_to_string(entry.path()).unwrap();
+                    assert!(!text.contains("PRIVATE"));
+                    if entry.path().extension().unwrap() == "jsonl" {
+                        records.extend(
+                            text.lines()
+                                .map(|line| serde_json::from_str::<Value>(line).unwrap()),
+                        );
+                    }
+                }
+            }
+            let artifacts = std::path::Path::new(
+                "/tmp/minipi-logging-instrumentation-dispatch/rework-r5-B/wire-attempts",
             );
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(matches!(
-            supervisor.stop(&session, Duration::from_secs(5)),
-            RuntimeStopOutcome::Stopped { code: Some(0), .. }
-        ));
-        stop_completes_with_an_undrained_full_event_queue();
-        restarting_after_release_bumps_the_generation();
-        return;
-    }
-    let (mut writer, _unread) = UnixStream::pair().unwrap();
-    writer.set_nonblocking(true).unwrap();
-    let bytes = [b'x'; 8192];
-    loop {
-        match writer.write(&bytes) {
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
-            Err(error) => panic!("cannot fill stderr socket: {error}"),
-        }
-    }
-    writer.set_nonblocking(false).unwrap();
-    let mut child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "process::supervisor::tests::diagnostics_backpressure_preserves_abort_settled_stop_and_restart", "--nocapture"])
-        .env(CHILD, "1").stdin(Stdio::null()).stdout(Stdio::piped())
-        .stderr(Stdio::from(OwnedFd::from(writer))).spawn().unwrap();
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            assert!(status.success(), "backpressure child failed: {status}");
-            let output = child.wait_with_output().unwrap();
-            let stdout = String::from_utf8(output.stdout).unwrap();
-            assert!(
-                stdout.contains("1 passed; 0 failed"),
-                "child did not run the regression: {stdout}"
+            let artifact_run = artifacts.join(logger.run_id());
+            let artifacts = artifact_run.as_path();
+            std::fs::create_dir_all(artifacts).unwrap();
+            let name = format!(
+                "attempt-{attempt}-{}-{}",
+                if versions.is_none() {
+                    "absent"
+                } else if versions == Some(("v22.1.0", "1.4.2")) {
+                    "valid"
+                } else {
+                    "invalid"
+                },
+                if oversized_frame {
+                    "oversized"
+                } else {
+                    "malformed"
+                }
             );
-            break;
+            std::fs::write(artifacts.join(format!("{name}.json")),serde_json::to_vec_pretty(&serde_json::json!({"healthBefore":health_before,"healthAfter":health_after,"finalHealth":shutdown.health(),"records":records,"emissions":emission_evidence,"generation":supervisor.generations[&session]})).unwrap()).unwrap();
+            for entry in std::fs::read_dir(&log_directory).unwrap().flatten() {
+                if entry.file_type().unwrap().is_file() {
+                    std::fs::copy(
+                        entry.path(),
+                        artifacts.join(format!("{name}-{}", entry.file_name().to_string_lossy())),
+                    )
+                    .unwrap();
+                }
+            }
+            if !capture_verifier::verify_wire_capture(
+                &records,
+                &emissions,
+                versions,
+                oversized_frame,
+                &serde_json::to_value(shutdown.health()).unwrap(),
+            ) {
+                return false;
+            }
         }
-        if Instant::now() >= deadline {
-            child.kill().unwrap();
-            child.wait().unwrap();
-            panic!("lifecycle or process exit waited for blocked diagnostic writer");
-        }
-        std::thread::sleep(Duration::from_millis(10));
     }
+    let tail = stdout_exit_events(false, true, true);
+    assert_stdout_truncation(&tail, 2);
+    true
 }

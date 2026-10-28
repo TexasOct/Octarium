@@ -36,6 +36,53 @@ impl StartupView for NativeStartupResources {
 }
 impl minipi_ui_app::RootStartupResources for NativeStartupResources {
     type Binding = NativeSelectedDescriptor;
+    fn log_diagnostic_snapshot(
+        &self,
+        logger: &minipi_logging::Logger,
+        observation: &minipi_logging::DiagnosticObservation,
+    ) {
+        if !logger.diagnostic_is_current(observation) {
+            return;
+        }
+        let context = observation.context();
+        logger.emit(&crate::instrumentation::OWNER_SNAPSHOT, &context, |f| {
+            f.boolean("owner_present", self.0.owner.is_some());
+            f.boolean(
+                "dependencies_known",
+                minipi_pi::runtime_resolution::resolution_known(),
+            );
+            if let Some(scope) = &self.0.selected
+                && let Some(reference) = logger.reference(
+                    minipi_logging::IdentityKind::Workspace,
+                    None,
+                    &format!(
+                        "{}:{}",
+                        scope.workspace.backend.as_str(),
+                        scope.workspace.workspace.as_str()
+                    ),
+                )
+            {
+                f.reference("selected_owner_ref", &reference);
+            }
+        });
+        if !logger.diagnostic_is_current(observation) {
+            return;
+        }
+        if let Some(writer) = &self.0.writer.activated {
+            writer.log_diagnostic_snapshot(logger, &context);
+        }
+    }
+    fn dependency_resolution_known(&self) -> bool {
+        minipi_pi::runtime_resolution::resolution_known()
+    }
+    fn startup_owner_present(&self) -> bool {
+        self.0.owner.is_some()
+    }
+    fn startup_degraded(&self) -> bool {
+        self.0.backend_error.is_some()
+            || self.0.workspace_error.is_some()
+            || self.0.metadata.preferences().diagnostic.is_some()
+    }
     fn request_id(&self) -> u64 {
         self.0.request_id
     }
@@ -151,6 +198,24 @@ impl SelectedBinding<NativeStartupResources> for NativeSelectedDescriptor {
                 minipi_backend::workspaces::dock::WorkspaceSnapshotAdapter::validate_for_restore(&snapshot, &service, |id| resources.0.writer.metadata.session_owner(id) == Some(&self.workspace().workspace))
                     .map(|_| ()).map_err(|e| e.to_string())
             }, window, cx)?;
+            if let Some(logger) = &resources.0.metadata.logger {
+                logger.emit(
+                    if report.rejected.is_empty() && report.admission_errors.is_empty() {
+                        &crate::instrumentation::RESTORE_COMPLETED
+                    } else {
+                        &crate::instrumentation::RESTORE_PARTIAL
+                    },
+                    &crate::instrumentation::workspace_context(logger, self.workspace()),
+                    |f| {
+                        f.boolean("saved_present", true);
+                        f.unsigned("rejected_count", report.rejected.len() as u64);
+                        f.unsigned(
+                            "admission_error_count",
+                            report.admission_errors.len() as u64,
+                        );
+                    },
+                );
+            }
             features.retain_restore_report(report);
         }
         Ok(features)
@@ -226,6 +291,22 @@ impl NativeWindowResources for NativeStartupResources {
         }
         Ok(())
     }
+    fn hold_close_admission_classified(&mut self, deadline: Instant) -> Result<(), CloseFailure> {
+        if self.2.is_some() {
+            return Err(CloseFailure::new(
+                ClosePhase::Admission,
+                CloseFailureReason::Busy,
+                "workspace shutdown admission is already held".into(),
+            ));
+        }
+        if let Some(owner) = &mut self.0.owner {
+            self.2 = Some(owner.0.hold_shutdown_admission(deadline).map_err(|error| {
+                let reason = CloseFailureReason::from_backend_code(error.code);
+                CloseFailure::new(ClosePhase::Admission, reason, error.to_string())
+            })?);
+        }
+        Ok(())
+    }
     fn cancel_close_admission(&mut self) {
         if let (Some(token), Some(owner)) = (self.2.take(), &mut self.0.owner) {
             owner.0.cancel_shutdown_admission(&token);
@@ -236,16 +317,51 @@ impl NativeWindowResources for NativeStartupResources {
         executor: gpui_kit::BackgroundExecutor,
         deadline: Instant,
     ) -> mpsc::Receiver<Result<(), String>> {
+        let original = self.retire_window_classified(executor.clone(), deadline);
+        let (send, receive) = mpsc::channel();
+        let worker = executor.clone();
+        executor
+            .spawn(async move {
+                loop {
+                    match original.try_recv() {
+                        Ok(result) => {
+                            let _ = send.send(result.map_err(CloseFailure::into_detail));
+                            break;
+                        }
+                        Err(mpsc::TryRecvError::Disconnected) => {
+                            let _ = send.send(Err("native cleanup disconnected".into()));
+                            break;
+                        }
+                        Err(mpsc::TryRecvError::Empty) => {
+                            worker.timer(Duration::from_millis(2)).await
+                        }
+                    }
+                }
+            })
+            .detach();
+        receive
+    }
+    fn retire_window_classified(
+        self,
+        executor: gpui_kit::BackgroundExecutor,
+        deadline: Instant,
+    ) -> mpsc::Receiver<Result<(), CloseFailure>> {
         let (send, receive) = mpsc::channel();
         let crate::startup::LocalStartupResources { owner, writer, .. } = self.0;
         let flush = writer.retire_close_writers(executor.clone(), deadline);
+        let worker = executor.clone();
         executor
             .spawn(async move {
                 let mut owner = owner;
                 let mut errors = Vec::new();
+                let mut failure = None;
+                let reason = |error: &minipi_api::BackendError| {
+                    CloseFailureReason::from_backend_code(error.code)
+                };
                 if let Some(owner) = &mut owner
                     && let Err(error) = owner.0.begin_shutdown_until(deadline)
                 {
+                    failure.get_or_insert((ClosePhase::Owner, reason(&error)));
                     errors.push(error.to_string());
                 }
                 let mut flush_result = None;
@@ -256,17 +372,24 @@ impl NativeWindowResources for NativeStartupResources {
                             Ok(outcome) => {
                                 if let minipi_ui_app::persistence::CloseFlushOutcome::Failed {
                                     reason,
+                                    failure_reason,
                                 } = &outcome
                                 {
+                                    failure.get_or_insert((ClosePhase::Writers, *failure_reason));
                                     errors.push(reason.clone());
                                 }
                                 flush_result = Some(outcome);
                             }
                             Err(mpsc::TryRecvError::Disconnected) => {
+                                failure.get_or_insert((
+                                    ClosePhase::Writers,
+                                    CloseFailureReason::Disconnected,
+                                ));
                                 errors.push("writer finalization disconnected".into());
                                 flush_result =
                                     Some(minipi_ui_app::persistence::CloseFlushOutcome::Failed {
                                         reason: "writer finalization disconnected".into(),
+                                        failure_reason: CloseFailureReason::Disconnected,
                                     });
                             }
                             Err(mpsc::TryRecvError::Empty) => {}
@@ -277,6 +400,7 @@ impl NativeWindowResources for NativeStartupResources {
                         match owner.0.poll_shutdown() {
                             Ok(minipi_backend::app::OwnerShutdownPoll::Failed(error))
                             | Err(error) => {
+                                failure.get_or_insert((ClosePhase::Owner, reason(&error)));
                                 let error = error.to_string();
                                 if !errors.contains(&error) {
                                     errors.push(error);
@@ -289,12 +413,20 @@ impl NativeWindowResources for NativeStartupResources {
                     if let Some(send) = delivery.take() {
                         if (!pending && flush_result.is_some()) || Instant::now() >= deadline {
                             if pending || flush_result.is_none() {
+                                failure.get_or_insert((
+                                    ClosePhase::Retirement,
+                                    CloseFailureReason::DeadlineExceeded,
+                                ));
                                 errors.push("native close deadline exceeded".into());
                             }
                             let result = if errors.is_empty() {
                                 Ok(())
                             } else {
-                                Err(errors.join("; "))
+                                let (phase, reason) = failure.unwrap_or((
+                                    ClosePhase::Retirement,
+                                    CloseFailureReason::Unknown,
+                                ));
+                                Err(CloseFailure::new(phase, reason, errors.join("; ")))
                             };
                             let _ = send.send(result);
                         } else {
@@ -305,7 +437,7 @@ impl NativeWindowResources for NativeStartupResources {
                     if !pending && flush_result.is_some() && delivery.is_none() {
                         break;
                     }
-                    std::thread::sleep(Duration::from_millis(2));
+                    worker.timer(Duration::from_millis(2)).await;
                 }
             })
             .detach();
@@ -321,6 +453,26 @@ impl Render for StartupPane {
 }
 pub fn open(
     cx: &mut App,
+) -> gpui_kit::Result<(
+    minipi_ui_app::launch::WindowHost,
+    Entity<minipi_ui_app::AppView<NativeStartupResources, crate::LocalTerminalRuntime>>,
+)> {
+    open_with_logger(cx, None)
+}
+pub fn open_with_logger(
+    cx: &mut App,
+    logger: Option<minipi_logging::Logger>,
+) -> gpui_kit::Result<(
+    minipi_ui_app::launch::WindowHost,
+    Entity<minipi_ui_app::AppView<NativeStartupResources, crate::LocalTerminalRuntime>>,
+)> {
+    open_with_logging_lifetime(cx, logger, None)
+}
+/// The executable creates one root window and injects its final logger retirement.
+pub fn open_with_logging_lifetime(
+    cx: &mut App,
+    logger: Option<minipi_logging::Logger>,
+    shutdown_logging: Option<Box<dyn FnOnce() -> minipi_ui_app::LoggingShutdownStatus + Send>>,
 ) -> gpui_kit::Result<(
     minipi_ui_app::launch::WindowHost,
     Entity<minipi_ui_app::AppView<NativeStartupResources, crate::LocalTerminalRuntime>>,
@@ -373,10 +525,17 @@ pub fn open(
                 )
             });
             let app = cx.new(|cx| NativeApp::new(shell, settings, system_locale, window, cx));
-            app.update(cx, |app, cx| app.enable_native(window, cx));
-            let startup = NativeStartup(LocalStartup(
-                minipi_backend::app::AppServices::from_environment(),
-            ));
+            app.update(cx, |app, cx| {
+                app.set_logger(logger.clone());
+                app.set_logging_shutdown(shutdown_logging);
+                app.enable_native(window, cx);
+            });
+            let mut services = minipi_backend::app::AppServices::from_environment();
+            if let Some(logger) = &logger {
+                services.runtime_dependencies =
+                    services.runtime_dependencies.with_logger(logger.clone());
+            }
+            let startup = NativeStartup(LocalStartup(services));
             app.update(cx, |app, cx| app.begin_startup(1, startup, window, cx));
             app
         },

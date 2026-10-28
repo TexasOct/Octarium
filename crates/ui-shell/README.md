@@ -44,6 +44,10 @@ area. The drawer's inset 8/5-radius choice uses stock small Buttons and neutral
 raised selection. The 42 px native band, 88 px macOS drag minimum and
 navigator/center/drawer minima of 280/480/180 px remain unchanged. Placement,
 restore and drag rules still follow the chrome and workspace contracts above.
+The navigator owns its own title/search rhythm below chrome, independent of the
+Dock band height. The shell-owned fixed Settings footer shares navigator insets,
+uses the smaller navigation text/glyph tier and includes a separator plus the
+platform Cmd/Ctrl+, hint; application policy owns that shortcut's dispatch.
 
 ## Tests and checks
 

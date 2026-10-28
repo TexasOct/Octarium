@@ -7,14 +7,11 @@ use gpui_kit::{
     },
 };
 
-gpui_kit::actions!(settings, [OpenSettings]);
+pub use crate::shortcuts::OpenSettings;
 
+/// Compatibility entry point; all application keys are registered centrally.
 pub fn init(cx: &mut gpui_kit::App) {
-    #[cfg(target_os = "macos")]
-    let shortcut = "cmd-,";
-    #[cfg(not(target_os = "macos"))]
-    let shortcut = "ctrl-,";
-    cx.bind_keys([gpui_kit::KeyBinding::new(shortcut, OpenSettings, None)]);
+    crate::shortcuts::init(cx);
 }
 
 /// Neutral value control for settings forms, with a focused/open border and no

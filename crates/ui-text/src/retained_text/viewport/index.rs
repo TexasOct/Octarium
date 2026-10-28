@@ -31,6 +31,7 @@ struct Physical {
 }
 
 pub(super) struct Prepared {
+    logger: Option<minipi_logging::Logger>,
     pub(super) wrap_width: Option<Pixels>,
     pub(super) size: Size<Pixels>,
     pub(super) monotone: bool,
@@ -83,6 +84,9 @@ impl Prepared {
             .map(|lines| lines.into_vec())
             .unwrap_or_default();
         let mut prepared = Self {
+            logger: cx
+                .try_global::<crate::instrumentation::TextDiagnostics>()
+                .and_then(|d| d.0.clone()),
             wrap_width,
             size: Size::default(),
             monotone: !lines.is_empty(),
@@ -234,6 +238,8 @@ impl Prepared {
                 self.physical_visits(rows.clone()),
             );
         }
+        let mut glyph_failures = 0u64;
+        let mut emoji_failures = 0u64;
         for row in &self.rows[rows] {
             // Full physical extents/bytes remain independent of the clip.
             let physical = &self.physical[row.physical];
@@ -280,12 +286,21 @@ impl Prepared {
                             color,
                         )
                     };
-                    if let Err(error) = result {
-                        eprintln!("Could not paint retained text glyph: {error}");
+                    if result.is_err() {
+                        if glyph.emoji {
+                            emoji_failures += 1;
+                        } else {
+                            glyph_failures += 1;
+                        }
                     }
                 }
             });
         }
+        crate::instrumentation::paint_degraded(
+            self.logger.as_ref(),
+            glyph_failures,
+            emoji_failures,
+        );
     }
 
     #[cfg(test)]

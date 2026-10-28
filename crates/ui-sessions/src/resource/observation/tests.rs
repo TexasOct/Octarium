@@ -84,6 +84,32 @@ fn editor(snapshot: &mut SessionSnapshot, cursor: &EventCursor, version: u64, te
 }
 
 #[test]
+fn shared_observation_retains_identity_without_mutating_backend_summary() {
+    let (cursor, snapshot) = snapshot(1);
+    let snapshot = std::sync::Arc::new(snapshot);
+    let mut resource = SessionResource::new(snapshot.summary.clone());
+    resource.set_active(true);
+    assert!(
+        resource
+            .adopt_typed_observation(cursor, snapshot.clone())
+            .unwrap()
+    );
+    assert!(std::ptr::eq(
+        resource.presentation.snapshot().unwrap(),
+        snapshot.as_ref()
+    ));
+    assert!(snapshot.summary.unread_activity);
+    assert!(!resource.summary().unread_activity);
+    resource.set_active(false);
+    resource.set_active(true);
+    assert!(std::ptr::eq(
+        resource.presentation.snapshot().unwrap(),
+        snapshot.as_ref()
+    ));
+    assert!(snapshot.summary.unread_activity);
+}
+
+#[test]
 fn observation_preserves_all_client_drafts_and_presentation_with_exact_transcript_stamps() {
     let (cursor, mut snapshot) = snapshot(1);
     let mut resource = SessionResource::new(snapshot.summary.clone());

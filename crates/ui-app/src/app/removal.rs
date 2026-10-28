@@ -20,6 +20,8 @@ enum Phase<R: Send + 'static, T: TerminalRuntime> {
 }
 pub(super) struct Removal<R: Send + 'static, T: TerminalRuntime> {
     request: NavigationRemoval,
+    log_context: minipi_logging::LogContext,
+    started: Instant,
     selected: bool,
     message: String,
     label: String,
@@ -27,6 +29,10 @@ pub(super) struct Removal<R: Send + 'static, T: TerminalRuntime> {
     retained_work: Option<Box<native::Work>>,
 }
 impl<R: Send + 'static, T: TerminalRuntime> Removal<R, T> {
+    #[cfg(test)]
+    pub(super) fn logging_origin(&self) -> (&minipi_logging::LogContext, Instant) {
+        (&self.log_context, self.started)
+    }
     #[cfg(test)]
     pub(super) fn failed(&self) -> bool {
         matches!(self.phase, Phase::Failed)
@@ -164,7 +170,10 @@ where
                 i18n.tr(MessageId::NavigatorRemoveWorkspace, &[]),
             )
         };
+        let log_context = self.evidence.operation();
         self.removal = Some(Removal {
+            log_context,
+            started: Instant::now(),
             retained_work: None,
             request,
             selected,
@@ -185,6 +194,12 @@ where
                 Phase::Failed => {}
                 Phase::Decision(None) => {}
                 Phase::Decision(Some(false)) => {
+                    self.evidence.emit(
+                        &crate::instrumentation::REMOVAL_CANCELLED,
+                        &removal.log_context,
+                        Some(removal.started.elapsed()),
+                        false,
+                    );
                     self.set_closing(false, cx);
                     return Ok(true);
                 }
@@ -266,6 +281,10 @@ where
                         }
                     }
                     let request = removal.request.clone();
+                    let removal_scope = self.evidence.logger.as_ref().map(|logger| {
+                        minipi_logging::LogScope::new(logger.clone(), removal.log_context.clone())
+                            .with_start(removal.started)
+                    });
                     let (send, receive) = mpsc::channel();
                     executor
                         .spawn(async move {
@@ -281,7 +300,12 @@ where
                                 let resources =
                                     bundle.resources.as_mut().expect("retained original bundle");
                                 resources.cancel_close_admission();
-                                resources.remove_navigation(&request, deadline)
+                                let mut remove = || resources.remove_navigation(&request, deadline);
+                                if let Some(scope) = removal_scope {
+                                    scope.run(remove)
+                                } else {
+                                    remove()
+                                }
                             })();
                             bundle.terminals = guards;
                             // SendError drops StartupOwner, which retires the original resources.

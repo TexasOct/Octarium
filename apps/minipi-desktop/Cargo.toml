@@ -14,6 +14,8 @@ markdown.workspace            = true
 minipi-api.workspace          = true
 minipi-backend.workspace      = true
 minipi-domain.workspace       = true
+minipi-i18n.workspace         = true
+minipi-logging.workspace      = true
 minipi-pi.workspace           = true
 minipi-ui-app.workspace       = true
 minipi-ui-files.workspace     = true
@@ -22,6 +24,7 @@ minipi-ui-sessions.workspace  = true
 minipi-ui-settings.workspace  = true
 minipi-ui-shell.workspace     = true
 minipi-ui-terminal.workspace  = true
+minipi-ui-text.workspace      = true
 minipi-ui-theme.workspace     = true
 minipi-ui-workspace.workspace = true
 

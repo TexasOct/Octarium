@@ -1,17 +1,20 @@
-# Extensible information bodies with Pi-only protocol adaptation
+# Extensible information bodies with source-owned protocol adaptation
+
+Status: **native implementation in progress**, explicitly authorized by the user's subsequent “开始实现”. The [first verified native slice](native-implementation.md) implements source-owned coverage, generic result reading/highlighting and larger group/detail viewports; it does not close AC1–AC9. The [approved decisions](research/2026-10-26-decisions.md) supersede conflicting earlier presentation proposals.
 
 ## Goal
 
 Make existing information bodies easy to redesign and new information kinds easy to add. A change that fits an existing semantic family should not require editing the common renderer, lifecycle reducer, or protocol discriminator tables in several packages.
 
-The user explicitly requires concrete Pi protocol parsing and adaptation to be confined to `minipi-pi`.
+Concrete Pi protocol parsing and adaptation remain confined to `minipi-pi`. MiniPi neutral facts, not Pi JSON, are the canonical in-memory seam. Future Agent adapters translate their own protocols into those facts without inventing Pi roles, state, identities or capabilities. No other Agent driver is implemented in this delivery.
 
 ## Background and evidence
 
 - The original preview cataloged 11 entry types and 11 observed custom types, with source inspection, presentation choices and simulated lifecycle states. The maintained [design reference](../../previews/README.md) now uses fictional samples for that same design coverage; original research counts and browser receipts are not current protocol acceptance.
-- The current workspace has eight Cargo members. The retained Stream now lives in `minipi-workspace-ui`, while API snapshots already carry domain conversation/provenance: `Cargo.toml:3`, `crates/api/src/snapshots.rs:90`.
+- The original eight-member/workspace-ui inventory is historical. Current shared Stream ownership is `minipi-ui-message`; main and child hosts are `minipi-ui-sessions` and `minipi-ui-subagents`. API snapshots already carry domain conversation/provenance; use current crate READMEs for live paths.
 - Pi already owns history decoding and live adaptation: `crates/pi/src/history/entry.rs:30`, `crates/pi/src/protocol/event.rs:142`. However, some downstream code still interprets source fields and protocol-specific strings. The bounded inventory is in `research/source-audit.md`.
-- The existing backend/API extraction task is in progress. This task must coordinate shared contracts and files instead of introducing a competing session authority: `.trellis/tasks/10-04-extract-backend-capabilities/prd.md:28`.
+- Backend/API extraction has since moved owners; the [current code index](../../code-index/README.md) and crate READMEs replace predecessor `.trellis` paths. This task must not introduce competing session authority.
+- [Recent structural evidence](research/recent-session-statistics.md) covers 62 top-level project session files and 42 crew child files separately. Main-session identity, live streaming and actual producer-schema compatibility are not established by those counts.
 
 ## Requirements
 
@@ -47,6 +50,12 @@ Preserve full-source Copy, selection, sparse block identity, retained panel/scro
 
 Provide a behavior-focused architecture guard against new protocol interpretation outside Pi and an extension recipe that names the two owners. Include a test fixture demonstrating a new source type mapping to an existing family without changes to the common UI renderer or reducer. Refresh affected specs only after implementation evidence supports the new contract.
 
+### R9. Approved result readability and neutral-model design
+
+Apply [the approved decision record](research/2026-10-26-decisions.md): ordered composable result units, result-first settled reading, useful validated details with coverage, explicit original/source-value inspection, shared syntax resources, wrap controls and bounded long-result reading. Preserve JSON lexemes and source text; do not claim parsed JSON values are original JSONL bytes. Reuse immutable source handles and revision-bound derived work. Show trustworthy text before asynchronous enhancement; stale formatting/highlighting must not replace newer content. Keep existing action-chain header/grouping policy (Q8), hidden defaults and command authority.
+
+Native execution is now authorized, but compatibility-stage visibility and runtime command authority remain unchanged. Unknown data remains inspectable, task correspondence needs verified scoped identity, and reference opening remains explicit. Generic foundation precedes source/change/execution adapters, then diagnostic/retrieval/batch/task schemas. Constructed non-Pi fixtures prove seam independence only.
+
 ## Acceptance Criteria
 
 - [ ] AC1 (R1): Every item in the in-scope protocol-leakage inventory has moved to `minipi-pi` or is demonstrated to be generic source handling. Domain/API dependency graphs remain independent of Pi and GPUI.
@@ -58,9 +67,11 @@ Provide a behavior-focused architecture guard against new protocol interpretatio
 - [ ] AC7 (R7): Production virtual-window input proves expand/collapse, exact Copy, retained source/display keys, paused scroll and resize behavior. Token/state-only controls prove no committed-history reformatting or repeated image decoding.
 - [ ] AC8 (R1, R8): A negative architecture control rejects an injected Pi-field interpretation outside Pi; literal user text and generic JSON inspection remain allowed. Required serial Cargo gates and refreshed changed-path diagnostics have truthful receipts.
 
+- [ ] AC9 (R9, native execution stage): Equivalent Pi and explicitly constructed non-Pi facts reuse presentation without source-field interpretation; absent capabilities remain absent. Production result bodies prove ordered composition, useful-details coverage, exact source Copy versus JSON-value inspection, lexeme-preserving JSON formatting, shared native highlighting, wrap/viewport retention and stale-enhancement rejection. Reference rendering performs no automatic I/O. Existing Q8 policy is unchanged. Browser/static receipts cannot close this criterion.
+
 ## Scope limits
 
-- This request delivers planning artifacts. Product implementation requires a later approved execution stage; the task remains `planning`.
+- Native execution has begun after the documentation/Quiet-preview stages. Record verified slices in `native-implementation.md`; do not equate first-slice delivery with whole-plan acceptance.
 - Do not implement ACP/Codex drivers, remote transport, a dynamic plugin loader, a user-facing schema editor or a second mutable conversation store.
 - Do not automatically adopt all preview visibility defaults or add new product settings/persistence formats.
 - Do not rewrite the existing subagent observer, composer, queue admission, close/release or runtime-lifetime state machines. Migrate protocol extraction at their affected seams while preserving their current authority and outcomes.
@@ -69,12 +80,15 @@ Provide a behavior-focused architecture guard against new protocol interpretatio
 
 ## Review status
 
-The plan preserves existing native defaults and uses the prototype to review future design changes. No new product visibility decision is needed for the compatibility stages. Concrete SDK compatibility is a pre-implementation source/fixture gate, because the earlier inventory was captured against Pi 1.1.0 and is not proof of today's producer behavior.
+The approved design is now being implemented natively in verified slices. The prototype remains a review aid, not native acceptance. Per-family visibility changes remain explicit decisions, never automatic promotion of parsed data. Q8 is unchanged. Concrete SDK compatibility is a pre-implementation source/fixture gate, because the earlier inventory was captured against Pi 1.1.0 and is not proof of today's producer behavior.
 
 ## Planning artifacts
 
 - `design.md`: ownership, neutral contracts, convergence and compatibility.
 - `implement.md`: ordered changes, command plan, gates and shared-file coordination.
-- `research/source-audit.md`: current source owners, known leakage and evidence limits.
-- `research/planning-validation.md`: completed planning checks and explicit execution evidence limits.
-- `implement.jsonl` / `check.jsonl`: curated spec/research context; not authorization to dispatch implementation.
+- `native-implementation.md`: verified native slice, tests and explicit remaining scope.
+- `research/source-audit.md`: historical 2026-10-15 source inventory and limits; refresh before native execution.
+- `research/planning-validation.md`: historical planning checks; `research/design-delivery-validation.md`: current documents/preview checks and native evidence limits.
+- `research/2026-10-26-decisions.md`: settled design tree and native/preview boundary.
+- `research/recent-session-statistics.md` and `research/statistics-20261026/`: evidence, fixed-prefix provenance, aggregate data and recomputation scripts.
+- Earlier `implement.jsonl` / `check.jsonl` references were historical and are not present in this retained directory; they are not execution authorization.

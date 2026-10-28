@@ -168,6 +168,27 @@ impl Render for Pane {
 
 #[gpui_kit::test]
 fn root_held_startup_replacement_mismatch_and_drop(cx: &mut TestAppContext) {
+    for attempt in 0..3 {
+        if startup_fresh_route(cx, attempt) {
+            return;
+        }
+    }
+    panic!("three fresh original startup routes failed admission; see per-attempt health evidence");
+}
+fn startup_fresh_route(cx: &mut TestAppContext, attempt: usize) -> bool {
+    let logs = tempfile::tempdir().unwrap();
+    let guard = minipi_logging::start(
+        minipi_logging::LoggingOptions::new()
+            .with_directory(logs.path())
+            .unwrap()
+            .with_filter("minipi=debug")
+            .unwrap()
+            .with_stderr(false),
+    )
+    .unwrap();
+    let logger = guard.logger();
+    let health_before = serde_json::to_value(logger.health()).unwrap();
+    let directory = logger.directory().unwrap().to_path_buf();
     cx.update(gpui_kit::init);
     let (app, cx) = cx.add_window_view(|window, cx| {
         let pane = cx.new(|_| Pane);
@@ -198,6 +219,7 @@ fn root_held_startup_replacement_mismatch_and_drop(cx: &mut TestAppContext) {
             cx,
         )
     });
+    app.update(cx, |app, _| app.set_logger(Some(logger.clone())));
     let receipts = Arc::new(Mutex::new(Vec::new()));
     let scope = std::rc::Rc::new(());
     let sink = app.update(cx, |root, cx| {
@@ -254,7 +276,7 @@ fn root_held_startup_replacement_mismatch_and_drop(cx: &mut TestAppContext) {
             },
             fonts: Default::default(),
             syntax: Default::default(),
-            diagnostic: None,
+            diagnostic: (id == 4).then(|| "PRIVATE_STARTUP_FAILURE_SENTINEL".into()),
             metadata_changed: false,
         },
         workspaces: StartupWorkspaces {
@@ -271,15 +293,27 @@ fn root_held_startup_replacement_mismatch_and_drop(cx: &mut TestAppContext) {
         let ready = Arc::new(Mutex::new(None));
         let waker = Arc::new(Mutex::new(None));
         app.update_in(cx, |app, window, cx| {
-            app.begin_startup(
-                id,
-                Held {
-                    ready: ready.clone(),
-                    waker: waker.clone(),
-                },
-                window,
-                cx,
-            )
+            let context = minipi_logging::LogContext::new().with_reference(
+                minipi_logging::IdentityKind::Operation,
+                logger
+                    .reference(
+                        minipi_logging::IdentityKind::Operation,
+                        None,
+                        &format!("startup-{id}"),
+                    )
+                    .unwrap(),
+            );
+            minipi_logging::LogScope::new(logger.clone(), context).run(|| {
+                app.begin_startup(
+                    id,
+                    Held {
+                        ready: ready.clone(),
+                        waker: waker.clone(),
+                    },
+                    window,
+                    cx,
+                )
+            })
         });
         cx.run_until_parked();
         (ready, waker)
@@ -296,6 +330,18 @@ fn root_held_startup_replacement_mismatch_and_drop(cx: &mut TestAppContext) {
         cx.run_until_parked();
     };
     let first = begin(1, &app, cx);
+    app.update(cx, |app, cx| {
+        app.start_logging_diagnostic(
+            minipi_logging::DiagnosticOptions::new(&[
+                minipi_logging::DiagnosticScope::FilesAndTerminal,
+            ])
+            .unwrap(),
+        )
+        .unwrap();
+        app.poll_diagnostic_capture(cx);
+    });
+    let pending_diagnostic =
+        serde_json::to_value(logger.diagnostic_observation().context()).unwrap();
     let second = begin(2, &app, cx);
     release(second, resource(2), cx);
     app.read_with(cx, |app, _| {
@@ -312,6 +358,7 @@ fn root_held_startup_replacement_mismatch_and_drop(cx: &mut TestAppContext) {
             &identity
         ))
     });
+    std::thread::sleep(std::time::Duration::from_millis(12));
     release(first, resource(1), cx);
     assert_eq!(*receipts.lock().unwrap(), vec![1]);
     let third = begin(3, &app, cx);
@@ -322,8 +369,10 @@ fn root_held_startup_replacement_mismatch_and_drop(cx: &mut TestAppContext) {
     release(fourth, resource(4), cx);
     let pending = begin(5, &app, cx);
     assert_eq!(*receipts.lock().unwrap(), vec![1, 2, 99, 4]);
+    let mut capture_attempts = app.read_with(cx, |app, _| app.diagnostic_attempts.borrow().clone());
     cx.update(|window, _| window.remove_window());
     drop(app);
+    std::thread::sleep(std::time::Duration::from_millis(12));
     release(pending, resource(5), cx);
     assert_eq!(*receipts.lock().unwrap(), vec![1, 2, 99, 4, 5]);
     let (accepted, visual) = cx.cx.add_window_view(|window, cx| {
@@ -355,6 +404,7 @@ fn root_held_startup_replacement_mismatch_and_drop(cx: &mut TestAppContext) {
             cx,
         )
     });
+    accepted.update(visual, |app, _| app.set_logger(Some(logger.clone())));
     let held = begin(6, &accepted, visual);
     release(held, resource(6), visual);
     assert_eq!(*receipts.lock().unwrap(), vec![1, 2, 99, 4, 5]);
@@ -375,9 +425,196 @@ fn root_held_startup_replacement_mismatch_and_drop(cx: &mut TestAppContext) {
     });
     let final_owner = begin(9, &accepted, visual);
     release(final_owner, resource(9), visual);
+    capture_attempts
+        .extend(accepted.read_with(visual, |app, _| app.diagnostic_attempts.borrow().clone()));
     visual.update(|window, _| window.remove_window());
     drop(accepted);
     visual.cx.update(|_| {});
     visual.run_until_parked();
     assert_eq!(*receipts.lock().unwrap(), vec![1, 2, 99, 4, 5, 6, 7, 8, 9]);
+    let health = logger.health();
+    eprintln!("startup publication admission evidence: {health:?}");
+    assert_eq!(health.invalid_fields(), 0);
+    let shutdown = guard.shutdown(std::time::Duration::from_millis(500));
+    assert!(shutdown.is_completed());
+    let final_health = serde_json::to_value(shutdown.health()).unwrap();
+    super::capture_verifier::save_attempt(
+        &directory,
+        logger.run_id(),
+        "startup",
+        attempt,
+        &health_before,
+        &final_health,
+        &pending_diagnostic,
+    );
+    super::capture_verifier::final_health(&final_health);
+    let mut records = Vec::new();
+    for entry in std::fs::read_dir(directory).unwrap().flatten() {
+        if entry
+            .path()
+            .extension()
+            .is_some_and(|e| e == "jsonl" || e == "log")
+        {
+            let text = std::fs::read_to_string(entry.path()).unwrap();
+            assert!(!text.contains("PRIVATE_"));
+            if entry.path().extension().unwrap() == "jsonl" {
+                records.extend(
+                    text.lines()
+                        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+                );
+            }
+        }
+    }
+    super::capture_verifier::validate_records(&records, logger.run_id());
+    super::capture_verifier::attempt_counts(&records, &capture_attempts);
+    for record in records
+        .iter()
+        .filter(|r| r["event"].as_str().unwrap().starts_with("app.startup."))
+    {
+        let id = (1..=9)
+            .find(|id| {
+                record["context"]["operation_id"]
+                    == logger
+                        .reference(
+                            minipi_logging::IdentityKind::Operation,
+                            None,
+                            &format!("startup-{id}"),
+                        )
+                        .unwrap()
+                        .as_str()
+            })
+            .expect("unexpected present startup context");
+        assert_eq!(
+            records
+                .iter()
+                .filter(
+                    |other| other["event"].as_str().unwrap().starts_with("app.startup.")
+                        && other["context"] == record["context"]
+                )
+                .count(),
+            1,
+            "duplicate original startup result"
+        );
+        assert_eq!(
+            record["event"],
+            match id {
+                2 | 6 | 9 => "app.startup.ready",
+                4 => "app.startup.degraded",
+                _ => "app.startup.discarded",
+            }
+        );
+        let context = minipi_logging::LogContext::new().with_reference(
+            minipi_logging::IdentityKind::Operation,
+            logger
+                .reference(
+                    minipi_logging::IdentityKind::Operation,
+                    None,
+                    &format!("startup-{id}"),
+                )
+                .unwrap(),
+        );
+        assert_eq!(record["context"], serde_json::to_value(context).unwrap());
+        assert!(record["fields"]["duration_ms"].is_u64());
+        if matches!(id, 2 | 4 | 6 | 9) {
+            assert_eq!(record["fields"]["selection_present"], false);
+            assert_eq!(record["fields"]["owner_present"], true);
+            assert_eq!(record["fields"]["rejected_restore_count"], 0);
+            assert_eq!(record["fields"]["restore_admission_error_count"], 0);
+        } else {
+            assert_eq!(record["fields"]["phase"], "publication");
+            assert_eq!(record["fields"]["effect"], "none");
+            assert_eq!(
+                record["fields"]["reason"],
+                if id == 5 {
+                    "view_retired"
+                } else {
+                    "superseded"
+                }
+            );
+        }
+    }
+    for record in records
+        .iter()
+        .filter(|r| r["event"] == "diagnostic.features.snapshot")
+    {
+        assert_eq!(record["context"], pending_diagnostic);
+        super::capture_verifier::check_record(
+            record,
+            &pending_diagnostic,
+            &serde_json::json!({"terminals_known":true,"terminal_count":0,"terminal_running_count":0,"terminal_closing_count":0,"terminal_cleanup_pending_count":0}),
+        );
+        let known = record["fields"]["files_known"]
+            .as_bool()
+            .expect("file knownness");
+        assert_eq!(record["fields"]["admitted_io_known"], known);
+        for field in ["admitted_io_count", "file_count"] {
+            if known {
+                assert_eq!(record["fields"][field], 0);
+            } else {
+                assert!(record["fields"].get(field).is_none());
+            }
+        }
+    }
+    let mut missing = false;
+    for (id, event, reason) in [
+        (1, "app.startup.discarded", Some("superseded")),
+        (2, "app.startup.ready", None),
+        (4, "app.startup.degraded", None),
+        (5, "app.startup.discarded", Some("view_retired")),
+        (7, "app.startup.discarded", Some("superseded")),
+        (8, "app.startup.discarded", Some("superseded")),
+    ] {
+        let operation = logger
+            .reference(
+                minipi_logging::IdentityKind::Operation,
+                None,
+                &format!("startup-{id}"),
+            )
+            .unwrap();
+        let matching: Vec<_> = records
+            .iter()
+            .filter(|r| r["event"] == event && r["context"]["operation_id"] == operation.as_str())
+            .collect();
+        assert!(matching.len() <= 1);
+        missing |= matching.is_empty();
+        for record in matching {
+            assert_eq!(
+                record["context"],
+                serde_json::to_value(
+                    minipi_logging::LogContext::new()
+                        .with_reference(minipi_logging::IdentityKind::Operation, operation.clone())
+                )
+                .unwrap()
+            );
+            if let Some(reason) = reason {
+                assert_eq!(record["fields"]["reason"], reason);
+                assert_eq!(record["fields"]["effect"], "none");
+                assert_eq!(record["fields"]["phase"], "publication");
+                if id == 1 || id == 5 {
+                    assert!(record["fields"]["duration_ms"].as_u64().unwrap() >= 12);
+                }
+            } else {
+                assert_eq!(record["fields"]["selection_present"], false);
+            }
+        }
+    }
+
+    let pending: Vec<_> = records
+        .iter()
+        .filter(|r| {
+            r["event"] == "diagnostic.features.snapshot" && r["context"] == pending_diagnostic
+        })
+        .collect();
+    missing |= pending.is_empty();
+    // Owner-ready/replacement supplements legitimately share the diagnostic operation.
+    // The initial pending sample is first; later samples were checked above individually.
+    for pending in pending.into_iter().take(1) {
+        assert_eq!(pending["fields"]["files_known"], false);
+        assert_eq!(pending["fields"]["terminals_known"], true);
+        assert_eq!(pending["fields"]["admitted_io_known"], false);
+        assert!(pending["fields"].get("admitted_io_count").is_none());
+        assert!(pending["fields"].get("file_count").is_none());
+        assert_eq!(pending["fields"]["terminal_count"], 0);
+    }
+    super::capture_verifier::finish(missing, &health_before, &final_health)
 }

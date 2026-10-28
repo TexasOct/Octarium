@@ -6,20 +6,11 @@ use gpui_kit::{AppContext as _, TestAppContext, component::Root, test::TestWindo
 use super::support::{Shell, reveal};
 use crate::SettingsView;
 
-struct NoSemanticStyles;
-impl gpui_kit::base::input::HighlightStyleResolver for NoSemanticStyles {
-    fn style(&self, _: &str) -> Option<gpui_kit::HighlightStyle> {
-        None
-    }
-}
-
 fn preview_styles(
     view: &SettingsView,
-    cx: &gpui_kit::App,
+    _: &gpui_kit::App,
 ) -> Vec<(std::ops::Range<usize>, gpui_kit::HighlightStyle)> {
-    let (editor, binding) = view.preview.as_ref().unwrap();
-    let highlighter = binding.factory()("source.rust").unwrap();
-    highlighter.styles(&(0..editor.read(cx).text().len()), &NoSemanticStyles)
+    super::super::syntax::preview_styles(&view.preview.as_ref().unwrap().1)
 }
 
 /// A real shared control provides the geometry reference; the test intentionally
@@ -348,22 +339,17 @@ async fn pending_import_respects_close_then_real_worker_accepts_retry(cx: &mut T
     })
     .await;
     let default_styles = view.read_with(cx, preview_styles);
-    // Exercise the mounted readonly editor's real keyboard selection before
-    // changing palettes. Settings owns this preview, not a Files buffer.
-    use gpui_kit::Focusable as _;
+    // The preview is static presentation, not an input or selection target.
+    // Keep its parser owner and exact source through palette replacement.
     let preview = view.read_with(cx, |view, _| view.preview.as_ref().unwrap().0.clone());
-    cx.update(|window, cx| preview.read(cx).focus_handle(cx).focus(window, cx));
-    cx.simulate_keystrokes("cmd-a");
-    let selection = preview.read_with(cx, |editor, _| {
-        let selection = editor.selected_range();
-        assert_eq!(selection, 0..editor.text().len());
-        (selection, editor.cursor())
-    });
     reveal(cx, "syntax-false");
     cx.update(|window, cx| {
         window.render_frame(cx);
         window.click("syntax-false", cx);
     });
+    // External themes follow the bundled palettes in the virtualized list.
+    // Search by display label, not the resource ID.
+    cx.update(|window, cx| window.input("GitHub", cx));
     cx.update(|window, cx| {
         window.render_frame(cx);
         window.click("user:Custom.tmTheme", cx);
@@ -440,9 +426,12 @@ async fn pending_import_respects_close_then_real_worker_accepts_retry(cx: &mut T
         "restoration must restore actual selected styles"
     );
     assert_eq!(
-        preview.read_with(cx, |editor, _| (editor.selected_range(), editor.cursor())),
-        selection,
-        "real preview selection/cursor survive selected, missing and restored palette refreshes"
+        preview.read_with(cx, |editor, _| (
+            preview.entity_id(),
+            editor.text().to_string()
+        )),
+        (retained.0, retained.1.clone()),
+        "static preview source and parser owner survive selected, missing and restored palettes"
     );
     reveal(cx, "syntax-false");
     cx.update(|window, cx| {

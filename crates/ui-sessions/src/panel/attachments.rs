@@ -7,8 +7,8 @@ use std::{
 use base64::Engine as _;
 use gpui_kit::{
     App, ClipboardEntry, ClipboardItem, Context, ExternalPaths, InteractiveElement as _,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
-    TestSupportExt as _, Window,
+    IntoElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
+    StyledImage as _, TestSupportExt as _, Window,
     component::{Icon, IconName, Sizable as _, StyledExt as _},
     div, px,
 };
@@ -25,6 +25,7 @@ const MAX_BYTES: usize = 20 * 1024 * 1024;
 const MAX_CLIPBOARD_RASTER_BYTES: usize = 64 * 1024 * 1024;
 const MAX_IMAGES: usize = 12;
 
+mod import;
 #[cfg(test)]
 mod tests;
 
@@ -43,6 +44,9 @@ struct ImportJob {
     retained: Option<PromptImage>,
     error: Option<MessageId>,
     loaded: Option<LoadedImage>,
+    // Removing the job or dropping its panel cancels the UI waiter and signals
+    // the worker. The worker owns its admission permit until it really stops.
+    _work: Option<import::Work>,
 }
 
 #[derive(Default)]
@@ -88,7 +92,27 @@ fn source_byte_limit(bytes: &[u8], clipboard: bool) -> usize {
     }
 }
 
+#[cfg(test)]
 pub(super) fn load_image(source: ImageSource, name: String) -> Result<LoadedImage, MessageId> {
+    load_image_cancellable(source, name, &import::Cancellation::default())
+}
+
+// Cancellation is private job control, not a user-visible read error. Work
+// discards every cancelled result, including this short-circuit sentinel.
+fn check_import_cancelled(cancelled: &import::Cancellation) -> Result<(), MessageId> {
+    if cancelled.is_cancelled() {
+        Err(MessageId::SessionImageReadFailed)
+    } else {
+        Ok(())
+    }
+}
+
+fn load_image_cancellable(
+    source: ImageSource,
+    name: String,
+    cancelled: &import::Cancellation,
+) -> Result<LoadedImage, MessageId> {
+    check_import_cancelled(cancelled)?;
     let (mut bytes, convert, retained) = match source {
         ImageSource::OversizedClipboard => return Err(MessageId::SessionImageTooLarge),
         ImageSource::File(path) => {
@@ -108,12 +132,16 @@ pub(super) fn load_image(source: ImageSource, name: String) -> Result<LoadedImag
         }
         ImageSource::Clipboard(bytes) => (bytes, true, None),
         ImageSource::Retained(payload) => {
+            if payload.data.len() > MAX_BYTES.div_ceil(3) * 4 {
+                return Err(MessageId::SessionImageTooLarge);
+            }
             let bytes = base64::engine::general_purpose::STANDARD
                 .decode(&*payload.data)
                 .map_err(|_| MessageId::SessionImageInvalid)?;
             (bytes, false, Some(payload))
         }
     };
+    check_import_cancelled(cancelled)?;
     if bytes.len() > source_byte_limit(&bytes, convert) {
         return Err(MessageId::SessionImageTooLarge);
     }
@@ -130,6 +158,15 @@ pub(super) fn load_image(source: ImageSource, name: String) -> Result<LoadedImag
     {
         return Err(MessageId::SessionImageUnsupported);
     }
+    // Reject impossible dimensions before allocating the raster, including
+    // supported compressed formats (not only clipboard TIFF/BMP).
+    let (width, height) = image::ImageReader::with_format(Cursor::new(&bytes), format)
+        .into_dimensions()
+        .map_err(decode_error)?;
+    if u64::from(width) * u64::from(height) > 16 * 1024 * 1024 {
+        return Err(MessageId::SessionImageTooLarge);
+    }
+    check_import_cancelled(cancelled)?;
     let mut reader = image::ImageReader::new(Cursor::new(&bytes))
         .with_guessed_format()
         .map_err(|_| MessageId::SessionImageInvalid)?;
@@ -152,6 +189,7 @@ pub(super) fn load_image(source: ImageSource, name: String) -> Result<LoadedImag
         }
         image::DynamicImage::from_decoder(decoder).map_err(decode_error)?
     };
+    check_import_cancelled(cancelled)?;
     if u64::from(decoded.width()) * u64::from(decoded.height()) > 16 * 1024 * 1024 {
         return Err(MessageId::SessionImageTooLarge);
     }
@@ -161,6 +199,7 @@ pub(super) fn load_image(source: ImageSource, name: String) -> Result<LoadedImag
         image::ImageFormat::WebP => ("image/webp", gpui_kit::ImageFormat::Webp),
         image::ImageFormat::Gif => ("image/gif", gpui_kit::ImageFormat::Gif),
         _ => {
+            check_import_cancelled(cancelled)?;
             let mut png = Cursor::new(Vec::new());
             decoded
                 .write_to(&mut png, image::ImageFormat::Png)
@@ -172,6 +211,7 @@ pub(super) fn load_image(source: ImageSource, name: String) -> Result<LoadedImag
             ("image/png", gpui_kit::ImageFormat::Png)
         }
     };
+    check_import_cancelled(cancelled)?;
     let payload = retained.unwrap_or_else(|| PromptImage {
         mime_type: mime.to_owned(),
         data: base64::engine::general_purpose::STANDARD
@@ -179,6 +219,7 @@ pub(super) fn load_image(source: ImageSource, name: String) -> Result<LoadedImag
             .into(),
         display_name: Some(name),
     });
+    check_import_cancelled(cancelled)?;
     Ok(LoadedImage {
         payload,
         preview: PreparedImage::from_bytes(gpui_format, bytes),
@@ -312,15 +353,20 @@ impl SessionPanel {
             retained,
             error: None,
             loaded: None,
+            _work: None,
         });
-        let task = cx
-            .background_executor()
-            .spawn(async move { load_image(source, name) });
-        cx.spawn(async move |weak, cx| {
-            let result = task.await;
-            let _ = weak.update(cx, |panel, cx| panel.finish_image_job(id, result, cx));
-        })
-        .detach();
+        let work = import::Work::spawn(
+            import::Pool::shared(),
+            cx,
+            move |cancelled| load_image_cancellable(source, name, cancelled),
+            move |panel, result, cx| panel.finish_image_job(id, result, cx),
+        );
+        self.composer_state
+            .attachments
+            .jobs
+            .last_mut()
+            .expect("inserted import")
+            ._work = Some(work);
     }
 
     /// Removed jobs never revive; mode changes keep the captured owner slot.
@@ -512,6 +558,7 @@ impl SessionPanel {
             if let Some(preview) = preview {
                 let viewer = preview.image().clone();
                 let caption = name.clone();
+                let fallback = name.clone();
                 tile = tile.child(
                     div()
                         .id(format!("session-draft-image-open-{index}"))
@@ -524,9 +571,14 @@ impl SessionPanel {
                             cx.notify();
                         }))
                         .child(
-                            gpui_kit::img(preview.image().clone())
-                                .size_full()
-                                .object_fit(gpui_kit::ObjectFit::Contain),
+                            gpui_kit::img(minipi_ui_message::image_memory::thumbnail(
+                                preview.image().clone(),
+                            ))
+                            .size_full()
+                            .object_fit(gpui_kit::ObjectFit::Contain)
+                            .with_fallback(move || {
+                                div().child(fallback.clone()).into_any_element()
+                            }),
                         ),
                 );
             } else {

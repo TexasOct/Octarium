@@ -49,6 +49,17 @@ fn click(panel: &Entity<SessionPanel>, source: usize, block: usize, cx: &mut Vis
     }
     cx.update(|window, cx| window.click(format!("{key}-header"), cx));
 }
+fn reveal_full_input(panel: &Entity<SessionPanel>, source: usize, cx: &mut VisualTestContext) {
+    let id = key(panel, source, 0, cx);
+    let should_open = cx.update(|window, _| {
+        window.try_find(format!("{id}-Input")).is_none()
+            && window.try_find(format!("{id}-Input-disclosure")).is_some()
+    });
+    if should_open {
+        cx.update(|window, cx| window.click(format!("{id}-Input-disclosure"), cx));
+        draw(panel, cx);
+    }
+}
 fn reveal_child(
     panel: &Entity<SessionPanel>,
     source: usize,
@@ -79,8 +90,14 @@ fn draw(panel: &Entity<SessionPanel>, cx: &mut VisualTestContext) {
     }
 }
 
+#[path = "transcript/entry_appended.rs"]
+mod entry_appended;
 #[path = "transcript/groups.rs"]
 mod groups;
+#[path = "transcript/payloads.rs"]
+mod payloads;
+#[path = "transcript/pending.rs"]
+mod pending;
 fn call(id: &str, arguments: serde_json::Value) -> TimelineItem {
     TimelineItem::Message(NormalizedMessage::new(
         MessageRole::Assistant,
@@ -396,7 +413,7 @@ fn expanded_long_skill_read_output_reuses_retained_markdown_state_through_wheels
     click(&p, 2, 0, cx);
     draw(&p, cx);
     let document = prepared_output(&p, 2, cx);
-    let document_id = format!("{}-payload-1-0", key(&p, 2, 0, cx));
+    let document_id = format!("{}-payload-1-0-document", key(&p, 2, 0, cx));
     let navigation = p.read_with(cx, |p, cx| p.transcript.scroller.read(cx).navigation());
     for _ in 0..20 {
         wheel(&p, 48., cx);
@@ -639,7 +656,7 @@ fn multiple_markdown_code_blocks_copy_independently_through_wheels_and_mutation(
     draw(&p, cx);
     let copy = |index: usize, cx: &mut VisualTestContext| {
         reveal_child(&p, 2, 0, cx);
-        let document = format!("{}-payload-1-0", key(&p, 2, 0, cx));
+        let document = format!("{}-payload-1-0-document", key(&p, 2, 0, cx));
         let leaf =
             cx.update(|window, _| window.find(format!("{document}-markdown-{index}")).bounds());
         p.update(cx, |panel, cx| {
@@ -652,17 +669,24 @@ fn multiple_markdown_code_blocks_copy_independently_through_wheels_and_mutation(
             cx.notify();
         });
         draw(&p, cx);
-        let bounds = cx.update(|window, cx| {
+        let (bounds, horizontal_inset, vertical_inset) = cx.update(|window, cx| {
             p.read(cx).composer_focus_handle(cx).focus(window, cx);
-            window.find(format!("{document}-markdown-{index}")).bounds()
+            // ui-text's private text probe is not compiled in this consumer.
+            // Its public code surface uses px_3/py_2: exclude that real rem inset
+            // rather than dragging inside decorative padding.
+            (
+                window.find(format!("{document}-markdown-{index}")).bounds(),
+                window.rem_size() * 0.75,
+                window.rem_size() * 0.5,
+            )
         });
         let start = gpui_kit::point(
-            bounds.left() + gpui_kit::px(8.),
-            bounds.top() + gpui_kit::px(8.),
+            bounds.left() + horizontal_inset + gpui_kit::px(1.),
+            bounds.top() + vertical_inset + gpui_kit::px(1.),
         );
         let end = gpui_kit::point(
-            bounds.right() - gpui_kit::px(8.),
-            bounds.bottom() - gpui_kit::px(8.),
+            bounds.right() - horizontal_inset - gpui_kit::px(1.),
+            bounds.bottom() - vertical_inset - gpui_kit::px(1.),
         );
         let visible = p.read_with(cx, |panel, _| {
             let projection = panel.transcript.presentation.borrow();
@@ -855,6 +879,7 @@ fn inactive_panel_suspends_row_projection_but_keeps_model_state(cx: &mut TestApp
             presentation_source
                 .resource
                 .route_runtime_event(RuntimeEvent {
+                    observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
                     session_id,
                     generation: 1,
                     kind: RuntimeEventKind::Record(crate::pi::protocol::DecodedRecord::Event(
@@ -996,7 +1021,7 @@ fn prose_and_plain_output_render_markdown_structure(cx: &mut TestAppContext) {
         );
         assert_eq!(
             output
-                .find(format!("{output_display}-payload-0-0-markdown-2"))
+                .find(format!("{output_display}-payload-0-0-document-markdown-2"))
                 .label(),
             Some("raw block")
         );
@@ -1574,16 +1599,13 @@ fn tool_headers_keep_real_icon_only_status_in_the_leading_slot(cx: &mut TestAppC
         ] {
             source.resource.conversation_mut().activities.insert(
                 "status".into(),
-                ActivityItem {
-                    id: "status".into(),
-                    label: "read".into(),
-                    kind: ActivityKind::Tool,
+                ActivityItem::new(
+                    "status".into(),
+                    "read".into(),
+                    ActivityKind::Tool,
                     state,
-                    external_id: None,
-                    source_tool_call_id: None,
-                    latest: None,
-                    history_derived: false,
-                },
+                    None,
+                ),
             );
             source.publish(&resource, cx);
             let expected = panel.read_with(cx, |panel, _| {
@@ -2007,9 +2029,19 @@ fn mixed_stream_empty_thinking_transitions_and_waiting_progress_render(cx: &mut 
                 let visible = !text.trim().is_empty();
                 let id = p.read_with(cx, |p, _| {
                     let projection = p.transcript.presentation.borrow();
-                    assert_eq!(projection.rows.len(), if visible { 2 } else { 1 });
-                    assert_eq!(projection.rows[0].key, prose);
-                    projection.rows.get(1).map(|row| {
+                    let content = projection
+                        .rows
+                        .iter()
+                        .filter(|row| {
+                            !matches!(
+                                row.body,
+                                crate::panel::presentation::DisplayBody::LiveWorkTimer
+                            )
+                        })
+                        .collect::<Vec<_>>();
+                    assert_eq!(content.len(), if visible { 2 } else { 1 });
+                    assert_eq!(content[0].key, prose);
+                    content.get(1).map(|row| {
                         assert_eq!(row.sources[0].block_index, 7);
                         row.key.disclosure()
                     })
@@ -2017,9 +2049,13 @@ fn mixed_stream_empty_thinking_transitions_and_waiting_progress_render(cx: &mut 
                 cx.update(|w, _| {
                     assert!(w.try_find("session-thinking-placeholder").is_none());
                     assert!(w.try_find("session-working-time").is_some());
-                    assert_eq!(w.try_find("session-reading-column-1").is_some(), visible);
-                    assert!(w.try_find("session-reading-column-2").is_none());
-                    assert!(w.try_find("session-reading-column-3").is_none());
+                    // A source-less work timer has its own reading row. Stream
+                    // visibility is proved by the specific canonical child below,
+                    // not a fixed row ordinal that can address that footer.
+                    assert_eq!(
+                        w.try_find("session-thinking-detail-content").is_some(),
+                        visible
+                    );
                 });
                 if let Some(id) = id {
                     cx.update(|w, cx| w.click(format!("{id}-header"), cx));
@@ -2053,7 +2089,10 @@ fn mixed_stream_empty_thinking_transitions_and_waiting_progress_render(cx: &mut 
             draw(&p, cx);
             p.read_with(cx, |p, _| {
                 let projection = p.transcript.presentation.borrow();
-                assert!(projection.rows.is_empty());
+                assert!(projection.rows.iter().all(|row| matches!(
+                    row.body,
+                    crate::panel::presentation::DisplayBody::LiveWorkTimer
+                )));
                 assert!(p.transcript.activity_groups.borrow().headers.is_empty());
                 assert!(p.transcript.tracked_disclosures.is_empty());
             });
@@ -2065,7 +2104,12 @@ fn mixed_stream_empty_thinking_transitions_and_waiting_progress_render(cx: &mut 
                 presentation_source.publish(&r, cx);
                 draw(&p, cx);
                 assert!(p.read_with(cx, |p, _| {
-                    p.transcript.presentation.borrow().rows.is_empty()
+                    p.transcript.presentation.borrow().rows.iter().all(|row| {
+                        matches!(
+                            row.body,
+                            crate::panel::presentation::DisplayBody::LiveWorkTimer
+                        )
+                    })
                 }));
                 cx.update(|w, _| {
                     assert!(w.try_find("session-thinking-placeholder").is_none());
@@ -2593,6 +2637,7 @@ fn informational_rows_have_inline_content_without_standalone_title_lines(cx: &mu
         diagnostic("real diagnostic failure", DiagnosticOrigin::Unspecified),
         thinking("a brief thought"),
         TimelineItem::Unknown(crate::domain::UnknownTimelineItem {
+            source_entry_id: None,
             label: "custom event".into(),
             raw: json!({"detail":"raw record"}),
             source: crate::domain::TimelineSource::Live,
@@ -2707,7 +2752,7 @@ fn mixed_message_keeps_prose_visible_while_thinking_and_tools_expand(cx: &mut Te
             "a",
             json!({"path":"src/main.rs","payload":"argument detail ".repeat(30)}),
         ) {
-            TimelineItem::Message(m) => m.blocks,
+            TimelineItem::Message(m) => m.blocks.clone(),
             _ => unreachable!(),
         },
     );
@@ -2902,6 +2947,7 @@ fn raw_unknown_and_long_diagnostics_are_complete_without_disclosure(cx: &mut Tes
         &r,
         vec![
             TimelineItem::Unknown(crate::domain::UnknownTimelineItem {
+                source_entry_id: None,
                 label: "raw event".into(),
                 raw: json!({"payload":raw}),
                 source: crate::domain::TimelineSource::Live,
@@ -3170,6 +3216,7 @@ fn single_disclosure_stable_header_full_payload_and_detail_selection(cx: &mut Te
             });
             click(&p, 0, 0, cx);
             draw(&p, cx);
+            reveal_full_input(&p, 0, cx);
             cx.update(|w, cx| {
                 let row = w.within(id.clone());
                 let header = row.find("session-detail-summary");
@@ -3291,6 +3338,7 @@ fn tools_and_direct_information_share_icon_and_text_columns(cx: &mut TestAppCont
         ),
         (
             TimelineItem::Unknown(crate::domain::UnknownTimelineItem {
+                source_entry_id: None,
                 label: "raw event".into(),
                 raw: json!({"payload":"complete raw detail"}),
                 source: crate::domain::TimelineSource::Live,
@@ -3398,6 +3446,7 @@ fn tools_and_direct_information_share_icon_and_text_columns(cx: &mut TestAppCont
                 }
                 click(&p, 0, 0, cx);
                 draw(&p, cx);
+                reveal_full_input(&p, 0, cx);
                 assert!(expanded(&p, 0, 0, cx));
                 assert_eq!(key(&p, 0, 0, cx), id);
                 if let Some(source) = compact_source {
@@ -3775,6 +3824,7 @@ fn labelled_sections_name_their_payload_format(cx: &mut TestAppContext) {
                     ));
                     draw(&p, cx);
                     let id = key(&p, 0, 0, cx);
+                    reveal_full_input(&p, 0, cx);
                     let expected: Vec<(String, Option<String>)> = p.read_with(cx, |panel, _| {
                         sections
                             .iter()
@@ -3872,6 +3922,9 @@ fn expanded_payload_copy_controls_write_their_own_source(cx: &mut TestAppContext
                 panel.locale.text(MessageId::SessionCopyPayload)
             });
             for (section, index) in sections {
+                if *section == "Input" {
+                    reveal_full_input(&p, *source, cx);
+                }
                 let payload_id = format!("{id}-payload-{index}-0");
                 let copy_id = format!("{payload_id}-copy");
                 let control_id = format!("{payload_id}-copy-control");
@@ -4804,7 +4857,14 @@ fn valid_legacy_source_expansion_migrates_to_grouped_operation_and_stream_childr
     assert!(expanded(&p, 0, 0, cx));
     let stream = p.read_with(cx, |p, cx| {
         let rows = &p.transcript.presentation.borrow().rows;
-        let stream = &rows[rows.len() - 1];
+        let stream = rows
+            .iter()
+            .find(|row| {
+                row.sources
+                    .iter()
+                    .any(|source| source.timeline_index.is_none())
+            })
+            .expect("live tool row, not the source-less work-clock footer");
         p.resource.read(cx).is_expanded(&stream.key.disclosure())
     });
     assert!(stream);

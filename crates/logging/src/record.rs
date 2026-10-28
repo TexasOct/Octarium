@@ -1,0 +1,255 @@
+use std::{
+    collections::BTreeMap,
+    io::{self, Write},
+};
+
+use serde::Serialize;
+
+use crate::{
+    event::{EventFields, EventSpec, MAX_RECORD_BYTES, SafeValue},
+    identity::LogContext,
+};
+
+/// Preformatted bounded renderings; only the safe facade constructs these.
+pub(crate) struct Record {
+    pub(crate) sequence: u64,
+    pub(crate) level: crate::Level,
+    pub(crate) text: Vec<u8>,
+    pub(crate) json: Vec<u8>,
+    pub(crate) stderr: Option<Vec<u8>>,
+}
+
+#[derive(Serialize)]
+struct Envelope<'a> {
+    schema_version: u32,
+    timestamp: &'a str,
+    uptime_ms: u64,
+    run_id: &'a str,
+    pid: u32,
+    process_role: &'static str,
+    record_seq: u64,
+    level: crate::Level,
+    target: &'static str,
+    event: &'static str,
+    message: &'static str,
+    context: &'a LogContext,
+    fields: BTreeMap<&'static str, &'a SafeValue>,
+}
+
+pub(crate) struct BoundedBuffer {
+    bytes: Vec<u8>,
+    limit: usize,
+}
+
+impl BoundedBuffer {
+    pub(crate) fn new() -> Self {
+        Self::with_limit(MAX_RECORD_BYTES)
+    }
+    pub(crate) fn with_limit(limit: usize) -> Self {
+        Self {
+            bytes: Vec::with_capacity(limit),
+            limit,
+        }
+    }
+    pub(crate) fn into_inner(self) -> Vec<u8> {
+        self.bytes
+    }
+}
+
+impl Write for BoundedBuffer {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.len() > self.limit.saturating_sub(self.bytes.len()) {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+        self.bytes.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+pub(crate) fn render(
+    spec: &'static EventSpec,
+    fields: &EventFields,
+    context: &LogContext,
+    sequence: u64,
+    run_id: &str,
+    uptime_ms: u64,
+) -> Option<Record> {
+    let timestamp = format!("{:.3}", jiff::Timestamp::now());
+    let envelope = Envelope {
+        schema_version: 1,
+        timestamp: &timestamp,
+        uptime_ms,
+        run_id,
+        pid: std::process::id(),
+        process_role: "client",
+        record_seq: sequence,
+        level: spec.level,
+        target: spec.target,
+        event: spec.name,
+        message: spec.message,
+        context,
+        fields: fields
+            .values
+            .iter()
+            .map(|(key, value)| (*key, value))
+            .collect(),
+    };
+    let mut json = BoundedBuffer::new();
+    serde_json::to_writer(&mut json, &envelope).ok()?;
+    json.write_all(b"\n").ok()?;
+    let text = render_text(spec, fields, context, sequence, &timestamp, false)?;
+    Some(Record {
+        sequence,
+        level: spec.level,
+        text,
+        stderr: None,
+        json: json.into_inner(),
+    })
+}
+
+/// ANSI overhead is separately bounded; plain files and JSONL retain the v1 byte limit.
+pub(crate) fn color_stderr(
+    record: &mut Record,
+    spec: &'static EventSpec,
+    fields: &EventFields,
+    context: &LogContext,
+) {
+    // Reuse the timestamp from the already-rendered safe line so ANSI removal is byte-identical.
+    let Some(timestamp) = std::str::from_utf8(&record.text)
+        .ok()
+        .and_then(|line| line.split_once(' ').map(|(timestamp, _)| timestamp))
+    else {
+        return;
+    };
+    record.stderr = render_text(spec, fields, context, record.sequence, timestamp, true);
+}
+fn render_text(
+    spec: &'static EventSpec,
+    fields: &EventFields,
+    context: &LogContext,
+    sequence: u64,
+    timestamp: &str,
+    color: bool,
+) -> Option<Vec<u8>> {
+    let mut text = BoundedBuffer::with_limit(if color {
+        MAX_RECORD_BYTES * 2
+    } else {
+        MAX_RECORD_BYTES
+    });
+    let dim = if color { "\x1b[2m" } else { "" };
+    let italic = if color { "\x1b[3m" } else { "" };
+    let reset = if color { "\x1b[0m" } else { "" };
+    let level = if color {
+        match spec.level {
+            crate::Level::Trace => "\x1b[35m",
+            crate::Level::Debug => "\x1b[34m",
+            crate::Level::Info => "\x1b[32m",
+            crate::Level::Warn => "\x1b[33m",
+            crate::Level::Error => "\x1b[31m",
+        }
+    } else {
+        ""
+    };
+    write!(
+        &mut text,
+        "{dim}{timestamp}{reset} {level}{:5}{reset} {dim}{}{reset} {} |",
+        spec.level.name(),
+        spec.target,
+        spec.message
+    )
+    .ok()?;
+    for (name, value) in context.primary() {
+        write!(&mut text, " {italic}{name}{reset}{dim}={reset}{value}").ok()?;
+    }
+    for (name, value) in &fields.values {
+        write!(&mut text, " {italic}{name}{reset}{dim}={reset}").ok()?;
+        serde_json::to_writer(&mut text, value).ok()?;
+    }
+    writeln!(
+        &mut text,
+        " {italic}event{reset}{dim}={reset}{} {italic}record{reset}{dim}={reset}{sequence}",
+        spec.name
+    )
+    .ok()?;
+    Some(text.into_inner())
+}
+
+#[cfg(test)]
+mod color_tests {
+    use super::*;
+    use crate::{FieldKind, FieldSpec, Level};
+    static SPECS: [EventSpec; 5] = [
+        EventSpec::new(
+            "minipi::test",
+            Level::Trace,
+            "color.trace",
+            "Safe trace",
+            &[FieldSpec::new("count", FieldKind::Unsigned)],
+        ),
+        EventSpec::new(
+            "minipi::test",
+            Level::Debug,
+            "color.debug",
+            "Safe debug",
+            &[FieldSpec::new("count", FieldKind::Unsigned)],
+        ),
+        EventSpec::new(
+            "minipi::test",
+            Level::Info,
+            "color.info",
+            "Safe info",
+            &[FieldSpec::new("count", FieldKind::Unsigned)],
+        ),
+        EventSpec::new(
+            "minipi::test",
+            Level::Warn,
+            "color.warn",
+            "Safe warn",
+            &[FieldSpec::new("count", FieldKind::Unsigned)],
+        ),
+        EventSpec::new(
+            "minipi::test",
+            Level::Error,
+            "color.error",
+            "Safe error",
+            &[FieldSpec::new("count", FieldKind::Unsigned)],
+        ),
+    ];
+    fn strip_ansi(value: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut escape = false;
+        for &byte in value {
+            if byte == 27 {
+                escape = true;
+            } else if escape {
+                if byte == b'm' {
+                    escape = false;
+                }
+            } else {
+                out.push(byte);
+            }
+        }
+        out
+    }
+    #[test]
+    fn five_levels_have_tracing_colors_and_identical_plain_semantics() {
+        for (spec, code) in SPECS.iter().zip([35, 34, 32, 33, 31]) {
+            let mut fields = EventFields::new(spec);
+            fields.unsigned("count", 3);
+            let mut record = render(spec, &fields, &LogContext::new(), 7, "run", 2).unwrap();
+            assert!(record.stderr.is_none());
+            color_stderr(&mut record, spec, &fields, &LogContext::new());
+            let colored = record.stderr.as_ref().unwrap();
+            let text = std::str::from_utf8(colored).unwrap();
+            assert!(text.contains(&format!("\x1b[{code}m")));
+            assert!(text.contains("\x1b[3mcount\x1b[0m\x1b[2m=\x1b[0m3"));
+            assert_eq!(strip_ansi(colored), record.text);
+            assert!(!record.text.contains(&27));
+            assert!(!record.json.contains(&27));
+            assert!(colored.len() <= MAX_RECORD_BYTES * 2);
+        }
+    }
+}

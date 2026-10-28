@@ -57,6 +57,7 @@ pub struct SettingsView {
     syntax_selectors: [Selector<Option<String>>; 2],
     preview: Option<(Entity<EditorState>, EditorSyntax)>,
     preview_key: Option<(SyntaxAppearance, u64, u64)>,
+    preview_observer: Option<Subscription>,
     navigation_focus: Option<[gpui_kit::FocusHandle; 6]>,
     expanded: [bool; 2],
     search: Option<Entity<InputState>>,
@@ -83,6 +84,7 @@ impl SettingsView {
             syntax_selectors: Default::default(),
             preview: None,
             preview_key: None,
+            preview_observer: None,
             navigation_focus: None,
             expanded: [true; 2],
             search: None,
@@ -103,6 +105,7 @@ impl SettingsView {
             binding.close();
         }
         self.preview_key = None;
+        self.preview_observer = None;
         self.resource_observer = Some(cx.observe(&resources, |_, _, cx| cx.notify()));
         self.resources = Some(resources);
         cx.notify();
@@ -183,7 +186,10 @@ impl SettingsView {
                         .test_support()
                         .h_flex()
                         .items_center()
-                        .gap(px(16.))
+                        .gap(theme::spacing::LG)
+                        .pt_3()
+                        .border_t_1()
+                        .border_color(MaterialTokens::current(cx).outline_variant)
                         .child(
                             minipi_component::controls::button("settings-reset")
                                 .ghost()
@@ -356,6 +362,7 @@ impl SettingsView {
             binding.close();
         }
         self.preview_key = None;
+        self.preview_observer = None;
     }
 }
 
@@ -406,12 +413,18 @@ impl Render for SettingsView {
             .id("settings-categories")
             .test_support()
             .v_flex()
-            .gap(px(4.))
-            .p(px(if narrow { 4. } else { 12. }))
+            .gap(theme::spacing::XS)
+            .p(if narrow {
+                theme::spacing::XS
+            } else {
+                theme::spacing::MD
+            })
             .bg(tokens.surface_container_low)
+            .border_color(tokens.outline_variant)
             .flex_none()
             .when(narrow, |nav| {
                 nav.w_full()
+                    .border_b_1()
                     .max_h(px(if window.viewport_size().height < px(400.) {
                         80.
                     } else {
@@ -419,7 +432,9 @@ impl Render for SettingsView {
                     }))
                     .overflow_y_scroll()
             })
-            .when(!narrow, |nav| nav.w(px(210.)).h_full().overflow_y_scroll())
+            .when(!narrow, |nav| {
+                nav.w(px(210.)).h_full().border_r_1().overflow_y_scroll()
+            })
             .child(
                 div()
                     .id("settings-search")
@@ -428,9 +443,9 @@ impl Render for SettingsView {
                     .w_full()
                     .min_w_0()
                     .mb(px(if narrow { 0. } else { 8. }))
-                    .rounded(theme::shape::CONTROL)
-                    .bg(tokens.surface_container_high.alpha(0.35))
-                    .hover(|field| field.bg(tokens.surface_container_high.alpha(0.55)))
+                    .rounded(theme::shape::INPUT)
+                    .bg(tokens.surface_container)
+                    .hover(|field| field.bg(tokens.hover))
                     .child(
                         Styled::h(
                             minipi_component::input::input(&search)
@@ -439,7 +454,7 @@ impl Render for SettingsView {
                             px(if narrow { 32. } else { 36. }),
                         )
                         .px(px(10.))
-                        .rounded(theme::shape::CONTROL)
+                        .rounded(theme::shape::INPUT)
                         .border_1()
                         .border_color(if search_focused {
                             tokens.primary
@@ -491,7 +506,6 @@ impl Render for SettingsView {
                 .track_focus(&focus[index].clone().tab_index(0).tab_stop(selected))
                 .tab_index(0)
                 .tab_stop(selected)
-                .cursor_pointer()
                 .h_flex()
                 .items_center()
                 .h(px(if narrow { 28. } else { 44. }))
@@ -620,7 +634,6 @@ impl Render for SettingsView {
                             .track_focus(&focus[index].clone().tab_index(0).tab_stop(selected))
                             .tab_index(0)
                             .tab_stop(selected)
-                            .cursor_pointer()
                             .w_full()
                             .min_w_0()
                             .pl(px(30.))
@@ -711,6 +724,7 @@ impl Render for SettingsView {
             .min_w_0()
             .min_h_0()
             .v_flex()
+            .bg(tokens.surface)
             .overflow_y_scroll()
             .track_scroll(&self.content_scroll)
             .p(px(if narrow { 12. } else { 24. }));
@@ -760,8 +774,8 @@ impl Render for SettingsView {
                     .min_w_0()
                     .when(index < 2, |section| {
                         section
-                            .mb(px(24.))
-                            .pb(px(24.))
+                            .mb(theme::spacing::XL)
+                            .pb(theme::spacing::XL)
                             .border_b_1()
                             .border_color(tokens.outline_variant)
                     })

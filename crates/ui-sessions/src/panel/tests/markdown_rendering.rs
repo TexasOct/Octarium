@@ -88,9 +88,11 @@ fn ordinary_output_routes_inline_references_setext_and_optional_pipe_tables(
         }
         cx.update(|window, _| {
             let mut row = window.within("session-row-0");
-            let content = row.within("session-detail-expanded-content");
+            let content = row.within(format!("{display}-payload-0-0"));
             assert!(
-                content.try_find(format!("{display}-payload-0-0")).is_some(),
+                content
+                    .try_find("session-detail-expanded-content")
+                    .is_some(),
                 "must mount actual Markdown for {source:?}"
             );
         });
@@ -186,7 +188,7 @@ fn generated_skill_payload_never_mounts_and_visible_height_is_bounded(cx: &mut T
                 Some(if suffix.is_empty() {
                     "/skill:design"
                 } else {
-                    "Please design this."
+                    "/skill:design\n\nPlease design this."
                 })
             );
         });
@@ -197,6 +199,125 @@ fn generated_skill_payload_never_mounts_and_visible_height_is_bounded(cx: &mut T
                 vec![ContentBlock::Text(text.clone())],
                 json!({"role":"user", "content":text}),
             ))
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn skill_invocation_stays_visible_as_ordinary_text_in_the_user_message(cx: &mut TestAppContext) {
+    let (mut source, resource, panel, cx) = setup_source(cx, 0);
+    activate(&panel, true, cx);
+    let wrapper = "<skill name=\"grill-me\" location=\"/tmp/skills/grill-me/SKILL.md\">\nReferences are relative to /tmp/skills/grill-me.\n\nCall the Skill tool.\n</skill>";
+    // A reworded baseDir preamble must not hide a generated prompt either.
+    let drifted = wrapper.replace("References are relative to", "References:");
+    for (raw, expected) in [
+        (wrapper.to_owned(), "/skill:grill-me"),
+        (
+            format!("{wrapper}\n\n针对日志的人可读性进行细化"),
+            "/skill:grill-me\n\n针对日志的人可读性进行细化",
+        ),
+        (
+            format!("{drifted}\n\nKeep this request"),
+            "/skill:grill-me\n\nKeep this request",
+        ),
+        ("/skill:grill-me".into(), "/skill:grill-me"),
+    ] {
+        source.resource.conversation_mut().timeline =
+            vec![TimelineItem::Message(NormalizedMessage::new(
+                MessageRole::User,
+                vec![ContentBlock::Text(raw.clone())],
+                json!({"role":"user","content":raw}),
+            ))];
+        source.publish(&resource, cx);
+        for _ in 0..4 {
+            paint(&panel, cx);
+        }
+        cx.update(|window, _| {
+            let row = window.within("session-row-0");
+            assert!(
+                row.try_find("session-skill").is_none()
+                    && row.try_find("session-skill-toggle").is_none()
+                    && row.try_find("session-skill-detail").is_none(),
+                "the invocation is ordinary text, not a special disclosure"
+            );
+            let content = row.find("session-message-content").bounds();
+            assert!(
+                content.size.height > px(20.) && content.size.width > px(20.),
+                "a command-only user message must stay mounted: {content:?}"
+            );
+        });
+        panel.read_with(cx, |panel, _| {
+            let p = panel.transcript.presentation.borrow();
+            let crate::panel::presentation::DisplayBody::Prose { blocks, .. } = &p.rows[0].body
+            else {
+                panic!("user prose");
+            };
+            assert_eq!(blocks[0].text.as_deref(), Some(expected));
+        });
+        assert_eq!(
+            source.resource.conversation_mut().timeline[0],
+            TimelineItem::Message(NormalizedMessage::new(
+                MessageRole::User,
+                vec![ContentBlock::Text(raw.clone())],
+                json!({"role":"user","content":raw}),
+            ))
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn submitted_command_stays_ordinary_text_before_its_expansion(cx: &mut TestAppContext) {
+    let (mut source, resource, panel, cx) = setup_source(cx, 0);
+    activate(&panel, true, cx);
+    for (body, expected) in [
+        (
+            "# Start Session\n\nInitialize the session.",
+            "/trellis-start\n\n# Start Session\n\nInitialize the session.",
+        ),
+        ("", "/trellis-start"),
+    ] {
+        let mut message = NormalizedMessage::new(
+            MessageRole::User,
+            vec![ContentBlock::Text(body.to_owned())],
+            json!({"role":"user","content":body}),
+        );
+        message.command = Some("/trellis-start".into());
+        source.resource.conversation_mut().timeline = vec![TimelineItem::Message(message)];
+        source.publish(&resource, cx);
+        for _ in 0..4 {
+            paint(&panel, cx);
+        }
+        cx.update(|window, _| {
+            let row = window.within("session-row-0");
+            assert!(
+                row.try_find("session-skill").is_none(),
+                "a command is ordinary text, not a disclosure"
+            );
+            let content = row.find("session-message-content").bounds();
+            assert!(
+                content.size.height > px(20.) && content.size.width > px(20.),
+                "a command-only user message must stay mounted: {content:?}"
+            );
+        });
+        panel.read_with(cx, |panel, _| {
+            let p = panel.transcript.presentation.borrow();
+            let crate::panel::presentation::DisplayBody::Prose { blocks, .. } = &p.rows[0].body
+            else {
+                panic!("user prose");
+            };
+            assert_eq!(blocks[0].text.as_deref(), Some(expected));
+        });
+        assert_eq!(
+            source.resource.conversation_mut().timeline[0],
+            TimelineItem::Message({
+                let mut message = NormalizedMessage::new(
+                    MessageRole::User,
+                    vec![ContentBlock::Text(body.to_owned())],
+                    json!({"role":"user","content":body}),
+                );
+                message.command = Some("/trellis-start".into());
+                message
+            })
         );
     }
 }

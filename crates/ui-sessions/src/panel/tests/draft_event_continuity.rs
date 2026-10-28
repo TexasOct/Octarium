@@ -27,6 +27,7 @@ fn idle_background_presentation_keeps_send_and_hides_stop(cx: &mut TestAppContex
     focus_composer(&panel, cx);
     cx.update(|window, cx| window.input("visible prompt \n\t", cx));
     let event = RuntimeEvent {
+        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
         session_id: SessionId::new("session-probe"),
         generation: 1,
         kind: RuntimeEventKind::Record(decode_record(json!({
@@ -39,8 +40,12 @@ fn idle_background_presentation_keeps_send_and_hides_stop(cx: &mut TestAppContex
     );
     assert_eq!(
         presentation_source.resource.conversation().phase,
-        super::ConversationPhase::Streaming
+        super::ConversationPhase::Settled
     );
+    assert!(!presentation_source.resource.conversation().streaming_hidden);
+    assert!(presentation_source.resource.conversation().streaming.as_ref()
+        .is_some_and(|stream| stream.blocks.values().any(|block|
+            matches!(block, crate::domain::session::message::ContentBlock::Text(text) if text == "report"))));
     assert_eq!(
         presentation_source.resource.runtime_state(),
         &RuntimeState::Idle
@@ -97,7 +102,8 @@ fn normalized_background_messages_keep_dirty_editor_identity_focus_and_selection
                     let record = decode_record(json!({"type":"message_start","message":message.clone()}));
                     assert!(matches!(&record, DecodedRecord::Event(event) if matches!(event.as_ref(), PiEvent::MessageStart { .. })));
                     assert_eq!(presentation_source.resource.route_runtime_event(RuntimeEvent {
-                        session_id: SessionId::new("session-probe"), generation: 1,
+                        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+session_id: SessionId::new("session-probe"), generation: 1,
                         kind: RuntimeEventKind::Record(record),
                     }), RoutedEvent::Applied);
                     presentation_source.publish(&resource, cx);
@@ -126,6 +132,8 @@ fn normalized_background_messages_keep_dirty_editor_identity_focus_and_selection
                     presentation_source
                         .resource
                         .route_runtime_event(RuntimeEvent {
+                            observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(
+                            ),
                             session_id: SessionId::new("session-probe"),
                             generation: 1,
                             kind: RuntimeEventKind::Record(record),

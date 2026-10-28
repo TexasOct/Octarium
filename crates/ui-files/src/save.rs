@@ -1,6 +1,6 @@
 //! Neutral action identity shared by file editor surfaces.
 
-gpui_kit::actions!(file_editor, [SaveActiveFile]);
+pub use minipi_component::shortcuts::SaveActiveFile;
 
 #[cfg(test)]
 mod tests;

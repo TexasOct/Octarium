@@ -1,0 +1,60 @@
+{
+  "crew": {
+    "counts": {
+      "in_window_records": 2345,
+      "timestamp_entry": 2345,
+      "valid_object_records": 2345
+    },
+    "custom_types": {
+      "crew-steer": 34
+    },
+    "entry_types": {
+      "custom_message": 34,
+      "message": 2141,
+      "model_change": 42,
+      "session": 42,
+      "session_info": 44,
+      "thinking_level_change": 42
+    },
+    "fixed_bytes": 18852206,
+    "included_files": 42,
+    "physical_lines": 2345,
+    "time_max": "2026-10-26T11:16:42.435000Z",
+    "time_min": "2026-10-25T11:23:28.336000Z"
+  },
+  "top": {
+    "counts": {
+      "in_window_records": 10754,
+      "timestamp_entry": 10754,
+      "valid_object_records": 10754
+    },
+    "custom_types": {
+      "crew:run-completed": 163,
+      "crew:run-started": 5,
+      "pi-crew-subagent-notification": 18,
+      "subagent-compaction-resume": 2,
+      "subagent-incremental-child-notify": 112,
+      "subagent-notify": 116,
+      "subagent_control_notice": 24,
+      "subagent_steering_notice": 4,
+      "subagent_supervisor_reply": 45,
+      "subagent_supervisor_request": 48
+    },
+    "entry_types": {
+      "compaction": 16,
+      "context_edit": 37,
+      "custom": 213,
+      "custom_message": 324,
+      "message": 9941,
+      "model_change": 64,
+      "session": 62,
+      "session_info": 34,
+      "thinking_level_change": 63
+    },
+    "fixed_bytes": 110721410,
+    "included_files": 62,
+    "physical_lines": 10754,
+    "time_max": "2026-10-26T20:09:06.484000Z",
+    "time_min": "2026-10-20T03:07:49.232000Z"
+  }
+}

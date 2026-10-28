@@ -218,7 +218,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     }
 
     fn refuse_preparation(&mut self, completion: &CommandCompletion, error: BackendError) {
-        let _ = completion.refuse_before_execution(error);
+        let result = Err(error.clone());
+        let won = matches!(completion.refuse_before_execution(error), Ok(true));
+        self.log_command_result(completion.id(), &result, "command", false, won);
         self.retain_preparation_completion(completion);
     }
 
@@ -301,6 +303,15 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         match entry.completion.phase() {
             Ok(RequestPhase::Queued) => {}
             Ok(_) => {
+                if let Ok(RequestPoll::Ready(result)) = entry.completion.handle().try_poll() {
+                    self.log_command_result(
+                        entry.completion.id(),
+                        &result,
+                        "command",
+                        false,
+                        false,
+                    );
+                }
                 self.retain_preparation_completion(&entry.completion);
                 return;
             }
@@ -334,6 +345,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 match entry.completion.begin_execution() {
                     Ok(true) => {}
                     Ok(false) => {
+                        self.log_command_result(
+                            entry.completion.id(),
+                            &Err(BackendError::new(ErrorCode::Cancelled, "")),
+                            "command",
+                            false,
+                            false,
+                        );
                         self.retain_preparation_completion(&entry.completion);
                         return;
                     }
@@ -351,7 +369,15 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         if let Err(error) =
                             self.apply_close_release_draft(token, draft, entry.completion.clone())
                         {
-                            let _ = entry.completion.complete(Err(error));
+                            let result = Err(error);
+                            let won = matches!(entry.completion.complete(result.clone()), Ok(true));
+                            self.log_command_result(
+                                entry.completion.id(),
+                                &result,
+                                "release",
+                                false,
+                                won,
+                            );
                         }
                         // Physical release may still be pending. Its original
                         // completion belongs to ReleaseState after admission.
@@ -378,7 +404,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     ) => self.apply_workspace_release_draft(workspace, leases, captures, authority),
                     _ => unreachable!(),
                 };
-                let _ = entry.completion.complete(result);
+                let won = matches!(entry.completion.complete(result.clone()), Ok(true));
+                self.log_command_result(entry.completion.id(), &result, "command", false, won);
                 self.retain_preparation_completion(&entry.completion);
             }
         }

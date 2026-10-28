@@ -437,7 +437,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         completion: CommandCompletion,
         result: Result<CommandResult, BackendError>,
     ) {
-        let _ = completion.complete(result.clone());
+        let won = matches!(completion.complete(result.clone()), Ok(true));
+        self.log_command_result(completion.id(), &result, "command", false, won);
         self.state.retain(
             completion.id().clone(),
             RetainedOutcome::Command(result.map(Box::new)),
@@ -1409,8 +1410,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                 }
                             }
                             for effect in resource
-                                .conversation_mut()
-                                .apply_history_batch(saved.batch, HistoryApplyMode::Full)
+                                .apply_labeled_history_batch(saved.batch, HistoryApplyMode::Full)
                             {
                                 match effect {
                                     HistoryEffect::SessionName(name) => resource.set_name(name),

@@ -260,3 +260,82 @@ fn ready_registry_remount_preserves_entity_and_original_runtime(cx: &mut TestApp
         registry.get_or_insert_with(workspace, key, || panic!("must not relaunch on remount"));
     assert_eq!(first.entity_id(), second.entity_id());
 }
+
+#[gpui_kit::test]
+fn focused_terminal_keeps_root_focus_keys_and_leaves_its_commands_to_the_keymap(
+    cx: &mut TestAppContext,
+) {
+    use std::sync::Mutex;
+
+    use minipi_component::shortcuts::{Platform, Shortcut};
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        minipi_ui_theme::register_themes(cx);
+    });
+    let runtime = Arc::new(Fixture::new());
+    let supplied = runtime.clone();
+    let retained: Arc<Mutex<Option<gpui_kit::Entity<TerminalPanel<Fixture>>>>> =
+        Arc::new(Mutex::new(None));
+    let handle = retained.clone();
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| {
+            TerminalPanel::new(
+                WorkspaceTerminalId::new(),
+                PathBuf::from("/"),
+                Factory(supplied),
+                window,
+                cx,
+            )
+        });
+        *handle.lock().unwrap() = Some(view.clone());
+        gpui_kit::component::Root::new(view, window, cx)
+    });
+    let panel = retained.lock().unwrap().clone().expect("mounted terminal");
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        use gpui_kit::test::TestWindowExt as _;
+        window.render_frame(cx);
+        panel.read(cx).focus_handle(cx).focus(window, cx);
+        window.render_frame(cx);
+        assert!(panel.read(cx).focus_handle(cx).is_focused(window));
+    });
+    // Root binds Tab/Shift+Tab to focus navigation; the focused terminal keeps
+    // those and every other PTY key instead of letting the binding resolve.
+    for (key, expected) in [
+        ("tab", b"\t".to_vec()),
+        ("shift-tab", b"\x1b[Z".to_vec()),
+        ("f1", b"\x1bOP".to_vec()),
+        ("up", b"\x1b[A".to_vec()),
+        ("ctrl-d", vec![4]),
+    ] {
+        cx.update(|window, cx| {
+            use gpui_kit::test::TestWindowExt as _;
+            let written = runtime.writes().len();
+            window.press(key, cx);
+            assert_eq!(
+                runtime.writes()[written..],
+                [expected],
+                "{key} reaches the PTY exactly once"
+            );
+            assert!(
+                panel.read(cx).focus_handle(cx).is_focused(window),
+                "Root focus navigation must not take {key} from the terminal"
+            );
+        });
+    }
+    // Commands declared in the terminal's own key context keep the keymap path
+    // even when their stroke also has a control-byte form (Ctrl+Shift+C/V).
+    cx.update(|window, cx| {
+        for shortcut in Shortcut::ALL.iter().filter(|shortcut| {
+            shortcut.context().is_none()
+                || shortcut.context() == Some(minipi_component::shortcuts::TERMINAL_CONTEXT)
+        }) {
+            for keystroke in shortcut.declared(Platform::current()) {
+                assert!(
+                    !panel.read(cx).owns_keystroke(&keystroke, window),
+                    "{shortcut:?} {keystroke:?} belongs to the application"
+                );
+            }
+        }
+    });
+}

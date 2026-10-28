@@ -23,6 +23,9 @@ use super::layout;
 
 type RowRenderer = Rc<RefCell<Box<dyn FnMut(usize, &mut Window, &mut App) -> AnyElement>>>;
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct TranscriptScrollbarHandle<H = ListState> {
@@ -114,6 +117,8 @@ pub struct TranscriptScrollerState {
     pub(crate) scroll_notifications: usize,
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) viewport_changes: usize,
+    #[cfg(test)]
+    pub(crate) remeasure_notifications: usize,
 }
 impl TranscriptScrollerState {
     pub(crate) fn scrollbar_handle(&self) -> TranscriptScrollbarHandle {
@@ -147,6 +152,8 @@ impl TranscriptScrollerState {
             scroll_notifications: 0,
             #[cfg(any(test, feature = "test-support"))]
             viewport_changes: 0,
+            #[cfg(test)]
+            remeasure_notifications: 0,
         }
     }
 
@@ -318,8 +325,33 @@ impl TranscriptScrollerState {
             return false;
         }
         self.list.remeasure_items(range);
+        #[cfg(test)]
+        {
+            self.remeasure_notifications += 1;
+        }
         cx.notify();
         true
+    }
+
+    /// Remeasures valid row indexes, ignoring indexes outside the current list.
+    /// Returns whether any row was accepted, notifying once for the whole batch.
+    pub fn remeasure_many(&mut self, indexes: &[usize], cx: &mut Context<Self>) -> bool {
+        let count = self.item_count();
+        let mut accepted = false;
+        for &index in indexes {
+            if index < count {
+                self.list.remeasure_items(index..index + 1);
+                accepted = true;
+            }
+        }
+        if accepted {
+            #[cfg(test)]
+            {
+                self.remeasure_notifications += 1;
+            }
+            cx.notify();
+        }
+        accepted
     }
 
     pub fn scroll_to(&mut self, mut offset: ListOffset, cx: &mut Context<Self>) -> bool {

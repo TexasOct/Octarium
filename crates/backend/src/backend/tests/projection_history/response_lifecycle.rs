@@ -535,3 +535,137 @@ fn identity_mismatch_quarantines_a_genuine_pending_history_response_in_the_same_
         quarantined.conversation.timeline
     );
 }
+
+#[test]
+fn stale_settings_response_logs_one_rejection_with_original_producer_and_keeps_history_exception() {
+    let (mut h, key, generation) = started_for_projection();
+    h.settle_attached_settings(&key);
+    let logs = tempfile::tempdir().unwrap();
+    let guard = minipi_logging::start(
+        minipi_logging::LoggingOptions::new()
+            .with_directory(logs.path())
+            .unwrap()
+            .with_stderr(false),
+    )
+    .unwrap();
+    let logger = guard.logger();
+    let directory = logger.directory().unwrap().to_path_buf();
+    logger
+        .start_diagnostic(
+            minipi_logging::DiagnosticOptions::new(&[minipi_logging::DiagnosticScope::Wire])
+                .unwrap()
+                .with_level(minipi_logging::Level::Trace)
+                .unwrap(),
+        )
+        .unwrap();
+    h.worker.state.runtime.set_test_logger(logger.clone());
+    let stale = h
+        .worker
+        .state
+        .runtime
+        .send_command(&key.session, json!({"type":"get_state"}))
+        .unwrap();
+    let historical = h
+        .worker
+        .state
+        .runtime
+        .send_command(&key.session, json!({"type":"get_entries"}))
+        .unwrap();
+    refresh(&mut h, &key);
+    let before = public_snapshot(&mut h, &key);
+    let producer = minipi_pi::instrumentation::ObservationProducer::default();
+    let mut event = response(
+        &key,
+        generation,
+        &stale,
+        "get_state",
+        true,
+        Some(json!({"sessionId":key.session.0,"sessionName":"PRIVATE_STALE_SENTINEL"})),
+        None,
+    );
+    event.observation = producer.observe(minipi_pi::instrumentation::ObservationSource::Stdout);
+    let expected = serde_json::to_value(event.observation.context(
+        &logger,
+        &key.session.0,
+        generation,
+    ))
+    .unwrap();
+    event.observation.trace(
+        Some(&logger),
+        &key.session.0,
+        generation,
+        "decoded",
+        "received",
+        ("unknown", "unknown"),
+    );
+    deliver(&mut h, vec![event]);
+    assert_eq!(
+        format!("{:?}", public_snapshot(&mut h, &key)),
+        format!("{before:?}")
+    );
+    let mut allowed = response(
+        &key,
+        generation,
+        &historical,
+        "get_entries",
+        true,
+        Some(history(
+            json!([{"type":"message","id":"late-e1","message":{"role":"user","content":"PRIVATE_HISTORY_SENTINEL"}}]),
+            "late-e1",
+        )),
+        None,
+    );
+    allowed.observation = producer.observe(minipi_pi::instrumentation::ObservationSource::Stdout);
+    let history_context = serde_json::to_value(allowed.observation.context(
+        &logger,
+        &key.session.0,
+        generation,
+    ))
+    .unwrap();
+    deliver(&mut h, vec![allowed]);
+    assert_eq!(
+        public_snapshot(&mut h, &key)
+            .conversation
+            .last_entry_id
+            .as_deref(),
+        Some("late-e1")
+    );
+    assert_eq!(logger.health().invalid_fields(), 0);
+    assert!(guard.shutdown(Duration::from_millis(500)).is_completed());
+    let mut records = Vec::new();
+    for entry in std::fs::read_dir(directory).unwrap().flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|e| e == "jsonl" || e == "log") {
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert!(!text.contains("PRIVATE_"));
+            if path.extension().unwrap() == "jsonl" {
+                records.extend(
+                    text.lines()
+                        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+                );
+            }
+        }
+    }
+    let rejected: Vec<_> = records
+        .iter()
+        .filter(|r| {
+            r["event"] == "runtime.event.observed"
+                && r["fields"]["stage"] == "response"
+                && r["fields"]["disposition"] == "rejected"
+                && r["context"] == expected
+        })
+        .collect();
+    assert_eq!(rejected.len(), 1);
+    assert_eq!(rejected[0]["fields"]["reason"], "stale_settings_context");
+    assert_eq!(rejected[0]["fields"]["command"], "get_state");
+    assert_eq!(
+        records
+            .iter()
+            .filter(|r| r["fields"]["stage"] == "decoded" && r["context"] == expected)
+            .count(),
+        1
+    );
+    assert!(!records.iter().any(|r| r["fields"]["stage"] == "response"
+        && r["fields"]["disposition"] == "rejected"
+        && r["context"] == history_context));
+}

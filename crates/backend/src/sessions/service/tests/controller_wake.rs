@@ -32,6 +32,7 @@ fn attached(probe: &mut Harness, id: &SessionId) -> SessionResource {
 
 fn diagnostic(id: &SessionId, generation: u64, message: &str) -> RuntimeEvent {
     RuntimeEvent {
+        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
         session_id: id.clone(),
         generation,
         kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(PiEvent::Diagnostic {
@@ -112,6 +113,7 @@ fn nonempty_poll_wakes_the_ui_and_reports_work() {
         .lock()
         .unwrap()
         .queue_poll(vec![RuntimeEvent {
+            observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
             session_id: SessionId::new("unopened"),
             generation: 1,
             kind: RuntimeEventKind::Stderr("queued".into()),

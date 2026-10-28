@@ -15,8 +15,10 @@ underlying persistence, workspace validation and runtime services.
 - [Library facade](src/lib.rs): concrete adapters exported through explicit `#[path]` module declarations.
 - [Native open](src/composition/native.rs): builds the real Shell, Settings and AppView through `ui-app::launch::open_app`.
 
-The binary initializes Kit/assets/themes before window creation. The library
-allows composition tests to exercise the same adapters without running `main`.
+The binary initializes Kit/assets/themes and application search/settings
+shortcuts before window creation (and before any future native menu assembly).
+The library allows composition tests to exercise the same adapters without
+running `main`.
 
 ## Module groups
 
@@ -41,7 +43,7 @@ Start with the integration target matching the concrete boundary:
 | Activation, recovery and original owner/writer admission | [tests/startup.rs](tests/startup.rs), [tests/recovery.rs](tests/recovery.rs) |
 | Real paired writer finalization, deadlines and client events | [tests/writers.rs](tests/writers.rs), [tests/client_events.rs](tests/client_events.rs) |
 | Scoped discovery and persisted geometry capture | [tests/capture.rs](tests/capture.rs), [capture unit tests](src/composition/capture/tests.rs) |
-| Draft restoration, save/discard races and production file input | [tests/files.rs](tests/files.rs), [tests/files_surface.rs](tests/files_surface.rs), [delivery tests](src/composition/draft_delivery/tests.rs) |
+| Draft restoration, save/discard races, production file input and readonly images | [tests/files.rs](tests/files.rs), [tests/files_surface.rs](tests/files_surface.rs), [tests/file_images.rs](tests/file_images.rs), [delivery tests](src/composition/draft_delivery/tests.rs) |
 | Canonical folder identity, menus and removal | [tests/project_validation.rs](tests/project_validation.rs), [native menu controls](src/composition/startup/navigation/tests/native_menu_controls.rs), [removal tests](src/composition/startup/removal/tests.rs) |
 | Bounded request retries and actual PTY cleanup | [request wait tests](src/composition/startup/request_wait/tests.rs), [terminal tests](src/composition/terminal/tests.rs) |
 
@@ -71,3 +73,17 @@ acceptance remain separately scoped. This index performs no runtime verification
 Before GPUI implementation read the [Kit skill](../../.agents/skills/gpui-kit/SKILL.md);
 for layout, styling, interaction states or UI review also read the
 [design guides skill](../../.agents/skills/gpui-kit-design-guides/SKILL.md).
+
+## Logging composition (candidate)
+
+`composition/bootstrap.rs` initializes/owns the only logger guard before GPUI and
+services. `logging_lifetime.rs` supplies take-once shutdown shared with the final
+native close callback and bootstrap fallback. The normal root close keeps its
+original request through business cleanup and a separate bounded off-UI logging
+phase. No application-level OS quit/kill coverage is claimed.
+`instrumentation.rs` is the Desktop inventory; startup/navigation/removal, saved
+restore, explicit file origin/drafts and terminal factories emit/inject at their
+actual concrete boundaries. No module lazily starts a writer.
+See the [per-event matrix](../../docs/plans/unified-client-logging/instrumentation.md#12-current-r7-branch-reconciliation--review-pending)
+for still-incomplete identities/fields, rather than treating every installed
+emitter as a fully accepted catalog row.

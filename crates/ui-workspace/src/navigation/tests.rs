@@ -1,6 +1,7 @@
 //! Retained Navigator behavior suites, one child per projection contract.
 
 mod hydration;
+mod interaction;
 mod labels;
 
 #[gpui_kit::test]
@@ -28,7 +29,7 @@ fn workspace_selection_uses_accent_roles_in_light_dark_and_custom_accents(
                 );
                 assert_eq!(
                     super::workspace_selection_colors(&tokens, false),
-                    (tokens.surface_container_low, tokens.on_surface)
+                    (tokens.surface_container_low, tokens.on_surface_variant)
                 );
             });
         }

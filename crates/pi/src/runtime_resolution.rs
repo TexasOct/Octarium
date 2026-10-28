@@ -127,8 +127,11 @@ pub fn resolve(options: &RuntimeOptions) -> Result<ResolvedRuntime, String> {
     Ok(runtime)
 }
 /// First actual use resolves once; both live and offline retain the same result.
+static RUNTIME: OnceLock<Result<ResolvedRuntime, String>> = OnceLock::new();
+pub fn resolution_known() -> bool {
+    RUNTIME.get().is_some()
+}
 pub fn shared() -> Result<&'static ResolvedRuntime, String> {
-    static RUNTIME: OnceLock<Result<ResolvedRuntime, String>> = OnceLock::new();
     RUNTIME
         .get_or_init(|| RuntimeOptions::capture().and_then(|options| resolve(&options)))
         .as_ref()

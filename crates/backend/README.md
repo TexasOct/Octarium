@@ -37,7 +37,7 @@ These children are private to that implementation.
 | [session_projection](src/backend/session_projection.rs) | Correlated attached settings/history reads | [Settings](../../docs/spec/sessions/session-settings-contract.md) |
 | [queue_control](src/backend/queue_control.rs), [queue_reconciliation](src/backend/queue_reconciliation.rs) | Queue phase observers, original outcomes and recovery ledger | [Queue control](../../docs/spec/sessions/queue-control-contract.md) |
 | [extension](src/backend/extension.rs), [editor_text](src/backend/editor_text.rs) | Dialog incarnation authority and accepted editor-intent observation | [Extension reply/observation](../../docs/spec/sessions/extension-reply-contract.md) |
-| [inspection](src/backend/inspection.rs), [child_history](src/backend/child_history.rs), [watch](src/backend/child_history/watch.rs) | Hidden subagent inspection, read-only child history and native change invalidation | [Subagent observation](../../docs/spec/sessions/subagent-observation-contract.md) |
+| [inspection](src/backend/inspection.rs), [child_history](src/backend/child_history.rs), [watch](src/backend/child_history/watch.rs) | Hidden subagent inspection, read-only child history and native change invalidation. Withdrawn captures are retained under identity de-duplication, 8-per-parent/256-global count limits and a 64 MiB estimated-byte budget that evicts oldest-first | [Subagent observation](../../docs/spec/sessions/subagent-observation-contract.md) |
 | [preparation_admission](src/backend/preparation_admission.rs), [release](src/backend/release.rs) | Bounded preparation admission, exact captured authority and retained release progress | [Exact release](../../docs/spec/workspace/workspace-switch-contract.md) |
 | [retirement](src/backend/retirement.rs), [idle](src/backend/idle.rs) | Admission fencing, terminal handoff and injected idle-retirement seam | [Current continuation/lifetime scope](../../docs/spec/sessions/legacy-session-continuation-contract.md) |
 | [native_commands](src/backend/native_commands.rs) | Exact-lease manual compaction and original completion custody | [Pi RPC](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
@@ -57,7 +57,8 @@ These children are private to that implementation.
 | Source | Responsibility | Contract route |
 | --- | --- | --- |
 | [files facade](src/files.rs), [service](src/files/service.rs), [api](src/files/api.rs) | Containment, canonical identity, staged writes and API result generations | [Filesystem boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
-| [file resource](src/files/resource.rs), [tree](src/files/tree.rs), [editor I/O](src/files/editor/io.rs) | Retained editor/close policy, lazy tree state and background I/O tokens | [Workspace close](../../docs/spec/workspace/workspace-switch-contract.md), [syntax preferences](../../docs/spec/ui/syntax-resource-binding-contract.md) |
+| [image snapshots](src/files/service/image.rs) | Verified bounded raster byte reads and format routing; no image decoding or GPUI dependency | [File authority](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
+| [file resource](src/files/resource.rs), [tree](src/files/tree.rs), [editor I/O](src/files/editor/io.rs) | Retained text/readonly image policy, lazy tree state and background I/O tokens | [Workspace close](../../docs/spec/workspace/workspace-switch-contract.md), [syntax preferences](../../docs/spec/ui/syntax-resource-binding-contract.md) |
 | [persistence facade](src/persistence.rs), [schema](src/persistence/schema.rs), [store](src/persistence/store.rs), [validation](src/persistence/validation.rs) | Legacy v3 metadata values, atomic store and validation retained alongside split storage | [Persistence boundary](../../docs/spec/workspace/client-preference-persistence-contract.md) |
 | [activation](src/persistence/activation.rs), [migration](src/persistence/migration.rs), [backend_state](src/persistence/backend_state.rs), [client_state](src/persistence/client_state.rs) | Validated split generations and publication; registry/client ownership separation | [Activated preferences](../../docs/spec/workspace/client-preference-persistence-contract.md) |
 | [client_store](src/persistence/client_store.rs), [coordinator](src/persistence/coordinator.rs), [finalization](src/persistence/finalization.rs) | Shared preference/dock writer, background coordination and bounded close flush | [Activated preferences](../../docs/spec/workspace/client-preference-persistence-contract.md), [syntax binding](../../docs/spec/ui/syntax-resource-binding-contract.md) |
@@ -73,7 +74,7 @@ These children are private to that implementation.
 | --- | --- |
 | [backend tests root](src/backend/tests.rs) | Composed typed API behaviors; mounted children group opening, initialization, projection, requests, queues and inspection |
 | [prompt ownership](src/backend/tests/prompt_ownership.rs), [runtime intent](src/backend/tests/runtime_intent.rs) | Original request and retained-owner lifecycle controls |
-| [inspection tests](src/backend/tests/inspection.rs), [watch tests](src/backend/child_history/watch/tests.rs) | Composed observation routes and watcher invalidation/failure controls |
+| [inspection tests](src/backend/tests/inspection.rs), [watch tests](src/backend/child_history/watch/tests.rs), [retention tests](src/backend/child_history/tests.rs) | Composed observation routes, watcher invalidation/failure controls and retained-capture eviction |
 | [runtime service tests](src/sessions/service/tests.rs), [resource tests](src/sessions/resource/tests.rs) | Scheduling/adapter controls and pure retained-state trees |
 | [host tests](src/app/backend_host/tests.rs), [binding](src/app/backend_host/binding/tests.rs), [owner](src/app/backend_host/owner/tests.rs), [services](src/app/services/tests.rs) | Actual construction, replacement, ownership and captured dependency policy |
 | [file service tests](src/files/service/tests.rs), [resource tests](src/files/resource/tests.rs), [file API tests](src/files/api/tests.rs) | Filesystem safety, retained file policy and typed adaptation |
@@ -115,3 +116,29 @@ as source routes. The [workspace-switch contract](../../docs/spec/workspace/work
 records the older proposal and stop-before-mount/rebind evidence; its pending-policy
 wording predates the implemented selection route. Exact-release/host-binding and
 runtime-composition receipts retain their original source and integration limits.
+
+## Safe instrumentation (candidate)
+
+`RuntimeDependencies::with_logger` injects an optional clone; no Domain/API logging
+dependency is added. Owner inventories: `src/instrumentation.rs`,
+`files/instrumentation.rs`, `persistence/instrumentation.rs`, and
+`terminal/instrumentation.rs`. Original request call sites inspect the winning
+completion boolean before terminal evidence; retained polls are not terminal.
+Producer observations survive service/worker/resource/correlation rejections;
+direct local synthetic application keeps its original distinct admission rules.
+`instrumentation/tests.rs`, `backend/tests/logging.rs`, physical-save and writer
+retirement tests cover privacy, quiet INFO, actual EOF/stdout routes, stale/cancel,
+late results and bounded capture. Catalog detail gaps are explicit in the
+[coverage matrix](../../docs/plans/unified-client-logging/instrumentation.md#12-current-r7-branch-reconciliation--review-pending).
+
+Milestone-B instrumentation keeps original completion timing and a shared once-attempt
+marker together, marks known preexecution/preflight no-effect outcomes, and preserves
+superseded operation/result/phase/duration. Typed nested queue receipt errors are not
+misclassified as confirmed total success; outer business results remain unchanged.
+Real deferred attachment/compaction/inspection/opening/release controls assert terminal
+identity/fields; query/refresh paths remain quiet. `TerminalStartFailure` preserves
+original Display while carrying known account/environment/setup/process-identity/worker
+metadata. Private cfg(test) PTY faults are checked at actual worker I/O calls and
+cleanup; real PTYs exercise read/write/wait/resize failure, original context, once-only
+cleanup/panic/deadline and late physical join. These controls do not establish native
+UI/provider behavior or acceptance of the broader logging catalog.

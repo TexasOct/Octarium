@@ -374,7 +374,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         result: Result<CommandResult, BackendError>,
     ) {
         let id = completion.id().clone();
-        let _ = completion.complete(result.clone());
+        let won = matches!(completion.complete(result.clone()), Ok(true));
+        self.log_command_result(completion.id(), &result, "release", false, won);
         self.state
             .retain(id, RetainedOutcome::Command(result.map(Box::new)));
     }

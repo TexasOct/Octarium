@@ -21,6 +21,7 @@ pub(super) mod chunk_layout;
 mod code;
 mod file_targets;
 mod html_literals;
+mod images;
 mod mapped_view;
 mod references;
 #[cfg(test)]
@@ -945,6 +946,10 @@ fn build_extensions(
     let observed_context = context.clone();
     let list_nested = nested.clone();
     let diagram_context = context.clone();
+    let image_host = context.file_host.clone();
+    let has_images = image_host
+        .as_ref()
+        .is_some_and(|host| host.images.is_some());
     MarkdownExtensions::default()
         .plugin(LiteralInline)
         .block_parser(move |node, cx| {
@@ -954,6 +959,14 @@ fn build_extensions(
             }
             if literal {
                 return literal_node("minipi-literal-block", node, cx);
+            }
+            if parser_context
+                .file_host
+                .as_ref()
+                .is_some_and(|host| host.images.is_some())
+                && let Some(image) = images::parse(node, cx, &parser_context.definitions)
+            {
+                return Some(image);
             }
             let index = block_positions_index(node, cx);
             // Quote descendants share the observed registry, but deliberately
@@ -1056,6 +1069,9 @@ fn build_extensions(
                     .text(source.clone())
                     .markdown(source),
             )
+        })
+        .block_renderer(images::NAME, move |node, window, cx| {
+            images::render(node, image_host.clone(), window, cx)
         })
         .block_renderer("minipi-file-code", move |node, _, _| {
             let code = node.data::<CodeContent>().expect("file code");
@@ -1196,7 +1212,9 @@ fn build_extensions(
         })
         // Keep mode in its own bit: a definition revision advance and a mode
         // toggle in the same frame must both invalidate the parser.
-        .parser_revision(revision.wrapping_mul(2) | u64::from(literal))
+        .parser_revision(
+            revision.wrapping_mul(4) | (u64::from(has_images) << 1) | u64::from(literal),
+        )
 }
 
 #[derive(Default)]
@@ -1661,6 +1679,7 @@ impl RenderOnce for MarkdownView {
                 label: "Open file".into(),
                 open: std::sync::Arc::new(|_, _, _| false),
                 anchor: None,
+                images: None,
             });
             host.anchor = Some(std::sync::Arc::new(move |fragment, cx| {
                 let Some(fragment) = anchors::decode_fragment(fragment) else {

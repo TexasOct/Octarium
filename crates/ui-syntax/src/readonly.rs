@@ -71,18 +71,26 @@ fn language(snapshot: &Snapshot, hint: Option<&str>) -> Option<String> {
         "py" => "python",
         "yml" => "yaml",
         "md" => "markdown",
+        "c" => "source.c",
+        "c++" | "cpp" => "source.c++",
+        "c#" | "csharp" => "source.cs",
+        "objc" | "objectivec" => "source.objc",
+        "objcpp" | "objectivec++" => "source.objc++",
+        "docker" => "dockerfile",
+        // Fenced snippets commonly omit <?php; files still use embedding.php.
+        "php" => "source.php",
         _ => &hint,
     };
     snapshot
         .syntaxes
-        .find_syntax_by_token(token)
-        .or_else(|| {
-            snapshot
-                .syntaxes
-                .syntaxes()
-                .iter()
-                .find(|s| s.scope.to_string().eq_ignore_ascii_case(token))
+        .syntaxes()
+        .iter()
+        .rev()
+        .find(|syntax| {
+            syntax.scope.to_string().eq_ignore_ascii_case(token)
+                || syntax.file_extensions.iter().any(|ext| ext == token)
         })
+        .or_else(|| snapshot.syntaxes.find_syntax_by_token(token))
         .filter(|syntax| syntax.scope.to_string() != "text.plain")
         .map(|syntax| syntax.scope.to_string())
 }
@@ -200,12 +208,19 @@ impl ReadonlySyntax {
         };
         let snapshot = resources.registry.snapshot();
         let Some(language) = language(&snapshot, hint) else {
-            if self.key.take().is_some() {
+            // Plain/unknown output owns no parse state. Releasing the sender ends
+            // the worker thread and drops its per-line ParseState checkpoints; a
+            // later language starts a fresh worker instead of retaining a dormant
+            // parse for the lifetime of the leaf.
+            let cleared = self.key.take().is_some();
+            if cleared {
                 self.generation.fetch_add(1, Ordering::Release);
                 self.task = None;
                 self.scopes = None;
                 self.colors = Arc::from([]);
+                self.palette = None;
             }
+            self.worker = None;
             return Arc::from([]);
         };
         let selected = if dark {

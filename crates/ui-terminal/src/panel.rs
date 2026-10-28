@@ -8,8 +8,8 @@ use alacritty_terminal::{
 };
 use gpui_kit::{
     App, Context, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render,
-    SharedString, Styled, Task, TestSupportExt as _, UTF16Selection, Window,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render, SharedString,
+    Styled, Task, TestSupportExt as _, UTF16Selection, Window,
     component::{
         StyledExt as _,
         dock::{BasePanel, Panel, PanelEvent, PanelState},
@@ -53,6 +53,12 @@ pub struct TerminalPanel<R: TerminalRuntime> {
     composing: String,
     composing_selection: Range<usize>,
     selecting: bool,
+    /// An observed shell exit already owes one dock close request; repeated
+    /// polls must not request it again.
+    exit_close_claimed: bool,
+    /// Keeps the focused terminal's key-binding shield registered while the
+    /// panel is retained; the subscription owns no other state.
+    _binding_shield: gpui_kit::Subscription,
 }
 
 impl<R: TerminalRuntime> TerminalPanel<R> {
@@ -63,12 +69,20 @@ impl<R: TerminalRuntime> TerminalPanel<R> {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let settlement = crate::settlement::StartSettlement::pending();
+        let settlement =
+            crate::settlement::StartSettlement::pending_with_logging(factory.logging_context());
         let owned = settlement.clone();
         cx.background_executor()
             .spawn(async move {
-                let result = factory.spawn(&root);
-                owned.complete(result.clone());
+                let (result, stage, reason) = match factory.spawn_classified(&root) {
+                    Ok(runtime) => (Ok(runtime), "adoption", "none"),
+                    Err(error) => {
+                        let stage = error.stage();
+                        let reason = error.reason();
+                        (Err(error.into_detail()), stage, reason)
+                    }
+                };
+                owned.complete_classified(result.clone(), stage, reason);
             })
             .detach();
         let mut panel = Self::starting(id, settlement.clone(), window, cx);
@@ -102,6 +116,8 @@ impl<R: TerminalRuntime> TerminalPanel<R> {
     }
 
     pub(crate) fn unstarted(id: WorkspaceTerminalId, cx: &mut Context<Self>) -> Self {
+        minipi_component::shortcuts::init(cx);
+        let binding_shield = Self::binding_shield(cx);
         Self {
             id,
             focus: cx.focus_handle(),
@@ -118,7 +134,64 @@ impl<R: TerminalRuntime> TerminalPanel<R> {
             composing: String::new(),
             composing_selection: 0..0,
             selecting: false,
+            exit_close_claimed: false,
+            _binding_shield: binding_shield,
         }
+    }
+
+    /// Key bindings resolve, and `on_key_down` listeners run, only while the
+    /// dispatch still propagates. A focused terminal therefore takes the key here:
+    /// a `Root`-scoped binding such as Tab or Shift+Tab would otherwise reach the
+    /// application first and move focus, and the terminal would never see the key.
+    /// Declared global and terminal-context commands stay with the keymap,
+    /// platform-modifier commands stay with the application because `encoded`
+    /// refuses them, and a composing terminal leaves everything to the input
+    /// handler. Encoding here is the only PTY key path, so a keystroke reaches the
+    /// shell exactly once.
+    fn binding_shield(cx: &mut Context<Self>) -> gpui_kit::Subscription {
+        let panel = cx.weak_entity();
+        cx.intercept_keystrokes(move |event, window, cx| {
+            let Some(panel) = panel.upgrade() else {
+                return;
+            };
+            if !panel.read_with(cx, |panel, _| {
+                panel.owns_keystroke(&event.keystroke, window)
+            }) {
+                return;
+            }
+            panel.update(cx, |panel, cx| {
+                // The shield decided ownership; encoding cannot differ here.
+                if let Some(bytes) = panel.encoded(&event.keystroke) {
+                    panel.write(bytes, cx);
+                }
+                cx.stop_propagation();
+            });
+        })
+    }
+
+    /// A launched, focused, non-composing terminal owns the keystroke when it has
+    /// PTY bytes for it. Declared global commands and terminal Copy/Paste
+    /// keep the keymap path, and platform-modifier commands stay
+    /// with the application because `encoded` refuses them.
+    fn owns_keystroke(&self, keystroke: &gpui_kit::Keystroke, window: &Window) -> bool {
+        self.runtime.is_some()
+            && self.composing.is_empty()
+            && self.focus.is_focused(window)
+            && minipi_component::shortcuts::command_in(
+                minipi_component::shortcuts::TERMINAL_CONTEXT,
+                keystroke,
+            )
+            .is_none()
+            && self.encoded(keystroke).is_some()
+    }
+
+    /// The single PTY key encoding shared by ownership and the write. Ordinary
+    /// text stays `None`: it belongs to GPUI's native input handler (including IME).
+    fn encoded(&self, keystroke: &gpui_kit::Keystroke) -> Option<Vec<u8>> {
+        let app_cursor = self.runtime.as_ref().is_some_and(|runtime| {
+            runtime.with_term(|term| term.mode().contains(TermMode::APP_CURSOR))
+        });
+        input::encode_key(keystroke, app_cursor)
     }
 
     pub fn runtime(&self) -> Option<&Arc<R>> {
@@ -126,6 +199,25 @@ impl<R: TerminalRuntime> TerminalPanel<R> {
     }
     pub fn cleanup_finished(&self) -> bool {
         self.settlement.cleanup_finished()
+    }
+    /// The shell reported exit; the tab is dead even before physical cleanup ends.
+    pub fn exited(&self) -> bool {
+        self.runtime
+            .as_ref()
+            .is_some_and(|runtime| runtime.exited())
+    }
+    /// A close was already requested, so no second dock request is owed.
+    pub fn closing(&self) -> bool {
+        self.closing
+    }
+    /// Claim the one automatic close owed by an observed shell exit. The caller
+    /// turns the first `true` into the same owner request as the tab control.
+    pub fn claim_exit_close(&mut self) -> bool {
+        if self.closing || self.exit_close_claimed || !self.exited() {
+            return false;
+        }
+        self.exit_close_claimed = true;
+        true
     }
     pub fn take_start_task(&mut self) -> Option<Task<()>> {
         self.start_task.take()
@@ -253,10 +345,17 @@ impl<R: TerminalRuntime> Render for TerminalPanel<R> {
             .font_family(theme::fonts::family(theme::fonts::FontTarget::Terminal, cx))
             .text_size(px(13.))
             .track_focus(&self.focus)
-            .key_context("Terminal")
-            .on_key_down(cx.listener(|panel, event: &KeyDownEvent, window, cx| {
-                panel.key_down(event, window, cx)
-            }))
+            .key_context(minipi_component::shortcuts::TERMINAL_CONTEXT)
+            .on_action(cx.listener(
+                |panel, _: &minipi_component::shortcuts::TerminalCopy, _, cx| {
+                    panel.copy_selection(cx);
+                },
+            ))
+            .on_action(cx.listener(
+                |panel, _: &minipi_component::shortcuts::TerminalPaste, _, cx| {
+                    panel.paste_clipboard(cx);
+                },
+            ))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|panel, event: &gpui_kit::MouseDownEvent, window, cx| {

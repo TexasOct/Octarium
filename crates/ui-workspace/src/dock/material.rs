@@ -209,48 +209,56 @@ impl TabGroupRenderer for MaterialTabGroup {
                 let tab = minipi_component::pane_tabs::themed_dock_tab(
                     visible_ix, selected, false, &tokens, cx,
                 );
-                tab.set_position(visible_ix + 1, visible.len())
-                    .child(title)
-                    .on_click({
-                        let group = group.clone();
-                        move |_, window, cx| group.select_tab(ix, window, cx)
-                    })
-                    .when(!group.is_collapsed() && group.is_draggable(), |tab| {
-                        tab.when_some(group.drag_panel(ix, cx), |tab, drag| {
-                            let panel = (*panel).clone();
-                            tab.cursor_grab().on_drag(drag, move |drag, offset, _, cx| {
+                tab.group(minipi_component::pane_tabs::dock_hover_group(
+                    panel.view().entity_id(),
+                ))
+                .set_position(visible_ix + 1, visible.len())
+                .child(title)
+                .on_click({
+                    let group = group.clone();
+                    move |_, window, cx| group.select_tab(ix, window, cx)
+                })
+                .when(!group.is_collapsed() && group.is_draggable(), |tab| {
+                    tab.when_some(group.drag_panel(ix, cx), |tab, drag| {
+                        let panel = (*panel).clone();
+                        tab.cursor_grab()
+                            .on_drag(drag, move |drag, offset, window, cx| {
                                 cx.stop_propagation();
                                 drag.set_drag_offset(offset);
-                                drag.set_preview_size(size(px(160.), px(32.)));
+                                drag.set_preview_size(size(
+                                    gpui_kit::rems(15.).to_pixels(window.rem_size()),
+                                    minipi_component::pane_tabs::PANE_ITEM_HEIGHT
+                                        .to_pixels(window.rem_size()),
+                                ));
                                 cx.new(|_| TabDragPreview {
                                     panel: panel.clone(),
                                 })
                             })
-                        })
                     })
-                    .when(!group.is_collapsed() && group.is_droppable(), |tab| {
-                        tab.drag_over::<DragPanel>(|style, _, _, cx| {
-                            style
-                                .border_l_2()
-                                .border_color(MaterialTokens::current(cx).focus)
-                        })
-                        .on_drop({
-                            let group = group.clone();
-                            move |drag: &DragPanel, window, cx| {
-                                group.drop_panel(drag.clone(), Some(ix), true, window, cx);
-                            }
-                        })
-                        .drag_over::<AnyDrag>(|style, _, _, cx| {
-                            style.bg(MaterialTokens::current(cx).primary_container)
-                        })
-                        .on_drop({
-                            let group = group.clone();
-                            move |item: &AnyDrag, window, cx| {
-                                group.drop_item(item.clone(), None, window, cx);
-                            }
-                        })
+                })
+                .when(!group.is_collapsed() && group.is_droppable(), |tab| {
+                    tab.drag_over::<DragPanel>(|style, _, _, cx| {
+                        style
+                            .border_l_2()
+                            .border_color(MaterialTokens::current(cx).focus)
                     })
-                    .into_any_element()
+                    .on_drop({
+                        let group = group.clone();
+                        move |drag: &DragPanel, window, cx| {
+                            group.drop_panel(drag.clone(), Some(ix), true, window, cx);
+                        }
+                    })
+                    .drag_over::<AnyDrag>(|style, _, _, cx| {
+                        style.bg(MaterialTokens::current(cx).primary_container)
+                    })
+                    .on_drop({
+                        let group = group.clone();
+                        move |item: &AnyDrag, window, cx| {
+                            group.drop_item(item.clone(), None, window, cx);
+                        }
+                    })
+                })
+                .into_any_element()
             })
             .collect::<Vec<_>>();
 
@@ -259,7 +267,7 @@ impl TabGroupRenderer for MaterialTabGroup {
             .test_support()
             .flex_1()
             .min_w(px(32.))
-            .h(px(32.))
+            .h(minipi_component::pane_tabs::PANE_CONTROL_HEIGHT)
             .rounded(theme::shape::CONTROL)
             .when(!group.is_collapsed() && group.is_droppable(), |space| {
                 space
@@ -286,7 +294,7 @@ impl TabGroupRenderer for MaterialTabGroup {
             });
 
         minipi_component::pane_tabs::dock_tabs("tab-bar")
-            .p(theme::spacing::SM)
+            .px_2()
             .rounded_t(theme::shape::PANEL)
             .bg(tokens.surface_container_low)
             .child(
@@ -374,8 +382,8 @@ fn toolbar(
     );
     let options_label = i18n.tr(MessageId::WorkspacePanelOptions, &[]);
     let close_label = i18n.tr(MessageId::WorkspaceCloseTab, &[]);
-    let new_session_label = i18n.tr(MessageId::SessionNew, &[]);
-    let new_terminal_label = i18n.tr(MessageId::TerminalNew, &[]);
+    let new_session_label = minipi_component::shortcuts::AGENT_LABEL;
+    let new_terminal_label = minipi_component::shortcuts::TERMINAL_LABEL;
     let menu_zoom_label = zoom_label.clone();
 
     div()
@@ -393,94 +401,92 @@ fn toolbar(
         .when_some(
             handle.and_then(|handle| handle.toolbar_buttons(window, cx)),
             |bar, buttons| {
-                bar.children(
-                    buttons
-                        .into_iter()
-                        .map(|button| button.xsmall().ghost().tab_stop(false)),
-                )
+                bar.children(buttons.into_iter().map(|button| {
+                    button
+                        .with_size(gpui_kit::component::Size::Medium)
+                        .size(minipi_component::pane_tabs::PANE_ITEM_HEIGHT)
+                        .ghost()
+                        .tab_stop(false)
+                }))
             },
         )
         .when(zoomed || toolbar_zoom, |bar| {
             bar.child(
-                minipi_component::controls::button("zoom")
-                    .xsmall()
-                    .ghost()
-                    .tab_stop(false)
-                    .icon(if zoomed {
+                minipi_component::controls::chrome_icon_action(
+                    "zoom",
+                    if zoomed {
                         IconName::Minimize
                     } else {
                         IconName::Maximize
-                    })
-                    .tooltip(zoom_label.clone())
-                    .accessibility_label(zoom_label)
-                    .selected(zoomed)
-                    .on_click({
-                        let group = group.clone();
-                        move |_, window, cx| group.toggle_zoom(window, cx)
-                    }),
+                    },
+                    zoom_label.clone(),
+                )
+                .size(minipi_component::pane_tabs::PANE_ITEM_HEIGHT)
+                .tab_stop(false)
+                .selected(zoomed)
+                .on_click({
+                    let group = group.clone();
+                    move |_, window, cx| group.toggle_zoom(window, cx)
+                }),
             )
         })
         .child(
             // One session affordance per tab group, immediately left of the menu.
-            minipi_component::controls::button("new-session")
-                .primary()
-                .compact()
-                .icon(IconName::Plus)
-                .tooltip(new_session_label.clone())
-                .accessibility_label(new_session_label)
-                .on_click({
-                    let owner = owner.clone();
-                    let target = group.node();
-                    move |_, window, cx| {
-                        (owner.0)(MaterialIntent::NewSession { target }, window, cx);
-                    }
-                }),
+            minipi_component::controls::chrome_icon_action(
+                "new-session",
+                IconName::Plus,
+                new_session_label,
+            )
+            .size(minipi_component::pane_tabs::PANE_ITEM_HEIGHT)
+            .primary()
+            .on_click({
+                let owner = owner.clone();
+                let target = group.node();
+                move |_, window, cx| {
+                    (owner.0)(MaterialIntent::NewSession { target }, window, cx);
+                }
+            }),
         )
         .child(
-            minipi_component::controls::button("menu")
-                .xsmall()
-                .ghost()
-                .tab_stop(false)
-                .icon(IconName::Ellipsis)
-                .tooltip(options_label.clone())
-                .accessibility_label(options_label)
-                .dropdown_menu_with_anchor(Anchor::TopRight, {
-                    let owner = owner.clone();
-                    let target = group.node();
-                    move |menu, window, cx| {
-                        menu.item(
-                            gpui_kit::component::menu::PopupMenuItem::new(
-                                new_terminal_label.clone(),
-                            )
-                            .on_click({
+            minipi_component::controls::chrome_icon_action(
+                "menu",
+                IconName::Ellipsis,
+                options_label.clone(),
+            )
+            .size(minipi_component::pane_tabs::PANE_ITEM_HEIGHT)
+            .tab_stop(false)
+            .dropdown_menu_with_anchor(Anchor::TopRight, {
+                let owner = owner.clone();
+                let target = group.node();
+                move |menu, window, cx| {
+                    menu.item(
+                        gpui_kit::component::menu::PopupMenuItem::new(new_terminal_label).on_click(
+                            {
                                 let owner = owner.clone();
                                 move |_, window, cx| {
                                     (owner.0)(MaterialIntent::NewTerminal { target }, window, cx);
                                 }
-                            }),
+                            },
+                        ),
+                    )
+                    .separator()
+                    .when_some(panel.clone(), |menu, panel| {
+                        panel.dropdown_menu(menu, window, cx)
+                    })
+                    .separator()
+                    .menu_with_disabled(menu_zoom_label.clone(), Box::new(ToggleZoom), !menu_zoom)
+                    .when(closable, |menu| {
+                        menu.separator()
+                            .menu(close_label.clone(), Box::new(ClosePanel))
+                    })
+                    .when_some(typed_close.clone(), |menu, close| {
+                        menu.separator().item(
+                            gpui_kit::component::menu::PopupMenuItem::new(close_label.clone())
+                                .on_click(move |_, window, cx| close(window, cx)),
                         )
-                        .separator()
-                        .when_some(panel.clone(), |menu, panel| {
-                            panel.dropdown_menu(menu, window, cx)
-                        })
-                        .separator()
-                        .menu_with_disabled(
-                            menu_zoom_label.clone(),
-                            Box::new(ToggleZoom),
-                            !menu_zoom,
-                        )
-                        .when(closable, |menu| {
-                            menu.separator()
-                                .menu(close_label.clone(), Box::new(ClosePanel))
-                        })
-                        .when_some(typed_close.clone(), |menu, close| {
-                            menu.separator().item(
-                                gpui_kit::component::menu::PopupMenuItem::new(close_label.clone())
-                                    .on_click(move |_, window, cx| close(window, cx)),
-                            )
-                        })
-                    }
-                }),
+                    })
+                }
+            }),
         )
 }
 
@@ -492,8 +498,8 @@ impl Render for TabDragPreview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = MaterialTokens::current(cx);
         div()
-            .w(px(160.))
-            .h(px(32.))
+            .w(gpui_kit::rems(15.))
+            .h(minipi_component::pane_tabs::PANE_ITEM_HEIGHT)
             .h_flex()
             .items_center()
             .px(theme::spacing::SM)
@@ -501,7 +507,8 @@ impl Render for TabDragPreview {
             .overflow_hidden()
             .bg(tokens.primary_container)
             .text_color(tokens.on_primary_container)
-            .text_size(theme::typography::LABEL_MEDIUM.size)
+            .text_size(theme::typography::DOCK_TITLE.size)
+            .line_height(theme::typography::DOCK_TITLE.line_height)
             .opacity(0.9)
             .child(panel_title(&self.panel, window, cx))
     }

@@ -64,7 +64,9 @@ uses the [design guides skill](../../.agents/skills/gpui-kit-design-guides/SKILL
   corresponding mounted and wire seams.
 - [architecture.rs](tests/architecture.rs) guards
   declared dependency direction; [ui_architecture.rs](tests/ui_architecture.rs)
-  scans UI source conventions. These are narrower than Cargo resolution/native evidence.
+  scans UI source conventions, including the single-owner application shortcut
+  registry (`minipi_component::shortcuts`). These are narrower than Cargo
+  resolution/native evidence.
 
 Use the [root README](../../README.md) for authoritative policy:
 

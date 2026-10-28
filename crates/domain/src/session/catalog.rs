@@ -83,7 +83,7 @@ pub fn js_whitespace(c: char) -> bool {
 }
 
 pub fn display_title(text: &str) -> String {
-    plain_title(&crate::display::user_text(text))
+    plain_title(&crate::display::user_title(text))
 }
 
 fn plain_title(text: &str) -> String {
@@ -136,7 +136,7 @@ pub fn first_user_display_title(message: &super::message::NormalizedMessage) -> 
         .blocks
         .iter()
         .filter_map(|block| match block {
-            super::message::ContentBlock::Text(text) => Some(crate::display::user_text(text)),
+            super::message::ContentBlock::Text(text) => Some(crate::display::user_title(text)),
             _ => None,
         })
         .collect::<Vec<_>>()

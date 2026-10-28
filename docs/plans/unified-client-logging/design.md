@@ -1,8 +1,20 @@
 # Unified client logging proposal
 
-Status: **proposed; not implemented or adopted**. This design describes the
-inspected working tree, including existing local changes. It does not change the
-current lifecycle-diagnostics contract or establish runtime/native acceptance.
+Status: **standalone library implemented; application integration pending**.
+The user subsequently confirmed the human/AI, profile, storage and diagnostics
+policies summarized in the [decision and implementation record](implementation.md).
+The independent owner is [minipi-logging](../../../crates/logging/README.md).
+The unconditional `minipi.runtime` output has since been retired at the user's
+request; the [instrumentation catalog](instrumentation.md) defines replacement
+application events that are not wired yet. The lifecycle capture contract now
+records that gap; no installed-app/native acceptance is claimed.
+
+The original proposal below is retained as design history. Where it differs,
+the confirmed decisions and current crate contract supersede it: files always
+have paired text/JSONL outputs, profiles have separate combined budgets, temporary
+diagnostics can be controlled at runtime, and TRACE requires an expiring overlay.
+The original single-format switch, startup-only diagnostics, uniform retention
+and blanket exclusion of diagnostic controls are no longer the selected policy.
 
 ## 1. Objective and scope
 
@@ -31,7 +43,7 @@ emitter runs in the desktop process, but no remote logging interface is added ye
 
 | Current behavior | Source | Design consequence |
 | --- | --- | --- |
-| Runtime diagnostics unconditionally enqueue JSON without severity or filtering | [diagnostics.rs](../../../crates/pi/src/process/diagnostics.rs) | Move output policy out of Pi; filter before constructing detailed fields. |
+| Runtime diagnostics unconditionally enqueue JSON without severity or filtering | the former `crates/pi/src/process/diagnostics.rs` (removed; see [retirement](instrumentation.md#8-old-output-retirement-and-implementation-order)) | Move output policy out of Pi; filter before constructing detailed fields. |
 | A process-wide detached writer accepts 256 pending records, silently drops on overflow/failure and has no shutdown flush | diagnostics.rs and the [capture contract](../../spec/sessions/session-stream-controls-contract.md#capturing-streamabort-lifecycle-diagnostics) | Preserve nonblocking producers, add health/loss reporting and deadline-based flushing. |
 | Receipt and resource application deliberately produce separate stage records; application is logged even when runtime state is unchanged | [supervisor.rs](../../../crates/pi/src/process/supervisor.rs), [routing.rs](../../../crates/backend/src/sessions/resource/routing.rs) | Separate semantic summaries from trace-level observation; add event correlation. |
 | Resource application can be synthetic, and the EOF-tail delivery path does not have the normal receipt diagnostic | [native_commands.rs](../../../crates/backend/src/backend/native_commands.rs), supervisor.rs | Allocate observation identity at every actual producer, including synthetic/EOF paths. Do not infer a stdout receipt from an application record. |
@@ -462,7 +474,9 @@ emitters and capture guidance together: JSONL v1 uses `schema_version`, stable
 `event` and context fields; it does **not** silently retain the old `jq` selector.
 Document a field/stage mapping for support readers. No legacy JSON dual-write is
 recommended: that would reintroduce duplicate output and independent queue loss.
-Until P2/P4 are complete, the current contract/capture commands remain authoritative.
+The unconditional old emitter has since been removed; the current contract now
+records retirement and the capture gap. New capture guidance must wait for actual
+Desktop/runtime integration.
 
 Keep child stderr/malformed records and user-facing conversation diagnostics on
 their current product route. The migration may add safe metadata about their

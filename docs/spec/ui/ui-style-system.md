@@ -7,7 +7,7 @@ MiniPi's current style definitions have two shared owners:
 into controls. Feature crates compose the controls and own their state and
 commands. Use these existing owners when changing appearance.
 
-The shared foundation now targets [Quiet](../../previews/visual-languages-20261025/README.md),
+The shared foundation now targets [Quiet](../../previews/README.md),
 not Material 3. Theme roles are implemented; shared recipes and feature overrides
 are adopted in stages, not a completed whole-product restyle. The readonly browser
 preview is a visual reference, not native GPUI acceptance. The second stage adopts
@@ -81,8 +81,12 @@ still an action/selection role, not a success signal. Keep raw palette values in
 the theme definitions, and data/syntax colors with their data owner. Quiet light
 and dark surfaces are opaque, with fine borders and distinct pane/sidebar/inset/
 chrome/raised/hover roles. Accent and status containers are precomposited against
-the pane; only modal scrims may remain transparent. Do not add glass, gradients
-or decorative elevation; the immutable Kit exceptions are listed below.
+the pane; only modal scrims may remain transparent. Do not add glass, decorative
+gradients or elevation. The one functional masking exception is the Dock close
+control: on tab hover or close-button keyboard focus, a short transparent-to-raised
+leading edge masks the trailing title, becoming fully opaque before the icon.
+It does not blur content, reserve title width, change ellipsis layout or expand
+the close hit target. The immutable Kit exceptions are listed below.
 
 Use the existing scales by relationship:
 
@@ -93,6 +97,18 @@ Use the existing scales by relationship:
 | `typography` | `LABEL_SMALL`, `LABEL_MEDIUM`, `FIELD_LABEL`, `BODY_SMALL`, `BODY_MEDIUM`, `TITLE_SMALL`, `TITLE_MEDIUM` | Supporting labels, field names, prose and headings; apply weight separately |
 | `sizing` | `VALUE_CONTROL_HEIGHT`, `PANE_HEADER_HEIGHT`, settings/preview/content roles | Use a shared dimension only for the same product responsibility |
 | `fonts` | Resolved UI, Terminal and File families | Retain inherited preferences and use the existing resolution path |
+
+Icons are not a scale. `minipi-ui-theme::icons` owns one 24-unit outline family
+at a 1.65 stroke with round caps and round joins, and installs it as the
+application asset source so chrome, navigation, transcript, inspector and
+overlays share it. Artwork comes from the two established sources already in
+play, the Quiet preview drawings and the Lucide set the icon catalog ships, so
+containers, margins and internal spacing are never a hand-drawn approximation.
+Kit keeps owning icon names and behavior; the family only replaces artwork,
+including the glyphs Kit composes internally. The Files tree keeps its Atom
+Material file/folder artwork in `minipi-ui-files`; the family never overrides
+file-type drawings. A Kit icon a UI crate starts rendering needs a drawing in the
+family, and the UI architecture guard fails when it is missing.
 
 The Rust definitions are the source of truth for values and aliases. A
 `TypeToken` supplies `size` and `line_height`; choose the pair together for new
@@ -120,14 +136,27 @@ an application styling abstraction.
 | `controls::selection_tile` | Neutral preview/swatch surface, selected border and toggled semantics | Theme snapshot, content, dimensions, localized names and preference callbacks |
 | `controls::icon_action` | Compact ghost Button, localized tooltip and accessible name | Icon, stable ID, disabled/selected state, callback and any local size override |
 | `controls::compact_outline` | Compact outlined Button | Label, state and command |
-| `input::{input,textarea}` | Quiet field silhouette; dynamic background limitation below | Retained entities, drafts, validation, readonly/disabled state and embedded presentation |
+| `input::{input,textarea}` | Quiet field silhouette; single-line editor gets the full inner height without duplicate vertical frame padding; dynamic background limitation below | Retained entities, drafts, validation, readonly/disabled state and embedded presentation |
+| `search::PopupSearch` | Inset popup query field: INPUT radius, 2.5rem frame, half-rem outer inset, regular interface text, smaller search glyph, theme-aware focused border and clear action | Retained field entity, query subscription/filter policy, stock Command/List results and close/commit behavior |
 | `overlay::{tooltip,tooltip_element,hover_card,popover,framed_popover}` | Shared overlay radius; model uses framed themed hairline/no shadow, raw popup stays unframed | Content, trigger, open state, focus and dismissal |
 | `menu::{popup_menu,DropdownMenu,ContextMenuExt}` | Bounded, scrollable menu defaults on construction/opening | Items, shortcuts, eligibility, callbacks and anchors |
 | `selector::select` | Full-width Select, shared frame/inset/radius and semantic colors | Retained `SelectState`, accessible name, choices, selection and commit |
 | `settings::value_select` | Settings Select surface and focused/open border without an outer ring | Everything above, plus parent width and responsive placement |
 | `dialog::{surface,confirmation,actions}` | Dialog surface chrome and trailing decision actions | Modal state, command eligibility, wrapping/alignment, callbacks, focus trapping and dismissal |
 | `pane_tabs::{themed_dock_tab,dock_tabs}` | Production Dock recipe with exact neutral raised selection, separate hover and on-surface text; original `dock_tab` stays compatible | Tab identity, visible positions, activation, scroll, drag/drop and close policy |
+| `pane_tabs::{dock_close_button,dock_close_overlay}` | Stock close button with a local raised title mask and short leading fade, hidden at rest and revealed on tab hover or descendant keyboard focus, without reflow | Exact close identity, admission, localized name and callback |
 | `pane_tabs::{pane_header,pane_tabs,pane_tab,pane_tab_icon}` | Registered sidebar presentation, currently without production callers | Tab identity, selection, activation, scroll and panel policy |
+
+Workspace search and model selection compose `search::PopupSearch` with stock
+Command/List results. Kit 0.7 exposes no input presentation slot in those result
+widgets, so their built-in fields are disabled. The shared input uses the
+existing Input recipe; query changes go through feature-owned subscriptions.
+Its public focus-handle bridge dispatches stock navigation/confirm actions to
+the rendered result widget, preserving filtering and selection ownership.
+Escape emits a host-owned cancel event, including loading/error states without
+mounted results. IME candidate input is never forwarded. This composition adds no dependency
+patch, private field access or new global keybindings. The model popup width is
+24rem, clamped to the viewport, rather than a fixed 280px at every interface zoom.
 
 For example, a settings field builds its retained state through the existing
 `Selector::sync` owner and then supplies presentation:
@@ -148,8 +177,13 @@ edit the field's parent in `ui-settings`; it owns that layout.
 The Shell imports the same `controls::icon_action` recipe as feature consumers.
 Changing that recipe therefore updates the shared icon command treatment rather
 than requiring a second Shell implementation. Production Dock creation controls
-use small, compact `quiet_action`, retaining their original insertion targets,
-menu items and callbacks.
+use small, compact `quiet_action`, retaining their original insertion targets
+and callbacks. Their menus use readable command content and fixed `Agent` /
+`Terminal` names in every locale. The group overflow contains creation, Subagents
+and zoom commands plus feature commands that opt into this surface; session
+rename and close remain tab-context commands, with close also available on each
+tab. Other features retain their existing overflow commands (such as agent-detail
+Refresh/Copy).
 
 Shell panes and production Dock frames now fill their resizable slots without
 outer card gutters; fine boundaries separate regions. The drawer choice uses an
@@ -192,8 +226,15 @@ direct constructors, common constructor aliases and stock menu attachment import
 Only the five primitive owner modules (`controls`, `input`, `overlay`, `menu`, `pane_tabs`)
 may construct these stock controls; other shared compositions use the same recipes.
 Test fixtures may construct stock controls for comparison. A field's explicit
-`appearance(false)` remains available for established search, rename and composer
-compositions; it does not create a second editable state.
+`appearance(false)` remains available for embedded search and composer
+compositions; it does not create a second editable state. The session rename form
+uses the standard large Input with an inset fill, shared INPUT radius and Kit's
+focus treatment instead of a local frame. Its width and form typography follow
+the interface rem. Single-line inputs use zero vertical frame padding because
+Kit already centers their text; Kit's Medium padding otherwise leaves a clipped
+editor viewport at MiniPi's base rem. Textarea/composer metrics remain unchanged.
+A chained `Input::h(...)` controls multiline height only in Kit 0.7; use a stock
+size tier for ordinary single-line fields rather than a misleading height call.
 
 Constructor adoption alone does not establish appearance adoption. Resource
 Import/Reload previously called `button` and then reapplied a page-local custom
@@ -215,8 +256,13 @@ refine them for an actual product need. A nested stock submenu builder must appl
 ### Kit 0.7 boundaries
 
 - PopupMenu exposes dimensions, scrolling and item builders, but no public
-  per-menu surface/row styling API. Its surface and rows consume the shared Kit
-  theme. The app retains that implementation rather than copying menu behavior.
+  per-menu surface or standard-row styling API. Dock creation/layout menus use
+  `menu::{command_menu,command_item}` with Kit's custom ElementItem slot: 1rem
+  labels/icons, 2.5rem minimum rows and a viewport-clamped 15rem minimum surface.
+  Shortcut hints come from the shared catalog. Kit still owns row selection,
+  hover, activation and dismissal; the app does not copy menu behavior. Custom
+  content supplies its own accessible name because Kit 0.7 does not project
+  ElementItem labels onto the outer MenuItem. Other menus keep stock density.
 - PopupMenu and Select internally apply `popover_shadow`; their public APIs do
   not expose a removal seam. The theme disables configurable shadows, but does
   not eliminate these internal shadows.

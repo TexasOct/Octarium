@@ -1,12 +1,22 @@
 //! Ordered navigation projection and retained view, independent of application ownership.
+use std::collections::HashSet;
+
 use gpui_kit::{
     Context, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
-    component::{Icon, IconName, StyledExt as _, button::ButtonVariants as _, menu::PopupMenuItem},
+    component::{Icon, IconName, StyledExt as _, button::ButtonVariants as _},
     div,
     prelude::FluentBuilder as _,
 };
-use minipi_component::{controls::icon_action, menu::DropdownMenu as _};
+
+mod rows;
+pub use minipi_component::shortcuts::OpenWorkspaceSearch;
+use rows::icon_action;
+
+/// Compatibility entry point; shared UI owns all application key definitions.
+pub fn init(cx: &mut gpui_kit::App) {
+    minipi_component::shortcuts::init(cx);
+}
 use minipi_domain::workspace::{ProjectId, WorkspaceId};
 
 use crate::theme::{self, MaterialTokens};
@@ -28,6 +38,7 @@ pub struct ProjectRow {
 pub enum NavigationIntent {
     SelectWorkspace(WorkspaceId),
     AddProject,
+    OpenSearch,
     NewWorkspace(ProjectId),
     RenameProject(ProjectId),
     RemoveProject(ProjectId),
@@ -57,6 +68,7 @@ struct RenameEditor {
 pub struct NavigationLabels {
     pub projects: String,
     pub add_project: String,
+    pub search: String,
     pub new_workspace: String,
     pub project_options: String,
     pub workspace_options: String,
@@ -80,6 +92,7 @@ impl NavigationLabels {
         Self {
             projects: i18n.tr(MessageId::NavigatorWorkspaces, &[]),
             add_project: i18n.tr(MessageId::NavigatorAddProject, &[]),
+            search: i18n.tr(MessageId::NavigatorSearch, &[]),
             new_workspace: i18n.tr(MessageId::NavigatorNewWorkspace, &[]),
             project_options: i18n.tr(MessageId::NavigatorProjectOptions, &[]),
             workspace_options: i18n.tr(MessageId::NavigatorWorkspaceOptions, &[]),
@@ -101,6 +114,7 @@ impl Default for NavigationLabels {
         Self {
             projects: "Workspaces".into(),
             add_project: "Add project".into(),
+            search: "Search sessions".into(),
             new_workspace: "New workspace".into(),
             project_options: "Project options".into(),
             workspace_options: "Workspace options".into(),
@@ -127,6 +141,8 @@ pub struct Navigator {
     rename: Option<RenameEditor>,
     rename_generation: u64,
     busy: bool,
+    collapsed: HashSet<ProjectId>,
+    open_menus: HashSet<String>,
 }
 
 impl Navigator {
@@ -139,6 +155,8 @@ impl Navigator {
             rename: None,
             rename_generation: 0,
             busy: false,
+            collapsed: HashSet::new(),
+            open_menus: HashSet::new(),
         }
     }
 
@@ -150,6 +168,20 @@ impl Navigator {
         active_workspace: Option<WorkspaceId>,
         cx: &mut Context<Self>,
     ) {
+        self.collapsed
+            .retain(|id| projects.iter().any(|row| &row.id == id));
+        // Explicit navigation (including search) must reveal the newly active
+        // child, without undoing a user's collapse on an ordinary refresh.
+        if self.active_workspace != active_workspace
+            && let Some(parent) = projects.iter().find(|project| {
+                project
+                    .workspaces
+                    .iter()
+                    .any(|workspace| active_workspace.as_ref() == Some(&workspace.id))
+            })
+        {
+            self.collapsed.remove(&parent.id);
+        }
         self.projects = projects;
         self.active_workspace = active_workspace;
         cx.notify();
@@ -205,7 +237,8 @@ impl Navigator {
             .justify_between()
             .flex_shrink_0()
             .px_3()
-            .py_1()
+            .pt_4()
+            .pb_3()
             .child(
                 div()
                     .h_flex()
@@ -213,12 +246,19 @@ impl Navigator {
                     .test_support()
                     // The heading shares the project glyph spine and the pane control tier.
                     .ml_2()
-                    .h_8()
+                    .h(theme::typography::NAVIGATION_CONTROL)
                     .min_w_0()
                     .items_center()
                     .gap_2()
                     .text_color(tokens.on_surface_variant)
-                    .child(div().min_w_0().truncate().child(labels.projects.clone()))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(theme::typography::NAVIGATION_HEADING.size)
+                            .line_height(theme::typography::NAVIGATION_HEADING.line_height)
+                            .child(labels.projects.clone()),
+                    )
                     .when(self.busy, |header| {
                         header.child(gpui_kit::component::spinner::Spinner::new())
                     }),
@@ -226,6 +266,66 @@ impl Navigator {
             .child(
                 icon_action("add-project", IconName::Plus, labels.add_project.clone())
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(NavigationIntent::AddProject))),
+            )
+    }
+
+    fn render_search(
+        &self,
+        tokens: MaterialTokens,
+        window: &gpui_kit::Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        div()
+            .id("navigator-search-region")
+            .test_support()
+            .flex_shrink_0()
+            .px_3()
+            .pb_5()
+            .child(
+                minipi_component::controls::content_button("navigator-search")
+                    .w_full()
+                    .h(theme::typography::NAVIGATION_ROW_HEIGHT)
+                    .px_2()
+                    .gap_2()
+                    .rounded(theme::shape::SEGMENTED_CONTAINER)
+                    .border_1()
+                    .border_color(tokens.outline_variant)
+                    // Keep the physical frame inside the same glyph spine as
+                    // borderless project/footer rows, at every interface rem.
+                    .px(window.rem_size() * 0.5 - gpui_kit::px(1.))
+                    .bg(tokens.surface_container)
+                    .text_color(tokens.on_surface_variant)
+                    .hover(move |style| style.bg(tokens.hover))
+                    .focus_visible(move |style| style.border_color(tokens.focus))
+                    .accessibility_label(self.labels.search.clone())
+                    .child(
+                        div()
+                            .id("navigator-search-icon")
+                            .test_support()
+                            .size(theme::typography::NAVIGATION_ICON)
+                            .flex_shrink_0()
+                            .child(
+                                Icon::new(IconName::Search)
+                                    .size(theme::typography::NAVIGATION_ICON),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(theme::typography::NAVIGATION_HEADING.size)
+                            .line_height(theme::typography::NAVIGATION_HEADING.line_height)
+                            .child(self.labels.search.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_size(theme::typography::CHROME_SECONDARY.size)
+                            .child(
+                                minipi_component::shortcuts::Shortcut::OpenWorkspaceSearch.hint(),
+                            ),
+                    )
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(NavigationIntent::OpenSearch))),
             )
     }
 
@@ -335,7 +435,7 @@ impl Navigator {
                     .items_center()
                     .min_w_0()
                     .gap_2()
-                    .ml(gpui_kit::rems(if project { 0.75 } else { 1.75 }))
+                    .ml_3()
                     .mr_3()
                     .pl_2()
                     .pr_2()
@@ -406,7 +506,11 @@ impl Navigator {
 impl EventEmitter<NavigationIntent> for Navigator {}
 
 impl Render for Navigator {
-    fn render(&mut self, _: &mut gpui_kit::Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(
+        &mut self,
+        window: &mut gpui_kit::Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let tokens = MaterialTokens::current(cx);
         let labels = &self.labels;
         let list = div()
@@ -424,7 +528,8 @@ impl Render for Navigator {
             .line_height(theme::typography::INTERFACE_PRIMARY.line_height)
             .bg(tokens.surface_container_low)
             .text_color(tokens.on_surface)
-            .child(self.render_heading(tokens, cx));
+            .child(self.render_heading(tokens, cx))
+            .child(self.render_search(tokens, window, cx));
         // The header stays fixed; only project/workspace groups own scrolling.
         let mut projects = div()
             .id("navigator-projects")
@@ -434,134 +539,16 @@ impl Render for Navigator {
             .min_h_0()
             .min_w_0()
             .overflow_y_scroll();
-        for (index, project) in self.projects.iter().enumerate() {
-            // Quiet: 10px after heading, 18px between projects, 4px from
-            // project to its workspaces; siblings share contiguous row edges.
+        for project in &self.projects {
             let mut group = div()
                 .id(format!("project-group-{}", project.id.as_str()))
                 .test_support()
                 .v_flex()
                 .min_w_0()
                 .flex_shrink_0()
-                .mt(gpui_kit::rems(if index == 0 { 0.625 } else { 1.125 }));
+                .mb(gpui_kit::rems(1.125));
             let mut workspaces = div().v_flex().min_w_0().mt_1();
-            let project_id = project.id.clone();
-            let rename = labels.rename.clone();
-            let remove = labels.remove_project.clone();
-            let project_header = div()
-                .id(format!("project-row-{}", project.id.as_str()))
-                .test_support()
-                .h_flex()
-                .items_center()
-                .min_w_0()
-                .gap_2()
-                .mx_3()
-                .px_2()
-                .py_1()
-                .aria_label(project.display_name.clone())
-                .rounded(theme::shape::ROW)
-                .bg(project_selection_color(
-                    &tokens,
-                    project
-                        .workspaces
-                        .iter()
-                        .any(|workspace| self.active_workspace.as_ref() == Some(&workspace.id)),
-                ))
-                .text_color(tokens.on_surface)
-                .child(
-                    div()
-                        .id(format!("project-icon-{}", project.id.as_str()))
-                        .test_support()
-                        .size_4()
-                        .flex_shrink_0()
-                        .child(Icon::new(IconName::Folder).size_4()),
-                )
-                .child(
-                    div()
-                        .id(format!("project-label-{}", project.id.as_str()))
-                        .test_support()
-                        .aria_label(project.display_name.clone())
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(project.display_name.clone()),
-                )
-                .child(
-                    div()
-                        .id(format!("project-actions-{}", project.id.as_str()))
-                        .test_support()
-                        .h_flex()
-                        .items_center()
-                        .justify_end()
-                        .w(gpui_kit::rems(5.25))
-                        .flex_shrink_0()
-                        .gap_1()
-                        .child(
-                            div()
-                                .id(format!("project-workspace-count-{}", project.id.as_str()))
-                                .test_support()
-                                .aria_label(project.workspaces.len().to_string())
-                                .text_size(theme::typography::INTERFACE_SECONDARY.size)
-                                .line_height(theme::typography::INTERFACE_SECONDARY.line_height)
-                                .text_color(tokens.on_surface_variant)
-                                .child(project.workspaces.len().to_string()),
-                        )
-                        .child(
-                            icon_action(
-                                format!("new-workspace-{}", project.id.as_str()),
-                                IconName::Plus,
-                                labels.new_workspace.clone(),
-                            )
-                            .on_click(cx.listener({
-                                let id = project.id.clone();
-                                move |_, _, _, cx| {
-                                    cx.emit(NavigationIntent::NewWorkspace(id.clone()))
-                                }
-                            })),
-                        )
-                        .child(
-                            icon_action(
-                                format!("project-menu-{}", project.id.as_str()),
-                                IconName::Ellipsis,
-                                labels.project_options.clone(),
-                            )
-                            .dropdown_menu({
-                                let weak = cx.weak_entity();
-                                move |menu, _, _| {
-                                    let id = project_id.clone();
-                                    let remove_id = project_id.clone();
-                                    let rename_weak = weak.clone();
-                                    let remove_weak = weak.clone();
-                                    menu.item(PopupMenuItem::new(rename.clone()).on_click(
-                                        move |_, window, cx| {
-                                            let _ = rename_weak.update(cx, |view, cx| {
-                                                view.begin_rename(
-                                                    NavigationRenameTarget::Project(id.clone()),
-                                                    window,
-                                                    cx,
-                                                );
-                                                cx.emit(NavigationIntent::RenameProject(
-                                                    id.clone(),
-                                                ));
-                                            });
-                                        },
-                                    ))
-                                    .item(PopupMenuItem::separator())
-                                    .item(
-                                        PopupMenuItem::new(remove.clone()).on_click(
-                                            move |_, _, cx| {
-                                                let _ = remove_weak.update(cx, |_, cx| {
-                                                    cx.emit(NavigationIntent::RemoveProject(
-                                                        remove_id.clone(),
-                                                    ))
-                                                });
-                                            },
-                                        ),
-                                    )
-                                }
-                            }),
-                        ),
-                );
+            let project_header = self.project_row(project, tokens, window, cx);
             group = group.child(
                 if self.rename.as_ref().is_some_and(|edit| {
                     edit.target == NavigationRenameTarget::Project(project.id.clone())
@@ -572,114 +559,7 @@ impl Render for Navigator {
                 },
             );
             for workspace in &project.workspaces {
-                let target = workspace.id.clone();
-                let active = self.active_workspace.as_ref() == Some(&workspace.id);
-                let unavailable = active && self.root_unavailable;
-                let menu_id = workspace.id.clone();
-                let rename = labels.rename.clone();
-                let remove = labels.remove_workspace.clone();
-                let row = div()
-                    .id(workspace.id.as_str().to_owned())
-                    .test_support()
-                    .h_flex()
-                    .items_center()
-                    .min_w_0()
-                    .gap_2()
-                    .pl_2()
-                    .pr_2()
-                    .py_1()
-                    .aria_label(workspace.name.clone())
-                    .rounded(theme::shape::ROW)
-                    .ml_7()
-                    .mr_3()
-                    .bg(workspace_selection_colors(&tokens, active).0)
-                    .text_color(workspace_selection_colors(&tokens, active).1)
-                    .when(active, |row| row.font_medium())
-                    .hover(move |style| {
-                        style.bg(if active {
-                            workspace_selection_colors(&tokens, active).0
-                        } else {
-                            tokens.hover
-                        })
-                    })
-                    .cursor_default()
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(NavigationIntent::SelectWorkspace(target.clone()));
-                    }))
-                    .child(
-                        div()
-                            .id(format!("workspace-icon-{}", workspace.id.as_str()))
-                            .test_support()
-                            .size_4()
-                            .flex_shrink_0()
-                            .child(Icon::new(gpui_kit::assets::IconName::PanelsTopLeft).size_4()),
-                    )
-                    .child(
-                        div()
-                            .id(format!("workspace-label-{}", workspace.id.as_str()))
-                            .test_support()
-                            .aria_label(workspace.name.clone())
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(workspace.name.clone()),
-                    )
-                    .when(unavailable, |row| {
-                        row.child(labels.unavailable.clone()).child(
-                            minipi_component::controls::button(format!(
-                                "retry-workspace-{}",
-                                workspace.id.as_str()
-                            ))
-                            .ghost()
-                            .compact()
-                            .label(labels.retry.clone())
-                            .on_click(cx.listener({
-                                let id = workspace.id.clone();
-                                move |_, _, _, cx| {
-                                    cx.emit(NavigationIntent::SelectWorkspace(id.clone()))
-                                }
-                            })),
-                        )
-                    })
-                    .child(
-                        icon_action(
-                            format!("workspace-menu-{}", workspace.id.as_str()),
-                            IconName::Ellipsis,
-                            labels.workspace_options.clone(),
-                        )
-                        .flex_shrink_0()
-                        .dropdown_menu({
-                            let weak = cx.weak_entity();
-                            move |menu, _, _| {
-                                let id = menu_id.clone();
-                                let remove_id = menu_id.clone();
-                                let rename_weak = weak.clone();
-                                let remove_weak = weak.clone();
-                                menu.item(PopupMenuItem::new(rename.clone()).on_click(
-                                    move |_, window, cx| {
-                                        let _ = rename_weak.update(cx, |view, cx| {
-                                            view.begin_rename(
-                                                NavigationRenameTarget::Workspace(id.clone()),
-                                                window,
-                                                cx,
-                                            );
-                                            cx.emit(NavigationIntent::RenameWorkspace(id.clone()));
-                                        });
-                                    },
-                                ))
-                                .item(PopupMenuItem::separator())
-                                .item(
-                                    PopupMenuItem::new(remove.clone()).on_click(move |_, _, cx| {
-                                        let _ = remove_weak.update(cx, |_, cx| {
-                                            cx.emit(NavigationIntent::RemoveWorkspace(
-                                                remove_id.clone(),
-                                            ))
-                                        });
-                                    }),
-                                )
-                            }
-                        }),
-                    );
+                let row = self.workspace_row(workspace, tokens, window, cx);
                 workspaces = workspaces.child(
                     if self.rename.as_ref().is_some_and(|edit| {
                         edit.target == NavigationRenameTarget::Workspace(workspace.id.clone())
@@ -690,9 +570,10 @@ impl Render for Navigator {
                     },
                 );
             }
-            projects = projects.child(group.when(!project.workspaces.is_empty(), |group| {
-                group.child(workspaces)
-            }));
+            projects = projects.child(group.when(
+                !project.workspaces.is_empty() && !self.collapsed.contains(&project.id),
+                |group| group.child(workspaces),
+            ));
         }
         if self.projects.is_empty() {
             projects = projects.child(
@@ -716,15 +597,6 @@ impl Render for Navigator {
     }
 }
 
-/// Parent context is derived from the active child, not a second selection.
-fn project_selection_color(tokens: &MaterialTokens, active: bool) -> gpui_kit::Hsla {
-    if active {
-        tokens.surface_container
-    } else {
-        tokens.surface_container_low
-    }
-}
-
 /// Navigation selection is accent, unlike the neutral Dock/drawer choices.
 fn workspace_selection_colors(
     tokens: &MaterialTokens,
@@ -733,7 +605,7 @@ fn workspace_selection_colors(
     if active {
         (tokens.primary_container, tokens.on_primary_container)
     } else {
-        (tokens.surface_container_low, tokens.on_surface)
+        (tokens.surface_container_low, tokens.on_surface_variant)
     }
 }
 

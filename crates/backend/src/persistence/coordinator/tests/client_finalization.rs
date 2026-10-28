@@ -17,6 +17,7 @@ fn syntax_scheduling_rejects_missing_and_disconnected_workers() {
         drop(receiver);
         let (_, events) = mpsc::channel();
         let mut coordinator = ClientPreferenceCoordinator {
+            logger: Default::default(),
             commands: disconnected.then_some(sender),
             events,
             worker: None,
@@ -57,6 +58,7 @@ fn client_finalize_times_out_without_drop_retry_or_join() {
         finished.send(()).unwrap();
     });
     let coordinator = ClientPreferenceCoordinator {
+        logger: Default::default(),
         commands: Some(commands),
         events,
         worker: Some(worker),

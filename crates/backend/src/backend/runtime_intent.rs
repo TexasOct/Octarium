@@ -18,7 +18,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let slots = std::mem::take(&mut self.state.runtime_intents);
         for slot in slots.into_values() {
             for observer in slot.observers {
-                self.finish_prompt_observer(observer, Err(super::retirement::closed()));
+                self.finish_runtime_intent_observer(observer, Err(super::retirement::closed()));
             }
         }
     }
@@ -37,11 +37,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
 
     pub(super) fn admit_runtime_intent(&mut self, key: SessionKey, completion: CommandCompletion) {
         if let Err(error) = self.validate_session(&key) {
-            self.finish_prompt_observer(completion, Err(error));
+            completion.mark_no_effect();
+            self.finish_runtime_intent_observer(completion, Err(error));
             return;
         }
         if !self.inner.identity.capabilities.sessions {
-            self.finish_prompt_observer(
+            completion.mark_no_effect();
+            self.finish_runtime_intent_observer(
                 completion,
                 Err(BackendError::new(
                     ErrorCode::Unsupported,
@@ -52,7 +54,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
         self.advance_runtime_intents();
         let Some(resource) = self.state.sessions.get(&key.session) else {
-            self.finish_prompt_observer(
+            completion.mark_no_effect();
+            self.finish_runtime_intent_observer(
                 completion,
                 Err(BackendError::new(ErrorCode::NotOpen, "session is not open")),
             );
@@ -66,7 +69,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .map(|s| s.observers.len())
             .sum();
         if count >= REQUEST_CAPACITY {
-            self.finish_prompt_observer(
+            completion.mark_no_effect();
+            self.finish_runtime_intent_observer(
                 completion,
                 Err(BackendError::new(
                     ErrorCode::QueueFull,
@@ -106,7 +110,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     .remove(&id)
                     .expect("pending intent");
                 for observer in slot.observers {
-                    self.finish_prompt_observer(observer, result.clone());
+                    self.finish_runtime_intent_observer(observer, result.clone());
                 }
             }
         }

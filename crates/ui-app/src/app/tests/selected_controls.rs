@@ -5,6 +5,9 @@ use gpui_kit::{AppContext, ParentElement, Styled, TestAppContext, div, test::Tes
 use minipi_api::{identity::ResourceKey, *};
 
 use crate::{app::*, client::*};
+mod diagnostic_capture;
+mod diagnostic_composition;
+mod dock_commands;
 mod file_controls;
 
 struct Controlled(ServiceId);
@@ -74,6 +77,8 @@ struct Spy {
     syntax_directory: Option<std::path::PathBuf>,
     files: Option<Arc<dyn minipi_ui_files::client::FilePolicyFactory>>,
     empty_sessions: bool,
+    initial_summary: Option<minipi_domain::SessionSummary>,
+    diagnostic_writer: Option<Arc<Mutex<minipi_backend::persistence::ClientPreferenceCoordinator>>>,
     navigation_removals: usize,
     navigation_removal_failure: Option<bool>,
     backend: Option<BackendHandle>,
@@ -83,6 +88,7 @@ struct Spy {
     inputs: Vec<(WorkspaceKey, Vec<minipi_domain::SessionId>)>,
     fail: bool,
     fail_native_admission: bool,
+    classified_retirement_failure: bool,
     native_deadline: Option<std::time::Instant>,
     native_cancelled: usize,
     native_retired: usize,
@@ -93,6 +99,7 @@ struct TerminalFixture {
     writes: Mutex<Vec<Vec<u8>>>,
     requests: std::sync::atomic::AtomicUsize,
     starts: std::sync::atomic::AtomicUsize,
+    exited: std::sync::atomic::AtomicBool,
     reaped: std::sync::atomic::AtomicBool,
 }
 struct FixtureFactory(Arc<TerminalFixture>);
@@ -132,7 +139,7 @@ impl minipi_ui_terminal::runtime::TerminalRuntime for TerminalFixture {
         None
     }
     fn exited(&self) -> bool {
-        self.cleanup_finished()
+        self.exited.load(std::sync::atomic::Ordering::SeqCst)
     }
     fn cleanup_finished(&self) -> bool {
         self.reaped.load(std::sync::atomic::Ordering::SeqCst)
@@ -242,7 +249,18 @@ impl SelectedBinding<Resources> for Binding {
         if !resources.spy.lock().unwrap().empty_sessions {
             features
                 .sessions
-                .open_retained(summary("anchor"), None, window, cx)
+                .open_retained(
+                    resources
+                        .spy
+                        .lock()
+                        .unwrap()
+                        .initial_summary
+                        .clone()
+                        .unwrap_or_else(|| summary("anchor")),
+                    None,
+                    window,
+                    cx,
+                )
                 .map_err(|error| format!("{error:?}"))?;
             features.open_session(&minipi_domain::SessionId::new("anchor"), None, window, cx)?;
         }
@@ -395,6 +413,21 @@ impl DiscoveryRequest<Resources> for LateRequest {
 }
 impl RootStartupResources for Resources {
     type Binding = Binding;
+    fn log_diagnostic_snapshot(
+        &self,
+        logger: &minipi_logging::Logger,
+        observation: &minipi_logging::DiagnosticObservation,
+    ) {
+        if !logger.diagnostic_is_current(observation) {
+            return;
+        }
+        if let Some(writer) = &self.spy.lock().unwrap().diagnostic_writer {
+            writer
+                .lock()
+                .unwrap()
+                .log_diagnostic_snapshot(logger, &observation.context());
+        }
+    }
     fn request_id(&self) -> u64 {
         1
     }
@@ -817,6 +850,7 @@ fn selected_material_uses_closed_catalog_and_admission_error_is_inert(cx: &mut T
         )),
         requests: Default::default(),
         starts: Default::default(),
+        exited: Default::default(),
         reaped: Default::default(),
     });
     spy.lock().unwrap().terminal = Some(runtime.clone());
@@ -977,7 +1011,7 @@ impl ClosingBackend {
                     session_ids: vec![],
                 }],
             },
-            sessions: vec![session],
+            sessions: vec![Arc::new(session)],
         };
         let (queue, receiver) = minipi_api::requests::RequestQueue::bounded(
             service.clone(),
@@ -1111,9 +1145,8 @@ impl Backend for ClosingBackend {
                     .find(|observed| &observed.key == session)
                     .cloned()
                 {
-                    self.hub.publish(|_| {
-                        minipi_api::events::BackendEvent::SessionChanged(Box::new(observed))
-                    })?;
+                    self.hub
+                        .publish(|_| minipi_api::events::BackendEvent::SessionChanged(observed))?;
                 }
             }
             Command::Settings {
@@ -1142,13 +1175,14 @@ impl Backend for ClosingBackend {
                     "requestId":inspect.request_id,"asyncId":inspect.async_id,"childId":inspect.child_id,
                     "task":"legacy task", "messages":[{"role":"assistant", "kind":"text", "text":format!("stream {} {}", inspect.async_id, inspect.child_id.as_deref().unwrap_or("root"))}]
                 });
-                session.conversation.subagent_inspections.push_back(
-                    minipi_domain::session::subagents::SubagentInspection {
+                Arc::make_mut(session)
+                    .conversation
+                    .subagent_inspections
+                    .push_back(minipi_domain::session::subagents::SubagentInspection {
                         history: None,
                         source: reply.to_string(),
                         reply: serde_json::from_value(reply).unwrap(),
-                    },
-                );
+                    });
                 self.hub.replace_snapshot_and_require_resync(|cursor| {
                     snapshot.cursor = cursor.clone();
                     snapshot
@@ -1307,10 +1341,26 @@ fn mounted_app_with_empty(
     root.update_in(cx, |root, window, cx| root.poll_hosting(window, cx));
     (root, spy, cx)
 }
+/// The dock title control reveals its close command on pointer entry; tests
+/// must enter the tab before clicking, exactly like an operator moving the
+/// pointer onto the tab.
+fn click_tab_close(
+    window: &mut gpui_kit::Window,
+    panel: gpui_kit::EntityId,
+    cx: &mut gpui_kit::App,
+) {
+    use gpui_kit::test::TestWindowExt as _;
+    window.render_frame(cx);
+    window.hover(("framework-tab-title", panel), cx);
+    window.render_frame(cx);
+    window.click(("framework-tab-close", panel), cx);
+}
+
 fn poll_app(
     root: &Entity<AppView<Resources, TerminalFixture>>,
     cx: &mut gpui_kit::VisualTestContext,
 ) {
+    root.update_in(cx, |root, _, cx| root.poll_terminals(cx));
     root.update_in(cx, |root, window, cx| root.poll_hosting(window, cx));
     cx.update(|window, cx| window.render_frame(cx));
 }
@@ -1368,8 +1418,8 @@ fn visible_stream_stays_mounted_through_input_delivery_and_resync(cx: &mut TestA
         .snapshot_subscribe(std::num::NonZeroUsize::new(32).unwrap(), None)
         .unwrap()
         .snapshot;
-    snapshot.sessions[0].runtime = minipi_domain::RuntimeState::Running;
-    snapshot.sessions[0].generation = Some(1);
+    Arc::make_mut(&mut snapshot.sessions[0]).runtime = minipi_domain::RuntimeState::Running;
+    Arc::make_mut(&mut snapshot.sessions[0]).generation = Some(1);
     backend
         .hub
         .replace_snapshot_and_require_resync(|cursor| {
@@ -1404,9 +1454,9 @@ fn opening_split_stream_preserves_running_peer_and_live_updates(cx: &mut TestApp
         .unwrap()
         .snapshot;
     let mut second = snapshot.sessions[0].clone();
-    second.key.session = b.clone();
-    second.summary = summary("B");
-    second.runtime = minipi_domain::RuntimeState::Idle;
+    Arc::make_mut(&mut second).key.session = b.clone();
+    Arc::make_mut(&mut second).summary = summary("B");
+    Arc::make_mut(&mut second).runtime = minipi_domain::RuntimeState::Idle;
     snapshot.sessions.push(second);
     backend
         .hub
@@ -1494,7 +1544,7 @@ fn opening_split_stream_preserves_running_peer_and_live_updates(cx: &mut TestApp
                     .iter_mut()
                     .find(|s| s.key.session == *id)
                     .unwrap();
-                session
+                Arc::make_mut(session)
                     .conversation
                     .timeline
                     .push(TimelineItem::Message(NormalizedMessage::new(
@@ -1502,7 +1552,7 @@ fn opening_split_stream_preserves_running_peer_and_live_updates(cx: &mut TestApp
                         vec![ContentBlock::Text("live update".into())],
                         Default::default(),
                     )));
-                minipi_api::events::BackendEvent::SessionChanged(Box::new(session.clone()))
+                minipi_api::events::BackendEvent::SessionChanged(session.clone())
             })
             .unwrap();
     }
@@ -1536,11 +1586,12 @@ fn painted_idle_session_close_ignores_peer_and_metadata_loading(cx: &mut TestApp
         .unwrap()
         .snapshot;
     let mut idle = snapshot.sessions[0].clone();
-    idle.key.session = id.clone();
-    idle.summary = summary("idle");
-    idle.runtime = minipi_domain::RuntimeState::Idle;
-    idle.settings.catalog_loading = true;
-    idle.opening.as_mut().unwrap().history_loading = true;
+    let value = Arc::make_mut(&mut idle);
+    value.key.session = id.clone();
+    value.summary = summary("idle");
+    value.runtime = minipi_domain::RuntimeState::Idle;
+    value.settings.catalog_loading = true;
+    value.opening.as_mut().unwrap().history_loading = true;
     snapshot.sessions.push(idle);
     backend
         .hub
@@ -1563,8 +1614,7 @@ fn painted_idle_session_close_ignores_peer_and_metadata_loading(cx: &mut TestApp
     });
     poll_app(&root, cx);
     cx.update(|window, cx| {
-        window.render_frame(cx);
-        window.click(("framework-tab-close", panel.entity_id()), cx);
+        click_tab_close(window, panel.entity_id(), cx);
     });
     poll_app(&root, cx);
     cx.update(|window, cx| {
@@ -1653,8 +1703,7 @@ fn painted_session_close_keeps_exact_intent_through_cancel_refuse_pending_and_ac
     });
     let observation_lease = held_sessions.read();
     cx.update(|window, cx| {
-        window.render_frame(cx);
-        window.click(("framework-tab-close", panel.entity_id()), cx);
+        click_tab_close(window, panel.entity_id(), cx);
     });
     poll_app(&root, cx);
     root.read_with(cx, |root, _| {
@@ -1671,7 +1720,7 @@ fn painted_session_close_keeps_exact_intent_through_cancel_refuse_pending_and_ac
     poll_app(&root, cx);
     assert_eq!(backend.pending.lock().unwrap().len(), 1);
     cx.update(|window, cx| {
-        window.click(("framework-tab-close", panel.entity_id()), cx);
+        click_tab_close(window, panel.entity_id(), cx);
     });
     poll_app(&root, cx);
     assert_eq!(
@@ -1722,7 +1771,7 @@ fn painted_session_close_keeps_exact_intent_through_cancel_refuse_pending_and_ac
     );
     // A producer refusal keeps the same retained resource and permits another
     // explicit user attempt after its original cancellation settles.
-    cx.update(|window, cx| window.click(("framework-tab-close", panel.entity_id()), cx));
+    cx.update(|window, cx| click_tab_close(window, panel.entity_id(), cx));
     poll_app(&root, cx);
     backend
         .next()
@@ -1744,7 +1793,7 @@ fn painted_session_close_keeps_exact_intent_through_cancel_refuse_pending_and_ac
                 .is_some()
         )
     });
-    cx.update(|window, cx| window.click(("framework-tab-close", panel.entity_id()), cx));
+    cx.update(|window, cx| click_tab_close(window, panel.entity_id(), cx));
     poll_app(&root, cx);
     let token = backend.prepare();
     poll_app(&root, cx);
@@ -1815,6 +1864,7 @@ fn terminal_runtime() -> Arc<TerminalFixture> {
         )),
         requests: Default::default(),
         starts: Default::default(),
+        exited: Default::default(),
         reaped: Default::default(),
     })
 }
@@ -1887,8 +1937,7 @@ fn painted_terminal_close_persistence(cx: &mut TestAppContext, native_cleanup: b
         panel.entity_id()
     );
     cx.update(|window, cx| {
-        window.render_frame(cx);
-        window.click(("framework-tab-close", panel.entity_id()), cx);
+        click_tab_close(window, panel.entity_id(), cx);
     });
     root.update_in(cx, |root, window, cx| {
         let area = root
@@ -1928,7 +1977,9 @@ fn painted_terminal_close_persistence(cx: &mut TestAppContext, native_cleanup: b
             close.registration.clone(),
         )
     });
-    cx.update(|window, cx| window.click(("framework-tab-close", panel.entity_id()), cx));
+    cx.update(|window, cx| {
+        click_tab_close(window, panel.entity_id(), cx);
+    });
     poll_app(&root, cx);
     assert_eq!(runtime.requests.load(SeqCst), 1);
     root.read_with(cx, |root, _| assert_eq!(root.terminal_closes.len(), 1));
@@ -2045,6 +2096,81 @@ fn painted_terminal_close_persistence(cx: &mut TestAppContext, native_cleanup: b
             cx
         ));
         assert!(root.terminal_closes.is_empty());
+    });
+}
+
+#[gpui_kit::test]
+fn shell_exit_closes_its_terminal_tab_through_the_owner_close_request(cx: &mut TestAppContext) {
+    use std::sync::atomic::Ordering::SeqCst;
+
+    let runtime = terminal_runtime();
+    let backend = ClosingBackend::new(false);
+    let (root, spy, cx) = mounted_app(cx, backend, Some(runtime.clone()));
+    let id = minipi_domain::workspace::WorkspaceTerminalId::parse("exited-terminal").unwrap();
+    mount_test_terminal(&root, &id, cx);
+    // A live shell keeps its tab across ordinary poll passes.
+    poll_app(&root, cx);
+    root.read_with(cx, |root, _| {
+        assert!(root.terminal_closes.is_empty());
+        assert!(
+            root.terminals
+                .get(root.terminal_active.as_ref().unwrap(), &id)
+                .is_some()
+        );
+    });
+    runtime.exited.store(true, SeqCst);
+    // The observed exit becomes the tab's ordinary close request; the panel is
+    // retained until its physical cleanup completes.
+    poll_app(&root, cx);
+    assert_eq!(runtime.requests.load(SeqCst), 1);
+    root.read_with(cx, |root, cx| {
+        assert_eq!(root.terminal_closes.len(), 1);
+        assert!(
+            root.terminal_closes[0].request.is_some(),
+            "exit close uses the same owner request as the tab control"
+        );
+        assert!(
+            root.terminals
+                .get(root.terminal_active.as_ref().unwrap(), &id)
+                .is_none(),
+            "the retiring registry owns the panel until cleanup ends"
+        );
+        assert!(
+            contains_slot(
+                &root.selected.as_ref().unwrap().dock,
+                &minipi_domain::workspace::WorkspaceTabKey::terminal(id.clone()),
+                cx
+            ),
+            "a pending close keeps the tab mounted"
+        );
+    });
+    poll_app(&root, cx);
+    assert_eq!(
+        runtime.requests.load(SeqCst),
+        1,
+        "a second poll pass must not request the same exit again"
+    );
+    runtime.reaped.store(true, SeqCst);
+    poll_app(&root, cx);
+    root.read_with(cx, |root, cx| {
+        assert!(root.terminal_closes.is_empty());
+        let features = root.selected.as_ref().unwrap();
+        assert!(
+            features
+                .dock
+                .registry()
+                .get(
+                    &minipi_ui_terminal::terminal_key(features.dock.registry().scope(), &id)
+                        .unwrap()
+                )
+                .is_none()
+        );
+        assert!(!contains_slot(
+            &features.dock,
+            &minipi_domain::workspace::WorkspaceTabKey::terminal(id.clone()),
+            cx
+        ));
+        assert_eq!(spy.lock().unwrap().terminal_calls, 1);
     });
 }
 
@@ -2353,7 +2479,6 @@ fn confirmed_session_tab_closes_before_cleanup_and_stays_closed_after_timeout(
 
 #[gpui_kit::test]
 fn idle_session_tab_closes_while_original_preparation_is_still_pending(cx: &mut TestAppContext) {
-    use gpui_kit::test::TestWindowExt as _;
     let backend = ClosingBackend::new(false);
     let (root, _, cx) = mounted_app(cx, backend.clone(), None);
     let id = minipi_domain::SessionId::new("anchor");
@@ -2361,8 +2486,7 @@ fn idle_session_tab_closes_while_original_preparation_is_still_pending(cx: &mut 
         root.selected.as_ref().unwrap().sessions.panel(&id).unwrap()
     });
     cx.update(|window, cx| {
-        window.render_frame(cx);
-        window.click(("framework-tab-close", panel.entity_id()), cx);
+        click_tab_close(window, panel.entity_id(), cx);
     });
     poll_app(&root, cx);
     root.read_with(cx, |root, cx| {
@@ -2414,8 +2538,7 @@ fn pending_session_commit(
         root.selected.as_ref().unwrap().sessions.panel(&id).unwrap()
     });
     cx.update(|window, cx| {
-        window.render_frame(cx);
-        window.click(("framework-tab-close", panel.entity_id()), cx);
+        click_tab_close(window, panel.entity_id(), cx);
     });
     poll_app(root, cx);
     let token = backend.prepare();
@@ -3012,6 +3135,45 @@ impl NativeWindowResources for Resources {
             Ok(())
         }
     }
+    fn hold_close_admission_classified(
+        &mut self,
+        deadline: std::time::Instant,
+    ) -> Result<(), crate::client::CloseFailure> {
+        self.hold_close_admission(deadline).map_err(|detail| {
+            crate::client::CloseFailure::new(
+                ClosePhase::Admission,
+                CloseFailureReason::Busy,
+                detail,
+            )
+        })
+    }
+    fn retire_window_classified(
+        self,
+        executor: gpui_kit::BackgroundExecutor,
+        deadline: std::time::Instant,
+    ) -> std::sync::mpsc::Receiver<Result<(), crate::client::CloseFailure>> {
+        let fail = self.spy.lock().unwrap().classified_retirement_failure;
+        let original = self.retire_window(executor, deadline);
+        let result = original.try_recv().unwrap();
+        let (send, receive) = std::sync::mpsc::channel();
+        send.send(if fail {
+            Err(crate::client::CloseFailure::new(
+                ClosePhase::Writers,
+                CloseFailureReason::FinalizationFailed,
+                "PRIVATE_FINALIZATION_SENTINEL".into(),
+            ))
+        } else {
+            result.map_err(|detail| {
+                crate::client::CloseFailure::new(
+                    ClosePhase::Retirement,
+                    CloseFailureReason::Unknown,
+                    detail,
+                )
+            })
+        })
+        .unwrap();
+        receive
+    }
     fn cancel_close_admission(&mut self) {
         self.spy.lock().unwrap().native_cancelled += 1;
     }
@@ -3056,14 +3218,58 @@ fn mounted_native_app_with_syntax(
     files: Option<Arc<dyn minipi_ui_files::client::FilePolicyFactory>>,
     syntax_directory: Option<std::path::PathBuf>,
 ) -> MountedNativeApp {
+    mounted_native_app_logged(cx, backend, terminal, files, syntax_directory, None)
+}
+fn mounted_native_app_logged(
+    cx: &mut TestAppContext,
+    backend: Arc<ClosingBackend>,
+    terminal: Option<Arc<TerminalFixture>>,
+    files: Option<Arc<dyn minipi_ui_files::client::FilePolicyFactory>>,
+    syntax_directory: Option<std::path::PathBuf>,
+    logger: Option<minipi_logging::Logger>,
+) -> MountedNativeApp {
+    mounted_native_app_composed(
+        cx,
+        backend,
+        terminal,
+        files,
+        syntax_directory,
+        logger,
+        None,
+        None,
+    )
+}
+#[allow(clippy::too_many_arguments)]
+fn mounted_native_app_composed(
+    cx: &mut TestAppContext,
+    backend: Arc<ClosingBackend>,
+    terminal: Option<Arc<TerminalFixture>>,
+    files: Option<Arc<dyn minipi_ui_files::client::FilePolicyFactory>>,
+    syntax_directory: Option<std::path::PathBuf>,
+    logger: Option<minipi_logging::Logger>,
+    actual_backend: Option<BackendHandle>,
+    diagnostic_writer: Option<Arc<Mutex<minipi_backend::persistence::ClientPreferenceCoordinator>>>,
+) -> MountedNativeApp {
     use std::{cell::RefCell, rc::Rc};
     cx.update(|cx| {
         gpui_kit::init(cx);
         minipi_ui_theme::register_themes(cx);
         cx.set_reduce_motion(true);
     });
+    let initial_summary = actual_backend
+        .as_ref()
+        .and_then(|backend| backend.snapshot_subscribe(vec![], None).ok())
+        .and_then(|snapshot| {
+            snapshot
+                .snapshot
+                .sessions
+                .first()
+                .map(|session| session.summary.clone())
+        });
     let spy = Arc::new(Mutex::new(Spy {
-        backend: Some(backend.clone()),
+        initial_summary,
+        backend: Some(actual_backend.unwrap_or_else(|| backend.clone())),
+        diagnostic_writer,
         terminal,
         files,
         syntax_directory,
@@ -3145,6 +3351,7 @@ fn mounted_native_app_with_syntax(
                     )
                 });
                 root.update(cx, |root, cx| {
+                    root.set_logger(logger.clone());
                     root.begin_startup(1, Startup(resources), window, cx)
                 });
                 root
@@ -3296,9 +3503,10 @@ fn rework_publish_tree(backend: &ClosingBackend, id: &str, label: &str) {
         .find(|s| s.key.session == id)
         .unwrap_or(&snapshot.sessions[0])
         .clone();
-    session.key.session = id.clone();
-    session.summary = summary(&id.0);
-    session.conversation.subagent_observation.snapshot = Some(ObservationSnapshot {
+    let value = Arc::make_mut(&mut session);
+    value.key.session = id.clone();
+    value.summary = summary(&id.0);
+    value.conversation.subagent_observation.snapshot = Some(ObservationSnapshot {
         inventory_mode: None,
         kind: OBSERVATION_KIND.into(),
         version: 1,
@@ -3340,7 +3548,7 @@ fn rework_publish_tree(backend: &ClosingBackend, id: &str, label: &str) {
         },
         history_error: None,
     });
-    session.conversation.subagent_observation.connected = false;
+    value.conversation.subagent_observation.connected = false;
     snapshot.sessions.retain(|s| s.key.session != id);
     snapshot.sessions.push(session);
     backend
@@ -3655,7 +3863,7 @@ fn retirement_direct_close_fence(
         .snapshot_subscribe(std::num::NonZeroUsize::new(32).unwrap(), None)
         .unwrap()
         .snapshot;
-    let session = &mut state.sessions[0];
+    let session = Arc::make_mut(&mut state.sessions[0]);
     session.generation = Some(41);
     session.conversation.subagent_observation.connected = true;
     let node = &mut session
@@ -3771,8 +3979,8 @@ fn retirement_direct_close_fence(
         .snapshot_subscribe(std::num::NonZeroUsize::new(32).unwrap(), None)
         .unwrap()
         .snapshot;
-    released.sessions[0].generation = None;
-    released.sessions[0].runtime = minipi_domain::RuntimeState::Idle;
+    Arc::make_mut(&mut released.sessions[0]).generation = None;
+    Arc::make_mut(&mut released.sessions[0]).runtime = minipi_domain::RuntimeState::Idle;
     backend
         .hub
         .replace_snapshot_and_require_resync(|cursor| {
@@ -3935,6 +4143,17 @@ fn navigator_removal_case(cx: &mut TestAppContext, remove_project: bool, failure
     let backend = ClosingBackend::new(false);
     let (root, _, spy, mut visual) = mounted_native_app(cx, backend, None);
     spy.lock().unwrap().navigation_removal_failure = failure;
+    let logs = tempfile::tempdir().unwrap();
+    let guard = minipi_logging::start(
+        minipi_logging::LoggingOptions::new()
+            .with_directory(logs.path())
+            .unwrap()
+            .with_stderr(false),
+    )
+    .unwrap();
+    let logger = guard.logger();
+    let directory = logger.directory().unwrap().to_path_buf();
+    root.update(&mut visual, |root, _| root.set_logger(Some(logger.clone())));
     let other = WorkspaceId::parse("other").unwrap();
     let project = ProjectId::from_persisted_path(std::path::Path::new("/selected")).unwrap();
     root.update_in(&mut visual, |view, window, cx| {
@@ -4014,6 +4233,15 @@ fn navigator_removal_case(cx: &mut TestAppContext, remove_project: bool, failure
             } else {
                 format!("workspace-menu-{}", other.as_str())
             };
+            window.hover(
+                if remove_project {
+                    format!("project-row-{}", project.as_path().display())
+                } else {
+                    format!("workspace-row-{}", other.as_str())
+                },
+                cx,
+            );
+            window.render_frame(cx);
             window.click(menu, cx);
             window.render_frame(cx);
             window.within("popup-menu").click(2usize, cx);
@@ -4024,9 +4252,46 @@ fn navigator_removal_case(cx: &mut TestAppContext, remove_project: bool, failure
         });
     };
     click_remove(&mut visual);
+    let (original_context, original_started) = root.read_with(&visual, |root, _| {
+        let (context, started) = root.removal.as_ref().unwrap().logging_origin();
+        (context.clone(), started)
+    });
+    std::thread::sleep(std::time::Duration::from_millis(12));
     visual.update(|window, cx| window.click("navigation-remove-cancel", cx));
     poll_native_root(&root, &mut visual);
     assert_eq!(spy.lock().unwrap().navigation_removals, 0);
+    assert_eq!(logger.health().invalid_fields(), 0);
+    assert!(
+        guard
+            .shutdown(std::time::Duration::from_millis(500))
+            .is_completed()
+    );
+    let mut cancelled = Vec::new();
+    for entry in std::fs::read_dir(directory).unwrap().flatten() {
+        if entry.path().extension().is_some_and(|e| e == "jsonl") {
+            let text = std::fs::read_to_string(entry.path()).unwrap();
+            assert!(!text.contains("PRIVATE_"));
+            cancelled.extend(
+                text.lines()
+                    .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+                    .filter(|r| r["event"] == "workspace.removal.cancelled"),
+            );
+        }
+    }
+    assert_eq!(cancelled.len(), 1);
+    let event = &cancelled[0];
+    assert_eq!(event["fields"]["origin"], "user");
+    assert_eq!(event["fields"]["effect"], "none");
+    assert_eq!(event["fields"]["phase"], "decision");
+    assert_eq!(event["fields"]["reason"], "declined");
+    assert_eq!(event["fields"]["committed"], false);
+    let elapsed = event["fields"]["duration_ms"].as_u64().unwrap();
+    assert!(elapsed >= 12 && elapsed <= original_started.elapsed().as_millis() as u64);
+    assert_eq!(
+        event["context"],
+        serde_json::to_value(original_context).unwrap()
+    );
+    root.update(&mut visual, |root, _| root.set_logger(None));
     click_remove(&mut visual);
     visual.update(|window, cx| window.click("navigation-remove-confirm", cx));
     let limit = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -4325,7 +4590,7 @@ fn workspace_subagents_late_discovery_from_empty_workspace_keeps_browser_and_all
         .hub
         .publish(|state| {
             state.sessions.push(late.clone());
-            minipi_api::events::BackendEvent::SessionChanged(Box::new(late))
+            minipi_api::events::BackendEvent::SessionChanged(late)
         })
         .unwrap();
     root.update_in(cx, |root, window, cx| {
@@ -4619,10 +4884,11 @@ fn legacy_children_open_real_host_streams_and_keep_same_name_siblings(cx: &mut T
         .snapshot_subscribe(std::num::NonZeroUsize::new(32).unwrap(), None)
         .unwrap()
         .snapshot;
-    snapshot.sessions[0].generation = Some(1);
-    snapshot.sessions[0].runtime = minipi_domain::RuntimeState::Running;
-    snapshot.sessions[0].conversation.subagent_observation = Default::default();
-    snapshot.sessions[0].conversation.subagents = Some(serde_json::from_value(serde_json::json!({
+    let session = Arc::make_mut(&mut snapshot.sessions[0]);
+    session.generation = Some(1);
+    session.runtime = minipi_domain::RuntimeState::Running;
+    session.conversation.subagent_observation = Default::default();
+    session.conversation.subagents = Some(serde_json::from_value(serde_json::json!({
         "kind":"pi-subagents.async-status-snapshot","version":1,"generatedAt":1,
         "caps":{"maxRuns":20,"maxChildrenPerNode":8,"maxDepth":3,"maxStringLength":160,"maxSerializedBytes":32768},
         "omitted":{"runs":0,"children":0,"byteLimitExceeded":false},
@@ -4723,4 +4989,857 @@ fn legacy_children_open_real_host_streams_and_keep_same_name_siblings(cx: &mut T
                 .all(|registration| f.dock.is_mounted(registration, cx))
         );
     });
+}
+
+#[gpui_kit::test]
+fn logging_final_close_waits_off_frame_after_business_cleanup_and_callback_runs_once(
+    cx: &mut TestAppContext,
+) {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let backend = ClosingBackend::new(false);
+    let (root, host, spy, mut visual) = mounted_native_app(cx, backend, None);
+    let retained = root.update(&mut visual, |root, _| root.selected.take());
+    let logs = tempfile::tempdir().unwrap();
+    let guard = minipi_logging::start(
+        minipi_logging::LoggingOptions::new()
+            .with_directory(logs.path())
+            .unwrap()
+            .with_stderr(false),
+    )
+    .unwrap();
+    let logger = guard.logger();
+    let directory = logger.directory().unwrap().to_path_buf();
+    let entered = Arc::new(AtomicBool::new(false));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let (release, held) = std::sync::mpsc::channel();
+    let (finished, done) = std::sync::mpsc::channel();
+    let entered_worker = entered.clone();
+    let calls_worker = calls.clone();
+    let spy_worker = spy.clone();
+    let foreground = std::thread::current().id();
+    root.update(&mut visual, |root, _| {
+        root.set_logger(Some(logger.clone()));
+        root.set_logging_shutdown(Some(Box::new(move || {
+            assert_ne!(std::thread::current().id(), foreground);
+            assert_eq!(spy_worker.lock().unwrap().native_retired, 1);
+            calls_worker.fetch_add(1, Ordering::SeqCst);
+            entered_worker.store(true, Ordering::SeqCst);
+            held.recv_timeout(std::time::Duration::from_secs(2))
+                .unwrap();
+            let report = guard.shutdown(std::time::Duration::from_millis(500));
+            finished.send(()).unwrap();
+            if report.is_completed() {
+                crate::LoggingShutdownStatus::Completed
+            } else {
+                crate::LoggingShutdownStatus::Incomplete
+            }
+        })));
+    });
+    assert!(!visual.simulate_close());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while !entered.load(Ordering::SeqCst) {
+        assert!(std::time::Instant::now() < deadline);
+        cx.background_executor
+            .advance_clock(std::time::Duration::from_millis(2));
+        for _ in 0..20 {
+            cx.background_executor.tick();
+        }
+        if cx.update(|cx| cx.windows().contains(&host.window())) {
+            poll_native_root(&root, &mut visual);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(host.is_closing());
+    assert!(!logger.health().is_closed());
+    root.update(&mut visual, |root, _| {
+        assert!(root.logging_shutdown_status().is_none())
+    });
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(spy.lock().unwrap().native_retired, 1);
+    release.send(()).unwrap();
+    done.recv_timeout(std::time::Duration::from_secs(2))
+        .unwrap();
+    while cx.update(|cx| cx.windows().contains(&host.window())) {
+        assert!(std::time::Instant::now() < deadline);
+        cx.background_executor
+            .advance_clock(std::time::Duration::from_millis(2));
+        for _ in 0..20 {
+            cx.background_executor.tick();
+        }
+        if cx.update(|cx| cx.windows().contains(&host.window())) {
+            poll_native_root(&root, &mut visual);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert_eq!(
+        root.read_with(cx, |root, _| root.logging_shutdown_status()),
+        Some(crate::LoggingShutdownStatus::Completed)
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(spy.lock().unwrap().native_retired, 1);
+    let mut events = Vec::new();
+    for entry in std::fs::read_dir(directory).unwrap().flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|e| e == "jsonl") {
+            events.extend(
+                std::fs::read_to_string(path)
+                    .unwrap()
+                    .lines()
+                    .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+            );
+        }
+    }
+    assert_eq!(
+        events
+            .iter()
+            .filter(|r| r["event"] == "app.close.completed")
+            .count(),
+        1
+    );
+    drop(retained);
+}
+
+#[gpui_kit::test]
+fn logging_stalled_callback_times_out_without_reversing_business_close(cx: &mut TestAppContext) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let backend = ClosingBackend::new(false);
+    let (root, host, spy, mut visual) = mounted_native_app(cx, backend, None);
+    let retained = root.update(&mut visual, |root, _| root.selected.take());
+    let calls = Arc::new(AtomicUsize::new(0));
+    let invoked = calls.clone();
+    let (release, held) = std::sync::mpsc::channel();
+    let (finished, done) = std::sync::mpsc::channel();
+    root.update(&mut visual, |root, _| {
+        root.set_logging_shutdown(Some(Box::new(move || {
+            invoked.fetch_add(1, Ordering::SeqCst);
+            held.recv_timeout(std::time::Duration::from_secs(2))
+                .unwrap();
+            finished.send(()).unwrap();
+            crate::LoggingShutdownStatus::Completed
+        })))
+    });
+    assert!(!visual.simulate_close());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while cx.update(|cx| cx.windows().contains(&host.window())) {
+        assert!(std::time::Instant::now() < deadline);
+        cx.background_executor
+            .advance_clock(std::time::Duration::from_millis(2));
+        for _ in 0..20 {
+            cx.background_executor.tick();
+        }
+        if cx.update(|cx| cx.windows().contains(&host.window())) {
+            poll_native_root(&root, &mut visual);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert_eq!(
+        root.read_with(cx, |root, _| root.logging_shutdown_status()),
+        Some(crate::LoggingShutdownStatus::TimedOut)
+    );
+    assert_eq!(spy.lock().unwrap().native_retired, 1);
+    release.send(()).unwrap();
+    done.recv_timeout(std::time::Duration::from_secs(2))
+        .unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    drop(retained);
+}
+
+#[gpui_kit::test]
+fn logging_diagnostic_control_emits_safe_current_snapshot_with_unknown_measurements(
+    cx: &mut TestAppContext,
+) {
+    let backend = ClosingBackend::new(false);
+    let (root, _, _, mut visual) = mounted_native_app(cx, backend, None);
+    let logs = tempfile::tempdir().unwrap();
+    let guard = minipi_logging::start(
+        minipi_logging::LoggingOptions::new()
+            .with_directory(logs.path())
+            .unwrap()
+            .with_stderr(false),
+    )
+    .unwrap();
+    let logger = guard.logger();
+    let directory = logger.directory().unwrap().to_path_buf();
+    root.update(&mut visual, |root, cx| {
+        root.set_logger(Some(logger.clone()));
+        root.start_logging_diagnostic_with_snapshot(
+            minipi_logging::DiagnosticOptions::new(&[
+                minipi_logging::DiagnosticScope::UiPerformance,
+                minipi_logging::DiagnosticScope::Sessions,
+                minipi_logging::DiagnosticScope::FilesAndTerminal,
+            ])
+            .unwrap(),
+            cx,
+        )
+        .unwrap();
+    });
+    let diagnostic_operation =
+        serde_json::to_value(logger.diagnostic_observation().context()).unwrap();
+    assert_eq!(logger.health().invalid_fields(), 0);
+    assert!(
+        guard
+            .shutdown(std::time::Duration::from_millis(500))
+            .is_completed()
+    );
+    let mut events = Vec::new();
+    for entry in std::fs::read_dir(directory).unwrap().flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|e| e == "jsonl") {
+            events.extend(
+                std::fs::read_to_string(path)
+                    .unwrap()
+                    .lines()
+                    .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+            );
+        }
+    }
+    let ui = events
+        .iter()
+        .find(|r| r["event"] == "diagnostic.ui_performance.snapshot")
+        .unwrap();
+    assert_eq!(ui["context"], diagnostic_operation);
+    assert_eq!(ui["fields"]["counts_known"], false);
+    assert!(ui["fields"].get("session_count").is_none());
+    let sessions = events
+        .iter()
+        .find(|r| r["event"] == "diagnostic.sessions.snapshot")
+        .unwrap();
+    assert_eq!(sessions["fields"]["counts_known"], true);
+    assert_eq!(sessions["fields"]["resident_count"], 0);
+    assert_eq!(
+        ui["context"]["operation_id"],
+        sessions["context"]["operation_id"]
+    );
+}
+
+#[gpui_kit::test]
+fn logging_close_cancel_and_precommit_refusal_never_call_shutdown(cx: &mut TestAppContext) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    for refused in [false, true] {
+        let (root, host, spy, mut visual) =
+            mounted_native_app(cx, ClosingBackend::new(!refused), None);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let invoked = calls.clone();
+        root.update(&mut visual, |root, _| {
+            root.set_logging_shutdown(Some(Box::new(move || {
+                invoked.fetch_add(1, Ordering::SeqCst);
+                crate::LoggingShutdownStatus::Completed
+            })))
+        });
+        spy.lock().unwrap().fail_native_admission = refused;
+        assert!(!visual.simulate_close());
+        if !refused {
+            root.update(&mut visual, |root, _| root.decide_native_close(false));
+        }
+        poll_native_root(&root, &mut visual);
+        assert!(!host.is_closing());
+        assert!(cx.update(|cx| cx.windows().contains(&host.window())));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert_eq!(spy.lock().unwrap().native_retired, 0);
+        assert!(root.read_with(&visual, |root, _| root.selected.is_some()));
+    }
+}
+
+#[gpui_kit::test]
+fn logging_environment_startup_and_ordinary_control_capture_owner_ready_and_running_not_cleanup(
+    cx: &mut TestAppContext,
+) {
+    for attempt in 0..3 {
+        if environment_diagnosis_fresh_route(cx, attempt) {
+            return;
+        }
+    }
+    panic!(
+        "three fresh real environment diagnosis routes failed admission; see per-attempt health evidence"
+    );
+}
+fn environment_diagnosis_fresh_route(cx: &mut TestAppContext, attempt: usize) -> bool {
+    let logs = tempfile::tempdir().unwrap();
+    let options = minipi_logging::LoggingOptions::new()
+        .with_directory(logs.path())
+        .unwrap()
+        .with_stderr(false)
+        .with_diagnostic(
+            minipi_logging::DiagnosticOptions::new(&[
+                minipi_logging::DiagnosticScope::Startup,
+                minipi_logging::DiagnosticScope::Sessions,
+                minipi_logging::DiagnosticScope::FilesAndTerminal,
+            ])
+            .unwrap(),
+        );
+    let guard = minipi_logging::start(options).unwrap();
+    let logger = guard.logger();
+    let health_before = serde_json::to_value(logger.health()).unwrap();
+    let directory = logger.directory().unwrap().to_path_buf();
+    let operation = minipi_logging::LogContext::new().with_reference(
+        minipi_logging::IdentityKind::Operation,
+        logger
+            .reference(
+                minipi_logging::IdentityKind::Operation,
+                None,
+                "PRIVATE_STARTUP_ORIGINAL",
+            )
+            .unwrap(),
+    );
+    let initial_diagnostic = logger.diagnostic_observation();
+    let runtime = terminal_runtime();
+    let (root, _host, _spy, mut visual) =
+        minipi_logging::LogScope::new(logger.clone(), operation.clone()).run(|| {
+            mounted_native_app_logged(
+                cx,
+                ClosingBackend::new(false),
+                Some(runtime.clone()),
+                None,
+                None,
+                Some(logger.clone()),
+            )
+        });
+    mount_test_terminal(
+        &root,
+        &minipi_domain::workspace::WorkspaceTerminalId::new(),
+        &mut visual,
+    );
+    logger.end_diagnostic();
+    root.update(&mut visual, |root, _| {
+        root.start_logging_diagnostic(
+            minipi_logging::DiagnosticOptions::new(&[
+                minipi_logging::DiagnosticScope::FilesAndTerminal,
+            ])
+            .unwrap(),
+        )
+        .unwrap()
+    });
+    for _ in 0..5 {
+        cx.background_executor
+            .advance_clock(std::time::Duration::from_millis(2));
+        for _ in 0..20 {
+            cx.background_executor.tick();
+        }
+    }
+    let active = logger.diagnostic_observation();
+    root.update(&mut visual, |root, _| {
+        root.start_logging_diagnostic(
+            minipi_logging::DiagnosticOptions::new(&[
+                minipi_logging::DiagnosticScope::FilesAndTerminal,
+            ])
+            .unwrap(),
+        )
+        .unwrap()
+    });
+    logger
+        .renew_diagnostic(std::time::Duration::from_secs(60))
+        .unwrap();
+    for _ in 0..5 {
+        cx.background_executor
+            .advance_clock(std::time::Duration::from_millis(2));
+        for _ in 0..20 {
+            cx.background_executor.tick();
+        }
+    }
+    let capture_attempts =
+        root.read_with(&visual, |root, _| root.diagnostic_attempts.borrow().clone());
+    let health = logger.health();
+    eprintln!(
+        "environment diagnosis admission evidence: {:?}; observation generation={}",
+        health,
+        active.generation()
+    );
+    assert_eq!(health.invalid_fields(), 0);
+    let shutdown = guard.shutdown(std::time::Duration::from_millis(500));
+    assert!(shutdown.is_completed());
+    let final_health = serde_json::to_value(shutdown.health()).unwrap();
+    super::capture_verifier::save_attempt(
+        &directory,
+        logger.run_id(),
+        "environment",
+        attempt,
+        &health_before,
+        &final_health,
+        &serde_json::json!({"initialGeneration":initial_diagnostic.generation(),"activeGeneration":active.generation()}),
+    );
+    super::capture_verifier::final_health(&final_health);
+    let mut records = Vec::new();
+    for entry in std::fs::read_dir(directory).unwrap().flatten() {
+        if entry
+            .path()
+            .extension()
+            .is_some_and(|e| e == "jsonl" || e == "log")
+        {
+            let text = std::fs::read_to_string(entry.path()).unwrap();
+            assert!(!text.contains("PRIVATE_"));
+            if entry.path().extension().unwrap() == "jsonl" {
+                records.extend(
+                    text.lines()
+                        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+                );
+            }
+        }
+    }
+    super::capture_verifier::validate_records(&records, logger.run_id());
+    super::capture_verifier::attempt_counts(&records, &capture_attempts);
+    let mut missing = super::capture_verifier::required(
+        &records,
+        "app.startup.ready",
+        &serde_json::to_value(&operation).unwrap(),
+        |record| {
+            super::capture_verifier::check_record(
+                record,
+                &serde_json::to_value(&operation).unwrap(),
+                &serde_json::json!({"owner_present":true,"selection_present":true,"rejected_restore_count":0,"restore_admission_error_count":0}),
+            );
+            assert!(record["fields"]["duration_ms"].is_u64());
+        },
+    );
+    let initial_context = serde_json::to_value(initial_diagnostic.context()).unwrap();
+    assert!(
+        records
+            .iter()
+            .filter(|r| r["event"] == "diagnostic.startup.snapshot"
+                && r["fields"]["startup_phase"] == "resolving")
+            .count()
+            <= 1,
+        "duplicate resolving capture"
+    );
+    let mut startup = Vec::new();
+    for record in records
+        .iter()
+        .filter(|r| r["event"] == "diagnostic.startup.snapshot")
+    {
+        assert_eq!(record["context"], initial_context);
+        match record["fields"]["startup_phase"].as_str() {
+            Some("resolving") => {
+                assert_eq!(record["fields"]["selected_present"], false);
+                assert_eq!(record["fields"]["owner_resources_known"], false);
+                assert_eq!(record["fields"]["counts_known"], false);
+            }
+            Some("ready") => startup.push(record),
+            _ => panic!("invalid present startup phase"),
+        }
+    }
+    assert!(startup.len() <= 1);
+    missing |= startup.is_empty();
+    let (workspace, service) = root.read_with(&visual, |root, _| {
+        root.selected
+            .as_ref()
+            .unwrap()
+            .sessions
+            .read()
+            .typed_client_scope()
+            .map(|(workspace, service)| (workspace.clone(), service.clone()))
+            .unwrap()
+    });
+    let service_ref = logger
+        .reference(
+            minipi_logging::IdentityKind::Service,
+            None,
+            &format!(
+                "{}:{}:{}",
+                service.backend.as_str().len(),
+                service.backend.as_str(),
+                service.epoch
+            ),
+        )
+        .unwrap();
+    for record in startup {
+        super::capture_verifier::check_record(
+            record,
+            &serde_json::to_value(initial_diagnostic.context()).unwrap(),
+            &serde_json::json!({"startup_phase":"ready","selected_present":true,"owner_resources_known":true,"counts_known":true}),
+        );
+        assert_eq!(
+            record["fields"]["selected_owner_ref"],
+            logger
+                .reference(
+                    minipi_logging::IdentityKind::Workspace,
+                    Some(&service_ref),
+                    workspace.workspace.as_str()
+                )
+                .unwrap()
+                .as_str()
+        );
+    }
+    let expected = serde_json::to_value(active.context()).unwrap();
+    for record in records
+        .iter()
+        .filter(|r| r["event"] == "diagnostic.features.snapshot")
+    {
+        assert!(
+            record["context"] == initial_context || record["context"] == expected,
+            "unknown present diagnostic operation"
+        );
+        super::capture_verifier::check_record(
+            record,
+            &record["context"],
+            &serde_json::json!({"files_known":true,"terminals_known":true,"file_count":0,"admitted_io_known":true,"admitted_io_count":0,"terminal_count":if record["context"]==expected{1}else{0},"terminal_running_count":if record["context"]==expected{1}else{0},"terminal_closing_count":0,"terminal_cleanup_pending_count":0}),
+        );
+    }
+    assert!(
+        records
+            .iter()
+            .filter(
+                |r| r["event"] == "diagnostic.features.snapshot" && r["context"] == initial_context
+            )
+            .count()
+            <= 1,
+        "duplicate initial feature capture"
+    );
+    let feature: Vec<_> = records
+        .iter()
+        .filter(|r| r["event"] == "diagnostic.features.snapshot" && r["context"] == expected)
+        .collect();
+    assert!(feature.len() <= 1);
+    missing |= feature.is_empty();
+    for record in feature {
+        assert_eq!(record["fields"]["terminal_count"], 1);
+        assert_eq!(record["fields"]["terminal_running_count"], 1);
+        assert_eq!(record["fields"]["terminal_cleanup_pending_count"], 0);
+        assert_eq!(record["fields"]["terminal_closing_count"], 0);
+    }
+    super::capture_verifier::finish(missing, &health_before, &final_health)
+}
+
+#[gpui_kit::test]
+fn logging_selected_root_cleanup_and_final_record_precede_shutdown_callback(
+    cx: &mut TestAppContext,
+) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let backend = ClosingBackend::new(false);
+    let runtime = terminal_runtime();
+    let (root, host, spy, mut visual) =
+        mounted_native_app(cx, backend.clone(), Some(runtime.clone()));
+    mount_test_terminal(
+        &root,
+        &minipi_domain::workspace::WorkspaceTerminalId::new(),
+        &mut visual,
+    );
+    let logs = tempfile::tempdir().unwrap();
+    let guard = minipi_logging::start(
+        minipi_logging::LoggingOptions::new()
+            .with_directory(logs.path())
+            .unwrap()
+            .with_stderr(false),
+    )
+    .unwrap();
+    let logger = guard.logger();
+    let directory = logger.directory().unwrap().to_path_buf();
+    let callback_directory = directory.clone();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let invoked = calls.clone();
+    let retired = spy.clone();
+    let physical = runtime.clone();
+    let (send, done) = std::sync::mpsc::channel();
+    root.update(&mut visual, |root, _| {
+        assert!(root.selected.is_some());
+        root.set_logger(Some(logger.clone()));
+        root.set_logging_shutdown(Some(Box::new(move || {
+            assert_eq!(retired.lock().unwrap().native_retired, 1);
+            assert!(physical.reaped.load(Ordering::SeqCst));
+            invoked.fetch_add(1, Ordering::SeqCst);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(400);
+            let record = loop {
+                let mut found = None;
+                for entry in std::fs::read_dir(&callback_directory).unwrap().flatten() {
+                    if entry.path().extension().is_some_and(|e| e == "jsonl") {
+                        for line in std::fs::read_to_string(entry.path()).unwrap().lines() {
+                            if let Ok(record) = serde_json::from_str::<serde_json::Value>(line)
+                                && record["event"] == "app.close.completed"
+                            {
+                                found = Some(record);
+                            }
+                        }
+                    }
+                }
+                if let Some(record) = found {
+                    break record;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "finalbusinessrecord before callback shutdown"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            };
+            send.send(record).unwrap();
+            let report = guard.shutdown(std::time::Duration::from_millis(500));
+            if report.is_completed() {
+                crate::LoggingShutdownStatus::Completed
+            } else {
+                crate::LoggingShutdownStatus::Incomplete
+            }
+        })));
+    });
+    assert!(!visual.simulate_close());
+    poll_native_root(&root, &mut visual);
+    let admission_deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while backend.pending.lock().unwrap().is_empty() {
+        assert!(std::time::Instant::now() < admission_deadline);
+        cx.background_executor
+            .advance_clock(std::time::Duration::from_millis(2));
+        for _ in 0..10 {
+            cx.background_executor.tick();
+        }
+        poll_native_root(&root, &mut visual);
+    }
+    let token = backend.prepare();
+    poll_native_root(&root, &mut visual);
+    while backend.pending.lock().unwrap().is_empty() {
+        assert!(std::time::Instant::now() < admission_deadline);
+        cx.background_executor
+            .advance_clock(std::time::Duration::from_millis(2));
+        for _ in 0..10 {
+            cx.background_executor.tick();
+        }
+        poll_native_root(&root, &mut visual);
+    }
+    let commit = backend.next();
+    assert!(
+        matches!(commit.payload,Command::CommitSessionClose{token:ref actual}if actual==&token)
+    );
+    commit
+        .completion
+        .complete(Ok(CommandResult::Applied { revision: 2 }))
+        .unwrap();
+    for _ in 0..10 {
+        poll_native_root(&root, &mut visual);
+        cx.background_executor
+            .advance_clock(std::time::Duration::from_millis(2));
+        for _ in 0..10 {
+            cx.background_executor.tick();
+        }
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(spy.lock().unwrap().native_retired, 0);
+    runtime.reaped.store(true, Ordering::SeqCst);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while cx.update(|cx| cx.windows().contains(&host.window())) {
+        assert!(std::time::Instant::now() < deadline);
+        cx.background_executor
+            .advance_clock(std::time::Duration::from_millis(2));
+        for _ in 0..10 {
+            cx.background_executor.tick();
+        }
+        if cx.update(|cx| cx.windows().contains(&host.window())) {
+            poll_native_root(&root, &mut visual);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let finalrecord = done
+        .recv_timeout(std::time::Duration::from_secs(1))
+        .unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let mut records = Vec::new();
+    for entry in std::fs::read_dir(directory).unwrap().flatten() {
+        if entry.path().extension().is_some_and(|e| e == "jsonl") {
+            records.extend(
+                std::fs::read_to_string(entry.path())
+                    .unwrap()
+                    .lines()
+                    .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+            );
+        }
+    }
+    let requested = records
+        .iter()
+        .find(|r| r["event"] == "app.close.requested")
+        .unwrap();
+    assert_eq!(finalrecord["context"], requested["context"]);
+    assert_eq!(requested["fields"]["session_count"], 1);
+    assert_eq!(requested["fields"]["terminal_count"], 1);
+}
+
+#[gpui_kit::test]
+fn logging_close_decline_refusal_and_postcommit_failure_metadata_preserve_original_operation(
+    cx: &mut TestAppContext,
+) {
+    for mode in [
+        "decline",
+        "admission",
+        "preparation",
+        "retirement",
+        "early_refusal",
+    ] {
+        let backend = ClosingBackend::new(mode == "decline");
+        let (root, host, spy, mut visual) = mounted_native_app(cx, backend.clone(), None);
+        let logs = tempfile::tempdir().unwrap();
+        let guard = minipi_logging::start(
+            minipi_logging::LoggingOptions::new()
+                .with_directory(logs.path())
+                .unwrap()
+                .with_filter("minipi=debug")
+                .unwrap()
+                .with_stderr(false),
+        )
+        .unwrap();
+        let logger = guard.logger();
+        let directory = logger.directory().unwrap().to_path_buf();
+        root.update(&mut visual, |root, _| root.set_logger(Some(logger.clone())));
+        spy.lock().unwrap().fail_native_admission = mode == "admission";
+        spy.lock().unwrap().classified_retirement_failure = mode == "retirement";
+        if mode == "early_refusal" {
+            root.update(&mut visual, |root, _| root.switching = true);
+        }
+        let original_started = std::time::Instant::now();
+        assert!(!visual.simulate_close());
+        std::thread::sleep(std::time::Duration::from_millis(12));
+        if mode == "decline" {
+            root.update(&mut visual, |root, _| root.decide_native_close(false));
+        }
+        poll_native_root(&root, &mut visual);
+        if mode == "preparation" {
+            let preparation = backend.next();
+            assert!(matches!(
+                preparation.payload,
+                Command::PrepareSessionCloseAtBy { .. }
+            ));
+            preparation
+                .completion
+                .complete(Err(BackendError::new(
+                    ErrorCode::DeadlineExceeded,
+                    "PRIVATE_PREPARATION_SENTINEL",
+                )))
+                .unwrap();
+            poll_native_root(&root, &mut visual);
+        }
+        if mode == "retirement" {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while backend.pending.lock().unwrap().is_empty() {
+                assert!(std::time::Instant::now() < deadline);
+                cx.background_executor
+                    .advance_clock(std::time::Duration::from_millis(2));
+                for _ in 0..10 {
+                    cx.background_executor.tick();
+                }
+                poll_native_root(&root, &mut visual);
+            }
+            let token = backend.prepare();
+            poll_native_root(&root, &mut visual);
+            while backend.pending.lock().unwrap().is_empty() {
+                assert!(std::time::Instant::now() < deadline);
+                cx.background_executor
+                    .advance_clock(std::time::Duration::from_millis(2));
+                for _ in 0..10 {
+                    cx.background_executor.tick();
+                }
+                poll_native_root(&root, &mut visual);
+            }
+            let commit = backend.next();
+            assert!(
+                matches!(commit.payload,Command::CommitSessionClose{token:ref actual}if actual==&token)
+            );
+            commit
+                .completion
+                .complete(Ok(CommandResult::Applied { revision: 2 }))
+                .unwrap();
+            while spy.lock().unwrap().native_retired == 0 || host.is_closing() {
+                assert!(std::time::Instant::now() < deadline);
+                cx.background_executor
+                    .advance_clock(std::time::Duration::from_millis(2));
+                for _ in 0..10 {
+                    cx.background_executor.tick();
+                }
+                poll_native_root(&root, &mut visual);
+            }
+        }
+        {
+            assert!(!host.is_closing());
+            for _ in 0..3 {
+                poll_native_root(&root, &mut visual);
+            }
+            assert_eq!(
+                spy.lock().unwrap().native_retired,
+                usize::from(mode == "retirement")
+            );
+            assert_eq!(logger.health().invalid_fields(), 0);
+            assert!(
+                guard
+                    .shutdown(std::time::Duration::from_millis(500))
+                    .is_completed()
+            );
+            let mut records = Vec::new();
+            for entry in std::fs::read_dir(directory).unwrap().flatten() {
+                if entry.path().extension().is_some_and(|e| e == "jsonl") {
+                    let text = std::fs::read_to_string(entry.path()).unwrap();
+                    assert!(!text.contains("PRIVATE_"));
+                    records.extend(
+                        text.lines()
+                            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+                    );
+                }
+            }
+            if mode == "early_refusal" {
+                assert!(!records.iter().any(|r| r["event"] == "app.close.requested"));
+                let refused: Vec<_> = records
+                    .iter()
+                    .filter(|r| r["event"] == "app.close.disposition")
+                    .collect();
+                assert_eq!(refused.len(), 1);
+                assert_eq!(refused[0]["fields"]["phase"], "admission");
+                assert_eq!(refused[0]["fields"]["reason"], "startup_pending");
+                assert_eq!(refused[0]["fields"]["effect"], "none");
+                continue;
+            }
+            let requested = records
+                .iter()
+                .find(|r| r["event"] == "app.close.requested")
+                .unwrap();
+            let terminal = records
+                .iter()
+                .find(|r| {
+                    r["event"]
+                        == if mode == "decline" {
+                            "app.close.cancelled"
+                        } else if mode != "retirement" {
+                            "app.close.refused"
+                        } else {
+                            "app.close.failed"
+                        }
+                })
+                .unwrap();
+            assert_eq!(terminal["context"], requested["context"]);
+            assert_eq!(
+                records
+                    .iter()
+                    .filter(|r| r["event"] == terminal["event"])
+                    .count(),
+                1
+            );
+            let elapsed = terminal["fields"]["duration_ms"].as_u64().unwrap();
+            assert!(elapsed >= 12 && elapsed <= original_started.elapsed().as_millis() as u64);
+            assert_eq!(terminal["fields"]["committed"], mode == "retirement");
+            assert_eq!(
+                terminal["fields"]["effect"],
+                if mode == "retirement" {
+                    "uncertain"
+                } else {
+                    "none"
+                }
+            );
+            assert_eq!(
+                terminal["fields"]["phase"],
+                if mode == "decline" {
+                    "decision"
+                } else if mode == "admission" {
+                    "admission"
+                } else if mode == "preparation" {
+                    "sessions"
+                } else {
+                    "writers"
+                }
+            );
+            assert_eq!(
+                terminal["fields"]["reason"],
+                if mode == "decline" {
+                    "declined"
+                } else if mode == "admission" {
+                    "busy"
+                } else if mode == "preparation" {
+                    "deadline_exceeded"
+                } else {
+                    "finalization_failed"
+                }
+            );
+            if mode == "decline" {
+                assert_eq!(terminal["fields"]["origin"], "user");
+            }
+        }
+    }
 }

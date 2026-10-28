@@ -4,9 +4,8 @@
 
 Use this index to locate the owner of a change, then open that crate's `README.md`
 beside its `Cargo.toml` for module routes and relevant contracts. It covers the
-21 packages in the
-current [Cargo workspace](../../Cargo.toml), including test support and the desktop
-executable. Paths describe the current working tree, rather than a historical
+current [Cargo workspace](../../Cargo.toml), including test support, standalone
+logging and the desktop executable. Paths describe the current working tree, rather than a historical
 extraction layout.
 
 ## Reading path
@@ -47,6 +46,7 @@ only navigation pages. The grouping is not an additional Cargo dependency rule.
 | Core | `minipi-pi` | [Protocol, process I/O, saved history and SDK discovery](../../crates/pi/README.md) |
 | Core | `minipi-backend` | [Local services, retained runtime, files and persistence](../../crates/backend/README.md) |
 | Core | `minipi-i18n` | [Typed copy and Fluent catalogs](../../crates/i18n/README.md) |
+| Core | `minipi-logging` | [Safe events, client storage, diagnostics and health](../../crates/logging/README.md) |
 | Core | `minipi-test-support` | [Shared headless and opt-in UI fixtures](../../crates/test-support/README.md) |
 | [Desktop composition](desktop/README.md) | `minipi-desktop` | [Executable, native adapters and launch composition](../../apps/minipi-desktop/README.md) |
 | Desktop | `minipi-ui-app` | [Application ownership, startup, workspaces and shutdown](../../crates/ui-app/README.md) |
@@ -84,6 +84,7 @@ directory contains package `minipi-component`.
 | Change terminal launch, input or retirement | [Terminal](../../crates/ui-terminal/README.md) | [Desktop adapters](../../apps/minipi-desktop/README.md), [Backend PTY ownership](../../crates/backend/README.md#files-persistence-and-workspaces) |
 | Change localized copy or locale selection | [i18n](../../crates/i18n/README.md) | [Settings](../../crates/ui-settings/README.md), then the owning view |
 | Add shared test helpers or check architectural boundaries | [Test support](../../crates/test-support/README.md) | [Framework architecture tests](../../crates/ui-framework/README.md), [test organization](../spec/engineering/testing-guidelines.md) |
+| Change safe logging, retention, diagnostics or AI log analysis | [Logging](../../crates/logging/README.md) | [Integration plan](../plans/unified-client-logging/implementation.md); application emitters are not migrated yet |
 | Package or release the desktop app | [Desktop executable](../../apps/minipi-desktop/README.md) | [Packaging runbook](../plans/desktop-distribution/packaging.md), [macOS release setup](../plans/desktop-distribution/macos-release.md) |
 
 ## Norms to load for a change

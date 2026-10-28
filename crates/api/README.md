@@ -28,6 +28,13 @@ this API.
 | [history_preview](src/history_preview.rs) | Scoped immutable saved-history result, recorded selection and source provenance | [Saved-history boundaries](../../docs/spec/sessions/saved-opening-history-contract.md), [subagent observation](../../docs/spec/sessions/subagent-observation-contract.md) |
 | [error](src/error.rs) | Structured service refusal/error vocabulary | Read the operation's specific contract above |
 
+Published session versions are immutable `Arc<SessionSnapshot>` values shared
+by hub state, `SessionChanged`, bootstrap and retained UI readers. The atomic
+cursor/resync barrier is unchanged. Clients keep local read/unread and draft
+state separately; they must not clone the whole snapshot to change UI flags.
+Query projections remain owned values. Pointer identity and version separation
+are covered by the Backend publication test and UI observation tests.
+
 ## Tests and check entrypoints
 
 | Entry | What to inspect |

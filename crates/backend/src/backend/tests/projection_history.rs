@@ -10,6 +10,7 @@ use crate::{
     },
 };
 
+mod entry_appended;
 mod response_lifecycle;
 
 fn attached() -> (Harness, minipi_api::SessionKey, u64) {
@@ -35,6 +36,7 @@ fn attached() -> (Harness, minipi_api::SessionKey, u64) {
 
 fn event(key: &minipi_api::SessionKey, generation: u64, event: PiEvent) -> RuntimeEvent {
     RuntimeEvent {
+        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
         kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(event))),
@@ -71,6 +73,7 @@ fn response(
         raw["error"] = error.into();
     }
     RuntimeEvent {
+        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
         kind: RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),

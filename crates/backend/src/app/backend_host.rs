@@ -277,6 +277,7 @@ impl LocalBackendHost {
                     crate::sessions::WorkerSpawner::threaded(),
                     runtime_root_override.unwrap_or_else(|| default_session_root(root)),
                 );
+                let runtime = runtime.with_logger(runtime_policy.logger().cloned());
                 let runtime =
                     runtime.with_history_preview_policy(runtime_policy.history_preview_policy());
                 let runtime = match runtime_policy.opening_executor() {
@@ -675,7 +676,16 @@ pub fn activate(
     metadata_store: &UiMetadataStore,
     draft_store: &DraftStore,
 ) -> Result<AdoptedSplit, HostError> {
-    match load_activation(paths)? {
+    activate_with_logger(paths, metadata_store, draft_store, None)
+}
+pub fn activate_with_logger(
+    paths: &SplitStorePaths,
+    metadata_store: &UiMetadataStore,
+    draft_store: &DraftStore,
+    logger: Option<&minipi_logging::Logger>,
+) -> Result<AdoptedSplit, HostError> {
+    let mut mode = "adopted";
+    let result = (|| match load_activation(paths)? {
         Some(existing) => {
             let published = read_generation(paths, &existing)?;
             Ok(AdoptedSplit {
@@ -695,8 +705,14 @@ pub fn activate(
                 backend_id: backend_id.clone(),
             })?;
             let published = match outcome {
-                MigrationOutcome::Activated(published)
-                | MigrationOutcome::AlreadyActive(published) => published,
+                MigrationOutcome::Activated(published) => {
+                    mode = "migrated";
+                    published
+                }
+                MigrationOutcome::AlreadyActive(published) => {
+                    mode = "already_active";
+                    published
+                }
             };
             Ok(AdoptedSplit {
                 generation,
@@ -704,7 +720,31 @@ pub fn activate(
                 published: *published,
             })
         }
+    })();
+    if let Some(logger) = logger {
+        logger.emit(
+            if result.is_ok() {
+                &crate::instrumentation::ACTIVATION_COMPLETED
+            } else {
+                &crate::instrumentation::ACTIVATION_FAILED
+            },
+            &minipi_logging::LogScope::capture()
+                .map(|scope| scope.context().clone())
+                .unwrap_or_default(),
+            |f| {
+                f.label("mode", mode);
+                f.label(
+                    "reason",
+                    result
+                        .as_ref()
+                        .err()
+                        .map(activation_reason)
+                        .unwrap_or("none"),
+                );
+            },
+        );
     }
+    result
 }
 
 fn default_session_root(root: &Path) -> PathBuf {
@@ -748,3 +788,22 @@ pub use owner::{
 };
 
 mod execution;
+
+fn activation_reason(error: &HostError) -> &'static str {
+    match error {
+        HostError::NotActivated => "not_activated",
+        HostError::Backend(_) => "backend",
+        HostError::Workspace(_) => "workspace",
+        HostError::Migration(error) => match error {
+            MigrationError::InvalidGeneration => "invalid_generation",
+            MigrationError::AlreadyActivated(_) => "already_active",
+            MigrationError::SourceUnreadable(_) => "read_failed",
+            MigrationError::Encoding(_) => "encoding",
+            MigrationError::BackendValidation(_) | MigrationError::ClientValidation(_) => {
+                "validation"
+            }
+            MigrationError::Draft(_) => "draft",
+            MigrationError::Io(_) => "io",
+        },
+    }
+}

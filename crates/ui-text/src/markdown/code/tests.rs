@@ -111,6 +111,24 @@ impl Render for Host {
                 )
                 .into_any_element()
             }
+            8 => div()
+                .id("direct-json-target")
+                .test_support()
+                .w_full()
+                .child(
+                    crate::TextDocument::new("direct-json", self.source.clone())
+                        .render_code(Some("json"), tokens.surface.l < tokens.on_surface.l),
+                )
+                .into_any_element(),
+            9 => crate::TextDocument::new("direct-rust", self.source.clone())
+                .render_code(Some("rust"), tokens.surface.l < tokens.on_surface.l)
+                .into_any_element(),
+            10 => crate::TextDocument::new("direct-unknown", self.source.clone())
+                .render_code(
+                    Some("unknown-language"),
+                    tokens.surface.l < tokens.on_surface.l,
+                )
+                .into_any_element(),
             7 => crate::markdown::render_shared(
                 "fresh-syntax-document",
                 self.source.clone(),
@@ -430,4 +448,59 @@ fn actual_retained_paint_selection_copy_resize_scroll_and_mermaid_failure_keep_c
     let failed = settle(cx, "graph TD\n  A-->B");
     assert_eq!(failed.id, "mermaid-source");
     assert_eq!(failed.language.as_deref(), Some("mermaid"));
+}
+
+#[gpui_kit::test]
+fn direct_documents_share_syntax_without_markdown_or_source_rewriting(cx: &mut TestAppContext) {
+    let json = "{\n  \"id\": 9007199254740993, \"text\": \"中文 😀\"\n}\n";
+    let (host, cx) = setup(cx, "");
+    for dark in [false, true] {
+        cx.update(|window, cx| {
+            crate::theme::apply_theme(
+                crate::theme::ThemePreset::Teal,
+                if dark {
+                    crate::theme::AppearancePreference::Dark
+                } else {
+                    crate::theme::AppearancePreference::Light
+                },
+                window,
+                cx,
+            )
+        });
+        replace(&host, cx, json, 8);
+        let observed = settle(cx, json);
+        assert_eq!(observed.id, "direct-json");
+        assert_eq!(observed.source, json);
+        assert_eq!(observed.language.as_deref(), Some("json"));
+        assert!(observed.colors.len() > 1);
+        cx.update(|window, cx| {
+            window.click_at("direct-json-target", gpui_kit::point(px(4.), px(4.)), cx)
+        });
+        draw(cx);
+        cx.simulate_keystrokes("cmd-a");
+        draw(cx);
+        cx.simulate_keystrokes("cmd-c");
+        draw(cx);
+        assert_eq!(
+            cx.read(|cx| cx
+                .read_from_clipboard()
+                .and_then(|item| item.text())
+                .unwrap()),
+            json
+        );
+        cx.update(TextSelection::clear);
+        draw(cx);
+    }
+    let rust = "  fn main() {\n\tlet café = \"中文\";\n}\n";
+    replace(&host, cx, rust, 9);
+    assert_eq!(settle(cx, rust).source, rust);
+    replace(&host, cx, rust, 10);
+    let observations = OBSERVATIONS.lock().unwrap();
+    let unknown = observations
+        .iter()
+        .rev()
+        .find(|o| o.id == "direct-unknown")
+        .unwrap();
+    assert!(unknown.colors.is_empty());
+    assert_eq!(unknown.source, rust);
 }

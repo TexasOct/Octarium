@@ -35,9 +35,43 @@ impl alacritty_terminal::grid::Dimensions for TerminalSize {
     }
 }
 
+#[derive(Debug)]
+pub struct TerminalStartError {
+    stage: &'static str,
+    reason: &'static str,
+    detail: String,
+}
+impl TerminalStartError {
+    pub fn new(stage: &'static str, reason: &'static str, detail: String) -> Self {
+        Self {
+            stage,
+            reason,
+            detail,
+        }
+    }
+    pub fn stage(&self) -> &'static str {
+        self.stage
+    }
+    pub fn reason(&self) -> &'static str {
+        self.reason
+    }
+    pub fn into_detail(self) -> String {
+        self.detail
+    }
+}
 pub trait TerminalFactory: Send + 'static {
     type Runtime: TerminalRuntime;
+    fn logging_context(&self) -> Option<(minipi_logging::Logger, minipi_logging::LogContext)> {
+        None
+    }
     fn spawn(self, root: &Path) -> Result<Arc<Self::Runtime>, String>;
+    fn spawn_classified(self, root: &Path) -> Result<Arc<Self::Runtime>, TerminalStartError>
+    where
+        Self: Sized,
+    {
+        self.spawn(root)
+            .map_err(|detail| TerminalStartError::new("unknown", "unknown", detail))
+    }
 }
 pub trait TerminalRuntime: Send + Sync + 'static {
     type Events: EventListener;

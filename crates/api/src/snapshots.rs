@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use minipi_domain::{
     ConversationSnapshot, SessionSummary,
     workspace::{ProjectMetadata, WorkspaceDefinition},
@@ -137,7 +139,8 @@ pub struct BackendSnapshot {
     pub queue_recoveries: Vec<crate::commands::QueueRecoverySnapshot>,
     pub cursor: EventCursor,
     pub registry: RegistrySnapshot,
-    pub sessions: Vec<SessionSnapshot>,
+    /// Immutable versions shared by bootstrap, events and retained clients.
+    pub sessions: Vec<Arc<SessionSnapshot>>,
 }
 #[derive(Clone, Debug)]
 pub struct ReleaseProgress {

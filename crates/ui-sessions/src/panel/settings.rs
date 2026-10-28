@@ -50,7 +50,10 @@ fn known_thinking_label(level: &ThinkingChoice) -> Option<&'static str> {
 }
 
 fn model_popup_width(window: &Window) -> gpui_kit::Pixels {
-    px(280.).min((window.viewport_size().width - theme::spacing::XXL).max(px(120.)))
+    // Leave room for provider/ID search copy and names, while keeping the
+    // anchored popup within the viewport at larger interface zoom.
+    (window.rem_size() * 24.)
+        .min((window.viewport_size().width - window.rem_size() * 2.).max(gpui_kit::Pixels::ZERO))
 }
 
 /// Groups a token count in threes so the rich tooltip stays readable.
@@ -148,6 +151,9 @@ impl SessionPanel {
             let _ = weak.update(cx, |panel, cx| {
                 if !panel.model_open {
                     panel
+                        .model_search
+                        .update(cx, |field, cx| field.set_query("", window, cx));
+                    panel
                         .model_list
                         .update(cx, |list, cx| list.set_query("", window, cx));
                 }
@@ -158,6 +164,10 @@ impl SessionPanel {
         self.model_open = open;
         self.close_thinking_popup(window, cx);
         if open {
+            self.model_search.update(cx, |field, cx| {
+                field.set_query("", window, cx);
+                field.focus(window, cx);
+            });
             self.model_list
                 .update(cx, |list, cx| list.set_query("", window, cx));
             self.sync_model_choices(window, cx);
@@ -359,7 +369,7 @@ impl SessionPanel {
         let loading = settings.catalog_loading;
         let error = settings.catalog_error.clone();
         let list = self.model_list.clone();
-        let search = self.text(MessageId::SessionModelSearch);
+        let search = self.model_search.clone();
         let loading_text = self.text(MessageId::SessionSettingsLoading);
         let weak = cx.weak_entity();
         let retry_weak = weak.clone();
@@ -369,7 +379,7 @@ impl SessionPanel {
             .p(theme::spacing::XS)
             .anchor(Anchor::BottomLeft)
             .open(self.model_open)
-            .track_focus(&list.read(cx).focus_handle(cx))
+            .track_focus(&search.read(cx).focus_handle(cx))
             .trigger(
                 minipi_component::controls::quiet_action("session-model-context")
                     .custom(setting_trigger_variant(cx))
@@ -405,6 +415,8 @@ impl SessionPanel {
                     .text_sm()
                     .line_height(theme::typography::BODY_SMALL.line_height)
                     .text_color(MaterialTokens::current(cx).on_surface_variant)
+                    .v_flex()
+                    .child(search.clone())
                     .child(if loading {
                         div()
                             .px(theme::spacing::MD)
@@ -430,7 +442,6 @@ impl SessionPanel {
                             .into_any_element()
                     } else {
                         List::new(&list)
-                            .search_placeholder(search.clone())
                             .px(theme::spacing::XS)
                             .py(theme::spacing::XS)
                             .h(px(240.).min((viewport.height - px(96.)).max(px(64.))))

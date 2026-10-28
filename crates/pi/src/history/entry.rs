@@ -26,22 +26,17 @@ pub fn decode_history_wire(batch: HistoryBatchWire) -> HistoryBatch {
     }
 }
 
-fn decode_session_entry(raw: Value) -> SessionEntry {
+pub(crate) fn decode_session_entry(raw: Value) -> SessionEntry {
     let fields: EntryFieldsWire = if raw.is_object() {
         serde_json::from_value(raw.clone()).unwrap_or_default()
     } else {
         EntryFieldsWire::default()
     };
     let wire: HistoryEntryWire = serde_json::from_value(raw.clone()).expect("raw fallback");
-    let meta = EntryMeta {
-        id: fields.id,
-        parent_id: fields.parent_id,
-        timestamp: fields.timestamp,
-        raw: raw.clone(),
-    };
+    let meta = EntryMeta::new(fields.id, fields.parent_id, fields.timestamp, raw.clone());
 
     use KnownHistoryEntryWire as Known;
-    let kind = match wire {
+    let mut kind = match wire {
         HistoryEntryWire::Known(Known::Message { message }) => {
             SessionEntryKind::Message(normalize_message(message))
         }
@@ -52,6 +47,13 @@ fn decode_session_entry(raw: Value) -> SessionEntry {
             SessionEntryKind::ThinkingLevelChange { level }
         }
         HistoryEntryWire::Known(Known::Usage) => SessionEntryKind::Usage,
+        HistoryEntryWire::Known(Known::ContextEdit {
+            target_id,
+            replacement,
+        }) if !target_id.trim().is_empty() && replacement.is_null() => {
+            // Pi context edits affect future model input, never the raw transcript.
+            SessionEntryKind::ContextMetadata
+        }
         HistoryEntryWire::Known(Known::Custom { custom_type }) => {
             SessionEntryKind::CustomState { custom_type }
         }
@@ -76,11 +78,22 @@ fn decode_session_entry(raw: Value) -> SessionEntry {
             normalize_message(with_role(raw.clone(), "compactionSummary")),
         ),
         HistoryEntryWire::Known(Known::Session) => SessionEntryKind::SessionHeader,
-        HistoryEntryWire::Unknown(_) => SessionEntryKind::Unknown {
-            entry_type: fields.entry_type,
-        },
+        HistoryEntryWire::Known(Known::ContextEdit { .. }) | HistoryEntryWire::Unknown(_) => {
+            SessionEntryKind::Unknown {
+                entry_type: fields.entry_type,
+            }
+        }
     };
 
+    // Assign stable correspondence before sharing this immutable message into
+    // snapshots/provisional entries; projection should not clone its JSON tree.
+    if let SessionEntryKind::Message(message)
+    | SessionEntryKind::CustomMessage(message)
+    | SessionEntryKind::BranchSummary(message)
+    | SessionEntryKind::Compaction(message) = &mut kind
+    {
+        message.source_entry_id = meta.id.clone();
+    }
     SessionEntry { meta, kind }
 }
 

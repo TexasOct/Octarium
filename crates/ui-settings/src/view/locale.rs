@@ -24,6 +24,7 @@ pub(super) fn page(
     window: &mut Window,
     cx: &mut Context<SettingsView>,
 ) -> impl IntoElement + use<> {
+    let tokens = minipi_ui_theme::MaterialTokens::current(cx);
     let hint = view.i18n.tr(MessageId::SettingsLanguageHint, &[]);
     let note = view.i18n.tr(MessageId::SettingsLanguageNote, &[]);
     let accessibility = view.i18n.tr(MessageId::LocaleAccessibility, &[]);
@@ -95,15 +96,17 @@ pub(super) fn page(
         ));
     div()
         .v_flex()
-        .gap(px(20.))
-        .text_size(minipi_ui_theme::typography::LABEL_MEDIUM.size)
+        .gap(minipi_ui_theme::spacing::LG)
+        .text_size(minipi_ui_theme::typography::BODY_SMALL.size)
+        .line_height(minipi_ui_theme::typography::BODY_SMALL.line_height)
+        .text_color(tokens.on_surface_variant)
         .child(hint)
         .child(trigger)
         .child(
             div()
                 .text_size(minipi_ui_theme::typography::BODY_SMALL.size)
                 .line_height(minipi_ui_theme::typography::BODY_SMALL.line_height)
-                .text_color(minipi_ui_theme::MaterialTokens::current(cx).on_surface_variant)
+                .text_color(tokens.on_surface_variant)
                 .child(note),
         )
 }

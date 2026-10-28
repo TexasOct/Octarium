@@ -1,0 +1,18 @@
+[package]
+edition.workspace = true
+name              = "minipi-logging"
+version.workspace = true
+
+[dependencies]
+getrandom.workspace          = true
+hmac.workspace               = true
+jiff.workspace               = true
+libc.workspace               = true
+serde.workspace              = true
+serde_json.workspace         = true
+sha2.workspace               = true
+tracing.workspace            = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

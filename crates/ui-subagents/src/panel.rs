@@ -234,7 +234,7 @@ impl Panel for SubagentDockPanel {
             .h_flex()
             .items_center()
             .gap(theme::spacing::XS)
-            .child(Icon::new(IconName::Bot).size(px(14.)))
+            .child(Icon::new(IconName::Bot).size(theme::typography::CHROME_ICON))
             .child(self.heading())
     }
 }

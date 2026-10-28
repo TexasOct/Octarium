@@ -1,6 +1,7 @@
 //! Saved unavailable leaves close by their exact mounted identity.
 use gpui_kit::{TestAppContext, component::dock::PanelState};
 
+use super::support::click_close;
 use crate::dock::WorkspaceDockHandle;
 
 #[gpui_kit::test]
@@ -130,7 +131,7 @@ fn unavailable_saved_keys_per_name_locale_and_identity_preflight(cx: &mut TestAp
                 Some(format!("不可用：{}", leaf.panel_name).as_str())
             );
             assert_eq!(view.dump(cx), *leaf);
-            window.click(("workspace-tab-close", view.view().entity_id()), cx);
+            click_close(window, ("workspace-tab-close", view.view().entity_id()), cx);
         }
     });
     cx.run_until_parked();
@@ -277,7 +278,7 @@ fn restored_duplicate_unavailable_close_preserves_exact_target(cx: &mut TestAppC
             window.find(("workspace-tab-close", id)).label(),
             Some("Fermer")
         );
-        window.click(("workspace-tab-close", id), cx);
+        click_close(window, ("workspace-tab-close", id), cx);
     });
     cx.run_until_parked();
     let request = requests.lock().unwrap()[0].clone();

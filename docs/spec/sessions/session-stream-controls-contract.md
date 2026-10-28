@@ -234,12 +234,16 @@ selection and Copy. Per-tool elapsed times are not available in the current
 information model: show no invented duration or filename to imitate sample data;
 the existing work-duration owner remains separate.
 
-The panel's `stream/groups.rs` projects canonical `Presentation.rows` into the
-visible list. Group identity comes from the first child, independently of its
-latest summary. Opening a chain exposes a retained nested virtual list capped at
-320 px; short chains use their content height. Children do not become outer
-transcript items. Each tool's expanded details have their own retained scroll
-handle and a 240 px maximum height. Wheel input scrolls the innermost eligible
+The shared `crates/ui-message/src/groups.rs` projects canonical `Presentation.rows`
+into the visible list. Group identity comes from the first child, independently
+of its latest summary. The approved larger reading region is capped at
+`min(616px, 70% of the native window viewport height)`; short chains use their
+content height. Children do not become outer transcript items. Each tool's
+expanded details retain their own scroll handle and are capped at
+`min(504px, 60% of window viewport height)`. Main and child hosts track limit
+changes, reinstall retained renderer inputs and invalidate inner/outer measurements
+on height-only resize. These current fixed ceiling values do not establish full
+application zoom acceptance. Wheel input scrolls the innermost eligible
 region and hands off to its parent at an edge. Preserve scrollbar access and
 independent offsets across collapse/reopen and appended actions. Original rows'
 their payload disclosures, shared documents, exact source bytes, Copy and file
@@ -255,6 +259,44 @@ refresh only the affected inner children and group headers without traversing
 or reformatting committed history.
 
 ### Expanded information bodies
+
+Settled operations show Output before a secondary complete Input disclosure;
+active operations keep input scope available. Adapter-proved additional tool
+metadata is inspectable under a closed Source data / JSON value disclosure,
+not interpreted as diff/diagnostic semantics by UI. Source-only metadata records
+retain their existing hidden-row policy. Additional inspection is not an extra
+operation and does not claim output-source mapping. Original section identities
+and paired call/result keys remain unchanged.
+
+Input/Source entries are leading, content-width secondary controls on the shared
+payload inset, not full-width centered commits. Use the small label tier, bounded
+width, explicit hover/active/focus-visible treatment and native disclosure semantics.
+Payload format, Original/Formatted, Wrap and Copy form one toolbar; technical leaves
+do not add a second command row. The toolbar may wrap in narrow or enlarged-text
+contexts. Do not create an empty heading/bottom rule for each later ordinary text
+block: its Copy target stays in that payload's reserved trailing slot. A zero-length
+block still has a reachable Copy target. Preserve the real group-child hairlines.
+Reading commands use native focusable Buttons: pointer activation followed by
+Space/Enter operates that command, not a previously focused tool header. Wrap has
+persistent selected treatment and toggled accessibility state. Source Copy names
+JSON values honestly; multi-block controls identify their section/part through
+localized labels. All continue to copy independent exact sources.
+
+Direct code/JSON/terminal reading supports horizontal access and a reversible
+Wrap control. Complete JSON has a lexeme-preserving readable view and an Original
+switch; duplicate keys, member order, numbers and escape spelling are not rewritten.
+Source Copy controls and full keyboard selection preserve the complete original
+payload. A partial selection of a formatted view copies its visible selected
+fragment; exact transformed-to-source range projection is not implemented yet.
+Parsed JSON inspection represents values, not original JSONL envelope bytes.
+Unknown/partial formatting stays literal. Direct code/JSON and Markdown code use
+the same readonly syntax leaf and accepted resource registry; no fabricated fences
+or second grammar registry. Pending/unknown/failed highlighting remains readable.
+Local reading/disclosure changes notify the original information owner to remeasure
+both retained child and outer group; they do not mutate canonical source/operations.
+Reading preferences live in the prepared payload's UI-only document slot, with
+mounted-key adoption across revisions; outer group unmount/remount does not clear
+them. Each mounted technical leaf owns its horizontal scroll handle independently.
 
 An expanded long Output lives in its tool's bounded detail viewport inside the
 action-chain viewport. Preserve every source byte, blank line, tab, selection and
@@ -315,57 +357,32 @@ This is a presentation rule. Preserve `NormalizedMessage.raw`, `.details`, conte
 
 ### Capturing stream/abort lifecycle diagnostics
 
-Launch MiniPi from a terminal to capture its application stderr. From the repository
-root, use `cargo run --locked --bin minipi-ui 2>minipi-runtime.stderr.log`; for an
-installed macOS app use `/Applications/MiniPi.app/Contents/MacOS/minipi-ui 2>minipi-runtime.stderr.log`
-(adjust the installation path).
-A Linux installation can use `minipi-ui 2>minipi-runtime.stderr.log`.
-Capture from startup through the fault and stop/release. GUI launches do not
-provide a guaranteed persistent capture location. No setting or SDK change is required.
+The unconditional application-stderr `minipi.runtime` JSON emitter has been
+retired at the user's request. Its private queue, formatting helpers and Pi/
+Backend emit sites are removed, including unchanged-state `message_end` /
+`resource_applied` records. Earlier stderr-redirection and `jq` capture recipes
+for that envelope are historical and no longer produce lifecycle captures.
+Already-running executables retain their compiled behavior until restarted with
+a rebuilt executable. This does not silence other libraries' direct stderr.
 
-The file may contain other stderr output. Extract the structured records with:
+The independent [logging library](../../../crates/logging/README.md) is available,
+but Desktop initialization and the [new instrumentation catalog](../../plans/unified-client-logging/instrumentation.md)
+are not wired into application runtime paths yet. There is an explicit lifecycle-
+logging gap until that integration is completed; enabling logging environment
+options alone does not install those future emit sites. No replacement capture
+location or native acceptance is implied by retiring the old channel.
 
-```sh
-jq -Rc 'fromjson? | select(.diagnostic == "minipi.runtime")' minipi-runtime.stderr.log
-```
+Child process `RuntimeEventKind::Stderr` and malformed-record diagnostics still
+route to the owning conversation. They are a product information channel, not
+application logging, and their existing content/visibility semantics are unchanged.
+Never forward their raw text into the new safe log sinks.
 
-Each JSON record has `diagnostic`, `timestamp_ms` (wall clock), `elapsed_ms`
-(monotonic time since the first diagnostic envelope in this host process),
-`host_pid`, `session`, `generation`, and `fields`. Correlate by
-`host_pid/session/generation`, then by time and recognized `gui-N` request IDs.
-Wall clock can jump; elapsed time is local to one process. `fields.event` identifies
-lifecycle metadata (`agent_start/end/settled`, message end, compaction, retry,
-get_state), commands (`command_admission`, `command_write`), process spawn/exit
-and stop requests/results, or accepted cancellation. `fields.stage` distinguishes
-`stdout_received`, `supervisor_stale_discard`, `service_rejected`,
-`resource_rejected` and `resource_applied`; rejections include a fixed reason,
-and application includes runtime `before`/`after` labels. Application records
-can also originate from synthetic events and alone do not prove stdout receipt.
-Command admission is an attempt before queue delivery; command write reports
-success and duration at stdin, not provider HTTP timing.
-
-Selected fields include stop reason/error presence, retry attempt/delay, compaction
-aborted/will-retry, get_state booleans/counts, exit code/forced status, child PID,
-and the actual cached launch paths/Node/Pi versions at spawn. Unknown/custom
-launch identity may be null. Messages, tool arguments/results, raw provider errors,
-stacks, environment values and full get_state bodies are excluded. Local paths
-and session IDs remain identifying metadata. `abort_signal_aborted=null` means
-unobservable, never false; RPC does not expose provider attempts or internal signals.
-`agent_end` and message errors do not settle runtime state; `agent_settled` does.
-Cancellation sources identify an observed entry point, not the ultimate UI or
-provider cause.
-
-Delivery is best effort: one detached standard-library writer serves a process-wide
-queue of **256 pending records plus at most one being written**. Producers only
-try to enqueue; a full/disconnected queue drops new records silently. Writer startup
-failure disables the sink; a write error ends the writer and subsequent records
-are discarded. No retry, dropped-record counter, flush guarantee or shutdown join
-is provided. A slow or permanently blocked stderr can lose any later lifecycle
-record, including settlement and exit, and shutdown may discard queued records.
-Missing diagnostics are therefore not evidence that an event did not happen.
-The bound counts records, not bytes; callers must keep metadata small and payload-free.
-Serialization and stderr IO run on the writer; runtime admission, stdout forwarding,
-settlement application, stop/reap and process shutdown never wait for that IO.
+The evidence rules remain: command admission is not delivery; stdin write success
+is not provider HTTP timing; synthetic application is not stdout receipt;
+`agent_end` and message errors do not settle a runtime, while `agent_settled` does.
+Unknown signal state is unknown, never false. Missing logging is never proof that
+a business event did not occur. Future instrumentation must preserve nonblocking
+runtime admission, forwarding, settlement, cancellation, stop/reap and shutdown.
 
 ## 4. Validation and error matrix
 

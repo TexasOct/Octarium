@@ -1,0 +1,14 @@
+[package]
+edition = "2024"
+name    = "minipi-memory-probe"
+publish = false
+version = "0.1.0"
+
+# Diagnostic only: not a member of the application's workspace.
+[workspace]
+
+[dependencies]
+minipi-api    = { path = "../../../../crates/api" }
+minipi-domain = { path = "../../../../crates/domain" }
+serde_json    = "=1.0.151"
+sha2          = "=0.10.9"

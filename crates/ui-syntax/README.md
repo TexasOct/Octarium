@@ -19,7 +19,7 @@ parsing, stale completion rejection or recoloring without changing editor text.
 
 | Group / source | Responsibility | Contract route |
 | --- | --- | --- |
-| [bundled.rs](src/bundled.rs), [resources](resources/syntax) | Explicit embedded grammar/theme closure, upstream source and licenses | [Resource provenance](resources/syntax/README.md) |
+| [build.rs](build.rs), [bundled.rs](src/bundled.rs), [resources](resources/syntax) | Automatically discovered embedded grammar/theme closure, upstream source and licenses | [Resource provenance](resources/syntax/README.md) |
 | [registry.rs](src/registry.rs) | Resource catalogs/diagnostics, bounded discovery/import, candidate validation and independent accepted revisions | [Resource acceptance](../../docs/spec/ui/syntax-resource-binding-contract.md) |
 | [readonly.rs](src/readonly.rs) | Owner-scoped Markdown code scopes and foreground-only ranges; existing app resource binding, no I/O | [Readonly cache below](#readonly-markdown-cache) |
 | [parsing.rs](src/parsing.rs) | Color-independent scopes, line checkpoints and cancelable worker-owned parsing | [Source/revision binding](../../docs/spec/ui/syntax-resource-binding-contract.md) |
@@ -41,14 +41,19 @@ canonical language patches and shared preference writing.
 
 Syntect grammar resources are not Mermaid rendering. [ui-files](../ui-files/README.md)
 owns diagram jobs; [ui-text](../ui-text/README.md) consumes prepared preview capability.
-Diff and GraphQL files in the resource tree are test fixtures, not built-in
-production language claims; use `bundled.rs` and the provenance README to decide.
+Every `.sublime-syntax` in `resources/syntax/grammars/` and `.tmTheme` in
+`resources/syntax/themes/` is discovered at build time and embedded automatically;
+there is no hand-maintained allowlist. Add the upstream dependency closure and
+license/provenance alongside each new resource. `resources/syntax/fixtures/`
+is excluded: its invalid GraphQL definition is test-only. Diff is bundled.
+See the provenance README for stable filename-based theme IDs and format limits.
 
 ## Tests and scoped checks
 
-- [Engine/resource tests](src/tests.rs): bundled
-  languages, exact Unicode ranges, import/reload failure/recovery, checkpoints
-  and stale candidates.
+- [Engine/resource tests](src/tests.rs), [bundled samples](src/tests/bundled.rs)
+  and [generated manifest tests](src/bundled/tests.rs): full asset discovery,
+  language detection, exact Unicode ranges, real theme palettes, import/reload
+  failure/recovery, checkpoints and stale candidates.
 - [Editor/service tests](src/editor/tests.rs): real
   resource refresh, retained editor/undo/selection and delayed produced replies.
 - [Adapter tests](src/editor/adapter/tests.rs) cover
@@ -76,7 +81,10 @@ fonts. Pending, unknown, absent and failed parses return no color overrides.
 Parser checkpoints are constructed/reused/dropped on their worker thread; only
 `ScopeDocument` crosses the channel. Generation plus key/asset checks reject
 superseded results. Dropping a leaf cancels its task/generation and disconnects
-its worker; it owns no global content cache. Delivery follows the retained
+its worker; it owns no global content cache. Plain/unknown output also releases
+the worker, so a de-highlighted leaf cannot retain parser checkpoints for its
+former document; re-entering a language restarts the worker and reparses.
+Delivery follows the retained
 editor's nonblocking channel/timer await, not render-frame polling or resource I/O.
 
 ## Delivery status

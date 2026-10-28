@@ -109,7 +109,7 @@ fn normal_drawer_preserves_visible_natural_label_widths_in_both_themes(cx: &mut 
                     {
                         let shaped = window.text_system().shape_line(
                             label.into(),
-                            minipi_ui_theme::typography::INTERFACE_PRIMARY
+                            minipi_ui_theme::typography::DOCK_TITLE
                                 .size
                                 .to_pixels(window.rem_size()),
                             &[text_style.to_run(label.len())],
@@ -120,7 +120,7 @@ fn normal_drawer_preserves_visible_natural_label_widths_in_both_themes(cx: &mut 
                         let label_width = label_bounds.size.width;
                         assert_eq!(
                             label_bounds.size.height,
-                            minipi_ui_theme::typography::INTERFACE_PRIMARY
+                            minipi_ui_theme::typography::DOCK_TITLE
                                 .line_height
                                 .to_pixels(window.rem_size())
                         );

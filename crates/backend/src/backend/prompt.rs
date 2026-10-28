@@ -134,9 +134,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             }
         });
         if let Err(error) = validation {
+            completion.mark_no_effect();
             self.finish_prompt_observer(completion, Err(error));
             return;
         }
+        // The display label belongs to this exact unsent slot; a superseded
+        // predecessor withdraws its own label before the replacement is noted.
+        let command = crate::sessions::resource::command_name(&text).map(str::to_owned);
         let (queue, composer) = composer_for(mode);
         self.state
             .runtime
@@ -156,8 +160,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             // Supersede observers, preserving the replacement host intent and
             // any already-captured startup selection/reservation.
             let old = self.state.prompts.remove(&key.session).expect("old intent");
+            if let Some(resource) = self.state.sessions.get_mut(&key.session) {
+                resource.withdraw_command_submission(old.version);
+            }
             for observer in old.observers {
-                self.finish_prompt_observer(
+                self.finish_superseded_prompt_observer(
                     observer,
                     Err(session_error(
                         &key,
@@ -199,6 +206,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             })
             .observers
             .push(completion.clone());
+        if let Some(name) = &command
+            && let Some(resource) = self.state.sessions.get_mut(&key.session)
+        {
+            resource.note_command_submission(version, name);
+        }
         self.state.retain(
             completion.id().clone(),
             RetainedOutcome::Pending(RequestPhase::Executing),
@@ -428,6 +440,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
 
     fn reject_prompt_error(&mut self, id: &SessionId, error: BackendError) {
         if let Some(slot) = self.state.prompts.remove(id) {
+            if let Some(resource) = self.state.sessions.get_mut(id) {
+                resource.withdraw_command_submission(slot.version);
+            }
             self.state.runtime.retire_prompt(id);
             for observer in slot.observers {
                 self.finish_prompt_observer(observer, Err(error.clone()));
@@ -435,12 +450,80 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
     }
 
+    fn finish_superseded_prompt_observer(
+        &mut self,
+        completion: CommandCompletion,
+        result: Result<CommandResult, BackendError>,
+    ) {
+        self.finish_prompt_observer_classified(completion, result, true);
+    }
     pub(super) fn finish_prompt_observer(
         &mut self,
         completion: CommandCompletion,
         result: Result<CommandResult, BackendError>,
     ) {
-        if matches!(completion.complete(result.clone()), Ok(true)) {
+        self.finish_prompt_observer_classified(completion, result, false);
+    }
+    pub(super) fn finish_runtime_intent_observer(
+        &mut self,
+        completion: CommandCompletion,
+        result: Result<CommandResult, BackendError>,
+    ) {
+        self.finish_original_observer(completion, result, false, false);
+    }
+    fn finish_prompt_observer_classified(
+        &mut self,
+        completion: CommandCompletion,
+        result: Result<CommandResult, BackendError>,
+        superseded: bool,
+    ) {
+        self.finish_original_observer(completion, result, superseded, true);
+    }
+    fn finish_original_observer(
+        &mut self,
+        completion: CommandCompletion,
+        result: Result<CommandResult, BackendError>,
+        superseded: bool,
+        prompt: bool,
+    ) {
+        let won = matches!(completion.complete(result.clone()), Ok(true));
+        if superseded && won && completion.observe_once() {
+            if let Some(logger) = self.state.runtime.logger() {
+                logger.emit(
+                    &crate::instrumentation::PROMPT_SUPERSEDED,
+                    &crate::instrumentation::request_context(logger, completion.id()),
+                    |f| {
+                        f.label("reason", "superseded");
+                        f.label("effect", "none");
+                        f.label("phase", "transport_admission");
+                        f.label("operation", completion.operation());
+                        f.label("result", crate::instrumentation::result_kind(&result));
+                        if let Some(duration) = completion.take_duration() {
+                            f.unsigned(
+                                "duration_ms",
+                                duration.as_millis().min(u64::MAX as u128) as u64,
+                            );
+                        }
+                    },
+                );
+            }
+            // The original completion already released active timing custody.
+            // Consume any timing left when no sink was installed.
+            let _ = completion.take_duration();
+        } else {
+            self.log_command_result(
+                completion.id(),
+                &result,
+                if prompt {
+                    "command"
+                } else {
+                    "runtime_attachment"
+                },
+                prompt,
+                won,
+            );
+        }
+        if won {
             // Terminal retention starts at completion, even if its earlier
             // pending record has already left the bounded inventory.
             self.state.order.retain(|id| id != completion.id());

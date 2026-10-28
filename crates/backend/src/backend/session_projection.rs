@@ -129,21 +129,45 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn project_session_response(
         &mut self,
         id: &SessionId,
         generation: u64,
         response: RpcResponse,
     ) -> bool {
+        self.project_observed_session_response(id, generation, response, None)
+    }
+    pub(super) fn project_observed_session_response(
+        &mut self,
+        id: &SessionId,
+        generation: u64,
+        response: RpcResponse,
+        observation: Option<&minipi_pi::instrumentation::RuntimeObservation>,
+    ) -> bool {
+        let logger = self.state.runtime.logger().cloned();
+        let rejected = |reason, command: &str| {
+            if let Some(observation) = observation {
+                observation.response_rejected(logger.as_ref(), &id.0, generation, command, reason);
+            }
+        };
         if self
             .state
             .sessions
             .get(id)
             .is_some_and(|r| matches!(r.runtime_state(), RuntimeState::Crashed { .. }))
         {
+            rejected(
+                "runtime_crashed",
+                response.command.as_deref().unwrap_or("unknown"),
+            );
             return false;
         }
         let Some(request) = response.id.as_deref() else {
+            rejected(
+                "missing_id",
+                response.command.as_deref().unwrap_or("unknown"),
+            );
             return false;
         };
         if !self
@@ -151,9 +175,17 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .runtime
             .queue_response_matches(id, request, response.command.as_deref())
         {
+            rejected(
+                "queue_correlation",
+                response.command.as_deref().unwrap_or("unknown"),
+            );
             return false;
         }
         if !self.native_response_matches(id, generation, request, response.command.as_deref()) {
+            rejected(
+                "native_correlation",
+                response.command.as_deref().unwrap_or("unknown"),
+            );
             return false;
         }
         if !self.command_discovery_response_matches(
@@ -162,9 +194,17 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             request,
             response.command.as_deref(),
         ) {
+            rejected(
+                "discovery_correlation",
+                response.command.as_deref().unwrap_or("unknown"),
+            );
             return false;
         }
         let Some(receipt) = self.state.runtime.correlate(id, request) else {
+            rejected(
+                "unowned_request",
+                response.command.as_deref().unwrap_or("unknown"),
+            );
             return false;
         };
         if matches!(receipt.kind.as_str(), "clear_queue" | "abort")
@@ -297,12 +337,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             resource.cache_first_message(message);
                         }
                     }
-                    let mode = if recovering || resource.conversation().last_entry_id.is_none() {
+                    let mode = if recovering || !receipt.cursor {
                         HistoryApplyMode::Full
                     } else {
                         HistoryApplyMode::Incremental
                     };
-                    for effect in resource.conversation_mut().apply_history_batch(batch, mode) {
+                    for effect in resource.apply_labeled_history_batch(batch, mode) {
                         match effect {
                             HistoryEffect::SessionName(name) => resource.set_name(name),
                         }
@@ -324,6 +364,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             return true;
         }
         if !current {
+            rejected("stale_settings_context", kind);
             return false;
         }
         if !matches!(

@@ -27,8 +27,14 @@ selection/Copy, chunk layout, text containment or Files preview anchors.
 | [html_literals](src/markdown/html_literals.rs), [mapped_view](src/markdown/mapped_view.rs) | Scoped literal fallback and shared mapped selection/Copy actions | [Public extension boundary](../../docs/spec/ui/markdown-rendering-contract.md#pinned-registry-markdown-extension-boundary) |
 | [chunk_layout](src/markdown/chunk_layout.rs), [text_layout](src/markdown/text_layout.rs) | Layout-keyed chunk measurements/estimates and observation of actual width/typography | [Styling/geometry](../../docs/spec/ui/markdown-rendering-contract.md#styling-and-geometry) |
 | [file_targets](src/markdown/file_targets.rs), [anchors](src/markdown/anchors.rs) | Typed local targets, host callbacks, AST heading destinations and document-scoped navigation | [File opening](../../docs/spec/ui/markdown-rendering-contract.md#stream-file-opening-host) and [preview anchors](../../docs/spec/ui/markdown-rendering-contract.md#markdown-file-preview-navigation) |
-| [code](src/markdown/code.rs) | Shared AST-code leaf, owner-scoped `ui-syntax` foreground cache and plain fallback | [Syntax resources](../ui-syntax/README.md) |
+| [readonly code](src/readonly_code.rs), [Markdown bridge](src/markdown/code.rs) | Shared direct/AST-code leaf, `TextDocument::render_code`, owner-scoped `ui-syntax` foreground cache and plain fallback | [Syntax resources](../ui-syntax/README.md) |
+| [image.rs](src/image.rs), [Markdown images](src/markdown/images.rs) | Bounded background raster decoding, owner-local pixel leases and responsive standalone local images | [Verified images](../../docs/spec/ui/markdown-rendering-contract.md#verified-local-markdown-images) |
 | [preview](src/markdown/preview.rs) | Immutable Files-only prepared diagram capability | [Preview ownership](../../docs/spec/ui/markdown-rendering-contract.md#markdown-file-preview-navigation) |
+
+Retained-text SelectAll consumes the shared
+`minipi_component::shortcuts::RETAINED_TEXT_CONTEXT`; key definitions and
+idempotent binding installation live in that registry. Original-source selection
+and Copy behavior remain here.
 
 ## Follow a change
 
@@ -43,7 +49,7 @@ the [GPUI Kit skill](../../.agents/skills/gpui-kit/SKILL.md) for public extensio
 APIs. The active Markdown contract governs pinned dependency constraints and
 source mapping; this index grants no dependency replacement or parser fork.
 
-Code blocks (including nested lists/quotes and unfinished fences) reuse the
+Direct readonly code requests and Markdown code blocks (including nested lists/quotes and unfinished fences) reuse the
 application's accepted `ui-syntax` registry and selected syntax themes. Only
 foreground changes; the retained original-source selection/Copy and indexed
 viewport geometry stay authoritative. Unknown/absent languages and failed or
@@ -82,3 +88,11 @@ navigation explicitly leaves quote-contained heading observation and cross-file
 fragments outside its accepted path; preserve the exact-target fallback. Virtual
 Copy/layout/work counters do not prove system clipboard, compositor pixels or
 native frame rate. Preview archive status is not complete preview acceptance.
+
+## Safe paint diagnostics
+
+`instrumentation::install_logger` explicitly installs an optional GPUI Global.
+`Prepared::new` captures its clone with `try_global`; paint uses that retained
+handle and does not invent a Window-to-App lookup. Missing injection is safe.
+Actual glyph/emoji failures are counted and emitted through an advisory-limited
+owner schema, never glyph identity/text/error strings or successful frame INFO.

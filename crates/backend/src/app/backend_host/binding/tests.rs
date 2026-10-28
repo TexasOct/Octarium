@@ -1721,7 +1721,8 @@ impl crate::sessions::service::RuntimeAdapter for ControlledRuntime {
         if let Some(data) = data {
             let generation = trace.generations[session];
             trace.responses.push(crate::pi::runtime::RuntimeEvent {
-                session_id: session.clone(),
+                observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+session_id: session.clone(),
                 generation,
                 kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
                     serde_json::json!({"type":"response","id":request,"command":command["type"],"success":true,"data":data}),

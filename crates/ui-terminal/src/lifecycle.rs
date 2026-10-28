@@ -89,6 +89,18 @@ impl<R: TerminalRuntime> TerminalRegistry<R> {
             Entry::Vacant(entry) => Ok(entry.insert(create()?).clone()),
         }
     }
+    /// Terminal identities of the active workspace whose shell exited and whose
+    /// automatic close no owner claimed yet. Each identity is reported once; the
+    /// caller turns it into the same close request as the tab's close control.
+    pub fn exited(&mut self, active: &WorkspaceId, cx: &mut App) -> Vec<WorkspaceTerminalId> {
+        let mut exited = Vec::new();
+        for ((workspace, id), panel) in &self.panels {
+            if workspace == active && panel.update(cx, |panel, _| panel.claim_exit_close()) {
+                exited.push(id.clone());
+            }
+        }
+        exited
+    }
     /// Launch admission: a closing application, an in-flight deferred close, and
     /// a committing workspace switch each refuse another terminal.
     pub fn admits_launch(&self, closing: bool, workspace_switch_committing: bool) -> bool {

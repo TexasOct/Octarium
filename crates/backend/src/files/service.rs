@@ -16,6 +16,9 @@ use crate::domain::workspace::{
     WorkspaceRestoreResolver,
 };
 
+mod image;
+pub use image::{FileImage, MAX_IMAGE_BYTES, is_image_path};
+
 pub const MAX_PREVIEW_BYTES: u64 = 1024 * 1024;
 pub const MAX_EDITABLE_BYTES: u64 = 1024 * 1024;
 pub const MAX_EDITABLE_LOGICAL_LINES: usize = 50_000;
@@ -160,6 +163,7 @@ pub enum PreviewState {
 
 #[derive(Clone, Debug)]
 pub struct WorkspaceService {
+    pub(super) logger: Option<minipi_logging::Logger>,
     root: PathBuf,
     workspace_id: WorkspaceId,
     #[cfg(unix)]
@@ -194,6 +198,7 @@ impl WorkspaceService {
         #[cfg(not(unix))]
         let root_metadata = fs::metadata(&root)?;
         Ok(Self {
+            logger: None,
             root,
             workspace_id,
             #[cfg(unix)]
@@ -201,6 +206,14 @@ impl WorkspaceService {
             #[cfg(not(unix))]
             root_metadata,
         })
+    }
+
+    pub fn with_logger(mut self, logger: Option<minipi_logging::Logger>) -> Self {
+        self.logger = logger;
+        self
+    }
+    pub fn logger(&self) -> Option<&minipi_logging::Logger> {
+        self.logger.as_ref()
     }
 
     pub fn root(&self) -> &Path {
@@ -721,6 +734,11 @@ impl WorkspaceService {
         if file_id.as_path().is_absolute() {
             let (service, relative) = self.external_file_service(file_id)?;
             return service.stat_file(workspace_id, &relative);
+        }
+        if is_image_path(file_id.as_path()) {
+            return self
+                .load_image(workspace_id, file_id)
+                .map(|image| image.fingerprint().clone());
         }
         self.stat_file_with_pre_open(workspace_id, file_id, || {})
     }

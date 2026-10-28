@@ -7,6 +7,8 @@ use std::{
 use crate::runtime::TerminalRuntime;
 
 struct State<R> {
+    logging: Option<(minipi_logging::Logger, minipi_logging::LogContext)>,
+    started: Instant,
     result: Option<Result<Arc<R>, String>>,
     closing: bool,
     waiter: Option<std::task::Waker>,
@@ -18,6 +20,18 @@ impl<R: TerminalRuntime> Clone for StartSettlement<R> {
     }
 }
 impl<R: TerminalRuntime> StartSettlement<R> {
+    pub fn is_closing(&self) -> bool {
+        self.0.0.lock().unwrap().closing
+    }
+    pub fn is_running(&self) -> bool {
+        self.0
+            .0
+            .lock()
+            .unwrap()
+            .result
+            .as_ref()
+            .is_some_and(|result| result.as_ref().is_ok_and(|runtime| !runtime.exited()))
+    }
     pub(crate) fn closing(&self) -> bool {
         self.0.0.lock().unwrap().closing
     }
@@ -31,8 +45,15 @@ impl<R: TerminalRuntime> StartSettlement<R> {
         }
     }
     pub(crate) fn pending() -> Self {
+        Self::pending_with_logging(None)
+    }
+    pub(crate) fn pending_with_logging(
+        logging: Option<(minipi_logging::Logger, minipi_logging::LogContext)>,
+    ) -> Self {
         Self(Arc::new((
             Mutex::new(State {
+                logging,
+                started: Instant::now(),
                 result: None,
                 closing: false,
                 waiter: None,
@@ -40,12 +61,52 @@ impl<R: TerminalRuntime> StartSettlement<R> {
             Condvar::new(),
         )))
     }
+    #[cfg(test)]
     pub(crate) fn complete(&self, result: Result<Arc<R>, String>) {
+        self.complete_classified(result, "unknown", "unknown");
+    }
+    pub(crate) fn complete_classified(
+        &self,
+        result: Result<Arc<R>, String>,
+        stage: &'static str,
+        reason: &'static str,
+    ) {
         let mut state = self.0.0.lock().unwrap();
         if state.closing
             && let Ok(runtime) = &result
         {
             runtime.request_shutdown();
+        }
+        if state.result.is_none()
+            && let Some((logger, context)) = &state.logging
+        {
+            logger.emit(
+                if state.closing {
+                    &START_CANCELLED
+                } else if result.is_ok() {
+                    &START_COMPLETED
+                } else {
+                    &START_FAILED
+                },
+                context,
+                |f| {
+                    f.label("stage", stage);
+                    f.label(
+                        "reason",
+                        if state.closing {
+                            "cancelled"
+                        } else if result.is_ok() {
+                            "none"
+                        } else {
+                            reason
+                        },
+                    );
+                    f.unsigned(
+                        "duration_ms",
+                        state.started.elapsed().as_millis().min(u64::MAX as u128) as u64,
+                    );
+                },
+            );
         }
         state.result = Some(result);
         if let Some(waiter) = state.waiter.take() {
@@ -89,5 +150,124 @@ impl<R: TerminalRuntime> StartSettlement<R> {
         let result = state.result.as_ref().unwrap().clone();
         drop(state);
         result?.shutdown_until(deadline)
+    }
+}
+
+const FIELDS: &[minipi_logging::FieldSpec] = &[
+    minipi_logging::FieldSpec::new(
+        "stage",
+        minipi_logging::FieldKind::Label(&[
+            "unknown",
+            "admission",
+            "environment",
+            "account_lookup",
+            "process_identity",
+            "openpty",
+            "reader",
+            "writer",
+            "pipe_setup",
+            "spawn",
+            "worker",
+            "adoption",
+        ]),
+    ),
+    minipi_logging::FieldSpec::new(
+        "reason",
+        minipi_logging::FieldKind::Label(&[
+            "none",
+            "cancelled",
+            "unknown",
+            "denied",
+            "missing",
+            "io",
+            "rejected",
+            "unavailable",
+            "invalid",
+            "unsupported",
+        ]),
+    ),
+    minipi_logging::FieldSpec::new("duration_ms", minipi_logging::FieldKind::Unsigned),
+];
+static START_COMPLETED: minipi_logging::EventSpec = minipi_logging::EventSpec::new(
+    "minipi::terminal",
+    minipi_logging::Level::Debug,
+    "terminal.start.completed",
+    "Original terminal launch completed",
+    FIELDS,
+);
+static START_FAILED: minipi_logging::EventSpec = minipi_logging::EventSpec::new(
+    "minipi::terminal",
+    minipi_logging::Level::Error,
+    "terminal.start.failed",
+    "Original terminal launch failed",
+    FIELDS,
+);
+static START_CANCELLED: minipi_logging::EventSpec = minipi_logging::EventSpec::new(
+    "minipi::terminal",
+    minipi_logging::Level::Info,
+    "terminal.start.cancelled",
+    "Original terminal launch retired before adoption",
+    FIELDS,
+);
+pub static INVENTORY: &[&minipi_logging::EventSpec] =
+    &[&START_COMPLETED, &START_FAILED, &START_CANCELLED];
+#[cfg(test)]
+mod logging_tests {
+    #[test]
+    fn inventory_valid() {
+        minipi_logging::validate_inventory(super::INVENTORY).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod capture_tests {
+    #[test]
+    fn cancelled_start_and_duplicate_completion_are_not_generic_errors() {
+        let root = tempfile::tempdir().unwrap();
+        let guard = minipi_logging::start(
+            minipi_logging::LoggingOptions::new()
+                .with_directory(root.path())
+                .unwrap()
+                .with_stderr(false),
+        )
+        .unwrap();
+        let logger = guard.logger();
+        let directory = logger.directory().unwrap().to_path_buf();
+        let settlement =
+            super::StartSettlement::<crate::test_support::Fixture>::pending_with_logging(Some((
+                logger.clone(),
+                Default::default(),
+            )));
+        settlement.request_close();
+        settlement.complete(Err("PRIVATE_ERROR_SENTINEL".into()));
+        settlement.complete(Err("PRIVATE_LATE_SENTINEL".into()));
+        assert!(settlement.cleanup_finished());
+        assert!(
+            guard
+                .shutdown(std::time::Duration::from_millis(500))
+                .is_completed()
+        );
+        let mut events = Vec::new();
+        for entry in std::fs::read_dir(directory).unwrap().flatten() {
+            let path = entry.path();
+            if path.extension().is_some_and(|e| e == "jsonl" || e == "log") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                assert!(!text.contains("PRIVATE_"));
+                if path.extension().unwrap() == "jsonl" {
+                    events.extend(
+                        text.lines()
+                            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+                    );
+                }
+            }
+        }
+        assert_eq!(
+            events
+                .iter()
+                .filter(|r| r["event"] == "terminal.start.cancelled")
+                .count(),
+            1
+        );
+        assert!(!events.iter().any(|r| r["event"] == "terminal.start.failed"));
     }
 }

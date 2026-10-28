@@ -149,6 +149,110 @@ pub struct DiscoveryReadback {
     pub eligible: Vec<SessionCapture>,
 }
 
+/// Finite phases shared by native close owners; raw error text is never metadata.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ClosePhase {
+    Preparation,
+    Admission,
+    Files,
+    Sessions,
+    Publication,
+    Terminals,
+    Owner,
+    Writers,
+    Retirement,
+}
+impl ClosePhase {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Preparation => "preparation",
+            Self::Admission => "admission",
+            Self::Files => "files",
+            Self::Sessions => "sessions",
+            Self::Publication => "publication",
+            Self::Terminals => "terminals",
+            Self::Owner => "owner",
+            Self::Writers => "writers",
+            Self::Retirement => "retirement",
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CloseFailureReason {
+    Unknown,
+    Busy,
+    DeadlineExceeded,
+    WorkerFailed,
+    Disconnected,
+    Rejected,
+    Closed,
+    FinalizationFailed,
+    Unavailable,
+    Superseded,
+    ReadFailed,
+    WriteFailed,
+    PartialTeardown,
+}
+impl CloseFailureReason {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            Self::Busy => "busy",
+            Self::DeadlineExceeded => "deadline_exceeded",
+            Self::WorkerFailed => "worker_failed",
+            Self::Disconnected => "disconnected",
+            Self::Rejected => "rejected",
+            Self::Closed => "closed",
+            Self::FinalizationFailed => "finalization_failed",
+            Self::Unavailable => "unavailable",
+            Self::Superseded => "superseded",
+            Self::ReadFailed => "read_failed",
+            Self::WriteFailed => "write_failed",
+            Self::PartialTeardown => "partial_teardown",
+        }
+    }
+    pub fn from_backend_code(code: minipi_api::ErrorCode) -> Self {
+        match code {
+            minipi_api::ErrorCode::DeadlineExceeded => Self::DeadlineExceeded,
+            minipi_api::ErrorCode::WorkerFailed => Self::WorkerFailed,
+            minipi_api::ErrorCode::Busy => Self::Busy,
+            minipi_api::ErrorCode::Closed => Self::Closed,
+            minipi_api::ErrorCode::StaleService
+            | minipi_api::ErrorCode::StaleGeneration
+            | minipi_api::ErrorCode::StaleRevision => Self::Superseded,
+            minipi_api::ErrorCode::ReadFailed => Self::ReadFailed,
+            minipi_api::ErrorCode::WriteFailed => Self::WriteFailed,
+            minipi_api::ErrorCode::PartialTeardown => Self::PartialTeardown,
+            minipi_api::ErrorCode::Rejected => Self::Rejected,
+            _ => Self::Unknown,
+        }
+    }
+}
+/// Safe close metadata travels beside unchanged business error text.
+#[derive(Clone, Debug)]
+pub struct CloseFailure {
+    phase: ClosePhase,
+    reason: CloseFailureReason,
+    detail: String,
+}
+impl CloseFailure {
+    pub fn new(phase: ClosePhase, reason: CloseFailureReason, detail: String) -> Self {
+        Self {
+            phase,
+            reason,
+            detail,
+        }
+    }
+    pub fn phase(&self) -> ClosePhase {
+        self.phase
+    }
+    pub fn reason(&self) -> CloseFailureReason {
+        self.reason
+    }
+    pub fn into_detail(self) -> String {
+        self.detail
+    }
+}
 /// Native close retains the original resources until all admitted physical
 /// cleanup and both writer finalizations settle under one absolute deadline.
 pub trait NativeWindowResources:
@@ -171,7 +275,57 @@ pub trait NativeWindowResources:
         ))
     }
     fn hold_close_admission(&mut self, deadline: std::time::Instant) -> Result<(), String>;
+    fn hold_close_admission_classified(
+        &mut self,
+        deadline: std::time::Instant,
+    ) -> Result<(), CloseFailure> {
+        self.hold_close_admission(deadline).map_err(|detail| {
+            CloseFailure::new(ClosePhase::Admission, CloseFailureReason::Unknown, detail)
+        })
+    }
     fn cancel_close_admission(&mut self);
+    fn retire_window_classified(
+        self,
+        executor: gpui_kit::BackgroundExecutor,
+        deadline: std::time::Instant,
+    ) -> std::sync::mpsc::Receiver<Result<(), CloseFailure>>
+    where
+        Self: Sized,
+    {
+        let original = self.retire_window(executor.clone(), deadline);
+        let (send, receive) = std::sync::mpsc::channel();
+        let worker = executor.clone();
+        executor
+            .spawn(async move {
+                loop {
+                    match original.try_recv() {
+                        Ok(result) => {
+                            let _ = send.send(result.map_err(|detail| {
+                                CloseFailure::new(
+                                    ClosePhase::Retirement,
+                                    CloseFailureReason::Unknown,
+                                    detail,
+                                )
+                            }));
+                            break;
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                            let _ = send.send(Err(CloseFailure::new(
+                                ClosePhase::Retirement,
+                                CloseFailureReason::Disconnected,
+                                "native cleanup disconnected".into(),
+                            )));
+                            break;
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) => {
+                            worker.timer(std::time::Duration::from_millis(2)).await
+                        }
+                    }
+                }
+            })
+            .detach();
+        receive
+    }
     fn retire_window(
         self,
         executor: gpui_kit::BackgroundExecutor,

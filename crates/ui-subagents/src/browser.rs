@@ -368,11 +368,11 @@ impl Render for SubagentsBrowser {
                     self.i18n.tr(MessageId::SubagentsConversation, &[]),
                     cx,
                 )
-                .small()
-                .h(theme::typography::INTERFACE_CONTROL_HEIGHT)
+                .with_size(gpui_kit::component::Size::Medium)
+                .h(theme::typography::CHROME_CONTROL_HEIGHT)
                 .px_2()
-                .text_size(theme::typography::INTERFACE_PRIMARY.size)
-                .line_height(theme::typography::INTERFACE_PRIMARY.line_height)
+                .text_size(theme::typography::CHROME_PRIMARY.size)
+                .line_height(theme::typography::CHROME_PRIMARY.line_height)
                 .text_color(tokens.on_surface_variant)
                 .placeholder(self.i18n.tr(MessageId::SubagentsOwnerUnavailable, &[]))
                 .accessibility_label(self.i18n.tr(MessageId::SubagentsConversation, &[])),

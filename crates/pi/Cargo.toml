@@ -4,12 +4,13 @@ name              = "minipi-pi"
 version.workspace = true
 
 [dependencies]
-anyhow.workspace        = true
-base64.workspace        = true
-libc.workspace          = true
-minipi-domain.workspace = true
-serde.workspace         = true
-serde_json.workspace    = true
+anyhow.workspace         = true
+base64.workspace         = true
+libc.workspace           = true
+minipi-domain.workspace  = true
+minipi-logging.workspace = true
+serde.workspace          = true
+serde_json.workspace     = true
 
 [dev-dependencies]
 tempfile.workspace = true

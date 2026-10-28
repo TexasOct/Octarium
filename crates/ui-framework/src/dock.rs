@@ -136,6 +136,27 @@ impl DockHost {
         })
     }
 
+    /// Resolve a keyboard creation command against the focused center panel.
+    /// Outside panel content, prefer the single center group (or empty root),
+    /// then the first visible group in a split. Callers still validate admission.
+    pub fn creation_target(&self, window: &Window, cx: &App) -> Option<NodeId> {
+        let area = self.area.read(cx);
+        let tree = area.layout(DockPlacement::Center)?;
+        let focused = tree.panels().find(|id| {
+            area.panel(*id).is_some_and(|panel| {
+                panel.visible(cx) && panel.focus_handle(cx).contains_focused(window, cx)
+            })
+        });
+        focused
+            .and_then(|id| tree.find_panel_node(id))
+            .or_else(|| self.center_target(cx))
+            .or_else(|| {
+                tree.panels()
+                    .find(|id| area.panel(*id).is_some_and(|panel| panel.visible(cx)))
+                    .and_then(|id| tree.find_panel_node(id))
+            })
+    }
+
     pub fn registry(&self) -> &PanelRegistry {
         &self.registry
     }

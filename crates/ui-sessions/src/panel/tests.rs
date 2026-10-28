@@ -60,9 +60,9 @@ mod transcript;
 mod vertical_layout;
 mod work_time;
 
-struct Harness {
+pub(super) struct Harness {
     resource: Entity<SessionResource>,
-    panel: Option<Entity<SessionPanel>>,
+    pub(super) panel: Option<Entity<SessionPanel>>,
     right_pane: bool,
 }
 
@@ -222,7 +222,7 @@ fn title_consumers_follow_first_prompt_explicit_name_and_clear(cx: &mut TestAppC
     }
 }
 
-fn setup_with_root(
+pub(super) fn setup_with_root(
     cx: &mut TestAppContext,
     timeline_rows: usize,
 ) -> (

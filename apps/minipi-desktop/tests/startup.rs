@@ -94,3 +94,86 @@ fn original_coordinator_shutdown_refuses_new_admission() {
             .is_err()
     );
 }
+
+#[test]
+fn logging_startup_and_activation_share_original_operation_and_typed_failure() {
+    use std::time::Duration;
+
+    use minipi_logging::{IdentityKind, LogContext, LogScope, LoggingOptions};
+    for fail in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let logs = tempfile::tempdir().unwrap();
+        let guard = minipi_logging::start(
+            LoggingOptions::new()
+                .with_directory(logs.path())
+                .unwrap()
+                .with_filter("minipi=debug")
+                .unwrap()
+                .with_stderr(false),
+        )
+        .unwrap();
+        let logger = guard.logger();
+        let directory = logger.directory().unwrap().to_path_buf();
+        let context = LogContext::new().with_reference(
+            IdentityKind::Operation,
+            logger
+                .reference(IdentityKind::Operation, None, "PRIVATE_STARTUP_SENTINEL")
+                .unwrap(),
+        );
+        let metadata = if fail {
+            let blocked = dir.path().join("PRIVATE_PATH_SENTINEL");
+            std::fs::write(&blocked, "blocked").unwrap();
+            blocked.join("ui.json")
+        } else {
+            dir.path().join("ui.json")
+        };
+        let mut services = AppServices::from_config(StartupConfig {
+            metadata_path: metadata,
+            session_root_override: None,
+        });
+        services.runtime_dependencies = services.runtime_dependencies.with_logger(logger.clone());
+        let result = LogScope::new(logger.clone(), context.clone())
+            .run(|| LocalStartup(services).resolve(9));
+        assert_eq!(result.owner.is_none(), fail);
+        drop(result);
+        assert_eq!(logger.health().invalid_fields(), 0);
+        assert!(guard.shutdown(Duration::from_millis(500)).is_completed());
+        let expected = serde_json::to_value(context).unwrap();
+        let mut records = Vec::new();
+        for entry in std::fs::read_dir(directory).unwrap().flatten() {
+            let path = entry.path();
+            if path.extension().is_some_and(|e| e == "log" || e == "jsonl") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                assert!(!text.contains("PRIVATE_"));
+                if path.extension().unwrap() == "jsonl" {
+                    records.extend(
+                        text.lines()
+                            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+                    );
+                }
+            }
+        }
+        let resolved = records
+            .iter()
+            .find(|r| r["event"] == "app.startup.resolved")
+            .unwrap();
+        assert_eq!(resolved["context"], expected);
+        let activation = records
+            .iter()
+            .find(|r| {
+                r["event"]
+                    == if fail {
+                        "persistence.activation.failed"
+                    } else {
+                        "persistence.activation.completed"
+                    }
+            })
+            .unwrap();
+        assert_eq!(activation["context"], expected);
+        if fail {
+            assert_ne!(activation["fields"]["reason"], "unknown");
+        } else {
+            assert_eq!(activation["fields"]["mode"], "migrated");
+        }
+    }
+}

@@ -200,8 +200,8 @@ impl CommandBackend {
                     .iter_mut()
                     .find(|s| s.key.session == *id)
                     .unwrap();
-                mutate(session);
-                BackendEvent::SessionChanged(Box::new(session.clone()))
+                mutate(Arc::make_mut(session));
+                BackendEvent::SessionChanged(session.clone())
             })
             .unwrap();
     }
@@ -349,13 +349,14 @@ impl CommandBackend {
             },
             runtime: crate::domain::RuntimeState::Idle,
         };
+        let snapshot = Arc::new(snapshot);
         self.hub
             .publish(|state| {
                 state
                     .sessions
                     .retain(|previous| previous.key != snapshot.key);
                 state.sessions.push(snapshot.clone());
-                BackendEvent::SessionChanged(Box::new(snapshot))
+                BackendEvent::SessionChanged(snapshot)
             })
             .unwrap();
     }

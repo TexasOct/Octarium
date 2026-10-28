@@ -213,6 +213,6 @@ pub(in crate::panel) fn new_model_list(
             window,
             cx,
         )
-        .searchable(true)
+        .searchable(false)
     })
 }

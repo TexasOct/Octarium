@@ -33,6 +33,18 @@ pub(super) fn send_until_reaped(
     reaped: &AtomicBool,
     mut event: RuntimeEvent,
 ) -> bool {
+    event.observation.trace(
+        sender.logger(),
+        &event.session_id.0,
+        event.generation,
+        if event.observation.is_stdout() {
+            "decoded"
+        } else {
+            "created"
+        },
+        "received",
+        ("unknown", "unknown"),
+    );
     loop {
         match sender.try_send(event) {
             Ok(()) => return true,

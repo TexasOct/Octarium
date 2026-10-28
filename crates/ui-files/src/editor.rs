@@ -7,6 +7,7 @@ use gpui_kit::{
 };
 pub mod batch;
 pub use minipi_ui_text::markdown::{FileOpenHost, FileOpenSink};
+mod image;
 mod language;
 mod preview;
 mod search;
@@ -96,6 +97,9 @@ pub struct RetainedEditor {
     language_selector: language::LanguageChooser,
     applied_language: Option<String>,
     editor: Option<Entity<EditorState>>,
+    image: Option<image::ImageState>,
+    image_task: Option<gpui_kit::Task<()>>,
+    image_generation: u64,
     preview: bool,
     diagram_preview: preview::PreviewState,
     preview_scroll: gpui_kit::ScrollHandle,
@@ -187,6 +191,9 @@ impl RetainedEditor {
             language_selector: Default::default(),
             applied_language: None,
             editor: None,
+            image: None,
+            image_task: None,
+            image_generation: 0,
             preview: false,
             diagram_preview: Default::default(),
             preview_scroll: gpui_kit::ScrollHandle::new(),
@@ -214,6 +221,9 @@ impl RetainedEditor {
         cx.notify();
     }
 
+    pub(crate) fn admitted_io_count(&self) -> Option<u64> {
+        self.policy.admitted_io_count()
+    }
     pub fn status(&self) -> crate::client::EditorRead {
         self.policy.read()
     }
@@ -235,6 +245,7 @@ impl RetainedEditor {
             syntax.close();
         }
         self.diagram_preview.retire();
+        self.invalidate_image();
         self.pump.take();
     }
 
@@ -412,6 +423,7 @@ impl RetainedEditor {
         for effect in effects {
             match effect {
                 EditorEffect::ReplaceText(text) => self.install_text(text, window, cx),
+                EditorEffect::ReplaceImage(bytes) => self.install_image(bytes, window, cx),
                 EditorEffect::ReplaceTextAndClose(text) => {
                     self.install_text(text, window, cx);
                     self.close = Some(CloseState::Blocked(
@@ -444,7 +456,7 @@ impl RetainedEditor {
 
     pub(crate) fn focus_handle(&self, cx: &App) -> Option<gpui_kit::FocusHandle> {
         use gpui_kit::Focusable as _;
-        if self.preview {
+        if self.preview || self.image.is_some() {
             Some(self.preview_focus.clone())
         } else {
             self.editor.as_ref().map(|editor| editor.focus_handle(cx))
@@ -461,7 +473,7 @@ impl RetainedEditor {
     }
 
     pub(crate) fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.preview {
+        if self.preview || self.image.is_some() {
             self.preview_focus.focus(window, cx);
         } else if let Some(editor) = self.editor.clone() {
             editor.update(cx, |editor, cx| editor.focus(window, cx));
@@ -475,6 +487,8 @@ impl RetainedEditor {
 
     /// Called only for a text replacement admitted by the policy owner.
     pub fn install_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.invalidate_image();
+        self.error = None;
         self.diagram_preview.invalidate();
         self.preview_source = None;
         match self.editor.clone() {
@@ -564,8 +578,23 @@ impl gpui_kit::Render for RetainedEditor {
         self.prepare_diagrams(window, cx);
         let tokens = MaterialTokens::current(cx);
         let read = self.policy.read();
-        let status = &read.status;
+        let status = match (&read.status, &self.image) {
+            (crate::client::EditorStatus::Clean, Some(image::ImageState::Loading)) => {
+                crate::client::EditorStatus::Loading
+            }
+            (crate::client::EditorStatus::Clean, Some(image::ImageState::Failed(detail))) => {
+                crate::client::EditorStatus::Failed {
+                    detail: detail.clone(),
+                    dirty: false,
+                }
+            }
+            _ => read.status.clone(),
+        };
+        let status = &status;
         let (color, background) = match status {
+            crate::client::EditorStatus::Clean if self.image.is_some() => {
+                (tokens.on_surface_variant, tokens.surface_container_high)
+            }
             crate::client::EditorStatus::Clean => (tokens.success, tokens.surface_container_high),
             crate::client::EditorStatus::Dirty | crate::client::EditorStatus::Saving => {
                 (tokens.primary, tokens.primary.alpha(0.12))
@@ -620,9 +649,17 @@ impl gpui_kit::Render for RetainedEditor {
                     .py(gpui_kit::px(2.))
                     .text_size(theme::typography::LABEL_SMALL.size)
                     .text_color(color)
-                    .child((self.panel_copy.status)(status)),
+                    .child(
+                        if self.image.is_some()
+                            && matches!(status, crate::client::EditorStatus::Clean)
+                        {
+                            self.panel_copy.preview.clone()
+                        } else {
+                            (self.panel_copy.status)(status)
+                        },
+                    ),
             )
-            .child(
+            .children(self.editor.as_ref().map(|_| {
                 minipi_component::controls::icon_action(
                     "file-save",
                     gpui_kit::assets::IconName::Save,
@@ -630,9 +667,11 @@ impl gpui_kit::Render for RetainedEditor {
                 )
                 .small()
                 .disabled(!can_save)
-                .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
-            );
-        if let Some(control) = &self.language_control {
+                .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)))
+            }));
+        if self.editor.is_some()
+            && let Some(control) = &self.language_control
+        {
             header = header.child(
                 gpui_kit::div()
                     .flex_shrink_0()
@@ -704,7 +743,11 @@ impl gpui_kit::Render for RetainedEditor {
         {
             body = body.child(bar.clone());
         }
-        if self.preview {
+        if let Some(image) = &self.image {
+            body = body
+                .track_focus(&self.preview_focus)
+                .child(image.render(&self.file_label, &tokens));
+        } else if self.preview {
             if let Some(editor) = &self.editor {
                 let source = self
                     .preview_source
@@ -763,6 +806,29 @@ impl gpui_kit::Render for RetainedEditor {
                                     .h(gpui_kit::relative(1.)),
                             ),
                     );
+        }
+        if self.editor.is_none() && self.image.is_none() {
+            let message = match status {
+                crate::client::EditorStatus::Failed { detail, .. }
+                | crate::client::EditorStatus::Unsupported { detail } => detail.clone(),
+                _ => (self.panel_copy.status)(status),
+            };
+            body = body.child(
+                gpui_kit::div()
+                    .id("file-load-message")
+                    .test_support()
+                    .aria_label(message.clone())
+                    .p_4()
+                    .child(message),
+            );
+        }
+        if let Some(error) = &self.error {
+            body = body.child(
+                gpui_kit::div()
+                    .p_3()
+                    .text_color(tokens.error)
+                    .child(error.clone()),
+            );
         }
         if let Some(diagnostic) = self.syntax_diagnostic() {
             body = body.child(

@@ -50,12 +50,11 @@ pub(crate) fn workspace_placement_menu(
         .flex_shrink_0()
         .gap_1()
         .child(
-            icon_action(
+            minipi_component::controls::chrome_icon_action(
                 "sa-placement-menu",
                 IconName::Ellipsis,
                 copy(MessageId::WorkspacePanelOptions),
             )
-            .size(theme::typography::INTERFACE_CONTROL_HEIGHT)
             .dropdown_menu(move |mut menu, _, _| {
                 for (placement, message) in [
                     (SubagentPlacement::Dock, MessageId::SubagentsDock),
@@ -84,12 +83,11 @@ pub(crate) fn workspace_placement_menu(
             }),
         )
         .child(
-            icon_action(
+            minipi_component::controls::chrome_icon_action(
                 "sa-pane-close",
                 IconName::Close,
                 copy(MessageId::WorkspaceCloseTab),
             )
-            .size(theme::typography::INTERFACE_CONTROL_HEIGHT)
             .on_click(move |_, window, cx| (owner.close)(window, cx)),
         )
 }

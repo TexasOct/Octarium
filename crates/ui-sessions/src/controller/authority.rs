@@ -764,7 +764,7 @@ impl SessionController {
             ClientObservation::Event(event) => {
                 match event.value {
                     minipi_api::events::BackendEvent::SessionChanged(session) => {
-                        self.adopt_backend_session(event.cursor, *session, cx)
+                        self.adopt_backend_session(event.cursor, session, cx)
                     }
                     minipi_api::events::BackendEvent::QueueRecoveriesChanged => {
                         self.typed_client.as_mut().unwrap().refresh_observations()
@@ -781,7 +781,7 @@ impl SessionController {
     fn adopt_backend_session<C: AppContext>(
         &mut self,
         cursor: minipi_api::identity::EventCursor,
-        snapshot: minipi_api::snapshots::SessionSnapshot,
+        snapshot: std::sync::Arc<minipi_api::snapshots::SessionSnapshot>,
         cx: &mut C,
     ) {
         let id = snapshot.key.session.clone();

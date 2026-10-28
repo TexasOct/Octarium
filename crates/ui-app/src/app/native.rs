@@ -11,7 +11,8 @@ use minipi_ui_terminal::runtime::TerminalRuntime;
 
 use super::AppView;
 use crate::client::{
-    NativeWindowResources, SessionCapture, WorkspaceCapture, WorkspaceLayoutCapture,
+    CloseFailure, CloseFailureReason, ClosePhase, NativeWindowResources, SessionCapture,
+    WorkspaceCapture, WorkspaceLayoutCapture,
 };
 
 type DraftResult = Result<Vec<minipi_ui_files::client::DraftPersisted>, String>;
@@ -23,6 +24,8 @@ pub(super) struct Work {
     drafts: Option<Receiver<DraftResult>>,
     pub(super) receipts: Option<Vec<minipi_ui_files::client::DraftPersisted>>,
     pub(super) committed: bool,
+    log_phase: &'static str,
+    log_reason: &'static str,
     extra: Vec<ScopeCapture>,
 }
 struct ScopeCapture {
@@ -35,12 +38,17 @@ enum Phase {
     Decision(Option<bool>),
     Preparing(Box<Work>),
     Retiring {
-        native: Receiver<Result<(), String>>,
-        native_result: Option<Result<(), String>>,
+        native: Receiver<Result<(), CloseFailure>>,
+        native_result: Option<Result<(), CloseFailure>>,
     },
+    Logging(crate::logging_shutdown::LoggingShutdown),
     Failed,
 }
 pub(super) struct Closing {
+    context: minipi_logging::LogContext,
+    started: Instant,
+    business_logged: bool,
+    failure_metadata: Option<(ClosePhase, CloseFailureReason)>,
     host: WindowHost,
     request: WindowCloseRequest,
     phase: Phase,
@@ -102,6 +110,45 @@ where
     ) {
         if !self.closing {
             self.native_preferences.push(change);
+        }
+    }
+    fn log_close_failure_labels(
+        &self,
+        context: &minipi_logging::LogContext,
+        started: Instant,
+        phase: &'static str,
+        reason: &'static str,
+        committed: bool,
+    ) {
+        if let Some(logger) = &self.evidence.logger {
+            logger.emit(
+                if committed {
+                    &crate::instrumentation::CLOSE_FAILED
+                } else {
+                    &crate::instrumentation::CLOSE_REFUSED
+                },
+                context,
+                |f| {
+                    f.boolean("committed", committed);
+                    f.label("phase", phase);
+                    f.label("reason", reason);
+                    f.label("effect", if committed { "uncertain" } else { "none" });
+                    f.unsigned(
+                        "duration_ms",
+                        started.elapsed().as_millis().min(u64::MAX as u128) as u64,
+                    );
+                },
+            );
+        }
+    }
+    fn log_close_disposition(&mut self, reason: &'static str) {
+        let context = self.evidence.operation();
+        if let Some(logger) = &self.evidence.logger {
+            logger.emit(&crate::instrumentation::CLOSE_DISPOSITION, &context, |f| {
+                f.label("reason", reason);
+                f.label("phase", "admission");
+                f.label("effect", "none");
+            });
         }
     }
     fn native_error(&mut self, error: String, cx: &mut Context<Self>) {
@@ -167,6 +214,12 @@ where
         let result = match &mut closing.phase {
             Phase::Decision(None) => Ok(false),
             Phase::Decision(Some(false)) => {
+                self.evidence.emit(
+                    &crate::instrumentation::CLOSE_CANCELLED,
+                    &closing.context,
+                    Some(closing.started.elapsed()),
+                    false,
+                );
                 closing.host.resolve_close(
                     &closing.request,
                     CloseResolution::Cancelled,
@@ -176,25 +229,41 @@ where
                 self.set_closing(false, cx);
                 return;
             }
-            Phase::Decision(Some(true)) => match self.prepare_native_close(window, cx) {
-                Ok(work) => {
-                    closing.phase = Phase::Preparing(Box::new(work));
-                    Ok(false)
+            Phase::Decision(Some(true)) => {
+                match self.prepare_native_scopes_classified(None, window, cx) {
+                    Ok(work) => {
+                        closing.phase = Phase::Preparing(Box::new(work));
+                        Ok(false)
+                    }
+                    Err(error) => {
+                        closing.failure_metadata = Some((error.phase(), error.reason()));
+                        Err((error.into_detail(), false))
+                    }
                 }
-                Err(error) => Err((error, false)),
-            },
+            }
             Phase::Preparing(work) => self.drive_native_close(work, window, cx),
             Phase::Retiring {
                 native,
                 native_result,
             } => {
                 if native_result.is_none() {
-                    *native_result = receive(native);
+                    *native_result = receive_classified(native);
                 }
                 match native_result.as_ref() {
                     Some(Ok(())) => Ok(true),
-                    Some(Err(error)) => Err((error.clone(), true)),
+                    Some(Err(error)) => {
+                        closing.failure_metadata = Some((error.phase(), error.reason()));
+                        Err((error.clone().into_detail(), true))
+                    }
                     None => Ok(false),
+                }
+            }
+            Phase::Logging(shutdown) => {
+                if let Some(status) = shutdown.poll() {
+                    self.logging_shutdown_status = Some(status);
+                    Ok(true)
+                } else {
+                    Ok(false)
                 }
             }
             Phase::Failed => {
@@ -204,6 +273,22 @@ where
         };
         match result {
             Ok(true) => {
+                if !closing.business_logged {
+                    closing.business_logged = true;
+                    self.evidence.emit(
+                        &crate::instrumentation::CLOSE_COMPLETED,
+                        &closing.context,
+                        Some(closing.started.elapsed()),
+                        true,
+                    );
+                }
+                if let Some(shutdown_logging) = self.shutdown_logging.take() {
+                    closing.phase = Phase::Logging(
+                        crate::logging_shutdown::LoggingShutdown::start(shutdown_logging),
+                    );
+                    self.native_close = Some(closing);
+                    return;
+                }
                 closing
                     .host
                     .resolve_close(&closing.request, CloseResolution::Accepted, window, cx);
@@ -218,7 +303,10 @@ where
                         if let Some(features) = &mut self.selected {
                             features.subagents.hide_presentations(cx);
                         }
+                        work.log_phase = "files";
                         work.release_files(window, cx)?;
+                        work.log_phase = "publication";
+                        work.log_reason = "unavailable";
                         let owner = self
                             .startup
                             .as_mut()
@@ -243,8 +331,11 @@ where
                                 let mut timed_out = false;
                                 while !guards.iter().all(|guard| guard.cleanup_finished()) {
                                     if !timed_out && Instant::now() >= deadline {
-                                        let _ = send
-                                            .send(Err("terminal cleanup deadline exceeded".into()));
+                                        let _ = send.send(Err(CloseFailure::new(
+                                            ClosePhase::Terminals,
+                                            CloseFailureReason::DeadlineExceeded,
+                                            "terminal cleanup deadline exceeded".into(),
+                                        )));
                                         timed_out = true;
                                     }
                                     worker_executor.timer(Duration::from_millis(2)).await;
@@ -258,11 +349,17 @@ where
                                         terminal_error = result.err();
                                     }
                                 }
-                                let retirement =
-                                    resources.retire_window(worker_executor.clone(), deadline);
+                                let retirement = resources
+                                    .retire_window_classified(worker_executor.clone(), deadline);
                                 loop {
-                                    if let Some(result) = receive(&retirement) {
-                                        let result = terminal_error.map_or(result, Err);
+                                    if let Some(result) = receive_classified(&retirement) {
+                                        let result = terminal_error.map_or(result, |detail| {
+                                            Err(CloseFailure::new(
+                                                ClosePhase::Terminals,
+                                                CloseFailureReason::Unknown,
+                                                detail,
+                                            ))
+                                        });
                                         let _ = send.send(result);
                                         break;
                                     }
@@ -280,6 +377,13 @@ where
                             }
                         }
                         Err(error) => {
+                            self.log_close_failure_labels(
+                                &closing.context,
+                                closing.started,
+                                work.log_phase,
+                                work.log_reason,
+                                true,
+                            );
                             self.native_error(error, cx);
                             closing.phase = Phase::Failed;
                             closing.host.resolve_close(
@@ -294,6 +398,45 @@ where
                 self.native_close = Some(closing);
             }
             Err((error, committed)) => {
+                if let Some(logger) = &self.evidence.logger {
+                    logger.emit(
+                        if committed {
+                            &crate::instrumentation::CLOSE_FAILED
+                        } else {
+                            &crate::instrumentation::CLOSE_REFUSED
+                        },
+                        &closing.context,
+                        |f| {
+                            f.boolean("committed", committed);
+                            f.label(
+                                "phase",
+                                closing
+                                    .failure_metadata
+                                    .map(|metadata| metadata.0.label())
+                                    .unwrap_or_else(|| match &closing.phase {
+                                        Phase::Decision(_) => "decision",
+                                        Phase::Preparing(work) => work.log_phase,
+                                        _ => "retirement",
+                                    }),
+                            );
+                            f.label(
+                                "reason",
+                                closing
+                                    .failure_metadata
+                                    .map(|metadata| metadata.1.label())
+                                    .unwrap_or_else(|| match &closing.phase {
+                                        Phase::Preparing(work) => work.log_reason,
+                                        _ => "unknown",
+                                    }),
+                            );
+                            f.label("effect", if committed { "uncertain" } else { "none" });
+                            f.unsigned(
+                                "duration_ms",
+                                closing.started.elapsed().as_millis().min(u64::MAX as u128) as u64,
+                            );
+                        },
+                    );
+                }
                 closing
                     .host
                     .resolve_close(&closing.request, CloseResolution::Refused, window, cx);
@@ -345,6 +488,7 @@ where
                 .and_then(|s| s.resources.as_ref())
                 .is_none()
         {
+            self.log_close_disposition("startup_pending");
             host.resolve_close(&request, CloseResolution::Refused, window, cx);
             self.native_error("Startup or another resource transition is still pending; retry close after it settles".into(), cx);
             return;
@@ -359,6 +503,7 @@ where
                 .any(|r| !r.features.session_closes.is_empty())
             || !self.terminal_closes.is_empty()
         {
+            self.log_close_disposition("busy");
             host.resolve_close(&request, CloseResolution::Refused, window, cx);
             return;
         }
@@ -376,160 +521,214 @@ where
                 })
             });
         self.set_closing(true, cx);
+        let context = self.evidence.operation();
+        if let Some(logger) = &self.evidence.logger {
+            let features = self
+                .selected
+                .iter()
+                .chain(self.residents.values().map(|r| &r.features));
+            let (sessions, files) = features.fold((0usize, 0usize), |(sessions, files), f| {
+                (
+                    sessions + f.sessions.read().open_ids().len(),
+                    files + f.files.opened(cx).len(),
+                )
+            });
+            logger.emit(&crate::instrumentation::CLOSE_REQUESTED, &context, |f| {
+                f.label("origin", "native");
+                f.label("phase", "admission");
+                f.unsigned("session_count", sessions as u64);
+                f.unsigned("file_count", files as u64);
+                f.unsigned(
+                    "terminal_count",
+                    self.terminals.settlements(cx).len() as u64,
+                );
+            });
+        }
         self.native_close = Some(Closing {
+            context,
+            started: Instant::now(),
+            business_logged: false,
+            failure_metadata: None,
             host,
             request,
             phase: Phase::Decision(if active { None } else { Some(true) }),
         });
         self.native_tick = Some(Self::poll_native);
     }
-    pub(super) fn prepare_native_close(
+    pub(super) fn prepare_native_scopes(
         &mut self,
+        targets: Option<&[minipi_domain::workspace::WorkspaceDefinition]>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Work, String> {
-        self.prepare_native_scopes(None, window, cx)
+        self.prepare_native_scopes_classified(targets, window, cx)
+            .map_err(CloseFailure::into_detail)
     }
-    pub(super) fn prepare_native_scopes(
+    fn prepare_native_scopes_classified(
         &mut self,
         targets: Option<&[minipi_domain::workspace::WorkspaceDefinition]>,
         _: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<Work, String> {
-        let deadline = Instant::now() + crate::persistence::CLOSE_FLUSH_TIMEOUT;
-        let mut work = Work {
-            deadline,
-            keys: Vec::new(),
-            capture: None,
-            files: None,
-            drafts: None,
-            receipts: None,
-            committed: false,
-            extra: Vec::new(),
-        };
-        if let Some(features) = &self.selected
-            && targets.is_none_or(|targets| {
-                features
-                    .sessions
-                    .read()
-                    .typed_client_scope()
-                    .is_some_and(|(key, _)| targets.iter().any(|w| w.id == key.workspace))
-            })
-        {
-            let read = features.sessions.read();
-            let sessions = read
-                .open_ids()
-                .iter()
-                .filter_map(|id| {
-                    read.observe_resource(id, cx, |resource| SessionCapture {
-                        id: id.clone(),
-                        summary: resource.summary().clone(),
-                        prompt: resource.drafts().prompt.clone(),
-                        displayed: resource.settings().and_then(|s| s.displayed()).cloned(),
-                    })
-                })
-                .collect();
-            let workspace = read
-                .typed_client_scope()
-                .ok_or("selected session scope unavailable")?
-                .0
-                .workspace
-                .clone();
-            drop(read);
-            let panels = self.shell.read(cx).panel_preferences();
-            work.capture = Some(WorkspaceCapture {
-                layout: WorkspaceLayoutCapture {
-                    workspace,
-                    dock: features.dock.capture(cx),
-                    expanded_paths: features.files.expanded_paths(cx),
-                    session_width: panels.session_width,
-                    session_visible: panels.session_visible,
-                    files_width: panels.workspace_width,
-                    files_visible: panels.workspace_visible,
-                },
-                sessions,
-            });
-            let (capture, job) = features.files.capture(cx)?;
-            let (send, receive) = mpsc::channel();
-            cx.background_executor()
-                .spawn(async move {
-                    let _ = send.send(job.run());
-                })
-                .detach();
-            work.files = Some(capture);
-            work.drafts = Some(receive);
-            let ids = features.sessions.read().open_ids();
-            for id in ids {
-                // Original background cleanup belongs to final resource
-                // retirement, not this fresh native preparation barrier.
-                if features.background_closes.contains_key(&id) {
-                    continue;
-                }
-                if features
-                    .sessions
-                    .prepare_native_close(&id, Instant::now(), deadline, cx)
-                    .is_none()
-                {
-                    return Err("session preparation was refused".into());
-                }
-                work.keys.push(
-                    features
-                        .sessions
-                        .read()
-                        .backend_close_key(&id)
-                        .ok_or("session preparation identity unavailable")?,
-                );
-            }
-        }
-        for (id, resident) in &self.residents {
-            if targets.is_some_and(|targets| !targets.iter().any(|w| &w.id == id)) {
-                continue;
-            }
-            let features = &resident.features;
-            let capture = Self::capture_features(features, resident.panels, cx);
-            let (files, job) = features.files.capture(cx)?;
-            let (send, drafts) = mpsc::channel();
-            cx.background_executor()
-                .spawn(async move {
-                    let _ = send.send(job.run());
-                })
-                .detach();
-            work.extra.push(ScopeCapture {
-                capture: Some(capture),
-                files: Some(files),
-                drafts,
+    ) -> Result<Work, CloseFailure> {
+        let mut phase = ClosePhase::Preparation;
+        let mut safe_reason = CloseFailureReason::Unknown;
+        let result = (|| -> Result<Work, String> {
+            let deadline = Instant::now() + crate::persistence::CLOSE_FLUSH_TIMEOUT;
+            let mut work = Work {
+                deadline,
+                keys: Vec::new(),
+                capture: None,
+                files: None,
+                drafts: None,
                 receipts: None,
-            });
-            // Drop the controller observation before preparing any session.
-            // A for-loop temporary otherwise holds the Ref through its body.
-            let ids = features.sessions.read().open_ids();
-            for id in ids {
-                if features.background_closes.contains_key(&id) {
-                    continue;
-                }
-                if features
-                    .sessions
-                    .prepare_native_close(&id, Instant::now(), deadline, cx)
-                    .is_none()
-                {
-                    return Err("resident session preparation was refused".into());
-                }
-                work.keys.push(
+                committed: false,
+                log_phase: "preparation",
+                log_reason: "unknown",
+                extra: Vec::new(),
+            };
+            if let Some(features) = &self.selected
+                && targets.is_none_or(|targets| {
                     features
                         .sessions
                         .read()
-                        .backend_close_key(&id)
-                        .ok_or("resident session preparation identity unavailable")?,
-                );
+                        .typed_client_scope()
+                        .is_some_and(|(key, _)| targets.iter().any(|w| w.id == key.workspace))
+                })
+            {
+                let read = features.sessions.read();
+                let sessions = read
+                    .open_ids()
+                    .iter()
+                    .filter_map(|id| {
+                        read.observe_resource(id, cx, |resource| SessionCapture {
+                            id: id.clone(),
+                            summary: resource.summary().clone(),
+                            prompt: resource.drafts().prompt.clone(),
+                            displayed: resource.settings().and_then(|s| s.displayed()).cloned(),
+                        })
+                    })
+                    .collect();
+                let workspace = read
+                    .typed_client_scope()
+                    .ok_or_else(|| {
+                        safe_reason = CloseFailureReason::Unavailable;
+                        "selected session scope unavailable"
+                    })?
+                    .0
+                    .workspace
+                    .clone();
+                drop(read);
+                let panels = self.shell.read(cx).panel_preferences();
+                work.capture = Some(WorkspaceCapture {
+                    layout: WorkspaceLayoutCapture {
+                        workspace,
+                        dock: features.dock.capture(cx),
+                        expanded_paths: features.files.expanded_paths(cx),
+                        session_width: panels.session_width,
+                        session_visible: panels.session_visible,
+                        files_width: panels.workspace_width,
+                        files_visible: panels.workspace_visible,
+                    },
+                    sessions,
+                });
+                phase = ClosePhase::Files;
+                let (capture, job) = features.files.capture(cx)?;
+                let (send, receive) = mpsc::channel();
+                cx.background_executor()
+                    .spawn(async move {
+                        let _ = send.send(job.run());
+                    })
+                    .detach();
+                work.files = Some(capture);
+                work.drafts = Some(receive);
+                phase = ClosePhase::Sessions;
+                let ids = features.sessions.read().open_ids();
+                for id in ids {
+                    // Original background cleanup belongs to final resource
+                    // retirement, not this fresh native preparation barrier.
+                    if features.background_closes.contains_key(&id) {
+                        continue;
+                    }
+                    if features
+                        .sessions
+                        .prepare_native_close(&id, Instant::now(), deadline, cx)
+                        .is_none()
+                    {
+                        safe_reason = CloseFailureReason::Rejected;
+                        return Err("session preparation was refused".into());
+                    }
+                    work.keys
+                        .push(features.sessions.read().backend_close_key(&id).ok_or_else(
+                            || {
+                                safe_reason = CloseFailureReason::Unavailable;
+                                "session preparation identity unavailable"
+                            },
+                        )?);
+                }
             }
-        }
-        self.startup
-            .as_mut()
-            .and_then(|s| s.resources_mut())
-            .and_then(|s| s.resources.as_mut())
-            .ok_or("startup resources unavailable")?
-            .hold_close_admission(deadline)?;
-        Ok(work)
+            for (id, resident) in &self.residents {
+                if targets.is_some_and(|targets| !targets.iter().any(|w| &w.id == id)) {
+                    continue;
+                }
+                let features = &resident.features;
+                let capture = Self::capture_features(features, resident.panels, cx);
+                phase = ClosePhase::Files;
+                let (files, job) = features.files.capture(cx)?;
+                let (send, drafts) = mpsc::channel();
+                cx.background_executor()
+                    .spawn(async move {
+                        let _ = send.send(job.run());
+                    })
+                    .detach();
+                work.extra.push(ScopeCapture {
+                    capture: Some(capture),
+                    files: Some(files),
+                    drafts,
+                    receipts: None,
+                });
+                // Drop the controller observation before preparing any session.
+                // A for-loop temporary otherwise holds the Ref through its body.
+                phase = ClosePhase::Sessions;
+                let ids = features.sessions.read().open_ids();
+                for id in ids {
+                    if features.background_closes.contains_key(&id) {
+                        continue;
+                    }
+                    if features
+                        .sessions
+                        .prepare_native_close(&id, Instant::now(), deadline, cx)
+                        .is_none()
+                    {
+                        safe_reason = CloseFailureReason::Rejected;
+                        return Err("resident session preparation was refused".into());
+                    }
+                    work.keys
+                        .push(features.sessions.read().backend_close_key(&id).ok_or_else(
+                            || {
+                                safe_reason = CloseFailureReason::Unavailable;
+                                "resident session preparation identity unavailable"
+                            },
+                        )?);
+                }
+            }
+            phase = ClosePhase::Admission;
+            let resources = self
+                .startup
+                .as_mut()
+                .and_then(|s| s.resources_mut())
+                .and_then(|s| s.resources.as_mut())
+                .ok_or_else(|| {
+                    safe_reason = CloseFailureReason::Unavailable;
+                    "startup resources unavailable"
+                })?;
+            if let Err(error) = resources.hold_close_admission_classified(deadline) {
+                phase = error.phase();
+                safe_reason = error.reason();
+                return Err(error.into_detail());
+            }
+            Ok(work)
+        })();
+        result.map_err(|detail| CloseFailure::new(phase, safe_reason, detail))
     }
     pub(super) fn drive_native_close(
         &mut self,
@@ -537,12 +736,14 @@ where
         _: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<bool, (String, bool)> {
+        work.log_phase = "drafts";
         if work.receipts.is_none() {
             if let Some(receive) = &work.drafts {
                 match receive.try_recv() {
                     Ok(Ok(receipts)) => work.receipts = Some(receipts),
                     Ok(Err(error)) => return Err((error, work.committed)),
                     Err(mpsc::TryRecvError::Disconnected) => {
+                        work.log_reason = "disconnected";
                         return Err(("draft capture disconnected".into(), work.committed));
                     }
                     Err(mpsc::TryRecvError::Empty) => {}
@@ -557,6 +758,7 @@ where
                     Ok(Ok(receipts)) => scope.receipts = Some(receipts),
                     Ok(Err(error)) => return Err((error, work.committed)),
                     Err(mpsc::TryRecvError::Disconnected) => {
+                        work.log_reason = "disconnected";
                         return Err(("resident draft capture disconnected".into(), work.committed));
                     }
                     Err(mpsc::TryRecvError::Empty) => {}
@@ -564,11 +766,13 @@ where
             }
         }
         if Instant::now() >= work.deadline {
+            work.log_reason = "deadline_exceeded";
             return Err((
                 "native close preparation deadline exceeded".into(),
                 work.committed,
             ));
         }
+        work.log_phase = "sessions";
         let mut prepared = Vec::new();
         for features in self
             .selected
@@ -584,7 +788,10 @@ where
                     }
                     Some(
                         CloseDecisionStatus::Refused(error) | CloseDecisionStatus::Unknown(error),
-                    ) => return Err((error.to_string(), work.committed)),
+                    ) => {
+                        work.log_reason = CloseFailureReason::from_backend_code(error.code).label();
+                        return Err((error.to_string(), work.committed));
+                    }
                     _ => {}
                 }
             }
@@ -594,11 +801,13 @@ where
             && work.receipts.is_some()
             && work.extra.iter().all(|scope| scope.receipts.is_some())
         {
+            work.log_phase = "files";
             for scope in &work.extra {
                 if let Some(files) = &scope.files {
                     files.preflight(cx).map_err(|error| (error, false))?;
                 }
             }
+            work.log_phase = "persistence";
             for scope in &mut work.extra {
                 if let Some(capture) = scope.capture.take() {
                     self.startup
@@ -610,9 +819,11 @@ where
                         .map_err(|e| (e, false))?;
                 }
             }
+            work.log_phase = "files";
             if let Some(files) = &work.files {
                 files.preflight(cx).map_err(|error| (error, false))?;
             }
+            work.log_phase = "persistence";
             if let Some(capture) = work.capture.take() {
                 self.startup
                     .as_mut()
@@ -623,6 +834,7 @@ where
                     .map_err(|e| (e, false))?;
             }
             work.committed = true;
+            work.log_phase = "sessions";
             for (key, token, lease) in prepared {
                 if let Some(features) = self
                     .selected
@@ -633,7 +845,15 @@ where
                     features
                         .sessions
                         .commit_prepared_close(&key, &token, &lease, Instant::now(), cx)
-                        .map_err(|e| (format!("session commit refused: {e:?}"), true))?;
+                        .map_err(|e| {
+                            work.log_reason = match &e {
+                                minipi_ui_sessions::CommandFeedback::Busy => "busy",
+                                minipi_ui_sessions::CommandFeedback::Disconnected => "disconnected",
+                                minipi_ui_sessions::CommandFeedback::NotOpen => "unavailable",
+                                _ => "unknown",
+                            };
+                            (format!("session commit refused: {e:?}"), true)
+                        })?;
                 }
             }
         }
@@ -648,11 +868,17 @@ where
         })
     }
 }
-fn receive(receiver: &Receiver<Result<(), String>>) -> Option<Result<(), String>> {
+fn receive_classified(
+    receiver: &Receiver<Result<(), CloseFailure>>,
+) -> Option<Result<(), CloseFailure>> {
     match receiver.try_recv() {
         Ok(result) => Some(result),
         Err(mpsc::TryRecvError::Empty) => None,
-        Err(mpsc::TryRecvError::Disconnected) => Some(Err("native cleanup disconnected".into())),
+        Err(mpsc::TryRecvError::Disconnected) => Some(Err(CloseFailure::new(
+            ClosePhase::Retirement,
+            CloseFailureReason::Disconnected,
+            "native cleanup disconnected".into(),
+        ))),
     }
 }
 

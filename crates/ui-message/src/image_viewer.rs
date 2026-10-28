@@ -169,7 +169,7 @@ pub fn render(
                     area.h(VIEWER_UNKNOWN_PICTURE_HEIGHT)
                 })
                 .child(
-                    gpui_kit::img(viewer.image.clone())
+                    gpui_kit::img(crate::image_memory::full(viewer.image.clone()))
                         .size_full()
                         .object_fit(gpui_kit::ObjectFit::Contain)
                         // Corrupt bytes fall back to the same placeholder the

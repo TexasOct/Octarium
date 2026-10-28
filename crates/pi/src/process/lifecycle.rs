@@ -134,3 +134,34 @@ impl fmt::Display for RuntimeStopOutcome {
         }
     }
 }
+
+/// Startup phase metadata with unchanged original error presentation.
+#[derive(Debug)]
+pub struct RuntimeStartPhaseError {
+    pub phase: &'static str,
+    pub reason: &'static str,
+    error: anyhow::Error,
+}
+impl RuntimeStartPhaseError {
+    pub(crate) fn wrap(
+        error: anyhow::Error,
+        phase: &'static str,
+        reason: &'static str,
+    ) -> anyhow::Error {
+        anyhow::Error::new(Self {
+            phase,
+            reason,
+            error,
+        })
+    }
+}
+impl fmt::Display for RuntimeStartPhaseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.error, f)
+    }
+}
+impl std::error::Error for RuntimeStartPhaseError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.error.as_ref())
+    }
+}

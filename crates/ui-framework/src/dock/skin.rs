@@ -17,7 +17,7 @@ use gpui_kit::{
         dock::{
             AnyDrag, BasePanelView, DockArea, DockAreaRenderer, DockContext, DockPlacement,
             DockSkin, DragPanel, DropIndicator, NodeId, PaneRef, PanelHandle, PanelId, PanelState,
-            TabGroupContext, TabGroupRenderer, ToggleZoom,
+            TabGroupContext, TabGroupRenderer,
         },
         menu::{PopupMenu, PopupMenuItem},
     },
@@ -38,6 +38,7 @@ pub struct DockAction {
     label: SharedString,
     icon: IconName,
     invoke: Rc<Action>,
+    shortcut: Option<minipi_component::shortcuts::Shortcut>,
 }
 impl DockAction {
     pub fn new(
@@ -51,7 +52,24 @@ impl DockAction {
             label: label.into(),
             icon,
             invoke: Rc::new(invoke),
+            shortcut: None,
         }
+    }
+
+    pub fn with_shortcut(mut self, shortcut: minipi_component::shortcuts::Shortcut) -> Self {
+        self.shortcut = Some(shortcut);
+        self
+    }
+
+    fn menu_item(&self, target: NodeId) -> PopupMenuItem {
+        let invoke = self.invoke.clone();
+        minipi_component::menu::command_item(
+            format!("dock-command-{}", self.id),
+            self.label.clone(),
+            self.icon.clone(),
+            self.shortcut,
+        )
+        .on_click(move |_, window, cx| invoke(target, window, cx))
     }
 }
 struct Actions {
@@ -390,77 +408,85 @@ impl TabBar {
                 let tab = minipi_component::pane_tabs::themed_dock_tab(
                     visible_ix, selected, false, &tokens, cx,
                 );
-                tab.set_position(visible_ix + 1, visible.len())
-                    .child(panel_title(panel, window, cx))
-                    .on_click({
-                        let group = group.clone();
-                        move |_, window, cx| group.select_tab(ix, window, cx)
-                    })
-                    .when(!group.is_collapsed() && group.is_draggable(), |tab| {
-                        tab.when_some(group.drag_panel(ix, cx), |tab, drag| {
-                            let panel = (*panel).clone();
-                            tab.cursor_grab().on_drag(drag, move |drag, offset, _, cx| {
+                tab.group(minipi_component::pane_tabs::dock_hover_group(
+                    panel.view().entity_id(),
+                ))
+                .set_position(visible_ix + 1, visible.len())
+                .child(panel_title(panel, window, cx))
+                .on_click({
+                    let group = group.clone();
+                    move |_, window, cx| group.select_tab(ix, window, cx)
+                })
+                .when(!group.is_collapsed() && group.is_draggable(), |tab| {
+                    tab.when_some(group.drag_panel(ix, cx), |tab, drag| {
+                        let panel = (*panel).clone();
+                        tab.cursor_grab()
+                            .on_drag(drag, move |drag, offset, window, cx| {
                                 cx.stop_propagation();
                                 drag.set_drag_offset(offset);
-                                drag.set_preview_size(size(px(160.), px(32.)));
+                                drag.set_preview_size(size(
+                                    gpui_kit::rems(15.).to_pixels(window.rem_size()),
+                                    minipi_component::pane_tabs::PANE_ITEM_HEIGHT
+                                        .to_pixels(window.rem_size()),
+                                ));
                                 cx.new(|_| TabDragPreview {
                                     panel: panel.clone(),
                                 })
                             })
-                        })
                     })
-                    .when(!group.is_collapsed() && group.is_droppable(), |tab| {
-                        tab.drag_over::<DragPanel>(|style, _, _, cx| {
-                            style
-                                .border_l_2()
-                                .border_color(MaterialTokens::current(cx).focus)
-                        })
-                        .on_drop({
-                            let group = group.clone();
-                            move |drag: &DragPanel, window, cx| {
-                                group.drop_panel(drag.clone(), Some(ix), true, window, cx);
-                            }
-                        })
-                        .drag_over::<AnyDrag>(|style, _, _, cx| {
-                            style.bg(MaterialTokens::current(cx).primary_container)
-                        })
-                        .on_drop({
-                            let group = group.clone();
-                            move |item: &AnyDrag, window, cx| {
-                                group.drop_item(item.clone(), None, window, cx);
-                            }
-                        })
+                })
+                .when(!group.is_collapsed() && group.is_droppable(), |tab| {
+                    tab.drag_over::<DragPanel>(|style, _, _, cx| {
+                        style
+                            .border_l_2()
+                            .border_color(MaterialTokens::current(cx).focus)
                     })
-                    .context_menu({
-                        let panel = (*panel).clone();
+                    .on_drop({
                         let group = group.clone();
-                        let area = self.area.clone();
-                        move |menu, window, cx| {
-                            let menu = if let Some(handle) = PanelHandle::of(&panel) {
-                                handle.panel().dropdown_menu(menu, window, cx)
-                            } else {
-                                menu
-                            };
-                            let menu = split_menu(
-                                menu,
-                                area.clone(),
-                                panel.clone(),
-                                group.node(),
-                                group.panels().len() > 1,
-                                cx,
-                            );
-                            if let Some(close) = crate::panel::close_control(&panel, cx) {
-                                menu.separator().item(
-                                    PopupMenuItem::new(close.label)
-                                        .icon(IconName::Close)
-                                        .on_click(move |_, window, cx| (close.invoke)(window, cx)),
-                                )
-                            } else {
-                                menu
-                            }
+                        move |drag: &DragPanel, window, cx| {
+                            group.drop_panel(drag.clone(), Some(ix), true, window, cx);
                         }
                     })
-                    .into_any_element()
+                    .drag_over::<AnyDrag>(|style, _, _, cx| {
+                        style.bg(MaterialTokens::current(cx).primary_container)
+                    })
+                    .on_drop({
+                        let group = group.clone();
+                        move |item: &AnyDrag, window, cx| {
+                            group.drop_item(item.clone(), None, window, cx);
+                        }
+                    })
+                })
+                .context_menu({
+                    let panel = (*panel).clone();
+                    let group = group.clone();
+                    let area = self.area.clone();
+                    move |menu, window, cx| {
+                        let menu = if let Some(handle) = PanelHandle::of(&panel) {
+                            handle.panel().dropdown_menu(menu, window, cx)
+                        } else {
+                            menu
+                        };
+                        let menu = split_menu(
+                            menu,
+                            area.clone(),
+                            panel.clone(),
+                            group.node(),
+                            group.panels().len() > 1,
+                            cx,
+                        );
+                        if let Some(close) = crate::panel::close_control(&panel, cx) {
+                            menu.separator().item(
+                                PopupMenuItem::new(close.label)
+                                    .icon(IconName::Close)
+                                    .on_click(move |_, window, cx| (close.invoke)(window, cx)),
+                            )
+                        } else {
+                            menu
+                        }
+                    }
+                })
+                .into_any_element()
             })
             .collect::<Vec<_>>();
         let empty_space = div()
@@ -568,12 +594,13 @@ fn primary_action(group: &Rc<TabGroupContext>, actions: &DockActions) -> Option<
         (actions.primary.clone()?, actions.menu.clone())
     };
     let target = group.node();
-    let button = minipi_component::controls::quiet_action(action.id.clone())
-        .compact()
-        .flex_shrink_0()
-        .icon(action.icon.clone())
-        .tooltip(action.label.clone())
-        .accessibility_label(action.label.clone());
+    let button = minipi_component::controls::chrome_icon_action(
+        action.id.clone(),
+        action.icon.clone(),
+        action.label.clone(),
+    )
+    .size(minipi_component::pane_tabs::PANE_ITEM_HEIGHT)
+    .flex_shrink_0();
     if action.id.as_ref() != "new-session" {
         return Some(
             button
@@ -587,20 +614,11 @@ fn primary_action(group: &Rc<TabGroupContext>, actions: &DockActions) -> Option<
         .collect::<Vec<_>>();
     Some(
         button
-            .dropdown_menu(move |menu, _, _| {
-                let invoke = action.invoke.clone();
-                let mut menu = menu.item(
-                    PopupMenuItem::new(action.label.clone())
-                        .icon(action.icon.clone())
-                        .on_click(move |_, window, cx| invoke(target, window, cx)),
-                );
+            .dropdown_menu(move |menu, window, _| {
+                let mut menu = minipi_component::menu::command_menu(menu, window)
+                    .item(action.menu_item(target));
                 for action in &create_actions {
-                    let invoke = action.invoke.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new(action.label.clone())
-                            .icon(action.icon.clone())
-                            .on_click(move |_, window, cx| invoke(target, window, cx)),
-                    );
+                    menu = menu.item(action.menu_item(target));
                 }
                 menu
             })
@@ -623,10 +641,11 @@ fn toolbar(
     let zoomed = group.is_zoomed();
     let toolbar_zoom = control.is_some_and(|control| control.toolbar_visible());
     let menu_zoom = control.is_some_and(|control| control.menu_visible());
-    let panel = handle.map(|handle| handle.panel());
-    let close = group
+    let panel = group
         .active_panel()
-        .and_then(|panel| crate::panel::close_control(panel, cx));
+        .filter(|panel| crate::panel::has_group_menu(panel))
+        .and_then(PanelHandle::of)
+        .map(|handle| handle.panel());
     // Drop the configuration borrow before invoking any owner or panel callback.
     let (primary, menu_actions, options, zoom_label) = {
         let actions = actions.0.borrow();
@@ -653,79 +672,83 @@ fn toolbar(
         .when_some(
             handle.and_then(|handle| handle.toolbar_buttons(window, cx)),
             |bar, buttons| {
-                bar.children(
-                    buttons
-                        .into_iter()
-                        .map(|button| button.xsmall().ghost().tab_stop(false)),
-                )
+                bar.children(buttons.into_iter().map(|button| {
+                    button
+                        .with_size(gpui_kit::component::Size::Medium)
+                        .size(minipi_component::pane_tabs::PANE_ITEM_HEIGHT)
+                        .ghost()
+                        .tab_stop(false)
+                }))
             },
         )
         .when(zoomed || toolbar_zoom, |bar| {
             bar.child(
-                minipi_component::controls::button("zoom")
-                    .xsmall()
-                    .ghost()
-                    .tab_stop(false)
-                    .icon(if zoomed {
+                minipi_component::controls::chrome_icon_action(
+                    "zoom",
+                    if zoomed {
                         IconName::Minimize
                     } else {
                         IconName::Maximize
-                    })
-                    .tooltip(zoom_label.clone())
-                    .accessibility_label(zoom_label)
-                    .selected(zoomed)
-                    .on_click({
-                        let group = group.clone();
-                        move |_, window, cx| group.toggle_zoom(window, cx)
-                    }),
+                    },
+                    zoom_label.clone(),
+                )
+                .size(minipi_component::pane_tabs::PANE_ITEM_HEIGHT)
+                .tab_stop(false)
+                .selected(zoomed)
+                .on_click({
+                    let group = group.clone();
+                    move |_, window, cx| group.toggle_zoom(window, cx)
+                }),
             )
         })
         .child(
-            minipi_component::controls::button("framework-panel-menu")
-                .xsmall()
-                .ghost()
-                .tab_stop(false)
-                .icon(IconName::Ellipsis)
-                .tooltip(options.clone())
-                .accessibility_label(options)
-                .dropdown_menu_with_anchor(Anchor::TopRight, {
-                    let target = group.node();
-                    move |mut menu, window, cx| {
-                        for action in primary
-                            .iter()
-                            .filter(|action| action.id.as_ref() == "new-session")
-                            .chain(menu_actions.iter())
-                        {
-                            let invoke = action.invoke.clone();
-                            menu = menu.item(
-                                PopupMenuItem::new(action.label.clone())
-                                    .icon(action.icon.clone())
-                                    .on_click(move |_, window, cx| invoke(target, window, cx)),
-                            );
-                        }
-                        menu.when_some(panel.clone(), |menu, panel| {
-                            panel.dropdown_menu(menu, window, cx)
-                        })
-                        .separator()
-                        .menu_with_icon_and_disabled(
+            minipi_component::controls::chrome_icon_action(
+                "framework-panel-menu",
+                IconName::Ellipsis,
+                options.clone(),
+            )
+            .size(minipi_component::pane_tabs::PANE_ITEM_HEIGHT)
+            .dropdown_menu_with_anchor(Anchor::TopRight, {
+                let target = group.node();
+                let group = group.clone();
+                move |menu, window, cx| {
+                    let mut menu = minipi_component::menu::command_menu(menu, window);
+                    for action in primary
+                        .iter()
+                        .filter(|action| action.id.as_ref() == "new-session")
+                        .chain(menu_actions.iter())
+                    {
+                        menu = menu.item(action.menu_item(target));
+                    }
+                    // Each feature decides whether its commands belong here.
+                    // Sessions keep Rename in the tab context menu only.
+                    menu.when_some(panel.clone(), |menu, panel| {
+                        panel.dropdown_menu(menu, window, cx)
+                    })
+                    .separator()
+                    .item(
+                        minipi_component::menu::command_item(
+                            "dock-command-zoom",
                             menu_zoom_label.clone(),
                             if zoomed {
                                 IconName::Minimize
                             } else {
                                 IconName::Maximize
                             },
-                            Box::new(ToggleZoom),
-                            !menu_zoom,
+                            None,
                         )
-                        .when_some(close.clone(), |menu, close| {
-                            menu.separator().item(
-                                PopupMenuItem::new(close.label)
-                                    .icon(IconName::Close)
-                                    .on_click(move |_, window, cx| (close.invoke)(window, cx)),
-                            )
-                        })
-                    }
-                }),
+                        .disabled(!menu_zoom)
+                        .on_click({
+                            let group = group.clone();
+                            move |_, window, cx| {
+                                if menu_zoom {
+                                    group.toggle_zoom(window, cx);
+                                }
+                            }
+                        }),
+                    )
+                }
+            }),
         )
 }
 struct TabDragPreview {
@@ -735,8 +758,8 @@ impl Render for TabDragPreview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = MaterialTokens::current(cx);
         div()
-            .w(px(160.))
-            .h(px(32.))
+            .w(gpui_kit::rems(15.))
+            .h(minipi_component::pane_tabs::PANE_ITEM_HEIGHT)
             .h_flex()
             .items_center()
             .px(theme::spacing::SM)
@@ -744,7 +767,8 @@ impl Render for TabDragPreview {
             .overflow_hidden()
             .bg(tokens.primary_container)
             .text_color(tokens.on_primary_container)
-            .text_size(theme::typography::LABEL_MEDIUM.size)
+            .text_size(theme::typography::DOCK_TITLE.size)
+            .line_height(theme::typography::DOCK_TITLE.line_height)
             .opacity(0.9)
             .child(panel_title(&self.panel, window, cx))
     }

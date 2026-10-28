@@ -1,18 +1,19 @@
 //! Syntax page leaves: theme fields, the retained preview and the resource inventory.
 //!
 //! The page follows the design's `.settings-section`: a heading and hint, two
-//! theme selects, the sample preview, the follow-the-appearance hint and the
-//! flat "languages & themes" resource block. Only the heading of that block
+//! theme selects, the static sample preview, the follow-the-appearance hint and
+//! the inset "languages & themes" resource block. Only the heading of that block
 //! carries an id the tests own (`syntax-settings-panel`); the copy around it
 //! describes the real accepted inventory instead of design-only placeholders.
 use std::rc::Rc;
 
 use gpui_kit::{
-    AppContext as _, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    AppContext as _, Context, Div, HighlightStyle, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, StatefulInteractiveElement as _, Styled as _, StyledText,
+    TestSupportExt as _, Window,
     assets::IconName,
-    base::input::EditorState,
-    component::{Icon, StyledExt as _, input::Editor},
+    base::input::{EditorState, HighlightStyleResolver},
+    component::{Icon, StyledExt as _},
     div,
     prelude::FluentBuilder as _,
     px,
@@ -27,10 +28,25 @@ use crate::SettingsIntent;
 
 /// The retained preview's file identity and caption name.
 const PREVIEW_FILE: &str = "hello.rs";
-/// The sample the design fixes: five highlighted lines at 13 px / 26 px.
-const SAMPLE_CODE: &str = "// A small beginning\nfn main() {\n    let message = \"Hello, MiniPi\";\n    println!(\"{}\", message);\n}\n";
-/// A 40 px caption above five 26 px code lines.
-const SAMPLE_HEIGHT: Pixels = px(210.);
+/// Five complete lines, with no trailing empty line or editor chrome.
+const SAMPLE_CODE: &str = "// A small beginning\nfn main() {\n    let message = \"Hello, MiniPi\";\n    println!(\"{}\", message);\n}";
+
+// Syntect supplies resolved styles; no semantic-name lookup is needed.
+struct PreviewStyleResolver;
+impl HighlightStyleResolver for PreviewStyleResolver {
+    fn style(&self, _: &str) -> Option<HighlightStyle> {
+        None
+    }
+}
+
+/// The same resolved ranges feed the static text and the resource regressions.
+pub(super) fn preview_styles(
+    binding: &EditorSyntax,
+) -> Vec<(std::ops::Range<usize>, HighlightStyle)> {
+    binding.factory()("source.rust")
+        .map(|highlighter| highlighter.styles(&(0..SAMPLE_CODE.len()), &PreviewStyleResolver))
+        .unwrap_or_default()
+}
 /// Below this width the two theme fields stack, as the design's 760 px breakpoint does.
 const FIELDS_BREAKPOINT: Pixels = px(760.);
 
@@ -98,7 +114,7 @@ pub(super) fn page(
             .test_support()
             .v_flex()
             .gap(theme::spacing::XS)
-            .pb(px(20.))
+            .pb(theme::spacing::LG)
             .child(
                 div()
                     .id("settings-syntax-title")
@@ -112,8 +128,8 @@ pub(super) fn page(
             )
             .child(
                 div()
-                    .text_size(px(13.))
-                    .line_height(px(18.))
+                    .text_size(theme::typography::BODY_SMALL.size)
+                    .line_height(theme::typography::BODY_SMALL.line_height)
                     .text_color(tokens.on_surface_variant)
                     .child(introduction),
             ),
@@ -269,6 +285,9 @@ pub(super) fn page(
             editor.set_highlighter_factory(binding.factory(), cx);
             editor
         });
+        // The entity owns parsing/refresh only. Do not mount its interactive
+        // Editor: readonly editors still consume wheel and keyboard scrolling.
+        view.preview_observer = Some(cx.observe(&editor, |_, _, cx| cx.notify()));
         view.preview = Some((editor, binding));
     }
     let key = (
@@ -280,13 +299,13 @@ pub(super) fn page(
         .id("settings-syntax-preview")
         .test_support()
         .w_full()
-        .h(SAMPLE_HEIGHT)
+        // Five fixed code lines plus their inset and the caption. Relative
+        // metrics keep the entire sample visible when interface text grows.
+        .h(gpui_kit::rems(14.5))
         .flex_none()
         .v_flex()
         .overflow_hidden()
-        .rounded(theme::shape::ROW)
-        .border_1()
-        .border_color(tokens.outline)
+        .rounded(theme::shape::INPUT)
         .child(
             div()
                 .id("settings-syntax-preview-caption")
@@ -295,12 +314,14 @@ pub(super) fn page(
                 .items_center()
                 .justify_between()
                 .gap(theme::spacing::MD)
-                .px(theme::spacing::LG)
-                .py(theme::spacing::MD)
-                .bg(tokens.surface_container_low)
+                .h_10()
+                .flex_none()
+                .px_4()
+                .bg(tokens.surface_container_high)
+                .rounded_t(theme::shape::INPUT)
                 .whitespace_nowrap()
-                .text_size(px(12.))
-                .line_height(theme::typography::LABEL_SMALL.line_height)
+                .text_size(theme::typography::CHROME_SECONDARY.size)
+                .line_height(theme::typography::CHROME_SECONDARY.line_height)
                 .text_color(tokens.on_surface_variant)
                 .child(
                     div()
@@ -308,8 +329,9 @@ pub(super) fn page(
                         .test_support()
                         .h_flex()
                         .items_center()
-                        .gap(px(6.))
-                        .child(Icon::new(IconName::File).size(px(13.)))
+                        .gap_2()
+                        .flex_none()
+                        .child(Icon::new(IconName::File).size_3())
                         .child(PREVIEW_FILE),
                 )
                 .child(
@@ -336,20 +358,26 @@ pub(super) fn page(
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .p(theme::spacing::MD)
+                .px_4()
+                .py_3()
+                .overflow_hidden()
+                .rounded_b(theme::shape::INPUT)
+                .font_family(theme::fonts::family(theme::fonts::FontTarget::File, cx))
+                .text_size(theme::typography::FILE_TREE_LABEL.size)
+                .line_height(gpui_kit::rems(1.8))
+                .whitespace_nowrap()
+                .bg(tokens.surface_container)
                 .when_some(background, |body, background| body.bg(background))
+                .role(gpui_kit::Role::Label)
+                .aria_label(preview_label)
                 .child(
-                    Editor::new(editor)
-                        .font_family(theme::fonts::family(theme::fonts::FontTarget::File, cx))
-                        .readonly(true)
-                        .appearance(false)
-                        .when_some(background, |editor, background| editor.bg(background))
-                        .bordered(false)
-                        .rounded(theme::shape::ROW)
-                        .text_size(px(13.))
-                        .line_height(px(26.))
-                        .size_full()
-                        .aria_label(preview_label),
+                    div()
+                        .id("settings-syntax-preview-text")
+                        .test_support()
+                        .aria_label(SAMPLE_CODE)
+                        .child(
+                            StyledText::new(SAMPLE_CODE).with_highlights(preview_styles(binding)),
+                        ),
                 ),
         );
     }
@@ -360,7 +388,10 @@ pub(super) fn page(
         .w_full()
         .min_w_0()
         .v_flex()
-        .pt(theme::spacing::XL)
+        .mt(theme::spacing::XL)
+        .p_4()
+        .rounded(theme::shape::INPUT)
+        .bg(tokens.surface_container_low)
         .child(
             div()
                 .h_flex()
@@ -372,8 +403,8 @@ pub(super) fn page(
                         .test_support()
                         .role(gpui_kit::Role::Heading)
                         .aria_label(resources_heading.clone())
-                        .text_size(px(13.))
-                        .line_height(theme::typography::LABEL_SMALL.line_height)
+                        .text_size(theme::typography::FIELD_LABEL.size)
+                        .line_height(theme::typography::FIELD_LABEL.line_height)
                         .font_medium()
                         .child(resources_heading),
                 )
@@ -381,12 +412,8 @@ pub(super) fn page(
                     div()
                         .id("syntax-resources-badge")
                         .test_support()
-                        .px(px(6.))
-                        .py(px(2.))
-                        .rounded(theme::shape::BADGE)
-                        .bg(tokens.surface_container_low)
-                        .text_size(px(10.))
-                        .line_height(px(14.))
+                        .text_size(theme::typography::LABEL_SMALL.size)
+                        .line_height(theme::typography::LABEL_SMALL.line_height)
                         .text_color(tokens.on_surface_variant)
                         .child(bundled),
                 ),
@@ -455,8 +482,8 @@ pub(super) fn page(
                 .test_support()
                 .pt(theme::spacing::SM)
                 .font_family(mono.clone())
-                .text_size(px(11.))
-                .line_height(px(20.))
+                .text_size(theme::typography::LABEL_SMALL.size)
+                .line_height(theme::typography::BODY_SMALL.line_height)
                 .text_color(tokens.on_surface_variant)
                 // Grammar and theme extensions are technical literals, so they
                 // read the same in every locale.
@@ -470,8 +497,8 @@ pub(super) fn page(
                 .min_w_0()
                 .pt(theme::spacing::SM)
                 .font_family(mono)
-                .text_size(px(11.))
-                .line_height(px(20.))
+                .text_size(theme::typography::LABEL_SMALL.size)
+                .line_height(theme::typography::BODY_SMALL.line_height)
                 .text_color(tokens.on_surface_variant)
                 .whitespace_nowrap()
                 .overflow_hidden()

@@ -19,6 +19,7 @@ fn batch(h: &mut Harness, total: usize) -> (Vec<String>, Arc<std::sync::atomic::
     }));
     let events: Vec<_> = (0..total)
         .map(|index| RuntimeEvent {
+            observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
             session_id: id.clone(),
             generation,
             kind: RuntimeEventKind::Record(crate::pi::protocol::DecodedRecord::Event(Box::new(

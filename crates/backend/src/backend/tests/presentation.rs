@@ -92,6 +92,7 @@ fn preparation_observation_keeps_a_stale_close_until_actual_cancellation() {
         panic!("real close preparation");
     };
     h.trace.lock().unwrap().events.push(RuntimeEvent {
+        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
         session_id: key.session.clone(),
         generation: lease.generation,
         kind: crate::pi::runtime::RuntimeEventKind::Exited { code: None },

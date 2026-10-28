@@ -9,7 +9,7 @@ use crate::{
         TimelineMarker, TimelineSource, UnknownTimelineItem,
         session::message::{
             ContentBlock, ExtensionNotificationLevel, MessageDelta, MessageRole, MessageVisibility,
-            NormalizedMessage,
+            NormalizedMessage, PayloadCoverage,
         },
     },
     panel::stream::presentation as projection,
@@ -181,7 +181,10 @@ fn empty_tool_result_displays_its_error_message_and_failed_state() {
     let mut p = Presentation::default();
     p.update(&r, |_, _| true);
     assert_eq!(pairs(&p), 1);
-    assert!(recovered(&p).ends_with("\tfile unavailable\n"));
+    assert!(matches!(&p.rows[0].body, DisplayBody::Information(info)
+        if info.sections.iter().filter(|section| section.kind == SectionKind::Output)
+            .flat_map(|section| &section.contents).any(|content| content.text.as_ref() == "\tfile unavailable\n")));
+    // Source inspection may follow Output; it must not become the error body.
     assert!(matches!(&p.rows[0].body, DisplayBody::Information(info)
         if info.state == Some(crate::domain::ActivityState::Failed)));
 }
@@ -440,6 +443,7 @@ fn every_nonoperation_kind_is_a_boundary_even_inside_a_message() {
             origin: DiagnosticOrigin::Unspecified,
         },
         TimelineItem::Unknown(UnknownTimelineItem {
+            source_entry_id: None,
             label: "raw".into(),
             raw: json!({}),
             source: TimelineSource::Live,
@@ -477,7 +481,7 @@ fn every_nonoperation_kind_is_a_boundary_even_inside_a_message() {
         .blocks
         .push(ContentBlock::Text("intervening prose".into()));
     mixed.blocks.extend(match call("b") {
-        TimelineItem::Message(m) => m.blocks,
+        TimelineItem::Message(m) => m.blocks.clone(),
         _ => unreachable!(),
     });
     let r = resource(vec![TimelineItem::Message(mixed), result("a"), result("b")]);
@@ -1379,6 +1383,9 @@ fn unproven_envelope_renders_primary_once_and_suppresses_secondary_details() {
             raw.clone(),
         );
         message.details = Some(json!({"secondary": "metadata"}));
+        // A source adapter supplies this proof; the renderer does not infer it
+        // from unfamiliar JSON keys. Pi adapter correspondence has its own tests.
+        message.coverage = PayloadCoverage::source_envelope();
         let r = resource(vec![TimelineItem::Message(message)]);
         let mut p = Presentation::default();
         p.update(&r, |_, _| true);

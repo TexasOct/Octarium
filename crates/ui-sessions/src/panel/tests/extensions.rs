@@ -302,19 +302,17 @@ fn status_widgets_model_and_thinking_render_on_the_panel(cx: &mut TestAppContext
                 placement: None,
             },
         );
-        conversation.activities.insert(
-            "bg-1".into(),
-            ActivityItem {
-                id: "bg-1".into(),
-                label: "Background run".into(),
-                kind: ActivityKind::BackgroundTask,
-                state: ActivityState::Running,
-                external_id: Some("task-1234567890abcdef".into()),
-                source_tool_call_id: None,
-                latest: Some(json!({ "status": "running" })),
-                history_derived: false,
-            },
-        );
+        conversation.activities.insert("bg-1".into(), {
+            let mut activity = ActivityItem::new(
+                "bg-1".into(),
+                "Background run".into(),
+                ActivityKind::BackgroundTask,
+                ActivityState::Running,
+                Some(json!({ "status": "running" })),
+            );
+            activity.external_id = Some("task-1234567890abcdef".into());
+            activity
+        });
         conversation.phase = ConversationPhase::Streaming;
         backend.set_runtime_state(RuntimeState::Running);
     }

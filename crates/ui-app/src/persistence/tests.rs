@@ -5,6 +5,7 @@ use std::{
 };
 
 use super::{CloseFlushOutcome, finalize_close_writers, spawn_writer_retirement};
+use crate::client::CloseFailureReason;
 
 struct RetirementWindow;
 
@@ -57,6 +58,7 @@ fn detached_cleanup_joins_both_real_threads_after_window_and_delivery_disappear(
             }
             (
                 Some(CloseFlushOutcome::Failed {
+                    failure_reason: CloseFailureReason::DeadlineExceeded,
                     reason: "original deadline expired".into(),
                 }),
                 retired,
@@ -72,6 +74,7 @@ fn detached_cleanup_joins_both_real_threads_after_window_and_delivery_disappear(
             assert_eq!(
                 outcome.try_recv().unwrap(),
                 CloseFlushOutcome::Failed {
+                    failure_reason: CloseFailureReason::DeadlineExceeded,
                     reason: "original deadline expired".into()
                 }
             );
@@ -134,6 +137,7 @@ fn two_blocked_writers_share_one_total_deadline_and_report_both_failures() {
                     .is_err()
             );
             CloseFlushOutcome::Failed {
+                failure_reason: CloseFailureReason::DeadlineExceeded,
                 reason: "metadata timed out".into(),
             }
         },
@@ -141,8 +145,53 @@ fn two_blocked_writers_share_one_total_deadline_and_report_both_failures() {
     assert_eq!(
         result,
         CloseFlushOutcome::Failed {
+            failure_reason: CloseFailureReason::Unknown,
             reason: "client timed out; metadata timed out".into()
         }
     );
     assert!(started.elapsed() < Duration::from_millis(200));
+}
+
+#[test]
+fn close_failure_labels_keep_known_owner_codes_and_opaque_adapters_unknown() {
+    use crate::client::{CloseFailureReason as Reason, ClosePhase};
+    for (code, reason) in [
+        (
+            minipi_api::ErrorCode::DeadlineExceeded,
+            Reason::DeadlineExceeded,
+        ),
+        (minipi_api::ErrorCode::WorkerFailed, Reason::WorkerFailed),
+        (minipi_api::ErrorCode::Busy, Reason::Busy),
+        (minipi_api::ErrorCode::Closed, Reason::Closed),
+        (
+            minipi_api::ErrorCode::PartialTeardown,
+            Reason::PartialTeardown,
+        ),
+        (minipi_api::ErrorCode::StaleRevision, Reason::Superseded),
+        (minipi_api::ErrorCode::ReadFailed, Reason::ReadFailed),
+        (minipi_api::ErrorCode::WriteFailed, Reason::WriteFailed),
+        (minipi_api::ErrorCode::Rejected, Reason::Rejected),
+        (minipi_api::ErrorCode::UnknownOutcome, Reason::Unknown),
+    ] {
+        assert_eq!(Reason::from_backend_code(code), reason);
+    }
+    for spec in [
+        &crate::instrumentation::CLOSE_REFUSED,
+        &crate::instrumentation::CLOSE_FAILED,
+    ] {
+        for phase in [
+            ClosePhase::Preparation,
+            ClosePhase::Admission,
+            ClosePhase::Files,
+            ClosePhase::Sessions,
+            ClosePhase::Publication,
+            ClosePhase::Terminals,
+            ClosePhase::Owner,
+            ClosePhase::Writers,
+            ClosePhase::Retirement,
+        ] {
+            let _ = phase.label();
+            assert!(spec.validate().is_ok());
+        }
+    }
 }

@@ -137,6 +137,7 @@ fn check_markdown_file_host_lifecycle(
         label: "Open file".into(),
         open,
         anchor: None,
+        images: None,
     };
     let captured = Rc::new(RefCell::new(None));
     let capture = captured.clone();

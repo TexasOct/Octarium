@@ -54,6 +54,24 @@ implementation in `controller/authority/close.rs`.
 | Queue/status presentation | [panel/queue.rs](src/panel/queue.rs), [panel/activity.rs](src/panel/activity.rs): queue cards and session status; exact actions return through controller sinks | [Queue control](../../docs/spec/sessions/queue-control-contract.md), [Dock status](../../docs/spec/sessions/session-stream-controls-contract.md#session-status-in-dock-tabs) |
 | Generic host registration | [host.rs](src/host.rs): session PanelKey, codec and retained panel registration | [Dock snapshot](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
 
+The model popup composes the shared `minipi_component::search::PopupSearch`
+with a non-searchable stock List. The panel retains query/list entities, filters
+through its delegate and preserves the query on locale/catalog refresh. The
+search field uses an inset rounded frame rather than List's fixed bottom-divider
+input. Its 24rem popup width clamps to the viewport and scales with the interface.
+[Search-field tests](src/panel/tests/settings/search_field.rs) cover adoption and
+retained-query geometry; the other settings tests keep original commit/focus rules.
+
+Attachment import reads/validation/conversion use a process-wide FIFO admission
+pool with two worker slots (`panel/attachments/import.rs`). Each `ImportJob` owns
+its cancellable waiter: removal, obsolete retained previews and panel release
+cancel queued work and signal running work at stage boundaries. A synchronous
+codec keeps its permit until it returns; it is not forcibly interrupted. Slot
+transfers and selection-order commits retain the composer contract. Import slots
+are separate from Message's display-decoder budget; queued clipboard bytes and
+already accepted draft payloads are not a global byte-bounded cache. Coverage:
+`panel/attachments/import/tests.rs` and `panel/attachments/tests.rs`.
+
 Session feedback banners stay local to the retained `SessionPanel` and disappear
 after five seconds. Every new notice, including a repeated message, restarts the
 deadline; an explicit clear or panel drop cancels it. Expiry also runs for inactive

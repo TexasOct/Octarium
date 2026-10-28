@@ -60,4 +60,5 @@ fn context_tokens_prefer_the_prompt_over_total() {
     assert_eq!(context_tokens_from_usage(&json!({"role": "user"})), None);
 }
 
+mod sharing;
 mod tool_timing;

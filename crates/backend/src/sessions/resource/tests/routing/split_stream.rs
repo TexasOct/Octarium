@@ -36,6 +36,7 @@ fn original_split_stream_sequence_requires_each_canonical_applied_disposition() 
         ] {
             assert!(matches!(
                 resource.route_runtime_event(RuntimeEvent {
+                    observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
                     session_id: ids[index].clone(),
                     generation: 1,
                     kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(event))),
@@ -47,6 +48,7 @@ fn original_split_stream_sequence_requires_each_canonical_applied_disposition() 
     for (index, resource) in resources.iter_mut().enumerate() {
         assert!(matches!(
             resource.route_runtime_event(RuntimeEvent {
+                observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
                 session_id: ids[index].clone(),
                 generation: 1,
                 kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(

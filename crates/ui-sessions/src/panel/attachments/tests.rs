@@ -137,6 +137,7 @@ fn held_import(
             retained: None,
             error: None,
             loaded: None,
+            _work: None,
         });
         cx.spawn(async move |weak, cx| {
             let loaded = std::future::poll_fn(|context| {
@@ -305,6 +306,69 @@ fn explicit_queue_switch_does_not_retarget_a_held_import(cx: &mut TestAppContext
         assert!(r.draft_images(DraftMode::FollowUp).is_empty());
         assert!(r.draft_images(DraftMode::Prompt).is_empty());
     });
+}
+
+#[gpui_kit::test]
+fn removing_a_queued_preview_releases_payload_without_running_the_loader(cx: &mut TestAppContext) {
+    let pool = super::import::Pool::shared();
+    let held = pool.hold_capacity();
+    let (resource, panel, cx) = setup(cx, 0);
+    let payload = loaded(A).payload;
+    let weak = std::sync::Arc::downgrade(&payload.data);
+    resource.update(cx, |resource, _| {
+        resource.set_draft_images(DraftMode::Prompt, vec![payload])
+    });
+    panel.update(cx, |panel, cx| panel.sync_attachment_previews(cx));
+    cx.run_until_parked();
+    assert_eq!(pool.waiting_count(), 1);
+    assert!(weak.upgrade().is_some());
+    resource.update(cx, |resource, _| {
+        resource.set_draft_images(DraftMode::Prompt, vec![])
+    });
+    panel.update(cx, |panel, cx| panel.sync_attachment_previews(cx));
+    cx.run_until_parked();
+    assert_eq!(pool.waiting_count(), 0);
+    assert!(weak.upgrade().is_none());
+    drop(held);
+    cx.run_until_parked();
+    assert!(resource.read_with(cx, |resource, _| {
+        resource.draft_images(DraftMode::Prompt).is_empty()
+    }));
+    assert!(panel.read_with(cx, |panel, _| {
+        panel.composer_state.attachments.previews.is_empty()
+    }));
+}
+
+#[gpui_kit::test]
+fn closing_a_panel_cancels_queued_import_and_releases_its_source(cx: &mut TestAppContext) {
+    let pool = super::import::Pool::shared();
+    let held = pool.hold_capacity();
+    let (root, _, panel, cx) = crate::panel::tests::setup_with_root(cx, 0);
+    let payload = loaded(A).payload;
+    let source = std::sync::Arc::downgrade(&payload.data);
+    panel.update(cx, |panel, cx| {
+        panel.start_image_job(
+            DraftSlot::Prompt,
+            ImageSource::Retained(payload),
+            "held".into(),
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    assert_eq!(pool.waiting_count(), 1);
+    let weak = panel.downgrade();
+    root.update(cx, |root, cx| {
+        root.panel = None;
+        cx.notify();
+    });
+    cx.update(|window, cx| window.render_frame(cx));
+    cx.update(|_, _| drop(panel));
+    cx.run_until_parked();
+    assert!(weak.upgrade().is_none());
+    assert!(source.upgrade().is_none());
+    assert_eq!(pool.waiting_count(), 0);
+    drop(held);
+    cx.run_until_parked();
 }
 
 #[test]

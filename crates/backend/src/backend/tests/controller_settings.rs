@@ -68,6 +68,7 @@ fn response_event(
     error: Option<&str>,
 ) -> RuntimeEvent {
     RuntimeEvent {
+        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
         session_id: key.session.clone(),
         generation: generation(h, key),
         kind: RuntimeEventKind::Record(DecodedRecord::Response(RpcResponse {
@@ -258,6 +259,7 @@ fn replaced_bootstrap_context_and_retired_generation_refuse_stale_reads() {
             .has_settings_read(&key.session, &request, context)
     );
     let exit = RuntimeEvent {
+        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
         session_id: key.session.clone(),
         generation: old.0,
         kind: RuntimeEventKind::Exited { code: Some(1) },
@@ -270,6 +272,7 @@ fn replaced_bootstrap_context_and_retired_generation_refuse_stale_reads() {
             .is_none()
     );
     let event = RuntimeEvent {
+        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
         session_id: key.session.clone(),
         generation: old.0,
         kind: RuntimeEventKind::Record(DecodedRecord::Response(RpcResponse {
@@ -538,6 +541,7 @@ fn late_startup_state_and_old_levels_cannot_replace_model_default() {
     );
     let old_levels = h.issued("get_available_thinking_levels");
     let event = RuntimeEvent {
+        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
         session_id: a.session.clone(),
         generation: generation(&h, &a),
         kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(
@@ -1019,6 +1023,7 @@ fn registered_provider_failure_allows_model_change_before_agent_settled() {
     route(
         &mut h,
         RuntimeEvent {
+            observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
             session_id: key.session.clone(),
             generation: live,
             kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(PiEvent::AgentStart))),
@@ -1027,6 +1032,7 @@ fn registered_provider_failure_allows_model_change_before_agent_settled() {
     route(
         &mut h,
         RuntimeEvent {
+            observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
             session_id: key.session.clone(),
             generation: live,
             kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(PiEvent::MessageEnd {
@@ -1048,6 +1054,7 @@ fn registered_provider_failure_allows_model_change_before_agent_settled() {
     route(
         &mut h,
         RuntimeEvent {
+            observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
             session_id: key.session.clone(),
             generation: live,
             kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(PiEvent::AgentSettled))),

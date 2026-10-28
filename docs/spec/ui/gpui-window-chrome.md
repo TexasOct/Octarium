@@ -13,7 +13,7 @@ locked dependency source again before changing these APIs after an upgrade.
 
 ## Window and placement contract
 
-- `app_window_options()` uses `gpui_kit::component::TitleBar::window_options()` on macOS and Windows, and `WindowOptions::default()` elsewhere. The former hides the native title-bar background and enables app-owned movement on macOS. On macOS it also overrides `traffic_light_position` so the three window buttons share the pane header's control-row centre line. `TitleBar::window_options` passes y = 9, which centres them on a platform title bar; this app's header is taller, so the origin becomes `centre - 10` because AppKit's standard window-button frame is 20 pt tall. Keep `MACOS_TRAFFIC_LIGHT_X` at the kit's 9 and change only the vertical origin when the header geometry changes.
+- `app_window_options()` uses `gpui_kit::component::TitleBar::window_options()` on macOS and Windows, and `WindowOptions::default()` elsewhere. The former hides the native title-bar background and enables app-owned movement on macOS. On macOS it also overrides `traffic_light_position` so the three window buttons share the native band's usable control-row centre line, excluding its bottom hairline. The vertical origin is `centre - 10` because AppKit's standard window-button frame is 20 pt tall. Keep `MACOS_TRAFFIC_LIGHT_X` at the kit's 9 and derive the vertical origin from the native band when its geometry changes.
 - The whole-window 42 px top band contains the MiniPi brand, left drawer toggle, real project/workspace context, dedicated flexible drag region and right drawer toggle. Dock tab bands and the right drawer heading remain below it in their own resizable columns; do not duplicate the production Dock strip. Both drawer toggles stay available when their drawer is closed. Reserve the macOS traffic-light inset outside fullscreen regardless of navigator visibility.
 - Keep the macOS traffic-light inset clear of application controls. Errors float as the shell toast stack in the window's bottom-right corner (see [UI module guidelines](ui-module-guidelines.md)); never insert a banner above these headers, and render only the derived background-input notice below the Conversation header.
 - Only the dedicated flexible spacer in the whole-window top band is a window-drag region. There is one, `conversation-window-drag-region`. The right drawer is a continuous resizable column below its own heading. Do not mark the menu, a whole header, button, resize handle, text input, or session row as draggable chrome.
@@ -67,6 +67,11 @@ columns begin directly below it without an extra card gutter or top step. Dock
 tab bands and the drawer heading own their lower control rows and fine boundaries.
 Keep the native traffic-light positioning relation; the browser's frame or band
 height is not a replacement for the platform contract.
+
+Centre the brand, project/workspace labels and both drawer toggles in the usable
+native row above the single bottom hairline. They have symmetric vertical
+clearance within that row; do not add a one-sided top step. The native band stays
+42px and the Dock's independently scaled height does not move its centre line.
 
 The navigator uses compact project headings and workspace rows with stable icon,
 label and trailing-action lanes. Active workspaces use accent selection; the

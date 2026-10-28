@@ -94,7 +94,8 @@ impl RuntimeAdapter for Recording {
         trace.issued += 1;
         let issued = format!("recorded-{}", trace.issued);
         trace.effects.push((id.clone(), generation, issued.clone()));
-        trace.frames.push_back(RuntimeEvent { session_id: id.clone(), generation, kind: RuntimeEventKind::Record(decode_record(serde_json::json!({"type":"response","id":issued,"command":command["type"],"success":true,"data":{"steering":[],"followUp":[]}}))) });
+        trace.frames.push_back(RuntimeEvent { observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+session_id: id.clone(), generation, kind: RuntimeEventKind::Record(decode_record(serde_json::json!({"type":"response","id":issued,"command":command["type"],"success":true,"data":{"steering":[],"followUp":[]}}))) });
         Ok(issued)
     }
     fn extension_response_typed(

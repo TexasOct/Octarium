@@ -199,15 +199,15 @@ fn production_dock_band_aligns_with_files_and_subagents_drawer(cx: &mut TestAppC
                             }
                             assert_eq!(band.top(), drawer.top(), "rem={rem} width={width}");
                             assert_eq!(band.bottom(), drawer.bottom(), "rem={rem} width={width}");
-                            assert_eq!(tab.size.height, px(rem * 1.75));
+                            assert_eq!(tab.size.height, px(rem * 2.));
                             assert!(tab.size.height < tier.size.height);
                             assert!((tab.center().y - tier.center().y).abs() <= px(0.5));
                             assert_eq!(toolbar.size.height, tier.size.height);
                             assert!((toolbar.center().y - tab.center().y).abs() <= px(0.5));
                             assert!(toolbar.top() < tab.top());
                             assert!(toolbar.bottom() > tab.bottom());
-                            assert_eq!(band.size.height, px(rem * 2.5 + 1.));
-                            assert_eq!(action.size.height, px(rem * 1.5));
+                            assert_eq!(band.size.height, px(rem * 3. + 1.));
+                            assert_eq!(action.size.height, px(rem * 2.));
                             assert!(
                                 action.top() >= tab.top() && action.bottom() <= tab.bottom(),
                                 "toolbar {action:?}, tab {tab:?}"

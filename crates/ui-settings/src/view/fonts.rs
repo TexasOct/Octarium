@@ -124,6 +124,7 @@ pub(super) fn page(
                                 .child(
                                     div()
                                         .text_size(theme::typography::FIELD_LABEL.size)
+                                        .line_height(theme::typography::FIELD_LABEL.line_height)
                                         .font_medium()
                                         .child(label.clone()),
                                 )
@@ -135,6 +136,7 @@ pub(super) fn page(
                                         .whitespace_nowrap()
                                         .text_ellipsis()
                                         .text_size(theme::typography::LABEL_SMALL.size)
+                                        .line_height(theme::typography::LABEL_SMALL.line_height)
                                         .text_color(tokens.on_surface_variant)
                                         .aria_label(format!("{effective_label}: {effective}"))
                                         .child(format!("{effective_label}: {effective}")),

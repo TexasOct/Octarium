@@ -1,7 +1,7 @@
 //! Close acceptance keeps the exact mounted panel and captured wrapper scope.
 use gpui_kit::TestAppContext;
 
-use super::support::ResourcePanel;
+use super::support::{ResourcePanel, click_close};
 use crate::dock::WorkspaceDockHandle;
 
 #[gpui_kit::test]
@@ -62,7 +62,7 @@ fn mounted_labels_and_cancel_keep_exact_panel_and_close_scope(cx: &mut TestAppCo
         labels.update("Fermer".into(), Some("Indisponible".into()));
         window.render_frame(cx);
         assert_eq!(window.find(button).label(), Some("Fermer"));
-        window.click(button, cx);
+        click_close(window, button, cx);
         let requests = events.lock().unwrap();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].key, Some(payload.key()));
@@ -213,7 +213,7 @@ fn opaque_registered_acceptance_moves_and_refuses_retired_wrappers(cx: &mut Test
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.render_frame(cx);
-        window.click(("workspace-tab-close", panel.entity_id()), cx);
+        click_close(window, ("workspace-tab-close", panel.entity_id()), cx);
     });
     let request = events.lock().unwrap()[0].clone();
     cx.update(|window, cx| {

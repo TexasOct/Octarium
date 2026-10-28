@@ -193,11 +193,14 @@ Follow [Composer Model and Thinking](../sessions/session-settings-contract.md) f
 
 - Decode every `get_entries` payload through `decode_history_batch`; UI code must not switch on raw entry `type` values.
 - Preserve entry `id`, `parentId`, timestamp, append order, and raw payload at the Pi boundary.
-- Apply full and cursor-based incremental responses through the same reducer. Deduplicate by stable entry ID and always replace `leafId` with the response value.
-- Hide persisted system messages, `usage`, extension `custom` state, labels, and `custom_message` values with `display: false` from the normal transcript.
+- Apply full and cursor-based incremental responses through the same reducer. Choose Full/Incremental from the original request's cursor receipt, not a later current cursor. Deduplicate by stable entry ID and always replace `leafId` with the response value.
+- Hide persisted system messages, `usage`, extension `custom` state, labels, and `custom_message` values with `display: false` from the normal transcript. The validated `context_edit` shape with a nonblank target and explicit `replacement:null` becomes neutral hidden ContextMetadata: it affects future model context, never deletes raw transcript history. Other replacement shapes remain lossless Unknown until supported.
 - Render `model_change` and `thinking_level_change` as typed markers while updating current session state.
 - A full history replay may replace matching live projections, but ordinary messages match only when their complete persisted message payload is equal. Semantic matching is limited to top-level entries that Pi wraps during normalization, such as `custom_message`, `branch_summary`, and `compaction`.
 - Unknown entries retain their raw value in a collapsed fallback and never block later entries.
+- `entry_appended.entry` uses the same source entry decoder after validating a nonblank string ID and type. Malformed envelopes stay Unknown with their complete event value. A committed observation is not MessageEnd, AgentSettled or a correlated history response: keep streaming, parent phase/work clocks and settings receipts intact, and never advance `last_entry_id` or invent `leafId` from it.
+- Retain unconfirmed appended entries with the existing conversation projection and snapshots. The next ordered history response confirms IDs and restores append order, including ordinary predecessors that never emitted this event. A stale response cannot drop newer observations; repeated hidden messages and metadata do not accumulate. Reconcile by source IDs, not textual similarity, while preserving existing history-to-live correspondence rules. An independent later MessageEnd without source correspondence is not assumed to be an echo.
+- When an exact live message acquires a committed entry ID, preserve its display/reading identity and adopt the latest cached source. Different known IDs remain distinct even with equal content. Appended session-info effects use the retained session owner; raw IDs/details never become reply or task-control authority.
 
 ### Detached background activity
 
@@ -286,7 +289,8 @@ typed controller, composer, close/switch callback or native Pi/provider flow.
 - Resolve live file-tab identities through `WorkspaceService::file_id` (`crates/backend/src/files/service.rs`) before registry lookup, registration, focus, or removal. The retained editor controller resolves through the same call in `open_or_focus`, so a symlink alias and its target share one resource. Symlink aliases inside the workspace must converge on one logical tab; symlink escapes are denied.
 - Validate persisted panel payloads, duplicate logical tabs, layout depth/count, dock version, navigator bounds, and restored paths before `DockArea::load`.
 - Missing but contained file/session resources become unavailable descriptors for later Retry/Remove panels. Invalid or escaping paths invalidate the snapshot.
-- Preview only regular UTF-8 text files up to 1 MiB. Open one file handle, derive metadata from it, and read at most `MAX_PREVIEW_BYTES + 1`; the sentinel byte classifies a growth race as oversized.
+- The legacy text-preview operation accepts only regular UTF-8 text files up to 1 MiB. Open one file handle, derive metadata from it, and read at most `MAX_PREVIEW_BYTES + 1`; the sentinel byte classifies a growth race as oversized.
+- File tabs with PNG/JPEG/WebP/GIF/BMP/TIFF extensions use a separate readonly image load, not an empty editable-text baseline. `WorkspaceService::load_image` reads at most `MAX_IMAGE_BYTES + 1` (32 MiB plus sentinel), validates regular-file/identity/snapshot/containment before returning shared bytes and a fingerprint, and supports the existing explicit-external-file parent scope. The UI decodes those verified bytes off-thread under independent dimension/pixel/allocation limits, presents loading/failure and intrinsic metadata, and fits the image proportionally in the panel. Image resources never materialize text for Save, create drafts, or offer recreate/overwrite; stat/reload, canonical deduplication and ordinary clean close keep their existing identities. An original restored text draft remains a text resource even when its filename has an image extension.
 - Directory listing, preview, editable-file load, and file stat must read through a verified handle anchored to the pinned workspace root. On Unix, walk parent components through directory descriptors with no-follow opens and use nonblocking file opens so a swapped FIFO cannot stall the worker. Revalidate the opened handle after bounded reads. Never resolve a pathname and then reopen that absolute path for file content: a symlink swap can escape before a post-open check runs.
 - Keep filesystem reads off render methods.
 - File fingerprints compare a fixed SHA-256 content digest plus size, modified time, and Unix identity. Compute the digest in background file operations; model-thread comparisons stay constant-size.
@@ -339,7 +343,9 @@ typed controller, composer, close/switch callback or native Pi/provider flow.
 | duplicate restored session/file tab | reject the workspace snapshot before dock load |
 | two live file paths resolve to one canonical target | focus the existing logical tab |
 | path escapes workspace | `PreviewState::Denied` or `WorkspaceError::Denied` |
-| preview is binary, invalid UTF-8, or over 1 MiB | explicit non-preview state; never read beyond limit plus one byte |
+| text preview is binary, invalid UTF-8, or over 1 MiB | explicit non-preview state; never read beyond limit plus one byte |
+| image is over 32 MiB, corrupt, unsupported, or exceeds decoded limits | visible failure; no text editor/save/draft and no unbounded decode |
+| image tab receives a stale load/decode or closes during work | reject the old generation; never replace a newer resource |
 | directory/file path changes to an external symlink before open | reject before returning names or content; do not follow the substituted target |
 | file path changes to a FIFO before open | reject non-regular input without blocking on an open or leaking a descriptor |
 

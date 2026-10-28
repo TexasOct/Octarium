@@ -7,10 +7,10 @@ UI-side draft capture and file/preview presentation. Backend policy and injected
 jobs retain containment, I/O admission, durable drafts and save authority.
 
 Read here for file-open deduplication, stale results, editor lifetime, save/close
-controls, language selection, search or Markdown/Mermaid previews.
+controls, language selection, search, readonly image tabs or Markdown/Mermaid previews.
 
 - [Manifest](Cargo.toml)
-- [Facade, exports and save-key initialization](src/lib.rs)
+- [Facade, exports and compatible save-key initialization](src/lib.rs): forwards registration to `minipi_component::shortcuts`; Files retains the focused save handler.
 - [File/backend boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md)
 - [Syntax binding](../../docs/spec/ui/syntax-resource-binding-contract.md)
 
@@ -20,13 +20,30 @@ controls, language selection, search or Markdown/Mermaid previews.
 | --- | --- | --- |
 | [surface.rs](src/surface.rs) | Opaque retained owner, open/restore requests, canonical resources, capture, locale and event sink | [File/workspace boundaries](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [client.rs](src/client.rs), [ports.rs](src/ports.rs) | Policy/job/draft delivery ports and directory-service adapter; synchronous calls stay memory-only where specified | [File authority](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
-| [navigator.rs](src/navigator.rs), [model](src/navigator/model.rs), [projection](src/navigator/projection.rs) | Lazy expansion, loading/error rows, request invalidation and toolkit-facing tree projection | [Workspace file ownership](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
+| [navigator.rs](src/navigator.rs), [model](src/navigator/model.rs), [projection](src/navigator/projection.rs), [icons](src/navigator/icons.rs) | Lazy expansion, loading/error rows, request invalidation, runtime Atom Material icons and toolkit-facing tree projection | [Workspace file ownership](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [editor.rs](src/editor.rs), [wake](src/editor/wake.rs) | One retained toolkit buffer, policy outcomes, completion wake and editor rendering | [Retained editor binding](../../docs/spec/ui/syntax-resource-binding-contract.md) |
 | [batch](src/editor/batch.rs), [save.rs](src/save.rs) | All-resource UI capture preflight and neutral focused-save action | [File/draft policy](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [language](src/editor/language.rs), [search](src/editor/search.rs) | Compact applied-language choice and search controls over the retained editor | [Language/search preservation](../../docs/spec/ui/syntax-resource-binding-contract.md) |
+| [image](src/editor/image.rs) | Generation-fenced background raster decoding, readonly fit-to-panel display and intrinsic metadata | [File authority](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [preview](src/editor/preview.rs) | Draft-bound preview requests and off-thread Mermaid rasterization | [Markdown preview navigation](../../docs/spec/ui/markdown-rendering-contract.md#markdown-file-preview-navigation) |
-| [host.rs](src/host.rs), [panel.rs](src/panel.rs) | File codec, registration, exact close settlement and thin Dock view | [Dock snapshot](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
+| [host.rs](src/host.rs), [panel.rs](src/panel.rs) | File codec, registration, exact close settlement, Dock tab icon/title and thin Dock view | [Dock snapshot](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
 | [copy.rs](src/copy.rs) | Typed localized Files copy without replacing retained views | [I18n keys](../../docs/spec/ui/i18n-key-contract.md) |
+
+The Files tree and its Dock tabs use [Atom Material Icons](resources/atom-material-icons/README.md)
+with upstream filename/extension/folder associations, open/closed folder artwork
+and light/dark variants. The themed artwork plus its `index.json` are generated
+per machine into a git-ignored `theme/` directory and loaded at runtime, so the
+repository tracks only a seven-icon `core/` fallback instead of ~2150 SVGs.
+Full-color SVG rendering preserves the original artwork instead of tinting it;
+tree rows and tab titles share one bounded process-wide cache of parsed SVGs and
+density-specific rasters, and a cache hit performs no file I/O. Loaded
+empty folders toggle their own open/closed glyph; they never add an “Empty folder”
+child or change sibling geometry. Kit 0.7 infers branches from child count, so the
+navigator narrowly bridges pointer and left/right disclosure for loaded-empty
+leaves. Stock Tree still owns selection, focus, virtualization and nonempty
+branches; the inner empty-folder row exposes an expansion button because the
+stock outer leaf has no expanded accessibility property. No dependency patch is
+used. Loading, failed listings and unsupported filenames retain real status rows.
 
 ## Follow a change
 
@@ -73,3 +90,7 @@ acceptance. [Git tracking](../../docs/plans/10-12-git-readonly-tracking/implemen
 remains a planning child, not an implemented module in this crate. Syntax binding
 also retains its own bounded evidence. Read current source/tests rather than old
 plan commands naming the former catch-all UI package.
+
+Logging diagnosis observes policy-owned `admitted_io_count` (unknown for adapters
+without this evidence),never infers zero or performs file I/O for collection.
+Concrete Desktop counts queued physical requests until their results are observed.

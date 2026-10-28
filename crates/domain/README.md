@@ -20,7 +20,7 @@ with their adapters.
 | Source | Responsibility | Contract route |
 | --- | --- | --- |
 | [session/identity](src/session/identity.rs), [catalog](src/session/catalog.rs) | Session identity, runtime summary state, catalog and display-title extraction | [Session titles](../../docs/spec/sessions/session-stream-controls-contract.md) |
-| [message](src/session/message.rs), [event](src/session/event.rs), [history](src/session/history.rs) | Normalized content/events and history entries independent of RPC envelopes | [Pi/domain boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
+| [message](src/session/message.rs), [coverage](src/session/message/coverage.rs), [event](src/session/event.rs), [history](src/session/history.rs) | Normalized content/events, adapter-proved source coverage and history entries independent of RPC envelopes | [Pi/domain boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [conversation](src/session/conversation.rs), [projection](src/session/projection.rs), [projection/read](src/session/projection/read.rs) | Timeline, phase, draft state, reducer/snapshots and shared immutable predicates | [Replay and stream](../../docs/spec/architecture/pi-rpc-gui-contract.md), [composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md) |
 | [activity](src/session/activity.rs), [subagents](src/session/subagents.rs), [observation](src/session/subagents/observation.rs) | Detached activity and producer-assigned subagent facts/identities without execution authority | [Subagent observation](../../docs/spec/sessions/subagent-observation-contract.md) |
 | [command](src/session/command.rs), [prompt](src/session/prompt.rs) | Command classification, prompt images and draft-slot values | [Composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md), [first-prompt delivery](../../docs/spec/sessions/first-prompt-delivery-contract.md) |
@@ -36,6 +36,23 @@ with their adapters.
 The workspace children are reached publicly through the workspace facade;
 `projection/read` and `dock/payload_wire` are internal helpers. Follow the
 facades when crossing package boundaries.
+
+`NormalizedMessage`, `EntryMeta` and `ActivityItem` retain their heavy payloads
+behind shared immutable versions. Cloning a conversation snapshot shares these
+versions; a mutable field access uses copy-on-write so previously published
+observations do not change. Reducer semantics, raw payloads and saved wire data
+remain intact. This avoids cross-version copies, not content deduplication of
+independently decoded equivalent records. The sharing/isolation regression lives
+in `src/session/projection/tests/sharing.rs`.
+
+[Committed append observations](src/session/projection/appended.rs) reuse this
+projection while retaining unconfirmed source entries across snapshots. They do
+not advance the confirmed history cursor/leaf or settle a stream. Ordered history
+responses confirm those IDs without dropping newer observations, duplicating hidden
+messages or shifting unrelated live messages. Source entry identity accompanies
+normalized messages/unknown items; context-only metadata never deletes transcript
+history. The public Pi-to-domain [append regressions](../pi/tests/domain_projection/entry_appended.rs)
+cover this boundary without introducing a Pi dependency into domain.
 
 ## Tests and check entrypoints
 

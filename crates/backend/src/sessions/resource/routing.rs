@@ -15,14 +15,14 @@ impl SessionResource {
     /// and projection, and this resource never decodes one.
     pub fn route_runtime_event(&mut self, event: RuntimeEvent) -> RoutedEvent {
         if let Some(rejection) = self.rejection_for(&event.session_id, event.generation) {
-            if let RuntimeEventKind::Record(DecodedRecord::Event(pi_event)) = &event.kind
-                && let Some(mut fields) = minipi_pi::process::diagnostics::event_fields(pi_event)
-            {
-                fields["stage"] = serde_json::json!("resource_rejected");
-                fields["rejection"] = serde_json::json!(format!("{rejection:?}"));
-                fields["current_generation"] = serde_json::json!(self.runtime_generation());
-                minipi_pi::process::diagnostics::emit(&event.session_id, event.generation, fields);
-            }
+            event.observation.trace(
+                self.logger.as_ref(),
+                &event.session_id.0,
+                event.generation,
+                "resource",
+                "rejected",
+                ("unknown", "unknown"),
+            );
             return RoutedEvent::Rejected(rejection);
         }
 
@@ -33,35 +33,61 @@ impl SessionResource {
                     || matches!(pi_event.as_ref(), PiEvent::Subagents(minipi_domain::session::subagents::SubagentEvent::Observation(event))
                         if event.owner().is_some_and(|owner| owner != self.summary.id.0))
                 {
+                    event.observation.trace(
+                        self.logger.as_ref(),
+                        &event.session_id.0,
+                        event.generation,
+                        "resource",
+                        "rejected",
+                        ("unknown", "unknown"),
+                    );
                     return RoutedEvent::Rejected(EventRejection::ForeignSession);
                 }
-                self.apply_pi_event(*pi_event);
+                self.apply_observed_pi_event_at(
+                    *pi_event,
+                    std::time::Instant::now(),
+                    &event.observation,
+                );
                 RoutedEvent::Applied
             }
             RuntimeEventKind::Record(DecodedRecord::Response(response)) => {
                 RoutedEvent::RpcResponse(Box::new(response))
             }
             RuntimeEventKind::Record(DecodedRecord::Unknown(raw)) => {
-                self.apply_pi_event(PiEvent::Unknown(raw));
+                self.apply_observed_pi_event_at(
+                    PiEvent::Unknown(raw),
+                    std::time::Instant::now(),
+                    &event.observation,
+                );
                 RoutedEvent::Applied
             }
             RuntimeEventKind::MalformedRecord { line, error } => {
                 // Preserved verbatim from the pre-extraction shell behavior.
-                self.apply_pi_event(PiEvent::Diagnostic {
-                    message: format!("Ignored malformed Pi RPC record: {error}. Record: {line}"),
-                    origin: DiagnosticOrigin::Unspecified,
-                });
+                self.apply_observed_pi_event_at(
+                    PiEvent::Diagnostic {
+                        message: format!(
+                            "Ignored malformed Pi RPC record: {error}. Record: {line}"
+                        ),
+                        origin: DiagnosticOrigin::Unspecified,
+                    },
+                    std::time::Instant::now(),
+                    &event.observation,
+                );
                 RoutedEvent::Applied
             }
             RuntimeEventKind::Stderr(line) => {
-                self.apply_pi_event(PiEvent::Diagnostic {
-                    message: line,
-                    origin: DiagnosticOrigin::Unspecified,
-                });
+                self.apply_observed_pi_event_at(
+                    PiEvent::Diagnostic {
+                        message: line,
+                        origin: DiagnosticOrigin::Unspecified,
+                    },
+                    std::time::Instant::now(),
+                    &event.observation,
+                );
                 RoutedEvent::Applied
             }
             RuntimeEventKind::Exited { code } => {
-                self.note_exit(code);
+                self.note_observed_exit(code, &event.observation);
                 RoutedEvent::RuntimeExited { code }
             }
         }
@@ -92,15 +118,94 @@ impl SessionResource {
     }
 
     pub(super) fn apply_pi_event_at(&mut self, pi_event: PiEvent, now: std::time::Instant) {
+        self.apply_local_pi_event(pi_event, now);
+    }
+    fn apply_local_pi_event(
+        &mut self,
+        pi_event: PiEvent,
+        now: std::time::Instant,
+    ) -> minipi_pi::instrumentation::RuntimeObservation {
+        let observation = self
+            .observation_producer
+            .observe(minipi_pi::instrumentation::ObservationSource::Synthetic);
+        observation.trace(
+            self.logger.as_ref(),
+            &self.summary.id.0,
+            self.runtime.generation,
+            "created",
+            "received",
+            ("unknown", "unknown"),
+        );
+        self.apply_observed_pi_event_at(pi_event, now, &observation);
+        observation
+    }
+    #[cfg(test)]
+    pub(crate) fn apply_test_local_pi_event(
+        &mut self,
+        event: PiEvent,
+    ) -> minipi_pi::instrumentation::RuntimeObservation {
+        self.apply_local_pi_event(event, std::time::Instant::now())
+    }
+    fn apply_observed_pi_event_at(
+        &mut self,
+        mut pi_event: PiEvent,
+        now: std::time::Instant,
+        observation: &minipi_pi::instrumentation::RuntimeObservation,
+    ) {
         if matches!(&pi_event, PiEvent::SessionLiveness { session_id, .. }
             if session_id != &self.summary.id.0)
             || matches!(&pi_event, PiEvent::Subagents(minipi_domain::session::subagents::SubagentEvent::Observation(event))
                 if event.owner().is_some_and(|owner| owner != self.summary.id.0))
         {
+            observation.trace(
+                self.logger.as_ref(),
+                &self.summary.id.0,
+                self.runtime.generation,
+                "resource",
+                "rejected",
+                ("unknown", "unknown"),
+            );
             return;
         }
+        let before = crate::instrumentation::state(&self.summary.runtime_state);
+        let parent_was_settled = self.runtime.parent_settled;
         if let PiEvent::SessionInfoChanged { name } = pi_event {
             self.set_name(name);
+            observation.trace(
+                self.logger.as_ref(),
+                &self.summary.id.0,
+                self.runtime.generation,
+                "resource",
+                "applied",
+                (before, before),
+            );
+            return;
+        }
+        if let PiEvent::EntryAppended { mut entry } = pi_event {
+            if let minipi_domain::session::history::SessionEntryKind::Message(message) =
+                &mut entry.kind
+            {
+                self.cache_first_message(message);
+                // The persisted row is the final projection of this message.
+                self.label_live_user_message(message);
+            }
+            for effect in self.conversation.apply_appended_entry(entry) {
+                match effect {
+                    minipi_domain::HistoryEffect::SessionName(name) => self.set_name(name),
+                }
+            }
+            // Committed entries can replace prior live rows. Invalidate source
+            // indices without completing or discarding the active stream epoch.
+            self.transcript_revision.sources += 1;
+            self.transcript_revision.completed.clear();
+            observation.trace(
+                self.logger.as_ref(),
+                &self.summary.id.0,
+                self.runtime.generation,
+                "resource",
+                "applied",
+                (before, before),
+            );
             return;
         }
         if matches!(pi_event, PiEvent::AgentSettled) {
@@ -113,6 +218,11 @@ impl SessionResource {
                 | PiEvent::CompactionStart { .. }
         ) {
             self.runtime.parent_settled = false;
+        }
+        if let PiEvent::MessageEnd { message } = &mut pi_event {
+            // A live user row is replaced by its persisted entry below; pair the
+            // owed command here so both projections show it.
+            self.label_live_user_message(message);
         }
         if let PiEvent::MessageStart { message } | PiEvent::MessageEnd { message } = &pi_event {
             self.cache_first_message(message);
@@ -158,6 +268,7 @@ impl SessionResource {
             }
             PiEvent::MessageEnd { .. } => self.transcript_revision.stream += 1,
             PiEvent::SessionInfoChanged { .. }
+            | PiEvent::EntryAppended { .. }
             | PiEvent::AgentStart
             | PiEvent::AgentEnd { .. }
             | PiEvent::AgentSettled
@@ -199,18 +310,78 @@ impl SessionResource {
             _ => None,
         };
         let next_state = runtime_state_after(&pi_event, &self.summary.runtime_state);
-        if let Some(mut fields) = minipi_pi::process::diagnostics::event_fields(&pi_event) {
-            fields["stage"] = serde_json::json!("resource_applied");
-            fields["before"] = serde_json::json!(state_label(&self.summary.runtime_state));
-            fields["after"] = serde_json::json!(state_label(&next_state));
-            minipi_pi::process::diagnostics::emit(
-                &self.summary.id,
-                self.runtime.generation,
-                fields,
-            );
-        }
         self.summary.runtime_state = next_state;
+        let event_schema = match &pi_event {
+            PiEvent::AgentSettled if !parent_was_settled => {
+                Some(&crate::instrumentation::PARENT_SETTLED)
+            }
+            PiEvent::RetryStart { .. } => Some(&crate::instrumentation::RETRY_SCHEDULED),
+            PiEvent::RetryEnd { success: true, .. } => {
+                Some(&crate::instrumentation::RETRY_RECOVERED)
+            }
+            PiEvent::CompactionStart { .. } => Some(&crate::instrumentation::COMPACTION_STARTED),
+            PiEvent::CompactionEnd { .. } => Some(&crate::instrumentation::COMPACTION_FINISHED),
+            _ => None,
+        };
+        let retry_numbers = match &pi_event {
+            PiEvent::RetryStart { raw } => Some((
+                raw.get("attempt").and_then(|v| v.as_u64()),
+                raw.get("maxAttempts").and_then(|v| v.as_u64()),
+                raw.get("delayMs").and_then(|v| v.as_u64()),
+            )),
+            _ => None,
+        };
+        let compaction = match &pi_event {
+            PiEvent::CompactionEnd {
+                aborted,
+                will_retry,
+                error_message,
+                ..
+            } => Some((*aborted, *will_retry, error_message.is_some())),
+            _ => None,
+        };
+        let retry_event = matches!(&pi_event, PiEvent::RetryEnd { .. });
         self.conversation.apply(pi_event);
+        let after = crate::instrumentation::state(&self.summary.runtime_state);
+        observation.trace(
+            self.logger.as_ref(),
+            &self.summary.id.0,
+            self.runtime.generation,
+            "resource",
+            "applied",
+            (before, after),
+        );
+        if let Some(logger) = &self.logger {
+            let schema = event_schema.or_else(|| {
+                (before != after && !retry_event).then_some(&crate::instrumentation::STATE_CHANGED)
+            });
+            if let Some(schema) = schema {
+                logger.emit(
+                    schema,
+                    &observation.context(logger, &self.summary.id.0, self.runtime.generation),
+                    |f| {
+                        f.label("before", before);
+                        f.label("after", after);
+                        if let Some((attempt, max, delay)) = retry_numbers {
+                            if let Some(attempt) = attempt {
+                                f.unsigned("attempt", attempt);
+                            }
+                            if let Some(max) = max {
+                                f.unsigned("max_attempts", max);
+                            }
+                            if let Some(delay) = delay {
+                                f.unsigned("delay_ms", delay);
+                            }
+                        }
+                        if let Some((aborted, will_retry, error_present)) = compaction {
+                            f.boolean("aborted", aborted);
+                            f.boolean("will_retry", will_retry);
+                            f.boolean("error_present", error_present);
+                        }
+                    },
+                );
+            }
+        }
         if source_len != self.conversation.timeline.len() {
             self.transcript_revision.sources += 1;
         }
@@ -226,6 +397,18 @@ impl SessionResource {
     }
 
     pub fn note_exit(&mut self, code: Option<i32>) {
+        let observation = self
+            .observation_producer
+            .observe(minipi_pi::instrumentation::ObservationSource::Synthetic);
+        self.note_observed_exit(code, &observation);
+    }
+    pub(crate) fn note_observed_exit(
+        &mut self,
+        code: Option<i32>,
+        observation: &minipi_pi::instrumentation::RuntimeObservation,
+    ) {
+        let was_attached = self.runtime.attached;
+        let before = crate::instrumentation::state(&self.summary.runtime_state);
         self.omit_running_tool_timings();
         self.conversation.subagent_observation.disconnect();
         self.conversation.subagents = None;
@@ -253,6 +436,37 @@ impl SessionResource {
                 }
             }
         }
+        if was_attached && let Some(logger) = &self.logger {
+            logger.emit(
+                if !settled {
+                    &crate::instrumentation::WORK_INTERRUPTED
+                } else {
+                    &crate::instrumentation::STATE_CHANGED
+                },
+                &observation.context(logger, &self.summary.id.0, self.runtime.generation),
+                |f| {
+                    if !settled {
+                        f.label("cause", "unknown");
+                    }
+                    f.label("before", before);
+                    f.label(
+                        "after",
+                        crate::instrumentation::state(&self.summary.runtime_state),
+                    );
+                },
+            );
+        }
+        observation.trace(
+            self.logger.as_ref(),
+            &self.summary.id.0,
+            self.runtime.generation,
+            "resource",
+            "applied",
+            (
+                before,
+                crate::instrumentation::state(&self.summary.runtime_state),
+            ),
+        );
         self.runtime.attached = false;
         self.transcript_revision.retire();
         if self.conversation.finish_work(std::time::Instant::now()) {
@@ -395,61 +609,5 @@ pub(super) fn runtime_state_after(event: &PiEvent, current: &RuntimeState) -> Ru
         PiEvent::ExtensionRequest(_) => RuntimeState::WaitingForInput,
         PiEvent::ExtensionError { .. } => current.clone(),
         _ => current.clone(),
-    }
-}
-
-// Never format Crashed.reason: it can contain provider or extension payloads.
-fn state_label(state: &RuntimeState) -> &'static str {
-    match state {
-        RuntimeState::Dormant => "dormant",
-        RuntimeState::Starting => "starting",
-        RuntimeState::Idle => "idle",
-        RuntimeState::Running => "running",
-        RuntimeState::Retrying => "retrying",
-        RuntimeState::Compacting => "compacting",
-        RuntimeState::WaitingForInput => "waiting_for_input",
-        RuntimeState::Stopping => "stopping",
-        RuntimeState::Crashed { .. } => "crashed",
-    }
-}
-
-#[cfg(test)]
-mod diagnostics_tests {
-    use super::*;
-    #[test]
-    fn error_end_and_compaction_preserve_busy_until_settlement_without_reason_payloads() {
-        let mut state = RuntimeState::Running;
-        for event in [
-            PiEvent::AgentEnd { will_retry: false },
-            PiEvent::CompactionStart {
-                raw: serde_json::json!({"secret":"BODY"}),
-            },
-            PiEvent::CompactionEnd {
-                result: None,
-                aborted: false,
-                will_retry: false,
-                error_message: None,
-                raw: serde_json::Value::Null,
-            },
-            PiEvent::AgentSettled,
-        ] {
-            let fields = minipi_pi::process::diagnostics::event_fields(&event).unwrap();
-            assert!(!fields.to_string().contains("BODY"));
-            state = runtime_state_after(&event, &state);
-        }
-        assert_eq!(state_label(&state), "idle");
-        assert_eq!(
-            state_label(&RuntimeState::Crashed {
-                reason: "SECRET".into()
-            }),
-            "crashed"
-        );
-        assert_eq!(
-            runtime_state_after(
-                &PiEvent::AgentEnd { will_retry: false },
-                &RuntimeState::Running
-            ),
-            RuntimeState::Running
-        );
     }
 }

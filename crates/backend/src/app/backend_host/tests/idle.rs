@@ -93,6 +93,7 @@ fn shared_registry_host_keeps_hidden_output_and_original_generation_until_explic
         );
         trace.lock().unwrap().events.extend([
             crate::pi::runtime::RuntimeEvent {
+                observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
                 session_id: session.session.clone(),
                 generation: 41,
                 kind: crate::pi::runtime::RuntimeEventKind::Record(record),
@@ -387,6 +388,7 @@ fn public_host_settled_five_seconds_schedules_then_exactly_drains_without_losing
             .unwrap()
             .events
             .push_back(crate::pi::runtime::RuntimeEvent {
+                observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
                 session_id: session.session.clone(),
                 generation: 41,
                 kind: crate::pi::runtime::RuntimeEventKind::Record(history_event),

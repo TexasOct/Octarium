@@ -22,7 +22,7 @@ impl SessionResource {
     pub(crate) fn adopt_typed_observation(
         &mut self,
         cursor: EventCursor,
-        snapshot: SessionSnapshot,
+        snapshot: impl Into<std::sync::Arc<SessionSnapshot>>,
     ) -> Result<bool, BackendError> {
         if !self
             .presentation

@@ -167,7 +167,7 @@ fn paired_capability_preserves_supplied_expired_deadline(cx: &mut gpui_kit::Test
         assert!(Instant::now() < limit);
         std::thread::yield_now();
     };
-    assert_eq!(outcome, CloseFlushOutcome::Failed { reason: "timed out after 2 seconds waiting for client preference shutdown; timed out after 2 seconds waiting for GUI metadata shutdown".into() });
+    assert_eq!(outcome, CloseFlushOutcome::Failed { failure_reason: minipi_ui_app::client::CloseFailureReason::DeadlineExceeded, reason: "timed out after 2 seconds waiting for client preference shutdown; timed out after 2 seconds waiting for GUI metadata shutdown".into() });
     assert!(matches!(
         result.try_recv(),
         Err(std::sync::mpsc::TryRecvError::Disconnected)
@@ -205,9 +205,21 @@ fn app_delivery_reports_actual_store_failure_and_expiry(cx: &mut gpui_kit::TestA
             assert!(Instant::now() < limit);
             std::thread::yield_now();
         };
-        let CloseFlushOutcome::Failed { reason } = outcome else {
+        let CloseFlushOutcome::Failed {
+            reason,
+            failure_reason,
+        } = outcome
+        else {
             panic!("failed native writer reported success");
         };
+        assert_eq!(
+            failure_reason,
+            if expired {
+                minipi_ui_app::client::CloseFailureReason::DeadlineExceeded
+            } else {
+                minipi_ui_app::client::CloseFailureReason::FinalizationFailed
+            }
+        );
         if expired {
             assert_eq!(
                 reason,
@@ -219,4 +231,102 @@ fn app_delivery_reports_actual_store_failure_and_expiry(cx: &mut gpui_kit::TestA
         }
         assert!(result.try_recv().is_err());
     }
+}
+
+#[gpui_kit::test]
+fn native_classified_admission_and_retirement_keep_actual_deadline_reason(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use minipi_ui_app::client::{CloseFailureReason, ClosePhase, NativeWindowResources};
+    let directory = tempfile::tempdir().unwrap();
+    let resources = LocalStartup(AppServices::from_config(StartupConfig {
+        metadata_path: directory.path().join("metadata.json"),
+        session_root_override: None,
+    }))
+    .resolve(3);
+    let mut native = minipi_desktop::startup::NativeStartupResources::new(resources);
+    let deadline = Instant::now() - Duration::from_millis(1);
+    native.hold_close_admission_classified(deadline).unwrap();
+    let failure = native
+        .hold_close_admission_classified(deadline)
+        .unwrap_err();
+    assert_eq!(failure.phase(), ClosePhase::Admission);
+    assert_eq!(failure.reason(), CloseFailureReason::Busy);
+    assert_eq!(
+        failure.into_detail(),
+        "workspace shutdown admission is already held"
+    );
+    let result = native.retire_window_classified(cx.background_executor.clone(), deadline);
+    let limit = Instant::now() + Duration::from_secs(3);
+    let failure = loop {
+        cx.background_executor
+            .advance_clock(Duration::from_millis(2));
+        cx.run_until_parked();
+        if let Ok(result) = result.try_recv() {
+            break result.unwrap_err();
+        }
+        assert!(Instant::now() < limit);
+        std::thread::yield_now();
+    };
+    assert_eq!(failure.phase(), ClosePhase::Retirement);
+    assert_eq!(failure.reason(), CloseFailureReason::DeadlineExceeded);
+    assert_eq!(failure.into_detail(), "native close deadline exceeded");
+    assert!(matches!(
+        result.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Disconnected)
+    ));
+}
+
+#[gpui_kit::test]
+fn native_classified_retirement_success_delivers_once_after_both_writer_receipts(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use minipi_ui_app::client::{ClientPreferencesWriter, NativeWindowResources};
+    let directory = tempfile::tempdir().unwrap();
+    let metadata = directory.path().join("metadata.json");
+    let mut resources = LocalStartup(AppServices::from_config(StartupConfig {
+        metadata_path: metadata.clone(),
+        session_root_override: None,
+    }))
+    .resolve(4);
+    let revision = resources
+        .writer
+        .schedule_preferences(minipi_ui_app::client::Preferences {
+            appearance: Default::default(),
+            theme_preset: Default::default(),
+            locale_override: Some("zh-CN".into()),
+        })
+        .unwrap();
+    let mut native = minipi_desktop::startup::NativeStartupResources::new(resources);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    native.hold_close_admission_classified(deadline).unwrap();
+    let result = native.retire_window_classified(cx.background_executor.clone(), deadline);
+    let limit = Instant::now() + Duration::from_secs(3);
+    loop {
+        cx.background_executor
+            .advance_clock(Duration::from_millis(2));
+        cx.run_until_parked();
+        if let Ok(result) = result.try_recv() {
+            result.unwrap();
+            break;
+        }
+        assert!(Instant::now() < limit);
+        std::thread::yield_now();
+    }
+    assert!(matches!(
+        result.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Disconnected)
+    ));
+    let store = minipi_backend::persistence::UiMetadataStore::new(metadata);
+    let drafts = minipi_backend::persistence::DraftStore::for_metadata_path(store.path());
+    let adopted = minipi_backend::app::read_adopted_split(&store, &drafts).unwrap();
+    let preferences = minipi_backend::persistence::ClientPreferenceStore::new(
+        minipi_backend::persistence::paths_for_metadata_store(&store),
+        adopted.generation,
+    );
+    assert_eq!(
+        preferences.load().unwrap().locale_override,
+        Some("zh-CN".into())
+    );
+    assert_eq!(revision, 1);
 }

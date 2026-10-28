@@ -65,7 +65,8 @@ pub const SUBSCRIPTION_CAPACITY: usize = 256;
 pub const OUTCOME_CAPACITY: usize = 1024;
 
 type CommandRequest = RequestHandle<CommandResult>;
-type CommandCompletion = Completion<CommandResult>;
+mod command_completion;
+use command_completion::CommandCompletion;
 type QueryRequest = RequestHandle<QueryResult>;
 type QueryCompletion = Completion<QueryResult>;
 
@@ -135,6 +136,7 @@ impl<A: RuntimeAdapter + 'static> BackendState<A> {
 /// Shared handle state: bounded queues, the event hub, and the completion
 /// registry used by `cancel` and `RequestOutcome` lookups.
 struct Inner {
+    command_started: Arc<Mutex<HashMap<RequestId, std::time::Instant>>>,
     identity: ServiceIdentity,
     requests: RequestQueue<Command, CommandResult>,
     query_queue: RequestQueue<Query, QueryResult>,
@@ -235,6 +237,7 @@ impl LocalBackend {
             requests,
             query_queue,
             hub,
+            command_started: Arc::new(Mutex::new(HashMap::new())),
             command_completions: Mutex::new(HashMap::new()),
             query_completions: Mutex::new(HashMap::new()),
             admission: Mutex::new(retirement::Admission::new(sequence)),
@@ -361,7 +364,18 @@ impl Backend for LocalBackend {
             .command_completions
             .try_lock()
             .map_err(retirement::lock_error)?;
+        let quiet = matches!(
+            &command,
+            Command::Settings {
+                intent: minipi_api::commands::SettingsIntent::Refresh
+                    | minipi_api::commands::SettingsIntent::Retry,
+                ..
+            } | Command::RefreshSubagentObservation { .. }
+        );
+        let operation = crate::instrumentation::operation(&command);
         let (handle, completion) = self.inner.requests.admit(command)?;
+        let completion = CommandCompletion::new(completion, &self.inner.command_started, quiet)
+            .with_operation(operation);
         completions.insert(handle.id().clone(), completion);
         Ok(handle)
     }
@@ -429,6 +443,134 @@ impl Backend for LocalBackend {
 }
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+    fn log_command_result(
+        &self,
+        request: &RequestId,
+        result: &Result<CommandResult, BackendError>,
+        kind: &'static str,
+        prompt: bool,
+        won: bool,
+    ) {
+        use crate::instrumentation as log;
+        let completion = self
+            .inner
+            .command_completions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(request)
+            .cloned();
+        if !won && completion.is_none() {
+            return;
+        }
+        // A lost completion cannot re-label cancellation using a proposed late error.
+        let original = if !won {
+            completion
+                .as_ref()
+                .and_then(|completion| match completion.handle().try_poll() {
+                    Ok(minipi_api::RequestPoll::Ready(result)) => Some(result),
+                    _ => None,
+                })
+        } else {
+            None
+        };
+        if !won && original.is_none() {
+            return;
+        }
+        let result = original.as_ref().unwrap_or(result);
+        if let Some(completion) = &completion
+            && !completion.observe_once()
+        {
+            return;
+        }
+        let duration = completion
+            .as_ref()
+            .and_then(CommandCompletion::take_duration);
+        if completion.as_ref().is_some_and(CommandCompletion::is_quiet) {
+            return;
+        }
+        let Some(logger) = self.state.runtime.logger() else {
+            return;
+        };
+        let failure = log::command_failure(result);
+        let reason = failure.map(log::reason).unwrap_or("none");
+        let spec = if !won {
+            &log::DISPOSITION
+        } else if prompt && (result.is_err() || matches!(result, Ok(CommandResult::Delivered(_)))) {
+            match reason {
+                "none" => &log::PROMPT_DELIVERED,
+                "cancelled" => &log::PROMPT_CANCELLED,
+                "superseded" => &log::PROMPT_SUPERSEDED,
+                _ => &log::PROMPT_FAILED,
+            }
+        } else if matches!(reason, "cancelled" | "superseded") {
+            &log::DISPOSITION
+        } else if failure.is_none() {
+            &log::OP_COMPLETED
+        } else {
+            &log::OP_FAILED
+        };
+        let context = match result {
+            Ok(CommandResult::Delivered(receipt)) => log::delivered_context(logger, receipt),
+            Ok(CommandResult::RuntimeAttached { lease }) => {
+                log::attached_context(logger, request, lease)
+            }
+            _ => log::request_context(logger, request),
+        };
+        let operation = self
+            .inner
+            .command_completions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(request)
+            .map(CommandCompletion::operation)
+            .unwrap_or("unknown");
+        minipi_logging::LogScope::new(logger.clone(), context).run(|| {
+            minipi_logging::event!(spec, |f: &mut minipi_logging::EventFields| {
+                if let Some(duration) = duration {
+                    f.unsigned(
+                        "duration_ms",
+                        duration.as_millis().min(u64::MAX as u128) as u64,
+                    );
+                }
+                f.label("reason", reason);
+                f.label("kind", kind);
+                f.label("operation", operation);
+                f.label("result", log::result_kind(result));
+                f.label(
+                    "phase",
+                    if completion
+                        .as_ref()
+                        .is_some_and(|completion| !completion.execution_started())
+                    {
+                        "admission"
+                    } else if prompt {
+                        "transport_admission"
+                    } else {
+                        match kind {
+                            "queue" => "queue",
+                            "release" => "release",
+                            "compaction" => "compaction",
+                            "runtime_attachment" => "attachment",
+                            _ => "execute",
+                        }
+                    },
+                );
+                f.label(
+                    "effect",
+                    if completion
+                        .as_ref()
+                        .is_some_and(CommandCompletion::effect_is_none)
+                    {
+                        "none"
+                    } else if failure.is_none() {
+                        "confirmed"
+                    } else {
+                        "uncertain"
+                    },
+                );
+            });
+        });
+    }
     /// Application-owned scopes retain healthy processes through quiet turns.
     /// Explicit release and physical retirement keep their existing authority.
     pub(crate) fn retain_until_explicit_close(&mut self) {
@@ -472,13 +614,39 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     let id = event.session_id.clone();
                     let generation = event.generation;
                     if !self.admit_child_reply(&event) {
+                        event.observation.trace(
+                            self.state.runtime.logger(),
+                            &id.0,
+                            generation,
+                            "worker",
+                            "rejected",
+                            ("unknown", "unknown"),
+                        );
                         continue;
+                    }
+                    if !self.state.sessions.contains_key(&id) {
+                        event.observation.trace(
+                            self.state.runtime.logger(),
+                            &id.0,
+                            generation,
+                            "worker",
+                            "rejected",
+                            ("unknown", "unknown"),
+                        );
                     }
                     if let Some(resource) = self.state.sessions.get_mut(&id) {
                         if matches!(
                             resource.runtime_state(),
                             crate::domain::RuntimeState::Crashed { .. }
                         ) {
+                            event.observation.trace(
+                                self.state.runtime.logger(),
+                                &id.0,
+                                generation,
+                                "worker",
+                                "rejected",
+                                ("unknown", "unknown"),
+                            );
                             continue;
                         }
                         let extension_arrived = matches!(&event.kind,
@@ -522,6 +690,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             ) => Some(pi_event.as_ref().clone()),
                             _ => None,
                         };
+                        let observation = event.observation.clone();
                         let routed = resource.route_runtime_event(event);
                         if matches!(routed, crate::sessions::resource::RoutedEvent::Applied) {
                             if let Some(event) = manual_event {
@@ -547,9 +716,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                 && self.record_editor_text(&id, generation, text)
                         });
                         let updated = match routed {
-                            crate::sessions::resource::RoutedEvent::RpcResponse(response) => {
-                                self.project_session_response(&id, generation, *response)
-                            }
+                            crate::sessions::resource::RoutedEvent::RpcResponse(response) => self
+                                .project_observed_session_response(
+                                    &id,
+                                    generation,
+                                    *response,
+                                    Some(&observation),
+                                ),
                             crate::sessions::resource::RoutedEvent::Rejected(_) => false,
                             _ => editor_updated.unwrap_or(true),
                         };
@@ -566,11 +739,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     }
                 }
                 crate::sessions::service::RoutedExecutionEvent::Released {
+                    observation,
+                    code,
                     session_id,
                     generation,
                 } => {
                     if let Some(resource) = self.state.sessions.get_mut(&session_id) {
-                        resource.note_exit(None);
+                        let _ = code; // Exit status is transport evidence, not a new crash-classification policy.
+                        resource.note_observed_exit(None, &observation);
                         for payload in self.state.runtime.take_retained_prompt_images(&session_id) {
                             resource.drafts_mut().restore_payload(
                                 payload.slot,
@@ -714,6 +890,16 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             payload,
             completion,
         } = admitted;
+        let completion = self
+            .inner
+            .command_completions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(completion.id())
+            .cloned()
+            .unwrap_or_else(|| {
+                CommandCompletion::new(completion, &self.inner.command_started, false)
+            });
         let id = completion.id().clone();
         if self.admit_preparation(&payload, completion.clone(), std::time::Instant::now()) {
             return;
@@ -723,6 +909,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         match completion.begin_execution() {
             Ok(true) => {}
             Ok(false) => {
+                self.log_command_result(
+                    &id,
+                    &Err(BackendError::new(ErrorCode::Cancelled, "")),
+                    "command",
+                    false,
+                    false,
+                );
                 self.state.retain(id, RetainedOutcome::Expired);
                 return;
             }
@@ -736,7 +929,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             _ => Ok(()),
         };
         if let Err(error) = extension_scope.and_then(|()| self.queue_mutation_guard(&payload)) {
-            let _ = completion.complete(Err(error.clone()));
+            completion.mark_no_effect();
+            let result = Err(error.clone());
+            let won = matches!(completion.complete(result.clone()), Ok(true));
+            self.log_command_result(&id, &result, "command", false, won);
             self.state.retain(id, RetainedOutcome::Command(Err(error)));
             return;
         }
@@ -807,12 +1003,16 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         match self.apply_command(payload, &id) {
             Ok(value) => {
                 let retained = value.clone();
-                let _ = completion.complete(Ok(value));
+                let result = Ok(value);
+                let won = matches!(completion.complete(result.clone()), Ok(true));
+                self.log_command_result(&id, &result, "command", false, won);
                 self.state
                     .retain(id, RetainedOutcome::Command(Ok(Box::new(retained))));
             }
             Err(error) => {
-                let _ = completion.complete(Err(error.clone()));
+                let result = Err(error.clone());
+                let won = matches!(completion.complete(result.clone()), Ok(true));
+                self.log_command_result(&id, &result, "command", false, won);
                 self.state.retain(id, RetainedOutcome::Command(Err(error)));
             }
         }

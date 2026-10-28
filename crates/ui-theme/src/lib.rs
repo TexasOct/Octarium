@@ -1,11 +1,13 @@
 //! MiniPi's stable theme identities and Quiet desktop design tokens.
 //!
 //! GPUI Kit owns component styling and active light/dark configuration. This
-//! module owns palette identity, Material role mapping, and the fixed spacing,
-//! shape, typography, elevation, and state-layer scales used by the app.
+//! module owns palette identity, Material role mapping, the fixed spacing,
+//! shape, typography, elevation, and state-layer scales used by the app, and the
+//! product icon family the application installs at its executable boundary.
 
 mod apply;
 pub mod fonts;
+pub mod icons;
 mod palette;
 mod preset;
 
@@ -149,6 +151,40 @@ pub mod typography {
     };
     pub const INTERFACE_CONTROL_HEIGHT: gpui_kit::Rems = gpui_kit::rems(1.75);
     pub const INTERFACE_ICON: gpui_kit::Rems = gpui_kit::rems(1.);
+
+    /// Navigation, Dock and inspector chrome opt into this larger tier. Keep
+    /// composer and transcript consumers on their existing interface roles.
+    pub const CHROME_PRIMARY: InterfaceType = InterfaceType {
+        size: gpui_kit::rems(1.),
+        line_height: gpui_kit::rems(1.5),
+    };
+    /// Dock and drawer tabs keep the larger control frame with a quieter title.
+    pub const DOCK_TITLE: InterfaceType = InterfaceType {
+        size: gpui_kit::rems(13. / 14.),
+        line_height: CHROME_PRIMARY.line_height,
+    };
+    /// File identities use 13/20 at the default 14px rem, one step below body.
+    pub const FILE_TREE_LABEL: InterfaceType = InterfaceType {
+        size: gpui_kit::rems(13. / 14.),
+        line_height: gpui_kit::rems(20. / 14.),
+    };
+    pub const CHROME_SECONDARY: InterfaceType = InterfaceType {
+        size: gpui_kit::rems(12. / 14.),
+        line_height: gpui_kit::rems(18. / 14.),
+    };
+    pub const CHROME_CONTROL_HEIGHT: gpui_kit::Rems = gpui_kit::rems(2.25);
+    pub const CHROME_ICON: gpui_kit::Rems = gpui_kit::rems(1.25);
+    pub const NAVIGATION_ROW_HEIGHT: gpui_kit::Rems = gpui_kit::rems(2.5);
+
+    /// Quiet navigation has its own smaller glyph/type tier; Dock and drawer
+    /// controls deliberately keep their existing chrome sizes.
+    pub const NAVIGATION_LABEL: InterfaceType = InterfaceType {
+        size: gpui_kit::rems(13. / 14.),
+        line_height: gpui_kit::rems(20. / 14.),
+    };
+    pub const NAVIGATION_HEADING: InterfaceType = CHROME_SECONDARY;
+    pub const NAVIGATION_ICON: gpui_kit::Rems = gpui_kit::rems(1.);
+    pub const NAVIGATION_CONTROL: gpui_kit::Rems = gpui_kit::rems(1.75);
 
     pub const LABEL_SMALL: TypeToken = TypeToken {
         size: px(11.0),

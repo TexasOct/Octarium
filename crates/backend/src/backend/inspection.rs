@@ -234,7 +234,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         completion: CommandCompletion,
         result: Result<CommandResult, BackendError>,
     ) {
-        if matches!(completion.complete(result.clone()), Ok(true)) {
+        let won = matches!(completion.complete(result.clone()), Ok(true));
+        self.log_command_result(completion.id(), &result, "command", false, won);
+        if won {
             self.state.retain(
                 completion.id().clone(),
                 RetainedOutcome::Command(result.map(Box::new)),
@@ -347,7 +349,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     },
                 );
             }
-            Err(error) => self.finish_inspection(completion, Err(error)),
+            Err(error) => {
+                completion.mark_no_effect();
+                self.finish_inspection(completion, Err(error));
+            }
         }
     }
 
@@ -632,6 +637,19 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             return;
         };
         let pending = self.state.command_discoveries.remove(ix);
+        // A successful catalog is also this session's prompt-template inventory;
+        // only those commands persist a user message that can carry a label.
+        let prompt_commands = (pending.catalog && response.success)
+            .then(|| response.data.as_ref()?.get("commands")?.as_array())
+            .flatten()
+            .map(|commands| {
+                commands
+                    .iter()
+                    .filter(|command| command["source"].as_str() == Some("prompt"))
+                    .filter_map(|command| command["name"].as_str())
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            });
         let result = self
             .validate_command_discovery(&pending.lease)
             .and_then(|()| {
@@ -677,6 +695,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     Ok(minipi_api::QueryResult::SessionCommands(names))
                 }
             });
+        if let Some(commands) = prompt_commands
+            && let Some(resource) = self.state.sessions.get_mut(&pending.lease.session.session)
+        {
+            resource.cache_prompt_commands(commands);
+        }
         let _ = pending.completion.complete(result);
     }
 

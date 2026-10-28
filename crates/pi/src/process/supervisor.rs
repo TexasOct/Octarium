@@ -64,6 +64,7 @@ pub enum RuntimeEventKind {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct RuntimeEvent {
+    pub observation: crate::instrumentation::RuntimeObservation,
     pub session_id: SessionId,
     pub generation: u64,
     pub kind: RuntimeEventKind,
@@ -80,8 +81,37 @@ pub(super) struct EventSender {
     wake: Arc<Mutex<Option<EventReadyWake>>>,
     queue_response_pins: Arc<Mutex<HashMap<(SessionId, u64), usize>>>,
     producer_owner_alive: Arc<AtomicBool>,
+    producer: crate::instrumentation::ObservationProducer,
+    logger: Option<minipi_logging::Logger>,
+    #[cfg(test)]
+    emission_receipts: Option<Arc<EmissionReceipts>>,
 }
 
+#[cfg(test)]
+#[derive(Debug)]
+struct EmissionReceipts {
+    send: SyncSender<(
+        &'static str,
+        minipi_logging::LogContext,
+        minipi_logging::EmitOutcome,
+    )>,
+    overflow: AtomicBool,
+}
+#[cfg(test)]
+impl EventSender {
+    fn observe_emission(
+        &self,
+        event: &'static str,
+        context: minipi_logging::LogContext,
+        outcome: minipi_logging::EmitOutcome,
+    ) {
+        if let Some(receipts) = &self.emission_receipts
+            && receipts.send.try_send((event, context, outcome)).is_err()
+        {
+            receipts.overflow.store(true, Ordering::Release);
+        }
+    }
+}
 impl fmt::Debug for EventSender {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("EventSender").finish_non_exhaustive()
@@ -89,6 +119,9 @@ impl fmt::Debug for EventSender {
 }
 
 impl EventSender {
+    pub(super) fn logger(&self) -> Option<&minipi_logging::Logger> {
+        self.logger.as_ref()
+    }
     fn protects_generation(&self, id: &SessionId, generation: u64) -> bool {
         self.producer_owner_alive.load(Ordering::Acquire)
             && self
@@ -336,6 +369,8 @@ impl From<RuntimeHandle> for StoppingRuntime {
 pub struct RuntimeSupervisor {
     pi_path: PathBuf,
     shared_runtime: bool,
+    #[cfg(test)]
+    resolved_runtime: Option<crate::runtime_resolution::ResolvedRuntime>,
     liveness_bridge: Option<Arc<LivenessBridge>>,
     runtimes: HashMap<SessionId, RuntimeHandle>,
     /// Reservations for processes not yet reaped OR whose readers have not
@@ -364,6 +399,8 @@ impl RuntimeSupervisor {
         Self {
             pi_path: pi_path.into(),
             shared_runtime: false,
+            #[cfg(test)]
+            resolved_runtime: None,
             liveness_bridge: None,
             runtimes: HashMap::new(),
             stopping: HashMap::new(),
@@ -372,6 +409,10 @@ impl RuntimeSupervisor {
             next_request_id: 1,
             event_tx: EventSender {
                 producer_owner_alive: Arc::new(AtomicBool::new(true)),
+                producer: Default::default(),
+                logger: None,
+                #[cfg(test)]
+                emission_receipts: None,
                 queue_response_pins: Default::default(),
                 sender: event_tx,
                 wake: Arc::new(Mutex::new(None)),
@@ -387,6 +428,10 @@ impl RuntimeSupervisor {
         let mut supervisor = Self::new("pi");
         supervisor.shared_runtime = true;
         supervisor
+    }
+
+    pub fn set_logger(&mut self, logger: Option<minipi_logging::Logger>) {
+        self.event_tx.logger = logger;
     }
 
     pub fn default_pi_path() -> PathBuf {
@@ -506,15 +551,34 @@ impl RuntimeSupervisor {
 
         if self.liveness_bridge.is_none() {
             self.liveness_bridge = Some(Arc::new(
-                LivenessBridge::create().context("failed to prepare Pi session liveness")?,
+                LivenessBridge::create()
+                    .context("failed to prepare Pi session liveness")
+                    .map_err(|error| {
+                        super::lifecycle::RuntimeStartPhaseError::wrap(error, "bridge", "io")
+                    })?,
             ));
         }
         let liveness_bridge = Arc::clone(self.liveness_bridge.as_ref().expect("prepared bridge"));
+        let mut cached_versions = None;
         let mut command = if self.shared_runtime {
-            crate::runtime_resolution::shared()
-                .map_err(anyhow::Error::msg)?
-                .launch()
-                .command()
+            #[cfg(test)]
+            let resolved = if let Some(resolved) = &self.resolved_runtime {
+                Ok(resolved)
+            } else {
+                crate::runtime_resolution::shared()
+            };
+            #[cfg(not(test))]
+            let resolved = crate::runtime_resolution::shared();
+            let resolved = resolved.map_err(anyhow::Error::msg).map_err(|error| {
+                super::lifecycle::RuntimeStartPhaseError::wrap(error, "resolve", "unknown")
+            })?;
+            cached_versions = Some((
+                minipi_logging::is_valid_version(&resolved.node_version)
+                    .then_some(resolved.node_version.clone()),
+                minipi_logging::is_valid_version(&resolved.pi_version)
+                    .then_some(resolved.pi_version.clone()),
+            ));
+            resolved.launch().command()
         } else {
             Command::new(&self.pi_path)
         };
@@ -545,40 +609,68 @@ impl RuntimeSupervisor {
             command.arg("--thinking").arg(thinking.as_str());
         }
 
-        let mut child = command.spawn().with_context(|| {
-            format!(
-                "failed to start Pi RPC from {}",
-                self.pi_path.to_string_lossy()
-            )
-        })?;
-        let identity = if self.shared_runtime {
-            crate::runtime_resolution::shared().ok().map(|r| {
-                json!({
-                "node":r.node, "entrypoint":r.entrypoint, "pi_version":r.pi_version,
-                "pi_ai_version":r.pi_ai_version, "node_version":r.node_version})
+        let mut child = command
+            .spawn()
+            .with_context(|| {
+                format!(
+                    "failed to start Pi RPC from {}",
+                    self.pi_path.to_string_lossy()
+                )
             })
-        } else {
-            None
-        };
-        super::diagnostics::emit(
-            &session_id,
-            generation,
-            json!({"event":"process_spawn",
-            "child_pid":child.id(), "launch_path":self.pi_path, "identity":identity,
-            "minipi_version":env!("CARGO_PKG_VERSION")}),
-        );
+            .map_err(|error| {
+                super::lifecycle::RuntimeStartPhaseError::wrap(error, "spawn", "io")
+            })?;
+        if let Some(logger) = &self.event_tx.logger {
+            let context = self
+                .event_tx
+                .producer
+                .context(logger, &session_id.0, generation);
+            let outcome = logger.emit(&crate::instrumentation::PROCESS_SPAWNED, &context, |f| {
+                f.unsigned("child_pid", child.id() as u64);
+                f.label(
+                    "launch_source",
+                    if self.shared_runtime {
+                        "shared_runtime"
+                    } else {
+                        "explicit_executable"
+                    },
+                );
+                if let Some((node, pi)) = &cached_versions {
+                    if let Some(node) = node {
+                        f.version("node_version", node);
+                    }
+                    if let Some(pi) = pi {
+                        f.version("pi_version", pi);
+                    }
+                }
+            });
+            #[cfg(test)]
+            self.event_tx
+                .observe_emission("runtime.process.spawned", context, outcome);
+            #[cfg(not(test))]
+            let _ = outcome;
+        }
         let stdin = child
             .stdin
             .take()
-            .context("Pi RPC stdin was not available")?;
+            .context("Pi RPC stdin was not available")
+            .map_err(|error| {
+                super::lifecycle::RuntimeStartPhaseError::wrap(error, "pipe_setup", "io")
+            })?;
         let stdout = child
             .stdout
             .take()
-            .context("Pi RPC stdout was not available")?;
+            .context("Pi RPC stdout was not available")
+            .map_err(|error| {
+                super::lifecycle::RuntimeStartPhaseError::wrap(error, "pipe_setup", "io")
+            })?;
         let stderr = child
             .stderr
             .take()
-            .context("Pi RPC stderr was not available")?;
+            .context("Pi RPC stderr was not available")
+            .map_err(|error| {
+                super::lifecycle::RuntimeStartPhaseError::wrap(error, "pipe_setup", "io")
+            })?;
         // Nonblocking Unix pipes let readers finish after reap even if an
         // unrelated descendant inherited their write ends. Never close an
         // fd from another thread to try to interrupt a blocked read.
@@ -594,9 +686,25 @@ impl RuntimeSupervisor {
             let (done_tx, done_rx) = mpsc::channel();
             let reaped = Arc::new(AtomicBool::new(false));
             let worker_reaped = Arc::clone(&reaped);
+            let process_logger = self.event_tx.logger.clone();
+            let process_context = process_logger.as_ref().map(|logger| {
+                self.event_tx
+                    .producer
+                    .context(logger, &session_id.0, generation)
+            });
             let worker = thread::spawn(move || {
                 let _liveness_bridge = liveness_bridge;
                 let report = run_process_worker(&mut child, &control_rx);
+                if let (Some(logger), Some(context)) = (&process_logger, &process_context) {
+                    logger.emit(&crate::instrumentation::PROCESS_EXITED, context, |f| {
+                        f.boolean("forced", matches!(report, ExitReport::Killed { .. }));
+                        f.boolean("has_exit_code", report.code().is_some());
+                        if let Some(code) = report.code() {
+                            f.unsigned("exit_code_magnitude", code.unsigned_abs() as u64);
+                            f.boolean("exit_code_negative", code < 0);
+                        }
+                    });
+                }
                 let _ = done_tx.send(report);
                 worker_reaped.store(true, Ordering::Release);
             });
@@ -618,7 +726,11 @@ impl RuntimeSupervisor {
                     },
                 },
             );
-            return Err(error).context("failed to configure Pi RPC pipes");
+            return Err(error)
+                .context("failed to configure Pi RPC pipes")
+                .map_err(|error| {
+                    super::lifecycle::RuntimeStartPhaseError::wrap(error, "pipe_setup", "io")
+                });
         }
         let (command_tx, command_rx) = mpsc::sync_channel::<Value>(CHANNEL_CAPACITY);
 
@@ -648,30 +760,73 @@ impl RuntimeSupervisor {
                 if command_has_images(&command) {
                     writer_image_records.store(true, Ordering::Release);
                 }
-                let diagnostic_command = command
-                    .get("type")
-                    .and_then(Value::as_str)
-                    .filter(|kind| matches!(*kind, "prompt" | "abort" | "get_state"));
-                let write_start = Instant::now();
+                let write_started = Instant::now();
+                let safe_kind = crate::instrumentation::command_kind(
+                    command
+                        .get("type")
+                        .and_then(Value::as_str)
+                        .unwrap_or("unknown"),
+                );
+                let write_context = writer_events.logger.as_ref().map(|logger| {
+                    let mut context =
+                        writer_events
+                            .producer
+                            .context(logger, &writer_session.0, generation);
+                    let parent = logger
+                        .reference(
+                            minipi_logging::IdentityKind::RuntimeOwner,
+                            None,
+                            &writer_events.producer.owner_key(),
+                        )
+                        .expect("bounded owner");
+                    if let Some(id) = command.get("id").and_then(Value::as_str).and_then(|id| {
+                        logger.reference(
+                            minipi_logging::IdentityKind::RpcRequest,
+                            Some(&parent),
+                            id,
+                        )
+                    }) {
+                        context =
+                            context.with_reference(minipi_logging::IdentityKind::RpcRequest, id);
+                    }
+                    context
+                });
                 let result = serde_json::to_vec(&command).and_then(|mut bytes| {
                     bytes.push(b'\n');
                     write_command(&mut stdin, &bytes, &writer_reaped).map_err(serde_json::Error::io)
                 });
-                if let Some(kind) = diagnostic_command {
-                    super::diagnostics::emit(
-                        &writer_session,
-                        generation,
-                        json!({
-                        "event":"command_write", "command":kind,
-                        "request_id":super::diagnostics::request_id(command.get("id").and_then(Value::as_str)),
-                        "success":result.is_ok(), "write_duration_ms":write_start.elapsed().as_millis(),
-                        "process_reaped":writer_reaped.load(Ordering::Acquire),
-                        "cancel_source":if kind == "abort" { Some("rpc_abort") } else { None },
-                        "abort_signal_aborted":null}),
+                if let (Some(logger), Some(context)) = (&writer_events.logger, &write_context) {
+                    logger.emit(
+                        if result.is_ok() {
+                            &crate::instrumentation::COMMAND_WRITTEN
+                        } else {
+                            &crate::instrumentation::COMMAND_WRITE_FAILED
+                        },
+                        context,
+                        |f| {
+                            f.label("kind", safe_kind);
+                            f.label("reason", if result.is_ok() { "none" } else { "io" });
+                            f.unsigned(
+                                "duration_ms",
+                                write_started.elapsed().as_millis().min(u64::MAX as u128) as u64,
+                            );
+                        },
                     );
                 }
                 if let Err(error) = result {
+                    let observation = writer_events
+                        .producer
+                        .observe(crate::instrumentation::ObservationSource::Synthetic);
+                    observation.trace(
+                        writer_events.logger.as_ref(),
+                        &writer_session.0,
+                        generation,
+                        "created",
+                        "received",
+                        ("unknown", "unknown"),
+                    );
                     let _ = writer_events.try_send(RuntimeEvent {
+                        observation,
                         session_id: writer_session.clone(),
                         generation,
                         kind: RuntimeEventKind::Stderr(format!(
@@ -710,31 +865,52 @@ impl RuntimeSupervisor {
                         let frames = decoder.push(&buffer[..read]);
                         let frame_count = frames.len();
                         for (index, frame) in frames.into_iter().enumerate() {
-                            let kind = match frame {
-                                FrameResult::Record(record) => {
-                                    if let Some(mut fields) =
-                                        super::diagnostics::record_fields(&record)
-                                    {
-                                        fields["stage"] = json!("stdout_received");
-                                        if let DecodedRecord::Response(response) = &record {
-                                            fields["state_session_matches"] = json!(
-                                                response
-                                                    .data
-                                                    .as_ref()
-                                                    .and_then(|d| d.get("sessionId"))
-                                                    .and_then(Value::as_str)
-                                                    .map(|id| id == stdout_session.0)
-                                            );
-                                        }
-                                        super::diagnostics::emit(
-                                            &stdout_session,
-                                            generation,
-                                            fields,
-                                        );
-                                    }
-                                    RuntimeEventKind::Record(record)
+                            if let Some(logger) = &stdout_events.logger {
+                                let invalid = match &frame {
+                                    FrameResult::Malformed { .. } => Some("malformed"),
+                                    FrameResult::Oversized => Some("oversized"),
+                                    _ => None,
+                                };
+                                if let Some(kind) = invalid {
+                                    let context = stdout_events.producer.context(
+                                        logger,
+                                        &stdout_session.0,
+                                        generation,
+                                    );
+                                    let outcome = logger.emit(
+                                        &crate::instrumentation::PROTOCOL_INVALID,
+                                        &context,
+                                        |f| {
+                                            f.label("kind", kind);
+                                            f.unsigned("count", 1);
+                                            match &frame {
+                                                FrameResult::Malformed { raw_bytes, .. } => {
+                                                    f.unsigned("size_bytes", *raw_bytes as u64);
+                                                }
+                                                FrameResult::Oversized => {
+                                                    f.unsigned(
+                                                        "size_lower_bound_bytes",
+                                                        decoder.max_record_bytes().saturating_add(1)
+                                                            as u64,
+                                                    );
+                                                }
+                                                _ => {}
+                                            }
+                                        },
+                                    );
+                                    #[cfg(test)]
+                                    stdout_events.observe_emission(
+                                        "runtime.protocol.invalid",
+                                        context,
+                                        outcome,
+                                    );
+                                    #[cfg(not(test))]
+                                    let _ = outcome;
                                 }
-                                FrameResult::Malformed { line, error } => {
+                            }
+                            let kind = match frame {
+                                FrameResult::Record(record) => RuntimeEventKind::Record(record),
+                                FrameResult::Malformed { line, error, .. } => {
                                     RuntimeEventKind::MalformedRecord { line, error }
                                 }
                                 FrameResult::Oversized => RuntimeEventKind::Stderr(format!(
@@ -746,6 +922,9 @@ impl RuntimeSupervisor {
                                 &stdout_events,
                                 &stdout_reaped,
                                 RuntimeEvent {
+                                    observation: stdout_events
+                                        .producer
+                                        .observe(crate::instrumentation::ObservationSource::Stdout),
                                     session_id: stdout_session.clone(),
                                     generation,
                                     kind,
@@ -771,6 +950,9 @@ impl RuntimeSupervisor {
                             &stdout_events,
                             &stdout_reaped,
                             RuntimeEvent {
+                                observation: stdout_events
+                                    .producer
+                                    .observe(crate::instrumentation::ObservationSource::Stdout),
                                 session_id: stdout_session.clone(),
                                 generation,
                                 kind: RuntimeEventKind::Stderr(format!(
@@ -787,18 +969,48 @@ impl RuntimeSupervisor {
             // Only a valid JSON value may become an event without its final
             // LF. Invalid/partial input is accounted for, never synthesized
             // into a malformed protocol frame.
+            let tail_size = decoder.buffered_bytes();
             if let Some(frame) = decoder.push(b"\n").pop() {
                 let delivered = match frame {
                     FrameResult::Record(record) => send_until_reaped(
                         &stdout_events,
                         &stdout_reaped,
                         RuntimeEvent {
+                            observation: stdout_events
+                                .producer
+                                .observe(crate::instrumentation::ObservationSource::Stdout),
                             session_id: stdout_session,
                             generation,
                             kind: RuntimeEventKind::Record(record),
                         },
                     ),
-                    FrameResult::Malformed { .. } | FrameResult::Oversized => false,
+                    FrameResult::Malformed { .. } | FrameResult::Oversized => {
+                        if let Some(logger) = &stdout_events.logger {
+                            let context = stdout_events.producer.context(
+                                logger,
+                                &stdout_session.0,
+                                generation,
+                            );
+                            let outcome = logger.emit(
+                                &crate::instrumentation::PROTOCOL_INVALID,
+                                &context,
+                                |f| {
+                                    f.label("kind", "unterminated");
+                                    f.unsigned("count", 1);
+                                    f.unsigned("size_bytes", tail_size as u64);
+                                },
+                            );
+                            #[cfg(test)]
+                            stdout_events.observe_emission(
+                                "runtime.protocol.invalid",
+                                context,
+                                outcome,
+                            );
+                            #[cfg(not(test))]
+                            let _ = outcome;
+                        }
+                        false
+                    }
                 };
                 if !delivered {
                     stdout_dropped.fetch_add(1, Ordering::Relaxed);
@@ -828,6 +1040,9 @@ impl RuntimeSupervisor {
                                     &stderr_events,
                                     &stderr_reaped,
                                     RuntimeEvent {
+                                        observation: stderr_events.producer.observe(
+                                            crate::instrumentation::ObservationSource::Synthetic,
+                                        ),
                                         session_id: stderr_session.clone(),
                                         generation,
                                         kind: RuntimeEventKind::Stderr(line),
@@ -851,6 +1066,9 @@ impl RuntimeSupervisor {
                                     &stderr_events,
                                     &stderr_reaped,
                                     RuntimeEvent {
+                                        observation: stderr_events.producer.observe(
+                                            crate::instrumentation::ObservationSource::Synthetic,
+                                        ),
                                         session_id: stderr_session.clone(),
                                         generation,
                                         kind: RuntimeEventKind::Stderr(line),
@@ -877,6 +1095,9 @@ impl RuntimeSupervisor {
                     &stderr_events,
                     &stderr_reaped,
                     RuntimeEvent {
+                        observation: stderr_events
+                            .producer
+                            .observe(crate::instrumentation::ObservationSource::Synthetic),
                         session_id: stderr_session,
                         generation,
                         kind: RuntimeEventKind::Stderr(
@@ -894,17 +1115,25 @@ impl RuntimeSupervisor {
         let reaped = Arc::new(AtomicBool::new(false));
         let worker_reaped = Arc::clone(&reaped);
         let worker_reader_reaped = Arc::clone(&reader_reaped);
-        let worker_session = session_id.clone();
+        let process_logger = self.event_tx.logger.clone();
+        let process_context = process_logger.as_ref().map(|logger| {
+            self.event_tx
+                .producer
+                .context(logger, &session_id.0, generation)
+        });
         let worker = thread::spawn(move || {
             let _liveness_bridge = liveness_bridge;
             let report = run_process_worker(&mut child, &control_rx);
-            super::diagnostics::emit(
-                &worker_session,
-                generation,
-                json!({"event":"process_exit",
-                "forced":matches!(report, ExitReport::Killed { .. }), "code":report.code(),
-                "abort_signal_aborted":null}),
-            );
+            if let (Some(logger), Some(context)) = (&process_logger, &process_context) {
+                logger.emit(&crate::instrumentation::PROCESS_EXITED, context, |f| {
+                    f.boolean("forced", matches!(report, ExitReport::Killed { .. }));
+                    f.boolean("has_exit_code", report.code().is_some());
+                    if let Some(code) = report.code() {
+                        f.unsigned("exit_code_magnitude", code.unsigned_abs() as u64);
+                        f.boolean("exit_code_negative", code < 0);
+                    }
+                });
+            }
             // The process owner and stop result cannot wait for the UI queue.
             let _ = done_tx.send(report);
             worker_reaped.store(true, Ordering::Release);
@@ -968,9 +1197,19 @@ impl RuntimeSupervisor {
             .to_owned();
         let id = format!("gui-{}", self.next_request_id);
         self.next_request_id += 1;
-        let object = command
-            .as_object_mut()
-            .ok_or(RuntimeCommandError::InvalidCommand)?;
+        let Some(object) = command.as_object_mut() else {
+            if let Some(logger) = &self.event_tx.logger {
+                logger.emit(
+                    &crate::instrumentation::COMMAND_REJECTED,
+                    &self.event_tx.producer.context(logger, &session_id.0, 0),
+                    |f| {
+                        f.label("kind", "unknown");
+                        f.label("reason", "invalid");
+                    },
+                );
+            }
+            return Err(RuntimeCommandError::InvalidCommand);
+        };
         object
             .entry("id")
             .or_insert_with(|| Value::String(id.clone()));
@@ -980,21 +1219,55 @@ impl RuntimeSupervisor {
             .unwrap_or(&id)
             .to_owned();
 
-        if matches!(kind.as_str(), "prompt" | "abort" | "get_state") {
+        let admission = self.deliver(session_id, command);
+        if let Some(logger) = &self.event_tx.logger {
             let generation = self
                 .runtimes
                 .get(session_id)
                 .map(|h| h.generation)
                 .unwrap_or(0);
-            super::diagnostics::emit(
-                session_id,
-                generation,
-                json!({"event":"command_admission",
-                "command":kind, "request_id":super::diagnostics::request_id(Some(&actual_id)),
-                "abort_signal_aborted":null}),
+            let mut context = self
+                .event_tx
+                .producer
+                .context(logger, &session_id.0, generation);
+            let parent = logger
+                .reference(
+                    minipi_logging::IdentityKind::RuntimeOwner,
+                    None,
+                    &self.event_tx.producer.owner_key(),
+                )
+                .expect("bounded owner");
+            if let Some(id) = logger.reference(
+                minipi_logging::IdentityKind::RpcRequest,
+                Some(&parent),
+                &actual_id,
+            ) {
+                context = context.with_reference(minipi_logging::IdentityKind::RpcRequest, id);
+            }
+            logger.emit(
+                if admission.is_ok() {
+                    &crate::instrumentation::COMMAND_ADMITTED
+                } else {
+                    &crate::instrumentation::COMMAND_REJECTED
+                },
+                &context,
+                |f| {
+                    f.label("kind", crate::instrumentation::command_kind(&kind));
+                    f.label(
+                        "reason",
+                        match &admission {
+                            Ok(()) => "none",
+                            Err(RuntimeCommandError::NotRunning { .. }) => "not_running",
+                            Err(RuntimeCommandError::Backpressure { .. }) => "backpressure",
+                            Err(RuntimeCommandError::Disconnected { .. }) => "disconnected",
+                            Err(RuntimeCommandError::Stopping { .. }) => "stopping",
+                            Err(RuntimeCommandError::InvalidCommand) => "invalid",
+                        },
+                    );
+                },
             );
         }
-        self.deliver(session_id, command)?;
+        admission?;
         self.pending
             .insert((session_id.clone(), actual_id.clone()), kind);
         Ok(actual_id)
@@ -1086,12 +1359,19 @@ impl RuntimeSupervisor {
             handle.deliver_exit = false;
         }
         if let Some(handle) = self.runtimes.remove(session_id) {
-            super::diagnostics::emit(
-                session_id,
-                handle.generation,
-                json!({"event":"process_stop_requested",
-                "source":"runtime_release", "abort_signal_aborted":null}),
-            );
+            if let Some(logger) = &self.event_tx.logger {
+                logger.emit(
+                    &crate::instrumentation::STOP_REQUESTED,
+                    &self
+                        .event_tx
+                        .producer
+                        .context(logger, &session_id.0, handle.generation),
+                    |f| {
+                        f.label("origin", "release");
+                        f.unsigned("grace_ms", GRACEFUL_STOP_TIMEOUT.as_millis() as u64);
+                    },
+                );
+            }
             let _ = handle.control_tx.send(ProcessControl::Stop {
                 kill_after: GRACEFUL_STOP_TIMEOUT,
             });
@@ -1114,9 +1394,12 @@ impl RuntimeSupervisor {
                 let report = handle.worker.take_report();
                 handle.worker.join();
                 let dropped = handle.worker.dropped_output.load(Ordering::Acquire);
+                if dropped > 0
+                    && let Some(logger) = &self.event_tx.logger { logger.emit(&crate::instrumentation::OUTPUT_TRUNCATED, &self.event_tx.producer.context(logger, &session_id.0, handle.generation), |f| { f.unsigned("dropped_count", dropped as u64); f.label("phase", "reap"); }); }
                 if dropped > 0 && handle.deliver_exit {
                     completed.push(RuntimeEvent {
-                        session_id: session_id.clone(),
+                        observation: self.event_tx.producer.observe(crate::instrumentation::ObservationSource::Supervisor),
+session_id: session_id.clone(),
                         generation: handle.generation,
                         kind: RuntimeEventKind::Stderr(format!(
                             "Pi RPC output truncated after process exit: at least {dropped} already-read records or diagnostics could not be delivered (event queue full or unterminated stdout; includes buffered stdout tails)"
@@ -1127,7 +1410,8 @@ impl RuntimeSupervisor {
                     && let Some(report) = report
                 {
                     completed.push(RuntimeEvent {
-                        session_id: session_id.clone(),
+                        observation: self.event_tx.producer.observe(crate::instrumentation::ObservationSource::Supervisor),
+session_id: session_id.clone(),
                         generation: handle.generation,
                         kind: RuntimeEventKind::Exited {
                             code: report.code(),
@@ -1139,6 +1423,14 @@ impl RuntimeSupervisor {
             true
         });
         for event in completed {
+            event.observation.trace(
+                self.event_tx.logger.as_ref(),
+                &event.session_id.0,
+                event.generation,
+                "created",
+                "received",
+                ("unknown", "unknown"),
+            );
             self.completions
                 .entry(event.session_id.clone())
                 .or_default()
@@ -1171,6 +1463,19 @@ impl RuntimeSupervisor {
             handle.deliver_exit = false;
         }
         if let Some(handle) = self.runtimes.remove(session_id) {
+            if let Some(logger) = &self.event_tx.logger {
+                logger.emit(
+                    &crate::instrumentation::STOP_REQUESTED,
+                    &self
+                        .event_tx
+                        .producer
+                        .context(logger, &session_id.0, handle.generation),
+                    |f| {
+                        f.label("origin", "explicit_stop");
+                        f.unsigned("grace_ms", timeout.as_millis() as u64);
+                    },
+                );
+            }
             // Dropping the sender does not synchronously close stdin: buffered
             // commands can keep the writer (and stdin) alive or block in write.
             let _ = handle.control_tx.send(ProcessControl::Stop {
@@ -1186,12 +1491,6 @@ impl RuntimeSupervisor {
 
         let handle = self.stopping.get_mut(session_id).expect("reserved above");
         let generation = handle.generation;
-        super::diagnostics::emit(
-            session_id,
-            generation,
-            json!({"event":"process_stop_wait",
-            "source":"runtime_stop", "graceful_timeout_ms":timeout.as_millis(), "abort_signal_aborted":null}),
-        );
         let mut report = handle
             .worker
             .wait(timeout.saturating_add(FORCED_STOP_TIMEOUT));
@@ -1199,13 +1498,6 @@ impl RuntimeSupervisor {
             let _ = handle.control_tx.send(ProcessControl::Kill);
             report = handle.worker.wait(FORCED_STOP_TIMEOUT);
         }
-        super::diagnostics::emit(
-            session_id,
-            generation,
-            json!({"event":"process_stop_result",
-            "reported":report.is_some(), "forced":matches!(report, Some(ExitReport::Killed { .. })),
-            "code":match report { Some(ExitReport::Exited { code } | ExitReport::Killed { code }) => code, None => None }}),
-        );
         if let Some(report) = report {
             // The child is reaped; I/O may still be delivering to a full queue.
             let drain_deadline = Instant::now() + FORCED_STOP_TIMEOUT;
@@ -1276,13 +1568,14 @@ impl RuntimeSupervisor {
                     RuntimeEventKind::Record(DecodedRecord::Response(_))
                 );
             if current_generation != Some(event.generation) && !protected_response {
-                if let RuntimeEventKind::Record(record) = &event.kind
-                    && let Some(mut fields) = super::diagnostics::record_fields(record)
-                {
-                    fields["stage"] = json!("supervisor_stale_discard");
-                    fields["current_generation"] = json!(current_generation);
-                    super::diagnostics::emit(&event.session_id, event.generation, fields);
-                }
+                event.observation.trace(
+                    self.event_tx.logger.as_ref(),
+                    &event.session_id.0,
+                    event.generation,
+                    "supervisor",
+                    "rejected",
+                    ("unknown", "unknown"),
+                );
                 continue;
             }
 

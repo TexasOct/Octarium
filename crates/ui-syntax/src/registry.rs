@@ -208,14 +208,25 @@ impl ResourceRegistry {
         }
         let snapshot = self.snapshot();
         let syntaxes = &snapshot.syntaxes;
+        // Preserve case-sensitive upstream extensions before Syntect's
+        // case-insensitive fallback: .c/.C and .m/.M name different languages.
+        // Search backwards so accepted external definitions retain precedence.
+        let by_extension = |extension: &str| {
+            syntaxes
+                .syntaxes()
+                .iter()
+                .rev()
+                .find(|syntax| syntax.file_extensions.iter().any(|ext| ext == extension))
+                .or_else(|| syntaxes.find_syntax_by_extension(extension))
+        };
         let syntax = path
             .file_name()
             .and_then(|name| name.to_str())
-            .and_then(|name| syntaxes.find_syntax_by_extension(name))
+            .and_then(by_extension)
             .or_else(|| {
                 path.extension()
                     .and_then(|extension| extension.to_str())
-                    .and_then(|extension| syntaxes.find_syntax_by_extension(extension))
+                    .and_then(by_extension)
             })
             .or_else(|| syntaxes.find_syntax_by_first_line(first_line))
             .unwrap_or_else(|| syntaxes.find_syntax_plain_text());

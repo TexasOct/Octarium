@@ -359,6 +359,15 @@ the account, working-directory and terminal variables. Start in the project's
 directory and let the shell execute its normal interactive login configuration.
 Reject an unavailable configured shell rather than silently selecting another.
 
+A focused terminal owns its PTY keys (Tab, Shift+Tab, function, escape and
+application-encoded control keys) before key bindings resolve, so ancestor
+contexts such as `Root` focus navigation cannot consume them. Commands declared
+in the terminal's own key context stay on the keymap path.
+
+A shell that reports exit claims the same owner close request as its title
+control; keep the tab and its settlement retained until physical cleanup
+completes. Only the selected workspace's exited terminals claim that close.
+
 Closing a tab through its title control or the stock Dock action, deleting its
 workspace, or completing application close requests PTY shutdown. Keep retiring
 panels and pending startup tasks owned until cleanup completes. Signal the

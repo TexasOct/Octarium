@@ -86,9 +86,10 @@ fn tool_timing_omits_unfinished_on_settlement_abort_exit_and_matching_stop_only(
     for terminal in [
         PiEvent::AgentSettled,
         PiEvent::MessageEnd {
-            message: NormalizedMessage {
-                stop_reason: Some("aborted".into()),
-                ..NormalizedMessage::new(MessageRole::Assistant, vec![], json!({}))
+            message: {
+                let mut message = NormalizedMessage::new(MessageRole::Assistant, vec![], json!({}));
+                message.stop_reason = Some("aborted".into());
+                message
             },
         },
     ] {

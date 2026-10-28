@@ -121,6 +121,10 @@ pub(crate) fn target(view: &Arc<dyn BasePanelView>, cx: &App) -> Option<Target> 
     handle::target(view, cx)
 }
 
+pub(crate) fn has_group_menu(view: &Arc<dyn BasePanelView>) -> bool {
+    handle::has_group_menu(view)
+}
+
 pub(crate) fn close_control(
     view: &Arc<dyn BasePanelView>,
     cx: &App,

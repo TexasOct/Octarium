@@ -1,3 +1,6 @@
+#[path = "support/close.rs"]
+mod close_support;
+
 use std::sync::{Arc, Mutex};
 
 use gpui_kit::{
@@ -116,7 +119,11 @@ fn late_open_respects_placeholder_close_until_cancel_or_accept(cx: &mut TestAppC
                 .unwrap();
             let placeholder = area.read(cx).panel(placeholder).unwrap().clone();
             window.render_frame(cx);
-            window.click(("framework-tab-close", placeholder.view().entity_id()), cx);
+            close_support::click(
+                window,
+                ("framework-tab-close", placeholder.view().entity_id()),
+                cx,
+            );
             let request = requests.lock().unwrap().last().unwrap().clone();
             assert!(request.is_unavailable());
             let before = host.capture(cx);
@@ -218,8 +225,8 @@ fn plain_page_retains_draft_focus_and_activation_with_painted_close(cx: &mut Tes
     cx.update(|window, cx| {
         window.render_frame(cx);
         let button = ("framework-tab-close", retained.view().entity_id());
-        window.click(button, cx);
-        window.click(button, cx);
+        close_support::click(window, button, cx);
+        close_support::click(window, button, cx);
     });
     assert_eq!(requests.lock().unwrap().len(), 1);
     let first = requests.lock().unwrap()[0].clone();
@@ -239,7 +246,7 @@ fn plain_page_retains_draft_focus_and_activation_with_painted_close(cx: &mut Tes
             &retained,
             host.registry().get(registration.key()).unwrap()
         ));
-        window.click(button, cx);
+        close_support::click(window, button, cx);
     });
     assert_eq!(requests.lock().unwrap().len(), 2);
     let refused = requests.lock().unwrap()[1].clone();
@@ -247,7 +254,11 @@ fn plain_page_retains_draft_focus_and_activation_with_painted_close(cx: &mut Tes
         assert!(host.resolve_close(&refused, CloseResolution::Refused, window, cx));
         assert_eq!(content.read(cx).draft, "edited draft");
         window.render_frame(cx);
-        window.click(("framework-tab-close", retained.view().entity_id()), cx);
+        close_support::click(
+            window,
+            ("framework-tab-close", retained.view().entity_id()),
+            cx,
+        );
     });
     assert_eq!(requests.lock().unwrap().len(), 3);
     let accepted = requests.lock().unwrap()[2].clone();
@@ -609,7 +620,7 @@ fn equal_unknown_leaves_close_exact_instances_after_movement(cx: &mut TestAppCon
         window.render_frame(cx);
         let button = ("framework-tab-close", views[0].view().entity_id());
         assert_eq!(window.find(button).label(), Some("Fermer"));
-        window.click(button, cx);
+        close_support::click(window, button, cx);
     });
     let first = requests.lock().unwrap()[0].clone();
     assert!(first.key().is_none());
@@ -644,7 +655,11 @@ fn equal_unknown_leaves_close_exact_instances_after_movement(cx: &mut TestAppCon
         ));
         assert_eq!(views[1].dump(cx), unknown);
         window.render_frame(cx);
-        window.click(("framework-tab-close", views[2].view().entity_id()), cx);
+        close_support::click(
+            window,
+            ("framework-tab-close", views[2].view().entity_id()),
+            cx,
+        );
     });
     assert_eq!(requests.lock().unwrap().len(), 2);
     let known = requests.lock().unwrap()[1].clone();

@@ -3,6 +3,8 @@ use serde_json::json;
 
 use super::*;
 
+mod pending;
+
 // Production mounts the child under a bounded flex column; Root itself is not one.
 struct CanonicalTestFrame(gpui_kit::Entity<ChildTranscript>);
 impl Render for CanonicalTestFrame {
@@ -416,7 +418,13 @@ fn bounded_tool_evidence_uses_shared_disclosure_and_copies_complete_formatted_ar
     let (_, window) = cx.add_window_view(|window, cx| {
         let view = cx.new(ChildTranscript::new);
         view.update(cx, |view, cx| {
-            view.sync_messages("bounded".into(), &evidence, SupportedLocale::EnUs, cx)
+            view.sync_messages(
+                "bounded".into(),
+                &evidence,
+                &crate::stream::messages_evidence(&evidence),
+                SupportedLocale::EnUs,
+                cx,
+            )
         });
         owner = Some(view.clone());
         Root::new(cx.new(|_| CanonicalTestFrame(view)), window, cx)
@@ -526,7 +534,13 @@ fn child_tool_identity_matches_normal_projection(cx: &mut TestAppContext) {
         });
         let child = cx.new(ChildTranscript::new);
         child.update(cx, |view, cx| {
-            view.sync_messages("child".into(), &evidence, SupportedLocale::EnUs, cx)
+            view.sync_messages(
+                "child".into(),
+                &evidence,
+                &crate::stream::messages_evidence(&evidence),
+                SupportedLocale::EnUs,
+                cx,
+            )
         });
         let normal = normal.read(cx);
         let child = child.read(cx);
@@ -555,7 +569,13 @@ fn child_legacy_missing_identity_stays_unpaired_and_progress_is_not_success(
     cx.update(|cx| {
         let child = cx.new(ChildTranscript::new);
         child.update(cx, |view, cx| {
-            view.sync_messages("legacy".into(), &evidence, SupportedLocale::EnUs, cx)
+            view.sync_messages(
+                "legacy".into(),
+                &evidence,
+                &crate::stream::messages_evidence(&evidence),
+                SupportedLocale::EnUs,
+                cx,
+            )
         });
         let view = child.read(cx);
         assert_eq!(view.transcript.presentation.borrow().rows.len(), 2);
@@ -697,7 +717,7 @@ fn child_running_partial_matches_normal_session_events_in_both_paths(cx: &mut Te
                         cx,
                     );
                 } else {
-                    view.sync_messages("running".into(), &evidence, SupportedLocale::EnUs, cx);
+                    view.sync_messages("running".into(), &evidence, &crate::stream::messages_evidence(&evidence), SupportedLocale::EnUs, cx);
                 }
             });
             let child = child.read(cx);

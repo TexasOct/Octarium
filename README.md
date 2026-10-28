@@ -27,6 +27,7 @@ The other libraries own the capabilities used by the UI:
 - `minipi-pi`: Pi protocol, subprocess I/O, saved history, and offline SDK discovery.
 - `minipi-backend`: local file services, retained session state, persistence, workspace policy, and service construction.
 - `minipi-i18n`: typed messages and embedded Fluent catalogs.
+- [`minipi-logging`](crates/logging/README.md): standalone safe client logging, paired text/JSONL storage, temporary diagnostics and health; application integration is pending.
 
 Project contracts and design references are indexed in [docs/README.md](docs/README.md).
 

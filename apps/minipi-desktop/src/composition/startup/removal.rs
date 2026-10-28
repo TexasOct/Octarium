@@ -28,18 +28,78 @@ impl NativeStartupResources {
         request: &NavigationRemoval,
         deadline: Instant,
     ) -> Result<(), minipi_ui_app::client::NavigationRemovalFailure> {
-        let mut effect_uncertain = false;
-        self.remove_navigation_inner(request, deadline, &mut effect_uncertain)
-            .map_err(|error| minipi_ui_app::client::NavigationRemovalFailure {
-                error,
-                effect_uncertain,
+        let started = minipi_logging::LogScope::capture()
+            .map(|scope| scope.started())
+            .unwrap_or_else(Instant::now);
+        let selected = self.0.selected.as_ref().is_some_and(|scope| {
+            request
+                .workspaces
+                .iter()
+                .any(|w| w.id == scope.workspace.workspace)
+        });
+        let context = minipi_logging::LogScope::capture()
+            .map(|scope| scope.context().clone())
+            .unwrap_or_else(|| self.0.metadata.log_context.clone());
+        let target = request.workspaces.first().and_then(|workspace| {
+            self.0.owner.as_ref().map(|owner| minipi_api::WorkspaceKey {
+                backend: owner.0.backend_id().clone(),
+                workspace: workspace.id.clone(),
             })
+        });
+        let mut phase = "validate";
+        let mut effect_uncertain = false;
+        let result =
+            self.remove_navigation_inner(request, deadline, &mut effect_uncertain, &mut phase);
+        if let Some(logger) = &self.0.metadata.logger {
+            logger.emit(
+                if result.is_ok() {
+                    &crate::instrumentation::REMOVAL_COMPLETED
+                } else {
+                    &crate::instrumentation::REMOVAL_FAILED
+                },
+                &context,
+                |f| {
+                    f.unsigned("workspace_count", request.workspaces.len() as u64);
+                    f.boolean("project_present", request.project.is_some());
+                    f.boolean("selected", selected);
+                    if let Some(reference) = target.as_ref().and_then(|target| {
+                        logger.reference(
+                            minipi_logging::IdentityKind::Workspace,
+                            None,
+                            &format!("{}:{}", target.backend.as_str(), target.workspace.as_str()),
+                        )
+                    }) {
+                        f.reference("workspace_ref", &reference);
+                    }
+                    f.label("phase", phase);
+                    f.label(
+                        "effect",
+                        if result.is_ok() {
+                            "confirmed"
+                        } else if effect_uncertain {
+                            "uncertain"
+                        } else {
+                            "none"
+                        },
+                    );
+                    f.unsigned(
+                        "duration_ms",
+                        started.elapsed().as_millis().min(u64::MAX as u128) as u64,
+                    );
+                },
+            );
+        }
+        result.map_err(|error| minipi_ui_app::client::NavigationRemovalFailure {
+            error,
+            effect_uncertain,
+        })
     }
     fn remove_navigation_inner(
         &mut self,
         request: &NavigationRemoval,
         deadline: Instant,
         effects: &mut bool,
+        phase: &mut &'static str,
     ) -> Result<(), String> {
         let owner = self.0.owner.as_mut().ok_or("backend owner unavailable")?;
         let registry = owner.0.registry();
@@ -85,6 +145,7 @@ impl NativeStartupResources {
                 return Err("Project membership changed; review removal again".into());
             }
         }
+        *phase = "release";
         let mut prepared = Vec::new();
         let mut unobserved_preparation = false;
         let mut persistence_started = false;
@@ -258,6 +319,7 @@ impl NativeStartupResources {
                 .collect::<Vec<_>>();
             *effects = true;
             persistence_started = true;
+            *phase = "persistence";
             let mut receipt = self
                 .0
                 .writer
@@ -301,6 +363,7 @@ impl NativeStartupResources {
                         e.error, e.effect_uncertain
                     )
                 })?;
+            *phase = "adoption";
             registry
                 .with_removal_receipt(&receipt, || {
                     self.0.writer.metadata = candidate;
@@ -328,6 +391,7 @@ impl NativeStartupResources {
                     }
                 })
                 .map_err(|e| e.to_string())?;
+            *phase = "completed";
             Ok(())
         })();
         if let Err(mut error) = result {

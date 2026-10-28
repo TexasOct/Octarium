@@ -21,6 +21,7 @@ macro_rules! exercise_original_handle {
             );
         });
         let mut owner = $owner {
+            logger: Default::default(),
             commands: Some(commands),
             events,
             worker: Some(worker),
@@ -112,6 +113,7 @@ macro_rules! exercise_send_failure {
             .recv_timeout(Duration::from_secs(1))
             .unwrap();
         let owner = $owner {
+            logger: Default::default(),
             commands: Some(commands),
             events,
             worker: Some(worker),

@@ -2,15 +2,10 @@
 use std::sync::Arc;
 
 use base64::Engine as _;
-use gpui_kit::{
-    IntoElement, ParentElement as _, SharedString, Styled as _, div, prelude::FluentBuilder as _,
-};
+use gpui_kit::{IntoElement, SharedString};
 use serde_json::Value;
 
-use crate::domain::{
-    MarkerKind,
-    session::message::{ContentBlock, MessageRole},
-};
+use crate::domain::{MarkerKind, session::message::ContentBlock};
 
 #[cfg(any(test, feature = "test-support"))]
 static IMAGE_DECODES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -22,8 +17,10 @@ pub fn image_decodes() -> usize {
     IMAGE_DECODES.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+mod json;
 #[cfg(test)]
 mod tests;
+mod view;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ContentKind {
@@ -83,9 +80,17 @@ fn decode_image(mime_type: Option<&str>, data: &str) -> Option<PreparedImage> {
     #[cfg(any(test, feature = "test-support"))]
     IMAGE_DECODES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let format = gpui_kit::ImageFormat::from_mime_type(mime_type?)?;
+    // Reject before allocating the decoded byte vector. The original wire data
+    // remains retained in the domain even when presentation cannot load it.
+    if data.len() > crate::image_memory::MAX_ENCODED.div_ceil(3) * 4 {
+        return None;
+    }
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(data)
         .ok()?;
+    if bytes.len() > crate::image_memory::MAX_ENCODED {
+        return None;
+    }
     Some(PreparedImage(Arc::new(gpui_kit::Image::from_bytes(
         format, bytes,
     ))))
@@ -97,6 +102,10 @@ pub struct Content {
     document: super::document::DocumentSlot,
     pub kind: ContentKind,
     pub text: SharedString,
+    /// Presentation language hint, never a parser object or source protocol key.
+    language: Option<SharedString>,
+    /// Optional readable JSON view. Never replaces the original Copy source.
+    formatted: Option<SharedString>,
     /// Markdown-structure eligibility, computed once per payload so stable
     /// content never rescans the whole string on ordinary wheel redraws.
     pub markdown: bool,
@@ -134,10 +143,18 @@ impl Content {
     fn new(kind: ContentKind, text: SharedString) -> Self {
         let markdown =
             kind == ContentKind::Text && minipi_ui_text::markdown::has_markdown_structure(&text);
+        let formatted = (kind == ContentKind::Json)
+            .then(|| json::formatted(&text))
+            .flatten()
+            .filter(|formatted| formatted.as_str() != text.as_ref())
+            .map(SharedString::from);
         Self {
             document: Default::default(),
             kind,
             text,
+            formatted,
+            language: matches!(kind, ContentKind::Json | ContentKind::IncompleteJson)
+                .then(|| SharedString::from("json")),
             markdown,
             image: None,
         }
@@ -155,11 +172,18 @@ impl Content {
                 document: Default::default(),
                 kind: ContentKind::Image,
                 text: SharedString::from(placeholder),
+                language: None,
+                formatted: None,
                 markdown: false,
                 image: Some(prepared),
             },
             None => Self::text(placeholder),
         }
+    }
+    pub(crate) fn reading(
+        &self,
+    ) -> std::rc::Rc<std::cell::RefCell<super::document::ReadingPreferences>> {
+        self.document.reading()
     }
     pub fn image_payload(&self) -> Option<&Arc<gpui_kit::Image>> {
         self.image.as_ref().map(PreparedImage::image)
@@ -167,9 +191,10 @@ impl Content {
     pub(crate) fn json(value: &Value) -> Self {
         Self::new(
             ContentKind::Json,
-            SharedString::from(
-                serde_json::to_string_pretty(value).unwrap_or_else(|_| value.to_string()),
-            ),
+            SharedString::from({
+                let source = value.to_string();
+                json::formatted(&source).unwrap_or(source)
+            }),
         )
     }
     pub(crate) fn marker_details(
@@ -225,12 +250,17 @@ impl Content {
         contents
     }
     pub(crate) fn arguments(value: &Value, buffer: &str) -> Self {
-        if buffer.is_empty()
-            || serde_json::from_str::<Value>(buffer).is_ok_and(|parsed| &parsed == value)
-        {
+        if buffer.is_empty() {
             Self::json(value)
+        } else if serde_json::from_str::<Value>(buffer).is_ok_and(|parsed| &parsed == value) {
+            // The parsed value proves completeness, not identical source spelling.
+            // Keep original whitespace/number/escape lexemes for selection/Copy.
+            Self::new(ContentKind::Json, SharedString::from(buffer.to_owned()))
         } else {
-            Self::new(ContentKind::IncompleteJson, SharedString::from(buffer))
+            Self::new(
+                ContentKind::IncompleteJson,
+                SharedString::from(buffer.to_owned()),
+            )
         }
     }
     pub(crate) fn blocks(blocks: &[ContentBlock], terminal: bool) -> Vec<Self> {
@@ -296,256 +326,68 @@ impl Content {
                 });
         if source && self.kind == ContentKind::Text {
             self.kind = ContentKind::Code;
+            self.language = target
+                .and_then(|path| std::path::Path::new(path).extension())
+                .and_then(|extension| extension.to_str())
+                .map(|extension| SharedString::from(extension.to_owned()));
             self.markdown = false;
         }
     }
 
-    pub(crate) fn render(&self, id: String, mono: gpui_kit::SharedString) -> impl IntoElement {
-        // SelectableText shapes the original string, including newlines, tabs
-        // and leading spaces. Copy uses the same original string. The retained
-        // leaf reuses its TextLayout across stable frames instead of rebuilding
-        // a fresh StyledText on each wheel redraw.
-        div()
-            .min_w_0()
-            .w_full()
-            .when(self.has_surface(), |body| body.font_family(mono))
-            .child(self.document.document(id, self.text.clone()).render_plain())
+    pub(crate) fn reading_controls(
+        &self,
+        id: String,
+        locale: super::locale::SessionLocale,
+        resized: Option<super::stream_render::PayloadResized>,
+    ) -> impl IntoElement {
+        view::ReadingControls::new(id, self.clone(), locale, resized)
+    }
+    pub(crate) fn has_reading_controls(&self) -> bool {
+        self.formatted.is_some()
+            || matches!(
+                self.kind,
+                ContentKind::Code
+                    | ContentKind::Json
+                    | ContentKind::IncompleteJson
+                    | ContentKind::Terminal
+            )
+    }
+    pub(crate) fn render(
+        &self,
+        id: String,
+        mono: gpui_kit::SharedString,
+        dark: bool,
+        locale: super::locale::SessionLocale,
+        resized: Option<super::stream_render::PayloadResized>,
+    ) -> view::PayloadView {
+        view::PayloadView::new(id, self.clone(), mono, dark, locale, resized)
     }
 }
 
 /// Preserve additional envelope fields without rendering a second payload.
 /// An unfamiliar envelope is represented once in full by its owning section.
+#[cfg(test)]
 #[non_exhaustive]
 pub(crate) struct Metadata {
     pub contents: Vec<Content>,
     pub owns_payload: bool,
 }
+#[cfg(test)]
 impl std::ops::Deref for Metadata {
     type Target = [Content];
     fn deref(&self) -> &Self::Target {
         &self.contents
     }
 }
-pub(crate) fn metadata(
-    raw: &Value,
-    details: Option<&Value>,
-    blocks: &[ContentBlock],
-    role: &MessageRole,
-) -> Metadata {
-    if blocks.iter().any(|block| match block {
-        ContentBlock::Unknown(value) => value == raw,
-        ContentBlock::Text(text) => {
-            raw.as_str() == Some(text)
-                || serde_json::from_str::<Value>(text).is_ok_and(|value| &value == raw)
-        }
-        _ => false,
-    }) {
-        return Metadata {
-            contents: details
-                .filter(|details| *details != raw)
-                .map(Content::json)
-                .into_iter()
-                .collect(),
-            owns_payload: false,
-        };
-    }
-    let Some(map) = raw.as_object() else {
-        let mut contents = if raw.is_null() {
-            vec![]
+#[cfg(test)]
+pub(crate) fn metadata(message: &crate::domain::session::message::NormalizedMessage) -> Metadata {
+    let coverage = &message.coverage;
+    Metadata {
+        contents: if coverage.owns_payload() {
+            vec![Content::json(&message.raw)]
         } else {
-            vec![Content::json(raw)]
-        };
-        if let Some(details) = details.filter(|details| {
-            *details != raw
-                && !blocks.iter().any(|block| match block {
-                    ContentBlock::Unknown(value) => value == *details,
-                    ContentBlock::Text(text) => {
-                        details.as_str() == Some(text)
-                            || serde_json::from_str::<Value>(text)
-                                .is_ok_and(|value| &value == *details)
-                    }
-                    _ => false,
-                })
-        }) {
-            contents.push(Content::json(details));
-        }
-        return Metadata {
-            contents,
-            owns_payload: false,
-        };
-    };
-    let known = map.get("role").and_then(Value::as_str).is_some()
-        || matches!(map.get("type").and_then(Value::as_str), Some("message"));
-    if !known {
-        return full_envelope(raw, details);
-    }
-    let mut distinct = map.clone();
-    // Summary roles carry their displayed text in `summary`, rather than
-    // `content`. Keep unmatched values as metadata, just like content below.
-    if matches!(role, MessageRole::CompactionSummary)
-        && let Some(text) = distinct.get("summary").and_then(Value::as_str)
-        && blocks == [ContentBlock::Text(text.to_owned())]
-    {
-        distinct.remove("summary");
-    }
-    // Only remove content when its typed representation proves correspondence.
-    if let Some(value) = distinct.get("content") {
-        let remaining = match value {
-            Value::String(text) if blocks == [ContentBlock::Text(text.clone())] => Some(None),
-            Value::Array(values) if values.len() == blocks.len() => values
-                .iter()
-                .zip(blocks)
-                .map(|(value, block)| block_metadata(value, block))
-                .collect::<Option<Vec<_>>>()
-                .map(|remaining| {
-                    if remaining
-                        .iter()
-                        .all(|value| value.as_object().is_some_and(|value| value.is_empty()))
-                    {
-                        None
-                    } else {
-                        Some(Value::Array(remaining))
-                    }
-                }),
-            _ => None,
-        };
-        match remaining {
-            None => return full_envelope(raw, details),
-            Some(None) => {
-                distinct.remove("content");
-            }
-            Some(Some(value)) => {
-                distinct.insert("content".into(), value);
-            }
-        }
-    }
-    // The typed role supplies row semantics. Operation identifiers and other
-    // metadata keep their original hierarchy in the owning detail section.
-    let represented_role = match role {
-        MessageRole::System => "system",
-        MessageRole::User => "user",
-        MessageRole::Assistant => "assistant",
-        MessageRole::ToolResult => "toolResult",
-        MessageRole::BashExecution => "bashExecution",
-        MessageRole::BranchSummary => "branchSummary",
-        MessageRole::CompactionSummary => "compactionSummary",
-        MessageRole::Custom(_) | MessageRole::Unknown(_) => "",
-    };
-    if !represented_role.is_empty()
-        && distinct.get("role").and_then(Value::as_str) == Some(represented_role)
-    {
-        distinct.remove("role");
-    }
-    if distinct.get("type").and_then(Value::as_str) == Some("message") {
-        distinct.remove("type");
-    }
-    let distinct_from_payload = |details: &Value| {
-        !blocks.iter().any(|block| match block {
-            ContentBlock::Unknown(raw) => raw == details,
-            ContentBlock::Text(text) => {
-                details.as_str() == Some(text)
-                    || serde_json::from_str::<Value>(text).is_ok_and(|value| &value == details)
-            }
-            ContentBlock::ToolCall {
-                arguments,
-                argument_buffer,
-                ..
-            } => {
-                arguments == details
-                    && (argument_buffer.is_empty()
-                        || serde_json::from_str::<Value>(argument_buffer)
-                            .is_ok_and(|value| &value == arguments))
-            }
-            _ => false,
-        })
-    };
-    if distinct
-        .get("details")
-        .is_some_and(|value| !distinct_from_payload(value))
-    {
-        distinct.remove("details");
-    }
-    let mut additional = None;
-    if let Some(details) = details.filter(|value| *value != raw && distinct_from_payload(value)) {
-        match distinct.get("details") {
-            Some(existing) if existing != details => additional = Some(Content::json(details)),
-            None => {
-                distinct.insert("details".into(), details.clone());
-            }
-            _ => {}
-        }
-    }
-    let mut contents = if distinct.is_empty() {
-        vec![]
-    } else {
-        vec![Content::json(&Value::Object(distinct))]
-    };
-    contents.extend(additional);
-    Metadata {
-        contents,
-        owns_payload: false,
-    }
-}
-
-fn block_metadata(value: &Value, block: &ContentBlock) -> Option<Value> {
-    if matches!(block,ContentBlock::Unknown(raw) if raw==value) {
-        return Some(Value::Object(Default::default()));
-    }
-    let mut remaining = value.as_object()?.clone();
-    let keys: &[&str] = match block {
-        ContentBlock::Text(text)
-            if value.get("type").and_then(Value::as_str) == Some("text")
-                && value.get("text").and_then(Value::as_str) == Some(text) =>
-        {
-            &["type", "text"]
-        }
-        ContentBlock::Thinking(text)
-            if value.get("type").and_then(Value::as_str) == Some("thinking")
-                && value.get("thinking").and_then(Value::as_str) == Some(text) =>
-        {
-            &["type", "thinking"]
-        }
-        ContentBlock::ToolCall {
-            id,
-            name,
-            arguments,
-            ..
-        } if value.get("type").and_then(Value::as_str) == Some("toolCall")
-            && value.get("id").and_then(Value::as_str) == Some(id)
-            && value.get("name").and_then(Value::as_str) == Some(name)
-            && value.get("arguments") == Some(arguments) =>
-        {
-            &["type", "name", "arguments"]
-        }
-        ContentBlock::Image { mime_type, data }
-            if value.get("type").and_then(Value::as_str) == Some("image")
-                && match (value.get("mimeType"), mime_type) {
-                    (Some(Value::String(raw)), Some(mime)) => raw == mime,
-                    (None, None) => true,
-                    _ => false,
-                }
-                && match (value.get("data"), data) {
-                    (Some(Value::String(raw)), Some(payload)) => raw == payload,
-                    (None, None) => true,
-                    _ => false,
-                } =>
-        {
-            &["type", "mimeType", "data"]
-        }
-        _ => return None,
-    };
-    for key in keys {
-        remaining.remove(*key);
-    }
-    Some(Value::Object(remaining))
-}
-
-fn full_envelope(raw: &Value, _details: Option<&Value>) -> Metadata {
-    // An unproven content envelope owns its whole payload once. Independent
-    // secondary metadata is suppressed under R36, so only the primary envelope
-    // becomes the owning section content.
-    Metadata {
-        contents: vec![Content::json(raw)],
-        owns_payload: raw.get("content").is_some(),
+            coverage.additional().iter().map(Content::json).collect()
+        },
+        owns_payload: coverage.owns_payload(),
     }
 }

@@ -26,7 +26,11 @@ pub struct RpcResponse {
 #[derive(Clone, Debug, PartialEq)]
 pub enum FrameResult {
     Record(DecodedRecord),
-    Malformed { line: String, error: String },
+    Malformed {
+        line: String,
+        error: String,
+        raw_bytes: usize,
+    },
     Oversized,
 }
 
@@ -56,6 +60,9 @@ impl JsonlDecoder {
         self.max_record_bytes = self.max_record_bytes.max(MAX_IMAGE_RPC_RECORD_BYTES);
     }
 
+    pub(crate) fn buffered_bytes(&self) -> usize {
+        self.buffer.len()
+    }
     pub(crate) fn max_record_bytes(&self) -> usize {
         self.max_record_bytes
     }
@@ -78,17 +85,20 @@ impl JsonlDecoder {
                 if line.is_empty() {
                     continue;
                 }
+                let raw_bytes = line.len();
                 match String::from_utf8(line) {
                     Ok(text) => match serde_json::from_str::<Value>(&text) {
                         Ok(value) => results.push(FrameResult::Record(decode_record(value))),
                         Err(error) => results.push(FrameResult::Malformed {
                             line: text,
                             error: error.to_string(),
+                            raw_bytes,
                         }),
                     },
                     Err(error) => results.push(FrameResult::Malformed {
                         line: String::from_utf8_lossy(error.as_bytes()).into_owned(),
                         error: "record is not valid UTF-8".into(),
+                        raw_bytes,
                     }),
                 }
             } else {

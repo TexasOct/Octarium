@@ -13,7 +13,7 @@ in [ui-app](../ui-app/README.md).
 - [Cargo manifest](Cargo.toml): UI framework/theme/components, domain, i18n and Kit; Backend is a test-only dependency.
 - [Library facade](src/lib.rs): public `dock`, `navigation`, `registration` and `snapshot` modules.
 - [dock.rs](src/dock.rs): `WorkspaceDockHandle` around an exact retained Kit area and local registry.
-- [navigation.rs](src/navigation.rs): ordered project/workspace rows and retained `Navigator` with emitted intents.
+- [navigation.rs](src/navigation.rs): ordered rows, retained project disclosure and search/selection intents; [row presentation](src/navigation/rows.rs) composes keyboard-accessible quiet actions.
 
 The local dock/registry layer operates on supplied views and neutral tab keys.
 The [framework facade](../ui-framework/src/lib.rs) also exposes the
@@ -35,6 +35,14 @@ Check the actual caller imports before changing either boundary.
 `snapshot.rs` re-exports the conversion functions; it does not duplicate the
 adapter implementation. Persisted data validation remains with domain/Backend.
 The navigator emits requests rather than acquiring workspaces or writing stores.
+Its inset search trigger emits `OpenSearch`; the application owns the search
+palette and resource-aware destination. `navigation::init` is a compatibility
+forwarder to the shared `minipi_component::shortcuts` registry; search keys and
+platform hints are defined there, not in the navigator.
+Project headings have no selected fill/count. Workspace rows share the search
+edges, use smaller navigation typography/branch glyphs and retain accent
+selection. Secondary menus reveal on row hover, their keyboard focus or while
+open; adding a project/workspace remains visible. Disclosure survives hydration.
 
 ## Tests and checks
 
@@ -44,7 +52,7 @@ The navigator emits requests rather than acquiring workspaces or writing stores.
 | Mounted close scope, unavailable leaves and same-key wrapper replacement | [dock/tests/close_acceptance.rs](src/dock/tests/close_acceptance.rs), [dock/tests/unavailable_leaves.rs](src/dock/tests/unavailable_leaves.rs) |
 | Material creation target, moved slots and terminal restore flags | [dock/tests/material_area.rs](src/dock/tests/material_area.rs), [dock/tests/slot_query.rs](src/dock/tests/slot_query.rs), [dock/tests/terminal_slots.rs](src/dock/tests/terminal_slots.rs) |
 | Late registration after reorder and repeated live restore | [registration/tests/live_registration.rs](src/registration/tests/live_registration.rs), [registration/tests/live_restore.rs](src/registration/tests/live_restore.rs) |
-| Retained navigator rows, menu IDs and localized labels | [navigation/tests/hydration.rs](src/navigation/tests/hydration.rs), [navigation/tests/labels.rs](src/navigation/tests/labels.rs) |
+| Retained navigator rows, menu IDs, disclosure, keyboard access and localized geometry | [navigation/tests/hydration.rs](src/navigation/tests/hydration.rs), [navigation/tests/labels.rs](src/navigation/tests/labels.rs), [navigation/tests/interaction.rs](src/navigation/tests/interaction.rs) |
 
 The [root README](../../README.md) is command authority. Scoped examples:
 

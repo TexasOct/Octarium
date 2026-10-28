@@ -19,12 +19,25 @@ pub struct PaneGeometry {
     pub measured: Cell<Option<gpui_kit::Size<gpui_kit::Pixels>>>,
     pub composed: Cell<Option<gpui_kit::Size<gpui_kit::Pixels>>>,
     pub refresh_scheduled: Cell<bool>,
+    pub(crate) reading_limits: Cell<Option<(gpui_kit::Pixels, gpui_kit::Pixels)>>,
 }
 
 /// Receives each virtual display-row build, including repeated builds of the
 /// same index. This observes layout work, not final pixel visibility. The panel
 /// does not retain an event history; consumers choose how to collect events.
 pub type RowRenderObserver = Rc<dyn Fn(usize)>;
+
+/// Inputs that can make deferred pairing safe without changing source data.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct PairingLayout {
+    navigation: u64,
+    viewport: gpui_kit::Bounds<gpui_kit::Pixels>,
+    offset: (usize, gpui_kit::Pixels),
+    following: bool,
+    revision: u64,
+    mount: u64,
+    invalidation: u64,
+}
 
 /// Retained widgets, projection, and viewport bookkeeping; never a session model.
 #[non_exhaustive]
@@ -39,11 +52,18 @@ pub struct TranscriptState {
     pub migrated_legacy: bool,
     pub navigation_source: Option<(presentation::SourceKey, u64)>,
     pub frame_pending: bool,
+    pub(crate) pairing_layout_pending: bool,
+    pub(crate) checked_pairing_layout: Option<PairingLayout>,
+    pairing_invalidation: u64,
+    layout_metrics: Option<(gpui_kit::Pixels, f32, gpui_kit::SharedString)>,
+    #[cfg(any(test, feature = "test-support"))]
+    pub scheduled_frames: usize,
     pub pane_geometry: Rc<PaneGeometry>,
     pub render_inputs_dirty: bool,
     pub synchronized_sources: Option<StoredRevision>,
     pub synchronized_stream: Option<StoredRevision>,
     pub synchronized_phase: Option<(ConversationPhase, bool, Option<std::time::Instant>)>,
+    pub(crate) synchronized_timer_active: Option<bool>,
     pub restore_request: Option<super::RestoreRequest>,
     pub verified_anchor: Option<(presentation::DisplayKey, gpui_kit::ListOffset)>,
     pub row_render_observer: Rc<RefCell<Option<RowRenderObserver>>>,
@@ -54,6 +74,93 @@ pub struct TranscriptState {
 }
 
 impl TranscriptState {
+    /// Invalidate only layout-dependent pairing eligibility, never the candidates.
+    pub fn invalidate_pairing_layout(&mut self) {
+        self.pairing_invalidation = self.pairing_invalidation.wrapping_add(1);
+        self.pairing_layout_pending = true;
+    }
+
+    /// Typography/display scaling may change while the pane width stays fixed.
+    pub fn note_layout_metrics(&mut self, window: &gpui_kit::Window, cx: &gpui_kit::App) {
+        let metrics = (
+            window.rem_size(),
+            window.scale_factor(),
+            minipi_ui_theme::fonts::reading_family(cx),
+        );
+        if self.layout_metrics.as_ref() != Some(&metrics) {
+            if self.layout_metrics.is_some() {
+                // Same-width typography changes must not union fresh section
+                // bounds with probes from the previous font/scale.
+                self.mount_revision = self.mount_revision.wrapping_add(1);
+                self.geometry.borrow_mut().clear();
+            }
+            self.layout_metrics = Some(metrics);
+            self.invalidate_pairing_layout();
+        }
+    }
+
+    pub(crate) fn pairing_layout(&self, cx: &gpui_kit::App) -> PairingLayout {
+        let scroller = self.scroller.read(cx);
+        let offset = scroller.logical_scroll_top();
+        PairingLayout {
+            navigation: scroller.navigation(),
+            viewport: scroller.viewport_bounds(),
+            offset: (offset.item_ix, offset.offset_in_item),
+            following: scroller.is_following_tail(),
+            revision: self.activity_groups.borrow().revision,
+            mount: self.mount_revision,
+            invalidation: self.pairing_invalidation,
+        }
+    }
+
+    /// Pending is intent; only new inputs or an unconsumed layout pass need work.
+    pub fn pairing_needs_sync(&self, cx: &gpui_kit::App) -> bool {
+        self.presentation.borrow().pending
+            && (self.pairing_layout_pending
+                || self.checked_pairing_layout != Some(self.pairing_layout(cx)))
+    }
+
+    /// Reserves the host's next-frame callback once and returns its validity key.
+    pub fn begin_frame(&mut self, active: bool, cx: &gpui_kit::App) -> Option<(u64, u64)> {
+        let restore_ready = self.restore_request.as_ref().is_some_and(|request| {
+            let scroller = self.scroller.read(cx);
+            let revision = self.activity_groups.borrow().revision;
+            let navigation = scroller.navigation();
+            request.geometry_retries > 0
+                || request.revision != revision
+                || request.navigation != navigation
+                || self
+                    .geometry
+                    .borrow()
+                    .get(&request.key)
+                    .is_some_and(|geometry| {
+                        geometry.stamp
+                            == (information::FrameStamp {
+                                revision,
+                                navigation,
+                                mount: self.mount_revision,
+                            })
+                            && geometry.expanded == request.expanded
+                            && geometry.bounds.size.height > gpui_kit::px(0.)
+                            && (geometry.bounds.size.width - scroller.reading_column().width())
+                                .abs()
+                                < gpui_kit::px(1.)
+                    })
+        });
+        if !active || self.frame_pending || (!self.pairing_needs_sync(cx) && !restore_ready) {
+            return None;
+        }
+        self.frame_pending = true;
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            self.scheduled_frames += 1;
+        }
+        Some((
+            self.activity_groups.borrow().revision,
+            self.scroller.read(cx).navigation(),
+        ))
+    }
+
     pub fn new(
         scroller: Entity<scroller::TranscriptScrollerState>,
         presentation: Rc<RefCell<presentation::Presentation>>,
@@ -70,11 +177,18 @@ impl TranscriptState {
             migrated_legacy: false,
             navigation_source: None,
             frame_pending: false,
+            pairing_layout_pending: false,
+            checked_pairing_layout: None,
+            pairing_invalidation: 0,
+            layout_metrics: None,
+            #[cfg(any(test, feature = "test-support"))]
+            scheduled_frames: 0,
             pane_geometry: Rc::default(),
             render_inputs_dirty: true,
             synchronized_sources: None,
             synchronized_stream: None,
             synchronized_phase: None,
+            synchronized_timer_active: None,
             restore_request: None,
             verified_anchor: None,
             row_render_observer: Rc::default(),

@@ -40,6 +40,10 @@ pub enum PiEvent {
     MessageEnd {
         message: NormalizedMessage,
     },
+    /// A persisted entry observation, not a message completion or history receipt.
+    EntryAppended {
+        entry: crate::domain::session::history::SessionEntry,
+    },
     ToolStart {
         tool_call_id: String,
         tool_name: String,
@@ -164,6 +168,7 @@ pub(super) fn into_session_event(event: PiEvent) -> SessionEvent {
             prepare_message(&mut message);
             SessionEvent::MessageEnd { message }
         }
+        PiEvent::EntryAppended { entry } => SessionEvent::EntryAppended { entry },
         PiEvent::ToolStart {
             tool_call_id,
             tool_name,

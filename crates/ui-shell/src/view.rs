@@ -1,7 +1,11 @@
 use gpui_kit::{
-    component::{Icon, IconName, Sizable as _, StyledExt as _, h_resizable, resizable_panel},
-    prelude::*,
-    *,
+    AnyView, App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement, IntoElement, ParentElement, Pixels, Render, SharedString,
+    StatefulInteractiveElement, Styled, TestSupportExt, Window,
+    component::{Icon, IconName, StyledExt as _, h_resizable, resizable_panel},
+    div,
+    prelude::FluentBuilder,
+    px, relative, rems,
 };
 use minipi_component::controls::icon_action;
 use minipi_ui_theme::{self as theme, MaterialTokens};
@@ -186,15 +190,17 @@ impl ShellView {
                 DrawerPane::Subagents => gpui_kit::assets::IconName::Bot,
             };
             minipi_component::controls::segmented_choice(id, self.drawer == pane, &tokens, cx)
-                // Kit owns the Small icon slot, content gap and vertical centering.
-                .icon(Icon::new(icon))
+                .h(minipi_component::pane_tabs::PANE_ITEM_HEIGHT)
+                .px_2()
+                .py_0()
+                .child(Icon::new(icon).size(theme::typography::CHROME_ICON))
                 .child(
                     div()
                         .id(format!("{id}-label"))
                         .test_support()
                         .min_w_0()
-                        .text_size(theme::typography::INTERFACE_PRIMARY.size)
-                        .line_height(theme::typography::INTERFACE_PRIMARY.line_height)
+                        .text_size(theme::typography::DOCK_TITLE.size)
+                        .line_height(theme::typography::DOCK_TITLE.line_height)
                         .truncate()
                         .child(label.clone()),
                 )
@@ -355,7 +361,7 @@ impl Render for ShellView {
             .items_center()
             .gap(px(4.))
             .child(
-                icon_action(
+                minipi_component::controls::chrome_icon_action(
                     "toggle-sessions",
                     if self.panels.session_visible {
                         IconName::PanelLeftClose
@@ -364,6 +370,9 @@ impl Render for ShellView {
                     },
                     self.labels.sessions.clone(),
                 )
+                // The native 42px band is a physical boundary, even at large rem.
+                .max_w(px(32.))
+                .max_h(px(32.))
                 .on_click(cx.listener(|view, _, _, cx| {
                     view.panels.session_visible = !view.panels.session_visible;
                     cx.emit(ShellAction::ToggleSessions);
@@ -371,7 +380,7 @@ impl Render for ShellView {
                 })),
             );
         let files_toggle = div().flex_shrink_0().child(
-            icon_action(
+            minipi_component::controls::chrome_icon_action(
                 "toggle-workspace-files",
                 if self.panels.workspace_visible {
                     IconName::PanelRightClose
@@ -380,6 +389,8 @@ impl Render for ShellView {
                 },
                 self.labels.files.clone(),
             )
+            .max_w(px(32.))
+            .max_h(px(32.))
             .on_click(cx.listener(|view, _, _, cx| {
                 view.panels.workspace_visible = !view.panels.workspace_visible;
                 cx.emit(ShellAction::ToggleWorkspace);
@@ -441,7 +452,10 @@ impl Render for ShellView {
             .min_w_0()
             .gap(MAIN_CHROME_GAP)
             .px(MAIN_CHROME_INSET)
-            .pt(MAIN_CHROME_TOP_STEP)
+            .py_0()
+            // Reserve only the separately painted bottom hairline. Controls
+            // share the remaining row's centre instead of a one-sided top step.
+            .pb(MAIN_CHROME_DIVIDER_HEIGHT)
             .h(MAIN_CHROME_HEIGHT)
             .bg(tokens.surface_container_high)
             .when(cfg!(target_os = "macos") && !fullscreen, |d| {
@@ -513,7 +527,7 @@ impl Render for ShellView {
                     .left_0()
                     .right_0()
                     .bottom_0()
-                    .h(px(1.))
+                    .h(MAIN_CHROME_DIVIDER_HEIGHT)
                     .bg(tokens.outline),
             );
         let drawer_content = match self.drawer {
@@ -583,11 +597,16 @@ impl Render for ShellView {
                                         .flex_shrink_0()
                                         .px_3()
                                         .py_3()
+                                        .child(div().id("navigator-footer-divider").test_support()
+                                            .h(px(1.)).mb_3().bg(tokens.outline_variant))
                                         .child(
                                             minipi_component::controls::quiet_action(
                                                 "open-settings",
                                             )
                                             .w_full()
+                                            .h(theme::typography::NAVIGATION_ROW_HEIGHT)
+                                            .px_2()
+                                            .text_color(tokens.on_surface_variant)
                                             .child(
                                                 div()
                                                     .h_flex()
@@ -599,23 +618,33 @@ impl Render for ShellView {
                                                         div()
                                                             .id("settings-icon")
                                                             .test_support()
-                                                            .size_3p5()
+                                                            .size(theme::typography::NAVIGATION_ICON)
                                                             .flex_shrink_0()
                                                             .child(
-                                                                Icon::new(IconName::Settings)
-                                                                    .small(),
+                                                                Icon::new(IconName::Settings).size(
+                                                                    theme::typography::NAVIGATION_ICON,
+                                                                ),
                                                             ),
                                                     )
                                                     .child(
                                                         div()
                                                             .id("settings-label")
                                                             .test_support()
+                                                            .flex_1()
                                                             .min_w_0()
-                                                            .text_size(theme::typography::INTERFACE_PRIMARY.size)
-                                                            .line_height(theme::typography::INTERFACE_PRIMARY.line_height)
+                                                            .text_size(
+                                                                theme::typography::NAVIGATION_LABEL.size,
+                                                            )
+                                                            .line_height(
+                                                                theme::typography::NAVIGATION_LABEL.line_height,
+                                                            )
                                                             .truncate()
                                                             .child(self.labels.settings.clone()),
-                                                    ),
+                                                    )
+                                                    .child(div().id("settings-shortcut").test_support()
+                                                        .flex_shrink_0()
+                                                        .text_size(theme::typography::CHROME_SECONDARY.size)
+                                                        .child(minipi_component::shortcuts::Shortcut::OpenSettings.hint())),
                                             )
                                             .accessibility_label(self.labels.settings.clone())
                                             .on_click(

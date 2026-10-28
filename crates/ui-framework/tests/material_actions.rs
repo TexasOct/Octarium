@@ -1,3 +1,6 @@
+#[path = "support/close.rs"]
+mod close_support;
+
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -34,6 +37,36 @@ impl Render for Page {
             .child("Retained page")
     }
 }
+impl gpui_kit::EventEmitter<gpui_kit::component::dock::PanelEvent> for Page {}
+impl gpui_kit::component::dock::BasePanel for Page {
+    fn panel_name(&self) -> &'static str {
+        "FeaturePage"
+    }
+    fn dump(&self, _: &App) -> gpui_kit::component::dock::PanelState {
+        gpui_kit::component::dock::PanelState {
+            panel_name: "Sample".into(),
+            children: Vec::new(),
+            info: gpui_kit::component::dock::PanelInfo::Panel(serde_json::json!({
+                "kind": "minipi.sample.v1", "id": "ordinary-page"
+            })),
+        }
+    }
+}
+impl gpui_kit::component::dock::Panel for Page {
+    fn dropdown_menu(
+        &mut self,
+        menu: gpui_kit::component::menu::PopupMenu,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> gpui_kit::component::menu::PopupMenu {
+        menu.item(
+            gpui_kit::component::menu::PopupMenuItem::new("Feature copy").on_click(|_, _, cx| {
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("feature source".into()));
+            }),
+        )
+    }
+}
+
 struct Owner {
     host: DockHost,
     key: PanelKey,
@@ -199,9 +232,10 @@ fn material_actions_and_lifecycle_call_original_owner_outside_leases(cx: &mut Te
         assert!(window.try_find("ordinary-page-body").is_some());
         let create = window.find("owned-primary");
         let options = window.find("framework-panel-menu");
-        assert!(
-            create.bounds().size.height <= gpui_kit::px(24.),
-            "ordinary create command uses the small toolbar tier"
+        assert_eq!(
+            create.bounds().size.height,
+            window.rem_size() * 2.,
+            "ordinary create command uses the compact Dock tier"
         );
         assert!(create.bounds().size.height >= options.bounds().size.height);
         assert_eq!(create.label(), Some("Owned primary"));
@@ -228,7 +262,7 @@ fn material_actions_and_lifecycle_call_original_owner_outside_leases(cx: &mut Te
         );
         window.click("framework-panel-menu", cx);
         assert_eq!(
-            window.within("popup-menu").find(0usize).label(),
+            window.find("dock-command-owned-secondary").label(),
             Some("Owned secondary")
         );
         window.within("popup-menu").click(0usize, cx);
@@ -239,12 +273,20 @@ fn material_actions_and_lifecycle_call_original_owner_outside_leases(cx: &mut Te
         assert_eq!(data.events.len(), 2);
         assert_eq!(data.events[1].0, "original-owner:secondary");
         assert_eq!(data.events[0].1, data.events[1].1);
+        let panel = data
+            .host
+            .registry()
+            .get(&data.key)
+            .unwrap()
+            .view()
+            .entity_id();
         window.click("framework-panel-menu", cx);
-        assert_eq!(
-            window.within("popup-menu").find(4usize).label(),
-            Some("Fermer")
+        assert!(
+            window.within("popup-menu").try_find(4usize).is_none(),
+            "the group menu must not offer Close tab"
         );
-        window.within("popup-menu").click(4usize, cx);
+        window.press("escape", cx);
+        close_support::click(window, ("framework-tab-close", panel), cx);
     });
     cx.run_until_parked();
     cx.update(|window, cx| {
@@ -266,7 +308,7 @@ fn material_actions_and_lifecycle_call_original_owner_outside_leases(cx: &mut Te
                     .entity_id(),
             )
         });
-        window.click(button, cx);
+        close_support::click(window, button, cx);
     });
     cx.run_until_parked();
     cx.update(|window, cx| {
@@ -281,6 +323,45 @@ fn material_actions_and_lifecycle_call_original_owner_outside_leases(cx: &mut Te
         assert!(owner.host.registry().get(&owner.key).is_none());
         assert!(window.try_find("ordinary-page-body").is_none());
         assert!(window.try_find("workspace-empty-state").is_some());
+    });
+}
+
+#[gpui_kit::test]
+fn feature_commands_stay_in_the_group_menu_unless_the_owner_opts_out(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (owner, cx) = cx
+        .add_window_view(|window, cx| Owner::new(window, cx, Arc::new(AtomicUsize::new(0)), false));
+    owner.update_in(cx, |owner, window, cx| {
+        let page = cx.new(|cx| Page {
+            focus: cx.focus_handle(),
+        });
+        owner
+            .host
+            .open(
+                PanelRegistration::from_panel(owner.key.clone(), page),
+                window,
+                cx,
+            )
+            .unwrap();
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click("framework-panel-menu", cx);
+        assert_eq!(
+            window.within("popup-menu").find(1usize).label(),
+            Some("Feature copy")
+        );
+        window.within("popup-menu").click(1usize, cx);
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some("feature source")
+        )
     });
 }
 
@@ -355,7 +436,7 @@ fn empty_center_actions_create_the_first_panel_and_return_after_close(cx: &mut T
             .unwrap()
             .view()
             .entity_id();
-        window.click(("framework-tab-close", panel), cx);
+        close_support::click(window, ("framework-tab-close", panel), cx);
     });
     cx.run_until_parked();
     cx.update(|window, cx| {

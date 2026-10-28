@@ -124,6 +124,8 @@ pub struct EditorRead {
 pub enum EditorEffect {
     Changed,
     ReplaceText(String),
+    /// Verified encoded raster snapshot. Decode off the UI thread before painting.
+    ReplaceImage(Arc<[u8]>),
     /// UI must install the admitted replacement before routing close ready.
     ReplaceTextAndClose(String),
     Close(CloseState),
@@ -132,6 +134,9 @@ pub enum EditorEffect {
 
 /// Canonical policy stays in Desktop's existing Backend FileResource instance.
 pub trait FilePolicy: Send {
+    fn admitted_io_count(&self) -> Option<u64> {
+        None
+    }
     fn read(&self) -> EditorRead;
     fn set_wake(&mut self, wake: Wake);
     fn observe_dirty(&mut self, dirty: bool, edit_revision: u64);
@@ -190,6 +195,10 @@ pub trait ResolveFileJob: Send + 'static {
 }
 
 pub trait FilePolicyFactory: Send + Sync {
+    /// Optional verified local-image reader. No synchronous UI filesystem work.
+    fn image_loader(&self) -> Option<minipi_ui_text::image::ImageLoader> {
+        None
+    }
     fn resolve(
         &self,
         workspace: &WorkspaceId,

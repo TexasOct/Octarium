@@ -9,6 +9,11 @@ use super::coordinator::{ClientPreferenceFinalizeOutcome, PersistenceFinalizeOut
 /// Owns the original writer independently of its shutdown acknowledgement.
 /// Callers retain this state through terminal delivery and late cleanup.
 pub(super) struct WriterRetirement {
+    logger: Option<minipi_logging::Logger>,
+    log_owner: u64,
+    original_context: Option<minipi_logging::LogContext>,
+    logged: bool,
+    started: Instant,
     worker: Option<JoinHandle<()>>,
     reply: Option<Receiver<Result<u64, String>>>,
     acknowledged: Option<Result<u64, String>>,
@@ -33,7 +38,13 @@ impl WriterRetirement {
             .map(|error| PersistenceFinalizeOutcome::Failed {
                 error: error.clone(),
             });
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Self {
+            logger: None,
+            log_owner: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            original_context: None,
+            logged: false,
+            started: Instant::now(),
             worker,
             reply,
             acknowledged,
@@ -44,6 +55,66 @@ impl WriterRetirement {
         }
     }
 
+    pub(super) fn with_writer_evidence(
+        mut self,
+        evidence: super::coordinator::WriterEvidence,
+    ) -> Self {
+        self.original_context = evidence
+            .logger
+            .as_ref()
+            .map(|logger| evidence.context(logger));
+        self.logger = evidence.logger;
+        self.log_terminal();
+        self
+    }
+    #[cfg(test)]
+    pub(super) fn with_logger(mut self, logger: Option<minipi_logging::Logger>) -> Self {
+        self.logger = logger;
+        self.log_terminal();
+        self
+    }
+    fn log_terminal(&mut self) {
+        if self.logged || self.outcome.is_none() {
+            return;
+        }
+        self.logged = true;
+        if let Some(logger) = &self.logger {
+            let outcome = self.outcome.as_ref().expect("terminal");
+            let mut context = minipi_logging::LogContext::new();
+            if let Some(reference) = logger.reference(
+                minipi_logging::IdentityKind::Operation,
+                None,
+                &format!("writer:{}", self.log_owner),
+            ) {
+                context =
+                    context.with_reference(minipi_logging::IdentityKind::Operation, reference);
+            }
+            logger.emit(
+                if matches!(outcome, PersistenceFinalizeOutcome::Persisted { .. }) {
+                    &super::instrumentation::WRITER_FINALIZED
+                } else {
+                    &super::instrumentation::WRITER_FAILED
+                },
+                self.original_context.as_ref().unwrap_or(&context),
+                |f| {
+                    f.unsigned("revision", self.revision);
+                    f.boolean("retirement_complete", self.retirement_complete());
+                    f.unsigned(
+                        "duration_ms",
+                        self.started.elapsed().as_millis().min(u64::MAX as u128) as u64,
+                    );
+                    f.label(
+                        "outcome",
+                        match outcome {
+                            PersistenceFinalizeOutcome::Persisted { .. } => "persisted",
+                            PersistenceFinalizeOutcome::Failed { .. } => "failed",
+                            PersistenceFinalizeOutcome::TimedOut => "timed_out",
+                        },
+                    );
+                },
+            );
+        }
+    }
     pub(super) fn poll(&mut self) -> Option<PersistenceFinalizeOutcome> {
         // Expiry is checked even when a receipt is already available. A late
         // physical join is cleanup, never evidence of timely persistence.
@@ -102,6 +173,7 @@ impl WriterRetirement {
         {
             self.outcome = Some(PersistenceFinalizeOutcome::Persisted { revision });
         }
+        self.log_terminal();
         self.outcome.clone()
     }
 

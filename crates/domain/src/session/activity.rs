@@ -1,3 +1,8 @@
+use std::{
+    ops::{Deref, DerefMut},
+    sync::Arc,
+};
+
 use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,8 +95,14 @@ impl ActivityKind {
     }
 }
 
+/// Shared observation version. Updating one activity isolates its payload from
+/// older snapshots without copying all other activities' output.
 #[derive(Clone, Debug, PartialEq)]
-pub struct ActivityItem {
+pub struct ActivityItem(Arc<ActivityData>);
+
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct ActivityData {
     pub id: String,
     pub label: String,
     pub kind: ActivityKind,
@@ -100,6 +111,38 @@ pub struct ActivityItem {
     pub source_tool_call_id: Option<String>,
     pub latest: Option<Value>,
     pub history_derived: bool,
+}
+
+impl ActivityItem {
+    pub fn new(
+        id: String,
+        label: String,
+        kind: ActivityKind,
+        state: ActivityState,
+        latest: Option<Value>,
+    ) -> Self {
+        Self(Arc::new(ActivityData {
+            id,
+            label,
+            kind,
+            state,
+            latest,
+            external_id: None,
+            source_tool_call_id: None,
+            history_derived: false,
+        }))
+    }
+}
+impl Deref for ActivityItem {
+    type Target = ActivityData;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl DerefMut for ActivityItem {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        Arc::make_mut(&mut self.0)
+    }
 }
 
 /// Backend-local monotonic observation interval, not remote execution time.

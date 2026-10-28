@@ -945,6 +945,7 @@ fn queued(h: &mut Harness) -> (SessionKey, RuntimeLease, Vec<QueueItemId>) {
 
 fn update(h: &mut Harness, key: &SessionKey, generation: u64, raw: serde_json::Value) {
     h.trace.lock().unwrap().events.push(RuntimeEvent {
+        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
         kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
@@ -1409,6 +1410,7 @@ fn typed_item_exit_keeps_unsent_recovery_and_never_replays_accepted_unknown_flig
     let command = begin(&mut h, &lease, &ids[2], QueueItemAction::Edit);
     clear(&mut h, &key, &lease);
     h.trace.lock().unwrap().events.push(RuntimeEvent {
+        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
         session_id: key.session.clone(),
         generation: lease.generation,
         kind: crate::pi::runtime::RuntimeEventKind::Exited { code: Some(1) },

@@ -15,26 +15,21 @@ pub(crate) const MACOS_TRAFFIC_LIGHT_INSET: Pixels = px(80.);
 /// Horizontal origin kept from `TitleBar::window_options`.
 #[cfg(target_os = "macos")]
 pub(crate) const MACOS_TRAFFIC_LIGHT_X: Pixels = px(9.);
-/// Vertical origin for [`TitlebarOptions::traffic_light_position`].
-///
-/// `TitleBar::window_options` passes 9, which centres the lights on the platform
-/// title bar. This app's pane header is taller, so the lights move down to share
-/// the header control row's centre line. The chrome test
-/// `window_options_match_platform_chrome_strategy` asserts that relation instead
-/// of the literal value, so changing either height keeps them aligned.
+/// AppKit's standard window-button frame; its centre must match the usable
+/// native control row, above the bottom hairline.
 #[cfg(target_os = "macos")]
-pub(crate) const MACOS_TRAFFIC_LIGHT_Y: Pixels = px(14.);
+pub(crate) const MACOS_TRAFFIC_LIGHT_FRAME_HEIGHT: Pixels = px(20.);
 // The dedicated spacer remains available after the brand, breadcrumb and
 // controls lay out, including with both drawers visible at minimum widths.
 pub(crate) const MACOS_DRAG_MIN_WIDTH: Pixels = px(88.);
 
 /// Native control band, retained at 42 px to preserve system-control clearance.
-/// Quiet removes card gutters without moving this platform-aligned control row.
+/// Its control centre is independent of the Dock's scaled band below it.
 pub(crate) const MAIN_CHROME_HEIGHT: Pixels = px(42.);
-/// `.main-chrome`'s horizontal inset: `8px 16px 0`.
+/// One boundary reserved below the vertically centred native control row.
+pub(crate) const MAIN_CHROME_DIVIDER_HEIGHT: Pixels = px(1.);
+/// Horizontal inset; vertical clearance comes from centring the control row.
 pub(crate) const MAIN_CHROME_INSET: Pixels = minipi_ui_theme::spacing::LG;
-/// `.main-chrome`'s top step: `8px 16px 0`.
-pub(crate) const MAIN_CHROME_TOP_STEP: Pixels = minipi_ui_theme::spacing::SM;
 /// Space between the chrome's control groups.
 pub(crate) const MAIN_CHROME_GAP: Pixels = minipi_ui_theme::spacing::SM;
 /// Continuous panes have no outer card gutter.
@@ -131,7 +126,10 @@ pub fn app_window_options() -> WindowOptions {
         if let Some(titlebar) = options.titlebar.as_mut() {
             titlebar.traffic_light_position = Some(gpui_kit::point(
                 MACOS_TRAFFIC_LIGHT_X,
-                MACOS_TRAFFIC_LIGHT_Y,
+                (MAIN_CHROME_HEIGHT
+                    - MAIN_CHROME_DIVIDER_HEIGHT
+                    - MACOS_TRAFFIC_LIGHT_FRAME_HEIGHT)
+                    / 2.,
             ));
         }
         options

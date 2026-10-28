@@ -1,5 +1,5 @@
 //! The future retained client state consumes actual public Backend observations.
-use std::time::Instant;
+use std::{sync::Arc, time::Instant};
 
 use minipi_api::{
     Backend, Command, CommandResult, ErrorCode, Query, QueryResult, identity::EventCursor,
@@ -17,14 +17,14 @@ use crate::{
     resource::{SessionsViewPolicy, client::ClientPresentation},
 };
 
-fn observe(fixture: &mut Fixture) -> (EventCursor, SessionSnapshot) {
+fn observe(fixture: &mut Fixture) -> (EventCursor, Arc<SessionSnapshot>) {
     fixture.observation()
 }
 
 fn wait_observation(
     fixture: &mut Fixture,
     ready: impl Fn(&SessionSnapshot) -> bool,
-) -> (EventCursor, SessionSnapshot) {
+) -> (EventCursor, Arc<SessionSnapshot>) {
     let deadline = Instant::now() + BOUND;
     loop {
         let observation = observe(fixture);
@@ -335,7 +335,12 @@ fn client_presentation_editor_versions_and_rejected_fences_preserve_local_edits(
     });
     assert!(cursor.revision > previous);
     let mut invalid = snapshot.clone();
-    invalid.editor_text.as_mut().unwrap().lease.generation += 1;
+    Arc::make_mut(&mut invalid)
+        .editor_text
+        .as_mut()
+        .unwrap()
+        .lease
+        .generation += 1;
     assert_eq!(
         client
             .adopt_typed_observation(cursor.clone(), invalid)
@@ -344,8 +349,8 @@ fn client_presentation_editor_versions_and_rejected_fences_preserve_local_edits(
         ErrorCode::StaleGeneration
     );
     let mut invalid = snapshot.clone();
-    invalid.editor_text = None;
-    invalid.generation = Some(0);
+    Arc::make_mut(&mut invalid).editor_text = None;
+    Arc::make_mut(&mut invalid).generation = Some(0);
     assert_eq!(
         client
             .adopt_typed_observation(cursor.clone(), invalid)
@@ -354,7 +359,7 @@ fn client_presentation_editor_versions_and_rejected_fences_preserve_local_edits(
         ErrorCode::StaleGeneration
     );
     let mut invalid = snapshot.clone();
-    invalid.summary.id = crate::domain::SessionId::new("foreign");
+    Arc::make_mut(&mut invalid).summary.id = crate::domain::SessionId::new("foreign");
     assert_eq!(
         client
             .adopt_typed_observation(cursor.clone(), invalid)
@@ -365,7 +370,7 @@ fn client_presentation_editor_versions_and_rejected_fences_preserve_local_edits(
     let mut invalid = snapshot.clone();
     let mut confirmed = snapshot.editor_text.as_ref().unwrap().lease.clone();
     confirmed.generation += 1;
-    invalid.settings.confirmed_lease = Some(confirmed);
+    Arc::make_mut(&mut invalid).settings.confirmed_lease = Some(confirmed);
     assert_eq!(
         client
             .adopt_typed_observation(cursor.clone(), invalid)
@@ -381,6 +386,7 @@ fn client_presentation_editor_versions_and_rejected_fences_preserve_local_edits(
         let mut trace = fixture.trace.lock().unwrap();
         trace.running = false;
         trace.events.push(super::RuntimeEvent {
+            observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
             session_id: fixture.key.session.clone(),
             generation: 1,
             kind: super::RuntimeEventKind::Exited { code: None },

@@ -65,7 +65,7 @@ pub fn message_row(
     mono: gpui_kit::SharedString,
 ) -> (bool, gpui_kit::Div) {
     let blocks = if message.role == MessageRole::User {
-        super::skill::user_prose_blocks(&message.blocks)
+        super::skill::user_prose_blocks(&message.blocks, message.command.as_deref())
     } else {
         super::presentation::prose_blocks(&message.blocks)
     };

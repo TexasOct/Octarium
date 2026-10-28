@@ -23,6 +23,7 @@ use crate::{
 /// Lazy runtime construction policy retained across Host lifetimes.
 #[derive(Clone)]
 pub struct RuntimeDependencies {
+    logger: Option<minipi_logging::Logger>,
     runtime_factory: Arc<dyn Fn() -> Box<dyn RuntimeAdapter> + Send + Sync>,
     offline_reader: OfflineReader,
     execution_reservations: ExecutionReservations,
@@ -38,6 +39,7 @@ impl RuntimeDependencies {
         F: Fn() -> Box<dyn RuntimeAdapter> + Send + Sync + 'static,
     {
         Self {
+            logger: None,
             runtime_factory: Arc::new(runtime_factory),
             offline_reader,
             execution_reservations: ExecutionReservations::default(),
@@ -46,6 +48,19 @@ impl RuntimeDependencies {
             discovery_executor: None,
             history_preview_policy: Default::default(),
         }
+    }
+
+    pub fn with_logger(mut self, logger: minipi_logging::Logger) -> Self {
+        self.logger = Some(logger);
+        self
+    }
+    pub fn logger(&self) -> Option<&minipi_logging::Logger> {
+        self.logger.as_ref()
+    }
+    fn make_runtime(&self) -> Box<dyn RuntimeAdapter> {
+        let mut runtime = (self.runtime_factory)();
+        runtime.set_logger(self.logger.clone());
+        runtime
     }
 
     /// Shared admission authority captured by clones and resident composition.
@@ -113,7 +128,7 @@ impl RuntimeDependencies {
                             "session root changed after creation",
                         ));
                     }
-                    let mut runtime = (self.runtime_factory)();
+                    let mut runtime = self.make_runtime();
                     let generation = runtime
                         .start_selected(owner.session().clone(), project, root, file, selection)
                         .map_err(|error| {
@@ -161,7 +176,7 @@ impl RuntimeDependencies {
     }
 
     pub(super) fn runtime(&self) -> BoxedRuntimeAdapter {
-        BoxedRuntimeAdapter((self.runtime_factory)())
+        BoxedRuntimeAdapter(self.make_runtime())
     }
 
     pub(super) fn with_reservations(mut self, reservations: ScopedExecutionReservations) -> Self {
@@ -172,7 +187,7 @@ impl RuntimeDependencies {
     pub(super) fn scoped_runtime(&self, service: minipi_api::ServiceId) -> BoxedRuntimeAdapter {
         match &self.reservations {
             Some(reservations) => BoxedRuntimeAdapter(Box::new(ReservedRuntime::new(
-                (self.runtime_factory)(),
+                self.make_runtime(),
                 reservations.clone(),
                 service,
             ))),
@@ -200,6 +215,9 @@ pub(super) struct BoxedRuntimeAdapter(Box<dyn RuntimeAdapter>);
 mod tests;
 
 impl RuntimeAdapter for BoxedRuntimeAdapter {
+    fn set_logger(&mut self, logger: Option<minipi_logging::Logger>) {
+        self.0.set_logger(logger);
+    }
     fn reserve_queue_response_custody(&mut self, id: &SessionId, generation: u64) -> bool {
         self.0.reserve_queue_response_custody(id, generation)
     }

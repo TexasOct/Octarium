@@ -1166,6 +1166,20 @@ fn monitoring_history_before_commit_mapping_keeps_coherent_capture_until_exact_i
             crate::stream::live_messages(&adopted).len(),
             usize::from(phase < 3)
         );
+        // Render inputs are cached once per adoption. Recomputing them here is
+        // the reference, so an adoption path that forgot to refresh the cache
+        // fails instead of showing stale evidence.
+        let (cached, expected) = surface.read_with(cx, |s, _| {
+            (
+                s.child_evidence.history_key.clone(),
+                crate::stream::ChildEvidenceCache::derive(
+                    s.observed_reply.as_ref(),
+                    s.reply.as_ref(),
+                )
+                .history_key,
+            )
+        });
+        assert_eq!(cached, expected, "adoption must refresh the evidence cache");
     }
     assert!(
         source.backend.try_next().is_none(),

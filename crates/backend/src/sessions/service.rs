@@ -176,11 +176,20 @@ pub(crate) enum StartAttemptFailure {
 /// Startup intent identity is distinct from a worker reservation token.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct StartAttemptObservation {
+    started: Instant,
+    logged: bool,
+    phase: &'static str,
+    reason: &'static str,
     pub identity: u64,
     pub worker_token: Option<u64>,
     pub terminal: Option<Result<u64, StartAttemptFailure>>,
 }
 
+struct StartDelivery {
+    outcome: StartOutcome,
+    phase: &'static str,
+    reason: &'static str,
+}
 /// A closed session's start may still create a process on its worker. Keep the
 /// identity reserved across close/reopen until that exact generation is reaped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -220,6 +229,8 @@ pub enum RoutedExecutionEvent {
     Delivered(Box<RuntimeEvent>),
     /// The runtime exited; ownership for this generation is released.
     Released {
+        observation: minipi_pi::instrumentation::RuntimeObservation,
+        code: Option<i32>,
         session_id: SessionId,
         generation: u64,
     },
@@ -289,6 +300,9 @@ impl From<BackendError> for CaptureAttemptError {
 }
 
 struct StopOperation {
+    outcome: &'static str,
+    started: Instant,
+    logged: bool,
     deadline: Instant,
     result: Option<Result<(), BackendError>>,
     absent: Option<BackendError>,
@@ -365,6 +379,8 @@ struct DetachedQueueReceipts {
 }
 
 pub struct RuntimeService<A = RuntimeSupervisor> {
+    logger: Option<minipi_logging::Logger>,
+    last_diagnostic_generation: u64,
     service: ServiceId,
     prompt_delivery_paused: bool,
     sessions: HashMap<SessionId, OwnedSession>,
@@ -399,9 +415,9 @@ pub struct RuntimeService<A = RuntimeSupervisor> {
     stop_order: VecDeque<(SessionId, u64)>,
     #[cfg(any(test, feature = "test-support"))]
     test_stop_dispatch: Option<(RuntimeLease, std::sync::mpsc::SyncSender<WorkerJob>)>,
-    start_tx: Sender<ProducerResult<StartOutcome>>,
-    start_rx: Receiver<ProducerResult<StartOutcome>>,
-    deferred_starts: VecDeque<StartOutcome>,
+    start_tx: Sender<ProducerResult<StartDelivery>>,
+    start_rx: Receiver<ProducerResult<StartDelivery>>,
+    deferred_starts: VecDeque<StartDelivery>,
     /// Monotonically increasing start-request token, matched by identity.
     next_start_token: u64,
     next_start_attempt: u64,
@@ -427,6 +443,194 @@ impl RuntimeService<RuntimeSupervisor> {
 }
 
 impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
+    pub fn with_logger(mut self, logger: Option<minipi_logging::Logger>) -> Self {
+        self.logger = logger;
+        self
+    }
+    #[cfg(test)]
+    pub(crate) fn set_test_logger(&mut self, logger: minipi_logging::Logger) {
+        self.logger = Some(logger);
+    }
+    pub(crate) fn logger(&self) -> Option<&minipi_logging::Logger> {
+        self.logger.as_ref()
+    }
+    fn log_diagnostic_snapshot(&mut self) {
+        let Some(logger) = &self.logger else {
+            return;
+        };
+        let observation = logger.diagnostic_observation();
+        let Some(status) = observation.active() else {
+            return;
+        };
+        if observation.generation() == self.last_diagnostic_generation
+            || !status
+                .scopes()
+                .contains(&minipi_logging::DiagnosticScope::Sessions)
+        {
+            return;
+        }
+        self.last_diagnostic_generation = observation.generation();
+        if !logger.diagnostic_is_current(&observation) {
+            return;
+        }
+        logger.emit(
+            &crate::instrumentation::SESSION_OWNER_SNAPSHOT,
+            &observation.with_context(crate::instrumentation::service_context(
+                logger,
+                &self.service,
+                None,
+                None,
+            )),
+            |f| {
+                f.unsigned("session_count", self.sessions.len() as u64);
+                f.unsigned(
+                    "pending_start_count",
+                    self.sessions
+                        .values()
+                        .filter(|s| s.host.start_token.is_some())
+                        .count() as u64,
+                );
+                f.unsigned(
+                    "pending_stop_count",
+                    self.stops.values().filter(|s| s.result.is_none()).count() as u64,
+                );
+                f.unsigned(
+                    "pending_command_count",
+                    self.sessions
+                        .values()
+                        .map(|s| s.host.pending.len() as u64)
+                        .sum(),
+                );
+                f.label("capture_boundary", "next_owner_pump_before_routing");
+            },
+        );
+        for (id, owned) in &self.sessions {
+            if !logger.diagnostic_is_current(&observation) {
+                break;
+            }
+            logger.emit(
+                &crate::instrumentation::SESSION_QUEUE_SNAPSHOT,
+                &observation.with_context(crate::instrumentation::service_context(
+                    logger,
+                    &self.service,
+                    None,
+                    None,
+                )),
+                |f| {
+                    if let Some(reference) =
+                        logger.reference(minipi_logging::IdentityKind::Session, None, &id.0)
+                    {
+                        f.reference("session_ref", &reference);
+                    }
+                    if let Some(generation) = owned.generation {
+                        f.unsigned("generation", generation);
+                    }
+                    f.unsigned("pending_command_count", owned.host.pending.len() as u64);
+                    f.label(
+                        "queue_phase",
+                        if owned.host.queue_control_deadline.is_some() {
+                            "controlling"
+                        } else if owned.host.pending_prompt.is_some() {
+                            "unsent"
+                        } else {
+                            "idle"
+                        },
+                    );
+                },
+            );
+        }
+    }
+    fn log_lifecycle(&mut self) {
+        use crate::instrumentation as log;
+        for (id, owned) in &mut self.sessions {
+            if let Some(attempt) = &mut owned.start_attempt
+                && !attempt.logged
+                && let Some(result) = &attempt.terminal
+            {
+                attempt.logged = true;
+                if let Some(logger) = &self.logger {
+                    let spec = match result {
+                        Ok(_) => &log::START_COMPLETED,
+                        Err(StartAttemptFailure::Retired) => &log::DISPOSITION,
+                        Err(_) => &log::START_FAILED,
+                    };
+                    let context =
+                        log::start_context(logger, &self.service, &id.0, attempt.identity);
+                    logger.emit(spec, &context, |f| {
+                        if spec.name() == "runtime.request.disposition" {
+                            f.label("phase", "adoption");
+                            f.label("effect", "uncertain");
+                        }
+                        if spec.name() != "runtime.request.disposition" {
+                            f.label(
+                                "phase",
+                                if result.is_ok() {
+                                    "adoption"
+                                } else {
+                                    attempt.phase
+                                },
+                            );
+                        }
+                        f.label(
+                            "reason",
+                            if result.is_ok() {
+                                "none"
+                            } else if matches!(result, Err(StartAttemptFailure::Retired)) {
+                                "superseded"
+                            } else if matches!(
+                                result,
+                                Err(StartAttemptFailure::Refused(ExecutionFeedback::Stopping))
+                            ) {
+                                "stopping"
+                            } else if matches!(
+                                result,
+                                Err(StartAttemptFailure::Refused(
+                                    ExecutionFeedback::Disconnected
+                                ))
+                            ) {
+                                "worker_failed"
+                            } else {
+                                attempt.reason
+                            },
+                        );
+                        f.unsigned(
+                            "duration_ms",
+                            attempt.started.elapsed().as_millis().min(u64::MAX as u128) as u64,
+                        );
+                    });
+                }
+            }
+        }
+        for ((id, generation), stop) in &mut self.stops {
+            if !stop.logged
+                && let Some(result) = &stop.result
+            {
+                stop.logged = true;
+                if let Some(logger) = &self.logger {
+                    logger.emit(
+                        if result.is_ok() {
+                            &log::STOP_COMPLETED
+                        } else {
+                            &log::STOP_FAILED
+                        },
+                        &log::service_context(logger, &self.service, None, Some(&id.0))
+                            .with_generation(*generation),
+                        |f| {
+                            f.label("outcome", stop.outcome);
+                            f.label(
+                                "reason",
+                                result.as_ref().err().map(log::reason).unwrap_or("none"),
+                            );
+                            f.unsigned(
+                                "duration_ms",
+                                stop.started.elapsed().as_millis().min(u64::MAX as u128) as u64,
+                            );
+                        },
+                    );
+                }
+            }
+        }
+    }
     pub(crate) fn begin_retirement(&mut self) {
         self.retiring = true;
     }
@@ -547,6 +751,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             queue_owners: Vec::new(),
             queue_custody_releases: Vec::new(),
             queue_pinned_owners: Vec::new(),
+            logger: None,
+            last_diagnostic_generation: 0,
             runtime: Arc::new(Mutex::new(runtime)),
             session_root,
             events: VecDeque::new(),
@@ -1102,6 +1308,22 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         };
         match result {
             Ok(request_id) => {
+                if kind == "abort"
+                    && let Some(logger) = &self.logger
+                {
+                    logger.emit(
+                        &crate::instrumentation::CANCEL_REQUESTED,
+                        &crate::instrumentation::service_context(
+                            logger,
+                            &self.service,
+                            Some(&owned.workspace),
+                            Some(&id.0),
+                        ),
+                        |f| {
+                            f.label("origin", "explicit");
+                        },
+                    );
+                }
                 owned.host.accepted(request_id.clone(), kind, cursor);
                 Ok(request_id)
             }
@@ -1516,14 +1738,26 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                     BackendError::new(code, format!("{error:?}"))
                 })?
         };
-        if abort {
-            minipi_pi::process::diagnostics::emit(
-                id,
-                lease.generation,
-                serde_json::json!({
-                "event":"cancel_accepted", "source":"queue_control_after_clear",
-                "abort_signal_aborted":null}),
-            );
+        if abort && let Some(logger) = &self.logger {
+            let operation = self
+                .queue_owners
+                .iter()
+                .find(|(_, candidate, until)| candidate == lease && *until == deadline)
+                .map(|(request, _, _)| request);
+            let context = operation
+                .map(|operation| crate::instrumentation::request_context(logger, operation))
+                .unwrap_or_else(|| {
+                    crate::instrumentation::service_context(
+                        logger,
+                        &self.service,
+                        Some(&lease.session.workspace),
+                        Some(&id.0),
+                    )
+                })
+                .with_generation(lease.generation);
+            logger.emit(&crate::instrumentation::CANCEL_REQUESTED, &context, |f| {
+                f.label("origin", "queue_after_clear");
+            });
         }
         let host = &mut self.sessions.get_mut(id).expect("admitted session").host;
         host.accepted(request.clone(), kind.into(), false);
@@ -2126,6 +2360,15 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         id: &SessionId,
         selection: RecordedSelection,
     ) -> Result<ExecutionReady, ExecutionFeedback> {
+        let result = self.ensure_runtime_inner(id, selection);
+        self.log_lifecycle();
+        result
+    }
+    fn ensure_runtime_inner(
+        &mut self,
+        id: &SessionId,
+        selection: RecordedSelection,
+    ) -> Result<ExecutionReady, ExecutionFeedback> {
         if self.release_in_flight(id) {
             return Err(ExecutionFeedback::Stopping);
         }
@@ -2171,8 +2414,24 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 ExecutionFeedback::StartFailed("runtime startup attempt identity exhausted".into())
             })?;
             self.next_start_attempt = identity;
+            if let Some(logger) = &self.logger {
+                logger.emit(
+                    &crate::instrumentation::START_REQUESTED,
+                    &crate::instrumentation::start_context(logger, &self.service, &id.0, identity),
+                    |f| {
+                        f.unsigned("attempt", identity);
+                        f.boolean("model_selection_present", selection.model.is_some());
+                        f.boolean("thinking_selection_present", selection.thinking.is_some());
+                        f.boolean("saved_session_present", owned.session_file.is_some());
+                    },
+                );
+            }
             let owned = self.sessions.get_mut(id).expect("open session");
             owned.start_attempt = Some(StartAttemptObservation {
+                started: Instant::now(),
+                logged: false,
+                phase: "unknown",
+                reason: "unknown",
                 identity,
                 worker_token: None,
                 terminal: None,
@@ -2274,9 +2533,13 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             }
         };
         self.workers.spawn(Box::new(move || {
+            let mut phase = "resolve";
+            let mut reason = "io";
             let result = std::fs::create_dir_all(&session_root)
                 .map_err(|error| error.to_string())
                 .and_then(|()| {
+                    phase = "adoption";
+                    reason = "worker_failed";
                     let mut runtime = runtime
                         .lock()
                         .map_err(|_| "runtime supervisor lock is poisoned".to_owned())?;
@@ -2291,16 +2554,43 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                                 session_file.as_deref(),
                                 &selection,
                             )
-                            .map_err(|error| error.to_string()),
+                            .map_err(|error| {
+                                if let Some(typed) = error
+                                    .downcast_ref::<crate::pi::process::RuntimeStartPhaseError>()
+                                {
+                                    phase = typed.phase;
+                                    reason = typed.reason;
+                                } else if let Some(typed) =
+                                    error.downcast_ref::<crate::pi::process::RuntimeStartError>()
+                                {
+                                    phase = "adoption";
+                                    reason = match typed {
+                                        crate::pi::process::RuntimeStartError::Stopping {
+                                            ..
+                                        } => "stopping",
+                                        crate::pi::process::RuntimeStartError::Capacity {
+                                            ..
+                                        } => "capacity",
+                                    };
+                                } else {
+                                    phase = "unknown";
+                                    reason = "unknown";
+                                }
+                                error.to_string()
+                            }),
                     }
                 });
             producer.submitted = tx
                 .send(ProducerResult {
                     id: producer.id,
-                    value: StartOutcome {
-                        session_id: start_session_id,
-                        token,
-                        result,
+                    value: StartDelivery {
+                        phase,
+                        reason,
+                        outcome: StartOutcome {
+                            session_id: start_session_id,
+                            token,
+                            result,
+                        },
                     },
                 })
                 .is_ok();
@@ -2756,7 +3046,17 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 break;
             };
             ready = true;
-            self.apply_start_outcome(outcome);
+            if let Some(attempt) = self
+                .sessions
+                .get_mut(&outcome.outcome.session_id)
+                .and_then(|owned| owned.start_attempt.as_mut())
+                && attempt.worker_token == Some(outcome.outcome.token)
+                && attempt.terminal.is_none()
+            {
+                attempt.phase = outcome.phase;
+                attempt.reason = outcome.reason;
+            }
+            self.apply_start_outcome(outcome.outcome);
         }
         ready
     }
@@ -2768,7 +3068,10 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// `deferred` is how much remains in the retained poll batch. The client
     /// reads the queue with [`RuntimeService::take_events`].
     pub fn drain(&mut self, budget: Duration) -> DrainResult {
-        self.drain_with_clock(budget, Instant::now)
+        self.log_diagnostic_snapshot();
+        let result = self.drain_with_clock(budget, Instant::now);
+        self.log_lifecycle();
+        result
     }
 
     // Keep the budget at the intake owner; callers cannot control its clock.
@@ -2828,37 +3131,37 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// Routes one drained event to the owning session, folding an exit into the
     /// service so ownership for that generation is released exactly once.
     pub fn route_event(&mut self, event: RuntimeEvent) -> RoutedExecutionEvent {
-        if let RuntimeEventKind::Exited { .. } = event.kind {
+        let logger = self.logger.clone();
+        let rejected = || {
+            event.observation.trace(
+                logger.as_ref(),
+                &event.session_id.0,
+                event.generation,
+                "service",
+                "rejected",
+                ("unknown", "unknown"),
+            )
+        };
+        if let RuntimeEventKind::Exited { code } = event.kind {
             if self.note_exited(&event.session_id, event.generation) {
                 return RoutedExecutionEvent::Released {
+                    observation: event.observation,
+                    code,
                     session_id: event.session_id,
                     generation: event.generation,
                 };
             }
+            rejected();
             return RoutedExecutionEvent::Rejected;
         }
-        let reject_diagnostic = |reason: &str| {
-            if let RuntimeEventKind::Record(minipi_pi::protocol::DecodedRecord::Event(pi_event)) =
-                &event.kind
-                && let Some(mut fields) = minipi_pi::process::diagnostics::event_fields(pi_event)
-            {
-                fields["stage"] = serde_json::json!("service_rejected");
-                fields["reason"] = serde_json::json!(reason);
-                minipi_pi::process::diagnostics::emit(&event.session_id, event.generation, fields);
-            }
-        };
         let Some(owned) = self.sessions.get(&event.session_id) else {
-            reject_diagnostic("session_not_owned");
+            rejected();
             return RoutedExecutionEvent::Rejected;
         };
         if owned.generation != Some(event.generation)
             || owned.host.quarantined == Some(event.generation)
         {
-            reject_diagnostic(if owned.host.quarantined == Some(event.generation) {
-                "quarantined"
-            } else {
-                "stale_generation"
-            });
+            rejected();
             return RoutedExecutionEvent::Rejected;
         }
         RoutedExecutionEvent::Delivered(Box::new(event))
@@ -2898,6 +3201,9 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         self.stops.insert(
             key.clone(),
             StopOperation {
+                outcome: "unknown",
+                started: Instant::now(),
+                logged: false,
                 deadline,
                 result: None,
                 absent: None,
@@ -3109,6 +3415,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 self.apply_stop_outcome(outcome);
             }
             Err(error) if error.code == ErrorCode::NotRunning => {
+                operation.outcome = "not_running";
                 operation.absent = Some(error);
             }
             Err(error) => {
@@ -3120,7 +3427,18 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// Applies a stop acknowledgement only to the matching owned generation.
     /// Returns true when the acknowledgement matched and released ownership.
     pub fn apply_stop_outcome(&mut self, outcome: RuntimeStopOutcome) -> bool {
+        let result = self.apply_stop_outcome_inner(outcome);
+        self.log_lifecycle();
+        result
+    }
+    fn apply_stop_outcome_inner(&mut self, outcome: RuntimeStopOutcome) -> bool {
         let id = outcome.session_id().clone();
+        let stop_label = match &outcome {
+            RuntimeStopOutcome::Stopped { .. } => "stopped",
+            RuntimeStopOutcome::Forced { .. } => "forced",
+            RuntimeStopOutcome::NotRunning { .. } => "not_running",
+            RuntimeStopOutcome::TimedOut { .. } => "unknown",
+        };
         match outcome {
             RuntimeStopOutcome::Stopped { generation, .. }
             | RuntimeStopOutcome::Forced { generation, .. } => {
@@ -3139,6 +3457,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                         )));
                         return false;
                     }
+                    operation.outcome = stop_label;
                     operation.result = Some(Ok(()));
                 }
                 if self.retiring_starts.get(&id) == Some(&RetiringStart::Stopping(generation)) {
@@ -3188,6 +3507,10 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// Resolves one asynchronous start result. Stale successful starts are
     /// stopped on a worker, never attached or left running without an owner.
     pub fn apply_start_outcome(&mut self, outcome: StartOutcome) {
+        self.apply_start_outcome_inner(outcome);
+        self.log_lifecycle();
+    }
+    fn apply_start_outcome_inner(&mut self, outcome: StartOutcome) {
         let id = outcome.session_id;
         let retiring =
             self.retiring_starts.get(&id).copied() == Some(RetiringStart::Pending(outcome.token));
@@ -3349,6 +3672,10 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// Expires stalled starts, then retries unsent user intents that were not
     /// accepted. Bounded by [`MAX_START_RETRIES`]; opening reads defer retries.
     pub fn tick_startups(&mut self, now: Instant) {
+        self.tick_startups_inner(now);
+        self.log_lifecycle();
+    }
+    fn tick_startups_inner(&mut self, now: Instant) {
         let expired: Vec<_> = self
             .sessions
             .iter()
@@ -3381,6 +3708,13 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             owned.host.pending_settings_deadline = None;
             self.retiring_starts
                 .insert(id.clone(), RetiringStart::Pending(token));
+            if let Some(attempt) = self
+                .sessions
+                .get_mut(&id)
+                .and_then(|owned| owned.start_attempt.as_mut())
+            {
+                attempt.reason = "deadline_exceeded";
+            }
             self.fail_start(&id, "Pi session startup timed out".to_owned());
         }
         let ids: Vec<_> = self.sessions.keys().cloned().collect();

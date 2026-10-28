@@ -1,4 +1,7 @@
 //! Private cache invariants use borrowed domain inputs without a session host.
+#[path = "tests/tool_outputs.rs"]
+mod tool_outputs;
+
 use std::collections::BTreeMap;
 
 use serde_json::json;
@@ -30,6 +33,83 @@ fn read<'a>(
         completed: &[],
         work_started_at: None,
     }
+}
+
+#[test]
+fn unchanged_sources_reuse_cached_owners_across_revision_changes() {
+    let message = NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![ContentBlock::Text("large source".repeat(8192))],
+        json!({"retained": "raw bytes".repeat(8192)}),
+    );
+    let mut timeline = vec![TimelineItem::Message(message.clone())];
+    let activities = BTreeMap::new();
+    let mut presentation = Presentation::default();
+    presentation.update_read(read(&timeline, &activities), |_, _| true);
+    let cached = presentation.committed[0].value.clone();
+    let key = presentation.rows[0].key;
+    let TimelineItem::Message(projected) = &*cached else {
+        panic!("message")
+    };
+    assert!(std::ptr::eq(&**projected, &*message));
+    timeline.push(TimelineItem::Message(NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![ContentBlock::Text("new tail".into())],
+        json!({}),
+    )));
+    let mut next = read(&timeline, &activities);
+    next.sources = TranscriptRevision::Canonical(1);
+    presentation.update_read(next, |_, _| true);
+    assert!(std::rc::Rc::ptr_eq(
+        &cached,
+        &presentation.committed[0].value
+    ));
+    assert_eq!(presentation.rows[0].key, key);
+    assert_eq!(
+        super::fingerprint(&TimelineItem::Message(message.clone())),
+        super::fingerprint(&TimelineItem::HistoryMessage(message))
+    );
+}
+
+#[test]
+fn committed_source_identity_adoption_retains_rows_but_not_a_stale_cached_source() {
+    let message = NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![ContentBlock::Text("exact source".into())],
+        json!({"role":"assistant","content":"exact source"}),
+    );
+    let activities = BTreeMap::new();
+    let mut p = Presentation::default();
+    p.update_read(
+        read(&[TimelineItem::Message(message.clone())], &activities),
+        |_, _| true,
+    );
+    let key = p.rows[0].key;
+    let mut committed = message.clone();
+    committed.source_entry_id = Some("first".into());
+    let first = TimelineItem::HistoryMessage(committed.clone());
+    assert_eq!(
+        super::fingerprint(&TimelineItem::Message(message)),
+        super::fingerprint(&first)
+    );
+    let timeline = [first];
+    let mut next = read(&timeline, &activities);
+    next.sources = TranscriptRevision::Canonical(1);
+    p.update_read(next, |_, _| true);
+    assert_eq!(p.rows[0].key, key);
+    let TimelineItem::HistoryMessage(cached) = p.committed[0].value.as_ref() else {
+        panic!("must adopt history source")
+    };
+    assert_eq!(cached.source_entry_id.as_deref(), Some("first"));
+    committed.source_entry_id = Some("different".into());
+    let timeline = [TimelineItem::HistoryMessage(committed)];
+    let mut next = read(&timeline, &activities);
+    next.sources = TranscriptRevision::Canonical(2);
+    p.update_read(next, |_, _| true);
+    assert_ne!(
+        p.rows[0].key, key,
+        "known different IDs cannot borrow reading state"
+    );
 }
 
 #[test]

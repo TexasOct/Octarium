@@ -20,13 +20,15 @@ locale-selection interaction must change consistently across consumers.
 | Group / source | Responsibility | Contract route |
 | --- | --- | --- |
 | [controls.rs](src/controls.rs) | Base buttons, default/quiet toolbar actions, selection tiles, compact outline and accessible icon actions | [Style system](../../docs/spec/ui/ui-style-system.md) |
+| [search.rs](src/search.rs) | Retained inset popup search field shared by workspace search and model selection; forwards input actions to stock results | [Search composition](../../docs/spec/ui/ui-style-system.md#component-recipes) |
 | [input.rs](src/input.rs) | Input/Textarea presentation with caller-owned state | [Style system](../../docs/spec/ui/ui-style-system.md) |
 | [overlay.rs](src/overlay.rs) | Tooltip, HoverCard and Popover surface entry points | [Style system](../../docs/spec/ui/ui-style-system.md) |
 | [menu.rs](src/menu.rs) | Bounded menu defaults and stateless dropdown/context adapters | [Style system](../../docs/spec/ui/ui-style-system.md) |
 | [pane_tabs.rs](src/pane_tabs.rs) | Adopted Dock tab/strip presentation; sidebar recipes remain registered without production consumers | [Inventory](../../docs/spec/ui/ui-component-inventory.md) |
 | [selector.rs](src/selector.rs) | Retained choices, query-preserving synchronization, shared Select appearance and input-dismiss routing | [Selector ownership/adoption](../../docs/spec/ui/ui-component-foundations-contract.md) |
 | [selection.rs](src/selection.rs) | Window-local Root plugin and painted probes protecting locale selection gestures | [Locale/select controls](../../docs/spec/ui/ui-component-foundations-contract.md) |
-| [settings.rs](src/settings.rs) | Shared settings action/keybinding and neutral form-selector recipe | [Style system](../../docs/spec/ui/ui-style-system.md) |
+| [settings.rs](src/settings.rs) | Compatibility settings-action export/initialization and neutral form-selector recipe | [Style system](../../docs/spec/ui/ui-style-system.md) |
+| [shortcuts.rs](src/shortcuts.rs), [actions](src/shortcuts/actions.rs) | Single application shortcut catalog: action identities, platform keys, contexts, hints and idempotent registration | [Shortcut ownership](../../docs/spec/ui/ui-module-guidelines.md#application-shortcuts) |
 | [dialog.rs](src/dialog.rs) | Shared dialog surfaces, trailing action rows and confirmation presentation | [Root/window callbacks](../../docs/spec/ui/ui-module-guidelines.md) |
 
 The facade exposes these modules directly. `test_support` is private and compiled
@@ -47,6 +49,29 @@ For command eligibility or persistence, follow the real consumer into
 [sessions](../ui-sessions/README.md). Selector synchronization is not a
 feature command; pane recipes do not become Dock layout owners.
 
+## Shortcut management
+
+`shortcuts::init(cx)` installs all MiniPi-owned bindings once per App. Native
+bootstrap calls it through `minipi_ui_app::init` before windows/native menus;
+embedded feature hosts may call it safely too. Edit `shortcuts.rs::DEFINITIONS`
+for keys/platform variants/contexts and use `Shortcut::hint()` for UI hints.
+Actions are declared in `shortcuts/actions.rs`; their former Settings, Workspace
+and Files paths remain exact re-exports, preserving registered action names.
+
+The catalog includes Settings, workspace search, Agent (Cmd/Ctrl+N), Terminal
+(Cmd/Ctrl+Shift+T), Subagents (Cmd/Ctrl+Shift+A), file save, retained-text
+SelectAll, and terminal Copy/Paste. Views keep their own `.on_action` handlers,
+focus/IME guards, availability and side effects. Terminal clipboard actions are
+contextual; bare Ctrl+C/V still reach the shell. Declared global commands also
+bypass the terminal's raw byte encoder. Kit's editing, list/menu keys,
+composer completion/navigation and terminal byte encoding remain widget/protocol
+semantics, not duplicated global commands. No user-keymap persistence/settings
+page is introduced by this consolidation.
+
+`ui-framework/tests/ui_architecture.rs` rejects production `bind_keys` and
+`KeyBinding` declarations outside the shortcuts owner. Test-only fixture bindings
+are excluded. New application commands go here rather than feature `init`s.
+
 ## Quiet recipe adoption
 
 Shared command/toolbar/icon controls keep Kit variants and a 6 px silhouette;
@@ -55,6 +80,10 @@ use `shape::DIALOG` (12 px), and the registered pane tabs use the nested 8/5 px
 container/item tokens. Ordinary updated geometry uses rem helpers or Kit sizes.
 Select triggers share the neutral inset fill; the existing no-context Input
 entry point keeps Kit's dynamic background and `appearance(false)` behavior.
+Single-line fields remove Kit's size-dependent vertical frame padding: the
+retained editor centers the line in the full inner height, preventing its
+horizontal-overflow mask from cropping CJK glyphs at the product's base rem.
+Textarea/composer padding and font inheritance are unchanged.
 Explicit tooltip, `framed_popover(id, cx)` and shared dialog recipes remove
 controllable shadows. The model popup uses the framed recipe's `theme.border`
 hairline; thinking keeps `popover().appearance(false)` without an added frame.
@@ -65,15 +94,46 @@ Button tooltips and Dialog animation shadow remain limitations, not native accep
 Framework and Workspace consume `themed_dock_tab`/`dock_tabs`, with exact
 `MaterialTokens::raised(cx)` selection, persistent selected hover and no disabled
 hover feedback. The original `dock_tab(..., &MaterialTokens)` remains compatible
-with its neutral inset snapshot. The unused pane recipe is not production
-adoption. Menus retain their stock themed surfaces, viewport bounds and behavior.
+with its neutral inset snapshot. Both title adapters compose `dock_close_overlay`
+around the stock `dock_close_button`: the local raised backing masks trailing
+text with a short leading fade on tab hover or keyboard focus. It occupies no
+layout width, leaves ellipsis unchanged at rest and preserves the close hit target.
+The unused pane recipe is not production adoption. Menus retain their stock
+themed surfaces, viewport bounds and behavior. Dock menus opt into
+`menu::{command_menu,command_item}` for larger text/icons and rows through Kit's
+custom item slot; hints use the shortcut catalog. Creation names are fixed
+`Agent` / `Terminal`, without locale keys. Custom item names live on their
+content; Kit 0.7 does not put them on the outer MenuItem.
+
+The workspace palette and composer model popup use `search::PopupSearch`:
+half-rem outer inset, a 2.5rem input frame, INPUT radius, opaque inset fill,
+quiet border/focused ring color, smaller search glyph and regular-weight text.
+The retained field uses the shared Input recipe, emits query changes and
+forwards Up/Down/Enter to the stock Command/List result focus handle. Escape
+emits a host-owned cancel event even while results are loading/unmounted.
+IME candidate commands stay with the editor. Kit 0.7's built-in list/command
+query input has no style seam, so those internal fields are disabled rather
+than patched or duplicated visually. Feature owners retain filtering, resource
+commands and dismissal; no global key bindings are added.
 
 ## Tests and scoped checks
 
+- [Shortcut tests](src/shortcuts/tests.rs) verify both platform catalogs,
+  action names, duplicate registration/conflicts, matching and actual scoped
+  keyboard dispatch. Feature suites verify save, search and terminal effects.
 - [Control tests](src/controls/tests.rs) exercise
   pointer/keyboard activation, disabled behavior and accessible names.
 - [Pane-tab tests](src/pane_tabs/tests.rs) exercise
   stock selection, activation and collection accessibility.
+- [Popup search tests](src/search/tests.rs) cover inset geometry, clear/input,
+  complete CJK line containment, theme/zoom and keyboard/IME forwarding.
+- [Input tests](src/input/tests.rs) cover independent retained drafts, readonly
+  behavior and single-line vertical containment at several UI rem values.
+- [Native single-line input](tests/native_single_line_input.rs) uses macOS
+  CoreText shaping and alpha rasters to check CJK/Latin glyph coverage across
+  fonts, sizes, themes, embedded appearance and 1x/2x raster scales. Its old
+  Medium-padding control must reproduce clipping. This is not a desktop
+  screenshot or OS IME acceptance test.
 - [Test setup](src/test_support.rs) is local to this
   crate. Selector behavior also needs the real adopter's retained controls;
   settings, Files and conversation pages route to those tests.
@@ -85,6 +145,8 @@ Use the [root README](../../README.md) for check policy. Scoped examples:
 ```sh
 cargo check -p minipi-component --all-targets --locked --offline -j1
 cargo test -p minipi-component --lib --locked --offline -j1 -- --test-threads=1
+# Native CoreText check, macOS only; main-thread setup, no desktop window:
+cargo test -p minipi-component --test native_single_line_input --locked --offline -j1
 cargo test -p minipi-ui-framework --test ui_architecture --locked --offline -j1 -- --test-threads=1
 ```
 

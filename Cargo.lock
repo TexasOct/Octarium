@@ -4325,6 +4325,7 @@ dependencies = [
  "libc",
  "minipi-api",
  "minipi-domain",
+ "minipi-logging",
  "minipi-pi",
  "notify",
  "portable-pty",
@@ -4353,6 +4354,8 @@ dependencies = [
  "minipi-api",
  "minipi-backend",
  "minipi-domain",
+ "minipi-i18n",
+ "minipi-logging",
  "minipi-pi",
  "minipi-ui-app",
  "minipi-ui-files",
@@ -4361,6 +4364,7 @@ dependencies = [
  "minipi-ui-settings",
  "minipi-ui-shell",
  "minipi-ui-terminal",
+ "minipi-ui-text",
  "minipi-ui-theme",
  "minipi-ui-workspace",
  "serde_json",
@@ -4383,7 +4387,26 @@ dependencies = [
  "fluent-syntax",
  "jiff",
  "minipi-domain",
+ "minipi-logging",
+ "serde_json",
+ "tempfile",
  "unic-langid",
+]
+
+[[package]]
+name = "minipi-logging"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "hmac",
+ "jiff",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -4394,6 +4417,7 @@ dependencies = [
  "base64 0.22.1",
  "libc",
  "minipi-domain",
+ "minipi-logging",
  "serde",
  "serde_json",
  "tempfile",
@@ -4417,11 +4441,15 @@ name = "minipi-ui-app"
 version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
+ "anyhow",
  "gpui-kit",
  "minipi-api",
+ "minipi-backend",
  "minipi-component",
  "minipi-domain",
  "minipi-i18n",
+ "minipi-logging",
+ "minipi-pi",
  "minipi-ui-files",
  "minipi-ui-framework",
  "minipi-ui-sessions",
@@ -4433,6 +4461,7 @@ dependencies = [
  "minipi-ui-theme",
  "minipi-ui-workspace",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -4450,6 +4479,7 @@ dependencies = [
  "minipi-ui-syntax",
  "minipi-ui-text",
  "minipi-ui-theme",
+ "serde",
  "serde_json",
  "tempfile",
 ]
@@ -4565,11 +4595,15 @@ version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
  "gpui-kit",
+ "minipi-component",
  "minipi-domain",
  "minipi-i18n",
+ "minipi-logging",
  "minipi-ui-framework",
  "minipi-ui-theme",
  "minipi-ui-workspace",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -4577,10 +4611,14 @@ name = "minipi-ui-text"
 version = "0.1.0"
 dependencies = [
  "gpui-kit",
+ "image",
  "markdown",
  "minipi-component",
+ "minipi-logging",
  "minipi-ui-syntax",
  "minipi-ui-theme",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

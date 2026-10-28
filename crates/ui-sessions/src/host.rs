@@ -48,7 +48,8 @@ pub fn session_registration(
     panel: Entity<SessionPanel>,
     close_label: SharedString,
 ) -> Result<PanelRegistration, String> {
-    let presentation = PanelPresentation::default();
+    // Rename is an object command: expose it on the tab, not the group menu.
+    let presentation = PanelPresentation::default().group_menu(false);
     presentation.set_close_label(close_label);
     Ok(PanelRegistration::from_panel_with_presentation(
         session_key(scope, id)?,

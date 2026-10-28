@@ -332,3 +332,120 @@ fn edits_during_discard_retirement_reopen_decision_and_failed_removal_keeps_draf
     assert_eq!(policy.read().draft_revision, Some(9));
     assert!(policy.read().dirty);
 }
+
+#[test]
+fn logged_local_policy_four_save_origins_share_physical_and_adopted_identity() {
+    for (origin, intent) in [
+        ("explicit", FileIntent::Save),
+        ("close_save", FileIntent::CloseSave),
+        ("conflict_overwrite", FileIntent::ConflictOverwrite),
+        ("recreate", FileIntent::Recreate),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let logs = tempfile::tempdir().unwrap();
+        let workspace = WorkspaceId::new();
+        let file = WorkspaceFileId::new("PRIVATE_FILE_SENTINEL.txt").unwrap();
+        std::fs::write(root.path().join(file.as_path()), "initial").unwrap();
+        let guard = minipi_logging::start(
+            minipi_logging::LoggingOptions::new()
+                .with_directory(logs.path())
+                .unwrap()
+                .with_filter("minipi=debug")
+                .unwrap()
+                .with_stderr(false),
+        )
+        .unwrap();
+        let logger = guard.logger();
+        let directory = logger.directory().unwrap().to_path_buf();
+        let factory = LocalFileFactory {
+            service: WorkspaceService::for_workspace(root.path(), workspace.clone())
+                .unwrap()
+                .with_logger(Some(logger.clone())),
+            drafts: DraftStore::new(root.path().join("drafts")),
+            delivery: DraftDelivery::default(),
+        };
+        let mut policy = factory.bind(&workspace, &file).unwrap();
+        policy
+            .command(FileIntent::Load, &mut || panic!("load lazy"))
+            .unwrap();
+        for job in policy.take_jobs() {
+            job.run();
+        }
+        policy.poll_one(false).unwrap();
+        policy.observe_dirty(true, 1);
+        if origin == "close_save" {
+            policy
+                .command(FileIntent::RequestClose, &mut || panic!("close lazy"))
+                .unwrap();
+        }
+        if origin == "conflict_overwrite" {
+            std::fs::write(root.path().join(file.as_path()), "external changed").unwrap();
+            policy
+                .command(FileIntent::Stat, &mut || panic!("stat lazy"))
+                .unwrap();
+            for job in policy.take_jobs() {
+                job.run();
+            }
+            policy.poll_one(false).unwrap();
+            assert_eq!(policy.read().status, EditorStatus::Conflict);
+        }
+        if origin == "recreate" {
+            std::fs::remove_file(root.path().join(file.as_path())).unwrap();
+            policy
+                .command(FileIntent::Stat, &mut || panic!("stat lazy"))
+                .unwrap();
+            for job in policy.take_jobs() {
+                job.run();
+            }
+            policy.poll_one(false).unwrap();
+            assert!(matches!(policy.read().status, EditorStatus::Deleted { .. }));
+        }
+        policy
+            .command(intent, &mut || "PRIVATE_CONTENT_SENTINEL".into())
+            .unwrap();
+        assert_eq!(policy.admitted_io_count(), Some(1));
+        for job in policy.take_jobs() {
+            job.run();
+        }
+        policy.poll_one(false).unwrap();
+        assert_eq!(policy.admitted_io_count(), Some(0));
+        assert_eq!(
+            std::fs::read_to_string(root.path().join(file.as_path())).unwrap(),
+            "PRIVATE_CONTENT_SENTINEL"
+        );
+        assert_eq!(logger.health().invalid_fields(), 0);
+        assert!(
+            guard
+                .shutdown(std::time::Duration::from_millis(500))
+                .is_completed()
+        );
+        let mut records = Vec::new();
+        for entry in std::fs::read_dir(directory).unwrap().flatten() {
+            let path = entry.path();
+            if path.extension().is_some_and(|e| e == "jsonl" || e == "log") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                assert!(!text.contains("PRIVATE_"));
+                if path.extension().unwrap() == "jsonl" {
+                    records.extend(
+                        text.lines()
+                            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+                    );
+                }
+            }
+        }
+        let requested = records
+            .iter()
+            .find(|r| r["event"] == "files.save.requested")
+            .unwrap();
+        assert_eq!(requested["fields"]["origin"], origin);
+        for name in ["files.save.written", "files.save.adopted"] {
+            let actual: Vec<_> = records.iter().filter(|r| r["event"] == name).collect();
+            assert_eq!(actual.len(), 1);
+            assert_eq!(actual[0]["context"], requested["context"]);
+            assert_eq!(
+                actual[0]["fields"]["file_ref"],
+                requested["fields"]["file_ref"]
+            );
+        }
+    }
+}

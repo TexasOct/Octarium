@@ -232,6 +232,9 @@ impl NativeStartupResources {
         Ok(())
     }
     fn select_retained_workspace(&mut self, id: WorkspaceId) -> Result<(), String> {
+        self.select_retained_workspace_inner(id)
+    }
+    fn select_retained_workspace_inner(&mut self, id: WorkspaceId) -> Result<(), String> {
         let definition = self
             .0
             .writer
@@ -241,7 +244,8 @@ impl NativeStartupResources {
             .ok_or("workspace unavailable")?;
         let root = definition.project_id.as_path().to_path_buf();
         let service = minipi_backend::files::WorkspaceService::for_workspace(&root, id.clone())
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())?
+            .with_logger(self.0.metadata.logger.clone());
         let owner = self.0.owner.as_mut().ok_or("backend owner unavailable")?;
         let workspace = minipi_api::WorkspaceKey {
             backend: owner.0.backend_id().clone(),
@@ -254,18 +258,53 @@ impl NativeStartupResources {
             .acquire_workspace(workspace.clone())
             .map_err(|e| e.to_string())?;
         let deadline = Instant::now() + Duration::from_secs(5);
-        let (binding, handle) = loop {
-            match owner.0.poll_workspace(&token).map_err(|e| e.to_string())? {
-                minipi_backend::app::WorkspaceAcquirePoll::Ready { binding, handle } => {
-                    break (binding, handle);
-                }
-                minipi_backend::app::WorkspaceAcquirePoll::Failed(error) => {
-                    return Err(error.to_string());
-                }
-                _ if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(2)),
-                _ => return Err("workspace acquisition timed out".into()),
+        let logger = self.0.metadata.logger.clone();
+        let original_context = minipi_logging::LogScope::capture()
+            .map(|scope| scope.context().clone())
+            .unwrap_or_default();
+        let emit = |reason, binding: Option<&minipi_backend::app::HostBinding>| {
+            if let Some(logger) = &logger {
+                let context = binding
+                    .and_then(|binding| binding.service())
+                    .map(|service| {
+                        let service_ref = logger
+                            .reference(
+                                minipi_logging::IdentityKind::Service,
+                                None,
+                                &format!(
+                                    "{}:{}:{}",
+                                    service.backend.as_str().len(),
+                                    service.backend.as_str(),
+                                    service.epoch
+                                ),
+                            )
+                            .expect("bounded service");
+                        original_context
+                            .clone()
+                            .with_reference(minipi_logging::IdentityKind::Service, service_ref)
+                    })
+                    .unwrap_or_else(|| original_context.clone());
+                let backend_ref = logger.reference(
+                    minipi_logging::IdentityKind::Service,
+                    None,
+                    workspace.backend.as_str(),
+                );
+                let context = if let Some(workspace_ref) = logger.reference(
+                    minipi_logging::IdentityKind::Workspace,
+                    backend_ref.as_ref(),
+                    workspace.workspace.as_str(),
+                ) {
+                    context.with_reference(minipi_logging::IdentityKind::Workspace, workspace_ref)
+                } else {
+                    context
+                };
+                logger.emit(&crate::instrumentation::ACQUIRE_RESULT, &context, |f| {
+                    f.label("reason", reason);
+                    f.label("phase", "acquire");
+                });
             }
         };
+        let (binding, handle) = wait_acquired(|| owner.0.poll_workspace(&token), deadline, &emit)?;
         let state = &self.0.writer.metadata;
         self.0.writer.schedule_navigation(Navigation {
             project_order: state.project_order.clone(),
@@ -304,6 +343,37 @@ impl NativeStartupResources {
     }
 }
 
+fn wait_acquired(
+    mut poll: impl FnMut()
+        -> Result<minipi_backend::app::WorkspaceAcquirePoll, minipi_api::BackendError>,
+    deadline: Instant,
+    emit: &impl Fn(&'static str, Option<&minipi_backend::app::HostBinding>),
+) -> Result<(minipi_backend::app::HostBinding, minipi_api::BackendHandle), String> {
+    loop {
+        let polled = match poll() {
+            Ok(result) => result,
+            Err(error) => {
+                emit("failed", None);
+                return Err(error.to_string());
+            }
+        };
+        match polled {
+            minipi_backend::app::WorkspaceAcquirePoll::Ready { binding, handle } => {
+                emit("ready", Some(&binding));
+                return Ok((binding, handle));
+            }
+            minipi_backend::app::WorkspaceAcquirePoll::Failed(error) => {
+                emit("failed", None);
+                return Err(error.to_string());
+            }
+            _ if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(2)),
+            _ => {
+                emit("deadline_exceeded", None);
+                return Err("workspace acquisition timed out".into());
+            }
+        }
+    }
+}
 #[cfg(test)]
 #[path = "navigation/tests.rs"]
 mod tests;

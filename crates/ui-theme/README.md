@@ -3,12 +3,14 @@
 [Surfaces](../../docs/code-index/surfaces/README.md) · [Code index](../../docs/code-index/README.md)
 
 `minipi-ui-theme` owns stable preset identities, Quiet palette projection,
-compact shared tokens, application theme registration/application and retained
-font resolution. Domain owns persisted appearance/font identities; feature
-controls choose values and application composition persists them.
+compact shared tokens, application theme registration/application, retained
+font resolution and the product icon family. Domain owns persisted
+appearance/font identities; feature controls choose values and application
+composition persists them.
 
 Read here for shared colors, surfaces, spacing, shape, typography, dimensions,
-preset mapping, effective light/dark mode, font inheritance or native containment.
+preset mapping, effective light/dark mode, font inheritance, product icons or
+native containment.
 
 - [Manifest](Cargo.toml)
 - [Facade and inline token modules](src/lib.rs)
@@ -24,11 +26,30 @@ preset mapping, effective light/dark mode, font inheritance or native containmen
 | [preset.rs](src/preset.rs) | Domain preset identity extension and stable theme/palette mapping | [Appearance ownership](../../docs/spec/ui/ui-module-guidelines.md) |
 | [apply.rs](src/apply.rs) | Register themes, resolve system/preferred mode, install active theme and reapply fonts | [Preference persistence boundary](../../docs/spec/workspace/client-preference-persistence-contract.md) |
 | [fonts.rs](src/fonts.rs) | Captured defaults, shared/per-area overrides and reading-family compatibility resolution | [Font contract](../../docs/spec/ui/ui-module-guidelines.md#shared-components) and [native Markdown containment](../../docs/spec/ui/markdown-rendering-contract.md#native-font-containment) |
+| [icons.rs](src/icons.rs) and [resources/icons/](resources/icons/) | Product outline family and the asset source the executable installs over the Kit icon catalog | [Style system](../../docs/spec/ui/ui-style-system.md#visual-roles) and [DESIGN.md](../../DESIGN.md) |
 
 The shared role owner is separate from a repeated control recipe. Continue to
 [ui-component](../ui-component/README.md) for selector/dialog/pane presentation and to the
 feature view for page-specific composition. Current coincident dimensions do not
 by themselves imply a shared semantic role.
+
+## Icon family
+
+`icons::Assets` serves one family: a 24-unit grid, a single outline stroke of
+1.65 with round caps and joins, and artwork taken from the two established
+sources already in play — the Quiet preview drawings and the Lucide set the icon
+catalog ships. Containers, margins and internal spacing therefore come from a set
+features already use, not from a hand-drawn approximation. Kit keeps ownership of
+icon names, sizes and behavior; the family replaces artwork for every path the UI
+renders, including glyphs Kit composes internally, and leaves unowned paths on
+`gpui_kit::assets::AllAssets`. The Files tree keeps its Atom Material file/folder
+artwork in [ui-files](../ui-files/README.md), and nothing here overrides file-type
+drawings.
+
+Add a drawing under [resources/icons/](resources/icons/) whenever a UI crate
+starts rendering a Kit icon that is absent; the UI architecture guard fails when
+the family is incomplete. Install the source once at the executable boundary
+(`minipi_ui_theme::icons::Assets`) instead of passing Kit artwork to a view.
 
 ## Follow a change
 

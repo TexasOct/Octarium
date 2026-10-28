@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
-use super::service::{EditableText, FileFingerprint, FileOperationError, LineEnding};
+use super::service::{
+    EditableText, FileFingerprint, FileImage, FileOperationError, LineEnding, is_image_path,
+};
 use crate::domain::workspace::{WorkspaceFileId, WorkspaceId};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -141,6 +143,7 @@ pub enum FileResourceCommand {
     None,
     IgnoredStale,
     ReplaceText(String),
+    ReplaceImage(FileImage),
     ReplaceTextAndClose(String),
     Load(FileLoadRequest),
     Save(FileSaveRequest),
@@ -186,9 +189,14 @@ enum PendingClose {
 
 #[derive(Clone, Debug)]
 pub struct FileResource {
+    logger: Option<minipi_logging::Logger>,
+    log_context: minipi_logging::LogContext,
+    save_log_context: minipi_logging::LogContext,
     workspace_id: WorkspaceId,
     file_id: WorkspaceFileId,
     baseline: Option<SavedBaseline>,
+    image_fingerprint: Option<FileFingerprint>,
+    readonly: bool,
     state: FileResourceState,
     load_generation: u64,
     save_generation: u64,
@@ -201,9 +209,14 @@ pub struct FileResource {
 impl FileResource {
     pub fn new(workspace_id: WorkspaceId, file_id: WorkspaceFileId) -> Self {
         Self {
+            logger: None,
+            log_context: Default::default(),
+            save_log_context: Default::default(),
             workspace_id,
+            readonly: is_image_path(file_id.as_path()),
             file_id,
             baseline: None,
+            image_fingerprint: None,
             state: FileResourceState::Loading { generation: 0 },
             load_generation: 0,
             save_generation: 0,
@@ -212,6 +225,14 @@ impl FileResource {
             pending_save: None,
             pending_close: None,
         }
+    }
+
+    pub fn set_log_context(&mut self, context: minipi_logging::LogContext) {
+        self.log_context = context;
+    }
+    pub fn with_logger(mut self, logger: Option<minipi_logging::Logger>) -> Self {
+        self.logger = logger;
+        self
     }
 
     #[cfg(test)]
@@ -231,6 +252,32 @@ impl FileResource {
         self.baseline.as_ref()
     }
 
+    pub fn is_readonly(&self) -> bool {
+        self.readonly
+    }
+
+    /// Adopt only the original image load, without inventing a text baseline.
+    pub fn finish_image_load(
+        &mut self,
+        generation: u64,
+        result: Result<FileImage, FileOperationError>,
+    ) -> FileResourceCommand {
+        if generation != self.load_generation
+            || !matches!(self.state, FileResourceState::Loading { generation: current } if current == generation)
+        {
+            return FileResourceCommand::IgnoredStale;
+        }
+        match result {
+            Ok(image) if self.readonly && image.file_id() == &self.file_id => {
+                self.image_fingerprint = Some(image.fingerprint().clone());
+                self.state = FileResourceState::Clean;
+                FileResourceCommand::ReplaceImage(image)
+            }
+            Ok(_) => self.finish_load(generation, Err(FileOperationError::Denied)),
+            Err(error) => self.finish_load(generation, Err(error)),
+        }
+    }
+
     /// Restores a retained unsaved buffer without reading or writing its source.
     pub fn restore_draft(
         &mut self,
@@ -240,6 +287,8 @@ impl FileResource {
         self.load_generation = self.load_generation.wrapping_add(1);
         self.stat_generation = self.stat_generation.wrapping_add(1);
         self.baseline = baseline;
+        self.readonly = false;
+        self.image_fingerprint = None;
         self.pending_load_discards_edits = false;
         self.state = match source {
             crate::persistence::DraftSourceState::Dirty
@@ -326,6 +375,8 @@ impl FileResource {
                         FileResourceCommand::None
                     };
                 }
+                self.readonly = false;
+                self.image_fingerprint = None;
                 let editor_text = loaded.text.clone();
                 self.baseline = Some(SavedBaseline {
                     text: Arc::new(loaded.text),
@@ -385,6 +436,9 @@ impl FileResource {
     /// [`Self::observe_text`]. The state transitions are identical; only the
     /// comparison moves to the caller.
     pub fn observe_dirty(&mut self, dirty: bool) {
+        if self.readonly {
+            return;
+        }
         if matches!(self.state, FileResourceState::Loading { .. })
             && (dirty || self.pending_load_discards_edits)
         {
@@ -437,11 +491,16 @@ impl FileResource {
         {
             return FileResourceCommand::IgnoredStale;
         }
-        let Some(baseline) = self.baseline.as_ref() else {
+        let Some(fingerprint) = self
+            .baseline
+            .as_ref()
+            .map(|baseline| &baseline.fingerprint)
+            .or(self.image_fingerprint.as_ref())
+        else {
             return FileResourceCommand::None;
         };
         match result {
-            Ok(actual) if actual == baseline.fingerprint => FileResourceCommand::None,
+            Ok(actual) if &actual == fingerprint => FileResourceCommand::None,
             Ok(actual) if self.is_dirty() => {
                 self.state = FileResourceState::Conflict { actual };
                 FileResourceCommand::ConflictDecisionRequired
@@ -476,6 +535,47 @@ impl FileResource {
         &mut self,
         text: impl FnOnce() -> String,
     ) -> Result<FileResourceCommand, FileResourceActionError> {
+        let result = self.begin_save_inner(text);
+        if let Some(logger) = &self.logger {
+            let (context, file_ref) = super::instrumentation::context(
+                logger,
+                &self.workspace_id.to_string(),
+                self.file_id.as_path(),
+            );
+            logger.emit(
+                &super::instrumentation::SAVE_DISPOSITION,
+                &if self.log_context.is_empty() {
+                    context
+                } else {
+                    self.log_context.clone()
+                },
+                |f| {
+                    if let Some(reference) = &file_ref {
+                        f.reference("file_ref", reference);
+                    }
+                    f.label(
+                        "disposition",
+                        match &result {
+                            Ok(FileResourceCommand::Save(_)) => "admitted",
+                            Ok(FileResourceCommand::ConflictDecisionRequired) => "conflict",
+                            Ok(FileResourceCommand::RecreateConfirmationRequired) => "recreate",
+                            Err(FileResourceActionError::Busy) => "busy",
+                            Err(_) => "not_loaded",
+                            _ => "no_op",
+                        },
+                    );
+                },
+            );
+        }
+        result
+    }
+    fn begin_save_inner(
+        &mut self,
+        text: impl FnOnce() -> String,
+    ) -> Result<FileResourceCommand, FileResourceActionError> {
+        if self.readonly {
+            return Ok(FileResourceCommand::None);
+        }
         match self.state {
             FileResourceState::Clean => return Ok(FileResourceCommand::None),
             FileResourceState::Conflict { .. } => {
@@ -508,6 +608,45 @@ impl FileResource {
     }
 
     pub fn finish_save(
+        &mut self,
+        generation: u64,
+        result: Result<FileFingerprint, FileOperationError>,
+        changed_during_save: bool,
+    ) -> FileResourceCommand {
+        let outcome = self.finish_save_inner(generation, result, changed_during_save);
+        if let Some(logger) = &self.logger {
+            let (context, file_ref) = super::instrumentation::context(
+                logger,
+                &self.workspace_id.to_string(),
+                self.file_id.as_path(),
+            );
+            logger.emit(
+                if matches!(outcome, FileResourceCommand::IgnoredStale) {
+                    &super::instrumentation::SAVE_DISCARDED
+                } else {
+                    &super::instrumentation::SAVE_ADOPTED
+                },
+                &if self.save_log_context.is_empty() || generation != self.save_generation {
+                    context
+                } else {
+                    self.save_log_context.clone()
+                },
+                |f| {
+                    if let Some(reference) = &file_ref {
+                        f.reference("file_ref", reference);
+                    }
+                    f.unsigned("write_generation", generation);
+                    f.boolean("changed_during_save", changed_during_save);
+                    f.boolean(
+                        "dirty_after_adoption",
+                        !matches!(self.state, FileResourceState::Clean),
+                    );
+                },
+            );
+        }
+        outcome
+    }
+    fn finish_save_inner(
         &mut self,
         generation: u64,
         result: Result<FileFingerprint, FileOperationError>,
@@ -671,6 +810,9 @@ impl FileResource {
         if self.pending_save.is_some() || matches!(self.state, FileResourceState::Saving { .. }) {
             return Err(FileResourceActionError::Busy);
         }
+        if self.readonly {
+            return Err(FileResourceActionError::NotLoaded);
+        }
         if !matches!(self.state, FileResourceState::Deleted { .. }) {
             return Err(FileResourceActionError::NotDeleted);
         }
@@ -712,6 +854,7 @@ impl FileResource {
         operation: FileResourceOperation,
         line_ending: LineEnding,
     ) -> FileSaveRequest {
+        self.save_log_context = self.log_context.clone();
         self.save_generation = self.save_generation.wrapping_add(1);
         self.stat_generation = self.stat_generation.wrapping_add(1);
         // One materialized buffer, wrapped once. The request and the pending

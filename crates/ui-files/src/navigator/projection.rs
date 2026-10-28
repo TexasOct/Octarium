@@ -1,4 +1,5 @@
-//! Toolkit-facing snapshot of the lazy file tree. Labels and sentinel rows stay in UI.
+//! Toolkit-facing snapshot of the lazy file tree. Status labels stay in UI.
+//! Empty folders have no child rows; disclosure is represented by their own state.
 
 use crate::{FileNode, FileNodeKind, FileNodeState, FilesTreeModel, FilesTreePath, WorkspaceError};
 
@@ -7,7 +8,6 @@ pub enum TreeProjectionKind {
     Directory,
     File,
     Sentinel,
-    Empty,
     Loading,
     Error { error: WorkspaceError },
     UnsupportedFilename { count: usize },
@@ -17,7 +17,6 @@ pub enum TreeProjectionKind {
 pub enum TreeProjectionKey {
     Node(FilesTreePath),
     Sentinel(FilesTreePath),
-    Empty(FilesTreePath),
     Loading(FilesTreePath),
     Error(FilesTreePath),
     UnsupportedFilename(FilesTreePath),
@@ -72,7 +71,7 @@ fn project_children(model: &FilesTreeModel, node: &FileNode) -> Vec<TreeProjecti
             FileNodeState::Loaded { children }
                 if children.is_empty() && node.unsupported_filename_count == 0 =>
             {
-                vec![auxiliary_projection(node, TreeProjectionKind::Empty)]
+                Vec::new()
             }
             _ => vec![auxiliary_projection(node, TreeProjectionKind::Sentinel)],
         };
@@ -102,8 +101,6 @@ fn project_children(model: &FilesTreeModel, node: &FileNode) -> Vec<TreeProjecti
                         count: node.unsupported_filename_count,
                     },
                 ));
-            } else if items.is_empty() {
-                items.push(auxiliary_projection(node, TreeProjectionKind::Empty));
             }
             items
         }
@@ -115,7 +112,6 @@ fn auxiliary_projection(node: &FileNode, kind: TreeProjectionKind) -> TreeProjec
     let name = String::new();
     let key = match &kind {
         TreeProjectionKind::Sentinel => TreeProjectionKey::Sentinel(node.path.clone()),
-        TreeProjectionKind::Empty => TreeProjectionKey::Empty(node.path.clone()),
         TreeProjectionKind::Loading => TreeProjectionKey::Loading(node.path.clone()),
         TreeProjectionKind::Error { .. } => TreeProjectionKey::Error(node.path.clone()),
         TreeProjectionKind::UnsupportedFilename { .. } => {

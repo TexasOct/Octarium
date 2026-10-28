@@ -5,6 +5,8 @@ use syntect::highlighting::Highlighter;
 
 use super::{ResourceKind, ResourceRegistry, parsing::parse};
 
+mod bundled;
+
 #[test]
 fn bundled_resources_link_and_cover_first_languages() {
     let registry = ResourceRegistry::bundled().expect("actual bundled definitions must link");
@@ -358,11 +360,15 @@ fn stale_resource_candidate_cannot_replace_newer_registry() {
 }
 
 #[test]
-fn actual_upstream_import_is_unknown_until_adoption_and_invalid_upstream_is_rejected() {
+fn actual_upstream_override_is_adopted_and_invalid_upstream_is_rejected() {
     let registry = ResourceRegistry::bundled().unwrap();
     let directory = tempfile::tempdir().unwrap();
     reload(&registry, directory.path());
-    assert_eq!(registry.detect(Path::new("change.patch"), ""), "text.plain");
+    assert_eq!(
+        registry.detect(Path::new("change.patch"), ""),
+        "source.diff"
+    );
+    let before_override = registry.snapshot();
     std::fs::write(
         directory.path().join("Diff.sublime-syntax"),
         include_str!("../resources/syntax/grammars/packages/Diff/Diff.sublime-syntax"),
@@ -373,6 +379,11 @@ fn actual_upstream_import_is_unknown_until_adoption_and_invalid_upstream_is_reje
         registry.detect(Path::new("change.patch"), ""),
         "source.diff"
     );
+    assert!(registry.status().syntax_revision > before_override.syntax_revision);
+    assert!(!Arc::ptr_eq(
+        &before_override.syntaxes,
+        &registry.snapshot().syntaxes
+    ));
     let source = "--- before\n+++ after\n@@ -1 +1 @@\n-中文\n+🎉\n";
     let parsed = parse(
         Rope::from(source),
@@ -397,7 +408,7 @@ fn actual_upstream_import_is_unknown_until_adoption_and_invalid_upstream_is_reje
     let accepted = registry.snapshot();
     std::fs::write(
         directory.path().join("GraphQL.sublime-syntax"),
-        include_str!("../resources/syntax/grammars/GraphQL.sublime-syntax"),
+        include_str!("../resources/syntax/fixtures/GraphQL.sublime-syntax"),
     )
     .unwrap();
     reload(&registry, directory.path());

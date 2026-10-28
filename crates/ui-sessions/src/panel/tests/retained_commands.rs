@@ -374,6 +374,46 @@ fn retained_markdown_file_link_routes_exact_target_to_original_session_sink(
 }
 
 #[gpui_kit::test]
+fn retained_markdown_image_uses_session_loader_and_preserves_source(cx: &mut TestAppContext) {
+    let body = "![preview](./shot.png)\n";
+    let (panel, _, cx) = setup(cx, body);
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+        1200,
+        600,
+        image::Rgba([255, 0, 0, 255]),
+    ))
+    .write_to(&mut bytes, image::ImageFormat::Png)
+    .unwrap();
+    let bytes: std::sync::Arc<[u8]> = bytes.into_inner().into();
+    let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let opened = calls.clone();
+    panel.update(cx, |panel, cx| {
+        panel.set_file_open_sink(std::sync::Arc::new(move |target, _, _| {
+            opened.lock().unwrap().push(target.original.clone());
+            true
+        }));
+        panel.set_file_image_loader(Some(minipi_ui_text::image::ImageLoader::new(move |path| {
+            assert_eq!(path, std::path::Path::new("./shot.png"));
+            Ok(bytes.clone())
+        })));
+        cx.notify();
+    });
+    draw(cx);
+    cx.update(|window, cx| {
+        let image = window.find("markdown-image-0");
+        assert!(image.visible());
+        assert!(image.bounds().size.width > px(0.));
+        assert!(image.bounds().size.width <= px(760.));
+        // Expanded tool Output is a local scroll viewport. Its tall image can
+        // have an offscreen center; activate the actually visible leading edge.
+        window.click_at("markdown-image-0", point(px(12.), px(12.)), cx);
+    });
+    assert_eq!(*calls.lock().unwrap(), vec!["./shot.png"]);
+    assert_eq!(rendered_output_document(&panel, cx).source().as_ref(), body);
+}
+
+#[gpui_kit::test]
 fn unrelated_background_refresh_retains_the_mounted_output_request(cx: &mut TestAppContext) {
     let body = source();
     let (mut source, panel, key, cx) = setup_with_source(cx, &body);
@@ -547,7 +587,7 @@ fn markdown_document_select_all_precedes_retained_code_leaf_commands(cx: &mut Te
     let (panel, key, cx) = setup(cx, &body);
     let code_bounds = cx.update(|window, _| {
         window
-            .find(format!("{key}-payload-1-0-markdown-0"))
+            .find(format!("{key}-payload-1-0-document-markdown-0"))
             .bounds()
     });
     let position = point(code_bounds.left() + px(30.), code_bounds.top() + px(15.));

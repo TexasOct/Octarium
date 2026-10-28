@@ -49,21 +49,18 @@ pub fn normalize_message(raw: Value) -> NormalizedMessage {
     };
 
     let detached_custom = adapt_custom_message(wire.custom_type.as_deref(), wire.details.as_ref());
-    let mut message = NormalizedMessage {
-        detached_tool: None,
-        detached_custom,
-        role,
-        visibility,
-        blocks,
-        tool_call_id: wire.tool_call_id,
-        tool_name: wire.tool_name,
-        is_error: wire.is_error,
-        stop_reason: wire.stop_reason,
-        error_message: wire.error_message,
-        custom_type: wire.custom_type,
-        details: wire.details,
-        raw,
-    };
+    let coverage = super::coverage::prepare(&raw, wire.details.as_ref(), &blocks, &role);
+    let mut message = NormalizedMessage::new(role, blocks, raw);
+    message.coverage = coverage;
+    message.detached_custom = detached_custom;
+    message.visibility = visibility;
+    message.tool_call_id = wire.tool_call_id;
+    message.tool_name = wire.tool_name;
+    message.is_error = wire.is_error;
+    message.stop_reason = wire.stop_reason;
+    message.error_message = wire.error_message;
+    message.custom_type = wire.custom_type;
+    message.details = wire.details;
     if message.role == MessageRole::ToolResult && !message.is_error && !message.was_failed() {
         message.detached_tool = adapt_tool_result(&message.raw, message.tool_call_id.as_deref());
     }

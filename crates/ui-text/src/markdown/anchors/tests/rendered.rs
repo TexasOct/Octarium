@@ -26,6 +26,7 @@ impl Render for Preview {
                 Some(FileOpenHost {
                     label: "Open file".into(),
                     anchor: None,
+                    images: None,
                     open: Arc::new(move |target, _, _| {
                         opened.lock().unwrap().push(target.original.clone());
                         true

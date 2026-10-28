@@ -43,7 +43,8 @@ Test both cumulative source replacement and actual `TextViewState::push_str`. Ea
 | Local/relative/absolute file target | Open directly through the retained file-navigation sink; files outside the workspace also open, with a nonblocking information notice; unavailable hosts retain the original target and Copy fallback |
 | Fragment target | Render its label and preserve the original target in the explicit Copy fallback |
 | File, JavaScript, data or unknown scheme; target with controls | Never invoke OS navigation; preserve the target in the explicit fallback |
-| HTML, image syntax or unsupported math | Retain readable literal source without constructing executable HTML or loading image resources |
+| Standalone local image paragraph with an injected image reader | Render a verified, asynchronously decoded raster with responsive width and a height cap; activation uses the existing file host |
+| HTML, remote images, mixed prose/image syntax, or unsupported math | Retain readable literal source without constructing executable HTML or loading remote resources |
 | Mermaid fence | Show original code; never execute or evaluate it |
 | Incomplete inline/fence/list source | Remain readable and selectable; never panic |
 
@@ -78,6 +79,42 @@ together when tuning spacing so chunk boundaries match the document and cached
 heights use the same geometry. Scroll fixtures derive their gap from the metrics.
 
 At 400 and 1200 px in both themes, long URLs and inline/fenced code must wrap or remain inside an intentional local scroll region. Tables may scroll internally below their column floor. Verify the mask and actual horizontal scrolling; measuring only the full-width outer element does not establish containment.
+
+## Verified local Markdown images
+
+The optional `FileOpenHost::images` capability is supplied by the file policy
+factory, not inferred from a navigation callback. Native composition resolves
+image targets against the session workspace or Markdown file's directory and
+reads through Backend's verified handles. Absolute local targets use the same
+explicit-external-file authority as file tabs. Renderers never reopen a path or
+pass a filesystem URI to GPUI. HTTP/data/file/custom schemes remain literal;
+there is no automatic remote image request.
+
+A maintained AST paragraph containing exactly one Image or ImageReference can
+become an image block. Definitions still come from the whole document. Mixed
+inline prose/images and unsupported inputs retain their original literal path.
+Normal block layout is intentional: pinned Base measures native inline objects
+with MaxContent, which does not provide the actual reading-column width.
+
+Decode off the UI thread from at most 32 MiB of verified encoded bytes. Allow
+PNG/JPEG/WebP/GIF/BMP/TIFF, at most 16 megapixels and 32768 pixels per axis, with
+a decoder allocation budget. Display the first frame only. Pending and failed
+images preserve readable original syntax; errors are visible beside it. Ready
+images use the intrinsic aspect ratio, never exceed the content width or upscale
+past the intrinsic width, and cap the default height at 32 rem with Contain.
+Pointer, Enter and Space activation open the original target through the file
+host. Whole-document Source Copy still returns the exact Markdown bytes.
+
+Each image has an owner/target/reader-identity keyed lease. Repaints and resizes
+reuse pixels; unmounting or replacing the visible block releases its task and
+raster. No App-global permanent image cache is introduced. File tabs separately
+track disk changes through their existing stat/reload lifecycle; an inline image
+is a snapshot for the lifetime of its mounted block, not a live filesystem watch.
+
+Regression tests: `markdown::images`, `image::tests`,
+`retained_markdown_image_uses_session_loader_and_preserves_source`, and Desktop's
+`file_images` target. Virtual-window geometry/Copy/activation evidence does not
+establish native compositor pixels.
 
 ## Native font containment
 
@@ -200,7 +237,7 @@ Wrong: declare inline plugins absent, assume they receive every inline syntax no
 
 ## Application-owned document reference compensation
 
-The private `references`, `html_literals`, `mapped_view` and `updates` modules adapt verified omissions through public Base extensions. Retain the maintained Markdown AST, the original source and the general renderer. Definitions belong to one document store; canonical labels keep the first definition's URL and title. Both reference and literal blocks consume that store. Cumulative replacements reuse document state and call public `TextViewState::set_text`; direct `push_str` controls remain separate. The parser revision reserves its low bit for literal mode with `revision.wrapping_mul(2) | u64::from(literal)`.
+The private `references`, `html_literals`, `mapped_view` and `updates` modules adapt verified omissions through public Base extensions. Retain the maintained Markdown AST, the original source and the general renderer. Definitions belong to one document store; canonical labels keep the first definition's URL and title. Both reference and literal blocks consume that store. Cumulative replacements reuse document state and call public `TextViewState::set_text`; direct `push_str` controls remain separate. The parser revision reserves its low bits for literal mode and image capability with `revision.wrapping_mul(4) | (u64::from(has_images) << 1) | u64::from(literal)`. This reparses an already mounted document when an image reader becomes available.
 
 `references::resolved_references(node, source, definitions)` supplements missing reference nodes only inside an eligible maintained paragraph or heading. Emitted LinkReference identifier and end positions bound the corresponding candidate. Label bracket matching skips InlineCode, Html, Image, ImageReference, InlineMath and existing direct-link intervals collected from the AST. Brackets inside such intervals are content, so ``[`a]b`][r]`` must preserve and display `a]b`.
 

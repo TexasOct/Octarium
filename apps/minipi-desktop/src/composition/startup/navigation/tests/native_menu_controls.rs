@@ -124,6 +124,8 @@ fn navigation_real_native_empty_menu_registers_renames_and_selects_original_acti
     assert_ne!(first, second);
     cx.update(|window, cx| {
         window.render_frame(cx);
+        window.hover(format!("workspace-row-{}", second.as_str()), cx);
+        window.render_frame(cx);
         window.click(format!("workspace-menu-{}", second.as_str()), cx);
         window.render_frame(cx);
         window.within("popup-menu").click(0usize, cx);
@@ -135,6 +137,8 @@ fn navigation_real_native_empty_menu_registers_renames_and_selects_original_acti
         state.workspaces[&second].name == "Native workspace"
     });
     cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.hover(format!("project-row-{}", project.as_str()), cx);
         window.render_frame(cx);
         window.click(format!("project-menu-{}", project.as_str()), cx);
         window.render_frame(cx);
@@ -177,6 +181,8 @@ fn navigation_real_native_empty_menu_registers_renames_and_selects_original_acti
     });
     cx.update(|window, cx| {
         window.render_frame(cx);
+        window.hover(format!("workspace-row-{}", hidden.as_str()), cx);
+        window.render_frame(cx);
         window.click(format!("workspace-menu-{}", hidden.as_str()), cx);
         window.render_frame(cx);
         window.within("popup-menu").click(2usize, cx);
@@ -193,6 +199,8 @@ fn navigation_real_native_empty_menu_registers_renames_and_selects_original_acti
     assert_eq!(state.snapshots.len(), 2);
     // Selected deletion leaves the same window navigator usable with an empty center.
     cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.hover(format!("workspace-row-{}", first.as_str()), cx);
         window.render_frame(cx);
         window.click(format!("workspace-menu-{}", first.as_str()), cx);
         window.render_frame(cx);
@@ -229,6 +237,8 @@ fn navigation_real_native_empty_menu_registers_renames_and_selects_original_acti
     });
     cx.update(|window, cx| {
         window.render_frame(cx);
+        window.hover(format!("project-row-{}", project.as_str()), cx);
+        window.render_frame(cx);
         window.click(format!("project-menu-{}", project.as_str()), cx);
         window.render_frame(cx);
         window.within("popup-menu").click(2usize, cx);
@@ -250,4 +260,201 @@ fn navigation_real_native_empty_menu_registers_renames_and_selects_original_acti
     assert!(cx.cx.did_prompt_for_paths());
     cx.cx.simulate_path_prompt_response(|_| None);
     cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn concrete_desktop_owner_snapshot_ordinary_capture_nonzero_writer_and_unknown_selection(
+    cx: &mut TestAppContext,
+) {
+    use minipi_ui_app::client::NativeWindowResources as _;
+    for selected in [true, false] {
+        let (dir, mut resources) = super::empty();
+        let logs = tempfile::tempdir().unwrap();
+        let guard = minipi_logging::start(
+            minipi_logging::LoggingOptions::new()
+                .with_directory(logs.path())
+                .unwrap()
+                .with_filter("minipi=debug")
+                .unwrap()
+                .with_stderr(false),
+        )
+        .unwrap();
+        let logger = guard.logger();
+        let directory = logger.directory().unwrap().to_path_buf();
+        if selected {
+            let project = dir.path().join("PRIVATE_PROJECT");
+            std::fs::create_dir(&project).unwrap();
+            resources
+                .navigate(minipi_ui_app::client::NavigationOperation::AddProject(
+                    project,
+                ))
+                .unwrap();
+        }
+        resources
+            .0
+            .writer
+            .activated
+            .as_mut()
+            .unwrap()
+            .set_logger(Some(logger.clone()));
+        use minipi_ui_app::client::ClientPreferencesWriter as _;
+        let revision = resources
+            .schedule_preferences(minipi_ui_app::client::Preferences {
+                appearance: Default::default(),
+                theme_preset: Default::default(),
+                locale_override: Some("en-US".into()),
+            })
+            .unwrap();
+        super::flush(&resources);
+        let owner = resources.0.owner.is_some();
+        let expected_ref = resources.0.selected.as_ref().map(|scope| {
+            logger
+                .reference(
+                    minipi_logging::IdentityKind::Workspace,
+                    None,
+                    &format!(
+                        "{}:{}",
+                        scope.workspace.backend.as_str(),
+                        scope.workspace.workspace.as_str()
+                    ),
+                )
+                .unwrap()
+        });
+        let known = minipi_pi::runtime_resolution::resolution_known();
+        struct Immediate(Option<NativeStartupResources>);
+        impl minipi_ui_app::ports::StartupPort for Immediate {
+            type Resources = NativeStartupResources;
+            fn resolve(mut self, _: u64) -> NativeStartupResources {
+                self.0.take().unwrap()
+            }
+        }
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            minipi_ui_theme::register_themes(cx);
+            cx.set_reduce_motion(true);
+        });
+        let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let output = slot.clone();
+        let (_, visual) = cx.add_window_view(|window, cx| {
+            let pane = cx.new(|_| minipi_ui_workspace::navigation::Navigator::default());
+            let settings = cx.new(|_| minipi_ui_settings::SettingsView::new(|_, _, _| {}));
+            let shell = cx.new(|cx| {
+                minipi_ui_shell::ShellView::new(
+                    minipi_ui_shell::ShellSlots {
+                        navigator: pane.clone().into(),
+                        center: pane.into(),
+                        workspace: None,
+                    },
+                    minipi_ui_app::shell_labels(
+                        minipi_domain::settings::locale::SupportedLocale::EnUs,
+                    ),
+                    cx,
+                )
+            });
+            let root = cx.new(|cx| {
+                minipi_ui_app::AppView::<NativeStartupResources, crate::LocalTerminalRuntime>::new(
+                    shell,
+                    settings,
+                    || minipi_domain::settings::locale::SupportedLocale::EnUs,
+                    window,
+                    cx,
+                )
+            });
+            root.update(cx, |root, cx| {
+                root.set_logger(Some(logger.clone()));
+                root.begin_startup(1, Immediate(Some(resources)), window, cx)
+            });
+            output.replace(Some(root.clone()));
+            gpui_kit::component::Root::new(root, window, cx)
+        });
+        visual.run_until_parked();
+        let app = slot.borrow().as_ref().unwrap().clone();
+        app.update(visual, |app, _| {
+            app.start_logging_diagnostic(
+                minipi_logging::DiagnosticOptions::new(&[
+                    minipi_logging::DiagnosticScope::Workspace,
+                ])
+                .unwrap()
+                .with_duration(Duration::from_secs(1))
+                .unwrap(),
+            )
+            .unwrap()
+        });
+        let operation = serde_json::to_value(logger.diagnostic_observation().context()).unwrap();
+        for _ in 0..4 {
+            visual
+                .background_executor
+                .advance_clock(Duration::from_millis(5));
+            visual.run_until_parked();
+        }
+        logger.renew_diagnostic(Duration::from_secs(1)).unwrap();
+        for _ in 0..4 {
+            visual
+                .background_executor
+                .advance_clock(Duration::from_millis(5));
+            visual.run_until_parked();
+        }
+        std::thread::sleep(Duration::from_millis(1010));
+        for _ in 0..2 {
+            visual
+                .background_executor
+                .advance_clock(Duration::from_millis(5));
+            visual.run_until_parked();
+        }
+        let shutdown = guard.shutdown(Duration::from_millis(500));
+        assert!(shutdown.is_completed());
+        assert_eq!(shutdown.health().invalid_fields(), 0);
+        let mut records = Vec::new();
+        for entry in std::fs::read_dir(directory).unwrap().flatten() {
+            if entry
+                .path()
+                .extension()
+                .is_some_and(|e| e == "jsonl" || e == "log")
+            {
+                let text = std::fs::read_to_string(entry.path()).unwrap();
+                assert!(!text.contains("PRIVATE"));
+                if entry.path().extension().unwrap() == "jsonl" {
+                    records.extend(
+                        text.lines()
+                            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+                    );
+                }
+            }
+        }
+        let snapshots: Vec<_> = records
+            .iter()
+            .filter(|r| r["event"] == "diagnostic.desktop_owner.snapshot")
+            .collect();
+        assert_eq!(snapshots.len(), 1);
+        assert_eq!(snapshots[0]["context"], operation);
+        assert_eq!(snapshots[0]["fields"]["owner_present"], owner);
+        assert_eq!(snapshots[0]["fields"]["dependencies_known"], known);
+        if let Some(expected) = expected_ref {
+            assert_eq!(
+                snapshots[0]["fields"]["selected_owner_ref"],
+                expected.as_str()
+            );
+        } else {
+            assert!(snapshots[0]["fields"].get("selected_owner_ref").is_none());
+        }
+        let writer: Vec<_> = records
+            .iter()
+            .filter(|r| r["event"] == "diagnostic.writer.snapshot")
+            .collect();
+        assert_eq!(writer.len(), 1);
+        assert_eq!(
+            writer[0]["context"]["operation_id"],
+            operation["operation_id"]
+        );
+        assert_eq!(writer[0]["fields"]["admitted_revision"], revision);
+        assert_eq!(writer[0]["fields"]["persisted_revision"], revision);
+        assert_eq!(writer[0]["fields"]["pending"], false);
+        let ui: Vec<_> = records
+            .iter()
+            .filter(|r| r["event"] == "diagnostic.workspace.snapshot")
+            .collect();
+        assert_eq!(ui.len(), 1);
+        assert_eq!(ui[0]["context"], operation);
+        assert_eq!(ui[0]["fields"]["selected_present"], selected);
+    }
 }

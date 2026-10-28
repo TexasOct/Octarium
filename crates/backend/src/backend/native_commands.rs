@@ -77,8 +77,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 );
             }
             Err(error) => {
+                completion.mark_no_effect();
                 let id = completion.id().clone();
-                let _ = completion.complete(Err(error.clone()));
+                let result = Err(error.clone());
+                let won = matches!(completion.complete(result.clone()), Ok(true));
+                self.log_command_result(completion.id(), &result, "compaction", false, won);
                 self.state.retain(id, RetainedOutcome::Command(Err(error)));
             }
         }
@@ -199,7 +202,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
         if let Some(completion) = observer.completion.take() {
             let request = completion.id().clone();
-            if completion.complete(result.clone()).unwrap_or(false) {
+            let won = completion.complete(result.clone()).unwrap_or(false);
+            self.log_command_result(completion.id(), &result, "compaction", false, won);
+            if won {
                 self.state
                     .retain(request, RetainedOutcome::Command(result.map(Box::new)));
             }
@@ -284,7 +289,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 }
                 if let Some(completion) = observer.completion.take() {
                     let request = completion.id().clone();
-                    if completion.complete(Err(error.clone())).unwrap_or(false) {
+                    let result = Err(error.clone());
+                    let won = completion.complete(result.clone()).unwrap_or(false);
+                    self.log_command_result(completion.id(), &result, "compaction", false, won);
+                    if won {
                         self.state
                             .retain(request, RetainedOutcome::Command(Err(error)));
                     }
@@ -304,7 +312,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     .runtime
                     .forget_inspection_discovery(&id, &observer.receipt);
                 if let Some(completion) = observer.completion {
-                    let _ = completion.complete(Err(super::retirement::closed()));
+                    let result = Err(super::retirement::closed());
+                    let won = completion.complete(result.clone()).unwrap_or(false);
+                    self.log_command_result(completion.id(), &result, "compaction", false, won);
                 }
             }
         }

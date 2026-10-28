@@ -16,6 +16,7 @@ struct Labels {
 #[derive(Clone)]
 pub struct PanelPresentation {
     labels: Arc<Mutex<Labels>>,
+    group_menu: bool,
     active: Option<Arc<Active>>,
     removed: Option<Arc<Removed>>,
 }
@@ -27,6 +28,7 @@ impl Default for PanelPresentation {
                 title: None,
                 close: "Close".into(),
             })),
+            group_menu: true,
             active: None,
             removed: None,
         }
@@ -52,6 +54,15 @@ impl PanelPresentation {
     }
     pub fn set_close_label(&self, close: impl Into<SharedString>) {
         self.labels.lock().expect("panel labels lock").close = close.into();
+    }
+    /// Include feature commands in the group's overflow menu (default true).
+    /// Disabling this keeps them available in the tab's object context menu.
+    pub fn group_menu(mut self, visible: bool) -> Self {
+        self.group_menu = visible;
+        self
+    }
+    pub(crate) fn has_group_menu(&self) -> bool {
+        self.group_menu
     }
     pub fn on_active(
         mut self,

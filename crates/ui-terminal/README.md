@@ -27,6 +27,20 @@ changes, pending launches, close settlement or cleanup deadlines.
 | [lifecycle.rs](src/lifecycle.rs) | Application-owned registry, retiring panels, reconciliation and shared-deadline shutdown | [Retained PTY close](../../docs/spec/workspace/workspace-dock-snapshot-contract.md#terminal-tabs-and-retained-ptys) |
 | [host.rs](src/host.rs) | Logical terminal codec/registration over the existing entity and exact close request | [Dock snapshot](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
 
+Application Copy/Paste commands consume the shared
+`minipi_component::shortcuts` definitions under `TERMINAL_CONTEXT`. Their handlers
+retain selection, clipboard, composition and bracketed-paste behavior here;
+ordinary Ctrl+C/V and terminal escape/function-key byte encoding stay on the PTY
+path. The crate depends on `minipi-component` for these action identities rather
+than declaring another keymap.
+
+A focused terminal takes its PTY keys before key bindings resolve, so
+`Root`-scoped Tab/Shift+Tab focus navigation and other ancestor bindings cannot
+steal them; declared `TERMINAL_CONTEXT` commands still belong to the keymap.
+A shell that reports exit claims one ordinary dock close request, so its tab
+retires through the same owner path as the title close control once physical
+cleanup completes. Only the selected workspace's exited terminals claim closes.
+
 A shutdown request is distinct from observed physical cleanup. Registry entries
 are scoped by workspace and terminal identity, while start settlement preserves
 the original runtime or error even when foreground delivery cannot adopt it.
@@ -74,3 +88,16 @@ These active seams have separate UI, physical-launch and real-PTY evidence
 requirements. Virtual test runtimes alone do not establish actual login-shell,
 process-group, native keyboard or desktop lifecycle acceptance. Preserve each
 contract receipt's scope rather than inferring a whole-task pass from local tests.
+
+## Launch instrumentation
+
+`TerminalFactory::logging_context` optionally supplies the composing logger and
+scoped terminal context. `StartSettlement` retains it independently of any view,
+attempts its original terminal record once, and selects expected cancellation
+before generic error. Concrete PTY physical spawn/exit/I/O/cleanup facts remain
+Backend-owned, not inferred from UI adoption or an 8ms poll of stored errors.
+
+Concrete Desktop factories may override `spawn_classified` to carry finite safe
+stage/reason before String conversion; default adapters remain unknown. Settlement
+logs that metadata once independently of view adoption/cancellation. Diagnostic
+`is_running` is distinct from closing and cleanup completion.

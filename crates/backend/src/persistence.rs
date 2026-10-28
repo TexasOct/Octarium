@@ -6,6 +6,7 @@ mod client_store;
 mod coordinator;
 mod drafts;
 mod finalization;
+pub mod instrumentation;
 mod migration;
 mod schema;
 mod store;

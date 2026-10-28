@@ -28,7 +28,9 @@ scoped Reset, category navigation, dialog reopening or retained syntax previews.
 
 The view's Appearance category is a continuous list containing theme colors,
 highlighting and fonts. Section navigation and selected Reset scope remain
-separate concerns. Shared selector styling stays with `ui-component`.
+separate concerns. Shared selector styling stays with `ui-component`. The code
+sample paints static highlighted text without line numbers or an inner scroll
+region; its retained editor/binding own parsing and resource refresh only.
 
 ## Follow a change
 

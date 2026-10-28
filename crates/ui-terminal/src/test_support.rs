@@ -23,11 +23,13 @@ impl EventListener for Events {
 pub(crate) struct Fixture {
     term: Mutex<Term<Events>>,
     closing: AtomicBool,
+    exited: AtomicBool,
     reaped: AtomicBool,
     requests: AtomicUsize,
     changed: AtomicBool,
     shutdown_deadlines: Mutex<Vec<Instant>>,
     shutdown_failure: Mutex<Option<String>>,
+    writes: Mutex<Vec<Vec<u8>>>,
 }
 impl Fixture {
     pub(crate) fn new() -> Self {
@@ -38,15 +40,20 @@ impl Fixture {
                 Events,
             )),
             closing: AtomicBool::new(false),
+            exited: AtomicBool::new(false),
             reaped: AtomicBool::new(false),
             requests: AtomicUsize::new(0),
             changed: AtomicBool::new(false),
             shutdown_deadlines: Mutex::new(Vec::new()),
             shutdown_failure: Mutex::new(None),
+            writes: Mutex::new(Vec::new()),
         }
     }
     pub(crate) fn reap(&self) {
         self.reaped.store(true, Ordering::SeqCst);
+    }
+    pub(crate) fn mark_exited(&self) {
+        self.exited.store(true, Ordering::SeqCst);
     }
     pub(crate) fn closing(&self) -> bool {
         self.closing.load(Ordering::SeqCst)
@@ -59,6 +66,9 @@ impl Fixture {
     }
     pub(crate) fn shutdown_deadlines(&self) -> Vec<Instant> {
         self.shutdown_deadlines.lock().unwrap().clone()
+    }
+    pub(crate) fn writes(&self) -> Vec<Vec<u8>> {
+        self.writes.lock().unwrap().clone()
     }
     pub(crate) fn fail_shutdown(&self, failure: &str) {
         *self.shutdown_failure.lock().unwrap() = Some(failure.into());
@@ -83,12 +93,13 @@ impl TerminalRuntime for Fixture {
         None
     }
     fn exited(&self) -> bool {
-        self.reaped.load(Ordering::SeqCst)
+        self.exited.load(Ordering::SeqCst)
     }
     fn cleanup_finished(&self) -> bool {
         self.reaped.load(Ordering::SeqCst)
     }
-    fn write(&self, _: Vec<u8>) -> Result<(), String> {
+    fn write(&self, bytes: Vec<u8>) -> Result<(), String> {
+        self.writes.lock().unwrap().push(bytes);
         Ok(())
     }
     fn resize(&self, _: TerminalSize) -> Result<(), String> {

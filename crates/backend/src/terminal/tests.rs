@@ -184,3 +184,279 @@ fn close_escalates_foreground_work_that_ignores_hangup_after_shell_exit() {
     assert!(!alive, "foreground work survived terminal cleanup");
     assert!(runtime.exited());
 }
+
+#[test]
+fn logged_pty_lifecycle_and_typed_spawn_failure_preserve_context_and_privacy() {
+    let logs = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let guard = minipi_logging::start(
+        minipi_logging::LoggingOptions::new()
+            .with_directory(logs.path())
+            .unwrap()
+            .with_filter("minipi=debug")
+            .unwrap()
+            .with_stderr(false),
+    )
+    .unwrap();
+    let logger = guard.logger();
+    let directory = logger.directory().unwrap().to_path_buf();
+    let context = minipi_logging::LogContext::new().with_reference(
+        minipi_logging::IdentityKind::Operation,
+        logger
+            .reference(
+                minipi_logging::IdentityKind::Operation,
+                None,
+                "PRIVATE_TERMINAL_SENTINEL",
+            )
+            .unwrap(),
+    );
+    let mut command = portable_pty::CommandBuilder::new("/bin/sh");
+    command.args(["-c", "printf 'PRIVATE_TERMINAL_CONTENT_SENTINEL'; exit 0"]);
+    command.cwd(root.path());
+    let runtime =
+        TerminalRuntime::spawn_command_logged(command, Some(logger.clone()), context.clone())
+            .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !runtime.cleanup_finished() {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(5));
+    }
+    runtime.shutdown_until(deadline).unwrap();
+    runtime.shutdown_until(deadline).unwrap();
+    let missing =
+        portable_pty::CommandBuilder::new(root.path().join("PRIVATE_MISSING_SHELL_SENTINEL"));
+    let failure =
+        TerminalRuntime::spawn_command_logged(missing, Some(logger.clone()), context.clone())
+            .err()
+            .unwrap();
+    let typed = failure
+        .downcast_ref::<TerminalStartFailure>()
+        .expect("concrete stage beforeString");
+    assert_eq!(typed.stage, "spawn");
+    assert_eq!(logger.health().invalid_fields(), 0);
+    assert!(guard.shutdown(Duration::from_millis(500)).is_completed());
+    let expected = serde_json::to_value(context).unwrap();
+    let mut records = Vec::new();
+    for entry in std::fs::read_dir(directory).unwrap().flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|e| e == "jsonl" || e == "log") {
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert!(!text.contains("PRIVATE_"));
+            if path.extension().unwrap() == "jsonl" {
+                records.extend(
+                    text.lines()
+                        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+                );
+            }
+        }
+    }
+    for name in [
+        "terminal.process.started",
+        "terminal.process.exited",
+        "terminal.cleanup.completed",
+    ] {
+        let own: Vec<_> = records.iter().filter(|r| r["event"] == name).collect();
+        assert_eq!(own.len(), 1);
+        assert_eq!(own[0]["context"], expected);
+    }
+    let exit = records
+        .iter()
+        .find(|r| r["event"] == "terminal.process.exited")
+        .unwrap();
+    assert_eq!(exit["fields"]["exit_code"], 0);
+    assert_eq!(exit["fields"]["expected_close"], false);
+}
+
+#[test]
+fn actual_pty_worker_failures_keep_original_context_once_and_cleanup_custody() {
+    for stage in ["read", "write", "wait", "resize", "join", "deadline"] {
+        let root = tempfile::tempdir().unwrap();
+        let logs = tempfile::tempdir().unwrap();
+        let guard = minipi_logging::start(
+            minipi_logging::LoggingOptions::new()
+                .with_directory(logs.path())
+                .unwrap()
+                .with_filter("minipi=debug")
+                .unwrap()
+                .with_stderr(false),
+        )
+        .unwrap();
+        let logger = guard.logger();
+        let directory = logger.directory().unwrap().to_path_buf();
+        let workspace = logger
+            .reference(
+                minipi_logging::IdentityKind::Workspace,
+                None,
+                "PRIVATE_WORKSPACE",
+            )
+            .unwrap();
+        let terminal = logger
+            .reference(
+                minipi_logging::IdentityKind::Operation,
+                Some(&workspace),
+                "PRIVATE_TERMINAL",
+            )
+            .unwrap();
+        let context = minipi_logging::LogContext::new()
+            .with_reference(minipi_logging::IdentityKind::Workspace, workspace)
+            .with_reference(minipi_logging::IdentityKind::Operation, terminal);
+        let faults = Arc::new(WorkerIoFaults::default());
+        let mut command = portable_pty::CommandBuilder::new("/bin/sh");
+        command.args(["-c", "while :; do sleep 1; done"]);
+        command.cwd(root.path());
+        let runtime = TerminalRuntime::spawn_command_with_io(
+            command,
+            Some(logger.clone()),
+            context.clone(),
+            Some(faults.clone()),
+        )
+        .unwrap();
+        if stage == "join" {
+            faults.cleanup_panic.store(true, Ordering::Release);
+        } else if stage != "deadline" {
+            *faults.stage.lock().unwrap() = Some(stage);
+        }
+        if stage == "write" {
+            runtime.write(b"PRIVATE_INPUT".to_vec()).unwrap();
+        }
+        if stage == "resize" {
+            runtime
+                .resize(TerminalSize {
+                    columns: 90,
+                    rows: 30,
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+        let deadline = Instant::now() + Duration::from_secs(4);
+        if !matches!(stage, "join" | "deadline") {
+            while faults.stage.lock().unwrap().is_some() {
+                assert!(Instant::now() < deadline);
+                thread::sleep(Duration::from_millis(2));
+            }
+            while runtime.error().is_none() {
+                assert!(Instant::now() < deadline);
+                thread::sleep(Duration::from_millis(2));
+            }
+            assert!(runtime.error().unwrap().contains("PRIVATE_PTY_IO_SENTINEL"));
+        }
+        let outcome = if stage == "deadline" {
+            let first = runtime.shutdown_until(Instant::now());
+            assert!(first.is_err());
+            assert!(!runtime.cleanup_finished());
+            while !runtime.cleanup_finished() {
+                assert!(Instant::now() < deadline);
+                thread::sleep(Duration::from_millis(2));
+            }
+            runtime.shutdown_until(deadline).unwrap();
+            first
+        } else {
+            runtime.shutdown_until(deadline)
+        };
+        assert_eq!(outcome.is_err(), matches!(stage, "join" | "deadline"));
+        runtime.shutdown_until(deadline).unwrap();
+        assert!(runtime.cleanup_finished());
+        assert_eq!(logger.health().invalid_fields(), 0);
+        assert!(guard.shutdown(Duration::from_millis(500)).is_completed());
+        let mut records = Vec::new();
+        for entry in std::fs::read_dir(directory).unwrap().flatten() {
+            if entry
+                .path()
+                .extension()
+                .is_some_and(|e| e == "jsonl" || e == "log")
+            {
+                let text = std::fs::read_to_string(entry.path()).unwrap();
+                assert!(!text.contains("PRIVATE"));
+                if entry.path().extension().unwrap() == "jsonl" {
+                    records.extend(
+                        text.lines()
+                            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+                    );
+                }
+            }
+        }
+        let event = if stage == "resize" {
+            "terminal.resize.degraded"
+        } else if matches!(stage, "join" | "deadline") {
+            "terminal.cleanup.failed"
+        } else {
+            "terminal.io.failed"
+        };
+        let own: Vec<_> = records.iter().filter(|r| r["event"] == event).collect();
+        assert_eq!(own.len(), 1, "{stage}");
+        assert_eq!(own[0]["context"], serde_json::to_value(&context).unwrap());
+        assert_eq!(own[0]["fields"]["stage"], stage);
+        assert_eq!(
+            own[0]["fields"]["reason"],
+            match stage {
+                "join" => "worker_failed",
+                "deadline" => "deadline_exceeded",
+                _ => "denied",
+            }
+        );
+        let cleanup: Vec<_> = records
+            .iter()
+            .filter(|r| {
+                r["event"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("terminal.cleanup.")
+            })
+            .collect();
+        assert_eq!(cleanup.len(), 1);
+        assert_eq!(
+            cleanup[0]["context"],
+            serde_json::to_value(context).unwrap()
+        );
+    }
+}
+
+#[test]
+fn concrete_setup_failures_retain_typed_stage_and_original_display_before_string() {
+    for stage in [
+        "openpty",
+        "reader",
+        "writer",
+        "pipe_setup",
+        "spawn",
+        "process_identity",
+        "worker",
+    ] {
+        let fault = Arc::new(WorkerIoFaults::default());
+        *fault.stage.lock().unwrap() = Some(stage);
+        let mut command = portable_pty::CommandBuilder::new("/bin/sh");
+        command.args(["-c", "exit 0"]);
+        let error = TerminalRuntime::spawn_command_with_io(
+            command,
+            None,
+            minipi_logging::LogContext::new(),
+            Some(fault),
+        )
+        .err()
+        .unwrap();
+        let typed = error.downcast_ref::<TerminalStartFailure>().unwrap();
+        assert_eq!(typed.stage, stage);
+        assert_eq!(typed.reason, "denied");
+        assert_eq!(error.to_string(), "PRIVATE_PTY_IO_SENTINEL");
+        assert!(std::error::Error::source(typed).is_some());
+    }
+    let root = tempfile::tempdir().unwrap();
+    let environment = LoginEnvironment {
+        shell: root.path().join("PRIVATE_MISSING_SHELL"),
+        home: root.path().into(),
+        user: "PRIVATE_USER".into(),
+    };
+    let error = TerminalRuntime::spawn_with_environment(root.path(), &environment)
+        .err()
+        .unwrap();
+    let typed = error.downcast_ref::<TerminalStartFailure>().unwrap();
+    assert_eq!(typed.stage, "environment");
+    assert_eq!(typed.reason, "missing");
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "The configured login shell is unavailable: {}",
+            environment.shell.display()
+        )
+    );
+}

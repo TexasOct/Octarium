@@ -30,6 +30,10 @@ pub enum SessionEvent {
     MessageEnd {
         message: NormalizedMessage,
     },
+    /// Committed source entry observed outside an authoritative history response.
+    EntryAppended {
+        entry: super::history::SessionEntry,
+    },
     ToolStart {
         tool_call_id: String,
         tool_name: String,

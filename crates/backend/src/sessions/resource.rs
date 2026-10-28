@@ -336,11 +336,21 @@ impl RetainedOwner {
 /// All retained state for one open Pi session.
 #[derive(Debug)]
 pub struct SessionResource {
+    logger: Option<minipi_logging::Logger>,
+    observation_producer: minipi_pi::instrumentation::ObservationProducer,
     retained_owner: RetainedOwner,
     pub settings: settings::SessionSettings,
     summary: SessionSummary,
     runtime: RuntimeSlot,
     conversation: ConversationState,
+    /// Prompt-template commands Pi reported for this session. Only those become
+    /// display labels; extension commands execute without a user message.
+    prompt_commands: std::collections::HashSet<String>,
+    /// Slash commands this client submitted whose user message is still owed,
+    /// keyed by the prompt version they belong to.
+    pending_commands: std::collections::VecDeque<(u64, String)>,
+    /// Display command keyed by the exact user text Pi persisted for it.
+    command_labels: std::collections::HashMap<String, String>,
     // Current observations plus retained ID tombstones; None fences reuse.
     tool_clocks: std::collections::BTreeMap<
         String,
@@ -355,6 +365,8 @@ pub struct SessionResource {
     stop_grace: Duration,
 }
 
+mod commands;
+pub(crate) use commands::command_name;
 mod observation;
 mod provenance;
 mod routing;

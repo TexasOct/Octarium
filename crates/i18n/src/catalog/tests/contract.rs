@@ -174,6 +174,8 @@ fn fixture(name: &str, number: i64) -> Option<UiValue> {
         "count" | "steer" | "followup" | "number" | "files" | "sessions" | "runs" | "children" => {
             Some(UiValue::Integer(number))
         }
+        "action" => Some(UiValue::Text("copy".into())),
+        "section" => Some(UiValue::Text("output".into())),
         "value" => Some(UiValue::Text("sample".into())),
         "reason" => Some(UiValue::Text("detail".into())),
         "path" => Some(UiValue::Text("/tmp/file".into())),

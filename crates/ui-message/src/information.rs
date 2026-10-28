@@ -32,8 +32,17 @@ use crate::{
 
 pub const HEADER_HEIGHT: Pixels = px(26.);
 pub const DISCLOSURE_HEADER_HEIGHT: Pixels = px(36.);
-pub const CHAIN_MAX_HEIGHT: Pixels = px(320.);
-pub const DETAIL_MAX_HEIGHT: Pixels = px(240.);
+pub const CHAIN_MAX_HEIGHT: Pixels = px(616.);
+pub const DETAIL_MAX_HEIGHT: Pixels = px(504.);
+
+/// Approved larger reading windows, bounded by the current native viewport.
+/// Group identity, disclosure and scroll ownership are intentionally unchanged.
+pub(crate) fn reading_limits(window_height: Pixels) -> (Pixels, Pixels) {
+    (
+        CHAIN_MAX_HEIGHT.min(window_height * 0.70),
+        DETAIL_MAX_HEIGHT.min(window_height * 0.60),
+    )
+}
 pub const SEMANTIC_ICON_SLOT: Pixels = px(20.);
 pub const SEMANTIC_ICON_SIZE: Pixels = px(16.);
 pub const STATUS_SLOT: Pixels = px(24.);
@@ -96,6 +105,8 @@ pub struct InformationStyle<'a> {
     /// `None` in the test-only direct renders; the mounted panel always
     /// supplies the viewer sink.
     pub open_image: Option<ImageOpenSink>,
+    pub(crate) detail_height: Pixels,
+    pub(crate) resized: Option<super::stream_render::PayloadResized>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -869,7 +880,29 @@ pub(crate) fn render_with_file_host(
             .min_w_0()
             .pb(theme::spacing::SM)
             .gap(theme::spacing::SM);
-        for (section_index, section) in info.sections.iter().enumerate() {
+        let mut ordered_sections = info.sections.iter().enumerate().collect::<Vec<_>>();
+        if !matches!(
+            info.state,
+            Some(
+                crate::domain::ActivityState::Running
+                    | crate::domain::ActivityState::Queued
+                    | crate::domain::ActivityState::WaitingForInput
+            )
+        ) && info
+            .sections
+            .iter()
+            .any(|section| section.kind == SectionKind::Output)
+        {
+            // Keep original section indexes/source identities; only settled
+            // reading order changes, not call/result pairing or canonical rows.
+            ordered_sections.sort_by_key(|(_, section)| match section.kind {
+                SectionKind::Output => 0,
+                SectionKind::Detail => 1,
+                SectionKind::Input => 2,
+                SectionKind::Source => 3,
+            });
+        }
+        for (section_index, section) in ordered_sections {
             expanded_body = expanded_body.child(sections::render(
                 row,
                 section,
@@ -887,7 +920,7 @@ pub(crate) fn render_with_file_host(
                 .test_support()
                 .w_full()
                 .min_w_0()
-                .max_h(DETAIL_MAX_HEIGHT)
+                .max_h(style.detail_height)
                 .relative()
                 .overflow_hidden()
                 .child(
@@ -895,7 +928,7 @@ pub(crate) fn render_with_file_host(
                         .id(format!("{}-detail-scroll-area", row.key.disclosure()))
                         .w_full()
                         .min_w_0()
-                        .max_h(DETAIL_MAX_HEIGHT)
+                        .max_h(style.detail_height)
                         .overflow_hidden()
                         .track_scroll(scroll)
                         .child(expanded_body.flex_shrink_0()),
@@ -1123,6 +1156,8 @@ impl<'a> InformationStyle<'a> {
             mono,
             selection_focus,
             open_image,
+            detail_height: DETAIL_MAX_HEIGHT,
+            resized: None,
         }
     }
 }

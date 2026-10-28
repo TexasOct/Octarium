@@ -186,9 +186,13 @@ fn saved_preview_uses_public_query_without_canonical_session() {
                 "low",
                 2
             ),
-            TimelineItem::HistoryMessage(crate::pi::protocol::normalize_message(
-                serde_json::json!({"role":"user", "content":"First exact message\nnext line"}),
-            )),
+            TimelineItem::HistoryMessage({
+                let mut message = crate::pi::protocol::normalize_message(
+                    serde_json::json!({"role":"user", "content":"First exact message\nnext line"}),
+                );
+                message.source_entry_id = Some("user".into());
+                message
+            }),
             marker(
                 "discarded:model",
                 MarkerKind::ModelChange,
@@ -197,6 +201,7 @@ fn saved_preview_uses_public_query_without_canonical_session() {
                 4
             ),
             TimelineItem::Unknown(UnknownTimelineItem {
+                source_entry_id: Some("future".into()),
                 label: "Unknown Pi entry: future-kind".into(),
                 raw: raw[7].clone(),
                 source: TimelineSource::History,
@@ -695,9 +700,11 @@ fn default_history_preview_budget_accepts_more_than_the_text_preview_limit() {
     assert_eq!(
         preview.conversation.timeline,
         vec![
-            minipi_domain::session::conversation::TimelineItem::HistoryMessage(
-                crate::pi::protocol::normalize_message(message),
-            ),
+            minipi_domain::session::conversation::TimelineItem::HistoryMessage({
+                let mut message = crate::pi::protocol::normalize_message(message);
+                message.source_entry_id = Some("large-user".into());
+                message
+            },),
         ]
     );
     assert!(preview.recorded.has_messages);

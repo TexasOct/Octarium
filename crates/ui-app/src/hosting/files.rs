@@ -131,10 +131,12 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
             let owner = Arc::downgrade(&features.file_host.identity);
             let host_window = window.window_handle();
             let captured = id.clone();
+            let images = features.files.image_loader(workspace_root.clone(), cx);
             let new_weak = weak.clone();
             let new_owner = owner.clone();
             let new_id = captured.clone();
             panel.update(cx, |panel, cx| {
+                panel.set_file_image_loader(images);
                 panel.set_new_session_sink(Rc::new(move |done, window, cx| {
                     if window.window_handle() != host_window {
                         window.defer(cx, move |window,cx| done(Err("Session belongs to another window".into()),window,cx));
@@ -238,10 +240,19 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
             let source = file.clone();
             let entity = panel.entity_id();
             let host_window = window.window_handle();
+            let images = features.files.image_loader(
+                source
+                    .as_path()
+                    .parent()
+                    .unwrap_or(std::path::Path::new(""))
+                    .to_owned(),
+                cx,
+            );
             panel.read(cx).editor().clone().update(cx, |editor, cx| {
                 editor.set_file_open_host(
                     minipi_ui_files::editor::FileOpenHost {
                         anchor: None,
+                        images,
                         label: "Open file".into(),
                         open: Arc::new(move |target, window, cx| {
                             if window.window_handle() != host_window {

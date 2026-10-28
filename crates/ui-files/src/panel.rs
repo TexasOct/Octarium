@@ -1,8 +1,14 @@
 //! Dock presentation over the original Files owner and retained editor.
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    Render, Window,
-    component::dock::{BasePanel, Panel, PanelEvent, PanelState},
+    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _,
+    TestSupportExt as _, Window,
+    component::{
+        StyledExt as _,
+        dock::{BasePanel, Panel, PanelEvent, PanelState},
+    },
+    div,
+    prelude::FluentBuilder as _,
 };
 use minipi_domain::workspace::{FILE_PANEL_NAME, WorkspaceFileId, WorkspacePanelPayload};
 
@@ -113,25 +119,56 @@ impl BasePanel for FilePanel {
     }
 }
 impl Panel for FilePanel {
-    fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let label = self
+    fn title(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let name = self
             .file
             .as_path()
             .file_name()
             .and_then(|name| name.to_str())
             .unwrap_or("File");
-        format!(
-            "{label}{}",
-            if self.editor.read(cx).status().dirty {
-                " *"
-            } else {
-                ""
-            }
-        )
+        let dirty = self.editor.read(cx).status().dirty;
+        file_tab_title(name, dirty, cx.entity_id(), window, cx)
     }
+}
+
+/// One dock tab title: the same Atom Material artwork the tree row resolves for
+/// this file name, plus the panel label. Kept separate from the retained panel so
+/// the icon and label composition is directly testable.
+pub(crate) fn file_tab_title(
+    name: &str,
+    dirty: bool,
+    entity: gpui_kit::EntityId,
+    window: &mut Window,
+    cx: &App,
+) -> impl IntoElement {
+    let label = format!("{name}{}", if dirty { " *" } else { "" });
+    // Decorative glyph: the label alone names the tab for assistive technology.
+    let icon = crate::navigator::file_icon_element(name, window, cx).map(|icon| {
+        div()
+            .id(("files-tab-icon", entity))
+            .test_support()
+            .flex_none()
+            .child(icon)
+    });
+    div()
+        .h_flex()
+        .min_w_0()
+        .gap_1()
+        .when_some(icon, |row, icon| row.child(icon))
+        .child(
+            div()
+                .id(("files-tab-label", entity))
+                .test_support()
+                .min_w_0()
+                .truncate()
+                .child(label),
+        )
 }
 impl Render for FilePanel {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         self.editor.clone()
     }
 }
+
+#[cfg(test)]
+mod tests;

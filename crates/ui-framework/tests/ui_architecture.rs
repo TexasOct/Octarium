@@ -2,7 +2,7 @@
 //! the hierarchy can be checked without compiling or launching GPUI.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -521,6 +521,67 @@ fn control_boundary_detects_aliases_without_rejecting_types_or_test_items() {
         .is_empty()
     );
     assert!(common_control_bypasses("fn f(button: Button) -> Button { button }").is_empty());
+}
+
+fn declares_shortcut_bindings(input: &str) -> bool {
+    production_control_tokens(input)
+        .iter()
+        .any(|word| matches!(word.as_str(), "bind_keys" | "KeyBinding"))
+}
+
+#[test]
+fn production_shortcut_bindings_have_one_shared_owner() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let owner = root.join("crates/ui-component/src/shortcuts.rs");
+    let children = root.join("crates/ui-component/src/shortcuts");
+    let mut violations = Vec::new();
+    let mut checked = 0;
+    for group in ["apps", "crates"] {
+        for entry in fs::read_dir(root.join(group)).unwrap().flatten() {
+            for path in rust_files(&entry.path().join("src")) {
+                let stem = path.file_stem().unwrap().to_string_lossy();
+                if path == owner || path.starts_with(&children)
+                    || path.components().any(|part| part.as_os_str() == "tests")
+                    || matches!(stem.as_ref(), "tests" | "test_support") || stem.ends_with("_tests")
+                    // These whole modules are mounted under #[cfg(test)] by
+                    // ui-text's facade, not production keyboard declarations.
+                    || path.starts_with(root.join("crates/ui-text/src/controls"))
+                {
+                    continue;
+                }
+                checked += 1;
+                if declares_shortcut_bindings(&source(&path)) {
+                    violations.push(path.strip_prefix(&root).unwrap().display().to_string());
+                }
+            }
+        }
+    }
+    assert!(checked > 0);
+    assert!(
+        violations.is_empty(),
+        "Declare and bind MiniPi shortcuts in minipi_component::shortcuts:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+fn shortcut_boundary_detects_aliases_and_ignores_test_fixtures_and_prose() {
+    assert!(declares_shortcut_bindings("cx.bind_keys(keys);"));
+    assert!(declares_shortcut_bindings(
+        "use gpui_kit::KeyBinding as Binding;"
+    ));
+    assert!(declares_shortcut_bindings(
+        "kit::KeyBinding::new(key, action, None);"
+    ));
+    assert!(!declares_shortcut_bindings(
+        "// cx.bind_keys(keys);\nlet hint = \"KeyBinding\";"
+    ));
+    assert!(!declares_shortcut_bindings(
+        "#[cfg(test)] fn fixture() { cx.bind_keys(keys); }"
+    ));
+    assert!(!declares_shortcut_bindings(
+        "shortcuts::init(cx); element.on_action(handle);"
+    ));
 }
 
 #[test]
@@ -1074,10 +1135,96 @@ fn client_session_presentation_stores_observations_without_execution_authority()
     }
     assert!(has_sequence(
         &words,
-        &["snapshot", ":", "Option", "<", "SessionSnapshot", ">"]
+        &[
+            "snapshot",
+            ":",
+            "Option",
+            "<",
+            "Arc",
+            "<",
+            "SessionSnapshot",
+            ">",
+            ">"
+        ]
     ));
     assert!(has_sequence(
         &words,
         &["TranscriptRead", ":", ":", "from_snapshot"]
     ));
+}
+
+// Kit names one drawing per Lucide file; the product family owns one drawing
+// per name any UI crate renders. The variant rule inverts Kit's build script
+// (`refresh-cw` -> `RefreshCw`, `columns-2` -> `Columns2`).
+fn icon_file_name(variant: &str) -> String {
+    let mut name = String::with_capacity(variant.len() + 2);
+    let mut previous = None;
+    for ch in variant.chars() {
+        if previous.is_some_and(|previous: char| {
+            (ch.is_ascii_uppercase()
+                && (previous.is_ascii_lowercase() || previous.is_ascii_digit()))
+                || (ch.is_ascii_digit() && previous.is_ascii_alphabetic())
+        }) {
+            name.push('-');
+        }
+        name.extend(ch.to_lowercase());
+        previous = Some(ch);
+    }
+    name
+}
+
+fn product_icon_drawings() -> HashSet<String> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ui-theme/resources/icons");
+    let drawings: HashSet<String> = fs::read_dir(&dir)
+        .unwrap_or_else(|error| panic!("{}: {error}", dir.display()))
+        .flatten()
+        .filter_map(|entry| entry.path().file_stem().map(|stem| stem.to_owned()))
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .collect();
+    assert!(!drawings.is_empty(), "{} holds no drawings", dir.display());
+    drawings
+}
+
+fn workspace_sources() -> Vec<PathBuf> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    ["crates", "apps"]
+        .iter()
+        .flat_map(|owner| rust_files(&root.join(owner)))
+        .collect()
+}
+
+#[test]
+fn icon_file_names_invert_the_kit_variant_rule() {
+    for (variant, name) in [
+        ("Plus", "plus"),
+        ("RefreshCw", "refresh-cw"),
+        ("Columns2", "columns-2"),
+        ("ChevronsUpDown", "chevrons-up-down"),
+        ("WindowRestore", "window-restore"),
+        ("StarFill", "star-fill"),
+        ("LoaderCircle", "loader-circle"),
+    ] {
+        assert_eq!(icon_file_name(variant), name);
+    }
+}
+
+#[test]
+fn ui_crates_render_the_product_icon_family() {
+    let drawings = product_icon_drawings();
+    let mut missing = BTreeSet::new();
+    for file in workspace_sources() {
+        let words = tokens(&source(&file));
+        for window in words.windows(4) {
+            if window[0] == "IconName" && window[1] == ":" && window[2] == ":" {
+                let name = icon_file_name(&window[3]);
+                if !drawings.contains(&name) {
+                    missing.insert(format!("{name} ({})", window[3]));
+                }
+            }
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "add MiniPi drawings under crates/ui-theme/resources/icons for: {missing:?}"
+    );
 }

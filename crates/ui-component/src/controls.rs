@@ -1,5 +1,5 @@
 use gpui_kit::{
-    App, ElementId, SharedString, Styled as _,
+    App, ElementId, ParentElement as _, SharedString, Styled as _,
     component::{
         Icon, Selectable as _, Sizable as _,
         button::{Button, ButtonCustomVariant, ButtonVariants as _},
@@ -118,6 +118,25 @@ pub fn icon_action(
     quiet_action(id)
         .compact()
         .icon(icon.into())
+        .tooltip(label.clone())
+        .accessibility_label(label)
+}
+
+/// Larger icon command for navigation, Dock and inspector chrome. The explicit
+/// child keeps its glyph size independent of Kit's automatic Button icon tier.
+/// This recipe is opt-in so input and transcript commands keep their density.
+#[inline]
+pub fn chrome_icon_action(
+    id: impl Into<ElementId>,
+    icon: impl Into<Icon>,
+    label: impl Into<SharedString>,
+) -> Button {
+    let label = label.into();
+    let icon: Icon = icon.into();
+    quiet_action(id)
+        .size(minipi_ui_theme::typography::CHROME_CONTROL_HEIGHT)
+        .p_0()
+        .child(icon.size(minipi_ui_theme::typography::CHROME_ICON))
         .tooltip(label.clone())
         .accessibility_label(label)
 }

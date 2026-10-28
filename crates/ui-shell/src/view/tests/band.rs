@@ -133,7 +133,7 @@ fn chrome_wordmark_and_current_workspace_have_local_hierarchy(cx: &mut TestAppCo
         view.adopt_panel_preferences(panels, cx);
     });
     cx.simulate_resize(gpui_kit::size(px(1200.), px(700.)));
-    for rem in [16., 20.] {
+    for rem in [14., 16., 20.] {
         for appearance in [AppearancePreference::Light, AppearancePreference::Dark] {
             cx.update(|window, cx| {
                 theme::apply_theme(ThemePreset::Teal, appearance, window, cx);
@@ -166,6 +166,16 @@ fn chrome_wordmark_and_current_workspace_have_local_hierarchy(cx: &mut TestAppCo
                     px(42.)
                 );
                 assert_eq!(window.find("sessions-pane").bounds().size.width, px(280.));
+                let chrome = window.find("conversation-chrome").bounds();
+                let divider = window.find("window-chrome-divider").bounds();
+                for id in ["window-brand", "window-brand-allocation", "chrome-project", "chrome-title", "toggle-sessions", "toggle-workspace-files"] {
+                    let bounds = window.find(id).bounds();
+                    let above = bounds.top() - chrome.top();
+                    let below = divider.top() - bounds.bottom();
+                    assert!(above >= px(0.) && below >= px(0.), "{id} escapes the usable chrome row: {bounds:?}");
+                    assert!((above - below).abs() <= px(1.) / window.scale_factor(),
+                        "{id} must have symmetric vertical clearance: above={above:?}, below={below:?}");
+                }
                 let footer = window.find("navigator-footer").bounds();
                 let settings = window.find("open-settings").bounds();
                 assert_eq!(settings.left() - footer.left(), px(rem * 0.75));

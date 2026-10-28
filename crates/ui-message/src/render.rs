@@ -18,9 +18,12 @@ pub enum TranscriptEvent {
     ToggleInformation(DisplayKey),
     ToggleGroup(DisplayKey),
     RemeasureGroup(DisplayKey),
+    RemeasureInformation(DisplayKey),
 }
 
 pub type TranscriptEvents = Rc<dyn Fn(TranscriptEvent, &mut App)>;
+/// Presentation-only layout invalidation; does not change disclosure or source.
+pub(crate) type PayloadResized = Rc<dyn Fn(&mut App)>;
 /// Read the retained owner's current disclosure, including from cached row callbacks.
 pub type DisclosureRead = Rc<dyn Fn(DisplayKey, &App) -> bool>;
 
@@ -35,6 +38,7 @@ pub struct TranscriptInput<'a> {
     pub detail_scrolls: &'a Rc<RefCell<HashMap<DisplayKey, gpui_kit::ScrollHandle>>>,
     pub row_render_observer: &'a Rc<RefCell<Option<super::stream_owner::RowRenderObserver>>>,
     pub work_timer: Option<gpui_kit::Entity<super::work_time::WorkTimer>>,
+    pub reading_geometry: Option<&'a super::stream_owner::PaneGeometry>,
     #[cfg(any(test, feature = "test-support"))]
     pub rendered_rows: Rc<RefCell<Vec<usize>>>,
 }
@@ -52,6 +56,7 @@ pub(crate) struct InformationRows {
     pub scrolls: Rc<RefCell<HashMap<DisplayKey, gpui_kit::ScrollHandle>>>,
     pub navigation: super::scroller::TranscriptScrollbarHandle,
     pub tool_timers: HashMap<DisplayKey, gpui_kit::Entity<super::tool_time::ToolTimer>>,
+    pub detail_height: gpui_kit::Pixels,
 }
 
 impl InformationRows {
@@ -82,6 +87,7 @@ impl InformationRows {
             .kind
             .supports_disclosure()
             .then(|| self.scrolls.borrow_mut().entry(key).or_default().clone());
+        let resize_events = self.events.clone();
         information::render_with_file_host(
             row,
             (self.expanded)(key, cx),
@@ -90,6 +96,10 @@ impl InformationRows {
                 mono: cx.theme().mono_font_family.clone(),
                 selection_focus: &self.focus,
                 open_image: self.open_image.clone(),
+                detail_height: self.detail_height,
+                resized: Some(Rc::new(move |cx| {
+                    resize_events(TranscriptEvent::RemeasureInformation(key), cx)
+                })),
             },
             &self.locale,
             self.geometry.clone(),
@@ -127,9 +137,18 @@ impl<'a> TranscriptInput<'a> {
             detail_scrolls,
             row_render_observer,
             work_timer: None,
+            reading_geometry: None,
             #[cfg(any(test, feature = "test-support"))]
             rendered_rows: Default::default(),
         }
+    }
+
+    pub fn with_reading_geometry(
+        mut self,
+        geometry: &'a super::stream_owner::PaneGeometry,
+    ) -> Self {
+        self.reading_geometry = Some(geometry);
+        self
     }
 
     /// Mount the session's existing clock in the transcript's own scroll owner.

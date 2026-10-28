@@ -24,17 +24,30 @@ async fn rename_dialog_localizes_live_and_preserves_guarded_save(cx: &mut TestAp
         panel.set_locale(SupportedLocale::ZhCn, window, cx);
         panel.open_rename(window, cx);
     });
-    for width in [1200., 390., 320.] {
-        cx.simulate_resize(size(px(width), px(800.)));
-        cx.update(|window, cx| {
-            window.render_frame(cx);
-            let input = window.find("session-rename-input").bounds();
-            assert!(
-                input.size.width > px(0.) && input.left() >= px(0.) && input.right() <= px(width)
-            );
-            assert!(window.find("save-session-rename").visible());
-            assert!(window.find("cancel-session-rename").visible());
+    for rem in [14., 18., 22., 14.] {
+        cx.update(|_, cx| {
+            gpui_kit::component::Theme::update(cx, |theme| theme.font_size = px(rem));
         });
+        for width in [1200., 390., 320.] {
+            cx.simulate_resize(size(px(width), px(800.)));
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                let input = window.find("session-rename-input").bounds();
+                assert!(
+                    input.size.width > px(0.)
+                        && input.left() >= px(0.)
+                        && input.right() <= px(width)
+                );
+                // The form must reserve a comfortable, zoom-relative editor
+                // frame, rather than the ineffective multiline-only h(36).
+                assert!(input.size.height >= window.rem_size() * 2.5);
+                let save = window.find("save-session-rename");
+                let cancel = window.find("cancel-session-rename");
+                assert!(save.visible() && cancel.visible());
+                assert!(save.bounds().top() >= input.bottom());
+                assert!(cancel.bounds().top() >= input.bottom());
+            });
+        }
     }
     cx.update(|window, cx| {
         window.render_frame(cx);

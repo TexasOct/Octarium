@@ -1,6 +1,6 @@
 # Planning validation receipt
 
-Date: 2026-10-15. Scope: planning artifacts only.
+Date: 2026-10-15. Scope: historical planning artifacts only. The old manifests/task metadata mentioned below are no longer retained here. Current documentation/browser delivery evidence is in [design-delivery-validation.md](design-delivery-validation.md); this receipt does not certify the refreshed plan or native implementation.
 
 ## Completed checks
 

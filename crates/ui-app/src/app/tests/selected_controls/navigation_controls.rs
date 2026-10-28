@@ -5,11 +5,13 @@ use minipi_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, 
 use minipi_ui_workspace::navigation::NavigationRenameTarget;
 
 use super::*;
+mod search_controls;
 
 struct NavigationResources {
     inner: Resources,
     selected: bool,
     mount_failure: Option<WorkspaceId>,
+    acquire_failure: Option<WorkspaceId>,
     calls: Arc<Mutex<Vec<String>>>,
 }
 impl StartupView for NavigationResources {
@@ -134,6 +136,9 @@ impl NativeWindowResources for NavigationResources {
         match operation {
             NavigationOperation::Select(id) => {
                 self.calls.lock().unwrap().push(format!("select:{id}"));
+                if self.acquire_failure.as_ref() == Some(&id) {
+                    return Err("PRIVATE_ACQUIRE_FAILURE".into());
+                }
                 self.inner.binding.key.workspace = id.clone();
                 self.inner.spy.lock().unwrap().backend = None;
                 self.inner.workspaces.navigation.active_workspace = Some(id);
@@ -284,6 +289,7 @@ fn navigation_resources(
     let resources = NavigationResources {
         selected,
         mount_failure: None,
+        acquire_failure: None,
         calls: calls.clone(),
         inner: Resources {
             binding: Binding {
@@ -408,11 +414,39 @@ fn production_dock_band_aligns_with_navigation_and_drawer_at_zoom(cx: &mut TestA
                     "chrome role missing for {bounds:?} at rem {rem}",
                 );
             }
-            for id in ["navigator-heading", "drawer-heading"] {
-                let heading = window.find(id).bounds();
-                assert_eq!(heading.top(), dock.top(), "{id} top at rem {rem}");
-                assert_eq!(heading.bottom(), dock.bottom(), "{id} bottom at rem {rem}");
-            }
+            // Navigation has its own header/search rhythm; only the drawer
+            // shares the Dock's control band height.
+            let heading = window.find("drawer-heading").bounds();
+            assert_eq!(heading.top(), dock.top(), "drawer top at rem {rem}");
+            let project = root.read_with(cx, |root, cx| {
+                root.navigator.as_ref().unwrap().read(cx).projects()[0]
+                    .id
+                    .clone()
+            });
+            let project_icon = window
+                .find(format!("project-icon-{}", project.as_str()))
+                .bounds();
+            assert_eq!(
+                window.find("navigator-search-icon").bounds().left(),
+                project_icon.left()
+            );
+            assert_eq!(
+                window.find("settings-icon").bounds().left(),
+                project_icon.left()
+            );
+            let project_add = window
+                .find(format!("new-workspace-{}", project.as_str()))
+                .bounds();
+            let project_menu = window
+                .find(format!("project-menu-{}", project.as_str()))
+                .bounds();
+            assert_eq!(project_add.center().y, project_icon.center().y);
+            assert_eq!(project_menu.center().y, project_icon.center().y);
+            assert_eq!(
+                heading.bottom(),
+                dock.bottom(),
+                "drawer bottom at rem {rem}"
+            );
         });
     }
 }
@@ -511,6 +545,8 @@ fn workspace_chrome_title_tracks_the_active_workspace_rename(cx: &mut TestAppCon
             Some(project_name.as_str())
         );
         assert_eq!(window.find("chrome-title").label(), Some("First"));
+        window.hover("workspace-row-first", cx);
+        window.render_frame(cx);
         window.click("workspace-menu-first", cx);
         window.render_frame(cx);
         window.within("popup-menu").click(0usize, cx);
@@ -535,6 +571,8 @@ fn navigation_real_menu_rename_feedback_cancel_and_chooser_cancel(cx: &mut TestA
     let (root, calls, visual) = navigation_app(cx, false);
     visual.update(|window, cx| {
         window.render_frame(cx);
+        window.hover("workspace-row-first", cx);
+        window.render_frame(cx);
         window.click("workspace-menu-first", cx);
         window.render_frame(cx);
         window.within("popup-menu").click(0usize, cx);
@@ -556,6 +594,8 @@ fn navigation_real_menu_rename_feedback_cancel_and_chooser_cancel(cx: &mut TestA
         )
     });
     visual.update(|window, cx| {
+        window.hover("workspace-row-first", cx);
+        window.render_frame(cx);
         window.click("workspace-menu-first", cx);
         window.render_frame(cx);
         window.within("popup-menu").click(0usize, cx);
@@ -733,6 +773,8 @@ fn navigation_active_a_survives_inactive_deletion_and_b_return_without_release(
     // Unvisited B removal never prepares, releases or stops A.
     visual.update(|window, cx| {
         window.render_frame(cx);
+        window.hover("workspace-row-second", cx);
+        window.render_frame(cx);
         window.click("workspace-menu-second", cx);
         window.render_frame(cx);
         window.within("popup-menu").click(2usize, cx);
@@ -859,6 +901,8 @@ fn navigation_remove_resident_workspace_prepares_without_borrow_panic(cx: &mut T
         root.selected.as_ref().unwrap().dock.mount().entity_id()
     });
     visual.update(|window, cx| {
+        window.render_frame(cx);
+        window.hover("workspace-row-selected", cx);
         window.render_frame(cx);
         window.click("workspace-menu-selected", cx);
         window.render_frame(cx);
@@ -1000,7 +1044,18 @@ fn navigation_delayed_registration_cannot_publish_into_same_request_replacement_
 fn navigation_failed_target_mount_restores_original_binding_before_admitting_work(
     cx: &mut TestAppContext,
 ) {
+    let logs = tempfile::tempdir().unwrap();
+    let guard = minipi_logging::start(
+        minipi_logging::LoggingOptions::new()
+            .with_directory(logs.path())
+            .unwrap()
+            .with_stderr(false),
+    )
+    .unwrap();
+    let logger = guard.logger();
+    let directory = logger.directory().unwrap().to_path_buf();
     let (root, calls, visual) = navigation_app(cx, true);
+    root.update(visual, |root, _| root.set_logger(Some(logger.clone())));
     let dock = root.update_in(visual, |root, _, _| {
         root.startup
             .as_mut()
@@ -1060,6 +1115,45 @@ fn navigation_failed_target_mount_restores_original_binding_before_admitting_wor
             .collect::<Vec<_>>(),
         vec!["select:second", "select:first"]
     );
+    assert!(
+        guard
+            .shutdown(std::time::Duration::from_millis(500))
+            .is_completed()
+    );
+    let mut records = Vec::new();
+    for entry in std::fs::read_dir(directory).unwrap().flatten() {
+        if entry.path().extension().is_some_and(|e| e == "jsonl") {
+            records.extend(
+                std::fs::read_to_string(entry.path())
+                    .unwrap()
+                    .lines()
+                    .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+            );
+        }
+    }
+    let failure = records
+        .iter()
+        .find(|r| r["event"] == "workspace.switch.failed")
+        .unwrap();
+    assert_eq!(failure["fields"]["phase"], "mount");
+    assert_ne!(
+        failure["fields"]["from_workspace_ref"],
+        failure["fields"]["to_workspace_ref"]
+    );
+    let backend = logger.reference(
+        minipi_logging::IdentityKind::Service,
+        None,
+        "navigation-control",
+    );
+    let target = logger
+        .reference(
+            minipi_logging::IdentityKind::Workspace,
+            backend.as_ref(),
+            "second",
+        )
+        .unwrap();
+    assert_eq!(failure["fields"]["to_workspace_ref"], target.as_str());
+    assert!(failure["context"]["operation_id"].is_string());
 }
 
 fn navigation_drawer_roundtrip(cx: &mut TestAppContext, leave_files_selected: bool) {
@@ -1168,4 +1262,130 @@ fn navigation_files_choice_survives_workspace_return_with_retained_sidebar(
     cx: &mut TestAppContext,
 ) {
     navigation_drawer_roundtrip(cx, true);
+}
+
+#[gpui_kit::test]
+fn logging_later_owner_supplement_and_acquire_failure_preserve_diagnostic_and_target(
+    cx: &mut TestAppContext,
+) {
+    let logs = tempfile::tempdir().unwrap();
+    let guard = minipi_logging::start(
+        minipi_logging::LoggingOptions::new()
+            .with_directory(logs.path())
+            .unwrap()
+            .with_stderr(false),
+    )
+    .unwrap();
+    let logger = guard.logger();
+    let directory = logger.directory().unwrap().to_path_buf();
+    let (root, _, visual) = navigation_app(cx, true);
+    root.update(visual, |root, _| {
+        root.set_logger(Some(logger.clone()));
+        root.start_logging_diagnostic(
+            minipi_logging::DiagnosticOptions::new(&[minipi_logging::DiagnosticScope::Workspace])
+                .unwrap(),
+        )
+        .unwrap();
+    });
+    root.update(visual, |root, cx| root.poll_diagnostic_capture(cx));
+    let original = logger.diagnostic_observation();
+    root.update_in(visual, |root, window, cx| {
+        root.request_navigation(
+            minipi_ui_workspace::navigation::NavigationIntent::SelectWorkspace(
+                WorkspaceId::parse("second").unwrap(),
+            ),
+            window,
+            cx,
+        )
+    });
+    settle(&root, visual);
+    root.update(visual, |root, cx| {
+        root.poll_diagnostic_capture(cx);
+        root.poll_diagnostic_capture(cx);
+    });
+    logger
+        .renew_diagnostic(std::time::Duration::from_secs(60))
+        .unwrap();
+    root.update(visual, |root, cx| root.poll_diagnostic_capture(cx));
+    root.update(visual, |root, _| {
+        root.startup
+            .as_mut()
+            .unwrap()
+            .resources_mut()
+            .unwrap()
+            .resources
+            .as_mut()
+            .unwrap()
+            .acquire_failure = Some(WorkspaceId::parse("first").unwrap())
+    });
+    root.update_in(visual, |root, window, cx| {
+        root.request_navigation(
+            minipi_ui_workspace::navigation::NavigationIntent::SelectWorkspace(
+                WorkspaceId::parse("first").unwrap(),
+            ),
+            window,
+            cx,
+        )
+    });
+    settle(&root, visual);
+    assert_eq!(logger.health().invalid_fields(), 0);
+    assert!(
+        guard
+            .shutdown(std::time::Duration::from_millis(500))
+            .is_completed()
+    );
+    let mut records = Vec::new();
+    for entry in std::fs::read_dir(directory).unwrap().flatten() {
+        if entry.path().extension().is_some_and(|e| e == "jsonl") {
+            let text = std::fs::read_to_string(entry.path()).unwrap();
+            assert!(!text.contains("PRIVATE_"));
+            records.extend(
+                text.lines()
+                    .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+            );
+        }
+    }
+    let snapshots: Vec<_> = records
+        .iter()
+        .filter(|r| {
+            r["event"] == "diagnostic.workspace.snapshot"
+                && r["fields"]["owner_resources_known"] == true
+        })
+        .collect();
+    assert_eq!(snapshots.len(), 2);
+    assert_ne!(
+        snapshots[0]["fields"]["selected_owner_ref"],
+        snapshots[1]["fields"]["selected_owner_ref"]
+    );
+    for record in snapshots {
+        assert_eq!(
+            record["context"],
+            serde_json::to_value(original.context()).unwrap()
+        );
+    }
+    let failure = records
+        .iter()
+        .find(|r| r["event"] == "workspace.switch.failed")
+        .unwrap();
+    assert_eq!(failure["fields"]["phase"], "acquire");
+    assert_ne!(
+        failure["fields"]["from_workspace_ref"],
+        failure["fields"]["to_workspace_ref"]
+    );
+    let backend = logger.reference(
+        minipi_logging::IdentityKind::Service,
+        None,
+        "navigation-control",
+    );
+    assert_eq!(
+        failure["fields"]["to_workspace_ref"],
+        logger
+            .reference(
+                minipi_logging::IdentityKind::Workspace,
+                backend.as_ref(),
+                "first"
+            )
+            .unwrap()
+            .as_str()
+    );
 }

@@ -9,3 +9,8 @@ minipi-ui-theme.workspace = true
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
+
+[[test]]
+harness = false
+name    = "native_single_line_input"
+path    = "tests/native_single_line_input.rs"

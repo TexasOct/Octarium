@@ -169,7 +169,7 @@ fn browser_inset_scope_contains_long_title_and_keeps_owner_callbacks(cx: &mut Te
                 window.render_frame(cx);
                 let toolbar = window.find("sa-browser-toolbar").bounds();
                 let selector = window.find("sa-conversation-selector").bounds();
-                assert_eq!(selector.size.height, window.rem_size() * 1.75);
+                assert_eq!(selector.size.height, window.rem_size() * 2.25);
                 let scope_bounds = window.find("sa-browser-scope").bounds();
                 assert!(scope_bounds.left() > toolbar.left());
                 assert_eq!(selector.left(), scope_bounds.left());

@@ -7,10 +7,16 @@ use gpui_kit::{
 use minipi_ui_theme::shape;
 
 /// Standard single-line field. Kit owns themed rest/focus/disabled appearance.
-/// Embedded search/rename fields can retain their existing appearance overrides.
+/// Embedded fields can retain their existing appearance overrides.
 #[inline]
 pub fn input(state: &Entity<InputState>) -> Input {
-    Input::new(state).rounded(shape::INPUT)
+    Input::new(state)
+        .rounded(shape::INPUT)
+        // Kit centers the single line itself. Its default Medium padding leaves
+        // less room than the line height at our 14px rem; the state wrapper's
+        // overflow mask then clips CJK glyphs. Keep the full inner height for
+        // the editor, including when callers select a compact control size.
+        .py_0()
 }
 
 /// Standard multiline field, including caller-owned transparent composer frames.

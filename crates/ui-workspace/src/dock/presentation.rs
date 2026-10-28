@@ -6,8 +6,8 @@ use gpui_kit::{
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled, TestSupportExt as _,
     WeakEntity, Window,
     component::{
-        Sizable as _, StyledExt as _,
-        button::{Button, ButtonVariants as _},
+        StyledExt as _,
+        button::Button,
         dock::{
             BasePanelView, NodeId, Panel, PanelControl, PanelHandle, PanelId, PanelState,
             PanelView, TabGroup, TitleStyle,
@@ -375,12 +375,30 @@ impl PanelView for Presentation {
             .clone()
             .map(IntoElement::into_any_element)
             .unwrap_or_else(|| self.panel.title(window, cx));
+        let hovered = window.use_keyed_state(
+            ("workspace-title-hover", self.panel.view().entity_id()),
+            cx,
+            |_, _| false,
+        );
+        let title_hovered = *hovered.read(cx);
         div()
+            .id(("workspace-tab-title", self.panel.view().entity_id()))
+            .relative()
             .h_flex()
             .flex_auto()
-            .min_w_0()
+            .min_w(minipi_component::pane_tabs::PANE_ITEM_HEIGHT)
+            .h(minipi_component::pane_tabs::PANE_ITEM_HEIGHT)
             .items_center()
-            .gap_1()
+            .on_hover(move |value, window, cx| {
+                let changed = hovered.update(cx, |hovered, _| {
+                    let changed = *hovered != *value;
+                    *hovered = *value;
+                    changed
+                });
+                if changed {
+                    window.refresh();
+                }
+            })
             .child(
                 div()
                     .id(("workspace-unavailable-title", self.panel.view().entity_id()))
@@ -392,22 +410,23 @@ impl PanelView for Presentation {
                     })
                     .child(title),
             )
-            .child(
-                minipi_component::controls::button((
-                    "workspace-tab-close",
-                    self.panel.view().entity_id(),
-                ))
-                .small()
-                .ghost()
+            .child(minipi_component::pane_tabs::dock_close_overlay(
+                self.panel.view().entity_id(),
+                title_hovered,
+                minipi_component::pane_tabs::dock_close_button(
+                    ("workspace-tab-close", self.panel.view().entity_id()),
+                    minipi_component::pane_tabs::dock_hover_group(self.panel.view().entity_id()),
+                    close_label.clone(),
+                    title_hovered,
+                )
                 .flex_shrink_0()
-                .icon(gpui_kit::assets::IconName::Close)
-                .tooltip(close_label.clone())
-                .accessibility_label(close_label)
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     sink(request.clone(), window, cx);
                 }),
-            )
+                window,
+                cx,
+            ))
             .into_any_element()
     }
     fn title_style(&self, cx: &App) -> Option<TitleStyle> {

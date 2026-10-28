@@ -5,6 +5,7 @@ use minipi_ui_files::client::{DraftCapture, DraftPersisted, DraftRetirement, Fil
 
 pub struct LocalFileDraftStore(pub DraftStore);
 pub struct LocalDraftCapture {
+    logger: Option<minipi_logging::Logger>,
     draft: FileDraft,
     store: DraftStore,
 }
@@ -36,11 +37,19 @@ impl DraftCapture for VerifiedCapture {
     }
 }
 impl LocalDraftCapture {
+    pub fn with_logger(mut self, logger: Option<minipi_logging::Logger>) -> Self {
+        self.logger = logger;
+        self
+    }
     pub fn new(draft: FileDraft, store: DraftStore) -> Result<Self, String> {
         draft
             .validate(&draft.workspace_id)
             .map_err(|error| error.to_string())?;
-        Ok(Self { draft, store })
+        Ok(Self {
+            draft,
+            store,
+            logger: None,
+        })
     }
 }
 impl DraftCapture for LocalDraftCapture {
@@ -54,9 +63,51 @@ impl DraftCapture for LocalDraftCapture {
         self.draft.revision
     }
     fn persist(self: Box<Self>) -> Result<DraftPersisted, String> {
-        self.store
-            .save(&self.draft)
-            .map_err(|error| error.to_string())?;
+        let result = self.store.save(&self.draft);
+        if let Some(logger) = &self.logger {
+            let workspace = logger.reference(
+                minipi_logging::IdentityKind::Workspace,
+                None,
+                self.draft.workspace_id.as_str(),
+            );
+            let file = logger.reference(
+                minipi_logging::IdentityKind::Operation,
+                workspace.as_ref(),
+                &self.draft.file_id.as_path().to_string_lossy(),
+            );
+            let mut context = minipi_logging::LogContext::new();
+            if let Some(workspace) = workspace {
+                context =
+                    context.with_reference(minipi_logging::IdentityKind::Workspace, workspace);
+            }
+            if let Some(operation) = logger.reference(
+                minipi_logging::IdentityKind::Operation,
+                file.as_ref(),
+                &self.draft.revision.to_string(),
+            ) {
+                context =
+                    context.with_reference(minipi_logging::IdentityKind::Operation, operation);
+            }
+            logger.emit(
+                if result.is_ok() {
+                    &crate::instrumentation::DRAFT_PERSISTED
+                } else {
+                    &crate::instrumentation::DRAFT_FAILED
+                },
+                &context,
+                |f| {
+                    f.unsigned("count", 1);
+                    f.unsigned("revision", self.draft.revision);
+                    if let Some(file) = &file {
+                        f.reference("file_ref", file);
+                    }
+                    if result.is_err() {
+                        f.label("reason", "unknown");
+                    }
+                },
+            );
+        }
+        result.map_err(|error| error.to_string())?;
         Ok(DraftPersisted {
             workspace: self.draft.workspace_id,
             file: self.draft.file_id,

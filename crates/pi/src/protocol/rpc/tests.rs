@@ -30,3 +30,21 @@ fn image_budget_retains_a_record_larger_than_the_plain_session_limit() {
         MAX_RPC_RECORD_BYTES + 1024
     );
 }
+
+#[test]
+fn malformed_raw_byte_count_precedes_lossy_utf8_and_preserves_transcript_line() {
+    let mut decoder = JsonlDecoder::default();
+    let records = decoder.push(b"\xffPRIVATE_WIRE_SENTINEL\r\n");
+    let FrameResult::Malformed {
+        line,
+        error,
+        raw_bytes,
+    } = &records[0]
+    else {
+        panic!("malformed expected")
+    };
+    assert_eq!(*raw_bytes, b"\xffPRIVATE_WIRE_SENTINEL".len());
+    assert_eq!(line, "\u{fffd}PRIVATE_WIRE_SENTINEL");
+    assert_eq!(error, "record is not valid UTF-8");
+    assert!(line.len() > *raw_bytes);
+}

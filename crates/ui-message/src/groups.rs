@@ -256,15 +256,19 @@ fn failed(row: &DisplayRow) -> bool {
         if info.error || info.state == Some(crate::domain::ActivityState::Failed))
 }
 
-pub(crate) fn viewport_height(scroll: &gpui_kit::ListState, count: usize) -> gpui_kit::Pixels {
+pub(crate) fn viewport_height(
+    scroll: &gpui_kit::ListState,
+    count: usize,
+    limit: gpui_kit::Pixels,
+) -> gpui_kit::Pixels {
     let mut height = gpui_kit::px(0.);
     for index in 0..count {
         height += scroll
             .bounds_for_item(index)
             .map(|bounds| bounds.size.height)
             .unwrap_or(super::information::DISCLOSURE_HEADER_HEIGHT + crate::theme::spacing::XS);
-        if height >= super::information::CHAIN_MAX_HEIGHT {
-            return super::information::CHAIN_MAX_HEIGHT;
+        if height >= limit {
+            return limit;
         }
     }
     height

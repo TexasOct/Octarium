@@ -107,7 +107,7 @@ impl ImageTile {
                 .bg(tokens.surface_container_low),
         };
         tile = tile.child(
-            gpui_kit::img(self.image.clone())
+            gpui_kit::img(crate::image_memory::thumbnail(self.image.clone()))
                 .size_full()
                 .object_fit(self.presentation.fit())
                 .with_fallback(move || {

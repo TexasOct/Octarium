@@ -26,6 +26,7 @@ fn real_settings_uncertainty_refuses_new_and_buffered_unsent_prompts_without_del
                 })))
             };
             h.trace.lock().unwrap().events.push(RuntimeEvent {
+                observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
                 session_id: key.session.clone(),
                 generation,
                 kind: record,
@@ -248,7 +249,8 @@ fn correlated_foreign_identity_quarantine_cannot_deliver_or_replay_unsent_prompt
     let read = h.issued("get_state");
     let before = h.command_count("prompt");
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        session_id: key.session.clone(),
+        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+session_id: key.session.clone(),
         generation,
         kind: RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({
             "type":"response", "id":read, "success":true,
@@ -306,6 +308,7 @@ fn preprojection_flush_bypass_is_a_sendable_negative_control_for_the_pump_fence(
         h.reply(&key, lease.generation, &setter, true, None);
         let read = h.issued("get_state");
         h.trace.lock().unwrap().events.push(RuntimeEvent {
+            observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
             session_id: key.session.clone(),
             generation: lease.generation,
             kind: RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({
@@ -454,6 +457,7 @@ fn real_changed_history_source_precedes_overlapping_settings_uncertainty() {
         serde_json::json!({"type":"response","id":state,"success":false,"error":"overlapping Sync"}),
     ] {
         h.trace.lock().unwrap().events.push(RuntimeEvent {
+            observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
             session_id: key.session.clone(),
             generation: lease.generation,
             kind: RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
@@ -486,6 +490,7 @@ fn real_unknown_outcome_survives_pending_and_failed_catalog_recovery() {
     let lease = h.worker.state.runtime.lease(&key.session).unwrap();
     let _setter = h.thinking_setter(&key);
     h.trace.lock().unwrap().events.push(RuntimeEvent {
+        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
         session_id: key.session.clone(),
         generation: lease.generation,
         kind: RuntimeEventKind::Exited { code: Some(1) },

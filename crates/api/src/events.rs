@@ -17,7 +17,7 @@ pub type Wake = Arc<dyn Fn() + Send + Sync>;
 pub enum BackendEvent {
     QueueRecoveriesChanged,
     RegistryChanged(RegistrySnapshot),
-    SessionChanged(Box<SessionSnapshot>),
+    SessionChanged(Arc<SessionSnapshot>),
     SessionReleased(RuntimeLease),
     WorkspaceReleased(WorkspaceKey),
     Diagnostic {

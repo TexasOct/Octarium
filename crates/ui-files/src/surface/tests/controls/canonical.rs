@@ -326,7 +326,11 @@ impl Policy {
     fn effects(&mut self, command: FileResourceCommand) -> Vec<EditorEffect> {
         match command {
             FileResourceCommand::Load(request) => {
-                self.enqueue(FileIoRequest::Load(request));
+                self.enqueue(if self.model.is_readonly() {
+                    FileIoRequest::LoadImage(request)
+                } else {
+                    FileIoRequest::Load(request)
+                });
                 vec![EditorEffect::Changed]
             }
             FileResourceCommand::Save(request) => {
@@ -335,6 +339,9 @@ impl Policy {
                 vec![EditorEffect::Changed]
             }
             FileResourceCommand::ReplaceText(text) => vec![EditorEffect::ReplaceText(text)],
+            FileResourceCommand::ReplaceImage(image) => {
+                vec![EditorEffect::ReplaceImage(image.bytes())]
+            }
             FileResourceCommand::ReplaceTextAndClose(text) => {
                 vec![EditorEffect::ReplaceTextAndClose(text)]
             }
@@ -445,6 +452,9 @@ impl FilePolicy for Policy {
             FileIoOutcome::Loaded {
                 generation, result, ..
             } => self.model.finish_load(generation, result),
+            FileIoOutcome::ImageLoaded {
+                generation, result, ..
+            } => self.model.finish_image_load(generation, result),
             FileIoOutcome::Stat {
                 generation, result, ..
             } => self.model.finish_stat(generation, result),

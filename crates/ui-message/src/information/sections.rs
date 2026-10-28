@@ -16,7 +16,10 @@ use super::{
     },
     FrameStamp, Geometry, InformationStyle, PAYLOAD_COPY_CONTROL, PAYLOAD_COPY_SLOT, section_probe,
 };
-use crate::{i18n::message::MessageId, theme};
+use crate::{
+    i18n::message::{MessageId, UiValue},
+    theme,
+};
 
 pub(super) struct SectionStyle<'a, 'b> {
     pub(super) information: &'a InformationStyle<'b>,
@@ -52,9 +55,12 @@ fn payload_format(content: &Content) -> Option<MessageId> {
 /// A mixed section stays unlabelled rather than naming one payload's format for
 /// the whole section.
 fn shared_format(section: &DetailSection) -> Option<MessageId> {
-    let mut formats = section.contents.iter().filter_map(payload_format);
-    let first = formats.next()?;
-    formats.all(|format| format == first).then_some(first)
+    let first = payload_format(section.contents.first()?)?;
+    section
+        .contents
+        .iter()
+        .all(|content| payload_format(content) == Some(first))
+        .then_some(first)
 }
 
 pub(super) fn render(
@@ -69,6 +75,7 @@ pub(super) fn render(
         SectionKind::Input => Some(MessageId::SessionInput),
         SectionKind::Output => Some(MessageId::SessionOutput),
         SectionKind::Detail => None,
+        SectionKind::Source => Some(MessageId::SessionPayloadSourceValue),
     };
     let labelled = style.labels && label.is_some();
     let failed_output = section.kind == SectionKind::Output
@@ -102,14 +109,43 @@ pub(super) fn render(
             style.expanded,
             style.geometry.clone(),
         ));
-    let copy_label = style.locale.text(MessageId::SessionCopyPayload);
+    let copy_action = style.locale.text(if section.kind == SectionKind::Source {
+        MessageId::SessionCopySourceValue
+    } else {
+        MessageId::SessionCopyPayload
+    });
     for (content_index, content) in section.contents.iter().enumerate() {
+        let copy_label = if section.contents.len() > 1 {
+            style.locale.tr(
+                MessageId::SessionCopyPayloadPart,
+                &[
+                    ("action", UiValue::Text(copy_action.clone())),
+                    (
+                        "section",
+                        UiValue::Text(
+                            label
+                                .map(|label| style.locale.text(label))
+                                .unwrap_or_default(),
+                        ),
+                    ),
+                    ("number", UiValue::Unsigned((content_index + 1) as u64)),
+                    ("count", UiValue::Unsigned(section.contents.len() as u64)),
+                ],
+            )
+        } else {
+            copy_action.clone()
+        };
         let payload_id = format!("{disclosure}-payload-{section_index}-{content_index}");
         // The renderers below consume `payload_id`, so the copy control's ids are
         // derived up front rather than after that move.
         let copy_id = format!("{payload_id}-copy");
         let copy_control_id = format!("{payload_id}-copy-control");
         let heading_id = format!("{payload_id}-heading");
+        let direct_text = content.image_payload().is_none() && !content.markdown;
+        let reading_controls = direct_text && content.has_reading_controls();
+        // A later plain block needs its own Copy, not an empty heading/line.
+        let headed = reading_controls
+            || labelled && (content_index == 0 || payload_format(content).is_some());
         // Anchor the control to the payload's first text line: a filled surface
         // starts its text one `spacing::SM` step in, a plain payload at its top.
         let copy_top = if content.has_surface() {
@@ -125,6 +161,7 @@ pub(super) fn render(
             .min_w_0()
             .w_full()
             .relative()
+            .when(!headed, |payload| payload.min_h(PAYLOAD_COPY_CONTROL))
             .text_color(if failed_output {
                 tokens.error
             } else if labelled {
@@ -162,9 +199,9 @@ pub(super) fn render(
         // The copy control overlays this payload's top-right corner, so the slot is
         // reserved whether or not the payload carries a filled surface. Setting the
         // right padding after the surface keeps `pl` from being overwritten.
-        payload = payload.pr(if labelled && content.has_surface() {
+        payload = payload.pr(if headed && content.has_surface() {
             theme::spacing::MD
-        } else if labelled {
+        } else if headed {
             px(0.)
         } else {
             PAYLOAD_COPY_SLOT
@@ -176,6 +213,7 @@ pub(super) fn render(
                     | InformationKind::Marker(crate::domain::MarkerKind::ModelChange
                         | crate::domain::MarkerKind::ThinkingLevelChange))
         );
+        let direct_text = content.image_payload().is_none() && (plain_value || !content.markdown);
         let rendered = if let Some(thumbnail) = image_thumbnail(content, &payload_id, style) {
             thumbnail
         } else if labelled && content.markdown {
@@ -210,7 +248,11 @@ pub(super) fn render(
                 .render(
                     format!("{payload_id}-selection"),
                     style.information.mono.clone(),
+                    tokens.surface.l < tokens.on_surface.l,
+                    style.locale.clone(),
+                    style.information.resized.clone(),
                 )
+                .when(headed, |view| view.with_external_toolbar())
                 .into_any_element()
         };
         let copy = div()
@@ -227,9 +269,13 @@ pub(super) fn render(
                     .items_center()
                     .justify_center()
                     .rounded(theme::shape::BADGE)
-                    .cursor_pointer()
+                    .cursor_default()
+                    .border_1()
+                    .border_color(tokens.focus.alpha(0.))
                     .text_color(tokens.on_surface_variant)
                     .hover(|style| style.bg(tokens.hover))
+                    .active(|style| style.bg(tokens.hover))
+                    .focus_visible(|style| style.border_color(tokens.focus))
                     .on_click({
                         let source = content.text.clone();
                         move |_, _, cx| {
@@ -238,8 +284,7 @@ pub(super) fn render(
                     })
                     .child(Icon::new(IconName::Copy).size(super::STATUS_ICON_SIZE)),
             );
-        if labelled {
-            let label = label.unwrap();
+        if headed {
             body = body.child(
                 div()
                     .id(heading_id)
@@ -247,37 +292,61 @@ pub(super) fn render(
                     .h_flex()
                     .items_center()
                     .min_h(PAYLOAD_COPY_CONTROL)
+                    .flex_wrap()
                     .gap(theme::spacing::SM)
                     .text_color(tokens.on_surface_variant)
-                    .text_size(super::TOOL_TEXT.size)
-                    .line_height(super::TOOL_TEXT.line_height)
-                    .border_b_1()
-                    .border_color(tokens.outline_variant)
+                    .text_size(theme::typography::LABEL_SMALL.size)
+                    .line_height(theme::typography::LABEL_SMALL.line_height)
                     .child(
                         div()
                             .flex_1()
-                            .min_w_0()
-                            .when(content_index == 0, |label_row| {
+                            .min_w(gpui_kit::rems(4.))
+                            .whitespace_nowrap()
+                            .when_some(label.filter(|_| content_index == 0), |label_row, label| {
                                 label_row.child(style.locale.text(label))
                             }),
                     )
-                    .when_some(
-                        (content_index == 0)
-                            .then(|| shared_format(section))
-                            .flatten(),
-                        |header, format| {
-                            let format = style.locale.text(format);
-                            header.child(
-                                div()
-                                    .id("payload-format")
-                                    .test_support()
-                                    .aria_label(format.clone())
-                                    .flex_shrink_0()
-                                    .child(format),
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .flex_wrap()
+                            .max_w_full()
+                            .gap(theme::spacing::SM)
+                            .when_some(
+                                if content_index == 0 {
+                                    shared_format(section).or_else(|| payload_format(content))
+                                } else {
+                                    payload_format(content)
+                                },
+                                |header, format| {
+                                    let format = style.locale.text(format);
+                                    header.child(
+                                        div()
+                                            .id("payload-format")
+                                            .test_support()
+                                            .aria_label(format.clone())
+                                            .flex_shrink_0()
+                                            .child(format),
+                                    )
+                                },
                             )
-                        },
-                    )
-                    .child(copy),
+                            .when(reading_controls, |header| {
+                                header.child(
+                                    div()
+                                        .min_h(PAYLOAD_COPY_CONTROL)
+                                        .max_w_full()
+                                        .h_flex()
+                                        .items_center()
+                                        .child(content.reading_controls(
+                                            format!("{payload_id}-selection"),
+                                            style.locale.clone(),
+                                            style.information.resized.clone(),
+                                        )),
+                                )
+                            })
+                            .child(copy),
+                    ),
             );
         } else {
             payload = payload.child(
@@ -286,20 +355,147 @@ pub(super) fn render(
                     .right(PAYLOAD_COPY_SLOT - PAYLOAD_COPY_CONTROL),
             );
         }
-        body = body.child(
-            payload.child(
-                div()
-                    .id("session-detail-expanded-content")
-                    .test_support()
-                    .aria_label(content.text.clone())
-                    .min_w_0()
-                    .w_full()
-                    .child(rendered),
-            ),
-        );
+        let rendered = if direct_text {
+            div().min_w_0().w_full().child(rendered).into_any_element()
+        } else {
+            div()
+                .id("session-detail-expanded-content")
+                .test_support()
+                .aria_label(content.text.clone())
+                .min_w_0()
+                .w_full()
+                .child(rendered)
+                .into_any_element()
+        };
+        body = body.child(payload.child(rendered));
     }
-    body.when(!style.labels, |body| body.pb(theme::spacing::XS))
-        .into_any_element()
+    let body = body
+        .when(!style.labels, |body| body.pb(theme::spacing::XS))
+        .into_any_element();
+    let settled_input = section.kind == SectionKind::Input
+        && matches!(&row.body, DisplayBody::Information(info)
+            if !matches!(info.state, Some(crate::domain::ActivityState::Running | crate::domain::ActivityState::Queued | crate::domain::ActivityState::WaitingForInput))
+                && info.sections.iter().any(|section| section.kind == SectionKind::Output));
+    if settled_input || section.kind == SectionKind::Source {
+        div()
+            .v_flex()
+            .w_full()
+            .min_w_0()
+            .child(section_probe(
+                row.key,
+                section.sources.iter().map(|source| source.key).collect(),
+                style.stamp,
+                style.expanded,
+                style.geometry.clone(),
+            ))
+            .child(DisclosureBody {
+                id: format!("{disclosure}-{:?}-disclosure", section.kind),
+                label: style.locale.text(if settled_input {
+                    MessageId::SessionPayloadFullInput
+                } else {
+                    MessageId::SessionPayloadSourceValue
+                }),
+                child: body,
+                inset: style.inset,
+                right_inset: style.right_inset,
+                reading: section
+                    .contents
+                    .first()
+                    .map(Content::reading)
+                    .unwrap_or_default(),
+                resized: style.information.resized.clone(),
+            })
+            .into_any_element()
+    } else {
+        body
+    }
+}
+
+#[derive(gpui_kit::IntoElement)]
+struct DisclosureBody {
+    id: String,
+    label: String,
+    child: gpui_kit::AnyElement,
+    inset: Pixels,
+    right_inset: Pixels,
+    resized: Option<crate::stream_render::PayloadResized>,
+    reading: std::rc::Rc<std::cell::RefCell<super::super::document::ReadingPreferences>>,
+}
+impl gpui_kit::RenderOnce for DisclosureBody {
+    fn render(
+        self,
+        window: &mut gpui_kit::Window,
+        cx: &mut gpui_kit::App,
+    ) -> impl gpui_kit::IntoElement {
+        let state = crate::document::mounted_reading(
+            format!("{}-state", self.id),
+            self.reading,
+            window,
+            cx,
+        );
+        let expanded = state.borrow().expanded;
+        let label_id = format!("{}-label", self.id);
+        let tokens = theme::MaterialTokens::current(cx);
+        div()
+            .v_flex()
+            .w_full()
+            .min_w_0()
+            .child(
+                div()
+                    .h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .pl(self.inset)
+                    .pr(self.right_inset)
+                    .child(
+                        minipi_component::controls::content_button(self.id)
+                            .accessibility_label(self.label.clone())
+                            .aria_expanded(expanded)
+                            .w_auto()
+                            .max_w_full()
+                            .flex_shrink_1()
+                            .justify_start()
+                            .gap(theme::spacing::XS)
+                            .px(theme::spacing::XS)
+                            .py(theme::spacing::XS)
+                            .border_1()
+                            .border_color(tokens.focus.alpha(0.))
+                            .text_color(tokens.on_surface_variant)
+                            .hover(|style| style.bg(tokens.hover))
+                            .active(|style| style.bg(tokens.hover))
+                            .focus_visible(|style| style.border_color(tokens.focus))
+                            .text_size(theme::typography::LABEL_SMALL.size)
+                            .line_height(theme::typography::LABEL_SMALL.line_height)
+                            .child(
+                                Icon::new(if expanded {
+                                    IconName::ChevronDown
+                                } else {
+                                    IconName::ChevronRight
+                                })
+                                .size(super::STATUS_ICON_SIZE),
+                            )
+                            .child(
+                                div()
+                                    .id(label_id)
+                                    .test_support()
+                                    .aria_label(self.label.clone())
+                                    .min_w_0()
+                                    .flex_shrink_1()
+                                    .truncate()
+                                    .child(self.label),
+                            )
+                            .on_click(move |_, window, cx| {
+                                let expanded = state.borrow().expanded;
+                                state.borrow_mut().expanded = !expanded;
+                                window.refresh();
+                                if let Some(resized) = &self.resized {
+                                    resized(cx);
+                                }
+                            }),
+                    ),
+            )
+            .when(expanded, |body| body.child(self.child))
+    }
 }
 
 /// One bounded in-memory image payload. The payload's prepared bytes are the

@@ -197,3 +197,89 @@ fn watcher_registration_failure_is_projected_and_manual_refresh_retries() {
         Some("producer evidence")
     );
 }
+
+fn retained_batch(id: &str, text_len: usize) -> RetainedBatch {
+    let fixture = pending(PathBuf::from(format!("/synthetic/{id}.jsonl")));
+    let batch = crate::pi::history::entry::decode_history_batch(json!({
+        "leafId": id,
+        "entries": [{
+            "type": "message",
+            "id": id,
+            "parentId": null,
+            "message": {"role": "assistant", "content": "x".repeat(text_len)}
+        }]
+    }));
+    let bytes = retained_bytes(&batch);
+    RetainedBatch {
+        lease: fixture.lease,
+        target: fixture.request.target(),
+        path: fixture.path,
+        session: fixture.session,
+        batch,
+        bytes,
+    }
+}
+
+#[test]
+fn retained_bytes_track_payload_size_without_allocating_through_debug() {
+    let small = retained_batch("small", 16);
+    let large = retained_batch("large", 8_192);
+    assert!(large.bytes > small.bytes + 8_000);
+    let empty = crate::pi::history::entry::decode_history_batch(json!({"entries": []}));
+    assert!(retained_bytes(&empty) < small.bytes);
+}
+
+#[test]
+fn retained_batches_evict_oldest_to_stay_within_the_byte_budget() {
+    let mut retained = std::collections::VecDeque::new();
+    for index in 0..6 {
+        retain_child_batch(
+            &mut retained,
+            retained_batch(&format!("b{index}"), 2_000),
+            // Roughly two captures fit; the exact estimate is content dependent.
+            12_000,
+        );
+    }
+    let total: usize = retained.iter().map(|r| r.bytes).sum();
+    assert!(total <= 12_000, "retained bytes {total} exceed the budget");
+    assert!(retained.len() < 6, "older captures are evicted by bytes");
+    assert_ne!(
+        retained.front().unwrap().batch.leaf_id.as_deref(),
+        Some("b0"),
+        "eviction is oldest-first"
+    );
+    assert_eq!(
+        retained.back().unwrap().batch.leaf_id.as_deref(),
+        Some("b5"),
+        "the capture just retained survives eviction"
+    );
+}
+
+#[test]
+fn a_single_capture_over_the_byte_budget_is_still_retained() {
+    let mut retained = std::collections::VecDeque::new();
+    let batch = retained_batch("only", 8_192);
+    let bytes = batch.bytes;
+    retain_child_batch(&mut retained, batch, 1_024);
+    assert_eq!(retained.len(), 1, "the newest capture is never dropped");
+    assert!(bytes > 1_024);
+    assert_eq!(
+        retained.front().unwrap().batch.leaf_id.as_deref(),
+        Some("only")
+    );
+}
+
+#[test]
+fn retained_batches_still_apply_the_per_session_count_limit() {
+    let mut retained = std::collections::VecDeque::new();
+    for index in 0..12 {
+        // Same lease/session, distinct retrieval path: identity keys differ, so
+        // only the per-session count limit can evict here.
+        retain_child_batch(
+            &mut retained,
+            retained_batch(&format!("n{index}"), 64),
+            usize::MAX,
+        );
+    }
+    assert_eq!(retained.len(), 8);
+}

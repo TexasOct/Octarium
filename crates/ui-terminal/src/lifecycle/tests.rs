@@ -384,3 +384,48 @@ fn launch_admission_refuses_closing_shutdown_and_switching(cx: &mut TestAppConte
     );
     assert!(!registry.admits_launch(false, false));
 }
+
+#[gpui_kit::test]
+fn observed_shell_exit_claims_one_automatic_close_per_active_terminal(cx: &mut TestAppContext) {
+    let cx = cx.add_empty_window();
+    let workspace = WorkspaceId::new();
+    let other = WorkspaceId::new();
+    let id = WorkspaceTerminalId::new();
+    let hidden_id = WorkspaceTerminalId::new();
+    let runtime = Arc::new(Fixture::new());
+    let hidden = Arc::new(Fixture::new());
+    let panel = started_panel(cx, id.clone(), runtime.clone());
+    let hidden_panel = started_panel(cx, hidden_id.clone(), hidden.clone());
+    cx.run_until_parked();
+    let mut registry = TerminalRegistry::default();
+    registry.get_or_insert_with(workspace.clone(), id.clone(), || panel.clone());
+    registry.get_or_insert_with(other.clone(), hidden_id.clone(), || hidden_panel.clone());
+    // A live shell never claims a close, and a hidden workspace is not swept.
+    assert!(
+        cx.cx
+            .update(|cx| registry.exited(&workspace, cx))
+            .is_empty()
+    );
+    hidden.mark_exited();
+    assert!(
+        cx.cx
+            .update(|cx| registry.exited(&workspace, cx))
+            .is_empty(),
+        "only the active workspace settles its exited terminals"
+    );
+    runtime.mark_exited();
+    assert_eq!(
+        cx.cx.update(|cx| registry.exited(&workspace, cx)),
+        vec![id.clone()]
+    );
+    assert!(
+        cx.cx
+            .update(|cx| registry.exited(&workspace, cx))
+            .is_empty(),
+        "the same exit owes one close request, not one per poll"
+    );
+    assert_eq!(
+        cx.cx.update(|cx| registry.exited(&other, cx)),
+        vec![hidden_id]
+    );
+}

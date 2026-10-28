@@ -206,11 +206,12 @@ impl ChildTranscript {
         &mut self,
         identity: String,
         evidence: &[minipi_domain::session::subagents::InspectionMessage],
+        evidence_key: &str,
         locale: SupportedLocale,
         cx: &mut Context<Self>,
     ) {
         self.locale.set_locale(locale);
-        let revision = format!("{evidence:?}");
+        let revision = evidence_key.to_owned();
         if self.identity == identity && self.evidence == revision {
             return;
         }
@@ -260,13 +261,9 @@ impl ChildTranscript {
 }
 impl Render for ChildTranscript {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !self.transcript.frame_pending
-            && (self.transcript.presentation.borrow().pending
-                || self.transcript.restore_request.is_some())
-        {
-            self.transcript.frame_pending = true;
-            let revision = self.transcript.activity_groups.borrow().revision;
-            let navigation = self.transcript.scroller.read(cx).navigation();
+        self.transcript.note_layout_metrics(window, cx);
+        self.sync_rows(false, cx);
+        if let Some((revision, navigation)) = self.transcript.begin_frame(true, cx) {
             cx.on_next_frame(window, move |this, _, cx| {
                 if !this.transcript.accept_frame(true, revision, navigation, cx) {
                     return;
@@ -274,10 +271,14 @@ impl Render for ChildTranscript {
                 let expanded_keys = this.expanded.clone();
                 let expanded: messages::stream_render::DisclosureRead =
                     Rc::new(move |key, _| expanded_keys.contains(&key.disclosure()));
-                this.transcript
+                let restore_changed = this
+                    .transcript
                     .validate_frame_restore(revision, navigation, &expanded, cx);
+                let before = this.transcript.presentation.borrow().revision;
                 this.sync_rows(true, cx);
-                cx.notify();
+                if restore_changed || this.transcript.presentation.borrow().revision != before {
+                    cx.notify();
+                }
             });
         }
         let weak = cx.weak_entity();
@@ -329,6 +330,9 @@ impl Render for ChildTranscript {
                     TranscriptEvent::RemeasureGroup(key) => {
                         this.transcript.remeasure_group(key, cx)
                     }
+                    TranscriptEvent::RemeasureInformation(key) => {
+                        this.transcript.remeasure_information(key, cx)
+                    }
                     TranscriptEvent::RetryModelDiscovery => {}
                 }
                 cx.notify();
@@ -349,7 +353,8 @@ impl Render for ChildTranscript {
                     self.transcript.mount_revision,
                     &self.transcript.detail_scrolls,
                     &self.transcript.row_render_observer,
-                ),
+                )
+                .with_reading_geometry(&self.transcript.pane_geometry),
                 &self.locale,
                 &self.focus,
                 None,
@@ -435,7 +440,8 @@ impl gpui_kit::RenderOnce for ChildMessages {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let owner = window.use_keyed_state(self.id.clone(), cx, |_, cx| ChildTranscript::new(cx));
         owner.update(cx, |view, cx| {
-            view.sync_messages(self.id, &self.messages, self.locale, cx)
+            let key = crate::stream::messages_evidence(&self.messages);
+            view.sync_messages(self.id, &self.messages, &key, self.locale, cx)
         });
         owner
     }

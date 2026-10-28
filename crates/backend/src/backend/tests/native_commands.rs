@@ -30,7 +30,8 @@ fn compact_reply(
     success: bool,
 ) {
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        session_id: key.session.clone(), generation,
+        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+session_id: key.session.clone(), generation,
         kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"response","id":receipt,"command":command,"success":success,"error":"fixture rejection"}))),
     });
     h.drain_runtime();
@@ -188,7 +189,8 @@ fn native_command_catalog_retains_real_resource_metadata() {
         .unwrap();
     h.worker.run_once();
     let receipt = h.issued("get_commands");
-    h.trace.lock().unwrap().events.push(RuntimeEvent { session_id: key.session.clone(), generation: lease.generation, kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"skill:design","source":"skill","description":"Design API"},{"name":"compact","source":"prompt","description":"Shadow"}]}}))) });
+    h.trace.lock().unwrap().events.push(RuntimeEvent { observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+session_id: key.session.clone(), generation: lease.generation, kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"skill:design","source":"skill","description":"Design API"},{"name":"compact","source":"prompt","description":"Shadow"}]}}))) });
     h.drain_runtime();
     assert!(
         matches!(query.try_poll().unwrap(), RequestPoll::Ready(Ok(QueryResult::SessionCommandCatalog(commands))) if commands.len() == 2 && commands[1].description.as_deref() == Some("Design API") && commands[1].source == "skill")
@@ -214,6 +216,7 @@ fn native_manual_compaction_events_settle_without_agent_settled() {
             serde_json::json!({"type":"compaction_end","result":{"summary":"done"},"aborted":outcome=="abort","errorMessage":if outcome=="failure" {Some("provider failed")} else {None},"willRetry":false}),
         ] {
             h.trace.lock().unwrap().events.push(RuntimeEvent {
+                observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
                 session_id: key.session.clone(),
                 generation: lease.generation,
                 kind: crate::pi::runtime::RuntimeEventKind::Record(
@@ -257,6 +260,7 @@ fn manual_event(
     raw: serde_json::Value,
 ) {
     h.trace.lock().unwrap().events.push(RuntimeEvent {
+        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
         kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
@@ -622,4 +626,100 @@ fn native_compact_timeout_stays_terminal_after_late_success() {
     h.settle_attached_settings(&key);
     h.worker.expire_native_commands();
     assert!(!h.worker.state.native_commands.contains_key(&key.session));
+}
+
+#[test]
+fn logged_original_compaction_error_timeout_and_retirement_are_once_not_prompt_or_query() {
+    for mode in ["response", "timeout", "retirement"] {
+        let mut h = harness();
+        let (key, lease) = idle(&mut h, "PRIVATE_COMPACTION");
+        h.settle_attached_settings(&key);
+        let logs = tempdir().unwrap();
+        let guard = minipi_logging::start(
+            minipi_logging::LoggingOptions::new()
+                .with_directory(logs.path())
+                .unwrap()
+                .with_filter("minipi=debug")
+                .unwrap()
+                .with_stderr(false),
+        )
+        .unwrap();
+        let logger = guard.logger();
+        let directory = logger.directory().unwrap().to_path_buf();
+        h.worker.state.runtime.set_test_logger(logger.clone());
+        let request = h
+            .backend
+            .command(Command::CompactSession {
+                lease: lease.clone(),
+                custom_instructions: Some("PRIVATE_INSTRUCTION".into()),
+            })
+            .unwrap();
+        h.worker.run_once();
+        assert!(matches!(request.try_poll().unwrap(), RequestPoll::Pending));
+        let receipt = h.issued("compact");
+        std::thread::sleep(Duration::from_millis(12));
+        match mode {
+            "response" => compact_reply(&mut h, &key, lease.generation, &receipt, "compact", false),
+            "timeout" => {
+                h.worker
+                    .state
+                    .native_commands
+                    .get_mut(&key.session)
+                    .unwrap()
+                    .observer
+                    .as_mut()
+                    .unwrap()
+                    .deadline = std::time::Instant::now();
+                h.worker.expire_native_commands();
+            }
+            _ => h.worker.retire_native_commands(),
+        };
+        assert!(matches!(
+            request.try_poll().unwrap(),
+            RequestPoll::Ready(Err(_))
+        ));
+        h.worker.retire_native_commands();
+        for _ in 0..3 {
+            let _ = request.try_poll().unwrap();
+            h.worker.pump();
+        }
+        assert!(h.backend.inner.command_started.lock().unwrap().is_empty());
+        assert_eq!(logger.health().invalid_fields(), 0);
+        assert!(guard.shutdown(Duration::from_millis(500)).is_completed());
+        let context = serde_json::to_value(crate::instrumentation::request_context(
+            &logger,
+            request.id(),
+        ))
+        .unwrap();
+        let mut records = Vec::new();
+        for entry in fs::read_dir(directory).unwrap().flatten() {
+            if entry.path().extension().is_some_and(|e| e == "jsonl") {
+                let text = fs::read_to_string(entry.path()).unwrap();
+                assert!(!text.contains("PRIVATE"));
+                records.extend(
+                    text.lines()
+                        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+                );
+            }
+        }
+        let own: Vec<_> = records
+            .iter()
+            .filter(|r| r["context"]["request_ref"] == context["request_ref"])
+            .collect();
+        assert_eq!(own.len(), 1);
+        assert_eq!(own[0]["event"], "runtime.operation.failed");
+        assert_eq!(own[0]["fields"]["operation"], "compact");
+        assert_eq!(own[0]["fields"]["result"], "failed");
+        assert_eq!(own[0]["fields"]["phase"], "compaction");
+        assert_eq!(own[0]["fields"]["effect"], "uncertain");
+        assert!(own[0]["fields"]["duration_ms"].as_u64().unwrap() >= 12);
+        assert_eq!(
+            own[0]["fields"]["reason"],
+            match mode {
+                "response" => "rejected",
+                "timeout" => "deadline_exceeded",
+                _ => "closed",
+            }
+        );
+    }
 }

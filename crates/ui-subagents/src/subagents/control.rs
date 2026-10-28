@@ -148,7 +148,7 @@ impl SubagentsSurface {
             self.inspect(row, cx);
             if preserve {
                 self.replace_reply(reply);
-                self.observed_reply = observed;
+                self.set_observed_reply(observed);
             }
         }
     }
@@ -590,24 +590,31 @@ impl SubagentsSurface {
                     .map(|reply| &reply.reply.target.epoch),
                 history.session_id.as_deref().unwrap_or("unknown")
             );
-            let live = self
-                .observed_reply
-                .as_ref()
-                .map(crate::stream::live_projections)
-                .unwrap_or_default();
-            let evidence = format!("{batch:?}:{live:?}");
+            // Derived once when the inspection was adopted; rebuilding the live
+            // projection and hashing the whole history per frame is what this
+            // cache replaces. The batch/source precedence above is mirrored by
+            // `ChildEvidenceCache::derive`.
+            let evidence = self.child_evidence.history_key.clone();
+            let live = &self.child_evidence.live;
             self.child_transcript.update(cx, |view, cx| {
-                view.sync_with_live(identity, evidence, batch, &live, self.i18n.locale(), cx)
+                view.sync_with_live(identity, evidence, batch, live, self.i18n.locale(), cx)
             });
         }
         if canonical.is_none()
             && let Some(inspection) = &self.observed_reply
         {
-            let live = crate::stream::live_messages(inspection);
-            let evidence = if inspection.reply.stream.is_some() {
-                &live
+            // Derived per adoption: the live projection and its revision key are
+            // not rebuilt while only the frame changes.
+            let (evidence, key) = if inspection.reply.stream.is_some() {
+                (
+                    &self.child_evidence.messages[..],
+                    &self.child_evidence.messages_key,
+                )
             } else {
-                &inspection.reply.messages
+                (
+                    &inspection.reply.messages[..],
+                    &self.child_evidence.reply_messages_key,
+                )
             };
             if !evidence.is_empty() {
                 let identity = format!(
@@ -621,15 +628,16 @@ impl SubagentsSurface {
                         .map(|stream| stream.session_id.as_str())
                         .unwrap_or("unknown")
                 );
+                let key = key.clone();
                 self.child_transcript.update(cx, |view, cx| {
-                    view.sync_messages(identity, evidence, self.i18n.locale(), cx)
+                    view.sync_messages(identity, evidence, &key, self.i18n.locale(), cx)
                 });
             }
         }
         let canonical = canonical.map(|(_, history)| history.clone());
         let has_canonical = canonical.is_some();
         let has_messages = self.observed_reply.as_ref().is_some_and(|reply| {
-            !reply.reply.messages.is_empty() || !crate::stream::live_messages(reply).is_empty()
+            !reply.reply.messages.is_empty() || !self.child_evidence.live.is_empty()
         }) || self
             .reply
             .as_ref()

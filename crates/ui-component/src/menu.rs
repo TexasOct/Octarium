@@ -2,11 +2,13 @@
 //! dismissal and popup surfaces; those surfaces read MiniPi's active theme.
 use gpui_kit::{
     Anchor, App, Context, Entity, InteractiveElement, IntoElement, ParentElement, Pixels,
-    RenderOnce, Styled, Window,
+    RenderOnce, SharedString, StatefulInteractiveElement as _, Styled, TestSupportExt as _, Window,
     component::{
+        ActiveTheme as _, Icon, IconName, StyledExt as _,
         button::Button,
-        menu::{ContextMenu, PopupMenu},
+        menu::{ContextMenu, PopupMenu, PopupMenuItem},
     },
+    div, rems,
 };
 
 type MenuBuilder = Box<dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>;
@@ -71,6 +73,64 @@ pub fn menu(menu: PopupMenu, window: &Window) -> PopupMenu {
                 .max(Pixels::ZERO),
         )
         .scrollable(true)
+}
+
+/// Wider command surface, clamped like every shared menu at construction time.
+pub fn command_menu(menu: PopupMenu, window: &Window) -> PopupMenu {
+    let available = (window.viewport_size().width - window.rem_size() * 2.).max(Pixels::ZERO);
+    menu.min_w((window.rem_size() * 15.).min(available))
+}
+
+/// Readable command content inside Kit's custom-item slot. Kit retains selection,
+/// activation, disabled state and dismissal; the content supplies its accessible
+/// name and shortcut hint because ElementItem does not inherit stock label/Kbd
+/// rendering. Opt in for command menus, not selectors or compact context menus.
+pub fn command_item(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    icon: IconName,
+    shortcut: Option<crate::shortcuts::Shortcut>,
+) -> PopupMenuItem {
+    let id = id.into();
+    let label = label.into();
+    PopupMenuItem::element(move |_, cx| {
+        div()
+            .id(id.clone())
+            .aria_label(label.clone())
+            .test_support()
+            .h_flex()
+            .w_full()
+            .min_w_0()
+            .min_h(rems(2.5))
+            .gap_2()
+            .text_base()
+            .line_height(rems(1.5))
+            .child(
+                div()
+                    .id((id.clone(), 0usize))
+                    .test_support()
+                    .size_4()
+                    .flex_shrink_0()
+                    .child(Icon::new(icon.clone()).size_4()),
+            )
+            .child(
+                div()
+                    .id((id.clone(), 1usize))
+                    .test_support()
+                    .flex_1()
+                    .child(label.clone()),
+            )
+            .children(shortcut.map(|shortcut| {
+                div()
+                    .id((id.clone(), 2usize))
+                    .test_support()
+                    .ml_4()
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .text_sm()
+                    .opacity(0.65)
+                    .child(shortcut.hint())
+            }))
+    })
 }
 
 /// Build a retained menu with shared defaults and the original callback context.

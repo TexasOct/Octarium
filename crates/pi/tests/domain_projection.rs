@@ -10,6 +10,9 @@ mod message_assembly;
 #[path = "domain_projection/history_replay.rs"]
 mod history_replay;
 
+#[path = "domain_projection/entry_appended.rs"]
+mod entry_appended;
+
 #[path = "domain_projection/subagent_activities.rs"]
 mod subagent_activities;
 

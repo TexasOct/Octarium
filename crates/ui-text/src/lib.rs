@@ -1,7 +1,10 @@
 pub use minipi_ui_theme as theme;
 mod document;
 pub use document::TextDocument;
+pub mod image;
+pub mod instrumentation;
 pub mod markdown;
+mod readonly_code;
 mod retained_text;
 pub use retained_text::render as render_plain;
 #[cfg(test)]

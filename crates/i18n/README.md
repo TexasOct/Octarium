@@ -68,3 +68,13 @@ quality, every caller's arguments, every Fluent branch or migration of every UI
 literal. This index records test entrypoints, not fresh test execution or native
 language-switch acceptance. Follow [test organization](../../docs/spec/engineering/testing-guidelines.md)
 when adding or moving fixtures.
+
+## Explicit diagnostic injection
+
+`diagnostics::install_logger` replaces only the optional clone captured by future
+`Diagnostics::default`/`Catalog::new`, before catalog load. Existing instances
+retain their handle; `None` disables future capture without initializing anything.
+Tests use `Diagnostics::with_logger` for isolation. Entries/per-instance dedup
+remain intact. The owner inventory emits finite locale/kind and opaque key refs,
+never rendered arguments/Fluent errors. Recurrent notices are advisory-bounded;
+no stderr fallback or hidden environment/logger initialization exists.

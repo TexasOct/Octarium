@@ -326,3 +326,146 @@ fn navigator_native_rejects_non_directory_before_registration_and_missing_select
     );
     assert!(resources.workspaces().projects.is_empty());
 }
+
+#[test]
+fn logging_acquire_reports_first_ready_before_later_adoption_and_pending_is_silent() {
+    let (_dir, mut resources) = empty();
+    let project = tempfile::tempdir().unwrap();
+    let logs = tempfile::tempdir().unwrap();
+    let guard = minipi_logging::start(
+        minipi_logging::LoggingOptions::new()
+            .with_directory(logs.path())
+            .unwrap()
+            .with_filter("minipi=debug")
+            .unwrap()
+            .with_stderr(false),
+    )
+    .unwrap();
+    let logger = guard.logger();
+    let directory = logger.directory().unwrap().to_path_buf();
+    resources.0.metadata.logger = Some(logger.clone());
+    resources
+        .navigate(NavigationOperation::AddProject(project.path().into()))
+        .unwrap();
+    assert!(resources.0.selected.is_some());
+    assert_eq!(logger.health().invalid_fields(), 0);
+    assert!(guard.shutdown(Duration::from_millis(500)).is_completed());
+    let mut records = Vec::new();
+    for entry in std::fs::read_dir(directory).unwrap().flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|e| e == "jsonl") {
+            records.extend(
+                std::fs::read_to_string(path)
+                    .unwrap()
+                    .lines()
+                    .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+            );
+        }
+    }
+    let acquired: Vec<_> = records
+        .iter()
+        .filter(|r| r["event"] == "workspace.acquire.result")
+        .collect();
+    assert_eq!(acquired.len(), 1);
+    assert_eq!(acquired[0]["fields"]["reason"], "ready");
+    assert_eq!(acquired[0]["fields"]["phase"], "acquire");
+    assert!(acquired[0]["context"]["workspace_ref"].is_string());
+}
+
+#[test]
+fn acquisition_pending_silent_and_ready_record_precedes_real_adoption_failure() {
+    let (_dir, mut resources) = empty();
+    let project = tempfile::tempdir().unwrap();
+    resources
+        .navigate(NavigationOperation::AddProject(project.path().into()))
+        .unwrap();
+    let selected = resources.0.selected.as_ref().unwrap();
+    let binding = selected.binding.clone();
+    let handle = selected.handle.clone();
+    let calls = std::cell::RefCell::new(Vec::new());
+    let mut polls = 0;
+    let result = wait_acquired(
+        || {
+            polls += 1;
+            if polls < 4 {
+                assert!(calls.borrow().is_empty());
+                Ok(minipi_backend::app::WorkspaceAcquirePoll::Pending)
+            } else {
+                Ok(minipi_backend::app::WorkspaceAcquirePoll::Ready {
+                    binding: binding.clone(),
+                    handle: handle.clone(),
+                })
+            }
+        },
+        Instant::now() + Duration::from_secs(1),
+        &|reason, _| calls.borrow_mut().push(reason),
+    );
+    assert!(result.is_ok());
+    assert_eq!(*calls.borrow(), ["ready"]);
+    let logs = tempfile::tempdir().unwrap();
+    let guard = minipi_logging::start(
+        minipi_logging::LoggingOptions::new()
+            .with_directory(logs.path())
+            .unwrap()
+            .with_filter("minipi=debug")
+            .unwrap()
+            .with_stderr(false),
+    )
+    .unwrap();
+    let logger = guard.logger();
+    let directory = logger.directory().unwrap().to_path_buf();
+    resources.0.metadata.logger = Some(logger.clone());
+    let target = resources
+        .0
+        .selected
+        .as_ref()
+        .unwrap()
+        .workspace
+        .workspace
+        .clone();
+    resources
+        .0
+        .writer
+        .activated
+        .as_mut()
+        .unwrap()
+        .shutdown(Duration::from_secs(2))
+        .unwrap();
+    let context = minipi_logging::LogContext::new().with_reference(
+        minipi_logging::IdentityKind::Operation,
+        logger
+            .reference(
+                minipi_logging::IdentityKind::Operation,
+                None,
+                "PRIVATE_ACQUIRE_ORIGINAL",
+            )
+            .unwrap(),
+    );
+    let result = minipi_logging::LogScope::new(logger.clone(), context.clone())
+        .run(|| resources.select_retained_workspace(target));
+    assert!(result.is_err(), "preference adoption fails afterReady");
+    assert!(guard.shutdown(Duration::from_millis(500)).is_completed());
+    let mut records = Vec::new();
+    for entry in std::fs::read_dir(directory).unwrap().flatten() {
+        if entry.path().extension().is_some_and(|e| e == "jsonl") {
+            records.extend(
+                std::fs::read_to_string(entry.path())
+                    .unwrap()
+                    .lines()
+                    .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+            );
+        }
+    }
+    let ready: Vec<_> = records
+        .iter()
+        .filter(|r| r["event"] == "workspace.acquire.result")
+        .collect();
+    assert_eq!(ready.len(), 1);
+    assert_eq!(ready[0]["fields"]["reason"], "ready");
+    assert_eq!(
+        ready[0]["context"]["operation_id"],
+        serde_json::to_value(context).unwrap()["operation_id"]
+    );
+    assert!(ready[0]["context"]["service_ref"].is_string());
+    assert!(ready[0]["context"]["workspace_ref"].is_string());
+}

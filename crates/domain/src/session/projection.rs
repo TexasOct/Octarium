@@ -24,6 +24,7 @@ use super::{
     },
 };
 
+mod appended;
 mod read;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -83,6 +84,8 @@ pub struct ConversationState {
     pub hidden_history_entries: Vec<Value>,
     pub hidden_live_messages: Vec<NormalizedMessage>,
     applied_history_entry_ids: HashSet<String>,
+    /// Observations not yet covered by a correlated, ordered history response.
+    pending_appended_entries: Vec<SessionEntry>,
 }
 
 /// Authoritative projection for observers, excluding unsubmitted client drafts.
@@ -118,6 +121,8 @@ pub struct ConversationSnapshot {
     pub history_entries: Vec<EntryMeta>,
     pub hidden_history_entries: Vec<Value>,
     pub hidden_live_messages: Vec<NormalizedMessage>,
+    /// Committed observations not yet covered by the ordered history cursor.
+    pub pending_appended_entries: Vec<SessionEntry>,
 }
 
 impl From<&ConversationState> for ConversationSnapshot {
@@ -152,6 +157,7 @@ impl From<&ConversationState> for ConversationSnapshot {
             history_entries: state.history_entries.clone(),
             hidden_history_entries: state.hidden_history_entries.clone(),
             hidden_live_messages: state.hidden_live_messages.clone(),
+            pending_appended_entries: state.pending_appended_entries.clone(),
         }
     }
 }
@@ -210,6 +216,7 @@ impl ConversationState {
             history_entries,
             hidden_history_entries,
             hidden_live_messages,
+            pending_appended_entries,
         } = snapshot;
         let applied_history_entry_ids = history_entries
             .iter()
@@ -247,6 +254,7 @@ impl ConversationState {
             hidden_history_entries,
             hidden_live_messages,
             applied_history_entry_ids,
+            pending_appended_entries,
         };
     }
 
@@ -333,6 +341,7 @@ impl ConversationState {
         self.history_entries.clear();
         self.hidden_history_entries.clear();
         self.applied_history_entry_ids.clear();
+        self.pending_appended_entries.clear();
     }
 
     pub fn apply_history_batch(
@@ -344,12 +353,41 @@ impl ConversationState {
         // saved entries replace live messages. Never append every duration to
         // the end of a full replay, or invent durations for old saved history.
         let durations = self.take_work_boundaries();
+        // Append observations may skip ordinary messages. Re-register their
+        // metadata in response order, retaining timeline positions as anchors.
+        let pending = self.take_appended_entries();
         let live_projection = if mode == HistoryApplyMode::Full {
+            // Unconfirmed rows are observations newer than the last history
+            // response, not old authoritative history to be discarded.
+            let observed = std::mem::take(&mut self.timeline)
+                .into_iter()
+                .filter(|item| {
+                    !item.is_history_derived() || appended::belongs_to_pending(item, &pending)
+                })
+                .collect::<Vec<_>>();
             self.reset_history_projection();
-            Some((
-                std::mem::take(&mut self.timeline),
-                std::mem::take(&mut self.activities),
-            ))
+            self.timeline = observed;
+            // Plain tools need their local call identity available while saved
+            // toolResult messages settle them. Detached snapshots keep the old
+            // history-vs-live authority merge instead.
+            let preserved = self
+                .activities
+                .iter()
+                .filter(|(_, activity)| {
+                    matches!(
+                        activity.kind,
+                        ActivityKind::BackgroundTask | ActivityKind::Subagent
+                    )
+                })
+                .map(|(key, activity)| (key.clone(), activity.clone()))
+                .collect::<BTreeMap<_, _>>();
+            self.activities.retain(|_, activity| {
+                !matches!(
+                    activity.kind,
+                    ActivityKind::BackgroundTask | ActivityKind::Subagent
+                )
+            });
+            Some(preserved)
         } else {
             None
         };
@@ -368,50 +406,14 @@ impl ConversationState {
         }
 
         self.leaf_id = batch.leaf_id;
-        if let Some((mut live_timeline, live_activities)) = live_projection {
-            for history_item in &self.timeline {
-                if let Some(index) = live_timeline
-                    .iter()
-                    .position(|candidate| history_item.replaces_live_projection(candidate))
-                {
-                    live_timeline.remove(index);
-                }
-            }
-            self.timeline.extend(live_timeline);
+        // A response can have been captured before a newer append observation.
+        // Keep unconfirmed entries, but never use them to advance its cursor/leaf.
+        for entry in pending {
+            self.project_appended_entry(entry, &mut effects);
+        }
+        self.reconcile_history_tail(history_timeline_start, mode == HistoryApplyMode::Full);
+        if let Some(live_activities) = live_projection {
             self.merge_preserved_live_activities(live_activities);
-        } else {
-            let history_items = self
-                .timeline
-                .drain(history_timeline_start..)
-                .collect::<Vec<_>>();
-            let mut matched_indices = HashSet::new();
-            for history_item in &history_items {
-                if let Some(index) =
-                    self.timeline
-                        .iter()
-                        .enumerate()
-                        .find_map(|(index, candidate)| {
-                            (!matched_indices.contains(&index)
-                                && history_item.replaces_live_projection(candidate))
-                            .then_some(index)
-                        })
-                {
-                    matched_indices.insert(index);
-                }
-            }
-
-            let insertion_index = matched_indices
-                .iter()
-                .copied()
-                .min()
-                .unwrap_or(self.timeline.len());
-            let mut matched_indices = matched_indices.into_iter().collect::<Vec<_>>();
-            matched_indices.sort_unstable_by(|left, right| right.cmp(left));
-            for index in matched_indices {
-                self.timeline.remove(index);
-            }
-            self.timeline
-                .splice(insertion_index..insertion_index, history_items);
         }
         self.restore_work_boundaries(durations);
         effects
@@ -497,13 +499,15 @@ impl ConversationState {
             if Self::is_terminal_activity_state(history_activity.state) {
                 history_activity.history_derived = false;
                 if history_activity.source_tool_call_id.is_none() {
-                    history_activity.source_tool_call_id = live_activity.source_tool_call_id;
+                    history_activity.source_tool_call_id =
+                        live_activity.source_tool_call_id.clone();
                 }
                 self.activities.insert(key, history_activity);
             } else {
                 live_activity.history_derived = false;
                 if live_activity.source_tool_call_id.is_none() {
-                    live_activity.source_tool_call_id = history_activity.source_tool_call_id;
+                    live_activity.source_tool_call_id =
+                        history_activity.source_tool_call_id.clone();
                 }
                 self.activities.insert(key, live_activity);
             }
@@ -523,13 +527,19 @@ impl ConversationState {
             .id
             .clone()
             .unwrap_or_else(|| format!("history-entry-{}", self.history_entries.len()));
-        let raw = entry.meta.raw;
+        // Message entries already carry their normalized source. Clone raw
+        // only for the marker/hidden branches that actually retain it.
+        let raw = || entry.meta.raw.clone();
 
         match entry.kind {
-            SessionEntryKind::Message(message)
-            | SessionEntryKind::CustomMessage(message)
-            | SessionEntryKind::BranchSummary(message)
-            | SessionEntryKind::Compaction(message) => {
+            SessionEntryKind::Message(mut message)
+            | SessionEntryKind::CustomMessage(mut message)
+            | SessionEntryKind::BranchSummary(mut message)
+            | SessionEntryKind::Compaction(mut message) => {
+                if message.source_entry_id != entry.meta.id {
+                    message.source_entry_id = entry.meta.id.clone();
+                }
+                self.reconcile_hidden_live_message(&message);
                 self.project_message(message, ProjectionSource::History, &marker_id);
             }
             SessionEntryKind::ModelChange { provider, model_id } => {
@@ -547,7 +557,7 @@ impl ConversationState {
                     title: "Model changed".into(),
                     detail,
                     state: None,
-                    raw: Some(raw),
+                    raw: Some(raw()),
                     source: TimelineSource::History,
                 }));
             }
@@ -559,23 +569,23 @@ impl ConversationState {
                     title: "Thinking level changed".into(),
                     detail: level,
                     state: None,
-                    raw: Some(raw),
+                    raw: Some(raw()),
                     source: TimelineSource::History,
                 }));
             }
             SessionEntryKind::SessionInfo { name } => {
-                self.hidden_history_entries.push(raw);
+                self.hidden_history_entries.push(raw());
                 effects.push(HistoryEffect::SessionName(name));
             }
             SessionEntryKind::Usage
+            | SessionEntryKind::ContextMetadata
             | SessionEntryKind::CustomState { .. }
             | SessionEntryKind::Label
-            | SessionEntryKind::SessionHeader => self.hidden_history_entries.push(raw),
+            | SessionEntryKind::SessionHeader => self.hidden_history_entries.push(raw()),
             SessionEntryKind::Unknown { entry_type } => {
-                self.timeline
-                    .push(TimelineItem::Unknown(UnknownTimelineItem::history(
-                        entry_type, raw,
-                    )));
+                let mut item = UnknownTimelineItem::history(entry_type, raw());
+                item.source_entry_id = entry.meta.id.clone();
+                self.timeline.push(TimelineItem::Unknown(item));
             }
         }
     }
@@ -641,7 +651,7 @@ impl ConversationState {
 
     fn retain_hidden_message(&mut self, message: NormalizedMessage, source: ProjectionSource) {
         match source {
-            ProjectionSource::History => self.hidden_history_entries.push(message.raw),
+            ProjectionSource::History => self.hidden_history_entries.push(message.raw.clone()),
             ProjectionSource::Live => self.hidden_live_messages.push(message),
         }
     }
@@ -733,19 +743,14 @@ impl ConversationState {
             return;
         }
 
-        self.activities.insert(
-            key.clone(),
-            ActivityItem {
-                id: key,
-                label: snapshot.label,
-                kind,
-                state,
-                external_id: Some(snapshot.external_id),
-                source_tool_call_id: snapshot.source_tool_call_id,
-                latest: Some(snapshot.details),
-                history_derived,
-            },
-        );
+        self.activities.insert(key.clone(), {
+            let mut activity =
+                ActivityItem::new(key, snapshot.label, kind, state, Some(snapshot.details));
+            activity.external_id = Some(snapshot.external_id);
+            activity.source_tool_call_id = snapshot.source_tool_call_id;
+            activity.history_derived = history_derived;
+            activity
+        });
     }
 
     fn push_detached_marker(
@@ -805,6 +810,9 @@ impl ConversationState {
         use super::message::MessageDelta;
 
         match event {
+            SessionEvent::EntryAppended { entry } => {
+                self.apply_appended_entry(entry);
+            }
             SessionEvent::SessionInfoChanged { .. } => {}
             SessionEvent::ThinkingLevelChanged { level } => {
                 self.current_thinking_level = Some(level)
@@ -911,16 +919,13 @@ impl ConversationState {
             } => {
                 self.activities.insert(
                     tool_call_id.clone(),
-                    ActivityItem {
-                        id: tool_call_id,
-                        label: tool_name,
-                        kind: ActivityKind::Tool,
-                        state: ActivityState::Running,
-                        external_id: None,
-                        source_tool_call_id: None,
-                        latest: Some(args),
-                        history_derived: false,
-                    },
+                    ActivityItem::new(
+                        tool_call_id,
+                        tool_name,
+                        ActivityKind::Tool,
+                        ActivityState::Running,
+                        Some(args),
+                    ),
                 );
             }
             SessionEvent::ToolUpdate {
@@ -959,16 +964,13 @@ impl ConversationState {
                 self.phase = ConversationPhase::Retrying;
                 self.activities.insert(
                     "retry".into(),
-                    ActivityItem {
-                        id: "retry".into(),
-                        label: "Automatic retry".into(),
-                        kind: ActivityKind::Retry,
-                        state: ActivityState::Running,
-                        external_id: None,
-                        source_tool_call_id: None,
-                        latest: Some(raw),
-                        history_derived: false,
-                    },
+                    ActivityItem::new(
+                        "retry".into(),
+                        "Automatic retry".into(),
+                        ActivityKind::Retry,
+                        ActivityState::Running,
+                        Some(raw),
+                    ),
                 );
             }
             SessionEvent::RetryEnd { success, raw } => {
@@ -985,16 +987,13 @@ impl ConversationState {
                 self.phase = ConversationPhase::Compacting;
                 self.activities.insert(
                     "compaction".into(),
-                    ActivityItem {
-                        id: "compaction".into(),
-                        label: "Context compaction".into(),
-                        kind: ActivityKind::Compaction,
-                        state: ActivityState::Running,
-                        external_id: None,
-                        source_tool_call_id: None,
-                        latest: Some(raw),
-                        history_derived: false,
-                    },
+                    ActivityItem::new(
+                        "compaction".into(),
+                        "Context compaction".into(),
+                        ActivityKind::Compaction,
+                        ActivityState::Running,
+                        Some(raw),
+                    ),
                 );
             }
             SessionEvent::CompactionEnd {
@@ -1124,16 +1123,13 @@ impl ConversationState {
                     .to_owned();
                 self.activities.insert(
                     id.clone(),
-                    ActivityItem {
+                    ActivityItem::new(
                         id,
-                        label: "Direct bash command".into(),
-                        kind: ActivityKind::Bash,
-                        state: ActivityState::Running,
-                        external_id: None,
-                        source_tool_call_id: None,
-                        latest: Some(raw),
-                        history_derived: false,
-                    },
+                        "Direct bash command".into(),
+                        ActivityKind::Bash,
+                        ActivityState::Running,
+                        Some(raw),
+                    ),
                 );
             }
             SessionEvent::TurnStart | SessionEvent::TurnEnd { .. } => {}

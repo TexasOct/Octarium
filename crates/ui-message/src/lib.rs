@@ -6,6 +6,7 @@ use minipi_ui_theme as theme;
 pub mod content;
 mod document;
 pub mod groups;
+pub mod image_memory;
 mod image_tile;
 pub mod image_viewer;
 pub mod information;
@@ -21,6 +22,8 @@ mod skill;
 pub mod stream_owner;
 #[path = "render.rs"]
 pub mod stream_render;
+#[cfg(test)]
+mod tests;
 mod tool_summary;
 mod tool_time;
 pub mod work_time;
@@ -68,6 +71,7 @@ pub struct ConversationRender<'a> {
     pub locale: &'a locale::SessionLocale,
     pub focus: &'a gpui_kit::FocusHandle,
     pub file_open: Option<&'a FileOpenSink>,
+    pub file_images: Option<&'a minipi_ui_text::image::ImageLoader>,
     pub events: TranscriptEvents,
     pub expanded: DisclosureRead,
     pub retry_enabled: bool,
@@ -88,6 +92,7 @@ pub fn render_conversation(
         locale,
         focus,
         file_open,
+        file_images,
         events,
         expanded: disclosure_read,
         retry_enabled,
@@ -108,7 +113,19 @@ pub fn render_conversation(
             .text_color(tokens.on_surface_variant)
             .child(locale.text(MessageId::SessionSuspended));
     }
-    if !refresh_renderer {
+    let limits = information::reading_limits(window.viewport_size().height);
+    let reading_changed = state
+        .reading_geometry
+        .is_some_and(|geometry| geometry.reading_limits.replace(Some(limits)) != Some(limits));
+    if reading_changed {
+        for group in state.activity_groups.borrow().headers.values() {
+            group.scroll.remeasure_items(0..group.children.len());
+        }
+        state.scroller.update(cx, |scroller, cx| {
+            scroller.remeasure_items(0..scroller.item_count(), cx);
+        });
+    }
+    if !refresh_renderer && !reading_changed {
         return div().flex_1().min_h_0().min_w_0().v_flex().child(
             div()
                 .id("session-conversation")
@@ -125,6 +142,7 @@ pub fn render_conversation(
     let rows = disclosure_read.clone();
     let file_host = file_open.map(|open| FileOpenHost {
         anchor: None,
+        images: file_images.cloned(),
         label: locale.text(MessageId::FileOpenFile).into(),
         open: open.clone(),
     });
@@ -154,6 +172,7 @@ pub fn render_conversation(
     // the committed viewport here, before entering that callback, as the shared
     // scroller/reading-column contract requires.
     let reading_width = state.scroller.read(cx).reading_column().text_width();
+    let (chain_height, detail_height) = limits;
     let information_rows = std::rc::Rc::new(stream_render::InformationRows {
         expanded: disclosure_read,
         events: events.clone(),
@@ -166,6 +185,7 @@ pub fn render_conversation(
         scrolls: state.detail_scrolls.clone(),
         navigation: navigation.clone(),
         tool_timers: state.scroller.read(cx).tool_timers.clone(),
+        detail_height,
     });
     let row_render_observer = state.row_render_observer.clone();
     #[cfg(any(test, feature = "test-support"))]
@@ -241,7 +261,7 @@ pub fn render_conversation(
                         if expanded {
                             let nested_scrollbar = navigation.for_handle(group.scroll.clone());
                             let height =
-                                groups::viewport_height(&group.scroll, group.children.len());
+                                groups::viewport_height(&group.scroll, group.children.len(), chain_height);
                             let measured_scroll = group.scroll.clone();
                             let child_count = group.children.len();
                             let measured_events = events.clone();
@@ -323,6 +343,7 @@ pub fn render_conversation(
                                                         if groups::viewport_height(
                                                             &measured_scroll,
                                                             child_count,
+                                                            chain_height,
                                                         ) != height
                                                         {
                                                             let events = measured_events.clone();
@@ -536,17 +557,6 @@ pub struct TranscriptSync<'a> {
 impl TranscriptSync<'_> {
     pub fn sync_rows_with_geometry(&mut self, after_layout: bool, cx: &mut gpui_kit::App) {
         let read = self.read;
-        {
-            let presentation = self.transcript.presentation.borrow();
-            self.transcript.scroller.update(cx, |scroller, cx| {
-                sync_tool_timers(
-                    &mut scroller.tool_timers,
-                    &presentation.rows,
-                    self.active,
-                    cx,
-                );
-            });
-        }
         let (sources, stream, phase) = (
             read.sources,
             read.stream,
@@ -568,7 +578,8 @@ impl TranscriptSync<'_> {
                 .as_ref()
                 .is_some_and(|stored| stream.matches(stored))
             && self.transcript.synchronized_phase.as_ref() == Some(&phase)
-            && !self.transcript.presentation.borrow().pending
+            && self.transcript.synchronized_timer_active == Some(self.active)
+            && !self.transcript.pairing_needs_sync(cx)
             && !self
                 .transcript
                 .presentation
@@ -772,6 +783,10 @@ impl TranscriptSync<'_> {
         self.transcript.synchronized_sources = Some(sources.retain());
         self.transcript.synchronized_stream = Some(stream.retain());
         self.transcript.synchronized_phase = Some(phase);
+        self.transcript.synchronized_timer_active = Some(self.active);
+        self.transcript.checked_pairing_layout = Some(self.transcript.pairing_layout(cx));
+        self.transcript.pairing_layout_pending =
+            self.transcript.presentation.borrow().pending && !after_layout;
         if !changed && self.transcript.migrated_legacy {
             return;
         }
@@ -790,9 +805,7 @@ impl TranscriptSync<'_> {
                 .borrow_mut()
                 .refresh(&self.transcript.presentation.borrow().rows, &changed_rows);
             self.transcript.scroller.update(cx, |scroller, cx| {
-                for index in changed_rows {
-                    scroller.remeasure_items(index..index + 1, cx);
-                }
+                scroller.remeasure_many(&changed_rows, cx);
             });
             self.transcript.verified_anchor = None;
             self.transcript.restore_request = if following {
@@ -808,6 +821,7 @@ impl TranscriptSync<'_> {
                 })
             };
             self.transcript.geometry.borrow_mut().clear();
+            self.transcript.invalidate_pairing_layout();
             #[cfg(any(test, feature = "test-support"))]
             {
                 let performance = &self.performance;
@@ -950,6 +964,7 @@ impl TranscriptSync<'_> {
         intended: Option<SourceKey>,
         cx: &mut gpui_kit::App,
     ) {
+        self.transcript.invalidate_pairing_layout();
         let new = &self.transcript.activity_groups.borrow().rows;
         let mut prefix = 0;
         while prefix < old.len().min(new.len()) && old[prefix].key == new[prefix].key {
@@ -964,15 +979,21 @@ impl TranscriptSync<'_> {
         let restore = restored_anchor(&old, new, offset, intended);
         let old_by_key: std::collections::HashMap<_, _> =
             old.iter().map(|row| (row.key, row)).collect();
+        let changed_rows = new
+            .iter()
+            .enumerate()
+            .filter_map(|(index, row)| {
+                old_by_key
+                    .get(&row.key)
+                    .is_some_and(|old| *old != row)
+                    .then_some(index)
+            })
+            .collect::<Vec<_>>();
         self.transcript.scroller.update(cx, |state, cx| {
             if prefix != old.len() || prefix != new.len() {
                 state.splice(prefix..old.len() - suffix, new.len() - prefix - suffix, cx);
             }
-            for (index, row) in new.iter().enumerate() {
-                if old_by_key.get(&row.key).is_some_and(|old| *old != row) {
-                    state.remeasure_items(index..index + 1, cx);
-                }
-            }
+            state.remeasure_many(&changed_rows, cx);
             if following {
                 state.list.scroll_to_end();
             } else if let Some(restore) = restore {
@@ -1026,9 +1047,12 @@ impl stream_owner::TranscriptState {
         if let Some(parent) = parent {
             self.geometry.borrow_mut().remove(&parent);
         }
+        drop(groups);
+        self.invalidate_pairing_layout();
     }
 
     pub fn remeasure_group(&mut self, key: presentation::DisplayKey, cx: &mut gpui_kit::App) {
+        self.invalidate_pairing_layout();
         let index = self
             .activity_groups
             .borrow()
@@ -1172,6 +1196,7 @@ impl<'a> ConversationRender<'a> {
             locale,
             focus,
             file_open,
+            file_images: None,
             events,
             expanded,
             retry_enabled,
@@ -1203,6 +1228,15 @@ impl<'a> TranscriptSync<'a> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    // Sync passes, row visits and retained timer visits. Test-local work evidence,
+    // not a production timing or notification counter.
+    static TOOL_TIMER_SYNC_WORK: std::cell::Cell<(usize, usize, usize)> = const {
+        std::cell::Cell::new((0, 0, 0))
+    };
+}
+
 fn sync_tool_timers(
     timers: &mut std::collections::HashMap<
         presentation::DisplayKey,
@@ -1213,20 +1247,34 @@ fn sync_tool_timers(
     cx: &mut gpui_kit::App,
 ) {
     use gpui_kit::AppContext as _;
-    timers.retain(|key, _| {
-        rows.iter().any(|row| {
-            row.key == *key
-                && matches!(&row.body, DisplayBody::Information(info) if info.timing.is_some())
-        })
+    #[cfg(test)]
+    TOOL_TIMER_SYNC_WORK.with(|work| {
+        let (passes, rows, timers) = work.get();
+        work.set((passes + 1, rows, timers));
     });
+    let mut retained = std::collections::HashSet::with_capacity(timers.len());
     for row in rows {
+        #[cfg(test)]
+        TOOL_TIMER_SYNC_WORK.with(|work| {
+            let (passes, rows, timers) = work.get();
+            work.set((passes, rows + 1, timers));
+        });
         if let DisplayBody::Information(info) = &row.body
             && let Some(timing) = info.timing
         {
+            retained.insert(row.key);
             let timer = timers
                 .entry(row.key)
                 .or_insert_with(|| cx.new(|_| tool_time::ToolTimer::new()));
             timer.update(cx, |timer, cx| timer.sync(active.then_some(timing), cx));
         }
     }
+    timers.retain(|key, _| {
+        #[cfg(test)]
+        TOOL_TIMER_SYNC_WORK.with(|work| {
+            let (passes, rows, timers) = work.get();
+            work.set((passes, rows, timers + 1));
+        });
+        retained.contains(key)
+    });
 }

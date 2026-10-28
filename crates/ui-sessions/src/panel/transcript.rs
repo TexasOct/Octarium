@@ -49,6 +49,7 @@ impl SessionPanel {
                     panel.remeasure_information(key, cx);
                 }
                 TranscriptEvent::ToggleGroup(key) => panel.toggle_activity_group(key, cx),
+                TranscriptEvent::RemeasureInformation(key) => panel.remeasure_information(key, cx),
                 TranscriptEvent::RemeasureGroup(key) => {
                     panel.transcript.remeasure_group(key, cx);
                     cx.notify();
@@ -134,16 +135,9 @@ impl SessionPanel {
     }
 
     pub(super) fn schedule_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.active
-            || self.transcript.frame_pending
-            || (!self.transcript.presentation.borrow().pending
-                && self.transcript.restore_request.is_none())
-        {
+        let Some((revision, navigation)) = self.transcript.begin_frame(self.active, cx) else {
             return;
-        }
-        self.transcript.frame_pending = true;
-        let revision = self.transcript.activity_groups.borrow().revision;
-        let navigation = self.transcript.scroller.read(cx).navigation();
+        };
         let window_size = window.viewport_size();
         cx.on_next_frame(window, move |panel, window, cx| {
             if !panel

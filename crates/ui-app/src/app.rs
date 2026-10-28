@@ -12,8 +12,16 @@ pub(crate) mod host_files;
 mod native;
 mod navigation;
 mod removal;
+// App-owned search command surface.
+mod search;
 mod syntax;
 mod terminals;
+
+/// Register application shortcuts before native menus/windows are created.
+/// Embedded hosts are also supported through `AppView::new`.
+pub fn init(cx: &mut gpui_kit::App) {
+    minipi_component::shortcuts::init(cx);
+}
 
 /// Window-aware dispatch retained independently of any selected workspace.
 type WindowNavigationRequest<V> =
@@ -26,7 +34,33 @@ type NativeCreateAt<V> = fn(
     &mut Context<V>,
 ) -> Result<(), String>;
 
+#[derive(PartialEq)]
+struct DiagnosticCapture {
+    generation: u64,
+    readiness: u8,
+    navigation_serial: u64,
+    selected_owner: Option<(minipi_api::WorkspaceKey, minipi_api::ServiceId)>,
+}
+
+#[cfg(test)]
+type DiagnosticBoundary =
+    dyn FnMut(&'static str, &minipi_logging::Logger, &minipi_logging::DiagnosticObservation);
+
 pub struct AppView<R: Send + 'static = (), T: minipi_ui_terminal::runtime::TerminalRuntime = minipi_ui_terminal::runtime::NoTerminalRuntime> {
+    evidence: crate::instrumentation::Evidence,
+    logging_health_notified: bool,
+    diagnostic_capture: Option<DiagnosticCapture>,
+    #[cfg(test)]
+    diagnostic_boundary: Option<Box<DiagnosticBoundary>>,
+    #[cfg(test)]
+    diagnostic_attempts: std::cell::RefCell<Vec<(&'static str,minipi_logging::LogContext)>>,
+    #[cfg(test)]
+    feature_receipts: std::cell::RefCell<Vec<(minipi_logging::LogContext,minipi_logging::EmitOutcome)>>,
+    startup_phase: &'static str,
+    dependencies_known: bool,
+    diagnostic_tick: Option<fn(&mut Self, &gpui_kit::App)>,
+    shutdown_logging: Option<crate::logging_shutdown::ShutdownCallback>,
+    logging_shutdown_status: Option<crate::LoggingShutdownStatus>,
     shell: Entity<ShellView>,
     settings: Entity<SettingsView>,
     system_locale: std::rc::Rc<dyn Fn() -> minipi_domain::settings::locale::SupportedLocale>,
@@ -64,9 +98,428 @@ pub struct AppView<R: Send + 'static = (), T: minipi_ui_terminal::runtime::Termi
     native_preferences: Vec<minipi_ui_settings::PreferenceChange>,
     native_presented: Option<minipi_ui_settings::SettingsPreferences>,
     syntax_resources: Option<Entity<minipi_ui_syntax::SyntaxResources>>,
+    workspace_search: Option<(Entity<search::WorkspaceSearch>, Subscription)>,
+    pending_search: Option<(minipi_domain::workspace::WorkspaceId, minipi_ui_framework::PanelKey)>,
 }
 
 impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView<R, T> {
+    /// Only the executable's final root owner supplies this worker-only callback.
+    pub fn set_logging_shutdown(
+        &mut self,
+        shutdown: Option<Box<dyn FnOnce() -> crate::LoggingShutdownStatus + Send>>,
+    ) {
+        self.shutdown_logging = shutdown;
+    }
+    pub fn logging_shutdown_status(&self) -> Option<crate::LoggingShutdownStatus> {
+        self.logging_shutdown_status
+    }
+    pub fn set_logger(&mut self, logger: Option<minipi_logging::Logger>) {
+        self.evidence.logger = logger;
+    }
+    /// Existing composition/control seam: temporary options never become preferences.
+    pub fn start_logging_diagnostic(
+        &mut self,
+        options: minipi_logging::DiagnosticOptions,
+    ) -> Result<(), minipi_logging::DiagnosticError> {
+        let logger = self
+            .evidence
+            .logger
+            .as_ref()
+            .ok_or(minipi_logging::DiagnosticError::Closed)?;
+        logger.start_diagnostic(options)?;
+        Ok(())
+    }
+    /// Capture already-retained feature counters without queries, I/O or starting a runtime.
+    pub fn start_logging_diagnostic_with_snapshot(
+        &mut self,
+        options: minipi_logging::DiagnosticOptions,
+        cx: &gpui_kit::App,
+    ) -> Result<(), minipi_logging::DiagnosticError>
+    where
+        R: RootStartupResources,
+    {
+        self.start_logging_diagnostic(options)?;
+        self.poll_diagnostic_capture(cx);
+        Ok(())
+    }
+    fn poll_diagnostic_capture(&mut self, cx: &gpui_kit::App)
+    where
+        R: RootStartupResources,
+    {
+        let Some(logger) = self.evidence.logger.clone() else {
+            return;
+        };
+        let observation = logger.diagnostic_observation();
+        if observation.active().is_none() {
+            return;
+        }
+        let readiness = if self
+            .startup
+            .as_ref()
+            .and_then(|p| p.resources())
+            .and_then(|o| o.resources.as_ref())
+            .is_some()
+        {
+            2
+        } else if self.startup.is_some() {
+            1
+        } else {
+            0
+        };
+        // Selection publications own a serial even when readiness stays Ready.
+        let capture = DiagnosticCapture {
+            generation: observation.generation(),
+            readiness,
+            navigation_serial: self.navigation_serial,
+            selected_owner: self.selected.as_ref().and_then(|features| {
+                features
+                    .sessions
+                    .read()
+                    .typed_client_scope()
+                    .map(|(workspace, service)| (workspace.clone(), service.clone()))
+            }),
+        };
+        if self.diagnostic_capture.as_ref() == Some(&capture) {
+            return;
+        }
+        self.diagnostic_capture = Some(capture);
+        #[cfg(test)]
+        if let Some(hook) = &mut self.diagnostic_boundary {
+            hook("acquired", &logger, &observation);
+        }
+        self.log_diagnostic_snapshot(&logger, &observation);
+        self.log_feature_snapshot(cx, &logger, &observation);
+    }
+    fn log_feature_snapshot(
+        &mut self,
+        cx: &gpui_kit::App,
+        logger: &minipi_logging::Logger,
+        observation: &minipi_logging::DiagnosticObservation,
+    ) where
+        R: RootStartupResources,
+    {
+        let Some(status) = observation.active() else {
+            return;
+        };
+        let context = observation.context();
+        if status.scopes().iter().any(|scope| {
+            matches!(
+                scope,
+                minipi_logging::DiagnosticScope::Workspace
+                    | minipi_logging::DiagnosticScope::Startup
+            )
+        }) && logger.diagnostic_is_current(observation)
+            && let Some(resources) = self
+                .startup
+                .as_ref()
+                .and_then(|p| p.resources())
+                .and_then(|o| o.resources.as_ref())
+        {
+            resources.log_diagnostic_snapshot(logger, observation);
+        }
+        #[cfg(test)]
+        if let Some(hook) = &mut self.diagnostic_boundary {
+            hook("owner_returned", logger, observation);
+        }
+        if !logger.diagnostic_is_current(observation) {
+            return;
+        }
+        if status
+            .scopes()
+            .contains(&minipi_logging::DiagnosticScope::FilesAndTerminal)
+        {
+            let file_count = self
+                .selected
+                .iter()
+                .chain(self.residents.values().map(|r| &r.features))
+                .map(|f| f.files.opened(cx).len())
+                .sum::<usize>();
+            let files_known = self
+                .startup
+                .as_ref()
+                .and_then(|p| p.resources())
+                .and_then(|o| o.resources.as_ref())
+                .is_some()
+                && !self.switching;
+            let admitted_io = files_known
+                .then(|| {
+                    self.selected
+                        .iter()
+                        .chain(self.residents.values().map(|r| &r.features))
+                        .map(|features| features.files.admitted_io_count(cx))
+                        .sum::<Option<u64>>()
+                })
+                .flatten();
+            let terminals = self.terminals.settlements(cx);
+            #[cfg(test)]
+            if let Some(hook) = &mut self.diagnostic_boundary {
+                hook("features_read", logger, observation);
+            }
+            if !logger.diagnostic_is_current(observation) {
+                return;
+            }
+            #[cfg(test)]
+            self.diagnostic_attempts
+                .borrow_mut()
+                .push(("diagnostic.features.snapshot", context.clone()));
+            let outcome = logger.emit(&crate::instrumentation::SNAPSHOT_FEATURES, &context, |f| {
+                f.boolean("files_known", files_known);
+                f.boolean("terminals_known", true);
+                if files_known {
+                    f.unsigned("file_count", file_count as u64);
+                }
+                f.unsigned("terminal_count", terminals.len() as u64);
+                f.boolean("admitted_io_known", admitted_io.is_some());
+                if let Some(count) = admitted_io {
+                    f.unsigned("admitted_io_count", count);
+                }
+                f.unsigned(
+                    "terminal_running_count",
+                    terminals
+                        .iter()
+                        .filter(|terminal| terminal.is_running())
+                        .count() as u64,
+                );
+                f.unsigned(
+                    "terminal_closing_count",
+                    terminals
+                        .iter()
+                        .filter(|terminal| terminal.is_closing())
+                        .count() as u64,
+                );
+                f.unsigned(
+                    "terminal_cleanup_pending_count",
+                    terminals
+                        .iter()
+                        .filter(|terminal| terminal.is_closing() && !terminal.cleanup_finished())
+                        .count() as u64,
+                );
+            });
+            #[cfg(test)]
+            {
+                let mut receipts = self.feature_receipts.borrow_mut();
+                assert!(receipts.len() < 16, "feature receipt overflow");
+                receipts.push((context.clone(), outcome));
+            }
+            #[cfg(not(test))]
+            let _ = outcome;
+        }
+        if status
+            .scopes()
+            .contains(&minipi_logging::DiagnosticScope::Sessions)
+        {
+            for features in self
+                .selected
+                .iter()
+                .chain(self.residents.values().map(|r| &r.features))
+            {
+                let read = features.sessions.read();
+                for id in read.open_ids() {
+                    if !logger.diagnostic_is_current(observation) {
+                        break;
+                    }
+                    read.observe_resource(&id, cx, |resource| {
+                        let mut session_context = context.clone();
+                        let service_ref = read.typed_client_scope().and_then(|(_, service)| {
+                            logger.reference(
+                                minipi_logging::IdentityKind::Service,
+                                None,
+                                &format!(
+                                    "{}:{}:{}",
+                                    service.backend.as_str().len(),
+                                    service.backend.as_str(),
+                                    service.epoch
+                                ),
+                            )
+                        });
+                        if let Some(service) = &service_ref {
+                            session_context = session_context.with_reference(
+                                minipi_logging::IdentityKind::Service,
+                                service.clone(),
+                            );
+                        }
+                        let workspace = read.typed_client_scope().and_then(|(workspace, _)| {
+                            logger.reference(
+                                minipi_logging::IdentityKind::Workspace,
+                                service_ref.as_ref(),
+                                workspace.workspace.as_str(),
+                            )
+                        });
+                        if let Some(reference) = logger.reference(
+                            minipi_logging::IdentityKind::Session,
+                            workspace.as_ref(),
+                            &id.0,
+                        ) {
+                            session_context = session_context
+                                .with_reference(minipi_logging::IdentityKind::Session, reference);
+                        }
+                        if let Some(workspace) = workspace {
+                            session_context = session_context
+                                .with_reference(minipi_logging::IdentityKind::Workspace, workspace);
+                        }
+                        if let Some(generation) = resource.runtime_generation() {
+                            session_context = session_context.with_generation(generation);
+                        }
+                        if !logger.diagnostic_is_current(observation) {
+                            return;
+                        }
+                        #[cfg(test)]
+                        self.diagnostic_attempts
+                            .borrow_mut()
+                            .push(("diagnostic.session.snapshot", session_context.clone()));
+                        logger.emit(
+                            &crate::instrumentation::SNAPSHOT_SESSION,
+                            &session_context,
+                            |f| {
+                                f.label(
+                                    "state",
+                                    crate::instrumentation::state_label(
+                                        &resource.summary().runtime_state,
+                                    ),
+                                );
+                                f.boolean(
+                                    "generation_known",
+                                    resource.runtime_generation().is_some(),
+                                );
+                                f.boolean("backend_pending_known", false);
+                            },
+                        );
+                    });
+                }
+            }
+        }
+    }
+    fn log_startup_discarded(
+        &self,
+        context: &minipi_logging::LogContext,
+        started: std::time::Instant,
+        reason: &'static str,
+    ) {
+        if let Some(logger) = &self.evidence.logger {
+            logger.emit(&crate::instrumentation::STARTUP_DISCARDED, context, |f| {
+                f.label("reason", reason);
+                f.label("phase", "publication");
+                f.label("effect", "none");
+                f.unsigned(
+                    "duration_ms",
+                    started.elapsed().as_millis().min(u64::MAX as u128) as u64,
+                );
+            });
+        }
+    }
+    pub fn logging_handle(&self) -> Option<minipi_logging::Logger> {
+        self.evidence.logger.clone()
+    }
+    fn poll_logging_health(&mut self, cx: &mut Context<Self>) {
+        if self.logging_health_notified {
+            return;
+        }
+        let Some(logger) = &self.evidence.logger else {
+            return;
+        };
+        let health = logger.health();
+        if health.is_file_start_failed()
+            || (health.text().status() == minipi_logging::SinkStatus::Failed
+                && health.json().status() == minipi_logging::SinkStatus::Failed)
+        {
+            self.logging_health_notified = true;
+            self.shell.update(cx, |shell, cx| {
+                shell.show_notice(
+                    minipi_ui_shell::NoticeKind::Error,
+                    "Persistent diagnostic logging is unavailable for this launch.".into(),
+                    cx,
+                )
+            });
+        }
+    }
+    fn log_diagnostic_snapshot(
+        &mut self,
+        logger: &minipi_logging::Logger,
+        observation: &minipi_logging::DiagnosticObservation,
+    ) {
+        use minipi_logging::DiagnosticScope;
+
+        use crate::instrumentation as log;
+        let Some(status) = observation.active() else {
+            return;
+        };
+        let context = observation.context();
+        let session_count = self
+            .selected
+            .iter()
+            .chain(self.residents.values().map(|r| &r.features))
+            .map(|f| f.sessions.read().open_ids().len())
+            .sum::<usize>();
+        for scope in status.scopes() {
+            if !logger.diagnostic_is_current(observation) {
+                break;
+            }
+            let (spec, label) = match scope {
+                DiagnosticScope::Startup => (&log::SNAPSHOT_STARTUP, "startup"),
+                DiagnosticScope::Sessions => (&log::SNAPSHOT_SESSIONS, "sessions"),
+                DiagnosticScope::Wire => (&log::SNAPSHOT_WIRE, "wire"),
+                DiagnosticScope::Workspace => (&log::SNAPSHOT_WORKSPACE, "workspace"),
+                DiagnosticScope::FilesAndTerminal => {
+                    (&log::SNAPSHOT_FILES_TERMINAL, "files_terminal")
+                }
+                DiagnosticScope::UiPerformance => (&log::SNAPSHOT_UI, "ui_performance"),
+            };
+            #[cfg(test)]
+            self.diagnostic_attempts
+                .borrow_mut()
+                .push((spec.name(), context.clone()));
+            logger.emit(spec, &context, |f| {
+                f.label("scope", label);
+                f.boolean("selected_present", self.selected.is_some());
+                if let Some((workspace, service)) = self.selected.as_ref().and_then(|f| {
+                    f.sessions
+                        .read()
+                        .typed_client_scope()
+                        .map(|(w, s)| (w.clone(), s.clone()))
+                }) {
+                    let service_ref = logger.reference(
+                        minipi_logging::IdentityKind::Service,
+                        None,
+                        &format!(
+                            "{}:{}:{}",
+                            service.backend.as_str().len(),
+                            service.backend.as_str(),
+                            service.epoch
+                        ),
+                    );
+                    if let Some(reference) = logger.reference(
+                        minipi_logging::IdentityKind::Workspace,
+                        service_ref.as_ref(),
+                        workspace.workspace.as_str(),
+                    ) {
+                        f.reference("selected_owner_ref", &reference);
+                    }
+                }
+                f.label("startup_phase", self.startup_phase);
+                f.boolean("dependencies_known", self.dependencies_known);
+                f.boolean("closing", self.closing);
+                f.boolean("switching", self.switching);
+                let resources_known = self
+                    .startup
+                    .as_ref()
+                    .and_then(|p| p.resources())
+                    .and_then(|o| o.resources.as_ref())
+                    .is_some()
+                    && !self.switching;
+                let counts_known = resources_known
+                    && !matches!(
+                        scope,
+                        DiagnosticScope::UiPerformance | DiagnosticScope::Wire
+                    );
+                f.boolean("owner_resources_known", resources_known);
+                f.boolean("counts_known", counts_known);
+                if counts_known {
+                    f.unsigned("resident_count", self.residents.len() as u64);
+                    f.unsigned("session_count", session_count as u64);
+                }
+            });
+        }
+    }
     /// Adopt the existing retained feature entities without rebuilding focus,
     /// settings pending state, or Shell's resizable layout.
     pub fn new(
@@ -76,7 +529,7 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        minipi_ui_files::init_file_editor_keybindings(cx);
+        init(cx);
         cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor()
@@ -84,12 +537,14 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
                     .await;
                 if this
                     .update_in(cx, |root, window, cx| {
+                        root.poll_terminals(cx);
+                        root.poll_logging_health(cx);
+                        if let Some(tick) = root.diagnostic_tick {
+                            tick(root, cx);
+                        }
                         root.poll_hosting(window, cx);
                         if let Some(tick) = root.native_tick {
                             tick(root, window, cx);
-                        }
-                        if let Some(active) = &root.terminal_active {
-                            root.terminals.poll(active, cx);
                         }
                     })
                     .is_err()
@@ -117,6 +572,20 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
             },
         );
         Self {
+            evidence: Default::default(),
+            logging_health_notified: false,
+            diagnostic_capture: None,
+            #[cfg(test)]
+            diagnostic_boundary: None,
+            #[cfg(test)]
+            diagnostic_attempts: Default::default(),
+            #[cfg(test)]
+            feature_receipts: Default::default(),
+            startup_phase: "not_started",
+            dependencies_known: false,
+            diagnostic_tick: None,
+            shutdown_logging: None,
+            logging_shutdown_status: None,
             shell,
             settings,
             system_locale: std::rc::Rc::new(system_locale),
@@ -152,6 +621,8 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
             restore_selected_terminals: None,
             create_selected: None,
             native_create_at: None,
+            workspace_search: None,
+            pending_search: None,
         }
     }
 
@@ -168,10 +639,39 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
         });
     }
 
+    /// Resolve once at the keyboard event and defer only the captured owner
+    /// callback: dispatching it while this root is leased would re-enter it.
+    fn request_dock_creation(
+        &mut self,
+        terminal: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.closing || self.switching {
+            return;
+        }
+        let Some(features) = self.selected.as_ref() else {
+            return;
+        };
+        let Some(target) = features.dock.creation_target(window, cx) else {
+            return;
+        };
+        let callback = features.callbacks.clone();
+        let intent = if terminal {
+            crate::client::MaterialIntent::NewTerminal { target }
+        } else {
+            crate::client::MaterialIntent::NewSession { target }
+        };
+        window.defer(cx, move |window, cx| (callback.0)(intent, window, cx));
+    }
+
     /// Adopt the shell's subagents request. The retained owner queues it, and
     /// the host tick opens (or reports) the docked panel exactly as it does for
     /// the Dock menu's own action.
     fn request_subagents(&mut self, cx: &mut Context<Self>) {
+        if self.closing || self.switching {
+            return;
+        }
         let Some(features) = self.selected.as_ref() else {
             return;
         };
@@ -442,12 +942,42 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> Render 
             });
         }
         use gpui_kit::{
-            ParentElement as _, Styled as _, component::button::ButtonVariants as _, div,
+            InteractiveElement as _, ParentElement as _, Styled as _,
+            component::button::ButtonVariants as _, div,
         };
         // The right drawer is the shell's own right pane: two stacked pane
         // cards, the menu card in the band's row and the content card below it.
         // The host only says what the drawer shows.
-        let mut content = div().size_full().relative().child(self.shell.clone());
+        let mut content = div()
+            .size_full()
+            .relative()
+            .on_action(cx.listener(
+                |root, _: &minipi_ui_workspace::navigation::OpenWorkspaceSearch, window, cx| {
+                    root.open_workspace_search(window, cx);
+                },
+            ))
+            .on_action(cx.listener(
+                |root, _: &minipi_component::settings::OpenSettings, window, cx| {
+                    root.settings
+                        .update(cx, |settings, cx| settings.open(window, cx));
+                },
+            ))
+            .on_action(cx.listener(
+                |root, _: &minipi_component::shortcuts::NewAgent, window, cx| {
+                    root.request_dock_creation(false, window, cx);
+                },
+            ))
+            .on_action(cx.listener(
+                |root, _: &minipi_component::shortcuts::NewTerminal, window, cx| {
+                    root.request_dock_creation(true, window, cx);
+                },
+            ))
+            .on_action(cx.listener(
+                |root, _: &minipi_component::shortcuts::OpenSubagents, _, cx| {
+                    root.request_subagents(cx);
+                },
+            ))
+            .child(self.shell.clone());
         content = self.render_removal(content, cx);
         if self
             .native_close
@@ -539,9 +1069,23 @@ pub trait RootStartupResources:
     + Send
     + 'static
 {
-    /// Admit registration through the original canonical metadata and writers.
-    /// `occupied` is the captured UI catalog, independent of metadata ownership.
-    /// Success acknowledges scheduling admission, never physical persistence.
+    /// Inspect retained facts for this exact capture. Do not replace its observation;
+    /// recheck it before each emission after callbacks or other owner readwork.
+    fn log_diagnostic_snapshot(
+        &self,
+        _logger: &minipi_logging::Logger,
+        _observation: &minipi_logging::DiagnosticObservation,
+    ) {
+    }
+    fn dependency_resolution_known(&self) -> bool {
+        false
+    }
+    fn startup_owner_present(&self) -> bool {
+        true
+    }
+    fn startup_degraded(&self) -> bool {
+        false
+    }
     fn request_id(&self) -> u64;
     fn retire(self, executor: gpui_kit::BackgroundExecutor);
     type Binding: crate::client::SelectedBinding<Self>;
@@ -788,6 +1332,12 @@ where
         if self.removal.is_some() {
             return;
         }
+        self.diagnostic_tick = Some(Self::poll_diagnostic_capture);
+        self.startup_phase = "resolving";
+        let startup_started = std::time::Instant::now();
+        let startup_context = minipi_logging::LogScope::capture()
+            .map(|scope| scope.context().clone())
+            .unwrap_or_else(|| self.evidence.operation());
         self.switching = false;
         self.navigation_owner = std::rc::Rc::new(());
         self.navigation_subscription = None;
@@ -806,8 +1356,17 @@ where
         self.startup = Some(crate::startup::StartupPublication::pending(request_id));
         let executor = cx.background_executor().clone();
         let cleanup_executor = executor.clone();
+        let resolver_scope =
+            self.evidence.logger.as_ref().map(|logger| {
+                minipi_logging::LogScope::new(logger.clone(), startup_context.clone())
+            });
         let resolve = executor.spawn(async move {
-            let resources = startup.into_future(request_id).await;
+            let future = startup.into_future(request_id);
+            let resources = if let Some(scope) = resolver_scope {
+                scope.instrument(future).await
+            } else {
+                future.await
+            };
             let syntax = resources.syntax_resource_directory().map(|directory| {
                 minipi_ui_syntax::ResourceRegistry::bundled().map(|registry| (registry, directory))
             });
@@ -821,20 +1380,29 @@ where
                 syntax,
             )
         });
+        let startup_logger = self.evidence.logger.clone();
         cx.spawn_in(window, async move |this, cx| {
             let (resources, syntax) = resolve.await;
             let mut resources = Some(resources);
-            let _ = this.update_in(cx, |view, window, cx| {
+            let adopted = this.update_in(cx, |view, window, cx| {
                 let resolved = resources.take().expect("single startup delivery");
                 let id = resolved.resources.as_ref().unwrap().request_id();
                 if view.switching || id != request_id {
+                    view.log_startup_discarded(&startup_context, startup_started, "superseded");
                     return;
                 }
                 let Some(publication) = view.startup.as_mut() else {
+                    view.log_startup_discarded(&startup_context, startup_started, "superseded");
                     return;
                 };
                 match publication.publish(request_id, resolved) {
                     Ok(()) => {
+                        let mut startup_degraded = view
+                            .startup
+                            .as_ref()
+                            .and_then(|p| p.resources())
+                            .and_then(|o| o.resources.as_ref())
+                            .is_some_and(|r| r.startup_degraded());
                         let loaded = view
                             .startup
                             .as_ref()
@@ -846,6 +1414,7 @@ where
                             .unwrap()
                             .preferences()
                             .clone();
+                        startup_degraded |= loaded.diagnostic.is_some();
                         view.adopt_startup_preferences(&loaded, cx);
                         match syntax {
                             Some(Ok((registry, directory))) => {
@@ -861,9 +1430,12 @@ where
                                 view.syntax_resources = Some(resources);
                                 view.refresh_files_syntax(window, cx);
                             }
-                            Some(Err(error)) => view.shell.update(cx, |shell, cx| {
-                                shell.show_notice(minipi_ui_shell::NoticeKind::Error, error, cx)
-                            }),
+                            Some(Err(error)) => {
+                                startup_degraded = true;
+                                view.shell.update(cx, |shell, cx| {
+                                    shell.show_notice(minipi_ui_shell::NoticeKind::Error, error, cx)
+                                });
+                            }
                             None => {}
                         }
                         let _resources = view
@@ -887,6 +1459,8 @@ where
                             .resources
                             .as_ref()
                             .unwrap();
+                        let startup_owner_present = resources.startup_owner_present();
+                        view.dependencies_known = resources.dependency_resolution_known();
                         if let Some((workspace, binding)) = resources.selected_binding() {
                             if let Some(restored) = resources.restored_workspace(workspace) {
                                 let panels = minipi_ui_shell::ShellPanelPreferences {
@@ -962,16 +1536,86 @@ where
                                     view.drain_eligible(window, cx);
                                     view.begin_selected_discovery(window, cx);
                                 }
-                                Err(error) => view.shell.update(cx, |shell, cx| {
-                                    shell.show_notice(minipi_ui_shell::NoticeKind::Error, error, cx)
-                                }),
+                                Err(error) => {
+                                    startup_degraded = true;
+                                    view.shell.update(cx, |shell, cx| {
+                                        shell.show_notice(
+                                            minipi_ui_shell::NoticeKind::Error,
+                                            error,
+                                            cx,
+                                        )
+                                    });
+                                }
                             }
                         }
+                        view.startup_phase = if startup_degraded {
+                            "degraded"
+                        } else {
+                            "ready"
+                        };
+                        if let Some(logger) = &view.evidence.logger {
+                            let owner_present = startup_owner_present;
+                            let selection_present = view.selected.is_some();
+                            let rejected = view
+                                .selected
+                                .as_ref()
+                                .map(|features| features.restore_report.rejected.len())
+                                .unwrap_or(0);
+                            let admission_errors = view
+                                .selected
+                                .as_ref()
+                                .map(|features| features.restore_report.admission_errors.len())
+                                .unwrap_or(0);
+                            logger.emit(
+                                if startup_degraded {
+                                    &crate::instrumentation::STARTUP_DEGRADED
+                                } else {
+                                    &crate::instrumentation::STARTUP_READY
+                                },
+                                &startup_context,
+                                |f| {
+                                    f.boolean("owner_present", owner_present);
+                                    f.boolean("selection_present", selection_present);
+                                    f.unsigned("rejected_restore_count", rejected as u64);
+                                    f.unsigned(
+                                        "restore_admission_error_count",
+                                        admission_errors as u64,
+                                    );
+                                    f.unsigned(
+                                        "duration_ms",
+                                        startup_started.elapsed().as_millis().min(u64::MAX as u128)
+                                            as u64,
+                                    );
+                                },
+                            );
+                        }
+                        view.poll_diagnostic_capture(cx);
                         cx.notify();
                     }
-                    Err(stale) => drop(stale),
+                    Err(stale) => {
+                        view.log_startup_discarded(&startup_context, startup_started, "superseded");
+                        drop(stale);
+                    }
                 }
             });
+            if adopted.is_err()
+                && let Some(logger) = &startup_logger
+            {
+                logger.emit(
+                    &crate::instrumentation::STARTUP_DISCARDED,
+                    &startup_context,
+                    |f| {
+                        f.boolean("committed", false);
+                        f.label("reason", "view_retired");
+                        f.label("phase", "publication");
+                        f.label("effect", "none");
+                        f.unsigned(
+                            "duration_ms",
+                            startup_started.elapsed().as_millis().min(u64::MAX as u128) as u64,
+                        );
+                    },
+                );
+            }
             if let Some(resources) = resources {
                 drop(resources);
             }

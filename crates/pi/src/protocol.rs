@@ -1,6 +1,7 @@
 pub(crate) mod codec;
 mod command;
 mod content;
+mod coverage;
 mod decode;
 mod delta;
 mod event;

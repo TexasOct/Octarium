@@ -73,6 +73,44 @@ solely to hit a file-size target.
 
 Dependencies point from app/features to shared UI components and existing service/domain contracts. `components` must not depend on `app`, `workspace`, or `sessions`. Avoid sibling-module cycles. Use narrow methods, callbacks, or sink traits at integration seams instead of widening field visibility.
 
+## Application shortcuts
+
+All MiniPi-owned shortcut definitions and registration live in
+`crates/ui-component/src/shortcuts.rs`. Its catalog owns stable command IDs,
+macOS/other-platform keystrokes, contexts and display hints; the private
+`shortcuts/actions.rs` module declares neutral Action types. Feature crates
+consume those types rather than introducing another application keymap. Existing
+Settings, Workspace and Files action paths are compatibility re-exports of the
+same types, preserving serialized action names.
+
+Call `minipi_component::shortcuts::init(cx)` before native menu/window creation.
+`minipi_ui_app::init` delegates to it, and embedded hosts/legacy feature init
+functions may safely do the same: a GPUI Global makes registration idempotent
+per App, not per process or window. UI shortcut hints come from
+`shortcuts::Shortcut::hint()`, not separate platform strings.
+
+The catalog also owns `NewAgent` (Cmd/Ctrl+N), `NewTerminal`
+(Cmd/Ctrl+Shift+T) and `OpenSubagents` (Cmd/Ctrl+Shift+A). AppView routes creation
+through the selected owner's captured callback and live focused Dock group;
+closing/switching roots reject it. Outside a panel, the single center group or
+empty root is preferred, then the first visible split group. Creation entries
+use the fixed, locale-independent names `Agent` and `Terminal`.
+
+Features retain `.on_action` handlers, focus paths, enabled/closing checks,
+IME guards, resource identity and side effects. Global search/settings/save and
+scoped retained-text SelectAll/terminal Copy/Paste share this registry. Terminal
+clipboard commands apply only in `TERMINAL_CONTEXT`; ordinary Ctrl+C/V continue
+to the PTY. Kit-owned text editing, menu/list navigation, composer completion
+handling and terminal protocol key encoding remain their owners' input semantics,
+not application shortcut settings to register globally. This consolidation does
+not add a user-remapping settings page or persisted keymap schema.
+
+Add new commands to this catalog, attach their handlers in the owning feature,
+and verify both platform definitions and actual focused dispatch. The
+`production_shortcut_bindings_have_one_shared_owner` architecture test rejects
+production `KeyBinding`/`bind_keys` use elsewhere; test-only fixture bindings are
+excluded. The shared module must not depend on feature crates to discover actions.
+
 ## Shared components
 
 Font settings live in workspace UI's `settings/fonts.rs`, with the optional
@@ -124,6 +162,7 @@ Do not add fake consumers to justify a shared module or create generic wrappers 
 | Dock tab/strip presentation | `crates/ui-component/src/pane_tabs.rs::{dock_tab,dock_tabs}` | Framework and Workspace share styles while their renderers retain scrolling, dragging, close and toolbar behavior. |
 | Registered sidebar pane recipes | `crates/ui-component/src/pane_tabs.rs` | No current production callers; source presence and fixtures do not establish adoption. |
 | Font families | `crates/ui-theme/src/fonts.rs` | Preserve inherited preferences and retained text/editor ownership. |
+| Product icon family | `crates/ui-theme/src/icons.rs` and `crates/ui-theme/resources/icons/` | One 24-unit outline family at a 1.65 stroke installed at the executable boundary; Files tree Atom Material artwork stays in `ui-files`, and a new Kit icon needs a drawing here. |
 
 Put repeated presentation in these owners and keep page-specific layout next to
 its feature. Recipes return stock controls; they do not own commands, focus,
@@ -180,12 +219,26 @@ radii. Stock small, compact Buttons retain focus, keyboard activation, labels
 and controlled selected/toggled state. Files/Subagents switching keeps retained
 views and existing placement authority.
 
-`crates/ui-workspace/src/navigation.rs` renders project headings without a card
-or accent fill. Workspace rows and their active rename surface use the accent selection fill and
-foreground; active-row hover retains that selection. Small navigation icon slots
-and real workspace counts preserve the compact hierarchy; counts are not session
-counts. The fixed footer contains the labeled Settings action. Production Dock
-creation controls use small, compact `controls::quiet_action`, preserving the
+`crates/ui-workspace/src/navigation.rs` and `navigation/rows.rs` render project
+headings without a card, count or accent fill. Projects expand/collapse through
+standard content Buttons; disclosure survives projection hydration. Workspace
+rows share the inset search field's outer edges, with the child hierarchy
+expressed inside the row. The smaller `NAVIGATION_LABEL`/`NAVIGATION_ICON` roles
+leave Dock/drawer typography unchanged. Workspace selection and active rename
+surfaces retain accent colors, including on hover. Primary add actions stay
+visible; secondary menus reveal on row hover, menu keyboard focus or while open,
+without losing Tab/Enter access. The fixed footer has an inset separator, labeled
+Settings action and platform shortcut hint.
+
+Cmd/Ctrl+K and the inset search trigger open the application-owned standard
+Command palette. It filters registered workspace names and actually mounted
+session/file tab labels in visited workspaces, including project/workspace
+context; it does not claim an all-history index. Selecting a result uses normal
+navigation then selects the captured panel identity. Escape closes immediately
+and restores focus even with a query. Cmd/Ctrl+, opens the retained Settings
+surface, also when the sidebar is hidden. Native bootstrap registers these
+bindings through `minipi_component::shortcuts` before window/menu creation;
+AppView also initializes that idempotent registry for embedded hosts. Production Dock creation controls keep `controls::quiet_action`, the
 original target NodeId, creation menu items and callbacks.
 
 This adoption does not remove legacy `shape::PANEL` (8 px),
@@ -196,7 +249,7 @@ production Dock's frame geometry. `shape::MAJOR_SURFACE` follows `WINDOW`
 (12 px), while `MESSAGE` (10) and `DIALOG` (12) remain separate roles.
 
 An empty selected workspace centers a compact column of the currently registered
-Dock actions (New session, New terminal, Subagents). Use the same localized labels
+Dock actions (Agent, Terminal, Subagents). Use the same labels
 and callbacks as the tab toolbar, with 48 px rows, semantic icons, quiet container
 fills and trailing chevrons. Keep the column within 360 px and the available pane
 width. Opening the first page hides the launcher; closing the final page restores
@@ -284,9 +337,15 @@ Each newly opened dialog starts at the top of Appearance. The dialog uses the
 appearance sample is 240 px tall and its two columns stretch to that height.
 Mode tiles share a 500 px maximum row, with 64 px scenes inside 108 px controls.
 The highlighting sample retains an EditorState
-and EditorSyntax against the accepted registry. Theme/resource refresh recolors
-through the existing adapter without replacing editor text. The sample paints the
-selected/fallback syntax palette's background too. Close retires only its preview.
+and EditorSyntax as its parsing owner against the accepted registry, but paints
+five fixed StyledText lines without mounting an interactive Editor. There are no
+line numbers, indent guides or inner scroll region; wheel input over the sample
+belongs to the Settings content column. Relative sample/line metrics keep all
+five lines within the fixed preview when interface text grows. Theme/resource
+refresh recolors through the existing adapter without replacing source text,
+and an editor observation redraws the static styles after asynchronous parsing.
+The caption uses application chrome while the code paints the selected/fallback
+syntax palette's background. Close retires only its preview and observation.
 
 Category navigation keeps neutral text and icons without a persistent selected
 fill or accent. Pointer activation jumps without leaving a focus outline; keyboard
@@ -294,6 +353,10 @@ navigation retains a 1 px inset focus outline. Keep the explicit localized
 accessible labels, selected semantics, roving tab stops and left-aligned rows. Appearance
 controls use thin outlines and neutral surfaces, with the accent reserved for the
 selected outline and label. Color swatches wrap into two columns in narrow windows.
+The settings rail uses the opaque sidebar surface with one trailing separator;
+search uses the opaque inset fill and INPUT radius. Appearance subsection labels
+are neutral secondary text, and samples use flat Quiet surfaces instead of nested
+perimeter outlines. The fixed footer has one quiet top separator.
 The settings search uses a subdued filled field with a 13 px search icon, 10 px
 horizontal insets and a thin border only while focused. Its height is 36 px on
 desktop and 32 px in the stacked narrow navigation. Hover slightly lifts the

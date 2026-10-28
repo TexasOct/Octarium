@@ -52,6 +52,8 @@ pub enum SectionKind {
     Input,
     Output,
     Detail,
+    /// Opaque adapter-supplied metadata, never interpreted to recover semantics.
+    Source,
 }
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
@@ -223,6 +225,8 @@ pub struct Presentation {
     /// refresh these headers without reformatting or rematching history.
     tool_rows: Vec<(usize, String, Option<ActivityState>)>,
     observed_tool_states: HashMap<String, ActivityState>,
+    // Only rows that currently consume activity partial output retain latest.
+    // Topology rebuilds force refresh; state/phase changes re-evaluate membership.
     observed_tool_outputs: HashMap<String, Option<serde_json::Value>>,
     observed_tool_timings: std::collections::BTreeMap<String, ObservedToolTiming>,
     observed_phase: Option<ConversationPhase>,
@@ -248,6 +252,8 @@ pub struct Presentation {
     pub(crate) formatted_atoms: usize,
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) matched_atoms: usize,
+    #[cfg(test)]
+    tool_state_refreshes: usize,
 }
 
 fn message(item: &TimelineItem) -> Option<&NormalizedMessage> {
@@ -256,18 +262,60 @@ fn message(item: &TimelineItem) -> Option<&NormalizedMessage> {
         _ => None,
     }
 }
+// Source identity can be learned when a live message becomes committed. It
+// must not reset the row's reading state, but two known different IDs remain
+// distinct even when their source/presentation payloads are equal.
+fn message_content(message: &NormalizedMessage) -> impl std::fmt::Debug + PartialEq + '_ {
+    (
+        (
+            &message.role,
+            &message.visibility,
+            &message.blocks,
+            &message.tool_call_id,
+            &message.tool_name,
+            message.is_error,
+            &message.stop_reason,
+            &message.error_message,
+        ),
+        (
+            &message.custom_type,
+            &message.details,
+            &message.raw,
+            &message.command,
+            &message.coverage,
+            &message.detached_tool,
+            &message.detached_custom,
+        ),
+    )
+}
 fn equivalent(a: &TimelineItem, b: &TimelineItem) -> bool {
     match (message(a), message(b)) {
-        (Some(a), Some(b)) => a == b,
+        (Some(a), Some(b)) => {
+            (a.source_entry_id.is_none()
+                || b.source_entry_id.is_none()
+                || a.source_entry_id == b.source_entry_id)
+                && message_content(a) == message_content(b)
+        }
         _ => a == b,
     }
 }
 fn fingerprint(item: &TimelineItem) -> u64 {
     let mut hash = std::collections::hash_map::DefaultHasher::new();
+    // Stream Debug directly into the hasher: constructing a String here used
+    // to duplicate entire tool payloads (including base64) just to match rows.
+    struct Fingerprint<'a>(&'a mut std::collections::hash_map::DefaultHasher);
+    impl std::fmt::Write for Fingerprint<'_> {
+        fn write_str(&mut self, text: &str) -> std::fmt::Result {
+            self.0.write(text.as_bytes());
+            Ok(())
+        }
+    }
+    use std::fmt::Write as _;
     if let Some(message) = message(item) {
-        format!("{message:?}").hash(&mut hash);
+        write!(Fingerprint(&mut hash), "{:?}", message_content(message))
+            .expect("infallible hash writer");
     } else {
-        format!("{item:?}").hash(&mut hash);
+        write!(Fingerprint(&mut hash), "{item:?}").expect("infallible hash writer");
     }
     hash.finish()
 }
@@ -424,6 +472,7 @@ impl Presentation {
         index: Option<usize>,
         epoch: Option<u64>,
         position: usize,
+        command: Option<&str>,
     ) -> Atom {
         let (body, operation) = match block {
             ContentBlock::Text(_) if matches!(role, MessageRole::Assistant | MessageRole::User) => {
@@ -431,7 +480,7 @@ impl Presentation {
                     DisplayBody::Prose {
                         role: role.clone(),
                         blocks: if *role == MessageRole::User {
-                            super::skill::user_prose_blocks(std::slice::from_ref(block))
+                            super::skill::user_prose_blocks(std::slice::from_ref(block), command)
                         } else {
                             prose_blocks(std::slice::from_ref(block))
                         },
@@ -537,15 +586,11 @@ impl Presentation {
                     InformationKind::Tool
                 };
                 let mut contents = Content::blocks(&message.blocks, terminal);
-                let mut metadata = content::metadata(
-                    &message.raw,
-                    message.details.as_ref(),
-                    &message.blocks,
-                    &message.role,
-                );
-                // An unproven content envelope owns the entire payload once.
-                if metadata.owns_payload {
-                    contents = std::mem::take(&mut metadata.contents);
+                let owns_payload = message.coverage.owns_payload();
+                // Distinct metadata remains inspectable source data, but this
+                // compatibility view does not format invisible secondary JSON.
+                if owns_payload {
+                    contents = vec![Content::json(&message.raw)];
                 }
                 if let Some(error) = message.failure_message()
                     && !contents
@@ -611,6 +656,18 @@ impl Presentation {
                     };
                     info.state = Some(state);
                     info.error |= state == ActivityState::Failed;
+                    if !owns_payload && !message.coverage.additional().is_empty() {
+                        info.sections.push(DetailSection {
+                            kind: SectionKind::Source,
+                            sources: vec![],
+                            contents: message
+                                .coverage
+                                .additional()
+                                .iter()
+                                .map(Content::json)
+                                .collect(),
+                        });
+                    }
                     if message.role == MessageRole::BashExecution {
                         info.label = Some("bash".into());
                         if let Some(command) = message
@@ -640,9 +697,7 @@ impl Presentation {
                     .map(BlockIdentity::of)
                     .unwrap_or(BlockIdentity::Unknown);
                 let mut atom = self.atom(Some(index), None, 0, body, op, identity);
-                if message.blocks.is_empty()
-                    && message.failure_message().is_none()
-                    && !metadata.owns_payload
+                if message.blocks.is_empty() && message.failure_message().is_none() && !owns_payload
                 {
                     atom.visible = false;
                     atom.operation = Operation::Boundary;
@@ -655,10 +710,36 @@ impl Presentation {
                     .collect();
                 if let DisplayBody::Information(info) = &mut atom.row.body {
                     for section in &mut info.sections {
-                        section.sources = atom.row.sources.clone();
+                        if section.kind != SectionKind::Source
+                            && !(message.role == MessageRole::BashExecution
+                                && section.kind == SectionKind::Input)
+                        {
+                            section.sources = atom.row.sources.clone();
+                        }
                     }
                 }
                 return vec![atom];
+            }
+            // An adapter-declared unproven ordinary envelope must remain
+            // inspectable too. Never recover this fact by reading its JSON keys.
+            if message.coverage.owns_payload()
+                && matches!(message.role, MessageRole::User | MessageRole::Assistant)
+            {
+                return vec![self.atom(
+                    Some(index),
+                    None,
+                    0,
+                    Self::info(
+                        InformationKind::Raw,
+                        None,
+                        String::new(),
+                        vec![Content::json(&message.raw)],
+                        SectionKind::Detail,
+                        true,
+                    ),
+                    Operation::Boundary,
+                    BlockIdentity::Unknown,
+                )];
             }
             // Text and image blocks share one user bubble and source mapping.
             if message.role == MessageRole::User
@@ -673,7 +754,10 @@ impl Presentation {
                     0,
                     DisplayBody::Prose {
                         role: message.role.clone(),
-                        blocks: super::skill::user_prose_blocks(&message.blocks),
+                        blocks: super::skill::user_prose_blocks(
+                            &message.blocks,
+                            message.command.as_deref(),
+                        ),
                     },
                     Operation::Boundary,
                     message
@@ -696,7 +780,16 @@ impl Presentation {
                 .iter()
                 .enumerate()
                 .map(|(position, block)| {
-                    self.block(block, &message.role, Some(index), None, position)
+                    self.block(
+                        block,
+                        &message.role,
+                        Some(index),
+                        None,
+                        position,
+                        (position == 0)
+                            .then(|| message.command.as_deref())
+                            .flatten(),
+                    )
                 })
                 .collect();
             if message.role != MessageRole::Assistant {
@@ -755,13 +848,7 @@ impl Presentation {
             }
             // An unproven content envelope owns the entire payload once; its
             // distinct metadata is not rendered as a second section.
-            let metadata = content::metadata(
-                &message.raw,
-                message.details.as_ref(),
-                &message.blocks,
-                &message.role,
-            );
-            if metadata.owns_payload
+            if message.coverage.owns_payload()
                 || (message.blocks.is_empty()
                     && matches!(message.role, MessageRole::Unknown(_))
                     && !message.raw.is_null())
@@ -1006,7 +1093,9 @@ impl Presentation {
             }
             Self::remap(&mut atoms, index);
             self.committed.push(CachedItem {
-                value: Rc::new(item.clone()),
+                value: matching
+                    .filter(|index| old[*index].value.as_ref() == item)
+                    .map_or_else(|| Rc::new(item.clone()), |index| old[index].value.clone()),
                 atoms,
             });
         }
@@ -1087,7 +1176,7 @@ impl Presentation {
                 return;
             }
             for (position, block) in &stream.blocks {
-                let mut atom = self.block(block, &role, None, epoch.map(|e| e.0), *position);
+                let mut atom = self.block(block, &role, None, epoch.map(|e| e.0), *position, None);
                 if role != MessageRole::Assistant {
                     atom.operation = Operation::Boundary;
                 }
@@ -1202,6 +1291,7 @@ impl Presentation {
                     .all(|(call, result)| !may_form(call, result)))
         {
             let mut changed = vec![];
+            let mut refresh_stream_states = false;
             if !placeholder {
                 for atom in &stream {
                     let Some(index) = self.stream_display.get(&atom.row.sources[0].key).copied()
@@ -1223,10 +1313,11 @@ impl Presentation {
                             Self::append_output(input, output);
                         }
                     }
-                    if let Some((_, id, settled)) = self
+                    let tool_row = self
                         .tool_rows
                         .iter()
-                        .find(|(row_index, _, _)| *row_index == index)
+                        .find(|(row_index, _, _)| *row_index == index);
+                    if let Some((_, id, settled)) = tool_row
                         && let DisplayBody::Information(info) = &mut row.body
                     {
                         info.state = Some(Self::tool_state(conversation, id, *settled));
@@ -1234,10 +1325,10 @@ impl Presentation {
                     if *current != row {
                         *current = row;
                         changed.push(index);
+                        refresh_stream_states |= tool_row.is_some();
                     }
                 }
             }
-            let refresh_stream_states = !changed.is_empty();
             self.refresh_tool_states(conversation, &mut changed, refresh_stream_states);
             changed.sort_unstable();
             changed.dedup();
@@ -1613,12 +1704,27 @@ impl Presentation {
         if !force && !self.tool_states_changed(conversation) {
             return;
         }
+        #[cfg(test)]
+        {
+            self.tool_state_refreshes += 1;
+        }
         self.observed_tool_states = tool_activities()
             .map(|(id, activity)| (id.clone(), activity.state))
             .collect();
-        self.observed_tool_outputs = tool_activities()
-            .map(|(id, activity)| (id.clone(), activity.latest.clone()))
-            .collect();
+        let mut outputs = HashMap::new();
+        for (_, id, settled) in &self.tool_rows {
+            if settled.is_none()
+                && Self::tool_state(conversation, id, *settled) == ActivityState::Running
+                && let Some(activity) = conversation.activities.get(id)
+            {
+                // Deferred call/result pairs may share an ID. Clone its latest
+                // only once, and never let a settled row mask a live consumer.
+                outputs
+                    .entry(id.clone())
+                    .or_insert_with(|| activity.latest.clone());
+            }
+        }
+        self.observed_tool_outputs = outputs;
         self.observed_tool_timings = conversation.tool_timings.cloned().unwrap_or_default();
         self.observed_phase = Some(conversation.phase.clone());
         for (index, id, settled) in &self.tool_rows {
@@ -1695,9 +1801,14 @@ impl Presentation {
             })
             || self.observed_phase.as_ref() != Some(conversation.phase)
             || self.observed_tool_states.len() != activities().count()
-            || activities().any(|(id, activity)| {
-                self.observed_tool_states.get(id) != Some(&activity.state)
-                    || self.observed_tool_outputs.get(id) != Some(&activity.latest)
+            || activities()
+                .any(|(id, activity)| self.observed_tool_states.get(id) != Some(&activity.state))
+            || self.observed_tool_outputs.iter().any(|(id, previous)| {
+                conversation
+                    .activities
+                    .get(id)
+                    .map(|activity| &activity.latest)
+                    != Some(previous)
             })
     }
 

@@ -7,6 +7,7 @@ use minipi_ui_text::TextDocument;
 #[derive(Clone, Default)]
 pub struct DocumentSlot(
     Rc<RefCell<Option<TextDocument>>>,
+    Rc<RefCell<ReadingPreferences>>,
     #[cfg(any(test, feature = "test-support"))]
     Rc<RefCell<Option<(gpui_kit::Pixels, gpui_kit::Hsla)>>>,
 );
@@ -25,7 +26,36 @@ impl PartialEq for DocumentSlot {
     }
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct ReadingPreferences {
+    pub original: bool,
+    pub wrap: bool,
+    pub expanded: bool,
+}
+
+/// Bridge a mounted key across source revisions, while the Content-owned
+/// snapshot keeps the preference alive when the virtual row is unmounted.
+pub(crate) fn mounted_reading(
+    id: String,
+    current: Rc<RefCell<ReadingPreferences>>,
+    window: &mut gpui_kit::Window,
+    cx: &mut gpui_kit::App,
+) -> Rc<RefCell<ReadingPreferences>> {
+    let initial = current.clone();
+    let mount = window.use_keyed_state(id, cx, move |_, _| initial);
+    let previous = mount.read(cx).clone();
+    if !Rc::ptr_eq(&previous, &current) {
+        *current.borrow_mut() = previous.borrow().clone();
+        let adopted = current.clone();
+        mount.update(cx, |owner, _| *owner = adopted);
+    }
+    current
+}
+
 impl DocumentSlot {
+    pub(crate) fn reading(&self) -> Rc<RefCell<ReadingPreferences>> {
+        self.1.clone()
+    }
     pub(crate) fn render_markdown(
         &self,
         document: TextDocument,
@@ -40,14 +70,14 @@ impl DocumentSlot {
             .into_any_element();
         #[cfg(any(test, feature = "test-support"))]
         {
-            *self.1.borrow_mut() = Some((typography.size, tokens.on_surface));
+            *self.2.borrow_mut() = Some((typography.size, tokens.on_surface));
         }
         element
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn rendered_style(&self) -> Option<(gpui_kit::Pixels, gpui_kit::Hsla)> {
-        *self.1.borrow()
+        *self.2.borrow()
     }
     #[cfg(any(test, feature = "test-support"))]
     pub fn prepared(&self) -> Option<TextDocument> {

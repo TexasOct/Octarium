@@ -56,11 +56,10 @@ fn long_navigation_labels_keep_icon_and_action_lanes_at_narrow_zoom(cx: &mut Tes
                 assert!(label.right() <= action.left());
                 assert!(action.right() <= px(280.));
             }
-            assert_eq!(
+            assert!(
                 window
-                    .find(format!("project-workspace-count-{}", project.as_str()))
-                    .label(),
-                Some("1")
+                    .try_find(format!("project-workspace-count-{}", project.as_str()))
+                    .is_none()
             );
         });
     }

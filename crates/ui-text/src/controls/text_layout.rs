@@ -75,6 +75,16 @@ fn ordinary_body_and_interface_controls_keep_their_ratio_at_both_zoom_levels(
             "zoom must never make a control label larger than body text"
         );
         assert!((control / font - 13. / 16.).abs() < 0.001);
+        let file_label = typography::FILE_TREE_LABEL.size.to_pixels(body.rem_size);
+        assert!(
+            (file_label / font - 13. / 14.).abs() < 0.001,
+            "file identities stay one size step below ordinary body text at every zoom"
+        );
+        let dock = typography::DOCK_TITLE.size.to_pixels(body.rem_size);
+        assert!(
+            (dock / font - 13. / 14.).abs() < 0.001,
+            "tab titles stay one size step quieter than ordinary body text"
+        );
         if let Some(family) = &family {
             assert_eq!(&body.text_style.font_family, family);
         } else {

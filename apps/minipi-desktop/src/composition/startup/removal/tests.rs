@@ -160,3 +160,70 @@ fn changed_target_is_refused_before_client_references_are_removed() {
     assert_eq!(resources.workspaces().workspaces.len(), 2);
     assert_eq!(resources.0.writer.metadata.snapshots.len(), 2);
 }
+
+#[test]
+fn logging_removal_result_keeps_original_operation_selected_effect_and_phase() {
+    let (_dir, mut resources) = fixture();
+    let logs = tempfile::tempdir().unwrap();
+    let guard = minipi_logging::start(
+        minipi_logging::LoggingOptions::new()
+            .with_directory(logs.path())
+            .unwrap()
+            .with_stderr(false),
+    )
+    .unwrap();
+    let logger = guard.logger();
+    let directory = logger.directory().unwrap().to_path_buf();
+    resources.0.metadata.logger = Some(logger.clone());
+    let mut request = NavigationRemoval {
+        authority: None,
+        workspaces: vec![
+            resources.0.writer.metadata.workspaces[&WorkspaceId::parse("first").unwrap()].clone(),
+        ],
+        project: None,
+    };
+    resources.capture_navigation_removal(&mut request).unwrap();
+    let context = minipi_logging::LogContext::new().with_reference(
+        minipi_logging::IdentityKind::Operation,
+        logger
+            .reference(
+                minipi_logging::IdentityKind::Operation,
+                None,
+                "PRIVATE_REMOVAL_SENTINEL",
+            )
+            .unwrap(),
+    );
+    minipi_logging::LogScope::new(logger.clone(), context.clone())
+        .run(|| {
+            resources.remove_navigation_captured(&request, Instant::now() + Duration::from_secs(5))
+        })
+        .unwrap();
+    assert_eq!(logger.health().invalid_fields(), 0);
+    assert!(guard.shutdown(Duration::from_millis(500)).is_completed());
+    let mut records = Vec::new();
+    for entry in std::fs::read_dir(directory).unwrap().flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|e| e == "log" || e == "jsonl") {
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert!(!text.contains("PRIVATE_"));
+            if path.extension().unwrap() == "jsonl" {
+                records.extend(
+                    text.lines()
+                        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+                );
+            }
+        }
+    }
+    let removed: Vec<_> = records
+        .iter()
+        .filter(|r| r["event"] == "workspace.removal.completed")
+        .collect();
+    assert_eq!(removed.len(), 1);
+    assert_eq!(
+        removed[0]["context"],
+        serde_json::to_value(context).unwrap()
+    );
+    assert_eq!(removed[0]["fields"]["selected"], true);
+    assert_eq!(removed[0]["fields"]["phase"], "completed");
+    assert_eq!(removed[0]["fields"]["effect"], "confirmed");
+}

@@ -15,11 +15,18 @@ AC-B1–AC-B5 均通过**，见 [已归档 PRD](../../.archive/10-04-extract-bac
 [`.archive/`](../../.archive/README.md)，具体验收状态以归档记录为准。
 活动计划仍保留在本目录。研究资料按用户指定的排除范围处理，不自动恢复。
 
+新增内存专项：[内存优化测量与方案选择](memory-optimization/plan.md)（独立 worktree 推进；W1 基线已记录，第一批局部 UI 热点修复已开始，后端共享方案仍待选型）。
+
 新增发行规划：[桌面三平台打包与发行方案](desktop-distribution/design.md)（提案，尚未实施）。
 
-新增日志设计：[统一客户端日志库](unified-client-logging/design.md)（提案，尚未实施）。
-覆盖可读格式、分级过滤、安全关联字段、非阻塞落盘与轮转、丢失观测和现有诊断迁移；
-远端仅预留身份与进程归属，不引入日志上传或远端链路。
+统一日志：[设计历史](unified-client-logging/design.md)、
+[已确认决策与实施记录](unified-client-logging/implementation.md)、
+[埋点清单](unified-client-logging/instrumentation.md)、
+[范围内交付与开放门禁](unified-client-logging/delivery.md)。
+独立 [minipi-logging 库](../../crates/logging/README.md)与客户端/业务埋点已接入，
+宏/作用域、终端高亮、限时诊断及本地存储在已审查范围内通过独立复核；整产品测试、
+安装后原生验收与原 index 门禁仍有开放项，不能据此合并或发布。旧 `minipi.runtime`
+无分级输出保持移除，文本与 JSONL 同时保存；不引入自动上传或远端链路。
 
 Session UI 拆分已按用户要求归档，见
 [Session UI 拆分实施记录](../../.archive/session-ui-split/implementation.md)。
@@ -52,7 +59,7 @@ P1–P5 仍未勾选；本地图片、相对链接、模式持久化及 native �
 | 文件语言高亮、效果预览与 Git 追踪 | 规划中 | — | [需求](10-12-file-preview-git/prd.md) |
 | 共享草稿的 Markdown 与 Mermaid 文件预览 | 规划中；现按用户要求归档，剩余验收开放 | 文件预览与 Git | [归档需求](../../.archive/10-12-file-preview-rendering/prd.md) |
 | Git 只读追踪与修改范围展示 | 规划中 | 文件预览与 Git | [需求](10-12-git-readonly-tracking/prd.md) |
-| 可扩展信息正文与 Pi 协议适配 | 规划中 | — | [需求](10-15-extensible-information-bodies/prd.md) |
+| 可扩展信息正文与 Pi 协议适配 | 进行中；首批原生阅读／coverage 已验证，完整验收开放 | — | [需求](10-15-extensible-information-bodies/prd.md) · [实施记录](10-15-extensible-information-bodies/native-implementation.md) |
 | 简化子代理详情并打开子 Stream | 进行中 | — | [需求](10-16-subagent-stream-window/prd.md) |
 | 主会话停滞、连续 aborted 与运行中消息可见性 | 规划中；现按用户要求行政归档，未判定修复或验收通过 | — | [归档需求](../../.archive/10-17-session-abort-message-visibility/prd.md) |
 

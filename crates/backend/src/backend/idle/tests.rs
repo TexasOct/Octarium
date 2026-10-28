@@ -703,6 +703,7 @@ fn real_settings_and_queue_operations_clear_old_settlement_and_keep_original_han
         };
         let raw = serde_json::json!({"type":"response","id":issued.1,"command":issued.2["type"],"success":true,"data":data});
         h.trace.lock().unwrap().events.push_back(RuntimeEvent {
+            observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
             session_id: key.session.clone(),
             generation: 41,
             kind: RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
@@ -878,6 +879,7 @@ fn actual_pending_dialog_even_expired_and_live_activity_block_and_do_not_quietly
             serde_json::json!({"type":"tool_execution_start","toolCallId":"held-tool","toolName":"bash","args":{}})
         };
         h.trace.lock().unwrap().events.push_back(RuntimeEvent {
+            observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
             session_id: key.session.clone(),
             generation: 41,
             kind: RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
@@ -1314,6 +1316,7 @@ fn real_settings_failure_precedes_due_idle_and_refuses_prompt_without_restart() 
         let request = issued(&h, "set_thinking_level");
         if !unknown {
             h.trace.lock().unwrap().events.push_back(RuntimeEvent {
+                observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
                 session_id: key.session.clone(),
                 generation: 41,
                 kind: RuntimeEventKind::Record(crate::pi::protocol::decode_record(
@@ -1331,6 +1334,7 @@ fn real_settings_failure_precedes_due_idle_and_refuses_prompt_without_restart() 
             ))
         };
         h.trace.lock().unwrap().events.push_back(RuntimeEvent {
+            observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
             session_id: key.session.clone(),
             generation: 41,
             kind,
@@ -1777,6 +1781,7 @@ fn repair_history(h: &mut Harness, key: &SessionKey) {
         "message":{"role":"user","content":"retained history"}
     }));
     h.trace.lock().unwrap().events.push_back(RuntimeEvent {
+        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
         session_id: key.session.clone(),
         generation: 41,
         kind: RuntimeEventKind::Record(record),

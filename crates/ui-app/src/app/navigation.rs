@@ -147,10 +147,17 @@ where
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if matches!(intent, NavigationIntent::OpenSearch) {
+            self.open_workspace_search(window, cx);
+            return;
+        }
+        self.pending_search = None;
         if self.closing || self.removal.is_some() || self.native_close.is_some() {
+            self.log_navigation_disposition("busy");
             return;
         }
         if self.switching {
+            self.log_navigation_disposition("busy");
             // Keep the latest explicit selection; every other mutation waits for its original
             // owner.
             if matches!(intent, NavigationIntent::SelectWorkspace(_)) {
@@ -163,6 +170,7 @@ where
                 self.request_removal(intent, cx);
                 return;
             }
+            NavigationIntent::OpenSearch => return,
             NavigationIntent::RenameProject(_)
             | NavigationIntent::RenameWorkspace(_)
             | NavigationIntent::CancelRename(_) => return,
@@ -180,6 +188,7 @@ where
                     .and_then(|r| r.selected_binding())
                     .is_some_and(|(current, _)| current == &id)
                 {
+                    self.log_navigation_disposition("no_op");
                     return;
                 }
                 if self
@@ -230,7 +239,7 @@ where
                                 window,
                                 cx,
                             ),
-                            Ok(Ok(_)) => {}
+                            Ok(Ok(_)) => root.log_navigation_disposition("picker_cancelled"),
                             Ok(Err(error)) => root.navigation_error(error.to_string(), cx),
                             Err(error) => root.navigation_error(error.to_string(), cx),
                         }
@@ -241,6 +250,14 @@ where
             }
         };
         self.run_navigation(operation, window, cx);
+    }
+    fn log_navigation_disposition(&mut self, disposition: &'static str) {
+        let context = self.evidence.operation();
+        if let Some(logger) = &self.evidence.logger {
+            logger.emit(&crate::instrumentation::SWITCH_DISPOSITION, &context, |f| {
+                f.label("disposition", disposition);
+            });
+        }
     }
     fn navigation_error(&mut self, error: String, cx: &mut Context<Self>) {
         self.shell.update(cx, |shell, cx| {
@@ -253,9 +270,34 @@ where
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let started = std::time::Instant::now();
+        let context = self.evidence.operation();
+        let kind = match &operation {
+            NavigationOperation::Select(_) => "select",
+            NavigationOperation::AddProject(_) => "add_project",
+            NavigationOperation::NewWorkspace(_) => "new_workspace",
+            NavigationOperation::Rename { .. } => "rename",
+        };
         self.navigation_serial = self.navigation_serial.wrapping_add(1);
         let capture = self.selected_capture(cx);
         let previous = capture.as_ref().map(|c| c.layout.workspace.clone());
+        let from_scope = self.selected.as_ref().and_then(|features| {
+            features
+                .sessions
+                .read()
+                .typed_client_scope()
+                .map(|(workspace, _)| workspace.clone())
+        });
+        let requested_workspace = match &operation {
+            NavigationOperation::Select(id) => Some(id.clone()),
+            _ => None,
+        };
+        let requested_scope = requested_workspace.as_ref().and_then(|id| {
+            from_scope.as_ref().map(|from| minipi_api::WorkspaceKey {
+                backend: from.backend.clone(),
+                workspace: id.clone(),
+            })
+        });
         let rename = match &operation {
             NavigationOperation::Rename { target, .. } => self
                 .navigator
@@ -275,16 +317,32 @@ where
             retire: R::retire,
             terminals: std::mem::take(&mut owner.terminals),
         };
+        if let Some(logger) = &self.evidence.logger {
+            logger.emit(&crate::instrumentation::SWITCH_REQUESTED, &context, |f| {
+                f.label("kind", kind);
+                f.label("phase", "admitted");
+            });
+        }
         self.switching = true;
         self.sync_navigation_busy(cx);
         let identity = self.navigation_owner.clone();
+        let navigation_scope = self
+            .evidence
+            .logger
+            .as_ref()
+            .map(|logger| minipi_logging::LogScope::new(logger.clone(), context.clone()));
         let job = cx.background_executor().spawn(async move {
             let resources = bundle.resources.as_mut().unwrap();
             let result = (|| {
                 if let Some(capture) = capture {
                     resources.schedule_workspace_capture(capture)?;
                 }
-                resources.navigate(operation)
+                let navigate = || resources.navigate(operation);
+                if let Some(scope) = navigation_scope {
+                    scope.run(navigate)
+                } else {
+                    navigate()
+                }
             })();
             (bundle, result)
         });
@@ -306,7 +364,103 @@ where
                 root.sync_navigation_busy(cx);
                 root.hydrate_navigator(cx);
                 let acquired = result.is_ok();
+                let target = root
+                    .startup
+                    .as_ref()
+                    .and_then(|p| p.resources())
+                    .and_then(|o| o.resources.as_ref())
+                    .and_then(|r| r.selected_binding())
+                    .map(|(id, _)| id.clone());
+                let resident_hit = target
+                    .as_ref()
+                    .is_some_and(|id| root.residents.contains_key(id));
                 let result = result.and_then(|_| root.mount_navigation_selection(window, cx));
+                let current = root.selected.as_ref().and_then(|f| {
+                    f.sessions
+                        .read()
+                        .typed_client_scope()
+                        .map(|(key, _)| key.workspace.clone())
+                });
+                let published_scope = root.selected.as_ref().and_then(|features| {
+                    features
+                        .sessions
+                        .read()
+                        .typed_client_scope()
+                        .map(|(workspace, _)| workspace.clone())
+                });
+                let to_scope = if result.is_err() {
+                    requested_scope.clone().or_else(|| {
+                        target
+                            .as_ref()
+                            .filter(|target| Some(*target) != previous.as_ref())
+                            .and_then(|id| {
+                                from_scope.as_ref().map(|from| minipi_api::WorkspaceKey {
+                                    backend: from.backend.clone(),
+                                    workspace: id.clone(),
+                                })
+                            })
+                    })
+                } else {
+                    published_scope
+                };
+                if (result.is_err() || current != previous)
+                    && let Some(logger) = &root.evidence.logger
+                {
+                    logger.emit(
+                        if result.is_ok() {
+                            &crate::instrumentation::SWITCH_COMPLETED
+                        } else {
+                            &crate::instrumentation::SWITCH_FAILED
+                        },
+                        &context,
+                        |f| {
+                            f.label("kind", kind);
+                            f.label(
+                                "phase",
+                                if !acquired {
+                                    "acquire"
+                                } else if result.is_err() {
+                                    "mount"
+                                } else {
+                                    "published"
+                                },
+                            );
+                            f.boolean("resident_hit", resident_hit);
+                            f.unsigned(
+                                "duration_ms",
+                                started.elapsed().as_millis().min(u64::MAX as u128) as u64,
+                            );
+                            if let Some(reference) = from_scope.as_ref().and_then(|key| {
+                                let backend = logger.reference(
+                                    minipi_logging::IdentityKind::Service,
+                                    None,
+                                    key.backend.as_str(),
+                                );
+                                logger.reference(
+                                    minipi_logging::IdentityKind::Workspace,
+                                    backend.as_ref(),
+                                    key.workspace.as_str(),
+                                )
+                            }) {
+                                f.reference("from_workspace_ref", &reference);
+                            }
+                            if let Some(reference) = to_scope.as_ref().and_then(|key| {
+                                let backend = logger.reference(
+                                    minipi_logging::IdentityKind::Service,
+                                    None,
+                                    key.backend.as_str(),
+                                );
+                                logger.reference(
+                                    minipi_logging::IdentityKind::Workspace,
+                                    backend.as_ref(),
+                                    key.workspace.as_str(),
+                                )
+                            }) {
+                                f.reference("to_workspace_ref", &reference);
+                            }
+                        },
+                    );
+                }
                 if acquired && result.is_err() && root.queued_navigation.is_none() {
                     // Construction is fallible. Restore the original foreground binding
                     // before allowing its retained UI to admit more scoped work.
@@ -326,6 +480,8 @@ where
                 }
                 if let Some(next) = root.queued_navigation.take() {
                     root.request_navigation(next, window, cx);
+                } else {
+                    root.complete_search(window, cx);
                 }
                 cx.notify();
             });

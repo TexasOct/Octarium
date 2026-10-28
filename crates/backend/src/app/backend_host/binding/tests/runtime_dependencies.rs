@@ -544,6 +544,7 @@ fn boxed_delegate_preserves_every_payload_wake_receipt_and_error_category() {
     struct DelegateTrace {
         calls: Vec<String>,
         error: Option<RuntimeCommandError>,
+        observation: Option<minipi_pi::instrumentation::RuntimeObservation>,
     }
     struct Delegate(Arc<Mutex<DelegateTrace>>);
     impl RuntimeAdapter for Delegate {
@@ -613,7 +614,10 @@ fn boxed_delegate_preserves_every_payload_wake_receipt_and_error_category() {
         }
         fn poll(&mut self) -> Vec<RuntimeEvent> {
             self.0.lock().unwrap().calls.push("poll".into());
+            let observation = minipi_pi::instrumentation::RuntimeObservation::synthetic();
+            self.0.lock().unwrap().observation = Some(observation.clone());
             vec![RuntimeEvent {
+                observation,
                 session_id: SessionId("delegate".into()),
                 generation: 73,
                 kind: RuntimeEventKind::Stderr("verbatim".into()),
@@ -705,6 +709,7 @@ fn boxed_delegate_preserves_every_payload_wake_receipt_and_error_category() {
     assert_eq!(
         adapter.poll(),
         [RuntimeEvent {
+            observation: trace.lock().unwrap().observation.clone().unwrap(),
             session_id: id.clone(),
             generation: 73,
             kind: RuntimeEventKind::Stderr("verbatim".into())

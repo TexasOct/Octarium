@@ -38,6 +38,7 @@ MiniPi 是面向本地 Pi 会话的桌面工作区。会话阅读与输入是主
 | 主题应用 | [apply.rs](crates/ui-theme/src/apply.rs) | 沿用已有主题注册、模式切换与刷新路径 |
 | 颜色角色、间距、圆角、文字和尺寸 | [ui-theme/src/lib.rs](crates/ui-theme/src/lib.rs) | 公共视觉角色与数值的来源 |
 | 字体选择和继承 | [fonts.rs](crates/ui-theme/src/fonts.rs) | 保留 UI、Terminal、File 的偏好与继承关系 |
+| 产品图标族 | [icons.rs](crates/ui-theme/src/icons.rs) 与 [resources/icons](crates/ui-theme/resources/icons) | 24 网格、1.65 描边的统一轮廓图标；在可执行边界作为 asset source 安装，不逐个视图替换 |
 | 重复控件的样式 | [ui-component/src](crates/ui-component/src) | 返回标准控件，集中定义共同表现 |
 | 页面结构与响应式布局 | 各功能 crate 的视图 | 决定分栏、内容宽度、局部间距和滚动区域 |
 | 状态、命令与副作用 | 原有功能或服务所有者 | 不转移到样式 helper 中 |
@@ -72,8 +73,10 @@ MiniPi 是面向本地 Pi 会话的桌面工作区。会话阅读与输入是主
 缺少重复使用的颜色角色时，在主题层增加语义角色。语法高亮、图片和颜色数据
 沿用其数据所有者，不强制映射为界面色。
 
-Quiet 通过浅深两套不透明底色与细分隔线表达层级，不新增模糊、渐变或装饰投影；
-modal scrim 可透明。Kit 0.7 无公开换肤 seam 的内部阴影/动画例外见
+Quiet 通过浅深两套不透明底色与细分隔线表达层级，不新增毛玻璃、装饰渐变或投影；
+modal scrim 可透明。Dock 关闭按钮可在 hover / 键盘聚焦时使用局部标题渐隐遮罩：
+短前缘从透明过渡到 raised 实底，`×` 下方完全遮住文字，不改变标签宽度、省略方式
+或关闭命中区；这不是透明表面或背景模糊。Kit 0.7 无公开换肤 seam 的内部阴影/动画例外见
 [样式指南](docs/spec/ui/ui-style-system.md#kit-07-boundaries)，不为消除它们 patch 依赖。
 保留原有八个持久化 preset 的身份、primary 与 seed；不持久化 preview 的临时自定义
 accent。状态色独立于强调色。普通元信息保持普通文字，Badge 只用于有扫描价值的
@@ -94,6 +97,7 @@ accent。状态色独立于强调色。普通元信息保持普通文字，Badge
 | 正文 | `BODY_SMALL` 12/18、`BODY_MEDIUM` 14/20 | 辅助正文与主要阅读内容 |
 | 标题 | `TITLE_SMALL` 14/20、`TITLE_MEDIUM` 16/24 | 局部标题和章节标题 |
 | 公共尺寸 | `VALUE_CONTROL_HEIGHT`、`PANE_HEADER_HEIGHT` 及其他 `sizing` 角色 | 按职责引用，不能仅因当前同为 40 而相互替代 |
+| 图标 | 24 单位网格、1.65 描边、圆角端点与连接 | 全产品一套轮廓图标族；图形取自 preview 与 Lucide 两套现成绘制，不手工近似；Kit 仍拥有图标名称与行为，Files 树保留 Atom Material 文件类型图标 |
 
 表内尺寸单位为当前逻辑像素，文字格式为字号/行高。字重独立设置。
 新文字同时选择字号与行高；迁移已有样式时，不应顺便改变原来继承的行高。
@@ -117,7 +121,7 @@ GPUI 中圆角父级不自动裁切子背景。裁切方案不得隐藏键盘焦
 | `controls::selection_tile` | 模式预览和色板选择面的中性表面、状态边框与选中语义 | 内容、预览尺寸、标签和偏好提交 |
 | [controls::icon_action](crates/ui-component/src/controls.rs) | 紧凑 ghost 图标按钮、当前语言的 tooltip 与可访问名称 | 稳定 ID、图标、禁用/选中状态与回调 |
 | `controls::compact_outline` | 紧凑 outline 按钮 | 标签、状态和命令 |
-| [input::input、input::textarea](crates/ui-component/src/input.rs) | Quiet 字段圆角目标；无 cx 的 API 保留，动态底色限制见样式指南 | 输入实体、草稿、校验、readonly/禁用和专用透明布局 |
+| [input::input、input::textarea](crates/ui-component/src/input.rs) | Quiet 字段圆角；单行框移除重复的垂直 frame padding，由编辑器居中并保留完整字形高度；无 cx 的 API 保留，动态底色限制见样式指南 | 输入实体、草稿、校验、readonly/禁用和专用透明布局 |
 | [overlay](crates/ui-component/src/overlay.rs) | Tooltip、HoverCard、Popover 的统一浮层边界与 Kit 主题表面 | 内容、触发器、展开状态、焦点与关闭 |
 | [menu](crates/ui-component/src/menu.rs) | 有界、可滚动的 PopupMenu、DropdownMenu 和 ContextMenu | 菜单项、快捷键、命令可用性、锚点与展开回调 |
 | [selector::select](crates/ui-component/src/selector.rs) | 公共 Select 外框、内边距、圆角和语义颜色 | 保留的 `SelectState`、选项、当前值和提交行为 |
@@ -226,7 +230,7 @@ Escape 关闭最上层可关闭表面，焦点回到触发器或下一个合理�
 
 更细的实现边界见 [UI module guidelines](docs/spec/ui/ui-module-guidelines.md)
 与 [UI component foundations](docs/spec/ui/ui-component-foundations-contract.md)。
-最新 [Quiet preview](docs/previews/visual-languages-20261025/README.md) 为只读视觉参考，
+最新 [Quiet preview](docs/previews/README.md) 为单一工作区的只读视觉参考，
 不等同于原生实现或验收。首波仅统一主题与共享配方，不重做 Shell、布局、会话结构、
 Composer、文件或子代理页面；字体 fallback、rem 与 zoom 路径保持不变。
 历史验收只适用于原范围；当前源码、有效契约和本次验证证据决定实际结论。

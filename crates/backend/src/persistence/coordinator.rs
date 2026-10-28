@@ -45,7 +45,37 @@ enum WorkerCommand {
     Shutdown(Sender<Result<u64, String>>),
 }
 
+#[derive(Clone)]
+pub(super) struct WriterEvidence {
+    pub(super) logger: Option<minipi_logging::Logger>,
+    owner: u64,
+    persisted_revision: u64,
+}
+impl Default for WriterEvidence {
+    fn default() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Self {
+            logger: None,
+            owner: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            persisted_revision: 0,
+        }
+    }
+}
+impl WriterEvidence {
+    pub(super) fn context(&self, logger: &minipi_logging::Logger) -> minipi_logging::LogContext {
+        let reference = logger
+            .reference(
+                minipi_logging::IdentityKind::Operation,
+                None,
+                &format!("preference-writer:{}", self.owner),
+            )
+            .expect("bounded writer");
+        minipi_logging::LogContext::new()
+            .with_reference(minipi_logging::IdentityKind::Operation, reference)
+    }
+}
 pub struct PersistenceCoordinator {
+    logger: std::sync::Arc<std::sync::Mutex<WriterEvidence>>,
     commands: Option<Sender<WorkerCommand>>,
     events: Receiver<PersistenceEvent>,
     worker: Option<JoinHandle<()>>,
@@ -69,6 +99,9 @@ pub enum PersistenceFinalizeOutcome {
 }
 
 impl PersistenceCoordinator {
+    pub fn set_logger(&mut self, logger: Option<minipi_logging::Logger>) {
+        self.logger.lock().unwrap_or_else(|p| p.into_inner()).logger = logger;
+    }
     /// Transfer the original writer and any already-issued shutdown to one
     /// nonblocking owner. The caller's absolute deadline is never renewed.
     pub fn begin_finalization(mut self, deadline: Instant) -> super::PersistenceFinalization {
@@ -84,14 +117,22 @@ impl PersistenceCoordinator {
             }
         }
         self.commands = None;
-        super::PersistenceFinalization(super::finalization::WriterRetirement::new(
-            self.worker.take(),
-            self.shutdown_reply.take(),
-            self.shutdown_result.take(),
-            deadline,
-            self.next_revision.saturating_sub(1),
-            "persistence",
-        ))
+        super::PersistenceFinalization(
+            super::finalization::WriterRetirement::new(
+                self.worker.take(),
+                self.shutdown_reply.take(),
+                self.shutdown_result.take(),
+                deadline,
+                self.next_revision.saturating_sub(1),
+                "persistence",
+            )
+            .with_writer_evidence(
+                self.logger
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .clone(),
+            ),
+        )
     }
 
     pub fn new(store: UiMetadataStore) -> Self {
@@ -99,13 +140,19 @@ impl PersistenceCoordinator {
     }
 
     pub fn with_debounce(store: UiMetadataStore, debounce: Duration) -> Self {
+        let logger = std::sync::Arc::new(std::sync::Mutex::new(WriterEvidence::default()));
+        let worker_logger = logger.clone();
         let (command_tx, command_rx) = mpsc::channel();
         let (event_tx, event_rx) = mpsc::channel();
         let worker = thread::Builder::new()
             .name("minipi-ui-persistence".into())
-            .spawn(move || persistence_worker(store, debounce, command_rx, event_tx))
+            .spawn(move || {
+                drop(worker_logger);
+                persistence_worker(store, debounce, command_rx, event_tx)
+            })
             .expect("persistence worker thread must start");
         Self {
+            logger,
             commands: Some(command_tx),
             events: event_rx,
             worker: Some(worker),
@@ -253,10 +300,8 @@ impl PersistenceCoordinator {
 
 impl Drop for PersistenceCoordinator {
     fn drop(&mut self) {
-        if self.worker.is_some()
-            && let Err(error) = self.shutdown(DEFAULT_PERSISTENCE_SHUTDOWN_TIMEOUT)
-        {
-            eprintln!("Could not finish saving GUI metadata during shutdown: {error}");
+        if self.worker.is_some() {
+            let _ = self.shutdown(DEFAULT_PERSISTENCE_SHUTDOWN_TIMEOUT);
         }
     }
 }
@@ -393,6 +438,7 @@ enum ClientPreferenceCommand {
 /// every encode/write/fsync/rename runs on the worker thread rather than the
 /// GPUI thread.
 pub struct ClientPreferenceCoordinator {
+    logger: std::sync::Arc<std::sync::Mutex<WriterEvidence>>,
     commands: Option<Sender<ClientPreferenceCommand>>,
     events: Receiver<PersistenceEvent>,
     worker: Option<JoinHandle<()>>,
@@ -478,6 +524,40 @@ impl ClientFlushReceipt {
 }
 
 impl ClientPreferenceCoordinator {
+    /// Memory-only admitted/receipt state, not a new persistence request.
+    pub fn log_diagnostic_snapshot(
+        &self,
+        logger: &minipi_logging::Logger,
+        context: &minipi_logging::LogContext,
+    ) {
+        let evidence = self
+            .logger
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        logger.emit(&super::instrumentation::WRITER_SNAPSHOT, context, |f| {
+            f.unsigned("admitted_revision", self.next_revision.saturating_sub(1));
+            f.unsigned("persisted_revision", evidence.persisted_revision);
+            f.boolean(
+                "pending",
+                self.next_revision.saturating_sub(1) > evidence.persisted_revision,
+            );
+            f.label(
+                "retirement_phase",
+                if self.shutdown_result.is_some() {
+                    "terminal"
+                } else if self.shutdown_reply.is_some() || self.commands.is_none() {
+                    "retiring"
+                } else {
+                    "active"
+                },
+            );
+        });
+    }
+
+    pub fn set_logger(&mut self, logger: Option<minipi_logging::Logger>) {
+        self.logger.lock().unwrap_or_else(|p| p.into_inner()).logger = logger;
+    }
     /// FIFO, single execution, separate exact outcome. Never joins the retryable
     /// legacy/coalesced patch; later flushes cannot erase or replay this result.
     pub fn schedule_captured_workspace_removal(
@@ -526,14 +606,22 @@ impl ClientPreferenceCoordinator {
             }
         }
         self.commands = None;
-        super::ClientPreferenceFinalization(super::finalization::WriterRetirement::new(
-            self.worker.take(),
-            self.shutdown_reply.take(),
-            self.shutdown_result.take(),
-            deadline,
-            self.next_revision.saturating_sub(1),
-            "client preference",
-        ))
+        super::ClientPreferenceFinalization(
+            super::finalization::WriterRetirement::new(
+                self.worker.take(),
+                self.shutdown_reply.take(),
+                self.shutdown_result.take(),
+                deadline,
+                self.next_revision.saturating_sub(1),
+                "client preference",
+            )
+            .with_writer_evidence(
+                self.logger
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .clone(),
+            ),
+        )
     }
 
     pub fn schedule_workspace_removal(
@@ -600,13 +688,18 @@ impl ClientPreferenceCoordinator {
     }
 
     pub fn with_debounce(store: ClientPreferenceStore, debounce: Duration) -> Self {
+        let logger = std::sync::Arc::new(std::sync::Mutex::new(WriterEvidence::default()));
+        let worker_logger = logger.clone();
         let (command_tx, command_rx) = mpsc::channel();
         let (event_tx, event_rx) = mpsc::channel();
         let worker = thread::Builder::new()
             .name("minipi-client-preference".into())
-            .spawn(move || client_preference_worker(store, debounce, command_rx, event_tx))
+            .spawn(move || {
+                client_preference_worker(store, debounce, command_rx, event_tx, worker_logger)
+            })
             .expect("client preference worker thread must start");
         Self {
+            logger,
             commands: Some(command_tx),
             events: event_rx,
             worker: Some(worker),
@@ -814,10 +907,8 @@ impl ClientPreferenceCoordinator {
 
 impl Drop for ClientPreferenceCoordinator {
     fn drop(&mut self) {
-        if self.worker.is_some()
-            && let Err(error) = self.shutdown(DEFAULT_PERSISTENCE_SHUTDOWN_TIMEOUT)
-        {
-            eprintln!("Could not finish saving client preferences during shutdown: {error}");
+        if self.worker.is_some() {
+            let _ = self.shutdown(DEFAULT_PERSISTENCE_SHUTDOWN_TIMEOUT);
         }
     }
 }
@@ -827,6 +918,7 @@ fn client_preference_worker(
     debounce: Duration,
     commands: Receiver<ClientPreferenceCommand>,
     events: Sender<PersistenceEvent>,
+    logger: std::sync::Arc<std::sync::Mutex<WriterEvidence>>,
 ) {
     let mut pending: Option<(u64, ClientStateUpdate)> = None;
     let mut last_persisted = 0;
@@ -852,17 +944,26 @@ fn client_preference_worker(
                 // Preserve earlier ordinary patch ordering. This removal itself
                 // is not retained in pending on any failure and cannot replay.
                 deadline = None;
-                let result =
-                    persist_client_preferences(&store, &events, &mut pending, &mut last_persisted)
-                        .map_err(|error| super::ClientRemovalFailure {
-                            error,
-                            effect_uncertain: false,
-                        })
-                        .and_then(|_| store.apply_captured_removal(&removal))
-                        .map(|()| {
-                            last_persisted = revision;
-                            revision
-                        });
+                let result = persist_client_preferences(
+                    &store,
+                    &events,
+                    &mut pending,
+                    &mut last_persisted,
+                    &logger,
+                )
+                .map_err(|error| super::ClientRemovalFailure {
+                    error,
+                    effect_uncertain: false,
+                })
+                .and_then(|_| store.apply_captured_removal(&removal))
+                .map(|()| {
+                    last_persisted = revision;
+                    logger
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .persisted_revision = revision;
+                    revision
+                });
                 let _ = reply.send(result);
             }
             Some(ClientPreferenceCommand::ScheduleWorkspaceRemoval { revision, removal }) => {
@@ -937,20 +1038,35 @@ fn client_preference_worker(
             }
             Some(ClientPreferenceCommand::Flush(reply)) => {
                 deadline = None;
-                let result =
-                    persist_client_preferences(&store, &events, &mut pending, &mut last_persisted);
+                let result = persist_client_preferences(
+                    &store,
+                    &events,
+                    &mut pending,
+                    &mut last_persisted,
+                    &logger,
+                );
                 let _ = reply.send(result);
             }
             Some(ClientPreferenceCommand::Shutdown(reply)) => {
-                let result =
-                    persist_client_preferences(&store, &events, &mut pending, &mut last_persisted);
+                let result = persist_client_preferences(
+                    &store,
+                    &events,
+                    &mut pending,
+                    &mut last_persisted,
+                    &logger,
+                );
                 let _ = reply.send(result);
                 break;
             }
             None => {
                 deadline = None;
-                let _ =
-                    persist_client_preferences(&store, &events, &mut pending, &mut last_persisted);
+                let _ = persist_client_preferences(
+                    &store,
+                    &events,
+                    &mut pending,
+                    &mut last_persisted,
+                    &logger,
+                );
             }
         }
     }
@@ -961,14 +1077,64 @@ fn persist_client_preferences(
     events: &Sender<PersistenceEvent>,
     pending: &mut Option<(u64, ClientStateUpdate)>,
     last_persisted: &mut u64,
+    logger: &std::sync::Mutex<WriterEvidence>,
 ) -> Result<u64, String> {
     let Some((revision, preferences)) = pending.as_ref() else {
         return Ok(*last_persisted);
     };
     let revision = *revision;
     let path = store.client_state_path();
-    match store.apply_update(preferences) {
+    let started = Instant::now();
+    let result = store.apply_update(preferences);
+    let evidence = logger.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    if let Some(logger) = &evidence.logger {
+        logger.emit(
+            if result.is_ok() {
+                &super::instrumentation::PREFERENCES_FLUSHED
+            } else {
+                &super::instrumentation::PREFERENCES_FAILED
+            },
+            &evidence.context(logger),
+            |f| {
+                f.unsigned("revision", revision);
+                f.boolean("preferences_present", preferences.preferences.is_some());
+                f.boolean("navigation_present", preferences.navigation.is_some());
+                f.boolean("fonts_present", preferences.fonts.is_some());
+                f.boolean(
+                    "syntax_present",
+                    preferences.syntax_light.is_some() || preferences.syntax_dark.is_some(),
+                );
+                f.unsigned("snapshot_count", preferences.snapshots.len() as u64);
+                f.unsigned(
+                    "file_language_count",
+                    preferences.file_languages.len() as u64,
+                );
+                f.unsigned("removal_count", preferences.workspace_removals.len() as u64);
+                f.unsigned(
+                    "duration_ms",
+                    started.elapsed().as_millis().min(u64::MAX as u128) as u64,
+                );
+                if result.is_err() {
+                    f.label(
+                        "reason",
+                        match result.as_ref().expect_err("failure") {
+                            super::ClientPreferenceError::NotActivated => "not_activated",
+                            super::ClientPreferenceError::Client(_) => "validation",
+                            super::ClientPreferenceError::Io(_) => "io",
+                            super::ClientPreferenceError::Encoding(_) => "encoding",
+                        },
+                    );
+                    f.label("effect", "uncertain");
+                }
+            },
+        );
+    }
+    match result {
         Ok(_) => {
+            logger
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .persisted_revision = revision;
             *pending = None;
             *last_persisted = revision;
             let _ = events.send(PersistenceEvent::Persisted { revision, path });

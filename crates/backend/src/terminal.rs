@@ -21,6 +21,7 @@ use alacritty_terminal::{
 use portable_pty::{CommandBuilder, PtySize};
 
 mod environment;
+pub mod instrumentation;
 pub use environment::LoginEnvironment;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,6 +72,10 @@ enum Input {
 }
 
 struct State {
+    logger: Option<minipi_logging::Logger>,
+    log_context: minipi_logging::LogContext,
+    io_failure_logged: AtomicBool,
+    cleanup_logged: AtomicBool,
     dirty: AtomicBool,
     closing: AtomicBool,
     title: Mutex<String>,
@@ -80,6 +85,56 @@ struct State {
     colors: Mutex<[Rgb; 2]>,
 }
 
+impl State {
+    fn log_io_failure(&self, stage: &'static str, error: &std::io::Error) {
+        if !self.io_failure_logged.swap(true, Ordering::AcqRel)
+            && let Some(logger) = &self.logger
+        {
+            logger.emit(&instrumentation::IO_FAILED, &self.log_context, |f| {
+                f.label("stage", stage);
+                f.label(
+                    "reason",
+                    match error.kind() {
+                        std::io::ErrorKind::PermissionDenied => "denied",
+                        std::io::ErrorKind::NotFound => "missing",
+                        _ => "io",
+                    },
+                );
+            });
+        }
+    }
+    fn log_cleanup(&self, result: &Result<(), String>, started: Instant, stage: &'static str) {
+        if !self.cleanup_logged.swap(true, Ordering::AcqRel)
+            && let Some(logger) = &self.logger
+        {
+            logger.emit(
+                if result.is_ok() {
+                    &instrumentation::CLEANUP_COMPLETED
+                } else {
+                    &instrumentation::CLEANUP_FAILED
+                },
+                &self.log_context,
+                |f| {
+                    f.label("stage", stage);
+                    if result.is_err() {
+                        f.label(
+                            "reason",
+                            if stage == "deadline" {
+                                "deadline_exceeded"
+                            } else {
+                                "worker_failed"
+                            },
+                        );
+                    }
+                    f.unsigned(
+                        "duration_ms",
+                        started.elapsed().as_millis().min(u64::MAX as u128) as u64,
+                    );
+                },
+            );
+        }
+    }
+}
 /// Alacritty's event boundary has no GPUI dependency.
 pub struct TerminalEvents {
     state: Arc<State>,
@@ -136,9 +191,84 @@ pub struct TerminalRuntime {
     process_id: u32,
 }
 
+/// Safe failure metadata alongside the original error, before UI String conversion.
+#[derive(Debug)]
+pub struct TerminalStartFailure {
+    pub stage: &'static str,
+    pub reason: &'static str,
+    error: anyhow::Error,
+}
+impl std::fmt::Display for TerminalStartFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.error, f)
+    }
+}
+impl std::error::Error for TerminalStartFailure {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.error.as_ref())
+    }
+}
+fn io_failure_reason(error: &anyhow::Error) -> &'static str {
+    error
+        .downcast_ref::<std::io::Error>()
+        .map(|error| match error.kind() {
+            std::io::ErrorKind::PermissionDenied => "denied",
+            std::io::ErrorKind::NotFound => "missing",
+            _ => "io",
+        })
+        .unwrap_or("unknown")
+}
+fn start_failure(error: impl Into<anyhow::Error>, stage: &'static str) -> anyhow::Error {
+    let error = error.into();
+    if error.downcast_ref::<TerminalStartFailure>().is_some() {
+        return error;
+    }
+    let reason = io_failure_reason(&error);
+    anyhow::Error::new(TerminalStartFailure {
+        stage,
+        reason,
+        error,
+    })
+}
+fn start_failure_reason(
+    error: anyhow::Error,
+    stage: &'static str,
+    reason: &'static str,
+) -> anyhow::Error {
+    anyhow::Error::new(TerminalStartFailure {
+        stage,
+        reason,
+        error,
+    })
+}
+
+#[cfg(test)]
+#[derive(Default)]
+struct WorkerIoFaults {
+    stage: Mutex<Option<&'static str>>,
+    cleanup_panic: AtomicBool,
+}
+#[cfg(test)]
+impl WorkerIoFaults {
+    fn check(&self, stage: &'static str) -> std::io::Result<()> {
+        let mut armed = self.stage.lock().unwrap();
+        if *armed == Some(stage) {
+            *armed = None;
+            Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "PRIVATE_PTY_IO_SENTINEL",
+            ))
+        } else {
+            Ok(())
+        }
+    }
+}
 impl TerminalRuntime {
     pub fn spawn(root: &Path) -> anyhow::Result<Arc<Self>> {
-        Self::spawn_with_environment(root, &LoginEnvironment::current()?)
+        Self::spawn_with_environment(
+            root,
+            &LoginEnvironment::current().map_err(|error| start_failure(error, "environment"))?,
+        )
     }
 
     pub fn spawn_with_environment(
@@ -147,41 +277,160 @@ impl TerminalRuntime {
     ) -> anyhow::Result<Arc<Self>> {
         let command = environment.command(root);
         #[cfg(unix)]
-        anyhow::ensure!(
-            Path::new(&command.get_shell()) == environment.shell,
-            "The configured login shell is unavailable: {}",
-            environment.shell.display()
-        );
+        if Path::new(&command.get_shell()) != environment.shell {
+            return Err(start_failure_reason(
+                anyhow::anyhow!(
+                    "The configured login shell is unavailable: {}",
+                    environment.shell.display()
+                ),
+                "environment",
+                "missing",
+            ));
+        }
         Self::spawn_command(command)
     }
 
     fn spawn_command(command: CommandBuilder) -> anyhow::Result<Arc<Self>> {
-        let size = TerminalSize::default();
-        let pair = portable_pty::native_pty_system().openpty(size.pty())?;
-        let mut reader = pair.master.try_clone_reader()?;
-        let mut writer = pair.master.take_writer()?;
+        Self::spawn_command_logged(command, None, minipi_logging::LogContext::new())
+    }
+    pub fn spawn_logged(
+        root: &Path,
+        logger: Option<minipi_logging::Logger>,
+        context: minipi_logging::LogContext,
+    ) -> anyhow::Result<Arc<Self>> {
+        let environment =
+            LoginEnvironment::current().map_err(|error| start_failure(error, "environment"))?;
+        let command = environment.command(root);
         #[cfg(unix)]
-        {
-            let fd = pair
-                .master
-                .as_raw_fd()
-                .ok_or_else(|| anyhow::anyhow!("PTY has no Unix descriptor"))?;
+        if Path::new(&command.get_shell()) != environment.shell {
+            return Err(start_failure_reason(
+                anyhow::anyhow!("The configured login shell is unavailable"),
+                "environment",
+                "missing",
+            ));
+        }
+        Self::spawn_command_logged(command, logger, context)
+    }
+    fn spawn_command_logged(
+        command: CommandBuilder,
+        logger: Option<minipi_logging::Logger>,
+        context: minipi_logging::LogContext,
+    ) -> anyhow::Result<Arc<Self>> {
+        Self::spawn_command_with_io(
+            command,
+            logger,
+            context,
+            #[cfg(test)]
+            None,
+        )
+    }
+    fn spawn_command_with_io(
+        command: CommandBuilder,
+        logger: Option<minipi_logging::Logger>,
+        context: minipi_logging::LogContext,
+        #[cfg(test)] faults: Option<Arc<WorkerIoFaults>>,
+    ) -> anyhow::Result<Arc<Self>> {
+        let size = TerminalSize::default();
+        #[cfg(test)]
+        if let Some(fault) = &faults {
+            fault
+                .check("openpty")
+                .map_err(|error| start_failure(error, "openpty"))?;
+        }
+        let pair = portable_pty::native_pty_system()
+            .openpty(size.pty())
+            .map_err(|error| start_failure(error, "openpty"))?;
+        #[cfg(test)]
+        if let Some(fault) = &faults {
+            fault
+                .check("reader")
+                .map_err(|error| start_failure(error, "reader"))?;
+        }
+        let mut reader = pair
+            .master
+            .try_clone_reader()
+            .map_err(|error| start_failure(error, "reader"))?;
+        #[cfg(test)]
+        if let Some(fault) = &faults {
+            fault
+                .check("writer")
+                .map_err(|error| start_failure(error, "writer"))?;
+        }
+        let mut writer = pair
+            .master
+            .take_writer()
+            .map_err(|error| start_failure(error, "writer"))?;
+        #[cfg(test)]
+        if let Some(fault) = &faults {
+            fault
+                .check("pipe_setup")
+                .map_err(|error| start_failure(error, "pipe_setup"))?;
+        }
+        #[cfg(unix)]
+        (|| -> anyhow::Result<()> {
+            let fd = pair.master.as_raw_fd().ok_or_else(|| {
+                start_failure_reason(
+                    anyhow::anyhow!("PTY has no Unix descriptor"),
+                    "pipe_setup",
+                    "unavailable",
+                )
+            })?;
             // Duplicates share these flags. Both read and write must stay nonblocking.
             let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-            anyhow::ensure!(
-                flags != -1
-                    && unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } != -1,
-                "Could not set nonblocking PTY I/O: {}",
-                std::io::Error::last_os_error()
-            );
+            if flags == -1
+                || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } == -1
+            {
+                let cause = std::io::Error::last_os_error();
+                let reason = if cause.kind() == std::io::ErrorKind::PermissionDenied {
+                    "denied"
+                } else {
+                    "io"
+                };
+                return Err(start_failure_reason(
+                    anyhow::anyhow!("Could not set nonblocking PTY I/O: {}", cause),
+                    "pipe_setup",
+                    reason,
+                ));
+            }
+            Ok(())
+        })()
+        .map_err(|error| start_failure(error, "pipe_setup"))?;
+        #[cfg(test)]
+        if let Some(fault) = &faults {
+            fault
+                .check("spawn")
+                .map_err(|error| start_failure(error, "spawn"))?;
         }
-        let mut child = OwnedChild(pair.slave.spawn_command(command)?);
-        let process_id = child
-            .process_id()
-            .ok_or_else(|| anyhow::anyhow!("Login shell has no process identity"))?;
+        let mut child = OwnedChild(
+            pair.slave
+                .spawn_command(command)
+                .map_err(|error| start_failure(error, "spawn"))?,
+        );
+        if let Some(logger) = &logger {
+            logger.emit(&instrumentation::PROCESS_STARTED, &context, |f| {
+                f.label("stage", "spawn");
+            });
+        }
+        #[cfg(test)]
+        if let Some(fault) = &faults {
+            fault
+                .check("process_identity")
+                .map_err(|error| start_failure(error, "process_identity"))?;
+        }
+        let process_id = child.process_id().ok_or_else(|| {
+            start_failure_reason(
+                anyhow::anyhow!("Login shell has no process identity"),
+                "process_identity",
+                "unavailable",
+            )
+        })?;
         drop(pair.slave);
         let (input, receive) = mpsc::sync_channel(128);
         let state = Arc::new(State {
+            logger,
+            log_context: context,
+            io_failure_logged: AtomicBool::new(false),
+            cleanup_logged: AtomicBool::new(false),
             dirty: AtomicBool::new(true),
             closing: AtomicBool::new(false),
             title: Mutex::new(String::new()),
@@ -211,6 +460,12 @@ impl TerminalRuntime {
         )));
         let worker_state = state.clone();
         let worker_term = term.clone();
+        #[cfg(test)]
+        if let Some(fault) = &faults {
+            fault
+                .check("worker")
+                .map_err(|error| start_failure(error, "worker"))?;
+        }
         let worker = thread::Builder::new()
             .name(format!("terminal-{process_id}"))
             .spawn(move || {
@@ -262,7 +517,25 @@ impl TerminalRuntime {
                         match command {
                             Input::Write(bytes) if stopping.is_none() => pending.extend(bytes),
                             Input::Resize(size) => {
-                                if let Err(error) = pair.master.resize(size.pty()) {
+                                #[cfg(test)]
+                                let resized = faults
+                                    .as_ref()
+                                    .map_or(Ok(()), |fault| fault.check("resize"))
+                                    .map_err(anyhow::Error::from)
+                                    .and_then(|()| pair.master.resize(size.pty()));
+                                #[cfg(not(test))]
+                                let resized = pair.master.resize(size.pty());
+                                if let Err(error) = resized {
+                                    if let Some(logger) = &worker_state.logger {
+                                        logger.emit(
+                                            &instrumentation::RESIZE_DEGRADED,
+                                            &worker_state.log_context,
+                                            |f| {
+                                                f.label("stage", "resize");
+                                                f.label("reason", io_failure_reason(&error));
+                                            },
+                                        );
+                                    }
                                     *worker_state.error.lock().unwrap() = Some(error.to_string());
                                 } else {
                                     *worker_state.size.lock().unwrap() = size;
@@ -274,12 +547,20 @@ impl TerminalRuntime {
                         }
                     }
                     if !pending.is_empty() && stopping.is_none() {
-                        match writer.write(pending.make_contiguous()) {
+                        #[cfg(test)]
+                        let written = faults
+                            .as_ref()
+                            .map_or(Ok(()), |fault| fault.check("write"))
+                            .and_then(|()| writer.write(pending.make_contiguous()));
+                        #[cfg(not(test))]
+                        let written = writer.write(pending.make_contiguous());
+                        match written {
                             Ok(count) => {
                                 pending.drain(..count);
                             }
                             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
                             Err(error) => {
+                                worker_state.log_io_failure("write", &error);
                                 *worker_state.error.lock().unwrap() = Some(error.to_string());
                                 pending.clear();
                             }
@@ -288,7 +569,14 @@ impl TerminalRuntime {
                     let mut eof = false;
                     // Bound each read turn so resize/input/close cannot starve behind output.
                     for _ in 0..16 {
-                        match reader.read(&mut buffer) {
+                        #[cfg(test)]
+                        let read = faults
+                            .as_ref()
+                            .map_or(Ok(()), |fault| fault.check("read"))
+                            .and_then(|()| reader.read(&mut buffer));
+                        #[cfg(not(test))]
+                        let read = reader.read(&mut buffer);
+                        match read {
                             Ok(0) => {
                                 eof = true;
                                 break;
@@ -306,6 +594,7 @@ impl TerminalRuntime {
                                 break;
                             }
                             Err(error) => {
+                                worker_state.log_io_failure("read", &error);
                                 *worker_state.error.lock().unwrap() = Some(error.to_string());
                                 eof = true;
                                 break;
@@ -313,12 +602,34 @@ impl TerminalRuntime {
                         }
                     }
                     if !shell_exited {
-                        match child.try_wait() {
-                            Ok(Some(_)) => {
+                        #[cfg(test)]
+                        let waited = faults
+                            .as_ref()
+                            .map_or(Ok(()), |fault| fault.check("wait"))
+                            .and_then(|()| child.try_wait());
+                        #[cfg(not(test))]
+                        let waited = child.try_wait();
+                        match waited {
+                            Ok(Some(status)) => {
+                                if let Some(logger) = &worker_state.logger {
+                                    logger.emit(
+                                        &instrumentation::PROCESS_EXITED,
+                                        &worker_state.log_context,
+                                        |f| {
+                                            f.boolean(
+                                                "expected_close",
+                                                worker_state.closing.load(Ordering::Acquire),
+                                            );
+                                            f.boolean("has_exit_status", true);
+                                            f.unsigned("exit_code", status.exit_code() as u64);
+                                        },
+                                    );
+                                }
                                 shell_exited = true;
                             }
                             Ok(None) => {}
                             Err(error) => {
+                                worker_state.log_io_failure("wait", &error);
                                 *worker_state.error.lock().unwrap() = Some(error.to_string());
                             }
                         }
@@ -328,9 +639,17 @@ impl TerminalRuntime {
                     }
                     thread::sleep(Duration::from_millis(8));
                 }
+                #[cfg(test)]
+                if faults
+                    .as_ref()
+                    .is_some_and(|fault| fault.cleanup_panic.load(Ordering::Acquire))
+                {
+                    panic!("PRIVATE_PTY_CLEANUP_SENTINEL");
+                }
                 worker_state.exited.store(true, Ordering::Release);
                 worker_state.dirty.store(true, Ordering::Release);
-            })?;
+            })
+            .map_err(|error| start_failure(error, "worker"))?;
         Ok(Arc::new(Self {
             term,
             state,
@@ -401,18 +720,23 @@ impl TerminalRuntime {
 
     /// Call on a background thread. Keep the original handle on deadline failure.
     pub fn shutdown_until(&self, deadline: Instant) -> Result<(), String> {
+        let started = Instant::now();
         self.request_shutdown();
         let mut worker = self.worker.lock().unwrap();
         while worker.as_ref().is_some_and(|worker| !worker.is_finished()) {
             if Instant::now() >= deadline {
-                return Err("Terminal did not stop before the close deadline".into());
+                let result = Err("Terminal did not stop before the close deadline".into());
+                self.state.log_cleanup(&result, started, "deadline");
+                return result;
             }
             thread::sleep(Duration::from_millis(5));
         }
         if let Some(worker) = worker.take() {
-            worker
+            let result = worker
                 .join()
-                .map_err(|_| "Terminal worker panicked".to_owned())?;
+                .map_err(|_| "Terminal worker panicked".to_owned());
+            self.state.log_cleanup(&result, started, "join");
+            result?;
         }
         Ok(())
     }

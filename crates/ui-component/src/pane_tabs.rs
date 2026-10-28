@@ -2,17 +2,108 @@
 //! visible positions, scrolling, drag/drop and close behavior.
 
 use gpui_kit::{
-    App, Div, ElementId, Hsla, InteractiveElement as _, Rems, SharedString, Stateful, Styled as _,
+    App, Div, ElementId, EntityId, Hsla, InteractiveElement as _, ParentElement as _, Rems,
+    SharedString, Stateful, Styled as _, Window,
     base::{Tab, Tabs},
     component::{Icon, StyledExt as _},
-    div,
+    div, linear_color_stop, linear_gradient,
     prelude::FluentBuilder as _,
     rems,
 };
 use minipi_ui_theme::{self as theme, MaterialTokens};
 
 /// Shared Dock/drawer control line; inset and separator belong to `pane_band`.
-pub const PANE_CONTROL_HEIGHT: Rems = rems(2.);
+pub const PANE_CONTROL_HEIGHT: Rems = rems(2.5);
+/// Shared compact surface for Dock tabs, commands and drawer choices.
+pub const PANE_ITEM_HEIGHT: Rems = rems(2.);
+/// The close overlay can reuse this trailing tab inset rather than text width.
+pub const PANE_TAB_INSET: Rems = rems(0.5);
+pub const PANE_CLOSE_WIDTH: Rems = rems(1.25);
+pub const PANE_CLOSE_ICON: Rems = rems(1.);
+/// Soft leading edge of the close backing; never participates in tab layout.
+pub const PANE_CLOSE_FADE: Rems = rems(0.75);
+
+/// One hover group per retained panel, independent of its mutable title.
+#[inline]
+pub fn dock_hover_group(view: EntityId) -> SharedString {
+    format!("dock-tab-{}", view.as_u64()).into()
+}
+
+/// Overlay close on the title's trailing edge without consuming text width.
+/// Stock keyboard focus reveals it too; the caller retains close admission.
+#[inline]
+pub fn dock_close_button(
+    id: impl Into<ElementId>,
+    group: SharedString,
+    label: impl Into<SharedString>,
+    title_hovered: bool,
+) -> gpui_kit::component::button::Button {
+    let label = label.into();
+    crate::controls::quiet_action(id)
+        .w(PANE_CLOSE_WIDTH)
+        .h(PANE_ITEM_HEIGHT)
+        .p_0()
+        .child(Icon::new(gpui_kit::assets::IconName::Close).size(PANE_CLOSE_ICON))
+        .tooltip(label.clone())
+        .accessibility_label(label)
+        .absolute()
+        .right(-PANE_TAB_INSET)
+        .top_0()
+        .bottom_0()
+        .my_auto()
+        .opacity(if title_hovered { 1. } else { 0. })
+        .group_hover(group, |style| style.opacity(1.))
+        .focus(|style| style.opacity(1.))
+        .focus_visible(|style| style.opacity(1.))
+}
+
+/// Local title mask behind a stock close button. Keep the fade outside Button's
+/// clipped content, and keep its painted extent out of the close hit target.
+/// The raised backing is an action affordance, not a new translucent surface.
+#[inline]
+pub fn dock_close_overlay(
+    view: EntityId,
+    title_hovered: bool,
+    button: gpui_kit::component::button::Button,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    let focus = window
+        .use_keyed_state(("dock-close-focus", view), cx, |_, cx| cx.focus_handle())
+        .read(cx)
+        .clone();
+    let visible = title_hovered || focus.contains_focused(window, cx);
+    let surface = MaterialTokens::raised(cx);
+    let width = PANE_CLOSE_FADE + PANE_CLOSE_WIDTH;
+    div()
+        .id(("dock-close-overlay", view))
+        .track_focus(&focus)
+        .absolute()
+        .right(-PANE_TAB_INSET)
+        .top_0()
+        .bottom_0()
+        .my_auto()
+        .w(PANE_CLOSE_WIDTH)
+        .h(PANE_ITEM_HEIGHT)
+        .opacity(if visible { 1. } else { 0. })
+        .group_hover(dock_hover_group(view), |style| style.opacity(1.))
+        .child(
+            div()
+                .absolute()
+                .right_0()
+                .size_full()
+                .w(width)
+                .rounded_r(theme::shape::CONTROL)
+                .bg(linear_gradient(
+                    90.,
+                    linear_color_stop(surface.alpha(0.), 0.),
+                    linear_color_stop(surface, PANE_CLOSE_FADE.0 / width.0),
+                )),
+        )
+        // The wrapper owns reveal, including descendant keyboard focus. The
+        // stock button keeps its exact bounds, focus ring and pointer states.
+        .child(button.right_0())
+}
 
 /// One band owner: a rem-scaled control tier, symmetric inset and one hairline.
 /// Children must use `pane_control_tier` so intrinsic toolbar content cannot
@@ -154,11 +245,11 @@ fn dock_tab_recipe(
         .min_w_0()
         .max_w(rems(15.))
         .items_center()
-        .h(theme::typography::INTERFACE_CONTROL_HEIGHT)
-        .px_2()
+        .h(PANE_ITEM_HEIGHT)
+        .px(PANE_TAB_INSET)
         .rounded(theme::shape::CONTROL)
-        .text_size(theme::typography::INTERFACE_PRIMARY.size)
-        .line_height(theme::typography::INTERFACE_PRIMARY.line_height)
+        .text_size(theme::typography::DOCK_TITLE.size)
+        .line_height(theme::typography::DOCK_TITLE.line_height)
         .text_color(tokens.on_surface_variant)
         .styles(|styles| {
             styles

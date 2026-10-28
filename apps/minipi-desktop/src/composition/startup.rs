@@ -30,6 +30,7 @@ fn available_session_id(
 /// Memory-only one-shot resolver input; stores and policy are captured before
 /// foreground publication, without constructing another persistence worker.
 pub struct LocalStartupRecovery {
+    logger: Option<minipi_logging::Logger>,
     metadata_store: UiMetadataStore,
     session_root_override: Option<std::path::PathBuf>,
     runtime_dependencies: minipi_backend::app::RuntimeDependencies,
@@ -37,6 +38,7 @@ pub struct LocalStartupRecovery {
 impl LocalStartupRecovery {
     pub fn from_services(services: &AppServices) -> Self {
         Self {
+            logger: services.runtime_dependencies.logger().cloned(),
             metadata_store: services.metadata_store.clone(),
             session_root_override: services.session_root_override.clone(),
             runtime_dependencies: services.runtime_dependencies.clone(),
@@ -57,8 +59,20 @@ impl minipi_ui_app::ports::StartupRecovery for LocalStartupRecovery {
             || minipi_backend::app::read_adopted_split(&self.metadata_store, &resources.drafts)
                 .is_err()
         {
+            if let Some(logger) = &self.logger {
+                logger.emit(
+                    &crate::instrumentation::RECOVERY_RESULT,
+                    &resources.metadata.log_context,
+                    |f| {
+                        f.boolean("owner_before", resources.owner.is_some());
+                        f.boolean("owner_after", resources.owner.is_some());
+                        f.boolean("skipped", true);
+                    },
+                );
+            }
             return resources;
         }
+        let original_context = resources.metadata.log_context.clone();
         let StartupResources {
             request_id,
             writer,
@@ -72,7 +86,25 @@ impl minipi_ui_app::ports::StartupRecovery for LocalStartupRecovery {
             session_root_override: self.session_root_override,
             runtime_dependencies: self.runtime_dependencies,
         };
-        resolve_native(state, request_id, writer.activated, writer.activated_store)
+        let resolve =
+            || resolve_native(state, request_id, writer.activated, writer.activated_store);
+        let resources = if let Some(logger) = &self.logger {
+            minipi_logging::LogScope::new(logger.clone(), original_context).run(resolve)
+        } else {
+            resolve()
+        };
+        if let Some(logger) = &self.logger {
+            logger.emit(
+                &crate::instrumentation::RECOVERY_RESULT,
+                &resources.metadata.log_context,
+                |f| {
+                    f.boolean("owner_before", false);
+                    f.boolean("owner_after", resources.owner.is_some());
+                    f.boolean("skipped", false);
+                },
+            );
+        }
+        resources
     }
 }
 pub struct StartupWriters {
@@ -324,6 +356,8 @@ impl NativeStartupResources {
     }
 }
 pub struct LocalStartupView {
+    pub(crate) logger: Option<minipi_logging::Logger>,
+    pub(crate) log_context: minipi_logging::LogContext,
     syntax_directory: std::path::PathBuf,
     session_root_override: Option<std::path::PathBuf>,
     pub(crate) file_service: Option<minipi_backend::files::WorkspaceService>,
@@ -396,11 +430,18 @@ fn resolve_native(
     retained_activated: Option<ClientPreferenceCoordinator>,
     retained_store: Option<(SplitStorePaths, String)>,
 ) -> LocalStartupResources {
+    let logger = services.runtime_dependencies.logger().cloned();
+    let log_context = minipi_logging::LogScope::capture()
+        .map(|scope| scope.context().clone())
+        .unwrap_or_default();
     let syntax_directory = paths_for_metadata_store(&services.metadata_store)
         .root()
         .join("syntax-resources");
-    let activated =
-        minipi_backend::app::activate_for_desktop(&services.metadata_store, &services.draft_store);
+    let activated = minipi_backend::app::activate_for_desktop_with_logger(
+        &services.metadata_store,
+        &services.draft_store,
+        logger.as_ref(),
+    );
     let mut backend_error = activated.as_ref().err().map(ToString::to_string);
     let startup_fonts = activated
         .as_ref()
@@ -487,6 +528,10 @@ fn resolve_native(
             })
         }),
     };
+    writer.legacy.0.set_logger(logger.clone());
+    if let Some(activated) = &mut writer.activated {
+        activated.set_logger(logger.clone());
+    }
     let mut owner = activated.ok().and_then(|_| {
         match LocalBackendOwner::open(
             &services.metadata_store,
@@ -562,12 +607,37 @@ fn resolve_native(
             Err(error) => backend_error = Some(error.to_string()),
         }
     }
+    if let Some(logger) = &logger {
+        logger.emit(
+            &crate::instrumentation::STARTUP_RESOLVED,
+            &log_context,
+            |f| {
+                f.boolean("owner_present", owner.is_some());
+                f.boolean("selection_present", selected.is_some());
+                f.boolean(
+                    "error_present",
+                    backend_error.is_some() || workspace_error.is_some(),
+                );
+                f.unsigned(
+                    "project_count",
+                    restored.load.metadata.projects.len() as u64,
+                );
+                f.unsigned(
+                    "workspace_count",
+                    restored.load.metadata.workspaces.len() as u64,
+                );
+                f.boolean("metadata_changed", restored.load.metadata_changed);
+            },
+        );
+    }
     StartupResources {
         request_id,
         metadata: LocalStartupView {
+            logger: logger.clone(),
+            log_context: log_context.clone(),
             syntax_directory,
             session_root_override: services.session_root_override,
-            file_service,
+            file_service: file_service.map(|service| service.with_logger(logger.clone())),
             file_delivery: Default::default(),
             restored: restored_readback,
             preferences: minipi_ui_app::client::StartupPreferences {

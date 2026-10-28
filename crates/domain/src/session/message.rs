@@ -1,4 +1,12 @@
+use std::{
+    ops::{Deref, DerefMut},
+    sync::Arc,
+};
+
 use serde_json::Value;
+
+mod coverage;
+pub use coverage::PayloadCoverage;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExtensionNotificationLevel {
@@ -136,8 +144,16 @@ pub enum ContentBlock {
     Unknown(Value),
 }
 
+/// An immutable message version shared by history, snapshots and presentation.
+/// Mutating a cloned message isolates that version through copy-on-write.
 #[derive(Clone, Debug, PartialEq)]
-pub struct NormalizedMessage {
+pub struct NormalizedMessage(Arc<MessageData>);
+
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct MessageData {
+    /// Stable committed source entry identity, assigned by the source adapter.
+    pub source_entry_id: Option<String>,
     pub role: MessageRole,
     pub visibility: MessageVisibility,
     pub blocks: Vec<ContentBlock>,
@@ -149,13 +165,34 @@ pub struct NormalizedMessage {
     pub custom_type: Option<String>,
     pub details: Option<Value>,
     pub raw: Value,
+    /// Client-owned display command that produced this prompt, e.g. `/compact`.
+    /// Presentation keeps it as ordinary message text; provider content and
+    /// `raw` never include it.
+    pub command: Option<String>,
+    /// Source-adapter proof; opaque JSON is never reinterpreted by consumers.
+    pub coverage: PayloadCoverage,
     pub detached_tool: Option<super::activity::ToolActivityProjection>,
     pub detached_custom: Option<Vec<super::activity::DetachedActivitySnapshot>>,
 }
 
+impl Deref for NormalizedMessage {
+    type Target = MessageData;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for NormalizedMessage {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
 impl NormalizedMessage {
     pub fn new(role: MessageRole, blocks: Vec<ContentBlock>, raw: Value) -> Self {
-        Self {
+        Self(Arc::new(MessageData {
+            source_entry_id: None,
             role,
             visibility: MessageVisibility::Visible,
             blocks,
@@ -167,9 +204,11 @@ impl NormalizedMessage {
             custom_type: None,
             details: None,
             raw,
+            command: None,
+            coverage: PayloadCoverage::default(),
             detached_tool: None,
             detached_custom: None,
-        }
+        }))
     }
 
     pub fn content_blocks(&self) -> &[ContentBlock] {

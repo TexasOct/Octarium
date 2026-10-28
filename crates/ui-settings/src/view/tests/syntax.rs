@@ -1,5 +1,5 @@
-//! Syntax page painting: theme labels, inventory status, section order and
-//! long external labels inside the fixed chrome.
+//! Syntax page painting: theme labels, inventory status, section order,
+//! static code presentation and long external labels inside the fixed chrome.
 use std::{cell::RefCell, rc::Rc};
 
 use gpui_kit::{AppContext as _, TestAppContext, component::Root, px, test::TestWindowExt};
@@ -114,12 +114,23 @@ async fn syntax_page_paints_theme_labels_inventory_status_and_missing_theme(
     });
     cx.update(|window, cx| {
         window.render_frame(cx);
+        // The expanded theme catalog is virtualized; search makes a stored
+        // missing choice reachable without assuming every row is mounted.
+        window.input(&missing, cx);
+    });
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("missing-false").label(), Some(missing.as_str()));
+        assert!(window.find("missing-false-checked").visible());
+    });
+    cx.simulate_keystrokes("cmd-a");
+    cx.update(|window, cx| window.input("Follow appearance default", cx));
+    cx.update(|window, cx| {
+        window.render_frame(cx);
         assert_eq!(
             window.find("default").label(),
             Some("Follow appearance default")
         );
-        assert_eq!(window.find("missing-false").label(), Some(missing.as_str()));
-        assert!(window.find("missing-false-checked").visible());
         window.click("default", cx);
     });
     view.read_with(cx, |view, _| {
@@ -140,6 +151,32 @@ async fn syntax_page_paints_theme_labels_inventory_status_and_missing_theme(
         );
         assert!(window.try_find("syntax-missing-theme-0").is_none());
     });
+    for (dark, id, label) in [
+        (false, "builtin:Catppuccin Latte", "Catppuccin Latte"),
+        (true, "builtin:Catppuccin Mocha", "Catppuccin Mocha"),
+    ] {
+        cx.update(|window, cx| window.click(format!("syntax-{dark}"), cx));
+        cx.update(|window, cx| window.input(label, cx));
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.click(id, cx);
+        });
+        view.read_with(cx, |view, _| {
+            assert_eq!(
+                view.preferences().syntax.light.as_deref(),
+                Some("builtin:Catppuccin Latte")
+            );
+            assert_eq!(
+                view.preferences().syntax.dark.as_deref(),
+                if dark { Some(id) } else { None }
+            );
+        });
+        assert!(matches!(
+            changes.borrow().last().map(|change| &change.intent),
+            Some(SettingsIntent::SyntaxTheme { dark: selected_dark, id: Some(selected_id) })
+                if *selected_dark == dark && selected_id == id
+        ));
+    }
 }
 
 #[gpui_kit::test]
@@ -227,6 +264,7 @@ async fn rework_long_external_and_missing_labels_keep_real_chevron_reserve(
         window.render_frame(cx);
         window.click("syntax-false", cx);
     });
+    cx.update(|window, cx| window.input("External", cx));
     cx.update(|window, cx| {
         window.render_frame(cx);
         window.click("user:Long.tmTheme", cx);
@@ -256,6 +294,132 @@ fn geometry(cx: &mut gpui_kit::VisualTestContext, id: &str, expected: &str) {
             assert_eq!(outer.label(), Some(expected));
         }
     });
+}
+
+/// Real wheel input over the static sample belongs to the Settings page, not
+/// an inner editor. Its five code lines stay fixed relative to their surface.
+#[gpui_kit::test]
+async fn syntax_preview_is_static_unnumbered_and_passes_wheel_to_settings(cx: &mut TestAppContext) {
+    use std::time::Duration;
+
+    use gpui_kit::{
+        Focusable as _, VisualContext as _,
+        component::{Theme, ThemeMode},
+        point, size,
+        test::TestAppContextExt as _,
+    };
+    use minipi_domain::settings::locale::SupportedLocale;
+    use minipi_ui_syntax::{SyntaxResources, registry::ResourceRegistry};
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let directory = tempfile::tempdir().unwrap();
+    let slot = Rc::new(RefCell::new(None));
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let resources = cx.new(|cx| {
+            SyntaxResources::new(
+                ResourceRegistry::bundled().unwrap(),
+                directory.path().to_path_buf(),
+                window,
+                cx,
+            )
+        });
+        let view = cx.new(|_| SettingsView::new(|_, _, _| {}));
+        view.update(cx, |view, cx| view.set_resources(resources.clone(), cx));
+        *slot.borrow_mut() = Some((view, resources));
+        let shell = cx.new(|_| Shell);
+        Root::new(shell, window, cx)
+    });
+    let (view, resources) = slot.borrow().as_ref().unwrap().clone();
+    let handle = cx.window_handle();
+    cx.wait_for(handle, Duration::from_secs(10), |_, cx| {
+        !resources.read(cx).loading()
+    })
+    .await;
+    view.update_in(cx, |view, window, cx| view.open(window, cx));
+    cx.wait_for(handle, Duration::from_secs(10), |window, cx| {
+        window.render_frame(cx);
+        view.read(cx).preview.as_ref().is_some_and(|(_, binding)| {
+            super::super::syntax::preview_styles(binding)
+                .iter()
+                .any(|(_, style)| style.color.is_some())
+        })
+    })
+    .await;
+    let retained = view.read_with(cx, |view, _| view.preview.as_ref().unwrap().0.entity_id());
+    for locale in [SupportedLocale::EnUs, SupportedLocale::ZhCn] {
+        view.update(cx, |view, cx| view.set_locale(locale, cx));
+        for (mode, font_size, width) in [
+            (ThemeMode::Light, 14., 1200.),
+            (ThemeMode::Dark, 14., 760.),
+            (ThemeMode::Light, 20., 390.),
+            (ThemeMode::Dark, 20., 320.),
+        ] {
+            cx.simulate_resize(size(px(width), px(1000.)));
+            cx.update(|window, cx| {
+                Theme::change(mode, Some(window), cx);
+                Theme::update(cx, |theme| theme.font_size = px(font_size));
+                window.render_frame(cx);
+                window.click("settings-section-1", cx);
+            });
+            reveal(cx, "settings-syntax-preview-code");
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                let code = window.find("settings-syntax-preview-code").bounds();
+                let text = window.find("settings-syntax-preview-text");
+                let source = text.label().unwrap();
+                assert_eq!(source.lines().count(), 5);
+                assert!(source.starts_with("// A small beginning\nfn main()"));
+                assert!(source.ends_with('}'));
+                assert!(text.bounds().top() >= code.top());
+                assert!(text.bounds().bottom() <= code.bottom());
+                let text_inset = text.bounds().top() - code.top();
+                let chrome = (
+                    window.find("settings-categories").bounds(),
+                    window.find("settings-footer").bounds(),
+                );
+                let before = view.read(cx).content_scroll.offset();
+                window.click("settings-syntax-preview-code", cx);
+                assert!(
+                    !view
+                        .read(cx)
+                        .preview
+                        .as_ref()
+                        .unwrap()
+                        .0
+                        .read(cx)
+                        .focus_handle(cx)
+                        .is_focused(window),
+                    "the static sample must not focus an editor"
+                );
+                window.scroll(
+                    "settings-syntax-preview-code",
+                    gpui_kit::ScrollDelta::Pixels(point(px(-24.), px(-24.))),
+                    cx,
+                );
+                window.render_frame(cx);
+                let after = view.read(cx).content_scroll.offset();
+                assert!(after.y < before.y, "wheel over the sample scrolls Settings");
+                assert_eq!(after.x, before.x, "the sample has no horizontal scroll");
+                let moved_code = window.find("settings-syntax-preview-code").bounds();
+                let moved_text = window.find("settings-syntax-preview-text").bounds();
+                assert_eq!(moved_code.size, code.size);
+                assert_eq!(moved_text.top() - moved_code.top(), text_inset);
+                assert_eq!(
+                    chrome,
+                    (
+                        window.find("settings-categories").bounds(),
+                        window.find("settings-footer").bounds(),
+                    )
+                );
+                let editor = &view.read(cx).preview.as_ref().unwrap().0;
+                assert_eq!(editor.entity_id(), retained);
+                assert_eq!(editor.read(cx).text().to_string(), source);
+            });
+        }
+    }
 }
 
 /// The design's syntax page stacks its sections in one order and reports an
@@ -319,6 +483,11 @@ async fn painted_syntax_page_names_the_effective_palette_and_places_each_section
         let caption = window.find("settings-syntax-preview-caption").bounds();
         let code = window.find("settings-syntax-preview-code").bounds();
         let panel = window.find("syntax-settings-panel").bounds();
+        assert_eq!(title.left(), fields.left());
+        assert_eq!(fields.left(), preview.left());
+        assert_eq!(fields.right(), preview.right());
+        assert_eq!(panel.left(), preview.left());
+        assert_eq!(panel.right(), preview.right());
         assert!(
             title.bottom() <= fields.top(),
             "the page heading sits above the two theme fields"
@@ -337,7 +506,7 @@ async fn painted_syntax_page_names_the_effective_palette_and_places_each_section
         );
         assert_eq!(
             window.find("settings-syntax-preview-theme").label(),
-            Some("Light · GitHub"),
+            Some("Light · Catppuccin Latte"),
             "the caption names the palette the light appearance resolves to"
         );
         let field = window.find("syntax-field-0").bounds();
@@ -386,7 +555,7 @@ async fn painted_syntax_page_names_the_effective_palette_and_places_each_section
         window.render_frame(cx);
         assert_eq!(
             window.find("settings-syntax-preview-theme").label(),
-            Some("Dark · Base16 Ocean Dark"),
+            Some("Dark · Catppuccin Mocha"),
             "the caption follows the resolved display mode"
         );
     });

@@ -25,18 +25,43 @@ Use these source links when following an import through those aliases.
 | Retained view state and event seam | [owner.rs](src/owner.rs), [render.rs](src/render.rs): scroller/projection/geometry owners, borrowed render input and host event callbacks | [UI ownership](../../docs/spec/ui/ui-module-guidelines.md#session-stream-presentation) |
 | Source-to-display projection | [projection.rs](src/projection.rs): stable source/display identities, cached rows, streaming handoff, tool pairing and deferred updates | [Executable projection](../../docs/spec/ui/ui-module-guidelines.md#executable-projection-contract) |
 | Evidence-backed execution display | [execution.rs](src/execution.rs), a child of `presentation`: identifies execution fences from neighboring invocation evidence | [Stream presentation](../../docs/spec/ui/ui-module-guidelines.md#session-stream-presentation) |
-| Prepared payloads and documents | [content.rs](src/content.rs), [document.rs](src/document.rs): source-preserving detail classification, prepared images and retained `TextDocument` slots | [Expanded bodies](../../docs/spec/sessions/session-stream-controls-contract.md#expanded-information-bodies), [Markdown](../../docs/spec/ui/markdown-rendering-contract.md) |
+| Prepared payloads and documents | [content.rs](src/content.rs), [JSON formatter](src/content/json.rs), [reading view](src/content/view.rs), [document.rs](src/document.rs): source-preserving classification, reversible JSON/wrap controls, prepared images and retained documents; protocol correspondence is supplied by Pi | [Expanded bodies](../../docs/spec/sessions/session-stream-controls-contract.md#expanded-information-bodies), [Markdown](../../docs/spec/ui/markdown-rendering-contract.md) |
 | Informational rows and sections | [information.rs](src/information.rs), [information/sections.rs](src/information/sections.rs): disclosure geometry, content placement, selection, Copy and image actions | [Expanded bodies](../../docs/spec/sessions/session-stream-controls-contract.md#expanded-information-bodies) |
 | Prose and placeholders | [rows.rs](src/rows.rs), [skill.rs](src/skill.rs): ordinary message adapters and user skill projection | [Conversational Markdown](../../docs/spec/ui/markdown-rendering-contract.md) |
 | Action-chain disclosure | [groups.rs](src/groups.rs), [groups/summary.rs](src/groups/summary.rs): group rows, nested retained list and factual summaries | [Secondary disclosure](../../docs/spec/sessions/session-stream-controls-contract.md#secondary-action-chain-disclosure) |
 | Scrolling and reading column | [scroller.rs](src/scroller.rs), [layout.rs](src/layout.rs): public virtual-list adapter, navigation/following state and shared transcript/composer geometry | [Navigation](../../docs/spec/sessions/session-stream-controls-contract.md#navigation-and-jump-latest) |
-| Image presentation | [image_tile.rs](src/image_tile.rs), [image_viewer.rs](src/image_viewer.rs): cached thumbnail/gallery frames and host-owned image overlay | [Stream controls](../../docs/spec/sessions/session-stream-controls-contract.md) |
+| Image presentation | [image_tile.rs](src/image_tile.rs), [image_viewer.rs](src/image_viewer.rs), [image_memory.rs](src/image_memory.rs): mounted raster leases, bounded static thumbnails and host-owned image overlay | [Stream controls](../../docs/spec/sessions/session-stream-controls-contract.md) |
 | Labels and small summaries | [locale.rs](src/locale.rs), [tool_summary.rs](src/tool_summary.rs), [work_time.rs](src/work_time.rs): live localized labels, tool headers and elapsed-time view | [Locale changes](../../docs/spec/sessions/session-stream-controls-contract.md#live-language-changes), [work duration](../../docs/spec/sessions/session-stream-controls-contract.md#work-duration) |
+
+Pi expands `/skill:<name>` prompts into a generated `<skill ...>` wrapper. The
+user projection keeps the invocation as ordinary message text (`/skill:<name>`,
+then the user's own words) and never displays the wrapped skill body; a
+command-only message therefore still renders a normal bubble. Session titles use
+the user's own text when present and fall back to the invocation marker.
 
 For large-file work, distinguish `projection.rs` (what rows exist),
 `information.rs` (how information rows render) and `lib.rs` (synchronization,
 virtual-list changes and anchor restoration). Protocol adaptation belongs in
 [Pi](../pi/README.md); replayable semantic state belongs in [domain](../domain/README.md).
+
+## Image memory policy
+
+Chat galleries, tool thumbnails and draft attachments decode on the background
+executor into static thumbnails of at most 512 pixels per edge. The viewer alone
+requests full-resolution pixels. Both paths preserve the original encoded source.
+Encoded input is capped at 32 MiB and raster input at 16 megapixels; animations
+use the first frame. Over-limit/corrupt input keeps the existing readable fallback.
+
+Mounted keyed leases bypass GPUI's permanent image asset cache. Unmount releases
+CPU pixels and schedules atlas removal. Thumbnail and viewer pixels have separate
+128 MiB reservation pools so thumbnails cannot starve the viewer; admission beyond
+a pool budget produces the existing fallback. At most two raster decoders run at
+once on the display path. Attachment import validation/conversion has a separate
+two-worker FIFO pool owned by Sessions, with cancellable job waiters and its own
+input limits; it does not share these display permits.
+These are CPU-pixel budgets, not a total-process/GPU memory guarantee:
+full-size decoding and resizing need bounded temporary allocations, and graphics
+drivers may retain atlas capacity after entries are removed.
 
 ## Follow the host boundary
 
@@ -55,8 +80,7 @@ for the accepted backend split and its preserved historical checkpoints.
 
 The [information-body plan](../../docs/plans/10-15-extensible-information-bodies/prd.md)
 and [implementation plan](../../docs/plans/10-15-extensible-information-bodies/implement.md)
-remain planning artifacts. Existing content classification is not acceptance of
-the proposed Pi-only adaptation or complete extension coverage. The
+are in native execution. The [first verified slice](../../docs/plans/10-15-extensible-information-bodies/native-implementation.md) adds source-owned coverage, direct syntax/JSON reading, result-first settled sections and larger viewports. This is not complete Pi-only adaptation or extension acceptance. The
 [session UI extraction record](../../.archive/session-ui-split/implementation.md)
 is historical and uses earlier crate names; follow current facade links above.
 
@@ -64,9 +88,12 @@ is historical and uses earlier crate names; follow current facade links above.
 
 | Change | Test entry points |
 | --- | --- |
-| Payload classification and original bytes | [content/tests.rs](src/content/tests.rs), [tool_summary/tests.rs](src/tool_summary/tests.rs) |
-| Private cache and display identity | [projection/tests.rs](src/projection/tests.rs) |
-| Cached image geometry and click payload | [image_tile/tests.rs](src/image_tile/tests.rs) |
+| Payload classification and original bytes | [content/tests.rs](src/content/tests.rs), [neutral coverage](src/content/tests/coverage.rs), [view controls](src/content/view/tests.rs), [tool_summary/tests.rs](src/tool_summary/tests.rs); source-codec tests now live in [Pi coverage](../pi/src/protocol/coverage/tests.rs) |
+| Private cache and display identity | [projection/tests.rs](src/projection/tests.rs), [tool output observation](src/projection/tests/tool_outputs.rs): live partial consumers, settled authority and prose/tool token invalidation |
+| Timer reconciliation and batched list invalidation | [tests/tool_timers.rs](src/tests/tool_timers.rs), [scroller/tests.rs](src/scroller/tests.rs): stable sync work, active/timing lifetime, one-notify batches and real measured heights |
+| Deferred-pair frame convergence | [main pending tests](../ui-sessions/src/panel/tests/transcript/pending.rs), [child pending tests](../ui-subagents/src/stream/canonical/tests/pending.rs), [typography invalidation](src/tests/pairing.rs): stable intent, natural-input wake and restore-budget recovery |
+| Image memory, geometry and original click payload | [image_memory/tests.rs](src/image_memory/tests.rs), [image_tile/tests.rs](src/image_tile/tests.rs) |
+| Quiet payload commands | [native payload style controls](../ui-sessions/src/panel/tests/transcript/payloads/style.rs): leading disclosures, single reading toolbar, multiblock/empty Copy, mixed formats and native keyboard/pressed semantics |
 | Main-host pairing, rows and geometry | [stream_projection.rs](../ui-sessions/src/panel/tests/stream_projection.rs), [stream_adapters.rs](../ui-sessions/src/panel/tests/stream_adapters.rs), [transcript tests](../ui-sessions/src/panel/tests/transcript.rs), [scroll_layout.rs](../ui-sessions/src/panel/tests/scroll_layout.rs) |
 | Typed borrowing and child replay | [typed_read.rs](../ui-sessions/src/panel/tests/typed_read.rs), [canonical/tests.rs](../ui-subagents/src/stream/canonical/tests.rs) |
 

@@ -66,6 +66,8 @@ pub enum KnownEventWire {
         #[serde(default)]
         message: Value,
     },
+    #[serde(rename = "entry_appended")]
+    EntryAppended { entry: Value },
     #[serde(rename = "tool_execution_start")]
     ToolStart {
         #[serde(
@@ -215,6 +217,21 @@ impl EventWire {
             KnownEventWire::MessageEnd { message } => PiEvent::MessageEnd {
                 message: normalize_message(message),
             },
+            KnownEventWire::EntryAppended { entry }
+                if entry
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .is_some_and(|kind| !kind.is_empty())
+                    && entry
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .is_some_and(|id| !id.trim().is_empty()) =>
+            {
+                PiEvent::EntryAppended {
+                    entry: crate::history::entry::decode_session_entry(entry),
+                }
+            }
+            KnownEventWire::EntryAppended { .. } => PiEvent::Unknown(raw),
             KnownEventWire::ToolStart {
                 tool_call_id,
                 tool_name,

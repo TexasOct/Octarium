@@ -121,7 +121,7 @@ impl Fixture {
         &mut self,
     ) -> (
         minipi_api::identity::EventCursor,
-        minipi_api::snapshots::SessionSnapshot,
+        Arc<minipi_api::snapshots::SessionSnapshot>,
     ) {
         self.snapshot();
         let bootstrap = self
@@ -343,6 +343,7 @@ impl Fixture {
 
     fn event(&mut self, event: PiEvent) {
         self.trace.lock().unwrap().events.push(RuntimeEvent {
+            observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
             session_id: self.key.session.clone(),
             generation: 1,
             kind: RuntimeEventKind::Record(crate::pi::protocol::DecodedRecord::Event(Box::new(
@@ -669,6 +670,7 @@ fn public_runtime_snapshots_match_legacy_sparse_tokens_and_completion_keys() {
         let mut trace = fixture.trace.lock().unwrap();
         trace.running = false;
         trace.events.push(RuntimeEvent {
+            observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
             session_id: fixture.key.session.clone(),
             generation: 1,
             kind: RuntimeEventKind::Exited { code: None },

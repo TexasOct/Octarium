@@ -48,6 +48,7 @@ mod controller_settings;
 mod history_preview;
 mod initialization;
 mod inspection;
+mod logging;
 mod native_commands;
 mod preparation;
 mod preparation_admission;
@@ -60,6 +61,36 @@ mod request_producer;
 mod runtime_intent;
 mod source_opening;
 mod startup_projection;
+
+#[test]
+fn publication_shares_one_immutable_version_with_all_observers() {
+    use minipi_api::events::{BackendEvent, SubscriptionPoll};
+    let mut h = harness();
+    let key = h.session_key("shared-snapshot");
+    h.worker.open_session(key.clone()).unwrap();
+    let a = h.backend.snapshot_subscribe(vec![], None).unwrap();
+    let b = h.backend.snapshot_subscribe(vec![], None).unwrap();
+    assert!(Arc::ptr_eq(
+        &a.snapshot.sessions[0],
+        &b.snapshot.sessions[0]
+    ));
+    h.worker.publish_session(&key.session).unwrap();
+    let event_snapshot = |reader: &minipi_api::events::Subscription<BackendEvent>| {
+        let SubscriptionPoll::Event(event) = reader.try_poll().unwrap() else {
+            panic!("publication")
+        };
+        let BackendEvent::SessionChanged(snapshot) = event.value else {
+            panic!("session")
+        };
+        snapshot
+    };
+    let published_a = event_snapshot(&a.subscription);
+    let published_b = event_snapshot(&b.subscription);
+    let fresh = h.backend.snapshot_subscribe(vec![], None).unwrap();
+    assert!(Arc::ptr_eq(&published_a, &published_b));
+    assert!(Arc::ptr_eq(&published_a, &fresh.snapshot.sessions[0]));
+    assert!(!Arc::ptr_eq(&published_a, &a.snapshot.sessions[0]));
+}
 
 #[test]
 fn retained_bootstrap_after_publication_preserves_atomic_cursor_and_event_order() {
@@ -172,6 +203,7 @@ fn image_rpc_refusal_and_unconsumed_exit_restore_without_replay() {
         );
         if !refused {
             h.trace.lock().unwrap().events.push(RuntimeEvent {
+                observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
                 session_id: key.session.clone(),
                 generation: lease.generation,
                 kind: crate::pi::runtime::RuntimeEventKind::Exited { code: Some(1) },
@@ -236,6 +268,7 @@ fn image_only_queued_payload_survives_empty_queue_update_and_correlated_clear() 
     h.worker.inner.run_once();
     let request = h.issued("clear_queue");
     h.trace.lock().unwrap().events.push(RuntimeEvent {
+        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
         session_id: key.session.clone(),
         generation: lease.generation,
         kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
@@ -279,7 +312,8 @@ fn consumed_image_only_queue_is_not_restored_from_pi_stale_empty_text() {
         RequestPoll::Ready(Ok(_))
     ));
     let request = h.issued("prompt");
-    h.trace.lock().unwrap().events.push(RuntimeEvent { session_id: key.session.clone(), generation: lease.generation, kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"message_start","message":{"role":"user","content":[{"type":"text","text":""}, image.wire_value()]}}))) });
+    h.trace.lock().unwrap().events.push(RuntimeEvent { observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+session_id: key.session.clone(), generation: lease.generation, kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"message_start","message":{"role":"user","content":[{"type":"text","text":""}, image.wire_value()]}}))) });
     h.drain_runtime();
     h.reply(
         &key,
@@ -1067,6 +1101,7 @@ fn queue_control_matching_clear_text_survives_replacement_between_routing_and_ab
     h.worker.inner.run_once();
     let issued = h.issued("clear_queue");
     let event = RuntimeEvent {
+        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
         session_id: key.session.clone(),
         generation: lease.generation,
         kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
@@ -1297,6 +1332,7 @@ fn queue_control_exit_poison_and_close_end_owned_phases_without_replay() {
             match failure {
                 "exit" => {
                     h.trace.lock().unwrap().events.push(RuntimeEvent {
+                        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
                         session_id: key.session.clone(),
                         generation: lease.generation,
                         kind: crate::pi::runtime::RuntimeEventKind::Exited { code: Some(1) },
@@ -1525,7 +1561,8 @@ fn queue_control_foreign_unknown_wrong_kind_and_stale_generation_cannot_authoriz
     );
     h.reply(&other, foreign_generation, &clear, true, Some(queue_text()));
     h.reply(&key, foreign_generation, &clear, true, Some(queue_text()));
-    h.trace.lock().unwrap().events.push(RuntimeEvent { session_id: key.session.clone(), generation: lease.generation, kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"response","id":clear,"command":"abort","success":true,"data":queue_text()}))) });
+    h.trace.lock().unwrap().events.push(RuntimeEvent { observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+session_id: key.session.clone(), generation: lease.generation, kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"response","id":clear,"command":"abort","success":true,"data":queue_text()}))) });
     h.drain_runtime();
     assert!(matches!(stop.try_poll().unwrap(), RequestPoll::Pending));
     assert_eq!(h.command_count("abort"), 0);
@@ -2258,6 +2295,7 @@ fn exact_release_natural_exit_after_commit_is_evidence_before_commit_is_stale() 
             None
         };
         h.trace.lock().unwrap().events.push(RuntimeEvent {
+            observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
             session_id: key.session.clone(),
             generation: lease.generation,
             kind: crate::pi::runtime::RuntimeEventKind::Exited { code: Some(0) },
@@ -3045,6 +3083,7 @@ fn first_prompt_ready_correlated_history_precedes_unlocked_delivery() {
         "entries":[{"type":"message","id":"advanced","parentId":null,
         "message":{"role":"user","content":"authoritative update"}}],"leafId":"advanced"}});
     h.trace.lock().unwrap().events.push(RuntimeEvent {
+        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
         kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
@@ -3382,6 +3421,7 @@ fn first_prompt_advanced_catalog_and_correlated_history_retire_unsent_ownership(
                 "entries":[{"type":"message","id":"advanced","parentId":null,
                     "message":{"role":"user","content":"authoritative update"}}],"leafId":"advanced"}});
             h.trace.lock().unwrap().events.push(RuntimeEvent {
+                observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
                 session_id: key.session.clone(),
                 generation,
                 kind: crate::pi::runtime::RuntimeEventKind::Record(
@@ -5339,9 +5379,13 @@ fn discovery_executor_two_saved_sessions_own_four_opening_jobs_without_effects()
                 raw: Some(raw[2].clone()),
                 source: TimelineSource::History,
             }),
-            TimelineItem::HistoryMessage(crate::pi::protocol::normalize_message(
-                serde_json::json!({"role":"user","content":"First exact message\nnext line"}),
-            )),
+            TimelineItem::HistoryMessage({
+                let mut message = crate::pi::protocol::normalize_message(
+                    serde_json::json!({"role":"user","content":"First exact message\nnext line"}),
+                );
+                message.source_entry_id = Some("user".into());
+                message
+            }),
             TimelineItem::Marker(TimelineMarker {
                 id: "discarded:model".into(),
                 kind: MarkerKind::ModelChange,
@@ -5352,6 +5396,7 @@ fn discovery_executor_two_saved_sessions_own_four_opening_jobs_without_effects()
                 source: TimelineSource::History,
             }),
             TimelineItem::Unknown(UnknownTimelineItem {
+                source_entry_id: Some("future".into()),
                 label: "Unknown Pi entry: future-kind".into(),
                 raw: raw[7].clone(),
                 source: TimelineSource::History,
@@ -5491,6 +5536,7 @@ impl Harness {
             raw["error"] = "fixture rejection".into();
         }
         self.trace.lock().unwrap().events.push(RuntimeEvent {
+            observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
             session_id: key.session.clone(),
             generation,
             kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
@@ -6990,6 +7036,7 @@ fn stale_state_keeps_identity_quarantine_and_exit_invalidates_confirmation_witho
     h.thinking_setter(&key);
     let count = h.command_count("set_thinking_level");
     h.trace.lock().unwrap().events.push(RuntimeEvent {
+        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
         kind: crate::pi::runtime::RuntimeEventKind::Exited { code: Some(1) },
@@ -7017,7 +7064,7 @@ fn attached_settings_rejection_is_visible_in_query_and_event() {
     let mut observed = None;
     while let SubscriptionPoll::Event(event) = bootstrap.subscription.try_poll().unwrap() {
         if let BackendEvent::SessionChanged(snapshot) = event.value {
-            observed = Some(snapshot.settings);
+            observed = Some(snapshot.settings.clone());
         }
     }
     assert_eq!(format!("{:?}", observed.unwrap()), format!("{query:?}"));
@@ -7106,6 +7153,7 @@ fn dormant_choices_preserve_accepted_setter_failure_until_explicit_recovery() {
             assert_eq!(query(&mut h).failure.unwrap().code, expected);
         }
         h.trace.lock().unwrap().events.push(RuntimeEvent {
+            observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
             session_id: key.session.clone(),
             generation,
             kind: crate::pi::runtime::RuntimeEventKind::Exited { code: Some(1) },
@@ -8127,7 +8175,7 @@ fn dormant_local_choices_are_independent_validated_and_refresh_preserves_explici
                         .failure
                         .as_ref()
                         .is_some_and(|error| error.code == ErrorCode::Rejected);
-                    last.insert(snapshot.key.session.clone(), snapshot.settings);
+                    last.insert(snapshot.key.session.clone(), snapshot.settings.clone());
                 }
             }
             minipi_api::events::SubscriptionPoll::Empty => break,
@@ -8538,7 +8586,8 @@ fn routed_extension(
 ) -> minipi_api::identity::ExtensionRequestVersion {
     let generation = h.worker.attached_generation(key).unwrap();
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        session_id: key.session.clone(),
+        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+session_id: key.session.clone(),
         generation,
         kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
             serde_json::json!({"type":"extension_ui_request","id":request,"method":method,"timeout":timeout}),
@@ -8941,7 +8990,8 @@ fn extension_version_exhaustion_invalidates_identical_replacement_without_wrap_o
         .is_err()
     );
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        session_id: key.session.clone(), generation: lease.generation,
+        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+session_id: key.session.clone(), generation: lease.generation,
         kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"extension_ui_request","id":"same","method":"confirm","timeout":60_000}))),
     });
     h.drain_runtime();
@@ -9050,6 +9100,7 @@ fn extension_scope_stale_event_preparation_and_queue_guards_preserve_pending_own
         assert_eq!(extension_error(&refused), expected);
     }
     h.trace.lock().unwrap().events.push(RuntimeEvent {
+        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
         session_id: key.session.clone(),
         generation: lease.generation + 500,
         kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
@@ -9858,6 +9909,7 @@ fn snapshot_projection_settings_stages_partial_flags_and_absent_catalog_metadata
             .all(|model| model.levels.is_empty())
     );
     h.trace.lock().unwrap().events.push(RuntimeEvent {
+        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
         kind: crate::pi::runtime::RuntimeEventKind::Exited { code: Some(0) },
@@ -10541,6 +10593,7 @@ fn editor_event(
     raw: serde_json::Value,
 ) {
     h.trace.lock().unwrap().events.push(RuntimeEvent {
+        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
         kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
@@ -10875,6 +10928,7 @@ fn editor_observation_lifecycle_exit_idle_quarantine_close_and_resource_refusal_
         let observation = h.backend.snapshot_subscribe(vec![], None).unwrap();
         match transition {
             "exit" => h.trace.lock().unwrap().events.push(RuntimeEvent {
+                observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
                 session_id: key.session.clone(),
                 generation,
                 kind: crate::pi::runtime::RuntimeEventKind::Exited { code: None },
@@ -11053,7 +11107,8 @@ fn editor_observation_first_attachment_pump_survives_opening_token_transition() 
     h.worker.state.runtime.drain(Duration::from_millis(4));
     let before = public_snapshot(&mut h, &key);
     assert!(before.generation.is_none());
-    h.trace.lock().unwrap().events.push(RuntimeEvent { session_id: key.session.clone(), generation, kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"extension_ui_request","method":"set_editor_text","text":"first attached event"}))) });
+    h.trace.lock().unwrap().events.push(RuntimeEvent { observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+session_id: key.session.clone(), generation, kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"extension_ui_request","method":"set_editor_text","text":"first attached event"}))) });
     h.run_jobs();
     let observation = h.backend.snapshot_subscribe(vec![], None).unwrap();
     h.worker.inner.pump();
@@ -11247,7 +11302,8 @@ fn editor_retirement_held_admission_refuses_retained_batch_and_invalidates_once(
         })
         .unwrap();
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        session_id: key.session.clone(),
+        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+session_id: key.session.clone(),
         generation: old.lease.generation,
         kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
             serde_json::json!({"type":"extension_ui_request","method":"set_editor_text","text":"retained retirement arrival"}),
@@ -11326,7 +11382,8 @@ fn editor_retirement_active_contention_preserves_observation_and_later_arrival_m
         .unwrap();
     let sends = h.trace.lock().unwrap().commands.clone();
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        session_id: key.session.clone(),
+        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+session_id: key.session.clone(),
         generation: old.lease.generation,
         kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
             serde_json::json!({"type":"extension_ui_request","method":"set_editor_text","text":"contended arrival"}),

@@ -371,6 +371,7 @@ fn settle_backend(probe: &Probe, cx: &mut VisualTestContext) -> DrainResult {
 
 fn pi_event(session: &SessionId, generation: u64, event: PiEvent) -> RuntimeEvent {
     RuntimeEvent {
+        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
         session_id: session.clone(),
         generation,
         kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(event))),
@@ -387,6 +388,7 @@ fn response_event(
     error: Option<&str>,
 ) -> RuntimeEvent {
     RuntimeEvent {
+        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
         session_id: session.clone(),
         generation,
         kind: RuntimeEventKind::Record(DecodedRecord::Response(RpcResponse {
@@ -402,6 +404,7 @@ fn response_event(
 
 fn exited(session: &SessionId, generation: u64) -> RuntimeEvent {
     RuntimeEvent {
+        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
         session_id: session.clone(),
         generation,
         kind: RuntimeEventKind::Exited { code: Some(0) },

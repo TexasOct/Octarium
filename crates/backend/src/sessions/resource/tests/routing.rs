@@ -5,8 +5,42 @@ use super::{
 };
 use crate::domain::DiagnosticOrigin;
 mod draft_continuity;
+mod entry_appended;
 mod observation;
 mod split_stream;
+
+#[test]
+fn agent_end_and_compaction_preserve_busy_until_actual_settlement() {
+    use crate::sessions::resource::routing::runtime_state_after;
+
+    let mut state = RuntimeState::Running;
+    for (event, expected) in [
+        (
+            PiEvent::AgentEnd { will_retry: false },
+            RuntimeState::Running,
+        ),
+        (
+            PiEvent::CompactionStart {
+                raw: json!({"secret":"BODY"}),
+            },
+            RuntimeState::Compacting,
+        ),
+        (
+            PiEvent::CompactionEnd {
+                result: None,
+                aborted: false,
+                will_retry: false,
+                error_message: None,
+                raw: serde_json::Value::Null,
+            },
+            RuntimeState::Running,
+        ),
+        (PiEvent::AgentSettled, RuntimeState::Idle),
+    ] {
+        state = runtime_state_after(&event, &state);
+        assert_eq!(state, expected);
+    }
+}
 
 #[test]
 fn settled_runtime_release_retains_the_logical_scroll_anchor() {

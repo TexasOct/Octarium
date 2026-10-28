@@ -5,8 +5,10 @@ pub mod input;
 pub mod menu;
 pub mod overlay;
 pub mod pane_tabs;
+pub mod search;
 pub mod selection;
 pub mod selector;
 pub mod settings;
+pub mod shortcuts;
 #[cfg(test)]
 mod test_support;

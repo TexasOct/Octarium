@@ -19,6 +19,8 @@ pub struct FileOpenHost {
     pub label: SharedString,
     pub open: FileOpenSink,
     pub anchor: Option<AnchorOpenSink>,
+    /// Background-only reader; absent hosts retain literal image source.
+    pub images: Option<crate::image::ImageLoader>,
 }
 
 pub fn parse_file_target(target: &str) -> Option<FileTarget> {

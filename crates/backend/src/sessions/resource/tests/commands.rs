@@ -1,0 +1,194 @@
+use super::*;
+use crate::domain::{
+    HistoryApplyMode,
+    session::{
+        history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
+        message::{ContentBlock, MessageRole, NormalizedMessage},
+    },
+};
+
+fn user_end(text: &str) -> PiEvent {
+    PiEvent::MessageEnd {
+        message: NormalizedMessage::new(
+            MessageRole::User,
+            vec![ContentBlock::Text(text.to_owned())],
+            json!({"role":"user","content":text}),
+        ),
+    }
+}
+
+fn user_entry(id: &str, text: &str) -> PiEvent {
+    PiEvent::EntryAppended {
+        entry: SessionEntry {
+            meta: EntryMeta::new(
+                Some(id.to_owned()),
+                None,
+                None,
+                json!({"type":"message","id":id}),
+            ),
+            kind: SessionEntryKind::Message(NormalizedMessage::new(
+                MessageRole::User,
+                vec![ContentBlock::Text(text.to_owned())],
+                json!({"role":"user","content":text}),
+            )),
+        },
+    }
+}
+
+/// Commands shown on the transcript's user messages, in order.
+fn user_commands(resource: &SessionResource) -> Vec<Option<String>> {
+    resource
+        .conversation()
+        .timeline
+        .iter()
+        .filter_map(|item| match item {
+            crate::domain::TimelineItem::Message(message)
+            | crate::domain::TimelineItem::HistoryMessage(message)
+                if message.role == MessageRole::User =>
+            {
+                Some(message.command.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn attached(id: &str) -> SessionResource {
+    let mut resource = resource(id);
+    resource.attach_runtime(1).unwrap();
+    resource
+}
+
+#[test]
+fn prompt_template_submission_labels_both_live_and_persisted_user_rows() {
+    const BODY: &str = "# Start Session\n\nInitialize a Trellis session.";
+    let mut resource = attached("command-live");
+    resource.cache_prompt_commands(["trellis-start".to_owned()]);
+    resource.note_command_submission(7, "trellis-start");
+
+    resource.route_runtime_event(pi_event("command-live", 1, user_end(BODY)));
+    assert_eq!(
+        user_commands(&resource),
+        vec![Some("/trellis-start".into())]
+    );
+
+    // The persisted entry replaces the live row and keeps the label.
+    resource.route_runtime_event(pi_event("command-live", 1, user_entry("e1", BODY)));
+    assert_eq!(
+        user_commands(&resource),
+        vec![Some("/trellis-start".into())]
+    );
+
+    // One submission owes exactly one message.
+    resource.route_runtime_event(pi_event("command-live", 1, user_end("plain question")));
+    assert_eq!(
+        user_commands(&resource),
+        vec![Some("/trellis-start".into()), None]
+    );
+}
+
+#[test]
+fn extension_and_literal_commands_never_borrow_or_duplicate_a_label() {
+    let mut resource = attached("command-guard");
+    resource.cache_prompt_commands(["trellis-start".to_owned()]);
+    // Extension commands execute without a user message and are not templates.
+    resource.note_command_submission(1, "subagents");
+    resource.route_runtime_event(pi_event("command-guard", 1, user_end("plain question")));
+    assert_eq!(user_commands(&resource), vec![None]);
+
+    // Unknown commands pass through literally, so the row already shows them.
+    resource.note_command_submission(2, "trellis-start");
+    resource.route_runtime_event(pi_event(
+        "command-guard",
+        1,
+        user_end("/trellis-start please run"),
+    ));
+    resource.route_runtime_event(pi_event("command-guard", 1, user_end("next question")));
+    assert_eq!(user_commands(&resource), vec![None, None, None]);
+}
+
+#[test]
+fn withdrawn_submission_does_not_label_a_later_message() {
+    let mut resource = attached("command-withdraw");
+    resource.cache_prompt_commands(["trellis-start".to_owned(), "trellis-finish".to_owned()]);
+    resource.note_command_submission(1, "trellis-start");
+    resource.withdraw_command_submission(1);
+    resource.note_command_submission(2, "trellis-finish");
+
+    resource.route_runtime_event(pi_event(
+        "command-withdraw",
+        1,
+        user_end("# Finish Work\n\nWrap up."),
+    ));
+    assert_eq!(
+        user_commands(&resource),
+        vec![Some("/trellis-finish".into())]
+    );
+}
+
+#[test]
+fn replayed_history_restores_paired_labels_without_consuming_new_submissions() {
+    const BODY: &str = "# Start Session\n\nInitialize a Trellis session.";
+    let mut resource = attached("command-replay");
+    resource.cache_prompt_commands(["trellis-start".to_owned()]);
+    resource.note_command_submission(1, "trellis-start");
+    resource.route_runtime_event(pi_event("command-replay", 1, user_end(BODY)));
+    assert_eq!(
+        user_commands(&resource),
+        vec![Some("/trellis-start".into())]
+    );
+
+    // A new submission is still owed when history is replayed.
+    resource.note_command_submission(2, "trellis-start");
+    let batch = HistoryBatch {
+        entries: vec![
+            SessionEntry {
+                meta: EntryMeta::new(
+                    Some("e1".into()),
+                    None,
+                    None,
+                    json!({"type":"message","id":"e1"}),
+                ),
+                kind: SessionEntryKind::Message(NormalizedMessage::new(
+                    MessageRole::User,
+                    vec![ContentBlock::Text(BODY.to_owned())],
+                    json!({"role":"user","content":BODY}),
+                )),
+            },
+            SessionEntry {
+                meta: EntryMeta::new(
+                    Some("e2".into()),
+                    None,
+                    None,
+                    json!({"type":"message","id":"e2"}),
+                ),
+                kind: SessionEntryKind::Message(NormalizedMessage::new(
+                    MessageRole::User,
+                    vec![ContentBlock::Text("plain question".to_owned())],
+                    json!({"role":"user","content":"plain question"}),
+                )),
+            },
+        ],
+        leaf_id: Some("e2".into()),
+    };
+    resource.apply_labeled_history_batch(batch, HistoryApplyMode::Full);
+    assert_eq!(
+        user_commands(&resource),
+        vec![Some("/trellis-start".into()), None]
+    );
+
+    // The owed submission still labels the next live message, not the replay.
+    resource.route_runtime_event(pi_event(
+        "command-replay",
+        1,
+        user_end("# Start Session\n\nSecond run."),
+    ));
+    assert_eq!(
+        user_commands(&resource),
+        vec![
+            Some("/trellis-start".into()),
+            None,
+            Some("/trellis-start".into())
+        ]
+    );
+}

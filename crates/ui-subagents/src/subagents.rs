@@ -71,6 +71,8 @@ pub struct SubagentsSurface {
     reply: Option<SubagentInspection>,
     child_observables: model::ChildObservables,
     observed_reply: Option<ObservationInspection>,
+    /// Derived once per adopted inspection; see `refresh_child_evidence`.
+    child_evidence: crate::stream::ChildEvidenceCache,
     failure: Option<String>,
     loading: bool,
     stale: bool,
@@ -200,6 +202,7 @@ impl SubagentsSurface {
             reply: None,
             child_observables: model::ChildObservables::default(),
             observed_reply: None,
+            child_evidence: Default::default(),
             failure: None,
             loading: false,
             stale: false,
@@ -298,7 +301,7 @@ impl SubagentsSurface {
         self.cancel_deferred(cx);
         self.selected = None;
         self.replace_reply(None);
-        self.observed_reply = None;
+        self.set_observed_reply(None);
         self.loading = false;
         self.failure = None;
         self.stale = false;
@@ -394,7 +397,7 @@ impl SubagentsSurface {
                                 reply,
                             );
                             let adapted = model::adapt_inspection(&coherent);
-                            self.observed_reply = Some(coherent);
+                            self.set_observed_reply(Some(coherent));
                             adapted
                         })
                     }
@@ -520,7 +523,7 @@ impl SubagentsSurface {
         let observed = self.observed_reply.clone();
         self.inspect(row, cx);
         self.replace_reply(reply);
-        self.observed_reply = observed;
+        self.set_observed_reply(observed);
     }
 
     fn replace_reply(&mut self, reply: Option<SubagentInspection>) {
@@ -533,6 +536,23 @@ impl SubagentsSurface {
                 .unwrap_or_default();
         }
         self.reply = reply;
+        self.refresh_child_evidence();
+    }
+
+    /// Adopt a producer inspection and derive its render inputs once.
+    fn set_observed_reply(&mut self, reply: Option<ObservationInspection>) {
+        self.observed_reply = reply;
+        self.refresh_child_evidence();
+    }
+
+    /// Cache the live projection and canonical-history revision key for the
+    /// current inspections. Both depend only on adopted observations, so the
+    /// child conversation no longer rebuilds them on every rendered frame.
+    fn refresh_child_evidence(&mut self) {
+        self.child_evidence = crate::stream::ChildEvidenceCache::derive(
+            self.observed_reply.as_ref(),
+            self.reply.as_ref(),
+        );
     }
 
     fn inspect(&mut self, row: Row, cx: &mut Context<Self>) {
@@ -557,7 +577,7 @@ impl SubagentsSurface {
         if !preserve {
             self.task_expanded = false;
             self.replace_reply(None);
-            self.observed_reply = None;
+            self.set_observed_reply(None);
         }
         self.failure = None;
         self.stale = false;
@@ -582,7 +602,7 @@ impl SubagentsSurface {
             if let Some(history) = history {
                 let reply = model::saved_inspection(&history, target.clone());
                 self.replace_reply(Some(model::adapt_inspection(&reply)));
-                self.observed_reply = Some(reply);
+                self.set_observed_reply(Some(reply));
                 self.loading = false;
                 self.stale = true;
                 cx.notify();
@@ -601,7 +621,7 @@ impl SubagentsSurface {
             });
             if let Some(reply) = retained {
                 self.replace_reply(Some(model::adapt_inspection(&reply)));
-                self.observed_reply = Some(reply);
+                self.set_observed_reply(Some(reply));
             } else {
                 self.failure = Some("NotRunning".into());
             }

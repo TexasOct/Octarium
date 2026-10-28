@@ -12,5 +12,6 @@ fn save_action_preserves_registered_name_and_json_construction() {
     assert_eq!(action.name(), "file_editor::SaveActiveFile");
     assert!(action.as_any().is::<SaveActiveFile>());
     assert!(action.partial_eq(&SaveActiveFile));
+    assert!(action.partial_eq(&minipi_component::shortcuts::SaveActiveFile));
     assert!(action.boxed_clone().partial_eq(&SaveActiveFile));
 }

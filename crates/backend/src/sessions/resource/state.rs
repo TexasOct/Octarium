@@ -21,11 +21,16 @@ impl SessionResource {
             .as_deref()
             .map(|s| std::sync::Arc::from(crate::domain::session::catalog::display_title(s)));
         Self {
+            logger: None,
+            observation_producer: Default::default(),
             retained_owner: super::RetainedOwner(std::sync::Arc::new(())),
             settings: Default::default(),
             summary,
             runtime: RuntimeSlot::default(),
             conversation: ConversationState::default(),
+            prompt_commands: Default::default(),
+            pending_commands: Default::default(),
+            command_labels: Default::default(),
             tool_clocks: Default::default(),
             transcript_revision: super::TranscriptRevision::default(),
             presentation: PresentationState::default(),
@@ -41,6 +46,30 @@ impl SessionResource {
     pub(crate) fn with_stop_grace(mut self, grace: Duration) -> Self {
         self.stop_grace = grace;
         self
+    }
+
+    pub fn with_logger(mut self, logger: Option<minipi_logging::Logger>) -> Self {
+        self.logger = logger;
+        self
+    }
+
+    fn log_state_transition(&self, before: &'static str, after: &'static str) {
+        if before != after
+            && let Some(logger) = &self.logger
+        {
+            logger.emit(
+                &crate::instrumentation::STATE_CHANGED,
+                &self.observation_producer.context(
+                    logger,
+                    &self.summary.id.0,
+                    self.runtime.generation,
+                ),
+                |f| {
+                    f.label("before", before);
+                    f.label("after", after);
+                },
+            );
+        }
     }
 
     /// Captures identity that survives this owner's in-place state transitions.
@@ -137,7 +166,10 @@ impl SessionResource {
         if matches!(state, RuntimeState::Dormant | RuntimeState::Crashed { .. }) {
             self.omit_running_tool_timings();
         }
+        let before = crate::instrumentation::state(&self.summary.runtime_state);
+        let after = crate::instrumentation::state(&state);
         self.summary.runtime_state = state;
+        self.log_state_transition(before, after);
         self.observe_work_clock(Instant::now());
     }
 
@@ -189,7 +221,9 @@ impl SessionResource {
         self.conversation.subagents = None;
         self.settings.invalidate_runtime();
         self.transcript_revision.retire();
+        let before = crate::instrumentation::state(&self.summary.runtime_state);
         self.summary.runtime_state = RuntimeState::Starting;
+        self.log_state_transition(before, "starting");
         Ok(RuntimeLease { generation })
     }
 
@@ -360,7 +394,9 @@ impl SessionResource {
                         generation,
                         deadline: now + self.stop_grace,
                     };
+                    let before = crate::instrumentation::state(&self.summary.runtime_state);
                     self.summary.runtime_state = RuntimeState::Stopping;
+                    self.log_state_transition(before, "stopping");
                     CloseRequest::ReleaseRuntime { generation }
                 } else {
                     self.close = ClosePhase::Closed;
@@ -407,7 +443,9 @@ impl SessionResource {
                         generation,
                         deadline: now + self.stop_grace,
                     };
+                    let before = crate::instrumentation::state(&self.summary.runtime_state);
                     self.summary.runtime_state = RuntimeState::Stopping;
+                    self.log_state_transition(before, "stopping");
                     Ok(StopDirective::Stop { generation })
                 }
                 None => {

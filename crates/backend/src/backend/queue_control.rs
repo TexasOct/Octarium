@@ -517,6 +517,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             return false;
         }
         if self.state.queue_admissions.len() >= super::OUTCOME_CAPACITY {
+            completion.mark_no_effect();
             self.finish_queue_observer(
                 completion,
                 Err(BackendError::new(
@@ -1445,7 +1446,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         observer: CommandCompletion,
         result: Result<CommandResult, BackendError>,
     ) {
-        let _ = observer.complete(result.clone());
+        let won = matches!(observer.complete(result.clone()), Ok(true));
+        self.log_command_result(observer.id(), &result, "queue", false, won);
         self.state.retain(
             observer.id().clone(),
             RetainedOutcome::Command(result.map(Box::new)),

@@ -23,6 +23,42 @@ fn aliases_unknown_and_absent_language_use_existing_registry() {
         ("sh", "source.shell.bash"),
         ("mermaid", "source.mermaid"),
         ("markdown", "text.html.markdown"),
+        ("c", "source.c"),
+        ("C", "source.c"),
+        ("c++", "source.c++"),
+        ("cpp", "source.c++"),
+        ("c#", "source.cs"),
+        ("csharp", "source.cs"),
+        ("java", "source.java"),
+        ("kt", "source.kotlin"),
+        ("kotlin", "source.kotlin"),
+        ("swift", "source.swift"),
+        ("rb", "source.ruby"),
+        ("ruby", "source.ruby"),
+        ("php", "source.php"),
+        ("lua", "source.lua"),
+        ("perl", "source.perl"),
+        ("r", "source.r"),
+        ("clojure", "source.clojure"),
+        ("haskell", "source.haskell"),
+        ("scala", "source.scala"),
+        ("objc", "source.objc"),
+        ("objective-c", "source.objc"),
+        ("objcpp", "source.objc++"),
+        ("objective-c++", "source.objc++"),
+        ("html", "text.html.basic"),
+        ("css", "source.css"),
+        ("sql", "source.sql"),
+        ("xml", "text.xml"),
+        ("properties", "source.java-props"),
+        ("makefile", "source.makefile"),
+        ("docker", "source.dockerfile"),
+        ("dockerfile", "source.dockerfile"),
+        ("dot", "source.dot"),
+        ("diff", "source.diff"),
+        ("patch", "source.diff"),
+        ("source.c", "source.c"),
+        ("source.swift", "source.swift"),
     ] {
         assert_eq!(
             language(&snapshot, Some(hint)).as_deref(),
@@ -39,6 +75,24 @@ fn aliases_unknown_and_absent_language_use_existing_registry() {
     ] {
         assert_eq!(language(&snapshot, hint), None);
     }
+}
+
+#[test]
+fn php_fence_without_opening_tag_uses_source_grammar() {
+    let registry = ResourceRegistry::bundled().unwrap();
+    let snapshot = registry.snapshot();
+    let source = "// 中文\nfunction hello() { return \"🎉\"; }\n";
+    let id = language(&snapshot, Some("php")).unwrap();
+    let parsed = parsing::parse(source.into(), id, snapshot.clone(), None, || true)
+        .unwrap()
+        .unwrap();
+    let styles = foreground(&parsed.display, &snapshot.theme(true, None).0);
+    assert!(
+        styles
+            .windows(2)
+            .any(|pair| pair[0].1.color != pair[1].1.color)
+    );
+    assert_eq!(parsed.display.source.to_string(), source);
 }
 
 #[test]
@@ -128,6 +182,30 @@ fn owner_cache_reuses_scopes_and_rejects_old_source_language_assets(cx: &mut Tes
         &scopes,
         syntax.scopes.as_ref().unwrap()
     )));
+    // Bundled palettes recolor the same owner-scoped result without parsing.
+    let mut previous = dark.clone();
+    for id in [
+        "builtin:Catppuccin Latte",
+        "builtin:Catppuccin Frappe",
+        "builtin:Catppuccin Macchiato",
+        "builtin:Catppuccin Mocha",
+        "builtin:Dracula",
+        "builtin:Nord",
+        "builtin:OneHalfLight",
+        "builtin:OneHalfDark",
+    ] {
+        cx.update(|cx| set_readonly_resources(registry.clone(), Some(id.into()), None, cx));
+        let selected = syntax.update(cx, |syntax, cx| {
+            syntax.highlight(source.clone(), Some("rs"), false, cx)
+        });
+        assert_ne!(selected, previous, "{id}");
+        assert_eq!(syntax.read_with(cx, |syntax, _| syntax.requests), 1);
+        assert!(syntax.read_with(cx, |syntax, _| Arc::ptr_eq(
+            &scopes,
+            syntax.scopes.as_ref().unwrap()
+        )));
+        previous = selected;
+    }
     // Explicit palette changes and a replaced accepted theme allocation must
     // recolor the same scopes without scheduling syntax work.
     cx.update(|cx| {
@@ -221,4 +299,37 @@ fn dropping_owner_cancels_parser_generation_without_retaining_it() {
     let before = generation.load(Ordering::Acquire);
     drop(owner);
     assert_ne!(generation.load(Ordering::Acquire), before);
+}
+
+#[gpui_kit::test]
+fn plain_output_releases_the_parser_worker_and_restarts_it_on_demand(cx: &mut TestAppContext) {
+    let registry = ResourceRegistry::bundled().unwrap();
+    cx.update(|cx| set_readonly_resources(registry.clone(), None, None, cx));
+    let syntax = cx.new(|_| ReadonlySyntax::default());
+    let source: SharedString = "fn main() { let café = \"中文\"; }\n".into();
+    syntax.update(cx, |syntax, cx| {
+        syntax.highlight(source.clone(), Some("rust"), false, cx)
+    });
+    settle(cx, &syntax);
+    assert!(syntax.read_with(cx, |syntax, _| syntax.worker.is_some()));
+    assert!(syntax.read_with(cx, |syntax, _| syntax.scopes.is_some()));
+
+    // Plain output releases the worker, so its retained parse checkpoints for
+    // this document cannot outlive the highlighted presentation.
+    let blank = syntax.update(cx, |syntax, cx| {
+        syntax.highlight(source.clone(), None, false, cx)
+    });
+    assert!(blank.is_empty());
+    assert!(syntax.read_with(cx, |syntax, _| syntax.worker.is_none()));
+    assert!(syntax.read_with(cx, |syntax, _| syntax.key.is_none()));
+    assert!(syntax.read_with(cx, |syntax, _| syntax.scopes.is_none()));
+    assert!(syntax.read_with(cx, |syntax, _| syntax.palette.is_none()));
+
+    // Re-highlighting a code leaf recreates the worker on demand.
+    syntax.update(cx, |syntax, cx| {
+        syntax.highlight(source.clone(), Some("rust"), false, cx)
+    });
+    settle(cx, &syntax);
+    assert!(syntax.read_with(cx, |syntax, _| syntax.worker.is_some()));
+    assert!(syntax.read_with(cx, |syntax, _| syntax.scopes.is_some()));
 }

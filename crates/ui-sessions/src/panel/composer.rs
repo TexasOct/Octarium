@@ -323,7 +323,6 @@ impl SessionPanel {
                     cx,
                 );
             });
-            let focused = input.read(cx).focus_handle(cx).is_focused(window);
             let input = input.clone();
             let input_for_dialog = input.clone();
             let owner = owner.clone();
@@ -358,7 +357,7 @@ impl SessionPanel {
             let keyboard_focus = save_focus.clone();
             let confirm_save = save.clone();
             minipi_component::dialog::surface(dialog, cx)
-                .w(px(440.))
+                .w(window.rem_size() * 27.5)
                 .title(title)
                 // Default confirmation uses the same validation as the input
                 // and Save button, including refusal by the command owner.
@@ -368,7 +367,7 @@ impl SessionPanel {
                     div()
                         .v_flex()
                         .min_w_0()
-                        .gap(px(8.))
+                        .gap_2()
                         .capture_action(move |action: &gpui_kit::base::input::Enter, window, cx| {
                             if !action.shift {
                                 if keyboard_save(window, cx) {
@@ -378,28 +377,26 @@ impl SessionPanel {
                                 cx.stop_propagation();
                             }
                         })
-                        .child(div().text_size(px(13.)).font_medium().child(label.clone()))
+                        .child(
+                            div()
+                                .text_size(theme::typography::INTERFACE_PRIMARY.size)
+                                .line_height(theme::typography::INTERFACE_PRIMARY.line_height)
+                                .font_medium()
+                                .child(label.clone()),
+                        )
                         .child(
                             minipi_component::input::input(&input_for_dialog)
                                 .id("session-rename-input")
                                 .accessibility_id("session-rename-input")
                                 .aria_label(label)
-                                .appearance(false)
-                                .h(px(36.))
-                                .rounded(theme::shape::CONTROL)
-                                .border_1()
-                                .border_color(if focused {
-                                    tokens.primary
-                                } else {
-                                    tokens.outline_variant
-                                })
-                                .bg(tokens.surface_container)
-                                .text_color(tokens.on_surface),
+                                .large()
+                                .border_color(tokens.outline_variant)
+                                .bg(tokens.surface_container),
                         )
                         .child(
                             div()
-                                .text_size(px(12.))
-                                .line_height(px(18.))
+                                .text_size(theme::typography::INTERFACE_SECONDARY.size)
+                                .line_height(theme::typography::INTERFACE_SECONDARY.line_height)
                                 .text_color(tokens.on_surface_variant)
                                 .child(hint),
                         ),

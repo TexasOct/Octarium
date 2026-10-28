@@ -7,12 +7,7 @@ fn history(name: Option<&str>) -> HistoryBatch {
     message.tool_name = name.map(str::to_owned);
     HistoryBatch {
         entries: vec![SessionEntry {
-            meta: EntryMeta {
-                id: Some("result".into()),
-                parent_id: None,
-                timestamp: None,
-                raw: json!({}),
-            },
+            meta: EntryMeta::new(Some("result".into()), None, None, json!({})),
             kind: SessionEntryKind::Message(message),
         }],
         leaf_id: Some("result".into()),

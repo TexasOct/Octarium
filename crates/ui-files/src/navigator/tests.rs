@@ -314,15 +314,20 @@ fn reopening_parent_dispatches_all_expanded_children(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn empty_directory_remains_collapsible_after_loading(cx: &mut TestAppContext) {
+fn empty_directory_toggles_without_placeholder_or_moving_siblings(cx: &mut TestAppContext) {
     let (_directory, _harness, navigator, opened, cx) = manual_navigator(cx, Vec::new());
     complete(
         &navigator,
         take(&navigator, cx),
-        vec![directory("empty")],
+        vec![directory("empty"), file("README.md")],
         cx,
     );
     let empty = FilesTreePath::entry("empty").unwrap();
+    let mut sibling_bounds = None;
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        sibling_bounds = Some(window.find(1usize).bounds());
+    });
     cx.update(|window, cx| {
         window.render_frame(cx);
         window.click(0usize, cx);
@@ -330,11 +335,16 @@ fn empty_directory_remains_collapsible_after_loading(cx: &mut TestAppContext) {
     complete(&navigator, take(&navigator, cx), Vec::new(), cx);
     navigator.read_with(cx, |navigator, _| {
         let item = &navigator.model.projection().unwrap().children[0];
-        assert_eq!(item.children[0].kind, TreeProjectionKind::Empty);
+        assert!(
+            item.children.is_empty(),
+            "empty folders have no synthetic children"
+        );
     });
     cx.update(|window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find(1usize).label(), Some("Empty folder"));
+        assert_eq!(window.find(1usize).label(), Some("README.md"));
+        assert_eq!(window.find(1usize).bounds(), sibling_bounds.unwrap());
+        assert!(window.try_find(2usize).is_none());
         window.click(0usize, cx);
     });
     assert!(!navigator.read_with(cx, |navigator, _| {
@@ -344,12 +354,84 @@ fn empty_directory_remains_collapsible_after_loading(cx: &mut TestAppContext) {
         window.render_frame(cx);
         window.click(0usize, cx);
         window.render_frame(cx);
-        assert_eq!(window.find(1usize).label(), Some("Empty folder"));
+        assert_eq!(window.find(1usize).label(), Some("README.md"));
+        assert_eq!(window.find(1usize).bounds(), sibling_bounds.unwrap());
+        window.press("left", cx);
+        assert_eq!(window.find(("files-row", 0usize)).expanded(), Some(false));
+        window.press("right", cx);
+        assert_eq!(window.find(("files-row", 0usize)).expanded(), Some(true));
+        assert_eq!(window.find(1usize).bounds(), sibling_bounds.unwrap());
+        assert!(window.try_find(2usize).is_none());
     });
     assert!(navigator.read_with(cx, |navigator, _| {
         navigator.model.node(&empty).unwrap().expanded
     }));
     assert!(opened.borrow().is_empty());
+    assert!(navigator.read_with(cx, |navigator, _| {
+        navigator
+            .manual_requests
+            .as_ref()
+            .unwrap()
+            .borrow()
+            .is_empty()
+    }));
+}
+
+#[gpui_kit::test]
+fn empty_workspace_projects_no_placeholder_rows(cx: &mut TestAppContext) {
+    let (_directory, _harness, navigator, opened, cx) = manual_navigator(cx, Vec::new());
+    complete(&navigator, take(&navigator, cx), Vec::new(), cx);
+    navigator.read_with(cx, |navigator, cx| {
+        assert!(navigator.model.projection().unwrap().children.is_empty());
+        assert!(navigator.tree.read(cx).entry(0).is_none());
+    });
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(0usize).is_none());
+    });
+    assert!(opened.borrow().is_empty());
+}
+
+#[gpui_kit::test]
+fn nested_empty_folder_preserves_navigation_and_cached_disclosure(cx: &mut TestAppContext) {
+    let (_directory, _harness, navigator, opened, cx) =
+        manual_navigator(cx, vec![WorkspaceFileId::new("src").unwrap()]);
+    complete(&navigator, take(&navigator, cx), vec![directory("src")], cx);
+    complete(
+        &navigator,
+        take(&navigator, cx),
+        vec![directory("src/empty"), file("src/next.rs")],
+        cx,
+    );
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click(1usize, cx);
+    });
+    complete(&navigator, take(&navigator, cx), Vec::new(), cx);
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        let next = window.find(2usize).bounds();
+        for _ in 0..3 {
+            window.press("left", cx);
+            assert_eq!(window.find(("files-row", 1usize)).expanded(), Some(false));
+            window.press("right", cx);
+            assert_eq!(window.find(("files-row", 1usize)).expanded(), Some(true));
+            assert_eq!(window.find(2usize).bounds(), next);
+        }
+        // Collapsing/reopening the real parent retains the empty child's state.
+        window.click(0usize, cx);
+        window.press("right", cx);
+        assert_eq!(window.find(("files-row", 1usize)).expanded(), Some(true));
+        window.press("down", cx);
+        window.press("down", cx);
+        assert_eq!(window.find(2usize).selected(), Some(true));
+        window.press("right", cx); // A real file remains a leaf.
+        window.click(2usize, cx);
+    });
+    assert_eq!(
+        *opened.borrow(),
+        vec![WorkspaceFileId::new("src/next.rs").unwrap()]
+    );
     assert!(navigator.read_with(cx, |navigator, _| {
         navigator
             .manual_requests
@@ -371,11 +453,11 @@ fn locale_copy_reprojects_status_without_changing_filesystem_names(cx: &mut Test
     );
     let directory = FilesTreePath::entry("empty").unwrap();
     tree_event(&navigator, &directory, true, cx);
-    complete(&navigator, take(&navigator, cx), Vec::new(), cx);
+    // Loading is a real status row; empty folders no longer add localized rows.
     navigator.update_in(cx, |navigator, _, cx| {
         navigator.set_copy(
             Rc::new(|text| match text {
-                FilesText::EmptyFolder => "localized-empty".into(),
+                FilesText::Loading => "localized-loading".into(),
                 _ => "localized-other".into(),
             }),
             cx,
@@ -385,7 +467,7 @@ fn locale_copy_reprojects_status_without_changing_filesystem_names(cx: &mut Test
     });
     cx.update(|window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find(1usize).label(), Some("localized-empty"));
+        assert_eq!(window.find(1usize).label(), Some("localized-loading"));
         assert_eq!(window.find(2usize).label(), Some("原始.rs"));
     });
 }
@@ -548,7 +630,7 @@ fn compact_tree_render_geometry_scales_and_truncates_without_losing_names(cx: &m
         })
     });
     let [folder, dotfile, deep_folder, deep] = indices;
-    for (rem, width) in [(16., 320.), (20., 320.), (20., 180.)] {
+    for (rem, width) in [(14., 320.), (16., 320.), (20., 320.), (20., 180.)] {
         cx.simulate_resize(size(px(width), px(400.)));
         cx.update(|window, cx| {
             window.set_rem_size(px(rem));
@@ -562,9 +644,15 @@ fn compact_tree_render_geometry_scales_and_truncates_without_losing_names(cx: &m
                 assert_eq!(row.left() - panel.left(), px(rem * 0.5));
                 assert_eq!(panel.right() - row.right(), px(rem * 0.5));
                 assert_eq!(icon.size.width, px(rem));
-                assert_eq!(label.left() - icon.right(), px(rem * 0.375));
-                assert_eq!(icon.center().y, row.center().y);
-                assert_eq!(label.size.height, px(rem * 1.25));
+                // rem14 produces half-device-pixel gaps and centre lines;
+                // compare resolved boxes within one physical pixel.
+                let epsilon = px(1.) / window.scale_factor();
+                assert!((label.left() - icon.right() - px(rem * 0.375)).abs() <= epsilon);
+                assert!((icon.center().y - row.center().y).abs() <= epsilon);
+                let body = minipi_ui_theme::typography::BODY_MEDIUM;
+                let body_scale = px(rem) / minipi_ui_theme::typography::DEFAULT_INTERFACE_REM;
+                assert!((label.size.height - body.line_height * body_scale).abs() <= epsilon);
+                assert!(label.top() >= row.top() && label.bottom() <= row.bottom());
                 assert!(label.size.width > px(0.), "label lost its shrinkable lane");
                 assert!(label.right() <= row.right());
             }
@@ -587,7 +675,7 @@ fn compact_tree_render_geometry_scales_and_truncates_without_losing_names(cx: &m
             assert_eq!(window.find(deep).selected(), Some(true));
         });
     }
-    assert_eq!(opened.borrow().len(), 3);
+    assert_eq!(opened.borrow().len(), 4);
     assert!(
         opened
             .borrow()

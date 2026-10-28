@@ -46,6 +46,15 @@ discards history effects, and supplies `TranscriptRevision::Child` to
 actual returned messages or literal/task/output fallback. It does not fabricate a
 parent session or turn final output into a conversation.
 
+Its revision key is a 32-hex-character content digest (`stream.rs::evidence_key`),
+not the previous `format!("{batch:?}:{live:?}")` copy of the whole child history.
+The same Debug bytes stream into two independent hashers, so equal content keeps
+one key, a content change still produces a new key, and the retained key no
+longer scales with history size. `ChildEvidenceCache` derives the live
+projection, the bounded producer messages and all revision keys once when an
+inspection is adopted (`set_observed_reply`/`replace_reply`), so rendering a
+frame no longer re-clones live messages or re-hashes the history.
+
 The browser receives `ConversationSource` values from
 [app hosting/subagents.rs](../ui-app/src/hosting/subagents.rs), whose
 `sources()` currently combines eligible captures and retained open session IDs.

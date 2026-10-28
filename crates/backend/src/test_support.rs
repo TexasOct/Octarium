@@ -119,6 +119,7 @@ impl RuntimeAdapter for Runtime {
             let generation = trace.running[id];
             let raw = serde_json::json!({"type":"response","id":request,"command":kind,"success":true,"data":data});
             let response = RuntimeEvent {
+                observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
                 session_id: id.clone(),
                 generation,
                 kind: RuntimeEventKind::Record(DecodedRecord::Response(RpcResponse {
@@ -192,6 +193,7 @@ impl RuntimeAdapter for Runtime {
 
 pub(crate) fn event(id: &SessionId, generation: u64, kind: PiEvent) -> RuntimeEvent {
     RuntimeEvent {
+        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
         session_id: id.clone(),
         generation,
         kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(kind))),

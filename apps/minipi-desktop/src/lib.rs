@@ -13,6 +13,10 @@ pub mod draft_delivery;
 pub mod file_drafts;
 #[path = "composition/files.rs"]
 pub mod files;
+#[path = "composition/instrumentation.rs"]
+pub mod instrumentation;
+#[path = "composition/logging_lifetime.rs"]
+pub mod logging_lifetime;
 #[path = "composition/native.rs"]
 pub mod native;
 #[path = "composition/persistence.rs"]

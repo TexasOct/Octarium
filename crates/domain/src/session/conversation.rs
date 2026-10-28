@@ -125,6 +125,7 @@ pub struct TimelineMarker {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct UnknownTimelineItem {
+    pub source_entry_id: Option<String>,
     pub label: String,
     pub raw: Value,
     pub source: TimelineSource,
@@ -136,6 +137,7 @@ impl UnknownTimelineItem {
             .map(|entry_type| format!("Unknown Pi entry: {entry_type}"))
             .unwrap_or_else(|| "Unknown Pi entry".into());
         Self {
+            source_entry_id: None,
             label,
             raw,
             source: TimelineSource::History,
@@ -149,6 +151,7 @@ impl UnknownTimelineItem {
             .map(|event_type| format!("Unknown Pi event: {event_type}"))
             .unwrap_or_else(|| "Unknown Pi event".into());
         Self {
+            source_entry_id: None,
             label,
             raw,
             source: TimelineSource::Live,

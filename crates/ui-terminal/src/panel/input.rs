@@ -1,46 +1,25 @@
 use super::*;
 
 impl<R: TerminalRuntime> TerminalPanel<R> {
-    pub(super) fn key_down(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let key = &event.keystroke;
-        if !self.composing.is_empty() {
-            return;
-        }
-        if (key.modifiers.platform || (key.modifiers.control && key.modifiers.shift))
-            && key.key == "c"
-        {
-            if let Some(text) = self
+    pub(super) fn copy_selection(&mut self, cx: &mut Context<Self>) {
+        if self.composing.is_empty()
+            && let Some(text) = self
                 .runtime
                 .as_ref()
                 .and_then(|runtime| runtime.with_term(|term| term.selection_to_string()))
-            {
-                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
-            }
-            cx.stop_propagation();
-            return;
-        }
-        if (key.modifiers.platform || (key.modifiers.control && key.modifiers.shift))
-            && key.key == "v"
         {
-            if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                self.paste_text(&text, cx);
-            }
-            cx.stop_propagation();
-            return;
+            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
         }
-        let app_cursor = self.runtime.as_ref().is_some_and(|runtime| {
-            runtime.with_term(|term| term.mode().contains(TermMode::APP_CURSOR))
-        });
-        if let Some(bytes) = encode_key(key, app_cursor) {
-            self.write(bytes, cx);
-            cx.stop_propagation();
+        cx.stop_propagation();
+    }
+
+    pub(super) fn paste_clipboard(&mut self, cx: &mut Context<Self>) {
+        if self.composing.is_empty()
+            && let Some(text) = cx.read_from_clipboard().and_then(|item| item.text())
+        {
+            self.paste_text(&text, cx);
         }
-        let _ = window;
+        cx.stop_propagation();
     }
 
     pub(super) fn paste_text(&mut self, text: &str, cx: &mut Context<Self>) {

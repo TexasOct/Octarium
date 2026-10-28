@@ -48,6 +48,7 @@ fn resource(id: &str) -> SessionResource {
 
 fn event(session: &str, generation: u64, kind: RuntimeEventKind) -> RuntimeEvent {
     RuntimeEvent {
+        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
         session_id: SessionId::new(session),
         generation,
         kind,
@@ -79,6 +80,7 @@ fn queue_update(steering: &[&str]) -> PiEvent {
     }
 }
 
+mod commands;
 mod lifecycle;
 mod liveness;
 mod routing;

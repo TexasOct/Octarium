@@ -18,6 +18,44 @@ pub(crate) struct TerminalClose<T: TerminalRuntime> {
     pub settlement: minipi_ui_terminal::settlement::StartSettlement<T>,
 }
 
+impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
+    /// Poll the active workspace's retained terminals and let an observed shell
+    /// exit claim the tab's ordinary owner close. The dock request is admitted
+    /// once per panel; the registry keeps the panel until physical cleanup ends.
+    pub(super) fn poll_terminals(&mut self, cx: &mut Context<Self>) {
+        let Some(active) = self.terminal_active.clone() else {
+            return;
+        };
+        self.terminals.poll(&active, cx);
+        if self.closing || self.switching {
+            return;
+        }
+        let exited = self.terminals.exited(&active, cx);
+        if exited.is_empty() {
+            return;
+        }
+        let Some(features) = self.selected.as_mut() else {
+            return;
+        };
+        for id in exited {
+            let Ok(key) = minipi_ui_terminal::terminal_key(features.dock.registry().scope(), &id)
+            else {
+                continue;
+            };
+            let Some(registration) = features.registrations.get(&key).cloned() else {
+                continue;
+            };
+            if let Some(request) = features.dock.request_close(&registration, cx) {
+                features
+                    .close_requests
+                    .lock()
+                    .expect("close queue")
+                    .push(request);
+            }
+        }
+    }
+}
+
 impl<R: RootStartupResources, T: TerminalRuntime> AppView<R, T>
 where
     <R::Binding as crate::client::SelectedBinding<R>>::TerminalFactory:

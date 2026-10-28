@@ -114,6 +114,27 @@ impl ResolveFileJob for Resolve {
     }
 }
 impl FilePolicyFactory for LocalFileFactory {
+    fn image_loader(&self) -> Option<minipi_ui_files::ImageLoader> {
+        let service = self.service.clone();
+        Some(minipi_ui_files::ImageLoader::new(move |path| {
+            let file = if path.is_absolute() {
+                WorkspaceFileId::from_absolute_path(path)
+            } else {
+                WorkspaceFileId::from_absolute_path(service.root().join(path))
+            }
+            .map_err(|error| error.to_string())?;
+            let file = service
+                .editor_file_id(&file)
+                .map_err(|error| format!("{error:?}"))?;
+            service
+                .load_image(
+                    &service.workspace_id().map_err(|error| error.to_string())?,
+                    &file,
+                )
+                .map(|image| image.bytes())
+                .map_err(|error| error.to_string())
+        }))
+    }
     fn resolve(
         &self,
         workspace: &WorkspaceId,
@@ -135,6 +156,10 @@ impl FilePolicyFactory for LocalFileFactory {
     ) -> Result<Box<dyn FilePolicy>, String> {
         let (send, receive) = mpsc::channel();
         Ok(Box::new(LocalFilePolicy {
+            log_owner: minipi_pi::instrumentation::ObservationProducer::default(),
+            log_sequence: 0,
+            log_context: Default::default(),
+            admitted_io: 0,
             pending_draft_save: None,
             retirement: None,
             edit_revision: 0,
@@ -143,7 +168,8 @@ impl FilePolicyFactory for LocalFileFactory {
             incarnation: None,
             file: canonical.clone(),
             pending: None,
-            model: FileResource::new(workspace.clone(), canonical.clone()),
+            model: FileResource::new(workspace.clone(), canonical.clone())
+                .with_logger(self.service.logger().cloned()),
             executor: FileIoExecutor::new(self.service.clone()),
             drafts: self.drafts.clone(),
             send,
@@ -170,6 +196,10 @@ impl FileJob for Job {
 }
 type Retirement = (mpsc::Receiver<Result<(), String>>, u64, u64, bool);
 struct LocalFilePolicy {
+    admitted_io: u64,
+    log_owner: minipi_pi::instrumentation::ObservationProducer,
+    log_sequence: u64,
+    log_context: minipi_logging::LogContext,
     pending_draft_save: Option<(u64, u64)>,
     retirement: Option<Retirement>,
     edit_revision: u64,
@@ -189,8 +219,12 @@ struct LocalFilePolicy {
 }
 impl LocalFilePolicy {
     fn enqueue(&mut self, request: FileIoRequest) {
+        self.admitted_io = self.admitted_io.saturating_add(1);
         self.jobs.push(Box::new(Job {
-            executor: self.executor.clone(),
+            executor: self
+                .executor
+                .clone()
+                .with_log_context(self.log_context.clone()),
             request,
             send: self.send.clone(),
             wake: self.wake.clone(),
@@ -200,7 +234,11 @@ impl LocalFilePolicy {
         use FileResourceCommand as C;
         vec![match command {
             C::Load(request) => {
-                self.enqueue(FileIoRequest::Load(request));
+                self.enqueue(if self.model.is_readonly() {
+                    FileIoRequest::LoadImage(request)
+                } else {
+                    FileIoRequest::Load(request)
+                });
                 EditorEffect::Changed
             }
             C::Save(request) => {
@@ -212,6 +250,7 @@ impl LocalFilePolicy {
                 EditorEffect::Changed
             }
             C::ReplaceText(text) => EditorEffect::ReplaceText(text),
+            C::ReplaceImage(image) => EditorEffect::ReplaceImage(image.bytes()),
             C::ReplaceTextAndClose(text) => {
                 let mut effects = vec![EditorEffect::ReplaceText(text)];
                 effects.extend(self.effects(C::CloseReady));
@@ -352,6 +391,45 @@ impl FilePolicy for LocalFilePolicy {
         {
             retirement.3 = false;
         }
+        if let Some(logger) = self.executor.service().logger() {
+            let origin = match intent {
+                I::Save => Some("explicit"),
+                I::CloseSave => Some("close_save"),
+                I::ConflictOverwrite => Some("conflict_overwrite"),
+                I::Recreate => Some("recreate"),
+                _ => None,
+            };
+            if let Some(origin) = origin {
+                self.log_sequence = self.log_sequence.saturating_add(1);
+                let mut context = self.log_owner.operation_context(logger, self.log_sequence);
+                if let Some(parent) = logger.reference(
+                    minipi_logging::IdentityKind::Workspace,
+                    None,
+                    self.model.workspace_id().as_str(),
+                ) {
+                    context =
+                        context.with_reference(minipi_logging::IdentityKind::Workspace, parent);
+                }
+                self.log_context = context.clone();
+                self.model.set_log_context(context.clone());
+                logger.emit(&crate::instrumentation::SAVE_REQUESTED, &context, |f| {
+                    f.label("origin", origin);
+                    if let Some(reference) = logger.reference(
+                        minipi_logging::IdentityKind::Operation,
+                        logger
+                            .reference(
+                                minipi_logging::IdentityKind::Workspace,
+                                None,
+                                self.model.workspace_id().as_str(),
+                            )
+                            .as_ref(),
+                        &self.file.as_path().to_string_lossy(),
+                    ) {
+                        f.reference("file_ref", &reference);
+                    }
+                });
+            }
+        }
         let command = match intent {
             I::Load => self.model.begin_load().map(FileResourceCommand::Load),
             I::Stat => {
@@ -387,6 +465,9 @@ impl FilePolicy for LocalFilePolicy {
     }
     fn take_jobs(&mut self) -> Vec<Box<dyn FileJob>> {
         std::mem::take(&mut self.jobs)
+    }
+    fn admitted_io_count(&self) -> Option<u64> {
+        Some(self.admitted_io)
     }
     fn poll_one(&mut self, changed: bool) -> Option<Vec<EditorEffect>> {
         if let Some((receive, _, _, _)) = &self.retirement {
@@ -430,6 +511,7 @@ impl FilePolicy for LocalFilePolicy {
             }
         }
         let outcome = self.receive.try_recv().ok()?;
+        self.admitted_io = self.admitted_io.saturating_sub(1);
         if outcome.workspace_id() != self.model.workspace_id() || outcome.file_id() != &self.file {
             return Some(vec![]);
         }
@@ -453,6 +535,9 @@ impl FilePolicy for LocalFilePolicy {
             FileIoOutcome::Loaded {
                 generation, result, ..
             } => self.model.finish_load(generation, result),
+            FileIoOutcome::ImageLoaded {
+                generation, result, ..
+            } => self.model.finish_image_load(generation, result),
             FileIoOutcome::Stat {
                 generation, result, ..
             } => self.model.finish_stat(generation, result),
@@ -524,7 +609,8 @@ impl FilePolicy for LocalFilePolicy {
             .ok_or("Capture identity exhausted")?;
         completion.1 = None;
         Ok(Some(Box::new(crate::file_drafts::VerifiedCapture {
-            capture: LocalDraftCapture::new(draft, self.drafts.clone())?,
+            capture: LocalDraftCapture::new(draft, self.drafts.clone())?
+                .with_logger(self.executor.service().logger().cloned()),
             completed: self.capture_completed.clone(),
             generation: completion.0,
         })))

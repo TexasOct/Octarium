@@ -75,6 +75,13 @@ fn click_header(
     cx.update(|window, cx| window.click(format!("{key}-header"), cx));
 }
 
+fn open_full_input(panel: &Entity<SessionPanel>, source: usize, cx: &mut VisualTestContext) {
+    let id = key(panel, source, 0, cx);
+    if cx.update(|window, _| window.try_find(format!("{id}-Input")).is_none()) {
+        cx.update(|window, cx| window.click(format!("{id}-Input-disclosure"), cx));
+        draw(panel, cx);
+    }
+}
 fn is_expanded(
     panel: &Entity<SessionPanel>,
     source: usize,
@@ -383,6 +390,7 @@ fn expanded_tool_controls_sit_above_payload_and_thinking_reserves_copy_slot(
     click_header(&p, 2, 0, cx);
     draw(&p, cx);
     let tool = key(&p, 0, 0, cx);
+    open_full_input(&p, 0, cx);
     let thought = key(&p, 2, 0, cx);
     let chain_id = p.read_with(cx, |panel, _| {
         format!(
@@ -427,9 +435,11 @@ fn expanded_tool_controls_sit_above_payload_and_thinking_reserves_copy_slot(
                         .within(format!("{tool}-{section}"))
                         .find(payload_id.clone());
                     let payload_bounds = payload.bounds();
+                    // Technical text may be intrinsically wider/narrower than
+                    // its horizontal viewport; the viewport owns the inset.
                     let content = window
                         .within(format!("{tool}-{section}"))
-                        .find("session-detail-expanded-content")
+                        .find(format!("{payload_id}-selection-horizontal"))
                         .bounds();
                     let copy = window
                         .within(format!("{tool}-{section}"))
@@ -559,6 +569,7 @@ fn payload_copy_and_disclosure_controls_use_the_production_fixture(cx: &mut Test
     click_header(&p, 0, 0, cx);
     draw(&p, cx);
     assert!(is_expanded(&p, 0, 0, cx));
+    open_full_input(&p, 0, cx);
 
     let cases = [
         (

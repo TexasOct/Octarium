@@ -1,5 +1,6 @@
 //! Retained, lazy Files tree for one workspace.
 
+mod icons;
 mod model;
 mod projection;
 #[cfg(test)]
@@ -10,8 +11,9 @@ use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
     Subscription, Task, TestSupportExt as _, Window,
+    base::actions::{SelectLeft, SelectRight},
     component::{
-        IconName, StyledExt as _,
+        StyledExt as _,
         list::ListItem,
         tree::{Tree, TreeEntry, TreeEvent, TreeItem, TreeState},
     },
@@ -19,6 +21,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px,
 };
+use icons::{FileTreeIcon, image as icon_image};
 use minipi_domain::workspace::{IdentityError, WorkspaceFileId, WorkspaceId};
 use minipi_ui_theme::MaterialTokens;
 pub use model::*;
@@ -368,7 +371,6 @@ impl FilesNavigator {
         let id: SharedString = format!("{:?}", item.key).into();
         let label = match &item.kind {
             TreeProjectionKind::Sentinel => String::new(),
-            TreeProjectionKind::Empty => (self.copy)(FilesText::EmptyFolder),
             TreeProjectionKind::Loading => (self.copy)(FilesText::Loading),
             TreeProjectionKind::Error { error } => (self.copy)(match error {
                 WorkspaceError::Denied => FilesText::AccessDenied,
@@ -386,7 +388,6 @@ impl FilesNavigator {
         let disabled = matches!(
             &item.kind,
             TreeProjectionKind::Sentinel
-                | TreeProjectionKind::Empty
                 | TreeProjectionKind::Loading
                 | TreeProjectionKind::Error { .. }
                 | TreeProjectionKind::UnsupportedFilename { .. }
@@ -399,6 +400,46 @@ impl FilesNavigator {
             .expanded(item.expanded)
             .disabled(disabled)
             .children(item.children.into_iter().map(|child| self.project(child)))
+    }
+
+    /// Kit 0.7 infers branches from child count. A loaded-empty directory is
+    /// therefore a toolkit leaf, but still owns disclosure in our filesystem
+    /// model. Bridge only those leaves; all other tree behavior stays in Kit.
+    fn disclose_empty_folder(
+        &mut self,
+        expanded: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(item) = self.tree.read(cx).selected_item() else {
+            return false;
+        };
+        if item.is_folder() || self.closed {
+            return false;
+        }
+        let id = item.id.clone();
+        let Some(node) = self
+            .paths_by_id
+            .get(&id)
+            .and_then(|path| self.model.node(path))
+        else {
+            return false;
+        };
+        if node.kind != FileNodeKind::Directory
+            || !matches!(&node.state, FileNodeState::Loaded { children } if children.is_empty())
+            || node.unsupported_filename_count > 0
+        {
+            return false;
+        }
+        if node.expanded != expanded {
+            let event = if expanded {
+                TreeEvent::Expanded(id)
+            } else {
+                TreeEvent::Collapsed(id)
+            };
+            self.handle_tree_event(&event, window, cx);
+        }
+        true
     }
 
     fn open_row(&mut self, id: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
@@ -424,11 +465,13 @@ impl EventEmitter<ExpandedPathsChanged> for FilesNavigator {}
 
 impl Render for FilesNavigator {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let navigator = cx.entity().downgrade();
-        let rows = self.rows_by_id.clone();
-        let copy = self.copy.clone();
-        let tree = Tree::new(&self.tree, move |ix, entry, selected, _, cx| {
-            render_row(ix, entry, selected, navigator.clone(), &rows, &copy, cx)
+        let rows = FileRows {
+            navigator: cx.entity().downgrade(),
+            rows: self.rows_by_id.clone(),
+            copy: self.copy.clone(),
+        };
+        let tree = Tree::new(&self.tree, move |ix, entry, selected, window, cx| {
+            render_row(ix, entry, selected, &rows, window, cx)
         });
         div()
             .id("files-card-gutter")
@@ -437,6 +480,16 @@ impl Render for FilesNavigator {
             .min_h_0()
             .min_w_0()
             .p(CARD_GUTTER)
+            .capture_action(cx.listener(|this, _: &SelectLeft, window, cx| {
+                if this.disclose_empty_folder(false, window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &SelectRight, window, cx| {
+                if this.disclose_empty_folder(true, window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .child(
                 div()
                     .id("files-card")
@@ -451,73 +504,93 @@ impl Render for FilesNavigator {
     }
 }
 
+struct FileRows {
+    navigator: gpui_kit::WeakEntity<FilesNavigator>,
+    rows: Rc<BTreeMap<SharedString, (TreeProjectionKind, bool)>>,
+    copy: FilesCopy,
+}
+
+/// Dock tab identity for one file. It resolves through the same Atom Material
+/// artwork and shared raster cache as the matching tree row.
+pub(crate) fn file_icon_element(
+    name: &str,
+    window: &Window,
+    cx: &App,
+) -> Option<gpui_kit::AnyElement> {
+    let size = gpui_kit::rems(0.875);
+    let image = icon_image(
+        FileTreeIcon::file(name),
+        size.to_pixels(window.rem_size()),
+        window,
+        cx,
+    )?;
+    Some(
+        gpui_kit::img(image)
+            .flex_none()
+            .size(size)
+            .into_any_element(),
+    )
+}
+
 fn render_row(
     index: usize,
     entry: &TreeEntry,
     selected: bool,
-    navigator: gpui_kit::WeakEntity<FilesNavigator>,
-    rows: &BTreeMap<SharedString, (TreeProjectionKind, bool)>,
-    copy: &FilesCopy,
+    presentation: &FileRows,
+    window: &mut Window,
     cx: &mut App,
 ) -> ListItem {
+    let FileRows {
+        navigator,
+        rows,
+        copy,
+    } = presentation;
+    let navigator = navigator.clone();
     let tokens = MaterialTokens::current(cx);
     let depth = entry.depth();
     let id = entry.item().id.clone();
     let label = entry.item().label.clone();
-    let (icon, color, tooltip) = match rows.get(&id) {
+    let (icon, tooltip) = match rows.get(&id) {
         Some((TreeProjectionKind::Sentinel, _)) => (
-            IconName::Folder,
-            tokens.on_surface_variant,
+            FileTreeIcon::folder(&label, false),
             copy(FilesText::FolderNotLoaded),
         ),
-        Some((TreeProjectionKind::Empty, _)) => (
-            IconName::Folder,
-            tokens.on_surface_variant,
-            copy(FilesText::EmptyFolder),
-        ),
-        Some((TreeProjectionKind::Loading, _)) => (
-            IconName::LoaderCircle,
-            tokens.on_surface_variant,
-            copy(FilesText::LoadingFolder),
-        ),
+        Some((TreeProjectionKind::Loading, _)) => {
+            (FileTreeIcon::LOADING, copy(FilesText::LoadingFolder))
+        }
         Some((TreeProjectionKind::Error { error }, _)) => {
             let text = match error {
                 WorkspaceError::Denied => FilesText::AccessDenied,
                 WorkspaceError::Missing => FilesText::FolderNotFound,
                 WorkspaceError::Unreadable(detail) => FilesText::FolderUnreadable(detail.clone()),
             };
-            (IconName::TriangleAlert, tokens.error, copy(text))
+            (FileTreeIcon::ERROR, copy(text))
         }
-        Some((TreeProjectionKind::UnsupportedFilename { .. }, _)) => (
-            IconName::TriangleAlert,
-            tokens.on_surface_variant,
-            copy(FilesText::FilenameNotUtf8),
-        ),
-        Some((TreeProjectionKind::Directory, true)) | Some((TreeProjectionKind::File, true)) => (
-            IconName::File,
-            tokens.tertiary,
+        Some((TreeProjectionKind::UnsupportedFilename { .. }, _)) => {
+            (FileTreeIcon::WARNING, copy(FilesText::FilenameNotUtf8))
+        }
+        Some((TreeProjectionKind::Directory, true)) => (
+            FileTreeIcon::folder(&label, entry.is_expanded()),
             copy(FilesText::SymbolicLink),
         ),
+        Some((TreeProjectionKind::File, true)) => {
+            (FileTreeIcon::LINK, copy(FilesText::SymbolicLink))
+        }
         Some((TreeProjectionKind::Directory, false)) => (
-            if entry.is_expanded() {
-                IconName::FolderOpen
-            } else {
-                IconName::Folder
-            },
-            tokens.secondary,
+            FileTreeIcon::folder(&label, entry.is_expanded()),
             copy(FilesText::Folder),
         ),
-        _ => (
-            IconName::FileText,
-            tokens.on_surface_variant,
-            copy(FilesText::OpenFile),
-        ),
+        _ => (FileTreeIcon::file(&label), copy(FilesText::OpenFile)),
     };
-    // The compact tree tier scales as one unit; the UI/font preference is inherited.
+    // File identities follow body typography; the compact row/icon tier remains.
     let relative = |value: gpui_kit::Pixels| gpui_kit::rems(value / px(16.));
-    let typography = minipi_ui_theme::typography::INTERFACE_PRIMARY;
+    let typography = minipi_ui_theme::typography::FILE_TREE_LABEL;
     let glyph_size = minipi_ui_theme::typography::INTERFACE_ICON;
+    let image = icon_image(icon, glyph_size.to_pixels(window.rem_size()), window, cx);
     let tooltip = format!("{label} — {tooltip}");
+    let empty_folder =
+        matches!(rows.get(&id), Some((TreeProjectionKind::Directory, _))) && !entry.is_folder();
+    let expanded = entry.is_expanded();
     ListItem::new(("files-row", index))
         .h(minipi_ui_theme::typography::INTERFACE_CONTROL_HEIGHT)
         .mx(relative(ROW_INSET))
@@ -526,6 +599,12 @@ fn render_row(
         .py_0()
         .min_w_0()
         .accessibility_label(label.clone())
+        // The outer stock tree item cannot advertise disclosure for a leaf.
+        // Expose the real row control as an expansion button, not a second,
+        // nested TreeItem; selection and tree focus remain owned by Kit.
+        .when(empty_folder, |row| {
+            row.role(gpui_kit::Role::Button).aria_expanded(expanded)
+        })
         .text_size(typography.size)
         .line_height(typography.line_height)
         .text_color(if selected {
@@ -556,12 +635,9 @@ fn render_row(
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_color(if selected {
-                            tokens.on_primary_container
-                        } else {
-                            color
-                        })
-                        .child(gpui_kit::component::Icon::new(icon).size(glyph_size)),
+                        // File artwork carries its own colors, including when
+                        // selected. Only labels/selection use theme foregrounds.
+                        .children(image.map(|image| gpui_kit::img(image).size(glyph_size))),
                 )
                 .child(
                     div()
@@ -578,7 +654,16 @@ fn render_row(
         .when(!entry.is_disabled() && !entry.is_folder(), |row| {
             row.on_click(move |_, window, cx| {
                 let _ = navigator.update(cx, |navigator, cx| {
-                    navigator.open_row(&id, window, cx);
+                    if empty_folder {
+                        let event = if expanded {
+                            TreeEvent::Collapsed(id.clone())
+                        } else {
+                            TreeEvent::Expanded(id.clone())
+                        };
+                        navigator.handle_tree_event(&event, window, cx);
+                    } else {
+                        navigator.open_row(&id, window, cx);
+                    }
                 });
             })
         })

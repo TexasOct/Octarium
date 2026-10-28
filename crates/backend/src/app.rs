@@ -49,3 +49,17 @@ pub fn read_adopted_split(
         published,
     })
 }
+
+/// Desktop explicitly supplies its shared logger; no global writer is installed.
+pub fn activate_for_desktop_with_logger(
+    metadata_store: &crate::persistence::UiMetadataStore,
+    draft_store: &crate::persistence::DraftStore,
+    logger: Option<&minipi_logging::Logger>,
+) -> Result<AdoptedSplit, HostError> {
+    backend_host::activate_with_logger(
+        &crate::persistence::paths_for_metadata_store(metadata_store),
+        metadata_store,
+        draft_store,
+        logger,
+    )
+}

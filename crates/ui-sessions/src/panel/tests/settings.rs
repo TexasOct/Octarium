@@ -1,6 +1,8 @@
 use gpui_kit::{Focusable as _, test::TestWindowExt as _};
 use serde_json::json;
 
+mod search_field;
+
 use super::{
     Rc, RefCell, TestAppContext, activate, focus_composer, paint, setup, setup_ab, setup_source,
     visible_draft,

@@ -1,4 +1,4 @@
-//! Dialog chrome: the fixed Material rail and footer above the scrolling page.
+//! Dialog chrome: the fixed Quiet rail and footer above the scrolling page.
 use std::{cell::RefCell, rc::Rc};
 
 use gpui_kit::{AppContext as _, TestAppContext, component::Root, test::TestWindowExt};
@@ -47,11 +47,11 @@ async fn rework_fixed_footer_wheel_reveals_retained_font_controls(cx: &mut TestA
     );
 }
 
-/// The dialog paints the shell's Material chrome: a fixed category rail beside
+/// The dialog paints the shell's Quiet chrome: a fixed category rail beside
 /// the page and a footer whose primary action closes the row. These are the
 /// proportions the design previews fix, so the port must not re-derive them.
 #[gpui_kit::test]
-async fn painted_shell_keeps_material_rail_and_footer_alignment(cx: &mut TestAppContext) {
+async fn painted_shell_keeps_quiet_rail_and_footer_alignment(cx: &mut TestAppContext) {
     use gpui_kit::{px, size};
     cx.update(|cx| {
         gpui_kit::init(cx);

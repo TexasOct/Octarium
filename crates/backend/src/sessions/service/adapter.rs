@@ -25,6 +25,7 @@ use crate::{
 
 /// One session's runtime transport.
 pub trait RuntimeAdapter: Send {
+    fn set_logger(&mut self, _logger: Option<minipi_logging::Logger>) {}
     /// Optional producer custody reservation. Admission alone is never drain
     /// evidence; unsupported adapters keep the conservative false barrier.
     fn reserve_queue_response_custody(&mut self, _id: &SessionId, _generation: u64) -> bool {
@@ -71,6 +72,9 @@ pub trait RuntimeAdapter: Send {
 }
 
 impl RuntimeAdapter for RuntimeSupervisor {
+    fn set_logger(&mut self, logger: Option<minipi_logging::Logger>) {
+        RuntimeSupervisor::set_logger(self, logger);
+    }
     fn reserve_queue_response_custody(&mut self, id: &SessionId, generation: u64) -> bool {
         RuntimeSupervisor::reserve_queue_response_custody(self, id, generation)
     }

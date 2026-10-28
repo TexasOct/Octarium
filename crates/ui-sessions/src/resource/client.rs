@@ -1,7 +1,7 @@
 //! Client-owned observation and presentation for the retained resource.
 //! No reducer, transport, runtime scheduling or authoritative deadline lives here.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 
 use minipi_api::{
     BackendError, ErrorCode,
@@ -21,7 +21,7 @@ struct HistoryPreview {
 #[derive(Debug)]
 pub(crate) struct ClientPresentation {
     initial_summary: SessionSummary,
-    snapshot: Option<SessionSnapshot>,
+    snapshot: Option<Arc<SessionSnapshot>>,
     cursor: Option<EventCursor>,
     latest_generation: u64,
     editor_version: Option<EditorTextVersion>,
@@ -58,12 +58,13 @@ impl ClientPresentation {
     }
 
     /// Validate every fallible fence before changing either observations or drafts.
-    /// Moving the snapshot retains its buffers; paint only borrows them.
+    /// Retain the shared immutable version; local summary state never mutates it.
     pub(crate) fn adopt_typed_observation(
         &mut self,
         cursor: EventCursor,
-        mut snapshot: SessionSnapshot,
+        snapshot: impl Into<Arc<SessionSnapshot>>,
     ) -> Result<bool, BackendError> {
+        let snapshot = snapshot.into();
         if self.is_read_only_history() {
             return Err(BackendError::new(
                 ErrorCode::InvalidInput,
@@ -148,9 +149,10 @@ impl ClientPresentation {
             .generation
             .unwrap_or(self.latest_generation)
             .max(self.latest_generation);
-        snapshot.summary.runtime_state = snapshot.runtime.clone();
+        self.initial_summary = snapshot.summary.clone();
+        self.initial_summary.runtime_state = snapshot.runtime.clone();
         if self.active {
-            snapshot.summary.unread_activity = false;
+            self.initial_summary.unread_activity = false;
         }
         self.snapshot = Some(snapshot);
         self.cursor = Some(cursor);
@@ -158,13 +160,11 @@ impl ClientPresentation {
     }
 
     pub(crate) fn summary(&self) -> &SessionSummary {
-        self.snapshot
-            .as_ref()
-            .map_or(&self.initial_summary, |snapshot| &snapshot.summary)
+        &self.initial_summary
     }
 
     pub(crate) fn snapshot(&self) -> Option<&SessionSnapshot> {
-        self.snapshot.as_ref()
+        self.snapshot.as_deref()
     }
 
     pub(crate) fn cursor(&self) -> Option<&EventCursor> {
@@ -182,7 +182,7 @@ impl ClientPresentation {
                 &preview.value,
             ));
         }
-        self.snapshot.as_ref().map(TranscriptRead::from_snapshot)
+        self.snapshot.as_deref().map(TranscriptRead::from_snapshot)
     }
 
     /// Split immutable observations from the actual mutable disclosure owner.
@@ -222,9 +222,6 @@ impl ClientPresentation {
         self.active = active;
         if active {
             self.initial_summary.unread_activity = false;
-            if let Some(snapshot) = &mut self.snapshot {
-                snapshot.summary.unread_activity = false;
-            }
         }
     }
 

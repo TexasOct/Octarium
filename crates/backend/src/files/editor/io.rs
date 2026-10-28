@@ -15,8 +15,8 @@ use crate::{
     files::{
         resource::{FileLoadRequest, FileSaveRequest, FileSaveTarget, FileStatRequest},
         service::{
-            EditableText, FileFingerprint, FileOperationError, WorkspaceError, WorkspaceService,
-            encode_line_endings,
+            EditableText, FileFingerprint, FileImage, FileOperationError, WorkspaceError,
+            WorkspaceService, encode_line_endings,
         },
     },
 };
@@ -33,6 +33,7 @@ pub struct FileOpenRequest {
 pub enum FileIoRequest {
     ResolveOpen(FileOpenRequest),
     Load(FileLoadRequest),
+    LoadImage(FileLoadRequest),
     Stat(FileStatRequest),
     Save(FileSaveRequest),
 }
@@ -51,6 +52,12 @@ pub enum FileIoOutcome {
         file_id: WorkspaceFileId,
         generation: u64,
         result: Result<EditableText, FileOperationError>,
+    },
+    ImageLoaded {
+        workspace_id: WorkspaceId,
+        file_id: WorkspaceFileId,
+        generation: u64,
+        result: Result<FileImage, FileOperationError>,
     },
     Stat {
         workspace_id: WorkspaceId,
@@ -71,6 +78,7 @@ impl FileIoOutcome {
         match self {
             Self::OpenResolved { workspace_id, .. }
             | Self::Loaded { workspace_id, .. }
+            | Self::ImageLoaded { workspace_id, .. }
             | Self::Stat { workspace_id, .. }
             | Self::Saved { workspace_id, .. } => workspace_id,
         }
@@ -80,6 +88,7 @@ impl FileIoOutcome {
         match self {
             Self::OpenResolved { file_id, .. }
             | Self::Loaded { file_id, .. }
+            | Self::ImageLoaded { file_id, .. }
             | Self::Stat { file_id, .. }
             | Self::Saved { file_id, .. } => file_id,
         }
@@ -93,13 +102,21 @@ impl FileIoOutcome {
 #[derive(Clone, Debug)]
 pub struct FileIoExecutor {
     service: WorkspaceService,
+    log_context: minipi_logging::LogContext,
 }
 
 impl FileIoExecutor {
     pub fn new(service: WorkspaceService) -> Self {
-        Self { service }
+        Self {
+            service,
+            log_context: Default::default(),
+        }
     }
 
+    pub fn with_log_context(mut self, context: minipi_logging::LogContext) -> Self {
+        self.log_context = context;
+        self
+    }
     pub fn service(&self) -> &WorkspaceService {
         &self.service
     }
@@ -130,6 +147,14 @@ impl FileIoExecutor {
                     .service
                     .load_editable_text(&request.workspace_id, &request.file_id),
             },
+            FileIoRequest::LoadImage(request) => FileIoOutcome::ImageLoaded {
+                workspace_id: request.workspace_id.clone(),
+                file_id: request.file_id.clone(),
+                generation: request.generation,
+                result: self
+                    .service
+                    .load_image(&request.workspace_id, &request.file_id),
+            },
             FileIoRequest::Stat(request) => FileIoOutcome::Stat {
                 workspace_id: request.workspace_id.clone(),
                 file_id: request.file_id.clone(),
@@ -139,6 +164,7 @@ impl FileIoExecutor {
                     .stat_file(&request.workspace_id, &request.file_id),
             },
             FileIoRequest::Save(request) => {
+                let write_started = std::time::Instant::now();
                 // Encode once, immediately before the write, so the service
                 // always receives the bytes that belong on disk and borrows
                 // them instead of copying the buffer again.
@@ -159,6 +185,50 @@ impl FileIoExecutor {
                         )
                     }
                 };
+                if let Some(logger) = &self.service.logger {
+                    let (context, file_ref) = crate::files::instrumentation::context(
+                        logger,
+                        &request.workspace_id.to_string(),
+                        request.file_id.as_path(),
+                    );
+                    logger.emit(
+                        if result.is_ok() {
+                            &crate::files::instrumentation::SAVE_WRITTEN
+                        } else {
+                            &crate::files::instrumentation::SAVE_FAILED
+                        },
+                        &if self.log_context.is_empty() {
+                            context
+                        } else {
+                            self.log_context.clone()
+                        },
+                        |f| {
+                            if let Some(reference) = &file_ref {
+                                f.reference("file_ref", reference);
+                            }
+                            f.unsigned("write_generation", request.generation);
+                            f.unsigned(
+                                "duration_ms",
+                                write_started.elapsed().as_millis().min(u64::MAX as u128) as u64,
+                            );
+                            f.label(
+                                "reason",
+                                result
+                                    .as_ref()
+                                    .err()
+                                    .map(crate::files::instrumentation::reason)
+                                    .unwrap_or("none"),
+                            );
+                            f.label(
+                                "target",
+                                match request.target {
+                                    FileSaveTarget::Existing { .. } => "existing",
+                                    FileSaveTarget::RecreateConfirmed => "recreate",
+                                },
+                            );
+                        },
+                    );
+                }
                 FileIoOutcome::Saved {
                     workspace_id: request.workspace_id.clone(),
                     file_id: request.file_id.clone(),

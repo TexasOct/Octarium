@@ -1,6 +1,8 @@
 use std::{path::Path, sync::Arc};
 
 use crate::ResourceRegistry;
+
+mod bundled;
 const UNKNOWN: &str = "%YAML 1.2\n---\nname: Fixture Language\nfile_extensions: [fixturelang]\nfirst_line_match: '^#!fixturelang'\nscope: source.fixturelang\ncontexts:\n  main:\n    - match: '\\bhello\\b'\n      scope: keyword.control.fixturelang\n";
 #[gpui_kit::test]
 async fn resource_service_import_reload_and_automatic_scan_emit_current_registry(

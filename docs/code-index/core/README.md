@@ -14,6 +14,7 @@ its manifest, facade, meaningful module groups, contracts and validation seams.
 | `minipi-backend` | Local service composition, retained sessions, files, persistence, workspace policy or PTYs | [backend](../../../crates/backend/README.md) |
 | `minipi-domain` | Neutral values, conversation projection, workspace identities or preferences | [domain](../../../crates/domain/README.md) |
 | `minipi-i18n` | Typed UI copy, Fluent catalogs, formatting or fallback diagnostics | [i18n](../../../crates/i18n/README.md) |
+| `minipi-logging` | Independent safe logging, paired storage, temporary diagnostics or capture health | [logging](../../../crates/logging/README.md) |
 | `minipi-pi` | JSONL/RPC, subprocess ownership, saved history or session-free SDK discovery | [pi](../../../crates/pi/README.md) |
 | `minipi-test-support` | Cross-crate Backend fixtures, summary builders, performance observations or optional UI setup | [test-support](../../../crates/test-support/README.md) |
 
@@ -33,7 +34,9 @@ its manifest, facade, meaningful module groups, contracts and validation seams.
 The [workspace manifest](../../../Cargo.toml) and current Rust declarations are
 the package/module inventory. The [ownership contract](../../spec/architecture/directory-structure.md)
 defines dependency boundaries; its earlier package counts are historical.
-Domain, API, Pi, Backend and i18n remain headless. Shared test support has a
+Domain, API, Pi, Backend, i18n and logging remain headless. Logging is independent
+of those business owners and has not yet replaced their application emitters.
+Shared test support has a
 headless default and an explicitly selected `ui` feature for consumer tests.
 
 The typed Backend owns retained headless session resources;

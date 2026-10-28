@@ -54,6 +54,12 @@ pub enum KnownHistoryEntryWire {
     },
     #[serde(rename = "usage")]
     Usage,
+    #[serde(rename = "context_edit")]
+    ContextEdit {
+        #[serde(rename = "targetId")]
+        target_id: String,
+        replacement: Value,
+    },
     #[serde(rename = "custom")]
     Custom {
         #[serde(

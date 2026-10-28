@@ -1,6 +1,8 @@
 //! Application-owned paired writer delivery and physical retirement.
 use std::time::{Duration, Instant};
 
+use crate::client::{CloseFailure, CloseFailureReason, ClosePhase};
+
 pub const CLOSE_FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -34,33 +36,52 @@ pub trait PairedCloseWriters: Send + 'static {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CloseFlushOutcome {
-    Persisted { revision: u64 },
-    Failed { reason: String },
+    Persisted {
+        revision: u64,
+    },
+    Failed {
+        reason: String,
+        failure_reason: CloseFailureReason,
+    },
 }
 
-fn result(outcome: WriterOutcome, name: &str) -> Result<u64, String> {
+fn result(outcome: WriterOutcome, name: &str) -> Result<u64, CloseFailure> {
     match outcome {
         WriterOutcome::Persisted { revision } => Ok(revision),
-        WriterOutcome::Failed { error } => Err(error),
-        WriterOutcome::TimedOut => Err(format!(
-            "timed out after {} seconds waiting for {name} shutdown",
-            CLOSE_FLUSH_TIMEOUT.as_secs()
+        WriterOutcome::Failed { error } => Err(CloseFailure::new(
+            ClosePhase::Writers,
+            CloseFailureReason::FinalizationFailed,
+            error,
+        )),
+        WriterOutcome::TimedOut => Err(CloseFailure::new(
+            ClosePhase::Writers,
+            CloseFailureReason::DeadlineExceeded,
+            format!(
+                "timed out after {} seconds waiting for {name} shutdown",
+                CLOSE_FLUSH_TIMEOUT.as_secs()
+            ),
         )),
     }
 }
 
-fn combine(preference: Result<(), String>, metadata: CloseFlushOutcome) -> CloseFlushOutcome {
+fn combine(preference: Result<(), CloseFailure>, metadata: CloseFlushOutcome) -> CloseFlushOutcome {
     match preference {
         Ok(()) => metadata,
-        Err(mut reason) => {
+        Err(failure) => {
+            let failure_reason = failure.reason();
+            let mut reason = failure.into_detail();
             if let CloseFlushOutcome::Failed {
                 reason: metadata_reason,
+                ..
             } = metadata
             {
                 reason.push_str("; ");
                 reason.push_str(&metadata_reason);
             }
-            CloseFlushOutcome::Failed { reason }
+            CloseFlushOutcome::Failed {
+                reason,
+                failure_reason,
+            }
         }
     }
 }
@@ -85,7 +106,10 @@ pub fn retire_close_writers<P: CloseWriter, M: CloseWriter>(
             .poll()
             .map(|outcome| match result(outcome, "GUI metadata") {
                 Ok(revision) => CloseFlushOutcome::Persisted { revision },
-                Err(reason) => CloseFlushOutcome::Failed { reason },
+                Err(failure) => CloseFlushOutcome::Failed {
+                    failure_reason: failure.reason(),
+                    reason: failure.into_detail(),
+                },
             });
         let outcome = preference
             .zip(snapshot)
@@ -132,7 +156,12 @@ fn finalize_close_writers(
 ) -> CloseFlushOutcome {
     let deadline = Instant::now() + timeout;
     let preference_result = preferences(deadline);
-    combine(preference_result, metadata(deadline))
+    combine(
+        preference_result.map_err(|detail| {
+            CloseFailure::new(ClosePhase::Writers, CloseFailureReason::Unknown, detail)
+        }),
+        metadata(deadline),
+    )
 }
 
 #[cfg(test)]

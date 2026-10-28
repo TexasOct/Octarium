@@ -10,6 +10,7 @@ pub struct LocalTerminalRuntime(Arc<backend::TerminalRuntime>);
 
 /// An admitted start, not a completed spawn or a revocable backend lease.
 pub struct ScopedTerminalFactory {
+    logger: Option<minipi_logging::Logger>,
     root: std::path::PathBuf,
     token: minipi_backend::app::WorkspaceAcquireToken,
     terminal: minipi_domain::workspace::WorkspaceTerminalId,
@@ -48,6 +49,7 @@ impl crate::startup::NativeStartupResources {
             .workspace_handle(workspace)
             .map_err(|error| error.to_string())?;
         Ok(ScopedTerminalFactory {
+            logger: self.0.metadata.logger.clone(),
             root: scope.workspace_root.clone(),
             token: scope.token.clone(),
             terminal,
@@ -56,11 +58,71 @@ impl crate::startup::NativeStartupResources {
 }
 impl TerminalFactory for ScopedTerminalFactory {
     type Runtime = LocalTerminalRuntime;
+    fn logging_context(&self) -> Option<(minipi_logging::Logger, minipi_logging::LogContext)> {
+        let logger = self.logger.clone()?;
+        let parent = logger.reference(
+            minipi_logging::IdentityKind::Workspace,
+            None,
+            &format!(
+                "{}:{}",
+                self.workspace().backend.as_str(),
+                self.workspace().workspace
+            ),
+        );
+        let terminal = logger.reference(
+            minipi_logging::IdentityKind::Operation,
+            parent.as_ref(),
+            self.terminal.as_str(),
+        );
+        let mut context = minipi_logging::LogContext::new();
+        if let Some(parent) = parent {
+            context = context.with_reference(minipi_logging::IdentityKind::Workspace, parent);
+        }
+        if let Some(terminal) = terminal {
+            context = context.with_reference(minipi_logging::IdentityKind::Operation, terminal);
+        }
+        Some((logger, context))
+    }
+    fn spawn_classified(
+        self,
+        root: &Path,
+    ) -> Result<Arc<Self::Runtime>, minipi_ui_terminal::runtime::TerminalStartError> {
+        if root != self.root {
+            return Err(minipi_ui_terminal::runtime::TerminalStartError::new(
+                "admission",
+                "rejected",
+                "terminal root disagrees with admitted workspace".into(),
+            ));
+        }
+        let context = self
+            .logging_context()
+            .map(|(_, context)| context)
+            .unwrap_or_default();
+        backend::TerminalRuntime::spawn_logged(&self.root, self.logger, context)
+            .map(|runtime| Arc::new(LocalTerminalRuntime(runtime)))
+            .map_err(|error| {
+                let (stage, reason) = error
+                    .downcast_ref::<backend::TerminalStartFailure>()
+                    .map(|failure| (failure.stage, failure.reason))
+                    .unwrap_or(("unknown", "unknown"));
+                minipi_ui_terminal::runtime::TerminalStartError::new(
+                    stage,
+                    reason,
+                    error.to_string(),
+                )
+            })
+    }
     fn spawn(self, root: &Path) -> Result<Arc<Self::Runtime>, String> {
         if root != self.root {
             return Err("terminal root disagrees with admitted workspace".into());
         }
-        LocalTerminalFactory.spawn(&self.root)
+        let context = self
+            .logging_context()
+            .map(|(_, context)| context)
+            .unwrap_or_default();
+        backend::TerminalRuntime::spawn_logged(&self.root, self.logger, context)
+            .map(|runtime| Arc::new(LocalTerminalRuntime(runtime)))
+            .map_err(|error| error.to_string())
     }
 }
 

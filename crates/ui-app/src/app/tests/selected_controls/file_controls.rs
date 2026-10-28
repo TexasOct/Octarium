@@ -98,7 +98,7 @@ fn feed(backend: &ClosingBackend, source: &str) {
     backend
         .hub
         .publish(|state| {
-            let session = &mut state.sessions[0];
+            let session = Arc::make_mut(&mut state.sessions[0]);
             session.conversation.timeline.clear();
             session
                 .conversation
@@ -109,7 +109,7 @@ fn feed(backend: &ClosingBackend, source: &str) {
                     Default::default(),
                 )));
             session.transcript.sources += 1;
-            minipi_api::events::BackendEvent::SessionChanged(Box::new(session.clone()))
+            minipi_api::events::BackendEvent::SessionChanged(state.sessions[0].clone())
         })
         .unwrap();
 }

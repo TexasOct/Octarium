@@ -2,6 +2,7 @@
 
 pub(crate) mod api;
 pub(crate) mod editor;
+pub mod instrumentation;
 pub(crate) mod resource;
 pub(crate) mod service;
 pub(crate) mod tree;
@@ -14,8 +15,8 @@ pub use resource::{
     FileSaveRequest, FileSaveTarget, FileStatRequest, RecreateDecision, SavedBaseline,
 };
 pub use service::{
-    EditableText, FileConflict, FileFingerprint, FileOperationError, LineEnding, PreviewState,
-    WorkspaceError, WorkspaceNode, WorkspaceService,
+    EditableText, FileConflict, FileFingerprint, FileImage, FileOperationError, LineEnding,
+    MAX_IMAGE_BYTES, PreviewState, WorkspaceError, WorkspaceNode, WorkspaceService, is_image_path,
 };
 pub use tree::{
     FileNode, FileNodeKind, FileNodeState, FilesTreeModel, FilesTreePath, TreeLoadRequest,

@@ -32,6 +32,17 @@ impl TextDocument {
     pub fn render_plain(&self) -> impl IntoElement {
         retained_text::render(self.0.key.clone(), self.0.source.clone())
     }
+    /// Readonly syntax enhancement over the exact source, without parsing a
+    /// Markdown envelope. Unknown/pending/failed syntax stays readable; source
+    /// selection and Copy remain owned by the same retained text participant.
+    pub fn render_code(&self, language: Option<&str>, dark: bool) -> impl IntoElement {
+        crate::readonly_code::CodeText::new(
+            self.0.key.clone(),
+            self.0.source.clone(),
+            language.map(str::to_owned),
+            dark,
+        )
+    }
     pub fn render_markdown(
         &self,
         tokens: &theme::MaterialTokens,

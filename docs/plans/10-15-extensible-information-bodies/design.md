@@ -1,12 +1,12 @@
 # Extensible information bodies: technical design
 
-Status: planning; no product implementation is authorized by this artifact.
+Status: native implementation **in progress**, authorized after the documentation/preview stages. Current verified scope and open items are in [native-implementation.md](native-implementation.md). The [2026-10-26 approved decisions](research/2026-10-26-decisions.md) extend this technical design with neutral multi-Agent facts, evidence-based result composition, formatting/highlighting and memory/source guarantees; they supersede conflicting earlier presentation proposals. Native ACs remain open.
 
 ## 1. Architecture decision
 
 The parsing and adaptation seam is inside `minipi-pi`. Pi owns concrete wire models, tolerant codecs, entry/event dispatch, custom namespace dispatch, tool-schema recognition and normalization into domain-owned semantic values. Moving these branches to another crate under the name of a registry would violate the user's constraint.
 
-The presentation seam is inside the current Stream owner, `minipi-workspace-ui`. It selects layouts and capabilities from neutral semantic families. `minipi-ui` remains shared visual primitives/theme; it must not acquire Pi types to support information rendering.
+The presentation seam is now `minipi-ui-message`, shared by main and child hosts. It selects layouts and capabilities from neutral semantic families. Shared primitives and theme are `minipi-component`, `minipi-ui-theme` and text/syntax owners; they must not acquire Pi types to support information rendering. Pi is the first adapter, not a canonical transport schema. Future Agent adapters translate directly to domain facts, preserving their distinct capabilities and unknowns.
 
 Dependency arrows point from consumer to dependency:
 
@@ -17,10 +17,10 @@ minipi-pi ---------> minipi-domain <--------- minipi-api
      +------------- minipi-backend ---------------+
                           ^
                           |
-             minipi-workspace-ui -------> minipi-ui / minipi-i18n
+             minipi-ui-message ---------> component / text / syntax / theme / i18n
 ```
 
-This is the required dependency slice, not the entire current Cargo graph. In particular, the current workspace UI still has legacy Pi/backend imports. This task removes Pi interpretation from the affected information paths; the existing backend extraction task owns the broader client migration. Domain/API must never add a Pi dependency, including dev dependencies used to recover old test fixtures.
+This is the required dependency slice, not the entire current Cargo graph. Current host adapters are `ui-sessions` and `ui-subagents`; use their READMEs rather than predecessor package names. Domain/API already lack a Pi Rust dependency, but some semantic interpretation remains in domain/UI. This task removes it from affected information paths. Domain/API must not add a Pi dependency, including dev dependencies to recover old fixtures.
 
 ## 2. Responsibility table
 
@@ -30,8 +30,8 @@ This is the required dependency slice, not the entire current Cargo graph. In pa
 | `minipi-domain` | Neutral message/information/process facts; replay and deduplication; visibility constraints; lifecycle transitions; semantic activity correlation and source identity | Reading Pi JSON fields, matching raw Pi/custom discriminator strings, Pi imports |
 | `minipi-backend` | Real session/workspace/runtime authority; receipt/generation validation; eligible commands; snapshot publication and source retrieval | Private payload-shape codecs, another information reducer, UI layout |
 | `minipi-api` | Existing transport-independent snapshots/commands with domain semantic data and typed capability facts | Pi wire records, per-source custom schemas, colors or GPUI values |
-| `minipi-workspace-ui` | Cached source-to-display projection; semantic presentation definitions; common frame/details; dedicated complex layouts; retained interaction and theme/locale rendering | Dispatch by `entry.type`/`customType`, schema-dependent field sniffing, fabricated process/action authority |
-| M3 preview | Samples and presentation review against normalized design cases | Production decoding authority or proof that a simulated phase/action exists |
+| `minipi-ui-message` | Cached source-to-display projection; semantic presentation definitions; common frame/details; dedicated complex layouts; retained interaction and theme/locale rendering | Dispatch by `entry.type`/`customType`, schema-dependent field sniffing, fabricated process/action authority |
+| Quiet preview | Samples and presentation review against normalized design cases | Production decoding authority or proof that a simulated phase/action exists |
 
 Opaque source values and source type labels may cross the seam for exact retention and inspection. Their fields must not control downstream business semantics. Generic JSON serialization, structural equality and literal text display are allowed. A blanket ban on `serde_json` or the string `customType` would incorrectly reject legitimate source inspection and fixture text.
 
@@ -66,7 +66,7 @@ Use an explicit, statically compiled registration/dispatch module inside Pi, com
 
 Custom names stay an open set. The 11 observed values are test coverage, not a closed protocol enum. Similar field names do not establish identical schemas; each known adapter validates its own actual shape and returns the generic fallback when validation fails.
 
-### Semantic presentation definitions in workspace UI
+### Semantic presentation definitions in ui-message
 
 One definition per neutral family selects the common layout, default display policy, disclosure capability, icon role, localized title, payload layout and state affordances. Use typed functions/definitions, not a runtime plugin framework or executable JSON configuration.
 
@@ -126,7 +126,7 @@ The header is separate from the 11-entry catalog. `context_edit` currently falls
 | Memory | `om.observations.recorded`, `om.reflections.recorded`, `om.observations.dropped` | Validated records/references; dropped IDs do not supply deleted content |
 | Advisory/reference | `pilens:test-runner-findings`, `paseo_rewind` | Advisory or target reference; no invented test failure, rewind effect or action |
 
-All custom families retain the current hidden native default in the compatibility release. The prototype can continue comparing alternate markers and bodies. Detailed panels, new visible defaults and user customization are separate product work.
+Custom state families retain the current hidden native default in the compatibility release. Visible custom messages still obey their source visibility constraint. The approved result-body proposal may promote useful validated result details and provide source-value inspection; this is not blanket promotion of custom state. New visible defaults or persistent customization remain separate product decisions. The historical 11 names are coverage cases, not an exhaustive registry; see recent evidence and approved decisions.
 
 ## 7. Lifecycle and command capability
 
@@ -142,7 +142,7 @@ Offer actions only through existing real backend command paths, revalidated on a
 
 - First migrate existing interpretation without changing display defaults or source bytes; then add entry completeness and typed process observations.
 - Source envelope coverage/decomposition moves into Pi. Preserve conservative full-envelope fallback, independent metadata and ordinary-message metadata suppression. UI renders supplied payload parts; it does not remove wire keys itself.
-- Keep tool call/result correlation and boundaries in the cached UI projector. It consumes neutral operation IDs and source references; it does not parse tool envelopes.
+- Keep tool call/result correlation and boundaries in the cached UI projector. It consumes neutral operation IDs and source references; it does not parse tool envelopes. Retain current action-chain header/grouping behavior (Q8). A result's multiple content blocks do not increase canonical operation counts.
 - Pi adaptation runs once per incoming record/source revision; UI formatting/image preparation runs once per relevant content revision. Phase-only updates refresh state without rebuilding committed bodies.
 - Preserve borrowed snapshot/legacy reader parity until the owning backend task completes its client migration. No deep clone-to-reducer reconstruction or additional mutable session authority.
 - No Pi log, client preferences, dock schema or remote wire format migration is introduced. New derived state remains rebuildable from retained input.
@@ -150,8 +150,8 @@ Offer actions only through existing real backend command paths, revalidated on a
 
 ## 9. Work sharing and deferred items
 
-The live tree is already dirty and backend extraction remains active. Recheck owners and hashes before implementation. The source audit is a planning snapshot, not a frozen acceptance baseline. Lease overlapping domain/API/backend/Stream files and serialize writers per checkout. If the other task moves Stream again, follow its published facade and relocate the plan's paths before writing.
+The live tree contains concurrent native changes. Recheck owners and hashes before native implementation. The original source audit is historical; current static findings and recent corpus statistics are linked from the approved decision record, not a frozen native acceptance baseline. Serialize overlapping domain/API/backend/message writers per checkout. Follow current published facades if ownership moves again.
 
-Deferred: other agent protocols, native runtime plugin registration, arbitrary custom-data editors, new inspector panels, persistent presentation preferences, comprehensive RPC command/API extraction unrelated to information ingestion and new process control commands. Encountering another Pi parsing site expands the audit first; do not silently leave an in-scope leak or rewrite an unrelated state machine.
+Deferred: actual other-Agent protocol drivers, native runtime plugin registration, arbitrary custom-data editors, standalone inspector panels, persistent presentation preferences, comprehensive RPC command/API extraction unrelated to information ingestion and new process control commands. The approved in-body source-value disclosure is not a standalone inspector. Non-Pi constructed fixtures are seam controls only. Encountering another Pi parsing site expands the audit first; do not silently leave an in-scope leak or rewrite an unrelated state machine.
 
 Acceptance uses Rust and GPUI TestPlatform virtual windows by default. Browser preview verification remains separate. Neither proves installed provider execution, system clipboard behavior or compositor pixels. See `implement.md` for staged gates.

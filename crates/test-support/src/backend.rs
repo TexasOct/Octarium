@@ -204,11 +204,12 @@ impl ControlledBackend {
 
     /// Publishes one real session projection and its matching event.
     pub fn publish_session(&self, snapshot: SessionSnapshot) {
+        let snapshot = Arc::new(snapshot);
         self.hub
             .publish(|state| {
                 state.sessions.retain(|old| old.key != snapshot.key);
                 state.sessions.push(snapshot.clone());
-                BackendEvent::SessionChanged(Box::new(snapshot))
+                BackendEvent::SessionChanged(snapshot)
             })
             .expect("session publication");
     }

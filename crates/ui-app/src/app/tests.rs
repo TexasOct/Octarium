@@ -9,6 +9,7 @@ use minipi_ui_shell::{ShellLabels, ShellSlots};
 
 use super::*;
 
+mod capture_verifier;
 mod selected_controls;
 mod startup_controls;
 

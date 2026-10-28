@@ -18,7 +18,7 @@ domain and user-facing policy in Backend/UI.
 | Source | Responsibility | Contract route |
 | --- | --- | --- |
 | [protocol facade](src/protocol.rs), [codec](src/protocol/codec.rs) | Selected wire/decoder exports and crate-internal decoding helpers | [RPC boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
-| [rpc](src/protocol/rpc.rs), [decode](src/protocol/decode.rs) | Bounded streaming JSONL frames, malformed/unknown records and normalized dispatch | [JSONL ownership](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
+| [rpc](src/protocol/rpc.rs), [decode](src/protocol/decode.rs), [coverage](src/protocol/coverage.rs) | Bounded streaming JSONL frames, malformed/unknown records, normalized dispatch and source-envelope correspondence proof | [JSONL ownership](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [command](src/protocol/command.rs), [response](src/protocol/response.rs) | Command envelopes, correlated replies and clear-queue decoding | [RPC vocabulary](../../docs/spec/architecture/pi-rpc-gui-contract.md), [queue control](../../docs/spec/sessions/queue-control-contract.md) |
 | [event facade](src/protocol/event.rs), [event schema](src/protocol/event/schema.rs), [message](src/protocol/message.rs), [content](src/protocol/content.rs), [delta](src/protocol/delta.rs) | Wire enums and conversion to domain events/content/deltas | [Replay/projection boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md), [session titles](../../docs/spec/sessions/session-stream-controls-contract.md) |
 | [settings](src/protocol/settings.rs) | Typed model/selection/level payloads preserving future metadata | [Composer settings](../../docs/spec/sessions/session-settings-contract.md) |
@@ -26,7 +26,7 @@ domain and user-facing policy in Backend/UI.
 | [liveness](src/protocol/liveness.rs), [subagents](src/protocol/subagents.rs), [observation](src/protocol/subagents/observation.rs) | Dedicated widgets, observation validation and command encoding | [Subagent observation](../../docs/spec/sessions/subagent-observation-contract.md) |
 | [activity](src/activity.rs), [activity/wire](src/activity/wire.rs) | Tool/custom-message adaptation into detached activity facts | [Activity boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md), [subagents](../../docs/spec/sessions/subagent-observation-contract.md) |
 | [process facade](src/process.rs), [supervisor](src/process/supervisor.rs) | Per-session process ownership, bounded queues, generation events and command/stop coordination | [Process lifecycle](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
-| [lifecycle](src/process/lifecycle.rs), [transport](src/process/transport.rs), [diagnostics](src/process/diagnostics.rs) | Runtime status/outcomes, subprocess I/O and payload-free diagnostic counters | [Process boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
+| [lifecycle](src/process/lifecycle.rs), [transport](src/process/transport.rs) | Runtime status/outcomes and subprocess I/O; unconditional `minipi.runtime` application logging is retired | [Process boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md), [diagnostic status](../../docs/spec/sessions/session-stream-controls-contract.md#capturing-streamabort-lifecycle-diagnostics) |
 | [liveness_bridge](src/process/liveness_bridge.rs), [liveness.ts](src/process/liveness.ts), [subagents_bridge.ts](src/process/subagents_bridge.ts) | Process-owned bridge lease and embedded Pi extension modules | [Observation bridge](../../docs/spec/sessions/subagent-observation-contract.md) |
 | [runtime](src/runtime.rs) | Compatibility re-export of the process facade | Use the process owner above; this is not another process driver |
 | [history facade](src/history.rs), [wire](src/history/wire.rs), [entry](src/history/entry.rs) | Saved/get_entries wire records and conversion to neutral history entries | [History boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md), [saved opening](../../docs/spec/sessions/saved-opening-history-contract.md) |
@@ -38,10 +38,10 @@ domain and user-facing policy in Backend/UI.
 
 | Entry | Coverage route |
 | --- | --- |
-| [domain_projection integration target](tests/domain_projection.rs) | Mounted history replay, message assembly, extension, diagnostics, activity and work-timing controls across the public Pi/domain seam |
+| [domain_projection integration target](tests/domain_projection.rs), [committed append regressions](tests/domain_projection/entry_appended.rs) | Mounted history replay, message assembly, extension, diagnostics, activity and work-timing controls; entry_appended shares the history decoder without taking cursor/stream authority |
 | [protocol tests](src/protocol/tests.rs), [RPC tests](src/protocol/rpc/tests.rs), [subagent tests](src/protocol/subagents/tests.rs) | Wire/framing/normalization; additional decoder children are declared by their source owners |
 | [saved history tests](src/history/saved/tests.rs), [saved observer tests](src/history/saved/observation/tests.rs), [index tests](src/history/index/tests.rs) | Ancestry, selection, saved observation hydration and discovery |
-| [process supervisor tests](src/process/supervisor/tests.rs), [bridge tests](src/process/liveness_bridge/tests.rs) | Rust process/generation/transport controls and bridge lease behavior |
+| [process supervisor tests](src/process/supervisor/tests.rs), [stderr retirement controls](src/process/supervisor/tests/stderr.rs), [bridge tests](src/process/liveness_bridge/tests.rs) | Rust process/generation/transport controls, no legacy app-stderr output, blocked-stderr lifecycle, and bridge lease behavior |
 | [offline tests](src/offline/tests.rs), [offline-settings.test.mjs](src/offline-settings.test.mjs), [runtime resolution tests](src/runtime_resolution/tests.rs) | Rust-launched Node discovery regressions, selection and runtime resolution |
 | [liveness.test.mjs](src/process/liveness.test.mjs), [subagents_bridge.test.mjs](src/process/subagents_bridge.test.mjs) | Direct Node controls for embedded extension boundaries |
 | [get_entries fixture](tests/fixtures/pi_get_entries.json), [title fixture](tests/fixtures/pi-session-titles.json), [title oracle](tests/fixtures/pi-session-titles-oracle.mjs) | Integration inputs and retained title-comparison helper |
@@ -50,6 +50,14 @@ domain and user-facing policy in Backend/UI.
 The native-fixture guide records an unexecuted repair candidate and preserved
 failed evidence. Read it before using capture tooling. The presence of runner
 tests or helper files does not mean native wire/control/outlive scenarios passed.
+
+The `entry_appended` adapter validates source identity and decodes the committed
+entry through the history owner, preserving unknown entries and malformed event
+fallbacks. Recent custom notification types retain full generic content/details
+and their source display flag; they are not aliases for the older detached-activity
+schema. Explicit null `context_edit` records are context-only hidden metadata,
+not transcript deletion. See the [bounded adaptation record](../../docs/plans/10-15-extensible-information-bodies/research/entry-appended-adaptation.md)
+for pinned producer inspection, regression evidence and remaining limits.
 
 ## Scoped check routes
 
@@ -83,3 +91,27 @@ implemented local transport with runner/lifecycle/native acceptance still open.
 has bounded historical evidence and separate production integration limits.
 Current source and test entrypoints are navigation evidence, not a fresh
 installed-SDK, provider, native or whole-task acceptance claim.
+
+## Safe process instrumentation
+
+`src/instrumentation.rs` owns the enumerable static inventory and independent
+`ObservationProducer` metadata. The same producer owner/source/sequence travels
+from stdout (including valid EOF tail), synthetic diagnostics and supervisor
+completion into Backend. Allocation is independent of filters. Process spawn/exit,
+command admission vs physical stdin write, protocol advisories and dropped-output
+facts are separate. No argv/path/raw error/protocol content reaches safe records;
+child transcript diagnostics remain unchanged. Desktop injects the optional logger;
+there is no legacy sink or module-local writer initialization. Catalog coverage
+and remaining detail gaps are listed in the application instrumentation matrix.
+
+The JSONL decoder retains `FrameResult::Malformed::raw_bytes` before lossy UTF8
+conversion, excluding LF and the existing stripped CR terminator. Runtime child
+transcript strings/errors are unchanged. Protocol-invalid logs use that original
+count, not replacement-character string length. Cached launch versions are checked
+with logging's single version-shape validator; absent/invalid values are omitted
+without new discovery. Supervisor tests exercise real isolated subprocesses with
+explicit/shared valid/invalid/absent cached launch facts, byte/count/lower-bound and
+reap-truncation fields. A private cfg(test) bounded receipt channel observes actual
+spawn/protocol emission outcomes outside lazy fields; integration uses at most three
+fresh complete suites only for attributable admission loss, not production replay
+or deterministic delivery. Captures/limits are documented in the r5 milestone-B report.

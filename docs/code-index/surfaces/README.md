@@ -12,7 +12,7 @@ facade, meaningful module groups, behavioral contracts and verification owners.
 
 | Task | Crate page | Responsibility |
 | --- | --- | --- |
-| Change a shared visual role, palette or font resolution | [ui-theme](../../../crates/ui-theme/README.md) | Material identity, tokens, theme application and font inheritance |
+| Change a shared visual role, palette, font resolution or product icon family | [ui-theme](../../../crates/ui-theme/README.md) | Material identity, tokens, theme application, icon family and font inheritance |
 | Change repeated controls or retained value selectors | [ui-component](../../../crates/ui-component/README.md) | Shared recipes and selector/selection behavior; package is `minipi-component` |
 | Register a page, adapt dock snapshots or fence close requests | [ui-framework](../../../crates/ui-framework/README.md) | Retained page registry, live dock and normal Root/window hosting |
 | Change file navigation, canonical editor lifetime, save or preview | [ui-files](../../../crates/ui-files/README.md) | Lazy tree, retained buffers, policy ports and Files host adapter |

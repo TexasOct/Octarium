@@ -170,6 +170,10 @@ impl FilesSurface {
         });
         Ok(Self { owner })
     }
+    pub fn image_loader(&self, base: std::path::PathBuf, cx: &App) -> Option<crate::ImageLoader> {
+        let loader = self.owner.read(cx).factory.image_loader()?;
+        Some(loader.relative_to(base))
+    }
     pub fn mount(&self) -> AnyView {
         self.owner.clone().into()
     }
@@ -416,6 +420,14 @@ impl FilesSurface {
         })
         .detach();
         Ok(())
+    }
+    pub fn admitted_io_count(&self, cx: &App) -> Option<u64> {
+        self.owner
+            .read(cx)
+            .resources
+            .values()
+            .map(|resource| resource.read(cx).admitted_io_count())
+            .sum()
     }
     pub fn opened(&self, cx: &App) -> Vec<WorkspaceFileId> {
         self.owner.read(cx).order.clone()

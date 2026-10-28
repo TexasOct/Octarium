@@ -1,0 +1,708 @@
+//! Backend-owned evidence. No raw result/error formatting crosses this seam.
+use minipi_api::{BackendError, ErrorCode, RequestId, ServiceId, WorkspaceKey};
+use minipi_logging::{EventSpec, FieldKind, FieldSpec, IdentityKind, Level, LogContext, Logger};
+pub(crate) fn service_context(
+    logger: &Logger,
+    service: &ServiceId,
+    workspace: Option<&WorkspaceKey>,
+    session: Option<&str>,
+) -> LogContext {
+    let service_ref = logger
+        .reference(
+            IdentityKind::Service,
+            None,
+            &format!(
+                "{}:{}:{}",
+                service.backend.as_str().len(),
+                service.backend.as_str(),
+                service.epoch
+            ),
+        )
+        .expect("bounded service");
+    let mut context = LogContext::new().with_reference(IdentityKind::Service, service_ref.clone());
+    let mut parent = service_ref;
+    if let Some(workspace) = workspace
+        && let Some(reference) = logger.reference(
+            IdentityKind::Workspace,
+            Some(&parent),
+            &workspace.workspace.to_string(),
+        )
+    {
+        parent = reference.clone();
+        context = context.with_reference(IdentityKind::Workspace, reference);
+    }
+    if let Some(session) = session
+        && let Some(reference) = logger.reference(IdentityKind::Session, Some(&parent), session)
+    {
+        context = context.with_reference(IdentityKind::Session, reference);
+    }
+    context
+}
+pub(crate) fn request_context(logger: &Logger, request: &RequestId) -> LogContext {
+    let service = logger
+        .reference(
+            IdentityKind::Service,
+            None,
+            &format!(
+                "{}:{}:{}",
+                request.service.backend.as_str().len(),
+                request.service.backend.as_str(),
+                request.service.epoch
+            ),
+        )
+        .expect("bounded service");
+    let request_ref = logger
+        .reference(
+            IdentityKind::Request,
+            Some(&service),
+            &request.sequence.to_string(),
+        )
+        .expect("bounded request");
+    service_context(logger, &request.service, None, None)
+        .with_reference(IdentityKind::Request, request_ref.clone())
+        .with_reference(IdentityKind::Operation, request_ref)
+}
+pub(crate) fn start_context(
+    logger: &Logger,
+    service: &ServiceId,
+    session: &str,
+    attempt: u64,
+) -> LogContext {
+    let context = service_context(logger, service, None, Some(session));
+    let parent = logger
+        .reference(
+            IdentityKind::Service,
+            None,
+            &format!(
+                "{}:{}:{}",
+                service.backend.as_str().len(),
+                service.backend.as_str(),
+                service.epoch
+            ),
+        )
+        .expect("bounded service");
+    let session = logger.reference(IdentityKind::Session, Some(&parent), session);
+    if let Some(operation) = logger.reference(
+        IdentityKind::Operation,
+        session.as_ref(),
+        &attempt.to_string(),
+    ) {
+        context.with_reference(IdentityKind::Operation, operation)
+    } else {
+        context
+    }
+}
+pub(crate) fn delivered_context(
+    logger: &Logger,
+    receipt: &minipi_api::commands::DeliveryReceipt,
+) -> LogContext {
+    let service = logger
+        .reference(
+            IdentityKind::Service,
+            None,
+            &format!(
+                "{}:{}:{}",
+                receipt.request.service.backend.as_str().len(),
+                receipt.request.service.backend.as_str(),
+                receipt.request.service.epoch
+            ),
+        )
+        .expect("bounded service");
+    let request = logger
+        .reference(
+            IdentityKind::Request,
+            Some(&service),
+            &receipt.request.sequence.to_string(),
+        )
+        .expect("bounded request");
+    service_context(
+        logger,
+        &receipt.lease.service,
+        Some(&receipt.lease.session.workspace),
+        Some(&receipt.lease.session.session.0),
+    )
+    .with_generation(receipt.lease.generation)
+    .with_reference(IdentityKind::Request, request.clone())
+    .with_reference(IdentityKind::Operation, request)
+}
+pub(crate) fn attached_context(
+    logger: &Logger,
+    request: &RequestId,
+    lease: &minipi_api::identity::RuntimeLease,
+) -> LogContext {
+    let service = logger
+        .reference(
+            IdentityKind::Service,
+            None,
+            &format!(
+                "{}:{}:{}",
+                request.service.backend.as_str().len(),
+                request.service.backend.as_str(),
+                request.service.epoch
+            ),
+        )
+        .expect("bounded service");
+    let request_ref = logger
+        .reference(
+            IdentityKind::Request,
+            Some(&service),
+            &request.sequence.to_string(),
+        )
+        .expect("bounded request");
+    service_context(
+        logger,
+        &lease.service,
+        Some(&lease.session.workspace),
+        Some(&lease.session.session.0),
+    )
+    .with_generation(lease.generation)
+    .with_reference(IdentityKind::Request, request_ref.clone())
+    .with_reference(IdentityKind::Operation, request_ref)
+}
+pub(crate) const OPERATIONS: &[&str] = &[
+    "open_session",
+    "create_session",
+    "runtime_attachment",
+    "prompt",
+    "rename",
+    "settings",
+    "compact",
+    "clear_queue",
+    "queue_item",
+    "stop_work",
+    "inspect",
+    "refresh_observation",
+    "steer",
+    "cancel_inspection",
+    "release_session",
+    "prepare_close",
+    "cancel_close",
+    "commit_close",
+    "extension_reply",
+    "archive",
+    "restore",
+    "save_file",
+    "register_project",
+    "update_project",
+    "remove_project",
+    "register_workspace",
+    "update_workspace",
+    "remove_workspace",
+    "prepare_workspace",
+    "approve_workspace",
+    "cancel_workspace",
+    "commit_workspace",
+    "flush",
+    "acknowledge_recovery",
+    "unknown",
+];
+pub(crate) fn operation(command: &minipi_api::Command) -> &'static str {
+    use minipi_api::Command::*;
+    match command {
+        OpenSession { .. } | OpenSessionAt { .. } | OpenSessionInitialized { .. } => "open_session",
+        CreateSession { .. } => "create_session",
+        EnsureSessionRuntime { .. } => "runtime_attachment",
+        Prompt { .. } | PromptWithImages { .. } => "prompt",
+        RenameSession { .. } | SetSessionTitle { .. } => "rename",
+        Settings { .. } => "settings",
+        CompactSession { .. } => "compact",
+        ClearQueue { .. } => "clear_queue",
+        ChangeQueueItem { .. } => "queue_item",
+        StopWork { .. } => "stop_work",
+        InspectSubagent { .. } | InspectSubagentObservation { .. } => "inspect",
+        RefreshSubagentObservation { .. } => "refresh_observation",
+        SteerSubagentObservation { .. } => "steer",
+        CancelSubagentInspection { .. } => "cancel_inspection",
+        ReleaseSession { .. } => "release_session",
+        PrepareSessionClose { .. }
+        | PrepareSessionCloseAt { .. }
+        | PrepareSessionCloseAtBy { .. } => "prepare_close",
+        CancelSessionClose { .. } => "cancel_close",
+        CommitSessionClose { .. } => "commit_close",
+        RespondToExtension { .. } => "extension_reply",
+        ArchiveSession { .. } => "archive",
+        RestoreSession { .. } => "restore",
+        SaveFile { .. } => "save_file",
+        RegisterProject { .. } => "register_project",
+        UpdateProject { .. } => "update_project",
+        RemoveProject { .. } => "remove_project",
+        RegisterWorkspace { .. } => "register_workspace",
+        UpdateWorkspace { .. } => "update_workspace",
+        RemoveWorkspace { .. } => "remove_workspace",
+        PrepareWorkspaceRelease { .. } | PrepareWorkspaceReleaseBy { .. } => "prepare_workspace",
+        ApproveWorkspaceRelease { .. } => "approve_workspace",
+        CancelWorkspaceRelease { .. } => "cancel_workspace",
+        CommitWorkspaceRelease { .. } => "commit_workspace",
+        FlushPersistence => "flush",
+        AcknowledgeQueueRecovery { .. } => "acknowledge_recovery",
+    }
+}
+/// Outer success can carry a typed failed phase; it is not confirmed total effect.
+pub(crate) fn command_failure(
+    result: &Result<minipi_api::CommandResult, BackendError>,
+) -> Option<&BackendError> {
+    match result {
+        Err(error) => Some(error),
+        Ok(minipi_api::CommandResult::QueueControlled(receipt)) => {
+            receipt.clear.as_ref().err().or_else(|| {
+                receipt
+                    .abort
+                    .as_ref()
+                    .and_then(|result| result.as_ref().err())
+            })
+        }
+        Ok(minipi_api::CommandResult::QueueItemChanged(receipt)) => receipt.error.as_ref(),
+        Ok(minipi_api::CommandResult::StopAfterQueueReconciliation { abort, error, .. }) => error
+            .as_ref()
+            .or_else(|| abort.as_ref().and_then(|result| result.as_ref().err())),
+        _ => None,
+    }
+}
+pub(crate) fn result_kind(
+    result: &Result<minipi_api::CommandResult, BackendError>,
+) -> &'static str {
+    use minipi_api::CommandResult::*;
+    match result {
+        Err(_) => "failed",
+        Ok(value) => match value {
+            StopAfterQueueReconciliation { .. } => "reconciled",
+            QueueRecoveryAcknowledged { .. } => "acknowledged",
+            Applied { .. } => "applied",
+            SessionOpened(_) => "opened",
+            SessionCreated(_) => "created",
+            RuntimeAttached { .. } => "attached",
+            Delivered(_) => "delivered",
+            QueueControlled(_) => "queue_controlled",
+            QueueItemChanged(_) => "queue_item_changed",
+            InspectionDispatched { .. }
+            | ObservationInspectionDispatched { .. }
+            | ChildSteeringDispatched { .. } => "dispatched",
+            Released { .. } => "released",
+            FileSaved { .. } => "saved",
+            ProjectRegistered(_) | WorkspaceRegistered(_) => "registered",
+            Prepared(_) | SessionClosePrepared { .. } => "prepared",
+            PersistenceFlushed { .. } => "flushed",
+        },
+    }
+}
+pub(crate) fn reason(error: &BackendError) -> &'static str {
+    match error.code {
+        ErrorCode::Cancelled => "cancelled",
+        ErrorCode::StaleGeneration | ErrorCode::StaleRevision => "superseded",
+        ErrorCode::DeadlineExceeded => "deadline_exceeded",
+        ErrorCode::WorkerFailed => "worker_failed",
+        ErrorCode::Rejected => "rejected",
+        ErrorCode::NotOpen | ErrorCode::Closed => "closed",
+        ErrorCode::Busy => "busy",
+        _ => "unknown",
+    }
+}
+pub(crate) fn state(state: &minipi_domain::RuntimeState) -> &'static str {
+    use minipi_domain::RuntimeState::*;
+    match state {
+        Dormant => "dormant",
+        Starting => "starting",
+        Idle => "idle",
+        Running => "running",
+        Retrying => "retrying",
+        Compacting => "compacting",
+        WaitingForInput => "waiting_for_input",
+        Stopping => "stopping",
+        Crashed { .. } => "crashed",
+    }
+}
+const RESULT_FIELDS: &[FieldSpec] = &[
+    FieldSpec::new("operation", FieldKind::Label(OPERATIONS)),
+    FieldSpec::new(
+        "result",
+        FieldKind::Label(&[
+            "failed",
+            "reconciled",
+            "acknowledged",
+            "applied",
+            "opened",
+            "created",
+            "attached",
+            "delivered",
+            "queue_controlled",
+            "queue_item_changed",
+            "dispatched",
+            "released",
+            "saved",
+            "registered",
+            "prepared",
+            "flushed",
+        ]),
+    ),
+    FieldSpec::new(
+        "outcome",
+        FieldKind::Label(&["stopped", "forced", "not_running", "unknown"]),
+    ),
+    FieldSpec::new(
+        "phase",
+        FieldKind::Label(&[
+            "execute",
+            "admission",
+            "adoption",
+            "attachment",
+            "queue",
+            "release",
+            "compaction",
+            "transport_admission",
+            "unknown",
+        ]),
+    ),
+    FieldSpec::new(
+        "reason",
+        FieldKind::Label(&[
+            "none",
+            "cancelled",
+            "superseded",
+            "deadline_exceeded",
+            "worker_failed",
+            "rejected",
+            "closed",
+            "busy",
+            "unknown",
+        ]),
+    ),
+    FieldSpec::new(
+        "effect",
+        FieldKind::Label(&["none", "confirmed", "uncertain"]),
+    ),
+    FieldSpec::new("duration_ms", FieldKind::Unsigned),
+    FieldSpec::new(
+        "kind",
+        FieldKind::Label(&[
+            "command",
+            "queue",
+            "release",
+            "compaction",
+            "runtime_attachment",
+        ]),
+    ),
+];
+pub(crate) static PROMPT_DELIVERED: EventSpec = EventSpec::new(
+    "minipi::runtime",
+    Level::Info,
+    "runtime.prompt.delivered",
+    "Prompt admitted to downstream transport",
+    RESULT_FIELDS,
+);
+pub(crate) static PROMPT_FAILED: EventSpec = EventSpec::new(
+    "minipi::runtime",
+    Level::Error,
+    "runtime.prompt.delivery_failed",
+    "Prompt delivery failed",
+    RESULT_FIELDS,
+);
+pub(crate) static PROMPT_CANCELLED: EventSpec = EventSpec::new(
+    "minipi::runtime",
+    Level::Info,
+    "runtime.prompt.delivery_cancelled",
+    "Prompt delivery cancelled",
+    RESULT_FIELDS,
+);
+pub(crate) static PROMPT_SUPERSEDED: EventSpec = EventSpec::new(
+    "minipi::runtime",
+    Level::Debug,
+    "runtime.prompt.superseded",
+    "Prompt delivery superseded",
+    RESULT_FIELDS,
+);
+pub(crate) static OP_COMPLETED: EventSpec = EventSpec::new(
+    "minipi::runtime",
+    Level::Info,
+    "runtime.operation.completed",
+    "Original command completed",
+    RESULT_FIELDS,
+);
+pub(crate) static OP_FAILED: EventSpec = EventSpec::new(
+    "minipi::runtime",
+    Level::Error,
+    "runtime.operation.failed",
+    "Original command failed",
+    RESULT_FIELDS,
+);
+pub(crate) static DISPOSITION: EventSpec = EventSpec::new(
+    "minipi::runtime",
+    Level::Debug,
+    "runtime.request.disposition",
+    "Original request disposition observed",
+    RESULT_FIELDS,
+);
+pub(crate) static CANCEL_REQUESTED: EventSpec = EventSpec::new(
+    "minipi::runtime",
+    Level::Info,
+    "runtime.cancel.requested",
+    "Runtime cancellation intent admitted",
+    &[FieldSpec::new(
+        "origin",
+        FieldKind::Label(&["explicit", "queue_after_clear"]),
+    )],
+);
+const STATE_FIELDS: &[FieldSpec] = &[
+    FieldSpec::new("attempt", FieldKind::Unsigned),
+    FieldSpec::new("max_attempts", FieldKind::Unsigned),
+    FieldSpec::new("delay_ms", FieldKind::Unsigned),
+    FieldSpec::new("aborted", FieldKind::Boolean),
+    FieldSpec::new("will_retry", FieldKind::Boolean),
+    FieldSpec::new("error_present", FieldKind::Boolean),
+    FieldSpec::new(
+        "before",
+        FieldKind::Label(minipi_pi::instrumentation::STATES),
+    ),
+    FieldSpec::new(
+        "after",
+        FieldKind::Label(minipi_pi::instrumentation::STATES),
+    ),
+];
+pub(crate) static STATE_CHANGED: EventSpec = EventSpec::new(
+    "minipi::runtime",
+    Level::Info,
+    "runtime.state.changed",
+    "Canonical runtime state changed",
+    STATE_FIELDS,
+);
+pub(crate) static PARENT_SETTLED: EventSpec = EventSpec::new(
+    "minipi::runtime",
+    Level::Info,
+    "runtime.parent.settled",
+    "Parent activity settlement observed",
+    STATE_FIELDS,
+);
+pub(crate) static RETRY_SCHEDULED: EventSpec = EventSpec::new(
+    "minipi::runtime",
+    Level::Warn,
+    "runtime.retry.scheduled",
+    "Runtime retry scheduled",
+    STATE_FIELDS,
+);
+pub(crate) static RETRY_RECOVERED: EventSpec = EventSpec::new(
+    "minipi::runtime",
+    Level::Info,
+    "runtime.retry.recovered",
+    "Runtime retry recovered",
+    STATE_FIELDS,
+);
+pub(crate) static COMPACTION_STARTED: EventSpec = EventSpec::new(
+    "minipi::runtime",
+    Level::Debug,
+    "runtime.compaction.started",
+    "Runtime compaction started",
+    STATE_FIELDS,
+);
+pub(crate) static COMPACTION_FINISHED: EventSpec = EventSpec::new(
+    "minipi::runtime",
+    Level::Debug,
+    "runtime.compaction.finished",
+    "Runtime compaction finished",
+    STATE_FIELDS,
+);
+pub(crate) static WORK_INTERRUPTED: EventSpec = EventSpec::new(
+    "minipi::runtime",
+    Level::Debug,
+    "runtime.work.interrupted",
+    "Parent activity interrupted with unknown cause",
+    &[
+        FieldSpec::new(
+            "before",
+            FieldKind::Label(minipi_pi::instrumentation::STATES),
+        ),
+        FieldSpec::new(
+            "after",
+            FieldKind::Label(minipi_pi::instrumentation::STATES),
+        ),
+        FieldSpec::new("cause", FieldKind::Label(&["unknown"])),
+    ],
+);
+const START_FIELDS: &[FieldSpec] = &[
+    FieldSpec::new("attempt", FieldKind::Unsigned),
+    FieldSpec::new("model_selection_present", FieldKind::Boolean),
+    FieldSpec::new("thinking_selection_present", FieldKind::Boolean),
+    FieldSpec::new("saved_session_present", FieldKind::Boolean),
+    FieldSpec::new(
+        "phase",
+        FieldKind::Label(&[
+            "resolve",
+            "bridge",
+            "spawn",
+            "pipe_setup",
+            "adoption",
+            "unknown",
+        ]),
+    ),
+    FieldSpec::new(
+        "reason",
+        FieldKind::Label(&[
+            "none",
+            "unknown",
+            "superseded",
+            "stopping",
+            "capacity",
+            "io",
+            "worker_failed",
+            "deadline_exceeded",
+        ]),
+    ),
+    FieldSpec::new("duration_ms", FieldKind::Unsigned),
+];
+pub(crate) static START_REQUESTED: EventSpec = EventSpec::new(
+    "minipi::runtime",
+    Level::Debug,
+    "runtime.start.requested",
+    "Runtime start operation registered",
+    START_FIELDS,
+);
+pub(crate) static START_COMPLETED: EventSpec = EventSpec::new(
+    "minipi::runtime",
+    Level::Debug,
+    "runtime.start.completed",
+    "Runtime start adopted by service",
+    START_FIELDS,
+);
+pub(crate) static START_FAILED: EventSpec = EventSpec::new(
+    "minipi::runtime",
+    Level::Error,
+    "runtime.start.failed",
+    "Runtime start operation failed",
+    START_FIELDS,
+);
+pub(crate) static STOP_COMPLETED: EventSpec = EventSpec::new(
+    "minipi::runtime",
+    Level::Info,
+    "runtime.stop.completed",
+    "Exact generation stop completed",
+    RESULT_FIELDS,
+);
+pub(crate) static STOP_FAILED: EventSpec = EventSpec::new(
+    "minipi::runtime",
+    Level::Error,
+    "runtime.stop.failed",
+    "Exact generation stop failed",
+    RESULT_FIELDS,
+);
+pub(crate) static ACTIVATION_COMPLETED: EventSpec = EventSpec::new(
+    "minipi::workspace",
+    Level::Info,
+    "persistence.activation.completed",
+    "Persistence activation completed",
+    &[
+        FieldSpec::new(
+            "mode",
+            FieldKind::Label(&["adopted", "migrated", "already_active"]),
+        ),
+        FieldSpec::new(
+            "reason",
+            FieldKind::Label(&[
+                "none",
+                "unknown",
+                "not_activated",
+                "backend",
+                "workspace",
+                "invalid_generation",
+                "already_active",
+                "read_failed",
+                "encoding",
+                "validation",
+                "draft",
+                "io",
+            ]),
+        ),
+    ],
+);
+pub(crate) static ACTIVATION_FAILED: EventSpec = EventSpec::new(
+    "minipi::workspace",
+    Level::Error,
+    "persistence.activation.failed",
+    "Persistence activation failed",
+    &[
+        FieldSpec::new(
+            "mode",
+            FieldKind::Label(&["adopted", "migrated", "already_active"]),
+        ),
+        FieldSpec::new(
+            "reason",
+            FieldKind::Label(&[
+                "none",
+                "unknown",
+                "not_activated",
+                "backend",
+                "workspace",
+                "invalid_generation",
+                "already_active",
+                "read_failed",
+                "encoding",
+                "validation",
+                "draft",
+                "io",
+            ]),
+        ),
+    ],
+);
+pub(crate) static SESSION_OWNER_SNAPSHOT: EventSpec = EventSpec::new(
+    "minipi::runtime",
+    Level::Debug,
+    "diagnostic.runtime_owner.snapshot",
+    "Runtime owner at next pump before routing",
+    &[
+        FieldSpec::new("session_count", FieldKind::Unsigned),
+        FieldSpec::new("pending_start_count", FieldKind::Unsigned),
+        FieldSpec::new("pending_stop_count", FieldKind::Unsigned),
+        FieldSpec::new("pending_command_count", FieldKind::Unsigned),
+        FieldSpec::new(
+            "capture_boundary",
+            FieldKind::Label(&["next_owner_pump_before_routing"]),
+        ),
+    ],
+);
+pub(crate) static SESSION_QUEUE_SNAPSHOT: EventSpec = EventSpec::new(
+    "minipi::runtime",
+    Level::Debug,
+    "diagnostic.runtime_queue.snapshot",
+    "Current runtime queue custody",
+    &[
+        FieldSpec::new("session_ref", FieldKind::Reference),
+        FieldSpec::new("generation", FieldKind::Unsigned),
+        FieldSpec::new("pending_command_count", FieldKind::Unsigned),
+        FieldSpec::new(
+            "queue_phase",
+            FieldKind::Label(&["controlling", "unsent", "idle"]),
+        ),
+    ],
+);
+pub static INVENTORY: &[&EventSpec] = &[
+    &SESSION_OWNER_SNAPSHOT,
+    &SESSION_QUEUE_SNAPSHOT,
+    &ACTIVATION_COMPLETED,
+    &ACTIVATION_FAILED,
+    &PROMPT_DELIVERED,
+    &PROMPT_FAILED,
+    &PROMPT_CANCELLED,
+    &PROMPT_SUPERSEDED,
+    &OP_COMPLETED,
+    &OP_FAILED,
+    &DISPOSITION,
+    &CANCEL_REQUESTED,
+    &STATE_CHANGED,
+    &PARENT_SETTLED,
+    &RETRY_SCHEDULED,
+    &RETRY_RECOVERED,
+    &COMPACTION_STARTED,
+    &COMPACTION_FINISHED,
+    &WORK_INTERRUPTED,
+    &START_REQUESTED,
+    &START_COMPLETED,
+    &START_FAILED,
+    &STOP_COMPLETED,
+    &STOP_FAILED,
+];
+#[cfg(test)]
+mod inventory_tests {
+    #[test]
+    fn inventory_valid() {
+        minipi_logging::validate_inventory(super::INVENTORY).unwrap();
+    }
+}
+#[cfg(test)]
+mod tests;

@@ -167,6 +167,8 @@ pub struct SessionPanel {
     new_session_sink: Option<NewSessionSink>,
     pub(crate) completion_backend: Option<(minipi_api::BackendHandle, minipi_api::SessionKey)>,
     model_list: Entity<settings::ModelList>,
+    model_search: Entity<minipi_component::search::PopupSearch>,
+    _model_query_events: Subscription,
     thinking_menu: Option<Entity<gpui_kit::component::menu::PopupMenu>>,
     thinking_subscription: Option<Subscription>,
     model_open: bool,
@@ -176,6 +178,7 @@ pub struct SessionPanel {
     settings_sink: Option<SettingsSink>,
     pub(crate) rename_sink: Option<RenameSink>,
     file_open_sink: Option<FileOpenSink>,
+    file_images: Option<minipi_ui_text::image::ImageLoader>,
     /// Full-size image opened from an expanded payload thumbnail. The panel
     /// owns it, so a locale switch reformats the overlay and closing the session
     /// drops it with the panel.
@@ -378,8 +381,7 @@ impl SessionPanel {
             cx.on_blur(&composer_focus, window, |_, _, cx| cx.notify()),
         ];
         let scroller_observer = cx.observe_in(&scroller, window, |panel, _, window, cx| {
-            if panel.transcript.presentation.borrow().pending
-                || panel.transcript.restore_request.is_some()
+            if panel.transcript.pairing_needs_sync(cx) || panel.transcript.restore_request.is_some()
             {
                 panel.sync_rows(cx);
                 panel.schedule_frame(window, cx);
@@ -388,6 +390,33 @@ impl SessionPanel {
         let render_observer = cx.observe(&cx.entity(), |panel, _, _| {
             panel.transcript.render_inputs_dirty = true;
         });
+        let model_list = settings::new_model_list(cx.weak_entity(), window, cx);
+        let target = model_list.clone();
+        let model_search = cx.new(|cx| {
+            minipi_component::search::PopupSearch::new(
+                locale.text(MessageId::SessionModelSearch),
+                move |cx| target.read(cx).focus_handle(cx),
+                window,
+                cx,
+            )
+        });
+        let model_query_events = cx.subscribe_in(
+            &model_search,
+            window,
+            |panel, _, event, window, cx| match event {
+                minipi_component::search::PopupSearchEvent::Query(query) => {
+                    panel
+                        .model_list
+                        .update(cx, |list, cx| list.set_query(query, window, cx));
+                }
+                minipi_component::search::PopupSearchEvent::Cancel => {
+                    panel.model_open = false;
+                    panel.clear_model_search_later(window, cx);
+                    panel.model_trigger_focus.focus(window, cx);
+                    cx.notify();
+                }
+            },
+        );
         Self {
             transcript: TranscriptState::new(scroller, presentation, activity_groups),
             composer_state: ComposerState {
@@ -403,7 +432,9 @@ impl SessionPanel {
             fallback_title: Default::default(),
             new_session_sink: None,
             completion_backend: None,
-            model_list: settings::new_model_list(cx.weak_entity(), window, cx),
+            model_list,
+            model_search,
+            _model_query_events: model_query_events,
             thinking_menu: None,
             thinking_subscription: None,
             model_open: false,
@@ -413,6 +444,7 @@ impl SessionPanel {
             settings_sink: None,
             rename_sink: None,
             file_open_sink: None,
+            file_images: None,
             image_viewer: None,
             extension_input,
             extension_editor,
@@ -449,6 +481,9 @@ impl SessionPanel {
         self.work_timer.update(cx, |_, cx| cx.notify());
         self.close_thinking_popup(window, cx);
         self.sync_model_choices(window, cx);
+        let search = self.text(MessageId::SessionModelSearch);
+        self.model_search
+            .update(cx, |field, cx| field.set_placeholder(search, window, cx));
         let placeholder = self.text(MessageId::SessionComposerPlaceholder);
         self.composer_state.composer.update(cx, |composer, cx| {
             composer.set_placeholder(placeholder, window, cx);
@@ -480,6 +515,10 @@ impl SessionPanel {
         self.settings_sink = Some(sink);
     }
 
+    pub fn set_file_image_loader(&mut self, loader: Option<minipi_ui_text::image::ImageLoader>) {
+        self.file_images = loader;
+        self.transcript.render_inputs_dirty = true;
+    }
     pub fn set_file_open_sink(&mut self, sink: FileOpenSink) {
         self.file_open_sink = Some(sink);
         self.transcript.render_inputs_dirty = true;
@@ -837,6 +876,7 @@ impl Render for SessionPanel {
                 .set(performance.inactive_renders.get() + 1);
         }
         let tokens = MaterialTokens::current(cx);
+        self.transcript.note_layout_metrics(window, cx);
         self.sync_work_timer(cx);
         self.sync_model_choices(window, cx);
         self.sync_attachment_previews(cx);
@@ -853,9 +893,12 @@ impl Render for SessionPanel {
             .get()
             .unwrap_or_else(|| window.viewport_size());
         let geometry_changed = self.transcript.pane_geometry.composed.get() != Some(geometry_input);
+        if geometry_changed {
+            self.transcript.invalidate_pairing_layout();
+        }
         let wheel_only = !self.transcript.render_inputs_dirty
             && !geometry_changed
-            && !self.transcript.presentation.borrow().pending
+            && !self.transcript.pairing_needs_sync(cx)
             && self.transcript.restore_request.is_none();
         self.transcript
             .pane_geometry
@@ -890,7 +933,8 @@ impl Render for SessionPanel {
                             &self.transcript.detail_scrolls,
                             &self.transcript.row_render_observer,
                         )
-                        .with_work_timer(self.work_timer.clone());
+                        .with_work_timer(self.work_timer.clone())
+                        .with_reading_geometry(&self.transcript.pane_geometry);
                         #[cfg(any(test, feature = "test-support"))]
                         {
                             value.rendered_rows = self.transcript.rendered_rows.clone();
@@ -910,6 +954,7 @@ impl Render for SessionPanel {
                     !wheel_only,
                     &tokens,
                 );
+                value.file_images = self.file_images.as_ref();
                 #[cfg(test)]
                 {
                     value.performance =

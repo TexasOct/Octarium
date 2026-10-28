@@ -143,6 +143,10 @@ fn close_commit_waits_for_original_runtime_capture_without_refusal_or_replay() {
                 .stop_calls
                 .clone();
             assert_eq!(stops.len(), usize::from(attached && outcome == "ready"));
+            assert!(
+                h.backend.inner.command_started.lock().unwrap().is_empty(),
+                "preparation/cancel/refusal terminal custody released"
+            );
         }
     }
 }

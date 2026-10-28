@@ -277,6 +277,7 @@ fn image_queue_clear_restores_attachments_beside_new_draft(cx: &mut TestAppConte
     push_event(
         &probe,
         RuntimeEvent {
+            observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
             session_id: id.clone(),
             generation,
             kind: RuntimeEventKind::Record(crate::pi::protocol::decode_record(
@@ -1457,6 +1458,7 @@ fn an_accepted_prompt_is_never_replayed_after_the_runtime_exits(cx: &mut TestApp
     push_event(
         &probe,
         RuntimeEvent {
+            observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
             session_id: id.clone(),
             generation: runtime_generation,
             kind: RuntimeEventKind::Exited { code: Some(0) },

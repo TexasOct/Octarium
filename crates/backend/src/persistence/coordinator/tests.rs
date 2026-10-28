@@ -1,2 +1,254 @@
 mod client_finalization;
 mod retirement;
+
+#[test]
+fn logging_preferences_are_actual_receipts_with_writer_identity_patch_fields_and_no_poll_duplicates()
+ {
+    use super::*;
+    let root = tempfile::tempdir().unwrap();
+    let logs = tempfile::tempdir().unwrap();
+    let metadata = UiMetadataStore::new(root.path().join("PRIVATE_PATH_SENTINEL.json"));
+    let drafts = crate::persistence::DraftStore::for_metadata_path(metadata.path());
+    let adopted = crate::app::activate_for_desktop(&metadata, &drafts).unwrap();
+    let store = ClientPreferenceStore::new(
+        crate::persistence::paths_for_metadata_store(&metadata),
+        &adopted.generation,
+    );
+    let guard = minipi_logging::start(
+        minipi_logging::LoggingOptions::new()
+            .with_directory(logs.path())
+            .unwrap()
+            .with_filter("minipi=debug")
+            .unwrap()
+            .with_stderr(false),
+    )
+    .unwrap();
+    let logger = guard.logger();
+    let directory = logger.directory().unwrap().to_path_buf();
+    let mut writer = ClientPreferenceCoordinator::new(store);
+    writer.set_logger(Some(logger.clone()));
+    let revision = writer
+        .schedule(ClientPreferences::new(
+            Default::default(),
+            Default::default(),
+            None,
+        ))
+        .unwrap();
+    writer.flush(Duration::from_secs(2)).unwrap();
+    for _ in 0..10 {
+        let _ = writer.try_recv();
+    }
+    writer.flush(Duration::from_secs(2)).unwrap();
+    writer.shutdown(Duration::from_secs(2)).unwrap();
+    assert_eq!(logger.health().invalid_fields(), 0);
+    assert!(guard.shutdown(Duration::from_millis(500)).is_completed());
+    let mut records = Vec::new();
+    for entry in std::fs::read_dir(directory).unwrap().flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|e| e == "log" || e == "jsonl") {
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert!(!text.contains("PRIVATE_"));
+            if path.extension().unwrap() == "jsonl" {
+                records.extend(
+                    text.lines()
+                        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+                );
+            }
+        }
+    }
+    let writes: Vec<_> = records
+        .iter()
+        .filter(|r| r["event"] == "persistence.preferences.flushed")
+        .collect();
+    assert_eq!(writes.len(), 1);
+    assert!(writes[0]["context"]["operation_id"].is_string());
+    assert_eq!(writes[0]["fields"]["revision"], revision);
+    assert_eq!(writes[0]["fields"]["preferences_present"], true);
+    assert_eq!(writes[0]["fields"]["snapshot_count"], 0);
+}
+
+#[test]
+fn original_writer_receipts_keep_identity_through_finalization_at_same_revision() {
+    use super::*;
+    let logs = tempfile::tempdir().unwrap();
+    let guard = minipi_logging::start(
+        minipi_logging::LoggingOptions::new()
+            .with_directory(logs.path())
+            .unwrap()
+            .with_filter("minipi=debug")
+            .unwrap()
+            .with_stderr(false),
+    )
+    .unwrap();
+    let logger = guard.logger();
+    let directory = logger.directory().unwrap().to_path_buf();
+    let mut originals = Vec::new();
+    let mut roots = Vec::new();
+    for _ in 0..2 {
+        let root = tempfile::tempdir().unwrap();
+        let metadata = UiMetadataStore::new(root.path().join("metadata.json"));
+        let drafts = crate::persistence::DraftStore::for_metadata_path(metadata.path());
+        let adopted = crate::app::activate_for_desktop(&metadata, &drafts).unwrap();
+        let mut writer = ClientPreferenceCoordinator::new(ClientPreferenceStore::new(
+            crate::persistence::paths_for_metadata_store(&metadata),
+            &adopted.generation,
+        ));
+        writer.set_logger(Some(logger.clone()));
+        let revision = writer
+            .schedule(ClientPreferences::new(
+                Default::default(),
+                Default::default(),
+                None,
+            ))
+            .unwrap();
+        assert_eq!(revision, 1);
+        writer.flush(Duration::from_secs(2)).unwrap();
+        let context = writer.logger.lock().unwrap().context(&logger);
+        originals.push(serde_json::to_value(context).unwrap());
+        let mut finalizer = writer.begin_finalization(Instant::now() + Duration::from_secs(2));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            if let Some(outcome) = finalizer.poll() {
+                assert_eq!(
+                    outcome,
+                    ClientPreferenceFinalizeOutcome::Persisted { revision: 1 }
+                );
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            thread::yield_now();
+        }
+        assert!(finalizer.retirement_complete());
+        roots.push(root);
+    }
+    assert_ne!(originals[0], originals[1]);
+    assert!(guard.shutdown(Duration::from_millis(500)).is_completed());
+    let mut records = Vec::new();
+    for entry in std::fs::read_dir(directory).unwrap().flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|e| e == "jsonl") {
+            records.extend(
+                std::fs::read_to_string(path)
+                    .unwrap()
+                    .lines()
+                    .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+            );
+        }
+    }
+    for context in originals {
+        for name in [
+            "persistence.preferences.flushed",
+            "persistence.writer.finalized",
+        ] {
+            let matching: Vec<_> = records
+                .iter()
+                .filter(|r| r["event"] == name && r["context"] == context)
+                .collect();
+            assert_eq!(
+                matching.len(),
+                1,
+                "{name} must retain original writer context"
+            );
+            assert_eq!(matching[0]["fields"]["revision"], 1);
+        }
+    }
+}
+
+#[test]
+fn captured_removal_snapshot_tracks_success_receipt_only() {
+    use super::*;
+    use crate::{
+        persistence::{CapturedClientWorkspaceRemoval, ClientWorkspaceRemoval},
+        workspaces::api::WorkspaceRegistryAdapter,
+    };
+    for fail in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let logs = tempfile::tempdir().unwrap();
+        let project = root.path().join("project");
+        std::fs::create_dir(&project).unwrap();
+        let metadata = UiMetadataStore::new(root.path().join("metadata.json"));
+        let drafts = crate::persistence::DraftStore::for_metadata_path(metadata.path());
+        let backend = minipi_api::identity::BackendId::parse("PRIVATE_BACKEND_SENTINEL").unwrap();
+        let registry = WorkspaceRegistryAdapter::migrate_and_open(
+            &metadata,
+            &drafts,
+            "removal",
+            backend.clone(),
+        )
+        .unwrap();
+        registry
+            .register_project(project, "PRIVATE_PROJECT_SENTINEL".into(), None)
+            .unwrap();
+        let authority = registry.capture_release_authority().unwrap();
+        let workspace = registry.snapshot().workspaces[0].id.clone();
+        let mut writer = ClientPreferenceCoordinator::new(ClientPreferenceStore::new(
+            crate::persistence::paths_for_metadata_store(&metadata),
+            "removal",
+        ));
+        let guard = minipi_logging::start(
+            minipi_logging::LoggingOptions::new()
+                .with_directory(logs.path())
+                .unwrap()
+                .with_filter("minipi=debug")
+                .unwrap()
+                .with_stderr(false),
+        )
+        .unwrap();
+        let logger = guard.logger();
+        let directory = logger.directory().unwrap().to_path_buf();
+        writer.set_logger(Some(logger.clone()));
+        let mut receipt = writer
+            .schedule_captured_workspace_removal(CapturedClientWorkspaceRemoval::new(
+                ClientWorkspaceRemoval {
+                    backend_id: backend,
+                    workspaces: vec![workspace],
+                    projects: vec![],
+                },
+                authority,
+                if fail {
+                    Instant::now()
+                } else {
+                    Instant::now() + Duration::from_secs(2)
+                },
+            ))
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let result = loop {
+            if let Some(result) = receipt.try_poll() {
+                break result;
+            }
+            assert!(Instant::now() < deadline);
+            thread::yield_now();
+        };
+        assert_eq!(result.is_err(), fail);
+        writer.log_diagnostic_snapshot(&logger, &Default::default());
+        assert_eq!(
+            writer.logger.lock().unwrap().persisted_revision,
+            if fail { 0 } else { 1 }
+        );
+        writer.shutdown(Duration::from_secs(2)).unwrap();
+        assert!(guard.shutdown(Duration::from_millis(500)).is_completed());
+        let mut records = Vec::new();
+        for entry in std::fs::read_dir(directory).unwrap().flatten() {
+            let path = entry.path();
+            if path.extension().is_some_and(|e| e == "jsonl") {
+                records.extend(
+                    std::fs::read_to_string(path)
+                        .unwrap()
+                        .lines()
+                        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()),
+                );
+            }
+        }
+        let snapshot = records
+            .iter()
+            .find(|r| r["event"] == "diagnostic.writer.snapshot")
+            .unwrap();
+        assert_eq!(snapshot["fields"]["admitted_revision"], 1);
+        assert_eq!(
+            snapshot["fields"]["persisted_revision"],
+            if fail { 0 } else { 1 }
+        );
+        assert_eq!(snapshot["fields"]["pending"], fail);
+    }
+}
