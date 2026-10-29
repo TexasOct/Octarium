@@ -10,6 +10,7 @@ mod navigator;
 mod ports;
 mod save;
 mod surface;
+mod wake;
 pub use navigator::*;
 pub use ports::*;
 pub use save::SaveActiveFile;

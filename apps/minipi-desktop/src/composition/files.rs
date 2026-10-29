@@ -33,9 +33,10 @@ impl crate::startup::NativeStartupResources {
         workspace: &minipi_api::WorkspaceKey,
     ) -> Result<minipi_ui_files::WorkspaceService, String> {
         let factory = self.file_factory(workspace)?;
-        Ok(minipi_ui_files::WorkspaceService::new(
-            workspace.workspace.clone(),
-            move |path| {
+        let watch_service = factory.service.clone();
+        let root = watch_service.root().to_path_buf();
+        Ok(
+            minipi_ui_files::WorkspaceService::new(workspace.workspace.clone(), move |path| {
                 factory
                     .service
                     .list_dir(path)
@@ -59,8 +60,14 @@ impl crate::startup::NativeStartupResources {
                             minipi_ui_files::WorkspaceError::Unreadable(detail)
                         }
                     })
-            },
-        ))
+            })
+            .with_root(root)
+            .with_watch(move || {
+                StructureWatch::new(watch_service.clone()).map(|watch| {
+                    Box::new(LocalDirectoryWatch(watch)) as Box<dyn minipi_ui_files::DirectoryWatch>
+                })
+            }),
+        )
     }
     /// Memory-only admission using the original restored descriptor and store.
     pub fn file_factory(
@@ -99,6 +106,27 @@ impl crate::startup::NativeStartupResources {
             service: service.clone(),
             drafts: self.0.drafts.clone(),
             delivery: self.0.metadata.file_delivery.clone(),
+        })
+    }
+}
+struct LocalDirectoryWatch(StructureWatch);
+impl minipi_ui_files::DirectoryWatch for LocalDirectoryWatch {
+    fn set_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
+        self.0.set_wake(wake);
+    }
+    fn set_directories(&mut self, directories: Vec<std::path::PathBuf>) {
+        self.0.set_directories(directories);
+    }
+    fn poll(&mut self) -> Option<minipi_ui_files::DirectoryChanges> {
+        self.0.take_changes().map(|changes| {
+            minipi_ui_files::DirectoryChanges::new(
+                changes
+                    .directories()
+                    .map(std::path::Path::to_path_buf)
+                    .collect(),
+                changes.is_full(),
+                changes.failure().map(str::to_owned),
+            )
         })
     }
 }

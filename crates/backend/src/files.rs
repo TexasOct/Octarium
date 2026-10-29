@@ -6,7 +6,7 @@ pub mod instrumentation;
 pub(crate) mod resource;
 pub(crate) mod service;
 pub(crate) mod tree;
-
+mod watch;
 pub use api::FileServiceAdapter;
 pub use editor::io::{FileIoExecutor, FileIoOutcome, FileIoRequest, FileOpenRequest};
 pub use resource::{
@@ -22,3 +22,4 @@ pub use tree::{
     FileNode, FileNodeKind, FileNodeState, FilesTreeModel, FilesTreePath, TreeLoadRequest,
     TreeModelError,
 };
+pub use watch::{StructureChanges, StructureWatch};

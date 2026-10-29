@@ -5,6 +5,8 @@ use minipi_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, 
 use minipi_ui_workspace::navigation::NavigationRenameTarget;
 
 use super::*;
+mod creation_chrome;
+mod file_watch_controls;
 mod search_controls;
 
 struct NavigationResources {
@@ -12,7 +14,10 @@ struct NavigationResources {
     selected: bool,
     mount_failure: Option<WorkspaceId>,
     acquire_failure: Option<WorkspaceId>,
+    watch_counts: Option<Arc<Mutex<std::collections::BTreeMap<WorkspaceId, usize>>>>,
     calls: Arc<Mutex<Vec<String>>>,
+    project_reader: Option<ProjectSettingsReader>,
+    creation_backend: Option<BackendHandle>,
 }
 impl StartupView for NavigationResources {
     fn preferences(&self) -> &StartupPreferences {
@@ -62,9 +67,24 @@ impl SelectedBinding<NavigationResources> for Binding {
         if r.mount_failure.as_ref() == Some(&self.key.workspace) {
             return Err("controlled target construction failure".into());
         }
-        <Binding as SelectedBinding<Resources>>::construct_selected(
+        let features = <Binding as SelectedBinding<Resources>>::construct_selected(
             self, &r.inner, restored, callbacks, catalog, window, cx,
-        )
+        )?;
+        if let Some(counts) = &r.watch_counts {
+            features
+                .files
+                .rebind_navigator(
+                    file_watch_controls::directory_service(
+                        self.key.workspace.clone(),
+                        counts.clone(),
+                    ),
+                    "Watch fixture".into(),
+                    window,
+                    cx,
+                )
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(features)
     }
 }
 impl SessionRegistration for NavigationResources {
@@ -77,6 +97,9 @@ impl SessionRegistration for NavigationResources {
     }
 }
 impl SessionDiscovery for NavigationResources {
+    fn project_settings_reader(&self) -> Option<ProjectSettingsReader> {
+        self.project_reader.clone()
+    }
     fn begin_discovery(&self) -> Result<Option<Box<dyn DiscoveryRequest<Self>>>, String> {
         Ok(None)
     }
@@ -132,7 +155,7 @@ impl NativeWindowResources for NavigationResources {
         }
         Ok(())
     }
-    fn navigate(&mut self, operation: NavigationOperation) -> Result<(), String> {
+    fn navigate(&mut self, operation: NavigationOperation) -> Result<NavigationOutcome, String> {
         match operation {
             NavigationOperation::Select(id) => {
                 self.calls.lock().unwrap().push(format!("select:{id}"));
@@ -170,20 +193,48 @@ impl NativeWindowResources for NavigationResources {
                     }
                 }
             }
-            NavigationOperation::NewWorkspace(project) => {
-                self.calls.lock().unwrap().push("create".into());
+            NavigationOperation::NewWorkspace { project, name } => {
+                self.calls.lock().unwrap().push(format!("create:{name}"));
                 let id = WorkspaceId::parse("created-workspace").unwrap();
                 self.inner.workspaces.workspaces.push(WorkspaceDefinition {
                     id: id.clone(),
                     project_id: project,
-                    name: "Created workspace".into(),
+                    name,
                     session_ids: vec![],
                 });
-                self.inner.workspaces.navigation.workspace_order.push(id);
+                self.inner
+                    .workspaces
+                    .navigation
+                    .workspace_order
+                    .push(id.clone());
+                self.inner.binding.key.workspace = id.clone();
+                self.inner.spy.lock().unwrap().backend = self.creation_backend.clone();
+                if let Some(backend) = &self.creation_backend {
+                    self.inner.binding.key.backend = backend.identity().backend;
+                }
+                self.inner.workspaces.navigation.active_workspace = Some(id);
+                self.selected = true;
             }
-            NavigationOperation::AddProject(_) => self.calls.lock().unwrap().push("add".into()),
+            NavigationOperation::AddProject(root) => {
+                self.calls.lock().unwrap().push("add".into());
+                // Registration writes only the project row; the guided page
+                // owns its first workspace.
+                let project = ProjectMetadata {
+                    id: ProjectId::from_persisted_path(&root).map_err(|e| e.to_string())?,
+                    display_name: "Added".into(),
+                    description: None,
+                };
+                let id = project.id.clone();
+                self.inner.workspaces.projects.push(project);
+                self.inner
+                    .workspaces
+                    .navigation
+                    .project_order
+                    .push(id.clone());
+                return Ok(NavigationOutcome::added_project(id));
+            }
         }
-        Ok(())
+        Ok(NavigationOutcome::default())
     }
     fn hold_close_admission(&mut self, _: std::time::Instant) -> Result<(), String> {
         Ok(())
@@ -287,9 +338,12 @@ fn navigation_resources(
         .unwrap_or_else(|| BackendId::parse("navigation-control").unwrap());
     let second = WorkspaceId::parse("second").unwrap();
     let resources = NavigationResources {
+        project_reader: None,
+        creation_backend: None,
         selected,
         mount_failure: None,
         acquire_failure: None,
+        watch_counts: None,
         calls: calls.clone(),
         inner: Resources {
             binding: Binding {
@@ -602,6 +656,8 @@ fn navigation_real_menu_rename_feedback_cancel_and_chooser_cancel(cx: &mut TestA
         window.render_frame(cx);
         window.input("Cancelled", cx);
         window.click("cancel-row-rename", cx);
+        window.hover("navigator-heading", cx);
+        window.render_frame(cx);
         window.click("add-project", cx);
     });
     assert!(visual.cx.did_prompt_for_paths());
@@ -613,6 +669,55 @@ fn navigation_real_menu_rename_feedback_cancel_and_chooser_cancel(cx: &mut TestA
     let calls = calls.lock().unwrap();
     assert_eq!(calls.iter().filter(|c| c.starts_with("rename:")).count(), 2);
     assert!(!calls.iter().any(|c| c == "add"));
+}
+
+#[gpui_kit::test]
+fn navigation_add_project_opens_the_guided_page_and_writes_no_workspace(cx: &mut TestAppContext) {
+    let (root, calls, visual) = navigation_app(cx, true);
+    settle(&root, visual);
+    visual.update(|window, cx| {
+        window.render_frame(cx);
+        window.hover("navigator-heading", cx);
+        window.render_frame(cx);
+        window.click("add-project", cx);
+    });
+    assert!(visual.cx.did_prompt_for_paths());
+    visual
+        .cx
+        .simulate_path_prompt_response(|_| Some(vec![std::path::PathBuf::from("/added-project")]));
+    settle(&root, visual);
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls.iter().filter(|call| *call == "add").count(), 1);
+    assert!(
+        !calls.iter().any(|call| call.starts_with("create:")),
+        "registration must not create a default workspace"
+    );
+    drop(calls);
+    root.read_with(visual, |root, cx| {
+        let projects = root.navigator.as_ref().unwrap().read(cx).projects();
+        let added = projects
+            .iter()
+            .find(|project| project.id.as_str() == "/added-project")
+            .expect("added project row");
+        assert!(
+            added.workspaces.is_empty(),
+            "the new project owns no workspace until its first prompt"
+        );
+        assert!(
+            root.pending_creation.is_some(),
+            "the guided page owns first-workspace creation"
+        );
+    });
+    visual.update(|window, _| {
+        assert!(
+            window.find("workspace-create").visible(),
+            "adding a project continues into the guided page"
+        );
+        assert_eq!(
+            window.find("workspace-create-project").label(),
+            Some("Project: Added")
+        );
+    });
 }
 
 #[gpui_kit::test]
@@ -684,6 +789,8 @@ fn navigation_rapid_selection_and_stale_chooser_keep_original_terminal_owner(
     });
     settle(&root, visual);
     visual.update(|window, cx| {
+        window.hover("navigator-heading", cx);
+        window.render_frame(cx);
         window.click("add-project", cx);
         window.click("second", cx);
     });
@@ -1016,11 +1123,27 @@ fn navigation_delayed_registration_cannot_publish_into_same_request_replacement_
             window,
             cx,
         );
+    });
+    // The page defers registration; only its first prompt starts the
+    // navigation this test replaces.
+    root.read_with(visual, |root, _| assert!(!root.switching));
+    visual.update(|window, cx| {
+        window.render_frame(cx);
+        window.input("Delayed", cx);
+    });
+    visual.update(|window, cx| window.click("workspace-create-start", cx));
+    root.update_in(visual, |root, window, cx| {
         assert!(root.switching);
         root.begin_startup(1, NavigationStartup(replacement), window, cx);
     });
     settle(&root, visual);
-    assert!(old_calls.lock().unwrap().iter().any(|c| c == "create"));
+    assert!(
+        old_calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|c| c == "create:Delayed")
+    );
     assert!(replacement_calls.lock().unwrap().is_empty());
     assert_eq!(
         old_spy.lock().unwrap().retired,
@@ -1038,6 +1161,592 @@ fn navigation_delayed_registration_cannot_publish_into_same_request_replacement_
             "late old registration cannot add a row to the replacement"
         );
     });
+}
+
+#[gpui_kit::test]
+fn workspace_page_registers_only_after_the_first_prompt(cx: &mut TestAppContext) {
+    let (root, calls, visual) = navigation_app(cx, true);
+    settle(&root, visual);
+    let (original_dock, original_workspace) = root.read_with(visual, |root, _| {
+        let features = root.selected.as_ref().unwrap();
+        (
+            features.dock.mount().entity_id(),
+            features
+                .sessions
+                .read()
+                .typed_client_scope()
+                .unwrap()
+                .0
+                .workspace
+                .clone(),
+        )
+    });
+    let project = root.read_with(visual, |root, cx| {
+        root.navigator.as_ref().unwrap().read(cx).projects()[0]
+            .id
+            .clone()
+    });
+    let add = format!("new-workspace-{}", project.as_str());
+    let rows_before = root.read_with(visual, |root, cx| {
+        root.navigator.as_ref().unwrap().read(cx).projects()[0]
+            .workspaces
+            .len()
+    });
+    let open_page = |visual: &mut gpui_kit::VisualTestContext| {
+        visual.update(|window, cx| {
+            window.hover(format!("project-row-{}", project.as_str()), cx);
+            window.render_frame(cx);
+        });
+        // Emitted intents flush at the end of the update that dispatched the
+        // click, so the page is observed on the following frame.
+        visual.update(|window, cx| window.click(add.clone(), cx));
+        visual.update(|window, cx| window.render_frame(cx));
+    };
+    open_page(visual);
+    root.read_with(visual, |root, cx| {
+        assert!(root.selected.is_none());
+        assert!(root.selected_scope.is_none());
+        assert!(root.terminal_active.is_none());
+        assert!(
+            root.navigator
+                .as_ref()
+                .unwrap()
+                .read(cx)
+                .active_workspace()
+                .is_none()
+        );
+        assert!(
+            root.selected_capture(cx).is_some(),
+            "resident draft is still captured"
+        );
+    });
+    visual.update(|window, cx| {
+        assert!(
+            window.find("workspace-create").visible(),
+            "the add action opens the guided page"
+        );
+        assert_eq!(
+            window.find("workspace-create-project").label(),
+            Some("Project: Project")
+        );
+        // Escape is the remaining keyboard dismissal now that the visible
+        // cancel action is gone.
+        window.press("escape", cx);
+    });
+    settle(&root, visual);
+    visual.update(|window, _| {
+        assert!(
+            window.try_find("workspace-create").is_none(),
+            "cancelling restores the selected workspace's center"
+        );
+    });
+    assert!(
+        calls
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|call| !call.starts_with("create")),
+        "opening or cancelling the page registers nothing"
+    );
+    root.read_with(visual, |root, cx| {
+        assert_eq!(
+            root.navigator.as_ref().unwrap().read(cx).projects()[0]
+                .workspaces
+                .len(),
+            rows_before,
+            "the abandoned draft left the navigator untouched"
+        );
+    });
+    // The first prompt names the workspace; Enter from the shared editor
+    // wrapper submits without waiting for the action button.
+    root.read_with(visual, |root, _| {
+        assert_eq!(
+            root.selected.as_ref().unwrap().dock.mount().entity_id(),
+            original_dock
+        )
+    });
+    // Clicking the formerly selected row is real navigation out of the draft.
+    open_page(visual);
+    visual.update(|window, cx| window.click(original_workspace.as_str().to_owned(), cx));
+    settle(&root, visual);
+    root.read_with(visual, |root, _| {
+        assert!(root.pending_creation.is_none());
+        assert_eq!(
+            root.selected.as_ref().unwrap().dock.mount().entity_id(),
+            original_dock
+        );
+    });
+    open_page(visual);
+    visual.update(|window, cx| {
+        window.input("修复登录回归\n顺带补测试", cx);
+        window.render_frame(cx);
+    });
+    visual.update(|window, cx| window.press("enter", cx));
+    settle(&root, visual);
+    assert!(
+        calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|call| call == "create:修复登录回归 顺带补测试"),
+        "the resolved name reaches the registry operation"
+    );
+    root.read_with(visual, |root, cx| {
+        let rows = &root.navigator.as_ref().unwrap().read(cx).projects()[0].workspaces;
+        assert_eq!(
+            root.selected
+                .as_ref()
+                .unwrap()
+                .sessions
+                .read()
+                .typed_client_scope()
+                .unwrap()
+                .0
+                .workspace
+                .as_str(),
+            "created-workspace"
+        );
+        assert!(
+            rows.iter()
+                .any(|workspace| workspace.name == "修复登录回归 顺带补测试")
+        );
+    });
+    visual.update(|window, _| {
+        assert!(
+            window.try_find("workspace-create").is_none(),
+            "the page gives way to the mounted workspace"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn workspace_page_project_picker_changes_registration_destination(cx: &mut TestAppContext) {
+    let (root, calls, visual) = navigation_app(cx, true);
+    let backend = creation_chrome::CreationBackend::new();
+    settle(&root, visual);
+    let destination =
+        ProjectId::from_persisted_path(std::path::Path::new("/other-project")).unwrap();
+    root.update_in(visual, |root, window, cx| {
+        let resources = root
+            .startup
+            .as_mut()
+            .unwrap()
+            .resources_mut()
+            .unwrap()
+            .resources
+            .as_mut()
+            .unwrap();
+        resources.creation_backend = Some(backend.clone());
+        let calls = resources.calls.clone();
+        resources.project_reader = Some(Arc::new(move |project| {
+            calls
+                .lock()
+                .unwrap()
+                .push(format!("models:{}", project.as_str()));
+            Box::pin(async { Ok(creation_chrome::project_settings("destination-model")) })
+        }));
+        let mut project = resources.inner.workspaces.projects[0].clone();
+        let original = project.id.clone();
+        project.id = destination.clone();
+        project.display_name = "Other project".into();
+        resources.inner.workspaces.projects.push(project);
+        resources
+            .inner
+            .workspaces
+            .navigation
+            .project_order
+            .push(destination.clone());
+        root.hydrate_navigator(cx);
+        root.request_navigation(
+            minipi_ui_workspace::navigation::NavigationIntent::NewWorkspace(original),
+            window,
+            cx,
+        );
+    });
+    visual.update(|window, cx| {
+        window.render_frame(cx);
+        window.input("Keep my draft", cx);
+    });
+    visual.update(|window, cx| window.click("workspace-create-project", cx));
+    visual.update(|window, cx| window.render_frame(cx));
+    visual.update(|window, cx| {
+        window.click(
+            format!("workspace-create-project-option-{}", destination.as_str()),
+            cx,
+        )
+    });
+    visual.update(|window, cx| window.render_frame(cx));
+    settle(&root, visual);
+    root.read_with(visual, |root, cx| {
+        assert!(root.selected.is_none());
+        assert_eq!(
+            root.pending_creation
+                .as_ref()
+                .unwrap()
+                .page
+                .read(cx)
+                .prompt(cx),
+            "Keep my draft"
+        );
+    });
+    visual.update(|window, _| {
+        assert_eq!(
+            window.find("workspace-create-project").label(),
+            Some("Project: Other project")
+        );
+        assert!(
+            window.try_find("workspace-create-model").is_some(),
+            "selected project must discover models before any workspace/session exists"
+        );
+        assert_eq!(
+            window.find("workspace-create-model-value").label(),
+            Some("destination-model")
+        );
+    });
+    assert!(
+        !calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|c| c.starts_with("create:"))
+    );
+    assert!(
+        calls
+            .lock()
+            .unwrap()
+            .contains(&format!("models:{}", destination.as_str()))
+    );
+    assert!(
+        backend.commands.lock().unwrap().is_empty(),
+        "setup must not issue any session commands"
+    );
+    visual.update(|window, cx| window.click("workspace-create-model", cx));
+    visual.update(|window, cx| window.render_frame(cx));
+    visual.update(|window, cx| {
+        window.click(
+            "workspace-create-model-option-1-p-alternate-destination-model",
+            cx,
+        )
+    });
+    visual.update(|window, cx| window.click("workspace-create-thinking", cx));
+    visual.update(|window, cx| window.render_frame(cx));
+    visual.update(|window, cx| window.click("workspace-create-thinking-option-high", cx));
+    visual.update(|window, cx| window.press("enter", cx));
+    settle(&root, visual);
+    root.read_with(visual, |root, cx| {
+        let nav = root.navigator.as_ref().unwrap().read(cx);
+        let project = nav.projects().iter().find(|p| p.id == destination).unwrap();
+        assert_eq!(project.workspaces.len(), 1);
+        assert_eq!(project.workspaces[0].name, "Keep my draft");
+    });
+    let commands = backend.commands.lock().unwrap();
+    let (session, initial) = commands
+        .iter()
+        .find_map(|command| {
+            if let Command::OpenSessionInitialized {
+                session, initial, ..
+            } = command
+            {
+                Some((session, initial))
+            } else {
+                None
+            }
+        })
+        .unwrap_or_else(|| {
+            panic!("chosen settings reach the actual typed session open: {commands:?}")
+        });
+    assert_eq!(session.workspace.workspace.as_str(), "created-workspace");
+    assert_eq!(session.session.0, "created");
+    assert_eq!(
+        initial.model.as_ref().unwrap().identity.id,
+        "alternate-destination-model"
+    );
+    assert_eq!(initial.thinking.as_ref().unwrap().0, "high");
+}
+
+#[gpui_kit::test]
+fn workspace_page_centers_the_draft_form_in_the_center_pane(cx: &mut TestAppContext) {
+    use gpui_kit::{component::Theme, px};
+    let (root, _, visual) = navigation_app(cx, true);
+    settle(&root, visual);
+    let project = root.read_with(visual, |root, cx| {
+        root.navigator.as_ref().unwrap().read(cx).projects()[0]
+            .id
+            .clone()
+    });
+    let add = format!("new-workspace-{}", project.as_str());
+    visual.update(|window, cx| {
+        window.hover(format!("project-row-{}", project.as_str()), cx);
+        window.render_frame(cx);
+    });
+    visual.update(|window, cx| window.click(add, cx));
+    visual.update(|window, cx| window.render_frame(cx));
+    for rem in [14., 16., 20.] {
+        visual.update(|window, cx| {
+            Theme::update(cx, |theme| theme.font_size = px(rem));
+            window.render_frame(cx);
+            window.render_frame(cx);
+            let pane = window.find("workspace-window").bounds();
+            let form = window.find("workspace-create-form").bounds();
+            assert!(window.find("workspace-create-title").bounds().size.height >= px(rem * 1.8));
+            // The draft is the whole page's subject, so it centers as a form
+            // in the center pane at every interface rem.
+            assert!(
+                (form.center().x - pane.center().x).abs() <= px(1.),
+                "form x center at rem {rem}: {form:?} in {pane:?}"
+            );
+            assert!(
+                (form.center().y - pane.center().y).abs() <= px(1.),
+                "form y center at rem {rem}: {form:?} in {pane:?}"
+            );
+        });
+    }
+}
+
+const ONE_PIXEL_PNG: &[u8] = &[
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+    0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0xDA, 0x63, 0xFC, 0xCF, 0xC0, 0x50,
+    0x0F, 0x00, 0x04, 0x85, 0x01, 0x80, 0x84, 0xA9, 0x8C, 0x21, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+    0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+];
+
+#[gpui_kit::test]
+fn workspace_page_attaches_images_before_the_workspace_exists(cx: &mut TestAppContext) {
+    let (root, _, visual) = navigation_app(cx, true);
+    settle(&root, visual);
+    let project = root.read_with(visual, |root, cx| {
+        root.navigator.as_ref().unwrap().read(cx).projects()[0]
+            .id
+            .clone()
+    });
+    visual.update(|window, cx| {
+        window.hover(format!("project-row-{}", project.as_str()), cx);
+        window.render_frame(cx);
+    });
+    visual.update(|window, cx| window.click(format!("new-workspace-{}", project.as_str()), cx));
+    visual.update(|window, cx| window.render_frame(cx));
+    // No catalog source in this fixture: retain the disabled model control
+    // and the available attachment action without inventing capabilities.
+    visual.update(|window, _| {
+        assert!(window.find("workspace-create").visible());
+        assert!(window.find("workspace-create-model").visible());
+        assert!(window.find("workspace-create-attach").visible());
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pixel.png");
+    std::fs::write(&path, ONE_PIXEL_PNG).unwrap();
+    visual.update(|window, cx| window.click("workspace-create-attach", cx));
+    visual.cx.simulate_path_prompt_response(|options| {
+        assert!(options.files && !options.directories && options.multiple);
+        Some(vec![path.clone()])
+    });
+    settle(&root, visual);
+    visual.update(|window, _| {
+        assert!(window.find("workspace-create-attachments").visible());
+        assert!(window.find("workspace-create-attachment-0").visible());
+        assert!(
+            window
+                .find("workspace-create-attachment-remove-0")
+                .visible()
+        );
+    });
+    visual.update(|window, cx| window.click("workspace-create-attachment-remove-0", cx));
+    visual.update(|window, cx| window.render_frame(cx));
+    visual.update(|window, _| {
+        assert!(window.try_find("workspace-create-attachments").is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn workspace_page_retries_only_the_session_after_a_failed_start(cx: &mut TestAppContext) {
+    let (root, calls, visual) = navigation_app(cx, true);
+    settle(&root, visual);
+    let project = root.read_with(visual, |root, cx| {
+        root.navigator.as_ref().unwrap().read(cx).projects()[0]
+            .id
+            .clone()
+    });
+    let add = format!("new-workspace-{}", project.as_str());
+    visual.update(|window, cx| {
+        window.hover(format!("project-row-{}", project.as_str()), cx);
+        window.render_frame(cx);
+    });
+    visual.update(|window, cx| window.click(add, cx));
+    visual.update(|window, cx| window.render_frame(cx));
+    // Refuse the session start while leaving workspace registration healthy.
+    root.update_in(visual, |root, _, _| {
+        root.startup
+            .as_ref()
+            .unwrap()
+            .resources()
+            .unwrap()
+            .resources
+            .as_ref()
+            .unwrap()
+            .inner
+            .spy
+            .lock()
+            .unwrap()
+            .fail = true;
+    });
+    visual.update(|window, cx| {
+        window.input("Retry session", cx);
+        window.render_frame(cx);
+    });
+    visual.update(|window, cx| window.press("enter", cx));
+    settle(&root, visual);
+    visual.update(|window, _| {
+        assert!(
+            window.find("workspace-create").visible(),
+            "a failed session start returns to the retained draft"
+        );
+    });
+    let created = |calls: &Arc<Mutex<Vec<String>>>| {
+        calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|call| call.starts_with("create:"))
+            .count()
+    };
+    assert_eq!(created(&calls), 1, "the workspace exists once");
+    visual.update(|window, cx| window.click("workspace-create-project", cx));
+    visual.update(|window, cx| window.render_frame(cx));
+    visual.update(|window, _| {
+        assert!(
+            window.try_find("workspace-create-project-popup").is_none(),
+            "registered retry keeps its project"
+        )
+    });
+    root.read_with(visual, |root, cx| {
+        assert!(root.selected.is_none());
+        assert!(
+            root.navigator
+                .as_ref()
+                .unwrap()
+                .read(cx)
+                .active_workspace()
+                .is_none()
+        );
+    });
+    // Allow the session to open, then retry from the same draft.
+    root.update_in(visual, |root, _, _| {
+        root.startup
+            .as_ref()
+            .unwrap()
+            .resources()
+            .unwrap()
+            .resources
+            .as_ref()
+            .unwrap()
+            .inner
+            .spy
+            .lock()
+            .unwrap()
+            .fail = false;
+    });
+    root.update_in(visual, |root, window, cx| {
+        let page = root.pending_creation.as_ref().unwrap().page.clone();
+        page.update(cx, |page, cx| page.focus(window, cx));
+    });
+    visual.update(|window, cx| window.press("enter", cx));
+    settle(&root, visual);
+    visual.update(|window, _| {
+        assert!(
+            window.try_find("workspace-create").is_none(),
+            "the retried session takes over the center"
+        );
+    });
+    assert_eq!(
+        created(&calls),
+        1,
+        "a retry must not register a second workspace"
+    );
+}
+
+#[gpui_kit::test]
+fn workspace_page_cancel_after_registered_failure_restores_origin(cx: &mut TestAppContext) {
+    let (root, calls, visual) = navigation_app(cx, true);
+    settle(&root, visual);
+    let (project, dock) = root.read_with(visual, |root, cx| {
+        (
+            root.navigator.as_ref().unwrap().read(cx).projects()[0]
+                .id
+                .clone(),
+            root.selected.as_ref().unwrap().dock.mount().entity_id(),
+        )
+    });
+    root.update_in(visual, |root, window, cx| {
+        root.startup
+            .as_ref()
+            .unwrap()
+            .resources()
+            .unwrap()
+            .resources
+            .as_ref()
+            .unwrap()
+            .inner
+            .spy
+            .lock()
+            .unwrap()
+            .fail = true;
+        root.request_navigation(
+            minipi_ui_workspace::navigation::NavigationIntent::NewWorkspace(project),
+            window,
+            cx,
+        );
+    });
+    visual.update(|window, cx| {
+        window.render_frame(cx);
+        window.input("Cancelled retry", cx);
+    });
+    visual.update(|window, cx| window.press("enter", cx));
+    settle(&root, visual);
+    root.read_with(visual, |root, _| {
+        assert!(root.selected.is_none());
+        assert_eq!(
+            root.pending_creation
+                .as_ref()
+                .unwrap()
+                .workspace
+                .as_ref()
+                .unwrap()
+                .as_str(),
+            "created-workspace"
+        );
+    });
+    root.update_in(visual, |root, window, cx| {
+        root.cancel_workspace_page(window, cx)
+    });
+    settle(&root, visual);
+    root.read_with(visual, |root, cx| {
+        assert!(root.pending_creation.is_none());
+        assert_eq!(
+            root.selected.as_ref().unwrap().dock.mount().entity_id(),
+            dock
+        );
+        assert_eq!(
+            root.navigator
+                .as_ref()
+                .unwrap()
+                .read(cx)
+                .active_workspace()
+                .unwrap()
+                .as_str(),
+            "first"
+        );
+    });
+    assert_eq!(
+        calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| c.starts_with("create:"))
+            .count(),
+        1
+    );
 }
 
 #[gpui_kit::test]

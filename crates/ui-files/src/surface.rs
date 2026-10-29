@@ -128,6 +128,28 @@ impl FilesSurface {
         window: &mut Window,
         cx: &mut App,
     ) -> Result<Self, IdentityError> {
+        Self::build(service, factory, root_label, expanded, true, window, cx)
+    }
+    /// Construct a retained candidate without acquiring native watch authority.
+    pub fn new_inactive(
+        service: WorkspaceService,
+        factory: Arc<dyn FilePolicyFactory>,
+        root_label: String,
+        expanded: Vec<WorkspaceFileId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<Self, IdentityError> {
+        Self::build(service, factory, root_label, expanded, false, window, cx)
+    }
+    fn build(
+        service: WorkspaceService,
+        factory: Arc<dyn FilePolicyFactory>,
+        root_label: String,
+        expanded: Vec<WorkspaceFileId>,
+        active: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<Self, IdentityError> {
         let workspace = service.workspace_id()?;
         let owner = cx.new(|cx: &mut Context<Owner>| {
             let weak = cx.weak_entity();
@@ -137,8 +159,12 @@ impl FilesSurface {
                 },
             );
             let navigator = cx.new(|cx| {
-                FilesNavigator::new(service, root_label, expanded, open, window, cx)
-                    .expect("validated workspace")
+                if active {
+                    FilesNavigator::new(service, root_label, expanded, open, window, cx)
+                } else {
+                    FilesNavigator::new_inactive(service, root_label, expanded, open, window, cx)
+                }
+                .expect("validated workspace")
             });
             Owner {
                 workspace,
@@ -173,6 +199,54 @@ impl FilesSurface {
     pub fn image_loader(&self, base: std::path::PathBuf, cx: &App) -> Option<crate::ImageLoader> {
         let loader = self.owner.read(cx).factory.image_loader()?;
         Some(loader.relative_to(base))
+    }
+    /// Rebind only the navigator (for listing adapters sharing the original
+    /// policy authority). A whole-project root change must replace the surface,
+    /// not silently retarget already-open editors or their canonical policies.
+    pub fn rebind_navigator(
+        &self,
+        service: WorkspaceService,
+        label: String,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<(), String> {
+        let owner = self.owner.read(cx);
+        if service.workspace_id().map_err(|error| error.to_string())? != owner.workspace {
+            return Err("navigator service belongs to another workspace".into());
+        }
+        owner
+            .navigator
+            .clone()
+            .update(cx, |navigator, cx| {
+                navigator.rebind(service, label, window, cx)
+            })
+            .map_err(|error| error.to_string())
+    }
+    pub fn root(&self, cx: &App) -> Option<std::path::PathBuf> {
+        self.owner
+            .read(cx)
+            .navigator
+            .read(cx)
+            .root()
+            .map(std::path::Path::to_path_buf)
+    }
+    /// Selection authority is independent of retained editor/dock lifetime.
+    pub fn set_active(&self, active: bool, window: &mut Window, cx: &mut App) {
+        self.owner
+            .read(cx)
+            .navigator
+            .clone()
+            .update(cx, |navigator, cx| navigator.set_active(active, window, cx));
+    }
+    /// Hidden Files keeps the selected project's subscription but defers tree I/O.
+    pub fn set_visible(&self, visible: bool, window: &mut Window, cx: &mut App) {
+        self.owner
+            .read(cx)
+            .navigator
+            .clone()
+            .update(cx, |navigator, cx| {
+                navigator.set_visible(visible, window, cx)
+            });
     }
     pub fn mount(&self) -> AnyView {
         self.owner.clone().into()

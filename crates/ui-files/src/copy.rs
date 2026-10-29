@@ -20,6 +20,7 @@ pub enum FilesText {
     AccessDenied,
     FolderNotFound,
     FolderUnreadable(String),
+    MonitoringUnavailable(String),
 }
 pub type FilesCopy = Rc<dyn Fn(FilesText) -> String>;
 pub fn english_copy() -> FilesCopy {
@@ -52,6 +53,10 @@ pub fn translate(i18n: &mut I18n, text: FilesText) -> String {
         F::OpenFile => (MessageId::FileOpenFile, vec![]),
         F::AccessDenied => (MessageId::FileAccessDenied, vec![]),
         F::FolderNotFound => (MessageId::FileFolderNotFound, vec![]),
+        F::MonitoringUnavailable(reason) => (
+            MessageId::FileMonitoringUnavailable,
+            vec![("reason", UiValue::Text(reason))],
+        ),
         F::FolderUnreadable(reason) => (
             MessageId::FileFolderUnreadable,
             vec![("reason", UiValue::Text(reason))],

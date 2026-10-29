@@ -243,9 +243,10 @@ fn collapsing_ancestor_invalidates_descendant_loads() {
     model.collapse(&src).unwrap();
     assert!(model.node(&nested).unwrap().expanded);
     let replacement = model.expand(&src).unwrap();
-    assert_eq!(replacement.len(), 1);
-    assert_eq!(replacement[0].path, nested);
-    assert_ne!(replacement[0].generation, pending.generation);
+    assert_eq!(replacement.len(), 2, "revalidate the reopened parent too");
+    assert_eq!(replacement[0].path, src);
+    assert_eq!(replacement[1].path, nested);
+    assert_ne!(replacement[1].generation, pending.generation);
     assert!(
         model
             .apply_loaded(&pending, vec![file("src/nested/late.rs")])
@@ -262,7 +263,7 @@ fn collapsing_ancestor_invalidates_descendant_loads() {
         FileNodeState::Loading { .. }
     ));
     model
-        .apply_loaded(&replacement[0], vec![file("src/nested/fresh.rs")])
+        .apply_loaded(&replacement[1], vec![file("src/nested/fresh.rs")])
         .unwrap();
     assert!(
         model
@@ -286,9 +287,10 @@ fn reopening_cached_ancestor_retries_expanded_error_descendant() {
     assert!(model.apply_error(&pending, WorkspaceError::Missing));
     model.collapse(&src).unwrap();
     let replacement = model.expand(&src).unwrap();
-    assert_eq!(replacement.len(), 1);
-    assert_eq!(replacement[0].path, nested);
-    assert_ne!(replacement[0].generation, pending.generation);
+    assert_eq!(replacement.len(), 2);
+    assert_eq!(replacement[0].path, src);
+    assert_eq!(replacement[1].path, nested);
+    assert_ne!(replacement[1].generation, pending.generation);
 }
 
 #[test]
@@ -315,10 +317,10 @@ fn reopening_cached_ancestor_schedules_every_expanded_child() {
             .iter()
             .map(|request| &request.path)
             .collect::<Vec<_>>(),
-        vec![&first, &second]
+        vec![&src, &first, &second]
     );
-    assert_ne!(requests[0].generation, old_first.generation);
-    assert_ne!(requests[1].generation, old_second.generation);
+    assert_ne!(requests[1].generation, old_first.generation);
+    assert_ne!(requests[2].generation, old_second.generation);
 }
 
 #[cfg(unix)]
@@ -367,9 +369,46 @@ fn unsupported_only_directory_remains_expandable_after_collapse() {
         model.projection().unwrap().children[0].children[0].kind,
         TreeProjectionKind::Sentinel
     );
-    assert!(model.expand(&src).unwrap().is_empty());
+    assert_eq!(
+        model.expand(&src).unwrap().len(),
+        1,
+        "revalidate after the unwatched interval"
+    );
     assert_eq!(
         model.projection().unwrap().children[0].children[0].kind,
         TreeProjectionKind::UnsupportedFilename { count: 1 }
+    );
+}
+
+#[test]
+fn collapsed_watch_invalidation_reloads_lazily_and_rejects_refresh_after_collapse() {
+    let mut model = FilesTreeModel::new(workspace_id(), "workspace", []);
+    let root = model.begin_root_load().unwrap();
+    model.apply_loaded(&root, vec![directory("src")]).unwrap();
+    let src = FilesTreePath::entry("src").unwrap();
+    let load = model.expand(&src).unwrap().remove(0);
+    model.apply_loaded(&load, vec![file("src/old.rs")]).unwrap();
+    let refresh = model.refresh(&src).unwrap();
+    model.collapse(&src).unwrap();
+    assert!(
+        model
+            .apply_loaded(&refresh, vec![file("src/stale.rs")])
+            .unwrap()
+            .is_empty()
+    );
+    assert!(model.invalidate(&["src".into()], false).is_empty());
+    let fresh = model.expand(&src).unwrap().remove(0);
+    model
+        .apply_loaded(&fresh, vec![file("src/new.rs")])
+        .unwrap();
+    assert!(
+        model
+            .node(&FilesTreePath::entry("src/new.rs").unwrap())
+            .is_some()
+    );
+    assert!(
+        model
+            .node(&FilesTreePath::entry("src/old.rs").unwrap())
+            .is_none()
     );
 }

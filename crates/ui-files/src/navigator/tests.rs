@@ -1,3 +1,5 @@
+mod structure_watch;
+
 use std::{cell::RefCell, rc::Rc};
 
 use gpui_kit::{
@@ -255,7 +257,12 @@ fn reopening_cached_parent_dispatches_new_descendant_generation(cx: &mut TestApp
     let stale = take(&navigator, cx);
     tree_event(&navigator, &src, false, cx);
     tree_event(&navigator, &src, true, cx);
-    let replacement = take(&navigator, cx);
+    let mut requests = navigator.read_with(cx, |navigator, _| navigator.take_manual_requests());
+    assert_eq!(requests.len(), 2);
+    let parent = requests.remove(0);
+    assert_eq!(parent.path, src);
+    complete(&navigator, parent, vec![directory("src/nested")], cx);
+    let replacement = requests.remove(0);
     assert_eq!(replacement.path, nested);
     assert_ne!(stale.generation, replacement.generation);
     complete(&navigator, stale, vec![file("src/nested/stale.rs")], cx);
@@ -306,11 +313,12 @@ fn reopening_parent_dispatches_all_expanded_children(cx: &mut TestAppContext) {
     let requests = navigator.read_with(cx, |navigator, _| {
         std::mem::take(&mut *navigator.manual_requests.as_ref().unwrap().borrow_mut())
     });
-    assert_eq!(requests.len(), 2);
-    assert_eq!(requests[0].path, first);
-    assert_eq!(requests[1].path, second);
-    assert_ne!(requests[0].generation, previous[0].generation);
-    assert_ne!(requests[1].generation, previous[1].generation);
+    assert_eq!(requests.len(), 3);
+    assert_eq!(requests[0].path, src);
+    assert_eq!(requests[1].path, first);
+    assert_eq!(requests[2].path, second);
+    assert_ne!(requests[1].generation, previous[0].generation);
+    assert_ne!(requests[2].generation, previous[1].generation);
 }
 
 #[gpui_kit::test]
@@ -367,14 +375,12 @@ fn empty_directory_toggles_without_placeholder_or_moving_siblings(cx: &mut TestA
         navigator.model.node(&empty).unwrap().expanded
     }));
     assert!(opened.borrow().is_empty());
-    assert!(navigator.read_with(cx, |navigator, _| {
-        navigator
-            .manual_requests
-            .as_ref()
-            .unwrap()
-            .borrow()
-            .is_empty()
-    }));
+    assert!(
+        !navigator.read_with(cx, |navigator, _| navigator
+            .take_manual_requests()
+            .is_empty()),
+        "reopening an unwatched directory revalidates without a placeholder"
+    );
 }
 
 #[gpui_kit::test]
@@ -432,14 +438,12 @@ fn nested_empty_folder_preserves_navigation_and_cached_disclosure(cx: &mut TestA
         *opened.borrow(),
         vec![WorkspaceFileId::new("src/next.rs").unwrap()]
     );
-    assert!(navigator.read_with(cx, |navigator, _| {
-        navigator
-            .manual_requests
-            .as_ref()
-            .unwrap()
-            .borrow()
-            .is_empty()
-    }));
+    assert!(
+        !navigator.read_with(cx, |navigator, _| navigator
+            .take_manual_requests()
+            .is_empty()),
+        "reopening cached branches reconciles the unwatched interval"
+    );
 }
 
 #[gpui_kit::test]
@@ -754,5 +758,420 @@ fn files_tree_starts_at_project_children_without_root_or_absolute_path(cx: &mut 
         assert!(window.try_find("files-card-root").is_none());
         assert_eq!(window.find(0usize).label(), Some("src"));
         assert_eq!(window.find(1usize).label(), Some("README.md"));
+    });
+}
+
+#[gpui_kit::test]
+fn watch_refresh_preserves_selection_expansion_and_rejects_paused_results(cx: &mut TestAppContext) {
+    let (_, _, navigator, _, cx) = manual_navigator(cx, vec![]);
+    let root = take(&navigator, cx);
+    complete(
+        &navigator,
+        root,
+        vec![directory("src"), file("keep.txt")],
+        cx,
+    );
+    tree_event(&navigator, &FilesTreePath::entry("src").unwrap(), true, cx);
+    let src = take(&navigator, cx);
+    complete(&navigator, src, vec![file("src/keep.rs")], cx);
+    let selected = navigator.update(cx, |navigator, cx| {
+        let id = navigator
+            .paths_by_id
+            .iter()
+            .find(|(_, path)| **path == FilesTreePath::entry("src/keep.rs").unwrap())
+            .unwrap()
+            .0
+            .clone();
+        navigator.tree.update(cx, |tree, cx| {
+            tree.set_selected_index(tree.index_of(&id), cx)
+        });
+        id
+    });
+    navigator.update_in(cx, |navigator, window, cx| {
+        navigator.apply_changes(
+            crate::DirectoryChanges {
+                all: true,
+                ..Default::default()
+            },
+            window,
+            cx,
+        )
+    });
+    let requests = navigator.read_with(cx, |navigator, _| navigator.take_manual_requests());
+    assert_eq!(requests.len(), 2);
+    navigator.read_with(cx, |navigator, cx| {
+        assert_eq!(
+            navigator.tree.read(cx).selected_item().unwrap().id,
+            selected
+        )
+    });
+    let old = requests
+        .into_iter()
+        .find(|request| request.path == FilesTreePath::Root)
+        .unwrap();
+    navigator.update_in(cx, |navigator, window, cx| {
+        navigator.set_active(false, window, cx)
+    });
+    complete(&navigator, old.clone(), vec![file("stale.txt")], cx);
+    navigator.update_in(cx, |navigator, window, cx| {
+        navigator.set_active(true, window, cx)
+    });
+    let fresh = navigator.read_with(cx, |navigator, _| navigator.take_manual_requests());
+    let root = fresh
+        .into_iter()
+        .find(|request| request.path == FilesTreePath::Root)
+        .unwrap();
+    assert_ne!(root.workspace_generation, old.workspace_generation);
+    complete(&navigator, old, vec![file("stale.txt")], cx);
+    complete(
+        &navigator,
+        root,
+        vec![directory("src"), file("added.txt")],
+        cx,
+    );
+    navigator.read_with(cx, |navigator, cx| {
+        assert!(
+            navigator
+                .model
+                .node(&FilesTreePath::entry("stale.txt").unwrap())
+                .is_none()
+        );
+        assert!(
+            navigator
+                .model
+                .node(&FilesTreePath::entry("added.txt").unwrap())
+                .is_some()
+        );
+        assert!(
+            navigator
+                .model
+                .node(&FilesTreePath::entry("src").unwrap())
+                .unwrap()
+                .expanded
+        );
+        assert_eq!(
+            navigator.tree.read(cx).selected_item().unwrap().id,
+            selected
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn watcher_is_dropped_on_suspend_teardown_and_entity_release(cx: &mut TestAppContext) {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    struct Watch(Arc<AtomicUsize>);
+    impl crate::DirectoryWatch for Watch {
+        fn poll(&mut self) -> Option<crate::DirectoryChanges> {
+            None
+        }
+    }
+    impl Drop for Watch {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+    cx.update(gpui_kit::init);
+    let live = Arc::new(AtomicUsize::new(0));
+    let counter = live.clone();
+    let service =
+        WorkspaceService::new(minipi_domain::workspace::WorkspaceId::new(), |_| Ok(vec![]))
+            .with_watch(move || {
+                counter.fetch_add(1, Ordering::SeqCst);
+                Ok(Box::new(Watch(counter.clone())))
+            });
+    let (host, cx) = cx.add_window_view(|window, cx| Harness {
+        navigator: cx.new(|cx| {
+            FilesNavigator::new(service, "root", [], Rc::new(|_, _, _| {}), window, cx).unwrap()
+        }),
+    });
+    let navigator = host.read_with(cx, |host, _| host.navigator.clone());
+    assert_eq!(live.load(Ordering::SeqCst), 1);
+    navigator.update_in(cx, |navigator, window, cx| {
+        navigator.set_active(false, window, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(live.load(Ordering::SeqCst), 0);
+    navigator.update_in(cx, |navigator, window, cx| {
+        navigator.set_active(true, window, cx)
+    });
+    assert_eq!(live.load(Ordering::SeqCst), 1);
+    navigator.update(cx, |navigator, cx| navigator.teardown(cx));
+    cx.run_until_parked();
+    assert_eq!(live.load(Ordering::SeqCst), 0);
+    // A second retained entity is released without explicit teardown.
+    let counter = live.clone();
+    let service =
+        WorkspaceService::new(minipi_domain::workspace::WorkspaceId::new(), |_| Ok(vec![]))
+            .with_watch(move || {
+                counter.fetch_add(1, Ordering::SeqCst);
+                Ok(Box::new(Watch(counter.clone())))
+            });
+    let detached = cx.update(|window, cx| {
+        cx.new(|cx| {
+            FilesNavigator::new(service, "root", [], Rc::new(|_, _, _| {}), window, cx).unwrap()
+        })
+    });
+    assert_eq!(live.load(Ordering::SeqCst), 1);
+    let weak = detached.downgrade();
+    drop(detached);
+    cx.update(|_, _| {}); // Flush GPUI's deferred entity release effects.
+    cx.run_until_parked();
+    assert!(weak.upgrade().is_none());
+    assert_eq!(live.load(Ordering::SeqCst), 0);
+}
+
+#[gpui_kit::test]
+fn same_workspace_root_rebind_rejects_old_scan_and_restarts_watch(cx: &mut TestAppContext) {
+    let (_, _, navigator, _, cx) = manual_navigator(cx, vec![]);
+    let old = take(&navigator, cx);
+    let workspace = old.workspace_id.clone();
+    navigator.update_in(cx, |navigator, window, cx| {
+        navigator
+            .rebind(
+                WorkspaceService::new(workspace, |_| Ok(vec![])),
+                "replacement".into(),
+                window,
+                cx,
+            )
+            .unwrap();
+    });
+    let fresh = take(&navigator, cx);
+    complete(&navigator, old, vec![file("wrong-root.txt")], cx);
+    complete(&navigator, fresh, vec![file("current-root.txt")], cx);
+    navigator.read_with(cx, |navigator, _| {
+        assert_eq!(navigator.root_label(), Some("replacement"));
+        assert!(
+            navigator
+                .model
+                .node(&FilesTreePath::entry("wrong-root.txt").unwrap())
+                .is_none()
+        );
+        assert!(
+            navigator
+                .model
+                .node(&FilesTreePath::entry("current-root.txt").unwrap())
+                .is_some()
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn idle_watch_mailbox_ticks_do_not_schedule_directory_io(cx: &mut TestAppContext) {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    struct Quiet;
+    impl crate::DirectoryWatch for Quiet {
+        fn poll(&mut self) -> Option<crate::DirectoryChanges> {
+            None
+        }
+    }
+    cx.update(gpui_kit::init);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    let service = WorkspaceService::new(minipi_domain::workspace::WorkspaceId::new(), move |_| {
+        count.fetch_add(1, Ordering::SeqCst);
+        Ok(vec![])
+    })
+    .with_watch(|| Ok(Box::new(Quiet)));
+    let (_, cx) = cx.add_window_view(|window, cx| Harness {
+        navigator: cx.new(|cx| {
+            FilesNavigator::new(service, "root", [], Rc::new(|_, _, _| {}), window, cx).unwrap()
+        }),
+    });
+    cx.run_until_parked();
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    for _ in 0..100 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        cx.run_until_parked();
+    }
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "idle wake must never read/stat the project"
+    );
+}
+
+#[gpui_kit::test]
+fn real_dispatch_result_held_across_rebind_is_stale(cx: &mut TestAppContext) {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    cx.update(gpui_kit::init);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    let workspace = minipi_domain::workspace::WorkspaceId::new();
+    let service = WorkspaceService::new(workspace.clone(), move |_| {
+        count.fetch_add(1, Ordering::SeqCst);
+        Ok(vec![file("old-root.txt")])
+    });
+    let (host, cx) = cx.add_window_view(|window, cx| {
+        let navigator = cx.new(|cx| {
+            FilesNavigator::new(service, "old", [], Rc::new(|_, _, _| {}), window, cx).unwrap()
+        });
+        navigator.update(cx, |navigator, _| {
+            navigator.held_outcomes = Some(RefCell::new(vec![]))
+        });
+        Harness { navigator }
+    });
+    let navigator = host.read_with(cx, |host, _| host.navigator.clone());
+    cx.run_until_parked();
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "real background listing must run, not a fabricated manual reply"
+    );
+    let old = navigator.update(cx, |navigator, _| {
+        let mut held = navigator.held_outcomes.take().unwrap().into_inner();
+        assert_eq!(held.len(), 1);
+        held.pop().unwrap()
+    });
+    navigator.update_in(cx, |navigator, window, cx| {
+        navigator
+            .rebind(
+                WorkspaceService::new(workspace, |_| Ok(vec![file("new-root.txt")])),
+                "new".into(),
+                window,
+                cx,
+            )
+            .unwrap()
+    });
+    cx.run_until_parked();
+    navigator.update_in(cx, |navigator, window, cx| {
+        navigator.apply_outcome(old, window, cx)
+    });
+    navigator.read_with(cx, |navigator, _| {
+        assert!(
+            navigator
+                .model
+                .node(&FilesTreePath::entry("new-root.txt").unwrap())
+                .is_some()
+        );
+        assert!(
+            navigator
+                .model
+                .node(&FilesTreePath::entry("old-root.txt").unwrap())
+                .is_none()
+        );
+        assert_eq!(navigator.root_label(), Some("new"));
+    });
+}
+
+#[gpui_kit::test]
+fn bursts_during_real_dispatch_coalesce_without_restarting_io(cx: &mut TestAppContext) {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    cx.update(gpui_kit::init);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    let service = WorkspaceService::new(minipi_domain::workspace::WorkspaceId::new(), move |_| {
+        count.fetch_add(1, Ordering::SeqCst);
+        Ok(vec![file("retained.txt")])
+    });
+    let (host, cx) = cx.add_window_view(|window, cx| {
+        let navigator = cx.new(|cx| {
+            FilesNavigator::new(service, "root", [], Rc::new(|_, _, _| {}), window, cx).unwrap()
+        });
+        navigator.update(cx, |navigator, _| {
+            navigator.held_outcomes = Some(RefCell::new(vec![]))
+        });
+        Harness { navigator }
+    });
+    let navigator = host.read_with(cx, |host, _| host.navigator.clone());
+    cx.run_until_parked();
+    navigator.update_in(cx, |navigator, window, cx| {
+        for ix in 0..10_000 {
+            navigator.apply_changes(
+                crate::DirectoryChanges::new(vec![format!("dir-{ix}").into()], false, None),
+                window,
+                cx,
+            );
+        }
+        let pending = navigator.watch_pending.as_ref().unwrap();
+        assert!(pending.all);
+        assert!(pending.directories.is_empty());
+    });
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    navigator.update_in(cx, |navigator, window, cx| {
+        let old = navigator
+            .held_outcomes
+            .take()
+            .unwrap()
+            .into_inner()
+            .pop()
+            .unwrap();
+        navigator.apply_outcome(old, window, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        2,
+        "one pending reconciliation, not one read per event"
+    );
+    navigator.read_with(cx, |navigator, _| {
+        assert!(navigator.tasks.is_empty());
+        assert!(navigator.watch_pending.is_none());
+        assert!(
+            navigator
+                .model
+                .node(&FilesTreePath::entry("retained.txt").unwrap())
+                .is_some()
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn watch_failure_is_visible_localized_and_clears_on_recovery(cx: &mut TestAppContext) {
+    let (_, _, navigator, _, cx) = manual_navigator(cx, vec![]);
+    let root = take(&navigator, cx);
+    complete(&navigator, root, vec![file("keep.txt")], cx);
+    navigator.update_in(cx, |navigator, window, cx| {
+        navigator.apply_changes(
+            crate::DirectoryChanges::new(vec![], false, Some("native unavailable".into())),
+            window,
+            cx,
+        );
+    });
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("files-watch-error").visible());
+        assert!(
+            window
+                .find("files-watch-error")
+                .label()
+                .unwrap()
+                .starts_with("File monitoring interrupted")
+        );
+    });
+    navigator.update(cx, |navigator, cx| {
+        navigator.set_copy(
+            crate::copy::localized_copy(minipi_domain::settings::locale::SupportedLocale::ZhCn),
+            cx,
+        )
+    });
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window
+                .find("files-watch-error")
+                .label()
+                .unwrap()
+                .starts_with("文件监听中断")
+        );
+    });
+    navigator.update_in(cx, |navigator, window, cx| {
+        navigator.apply_changes(crate::DirectoryChanges::default(), window, cx)
+    });
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("files-watch-error").is_none());
     });
 }

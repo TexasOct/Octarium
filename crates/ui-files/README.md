@@ -20,8 +20,8 @@ controls, language selection, search, readonly image tabs or Markdown/Mermaid pr
 | --- | --- | --- |
 | [surface.rs](src/surface.rs) | Opaque retained owner, open/restore requests, canonical resources, capture, locale and event sink | [File/workspace boundaries](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [client.rs](src/client.rs), [ports.rs](src/ports.rs) | Policy/job/draft delivery ports and directory-service adapter; synchronous calls stay memory-only where specified | [File authority](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
-| [navigator.rs](src/navigator.rs), [model](src/navigator/model.rs), [projection](src/navigator/projection.rs), [icons](src/navigator/icons.rs) | Lazy expansion, loading/error rows, request invalidation, runtime Atom Material icons and toolkit-facing tree projection | [Workspace file ownership](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
-| [editor.rs](src/editor.rs), [wake](src/editor/wake.rs) | One retained toolkit buffer, policy outcomes, completion wake and editor rendering | [Retained editor binding](../../docs/spec/ui/syntax-resource-binding-contract.md) |
+| [navigator.rs](src/navigator.rs), [watch](src/navigator/watch.rs), [model](src/navigator/model.rs), [projection](src/navigator/projection.rs), [icons](src/navigator/icons.rs) | Lazy expansion, active-only native invalidations, loading/error rows, request fencing, runtime Atom Material icons and toolkit-facing tree projection | [Workspace file ownership](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
+| [editor.rs](src/editor.rs), [wake](src/wake.rs) | One retained toolkit buffer, policy outcomes, shared editor/watch completion wake and editor rendering | [Retained editor binding](../../docs/spec/ui/syntax-resource-binding-contract.md) |
 | [batch](src/editor/batch.rs), [save.rs](src/save.rs) | All-resource UI capture preflight and neutral focused-save action | [File/draft policy](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [language](src/editor/language.rs), [search](src/editor/search.rs) | Compact applied-language choice and search controls over the retained editor | [Language/search preservation](../../docs/spec/ui/syntax-resource-binding-contract.md) |
 | [image](src/editor/image.rs) | Generation-fenced background raster decoding, readonly fit-to-panel display and intrinsic metadata | [File authority](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
@@ -45,6 +45,57 @@ branches; the inner empty-folder row exposes an expansion button because the
 stock outer leaf has no expanded accessibility property. No dependency patch is
 used. Loading, failed listings and unsupported filenames retain real status rows.
 
+## Active project structure monitoring
+
+Desktop supplies `WorkspaceService::with_root` and `with_watch` from the exact
+acquired workspace's canonical project service. A workspace UUID is not a path;
+Desktop resolves `WorkspaceDefinition.project_id` to the project root (not the
+session directory, process cwd, or a separately inferred Git worktree).
+`FilesSurface::new_inactive` constructs candidates without a native subscription or
+initial directory listing. AppView activates only the published selection and suspends retained residents.
+Suspension cancels UI jobs and drops the watcher but keeps rows, disclosure and
+editors. Resume reconciles cached expanded branches to cover the inactive gap.
+Teardown and entity release also drop subscriptions; weak tasks never retain a
+closed tree. Root replacement uses a fresh request generation/model. A changed
+binding root is refused/cancelled rather than reusing a resident's old authority;
+startup reopening constructs a new surface. `rebind_navigator` is only for listing
+adapters sharing the original editor policy, not silently retargeting open editors.
+
+The native adapter coalesces structural events off-thread (80 ms fixed window,
+256 directory mailbox entries before cached-branch invalidation). Publication
+posts one coalesced asynchronous wake: idle monitoring has **no polling timer,
+filesystem I/O, tree scan, Backend query or redraw**. Shell's effective Files
+visibility gates listing and projection independently of selected-only monitoring;
+hiding Files or choosing Subagents keeps the watcher and accumulates one bounded
+dirty batch. Resume reconciles the hidden interval. Listing remains on the
+background executor with at most two dispatched requests and preserves unchanged
+cached child nodes, expansion and selection by path. A model projection revision
+ignores metadata/request-token-only changes, so unchanged structure does not
+rebuild TreeItems or submit a new toolkit projection. Events arriving
+while a listing is in flight merge into one bounded follow-up pass rather than
+restarting physical I/O. Removed or renamed
+selected paths clear selection; rename does not pretend to preserve inode identity.
+Collapsed branches become lazy again; only expanded branches are reread.
+Reopening a cached branch revalidates its previously unwatched interval while
+retaining usable rows, including loaded-empty directory disclosure. Canonical
+native events also invalidate cached contained-symlink aliases. Existing listing
+sort/order, filename handling, containment and filtering are unchanged.
+
+Errors appear inline with localized recovery copy. Backend registration retries are
+bounded (three retries); there is no full-project polling fallback. Switch away
+and back to retry after exhaustion. Native cleanup is asynchronous, not a UI join;
+callbacks are immediately revoked. macOS FSEvents/Windows use a recursive root
+subscription; Linux/BSD register only root and expanded ancestor-current
+directories, with O(expanded-directory-count) registrations and OS watch limits.
+There is no recursive user-space walk of collapsed subtrees. Contained symlink
+interest resolves to a deduplicated canonical target; escaping targets are denied.
+New registrations publish a reconciliation barrier after installation to cover
+the first-listing race. Hostile
+path substitution can race native pathname subscription, but notifications never
+grant read authority: every listing still passes the pinned-root policy. Native
+OS/platform event delivery can coalesce/overflow; overflow reconciles cached
+branches. This is a structural tree monitor, not an editor-content reload service.
+
 ## Follow a change
 
 [ui-app](../ui-app/README.md) binds the original policy/factory and file-opening
@@ -61,13 +112,19 @@ anchors and source Copy continue into [ui-text](../ui-text/README.md). Language 
 
 - [Navigator model](src/navigator/model/tests.rs) and
   [retained tree controls](src/navigator/tests.rs):
-  expansion, stale replies, refresh and teardown.
+  expansion, stale replies, refresh, pause/rebind/teardown/entity release and
+  idle-I/O controls. [Structure-watch controls](src/navigator/tests/structure_watch.rs)
+  cover hidden deferral, zero idle polls, no-op projection, scoped subscriptions
+  and bounded listing dispatch. A held **real background dispatch** completion exercises
+  stale root adoption; Desktop's [real-event integration](../../apps/minipi-desktop/tests/file_tree_watch.rs)
+  covers filesystem create/delete/rename, new deep directory registration,
+  inactive gaps, root rebind and close through the production adapter.
 - [Surface controls](src/surface/tests/controls.rs) and
   [canonical controls](src/surface/tests/controls/canonical.rs):
   alias reuse, original open/close requests, real typing, save and conflicts.
 - [Batch controls](src/editor/batch/tests/controls.rs),
   [delivery/status tests](src/client/tests.rs) and
-  [wake tests](src/editor/wake/tests.rs): capture,
+  [wake tests](src/wake/tests.rs): capture,
   operation provenance, failure presentation and nonspinning completion.
 - [Preview tests](src/editor/preview/tests.rs) cover
   Mermaid output and retirement; retained preview toggles live in surface controls.
@@ -77,8 +134,8 @@ anchors and source Copy continue into [ui-text](../ui-text/README.md). Language 
 The [root README](../../README.md) controls verification policy:
 
 ```sh
-cargo check -p minipi-ui-files --all-targets --locked --offline -j1
-cargo test -p minipi-ui-files --lib --locked --offline -j1 -- --test-threads=1
+cargo check -p minipi-ui-files --all-targets --locked --offline
+cargo test -p minipi-ui-files --lib --locked --offline -- --test-threads=1
 ```
 
 ## Delivery status

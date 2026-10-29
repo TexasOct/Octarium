@@ -3,6 +3,7 @@
 mod icons;
 mod model;
 mod projection;
+mod watch;
 #[cfg(test)]
 use std::cell::RefCell;
 use std::{collections::BTreeMap, rc::Rc};
@@ -61,12 +62,47 @@ pub struct FilesNavigator {
     tasks: BTreeMap<FilesTreePath, (u64, Task<()>)>,
     subscription: Option<Subscription>,
     closed: bool,
+    watching: bool,
+    watch_generation: u64,
+    watch_task: Option<Task<()>>,
+    watch: Option<Box<dyn crate::DirectoryWatch>>,
+    watch_error: Option<String>,
+    watch_pending: Option<crate::DirectoryChanges>,
+    visible: bool,
+    queued: BTreeMap<FilesTreePath, TreeLoadRequest>,
+    projected_revision: Option<u64>,
+    watched_directories: Vec<std::path::PathBuf>,
+    #[cfg(test)]
+    projection_commits: usize,
     #[cfg(test)]
     manual_requests: Option<RefCell<Vec<TreeLoadRequest>>>,
+    #[cfg(test)]
+    held_outcomes: Option<RefCell<Vec<DirectoryOutcome>>>,
 }
 
 impl FilesNavigator {
     pub fn new(
+        service: WorkspaceService,
+        root_name: impl Into<String>,
+        restored_expanded_paths: impl IntoIterator<Item = WorkspaceFileId>,
+        open_file: FileOpenCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Self, IdentityError> {
+        let mut navigator = Self::build(
+            service,
+            root_name,
+            restored_expanded_paths,
+            open_file,
+            false,
+            window,
+            cx,
+        )?;
+        navigator.set_active(true, window, cx);
+        Ok(navigator)
+    }
+
+    pub(crate) fn new_inactive(
         service: WorkspaceService,
         root_name: impl Into<String>,
         restored_expanded_paths: impl IntoIterator<Item = WorkspaceFileId>,
@@ -120,7 +156,7 @@ impl FilesNavigator {
         let subscription = cx.subscribe_in(&tree, window, |navigator, _, event, window, cx| {
             navigator.handle_tree_event(event, window, cx);
         });
-        let root_request = model.begin_root_load().expect("active root");
+        let root_request = manual.then(|| model.begin_root_load().expect("active root"));
         let mut navigator = Self {
             copy: english_copy(),
             model,
@@ -132,14 +168,35 @@ impl FilesNavigator {
             tasks: BTreeMap::new(),
             subscription: Some(subscription),
             closed: false,
+            watching: false,
+            watch_generation: 0,
+            watch_task: None,
+            watch: None,
+            watch_error: None,
+            watch_pending: None,
+            visible: true,
+            queued: BTreeMap::new(),
+            projected_revision: None,
+            watched_directories: Vec::new(),
+            #[cfg(test)]
+            projection_commits: 0,
             #[cfg(test)]
             manual_requests: manual.then(|| RefCell::new(Vec::new())),
+            #[cfg(test)]
+            held_outcomes: None,
         };
         #[cfg(not(test))]
         let _ = manual;
-        navigator.sync_tree(cx);
-        navigator.dispatch(root_request, window, cx);
+        navigator.watching = manual;
+        if let Some(root_request) = root_request {
+            navigator.sync_tree(cx);
+            navigator.dispatch(root_request, window, cx);
+        }
         Ok(navigator)
+    }
+
+    pub fn root(&self) -> Option<&std::path::Path> {
+        self.service.root()
     }
 
     pub fn workspace_id(&self) -> &WorkspaceId {
@@ -150,7 +207,8 @@ impl FilesNavigator {
     /// remain in their retained entities.
     pub fn set_copy(&mut self, copy: FilesCopy, cx: &mut Context<Self>) {
         self.copy = copy;
-        if !self.closed {
+        self.projected_revision = None;
+        if !self.closed && self.visible {
             self.sync_tree(cx);
         }
     }
@@ -173,7 +231,13 @@ impl FilesNavigator {
         }
         self.closed = true;
         self.model.teardown();
+        self.watch_generation += 1;
+        self.watch_task.take();
+        self.watch.take();
+        self.watch_pending = None;
+        self.watching = false;
         self.tasks.clear();
+        self.queued.clear();
         self.subscription.take();
         self.paths_by_id.clear();
         Rc::make_mut(&mut self.rows_by_id).clear();
@@ -188,7 +252,7 @@ impl FilesNavigator {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.closed {
+        if self.closed || !self.watching || !self.visible {
             return;
         }
         let (id, expanded) = match event {
@@ -227,7 +291,7 @@ impl FilesNavigator {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.closed || outcome.request.workspace_id != *self.workspace_id() {
+        if self.closed || !self.watching || outcome.request.workspace_id != *self.workspace_id() {
             return;
         }
         if self
@@ -236,6 +300,11 @@ impl FilesNavigator {
             .is_some_and(|(generation, _)| *generation == outcome.request.generation)
         {
             self.tasks.remove(&outcome.request.path);
+        }
+        if !self.model.request_is_current(&outcome.request) {
+            self.dispatch_queued(window, cx);
+            self.flush_changes(window, cx);
+            return;
         }
         let follow_up = match outcome.result {
             Ok(children) => match self.model.apply_loaded(&outcome.request, children) {
@@ -257,6 +326,8 @@ impl FilesNavigator {
         for request in follow_up {
             self.dispatch(request, window, cx);
         }
+        self.dispatch_queued(window, cx);
+        self.flush_changes(window, cx);
     }
 
     #[cfg(test)]
@@ -316,7 +387,7 @@ impl FilesNavigator {
     }
 
     fn dispatch(&mut self, request: TreeLoadRequest, window: &mut Window, cx: &mut Context<Self>) {
-        if self.closed {
+        if self.closed || !self.watching || !self.visible {
             return;
         }
         #[cfg(test)]
@@ -324,6 +395,34 @@ impl FilesNavigator {
             manual.borrow_mut().push(request);
             return;
         }
+        self.queued.insert(request.path.clone(), request);
+        self.dispatch_queued(window, cx);
+    }
+
+    fn dispatch_queued(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        while self.watching && self.visible && self.tasks.len() < 2 {
+            let Some(path) = self
+                .queued
+                .keys()
+                .find(|path| !self.tasks.contains_key(*path))
+                .cloned()
+            else {
+                break;
+            };
+            let request = self.queued.remove(&path).expect("queued directory");
+            if !self.model.request_is_current(&request) {
+                continue;
+            }
+            self.dispatch_one(request, window, cx);
+        }
+    }
+
+    fn dispatch_one(
+        &mut self,
+        request: TreeLoadRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let service = self.service.clone();
         let path = request.path.clone();
         let generation = request.generation;
@@ -334,6 +433,11 @@ impl FilesNavigator {
         let task = cx.spawn_in(window, async move |navigator, cx| {
             let outcome = background.await;
             let _ = navigator.update_in(cx, |navigator, window, cx| {
+                #[cfg(test)]
+                if let Some(held) = &navigator.held_outcomes {
+                    held.borrow_mut().push(outcome);
+                    return;
+                }
                 navigator.apply_outcome(outcome, window, cx);
             });
         });
@@ -341,6 +445,19 @@ impl FilesNavigator {
     }
 
     fn sync_tree(&mut self, cx: &mut Context<Self>) {
+        if !self.visible {
+            return;
+        }
+        let revision = self.model.projection_revision();
+        if self.projected_revision == Some(revision) {
+            return;
+        }
+        self.sync_watch_scope();
+        self.projected_revision = Some(revision);
+        #[cfg(test)]
+        {
+            self.projection_commits += 1;
+        }
         let selected = self
             .tree
             .read(cx)
@@ -357,11 +474,7 @@ impl FilesNavigator {
             .collect::<Vec<_>>();
         self.tree.update(cx, |tree, cx| {
             tree.set_items(items, cx);
-            if let Some(selected) = selected
-                && let Some(index) = tree.index_of(&selected)
-            {
-                tree.set_selected_index(Some(index), cx);
-            }
+            tree.set_selected_index(selected.and_then(|selected| tree.index_of(&selected)), cx);
         });
         cx.notify();
     }
@@ -499,6 +612,21 @@ impl Render for FilesNavigator {
                     .min_h_0()
                     .min_w_0()
                     .overflow_hidden()
+                    .when_some(self.watch_error.clone(), |panel, error| {
+                        let message = (self.copy)(FilesText::MonitoringUnavailable(error));
+                        panel.child(
+                            div()
+                                .id("files-watch-error")
+                                .test_support()
+                                .role(gpui_kit::Role::Status)
+                                .aria_label(message.clone())
+                                .flex_shrink_0()
+                                .px_2()
+                                .py_1()
+                                .text_sm()
+                                .child(message),
+                        )
+                    })
                     .child(div().flex_1().min_h_0().min_w_0().child(tree)),
             )
     }

@@ -11,7 +11,7 @@ struct State {
     waiter: Option<Waker>,
 }
 #[derive(Clone, Default)]
-pub(super) struct CompletionWake(Arc<Mutex<State>>);
+pub(crate) struct CompletionWake(Arc<Mutex<State>>);
 impl CompletionWake {
     pub fn notify(&self) {
         let waiter = {

@@ -146,6 +146,8 @@ pub struct FilesTreeModel {
     active: bool,
     nodes: BTreeMap<FilesTreePath, FileNode>,
     expanded_paths: BTreeSet<WorkspaceFileId>,
+    pending: BTreeSet<FilesTreePath>,
+    projection_revision: u64,
 }
 
 impl FilesTreeModel {
@@ -162,6 +164,8 @@ impl FilesTreeModel {
             active: true,
             nodes,
             expanded_paths: restored_expanded_paths.into_iter().collect(),
+            pending: BTreeSet::new(),
+            projection_revision: 1,
         }
     }
 
@@ -177,10 +181,30 @@ impl FilesTreeModel {
         self.expanded_paths.iter().cloned().collect()
     }
 
+    pub(super) fn projection_revision(&self) -> u64 {
+        self.projection_revision
+    }
+
+    /// Includes root and only directories whose complete ancestor chain is
+    /// expanded/current. No filesystem enumeration is involved.
+    pub(super) fn watch_directories(&self) -> Vec<std::path::PathBuf> {
+        self.nodes
+            .iter()
+            .filter(|(path, node)| {
+                node.kind == FileNodeKind::Directory
+                    && node.expanded
+                    && (**path == FilesTreePath::Root || self.ancestors_current(path))
+            })
+            .map(|(path, _)| path.as_relative_path().to_path_buf())
+            .collect()
+    }
+
     pub fn begin_root_load(&mut self) -> Result<TreeLoadRequest, TreeModelError> {
         self.ensure_active()?;
         self.workspace_generation = next_tree_token();
+        self.pending.clear();
         self.nodes.retain(|path, _| *path == FilesTreePath::Root);
+        self.projection_revision += 1;
         self.start_load(&FilesTreePath::Root)
     }
 
@@ -202,6 +226,71 @@ impl FilesTreeModel {
         self.start_load(path)
     }
 
+    /// Fence paused jobs without discarding usable rows or disclosure state.
+    pub fn suspend(&mut self) {
+        self.workspace_generation = next_tree_token();
+        self.pending.clear();
+        for node in self.nodes.values_mut() {
+            if matches!(node.state, FileNodeState::Loading { .. }) {
+                node.state = FileNodeState::Unloaded;
+                self.projection_revision += 1;
+            }
+        }
+    }
+
+    /// Only expanded/cached affected directories are read; collapsed branches
+    /// become lazy again. No recursive UI scan of the filesystem is performed.
+    pub fn invalidate(
+        &mut self,
+        directories: &[std::path::PathBuf],
+        all: bool,
+    ) -> Vec<TreeLoadRequest> {
+        if !self.active {
+            return Vec::new();
+        }
+        // Native paths name the canonical target, whereas a contained symlink
+        // can expose the same directory under another tree path.
+        let aliases: Vec<_> = self
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.is_symlink && node.kind == FileNodeKind::Directory)
+            .map(|(path, _)| path)
+            .collect();
+        let paths: Vec<_> = self
+            .nodes
+            .iter()
+            .filter(|(path, node)| {
+                let affected = all
+                    || directories.iter().any(|dir| path.as_relative_path() == dir)
+                    || aliases
+                        .iter()
+                        .any(|alias| *alias == *path || is_descendant(alias, path));
+                node.kind == FileNodeKind::Directory && affected
+            })
+            .map(|(path, _)| path.clone())
+            .collect();
+        let mut requests = Vec::new();
+        for path in paths {
+            let Some(node) = self.nodes.get(&path) else {
+                continue;
+            };
+            if node.expanded && self.ancestors_current(&path) {
+                if let Ok(request) = self.start_load(&path) {
+                    requests.push(request);
+                }
+            } else {
+                self.pending.remove(&path);
+                if let Some(node) = self.nodes.get_mut(&path) {
+                    if node.state != FileNodeState::Unloaded {
+                        self.projection_revision += 1;
+                    }
+                    node.state = FileNodeState::Unloaded;
+                }
+            }
+        }
+        requests
+    }
+
     pub fn expand(&mut self, path: &FilesTreePath) -> Result<Vec<TreeLoadRequest>, TreeModelError> {
         self.ensure_active()?;
         let node = self
@@ -210,6 +299,24 @@ impl FilesTreeModel {
             .ok_or_else(|| TreeModelError::UnknownPath(path.clone()))?;
         if node.kind != FileNodeKind::Directory {
             return Err(TreeModelError::NotDirectory(path.clone()));
+        }
+        if !node.expanded {
+            self.projection_revision += 1;
+            // Collapsed directories are not watched on per-directory platforms.
+            // Always revalidate on expansion, retaining usable rows during I/O.
+            if matches!(node.state, FileNodeState::Loaded { .. }) {
+                node.expanded = true;
+                if let FilesTreePath::Entry(file) = path {
+                    self.expanded_paths.insert(file.clone());
+                }
+                let directories = self
+                    .nodes
+                    .keys()
+                    .filter(|candidate| *candidate == path || is_descendant(path, candidate))
+                    .map(|path| path.as_relative_path().to_path_buf())
+                    .collect::<Vec<_>>();
+                return Ok(self.invalidate(&directories, false));
+            }
         }
         node.expanded = true;
         if let FilesTreePath::Entry(path) = path {
@@ -229,6 +336,9 @@ impl FilesTreeModel {
         if node.kind != FileNodeKind::Directory {
             return Err(TreeModelError::NotDirectory(path.clone()));
         }
+        if node.expanded {
+            self.projection_revision += 1;
+        }
         node.expanded = false;
         if let FilesTreePath::Entry(path) = path {
             self.expanded_paths.remove(path);
@@ -239,17 +349,23 @@ impl FilesTreeModel {
             .filter(|candidate| is_descendant(path, candidate))
             .cloned()
             .collect();
+        let pending = self.pending.remove(path);
         for descendant in descendants {
+            let pending = self.pending.remove(&descendant);
             let child = self.nodes.get_mut(&descendant).expect("indexed descendant");
-            if matches!(child.state, FileNodeState::Loading { .. }) {
+            if pending || matches!(child.state, FileNodeState::Loading { .. }) {
                 child.request_generation = next_tree_token();
-                child.state = FileNodeState::Unloaded;
+                if matches!(child.state, FileNodeState::Loading { .. }) {
+                    child.state = FileNodeState::Unloaded;
+                }
             }
         }
         let node = self.nodes.get_mut(path).expect("indexed directory");
-        if matches!(node.state, FileNodeState::Loading { .. }) {
+        if pending || matches!(node.state, FileNodeState::Loading { .. }) {
             node.request_generation = next_tree_token();
-            node.state = FileNodeState::Unloaded;
+            if matches!(node.state, FileNodeState::Loading { .. }) {
+                node.state = FileNodeState::Unloaded;
+            }
         }
         Ok(())
     }
@@ -281,6 +397,23 @@ impl FilesTreeModel {
             );
         }
 
+        // Metadata and request tokens do not affect tree rows. Compare only
+        // this directory's listing instead of rebuilding the full projection.
+        let unchanged = self.nodes.get(&request.path).is_some_and(|node| {
+            matches!(&node.state, FileNodeState::Loaded { children }
+                if children.iter().eq(child_nodes.iter().map(|node| &node.path)))
+                && node.unsupported_filename_count == unsupported_filename_count
+        }) && child_nodes.iter().all(|child| {
+            self.nodes.get(&child.path).is_some_and(|old| {
+                old.name == child.name
+                    && old.kind == child.kind
+                    && old.is_symlink == child.is_symlink
+                    && old.expanded == child.expanded
+            })
+        });
+        if !unchanged {
+            self.projection_revision += 1;
+        }
         let new_paths: BTreeSet<_> = child_nodes.iter().map(|node| node.path.clone()).collect();
         let old_children: Vec<_> = self
             .nodes
@@ -294,10 +427,20 @@ impl FilesTreeModel {
             }
         }
         let child_paths: Vec<_> = child_nodes.iter().map(|node| node.path.clone()).collect();
-        for child in child_nodes {
-            self.remove_subtree(&child.path);
+        for mut child in child_nodes {
+            if let Some(existing) = self.nodes.get(&child.path)
+                && existing.kind == child.kind
+                && existing.is_symlink == child.is_symlink
+            {
+                child.state = existing.state.clone();
+                child.request_generation = existing.request_generation;
+                child.unsupported_filename_count = existing.unsupported_filename_count;
+            } else {
+                self.remove_subtree(&child.path);
+            }
             self.nodes.insert(child.path.clone(), child);
         }
+        self.pending.remove(&request.path);
         let node = self
             .nodes
             .get_mut(&request.path)
@@ -309,10 +452,11 @@ impl FilesTreeModel {
 
         let mut follow_up = Vec::new();
         for child_path in child_paths {
-            let should_load = self
-                .nodes
-                .get(&child_path)
-                .is_some_and(|child| child.kind == FileNodeKind::Directory && child.expanded);
+            let should_load = self.nodes.get(&child_path).is_some_and(|child| {
+                child.kind == FileNodeKind::Directory
+                    && child.expanded
+                    && matches!(child.state, FileNodeState::Unloaded)
+            });
             if should_load {
                 follow_up.push(self.start_load(&child_path)?);
             }
@@ -324,9 +468,14 @@ impl FilesTreeModel {
         if !self.request_is_current(request) {
             return false;
         }
+        self.pending.remove(&request.path);
         let Some(node) = self.nodes.get_mut(&request.path) else {
             return false;
         };
+        if !matches!(&node.state, FileNodeState::Error { error: previous, .. } if previous == &error)
+        {
+            self.projection_revision += 1;
+        }
         node.state = FileNodeState::Error {
             generation: request.generation,
             error,
@@ -338,7 +487,9 @@ impl FilesTreeModel {
         self.workspace_generation = next_tree_token();
         self.active = false;
         self.nodes.clear();
+        self.pending.clear();
         self.expanded_paths.clear();
+        self.projection_revision += 1;
     }
 
     fn ensure_active(&self) -> Result<(), TreeModelError> {
@@ -360,7 +511,14 @@ impl FilesTreeModel {
         }
         node.request_generation = next_tree_token();
         let generation = node.request_generation;
-        node.state = FileNodeState::Loading { generation };
+        // A watch refresh keeps usable rows and selection while I/O runs.
+        if !matches!(node.state, FileNodeState::Loaded { .. }) {
+            if !matches!(node.state, FileNodeState::Loading { .. }) {
+                self.projection_revision += 1;
+            }
+            node.state = FileNodeState::Loading { generation };
+        }
+        self.pending.insert(path.clone());
         Ok(TreeLoadRequest {
             workspace_id: self.workspace_id.clone(),
             workspace_generation: self.workspace_generation,
@@ -394,18 +552,15 @@ impl FilesTreeModel {
         Ok(())
     }
 
-    fn request_is_current(&self, request: &TreeLoadRequest) -> bool {
+    pub(super) fn request_is_current(&self, request: &TreeLoadRequest) -> bool {
         self.active
             && request.workspace_id == self.workspace_id
             && request.workspace_generation == self.workspace_generation
-            && self.nodes.get(&request.path).is_some_and(|node| {
-                node.expanded
-                    && matches!(
-                        node.state,
-                        FileNodeState::Loading { generation }
-                            if generation == request.generation
-                    )
-            })
+            && self.pending.contains(&request.path)
+            && self
+                .nodes
+                .get(&request.path)
+                .is_some_and(|node| node.expanded && node.request_generation == request.generation)
             && self.ancestors_current(&request.path)
     }
 
@@ -430,6 +585,8 @@ impl FilesTreeModel {
     }
 
     fn remove_subtree(&mut self, path: &FilesTreePath) {
+        self.pending
+            .retain(|candidate| candidate != path && !is_descendant(path, candidate));
         self.nodes
             .retain(|candidate, _| candidate != path && !is_descendant(path, candidate));
     }

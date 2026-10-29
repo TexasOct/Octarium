@@ -12,8 +12,11 @@ mod language;
 mod preview;
 mod search;
 pub use search::FilesSearchCopy;
-mod wake;
-use crate::client::{CloseState, EditorEffect, FileIntent, FilePolicy};
+
+use crate::{
+    client::{CloseState, EditorEffect, FileIntent, FilePolicy},
+    wake,
+};
 #[derive(Clone)]
 pub struct FilesPanelCopy {
     pub save: String,
