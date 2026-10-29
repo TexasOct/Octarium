@@ -73,7 +73,7 @@ impl Identities {
 }
 
 /// Explicit context, independent of ambient tracing spans and business authority.
-#[derive(Clone, Debug, Default, Hash, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize)]
 pub struct LogContext {
     #[serde(skip_serializing_if = "Option::is_none")]
     service_ref: Option<OpaqueRef>,
@@ -95,7 +95,7 @@ pub struct LogContext {
     observation: Option<Observation>,
 }
 
-#[derive(Clone, Copy, Debug, Hash, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EventSource {
     Stdout,
@@ -103,7 +103,7 @@ pub enum EventSource {
     Supervisor,
 }
 
-#[derive(Clone, Debug, Hash, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
 struct Observation {
     event_seq: u64,
     source: EventSource,
@@ -139,6 +139,22 @@ impl LogContext {
         self
     }
 
+    /// Canonical logical identity only: excludes operation, producer and generation.
+    /// Transport producers capture this value so later owner rebinding cannot
+    /// change the logical identity attached to an already observed event.
+    pub fn session_identity(&self) -> Self {
+        Self {
+            service_ref: self.service_ref.clone(),
+            workspace_ref: self.workspace_ref.clone(),
+            session_ref: self.session_ref.clone(),
+            ..Self::default()
+        }
+    }
+
+    pub fn session_ref(&self) -> Option<&OpaqueRef> {
+        self.session_ref.as_ref()
+    }
+
     pub fn with_generation(mut self, generation: u64) -> Self {
         self.generation = Some(generation);
         self
@@ -162,10 +178,11 @@ impl LogContext {
     pub(crate) fn primary(&self) -> impl Iterator<Item = (&'static str, &str)> {
         [
             ("session", &self.session_ref),
-            ("operation", &self.operation_id),
+            ("operation_id", &self.operation_id),
             ("request", &self.request_ref),
         ]
         .into_iter()
+        .filter(|(name, _)| *name != "request" || self.request_ref != self.operation_id)
         .filter_map(|(name, value)| value.as_ref().map(|v| (name, v.as_str())))
     }
 }

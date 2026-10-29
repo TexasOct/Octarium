@@ -174,6 +174,7 @@ pub(crate) struct CommandBackend {
         Mutex<Vec<(RequestId, minipi_api::requests::RequestPhase, Cancellation)>>,
     pub(in crate::controller) admitted: AtomicUsize,
     busy_bootstrap: AtomicBool,
+    pub(in crate::controller) command_scopes: Mutex<Vec<Option<minipi_logging::OperationOrigin>>>,
 }
 
 impl CommandBackend {
@@ -260,6 +261,7 @@ impl CommandBackend {
             close_cancellations: Mutex::new(Default::default()),
             admitted: AtomicUsize::new(0),
             busy_bootstrap: AtomicBool::new(false),
+            command_scopes: Mutex::new(Vec::new()),
         })
     }
     fn client(self: &Arc<Self>) -> TypedSessionClient {
@@ -410,6 +412,10 @@ impl Backend for CommandBackend {
         }
     }
     fn command(&self, command: Command) -> Result<RequestHandle<CommandResult>, BackendError> {
+        self.command_scopes
+            .lock()
+            .unwrap()
+            .push(minipi_logging::LogScope::capture().map(|scope| scope.origin()));
         let close_preparation = matches!(&command, Command::PrepareSessionCloseAtBy { .. });
         let (handle, completion) = self.queue.admit(command)?;
         self.original_commands

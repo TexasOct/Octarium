@@ -16,7 +16,45 @@ fn end(id: &str, failed: bool) -> PiEvent {
         tool_name: "bash".into(),
         result: json!({}),
         is_error: failed,
+        execution_duration: None,
     }
+}
+
+#[test]
+fn tool_source_duration_is_not_the_local_reception_interval_or_detached_run_time() {
+    let mut session = resource("source-timed");
+    session.attach_runtime(1).unwrap();
+    let now = Instant::now();
+    session.apply_pi_event_at(start("a"), now);
+    let mut finished = end("a", false);
+    if let PiEvent::ToolEnd {
+        execution_duration, ..
+    } = &mut finished
+    {
+        *execution_duration = Some(Duration::from_millis(57321));
+    }
+    session.apply_pi_event_at(finished, now + Duration::from_millis(3));
+    assert_eq!(
+        session.conversation().tool_timings["a"].timing,
+        ActivityTiming::Completed {
+            elapsed: Duration::from_millis(3)
+        }
+    );
+    assert_eq!(
+        session.conversation().activities["a"].execution_duration,
+        Some(Duration::from_millis(57321))
+    );
+    let snapshot = crate::domain::ConversationSnapshot::from(session.conversation());
+    assert_eq!(
+        snapshot.activities["a"].execution_duration,
+        Some(Duration::from_millis(57321))
+    );
+    assert_eq!(
+        snapshot.tool_timings["a"].timing,
+        ActivityTiming::Completed {
+            elapsed: Duration::from_millis(3)
+        }
+    );
 }
 
 #[test]

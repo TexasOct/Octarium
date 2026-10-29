@@ -13,12 +13,14 @@ static NEXT_OWNER: AtomicU64 = AtomicU64::new(1);
 pub struct ObservationProducer {
     owner: u64,
     next: Arc<AtomicU64>,
+    session_identity: Option<Arc<LogContext>>,
 }
 impl Default for ObservationProducer {
     fn default() -> Self {
         Self {
             owner: NEXT_OWNER.fetch_add(1, Ordering::Relaxed),
             next: Arc::new(AtomicU64::new(1)),
+            session_identity: None,
         }
     }
 }
@@ -27,6 +29,7 @@ pub struct RuntimeObservation {
     owner: u64,
     sequence: u64,
     source: ObservationSource,
+    session_identity: Option<Arc<LogContext>>,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ObservationSource {
@@ -35,6 +38,14 @@ pub enum ObservationSource {
     Supervisor,
 }
 impl ObservationProducer {
+    /// Bind logical identity without changing this producer incarnation/sequence.
+    pub fn with_session_identity(mut self, context: &LogContext) -> Self {
+        self.session_identity = context
+            .session_ref()
+            .map(|_| Arc::new(context.session_identity()));
+        self
+    }
+
     pub(crate) fn owner_key(&self) -> String {
         self.owner.to_string()
     }
@@ -55,6 +66,7 @@ impl ObservationProducer {
             owner: self.owner,
             sequence: self.next.fetch_add(1, Ordering::Relaxed),
             source,
+            session_identity: self.session_identity.clone(),
         }
     }
     pub fn context(&self, logger: &Logger, session: &str, generation: u64) -> LogContext {
@@ -70,11 +82,17 @@ impl ObservationProducer {
         let owner = logger
             .reference(IdentityKind::RuntimeOwner, None, &self.owner.to_string())
             .expect("bounded owner");
-        let mut context = LogContext::new();
+        let mut context = self
+            .session_identity
+            .as_deref()
+            .cloned()
+            .unwrap_or_default();
         if generation > 0 {
             context = context.with_generation(generation);
         }
-        if let Some(session) = logger.reference(IdentityKind::Session, Some(&owner), session) {
+        if context.session_ref().is_none()
+            && let Some(session) = logger.reference(IdentityKind::Session, Some(&owner), session)
+        {
             context = context.with_reference(IdentityKind::Session, session);
         }
         context = context.with_reference(IdentityKind::RuntimeOwner, owner.clone());
@@ -104,11 +122,17 @@ impl RuntimeObservation {
         let owner = logger
             .reference(IdentityKind::RuntimeOwner, None, &self.owner.to_string())
             .expect("bounded owner");
-        let mut context = LogContext::new();
+        let mut context = self
+            .session_identity
+            .as_deref()
+            .cloned()
+            .unwrap_or_default();
         if generation > 0 {
             context = context.with_generation(generation);
         }
-        if let Some(session) = logger.reference(IdentityKind::Session, Some(&owner), session) {
+        if context.session_ref().is_none()
+            && let Some(session) = logger.reference(IdentityKind::Session, Some(&owner), session)
+        {
             context = context.with_reference(IdentityKind::Session, session);
         }
         context.with_observation(

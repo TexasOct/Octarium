@@ -20,12 +20,40 @@ impl SessionController {
         window: &mut Window,
         cx: &mut C,
     ) -> OpenResult {
+        self.retain_initialized(summary, initial, false, window, cx)
+    }
+
+    pub(crate) fn restore_retained<C: AppContext>(
+        &mut self,
+        summary: SessionSummary,
+        initial: Option<minipi_api::commands::SessionInitialState>,
+        scope: Option<minipi_logging::LogScope>,
+        window: &mut Window,
+        cx: &mut C,
+    ) -> OpenResult {
+        if let Some(scope) = scope {
+            self.begin_restore_logging(scope);
+        }
+        self.retain_initialized(summary, initial, true, window, cx)
+    }
+
+    fn retain_initialized<C: AppContext>(
+        &mut self,
+        summary: SessionSummary,
+        initial: Option<minipi_api::commands::SessionInitialState>,
+        restoring: bool,
+        window: &mut Window,
+        cx: &mut C,
+    ) -> OpenResult {
         let id = summary.id.clone();
         if self.sessions.contains_key(&id) {
             OpenResult::Focused
         } else {
             self.next_load_token += 1;
             let open_token = self.next_load_token;
+            let open_log_scope = restoring
+                .then(|| self.register_restore_open(&id, open_token))
+                .flatten();
             let resource = cx.new(|_| SessionResource::new(summary));
             let panel = cx.new(|cx| {
                 let mut panel = SessionPanel::new(id.clone(), resource.clone(), window, cx);
@@ -42,6 +70,7 @@ impl SessionController {
                     initial_state: initial,
                     history_loading: false,
                     history_loaded: false,
+                    open_log_scope,
                 },
             );
             self.open_backend_session(&id, cx);

@@ -554,8 +554,13 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                         Err(StartAttemptFailure::Retired) => &log::DISPOSITION,
                         Err(_) => &log::START_FAILED,
                     };
-                    let context =
-                        log::start_context(logger, &self.service, &id.0, attempt.identity);
+                    let context = log::start_context(
+                        logger,
+                        &self.service,
+                        &owned.workspace,
+                        &id.0,
+                        attempt.identity,
+                    );
                     logger.emit(spec, &context, |f| {
                         if spec.name() == "runtime.request.disposition" {
                             f.label("phase", "adoption");
@@ -2417,7 +2422,13 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             if let Some(logger) = &self.logger {
                 logger.emit(
                     &crate::instrumentation::START_REQUESTED,
-                    &crate::instrumentation::start_context(logger, &self.service, &id.0, identity),
+                    &crate::instrumentation::start_context(
+                        logger,
+                        &self.service,
+                        &owned.workspace,
+                        &id.0,
+                        identity,
+                    ),
                     |f| {
                         f.unsigned("attempt", identity);
                         f.boolean("model_selection_present", selection.model.is_some());
@@ -2497,6 +2508,14 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         let tx = self.start_tx.clone();
         let wake = self.worker_wake.clone();
         let start_session_id = id.clone();
+        let log_identity = self.logger.as_ref().map(|logger| {
+            crate::instrumentation::service_context(
+                logger,
+                &self.service,
+                Some(&self.sessions[id].workspace),
+                Some(&id.0),
+            )
+        });
         let Some(owned) = self.sessions.get_mut(id) else {
             return Err(ExecutionFeedback::NotOpen);
         };
@@ -2546,38 +2565,42 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                     match runtime.status(&start_session_id) {
                         RuntimeStatus::Running { generation } => Ok(generation),
                         RuntimeStatus::Stopping { .. } => Err("runtime is stopping".to_owned()),
-                        RuntimeStatus::NotRunning => runtime
-                            .start_selected(
+                        RuntimeStatus::NotRunning => {
+                            if let Some(context) = log_identity {
+                                runtime.bind_session_identity(&start_session_id, context);
+                            }
+                            runtime.start_selected(
                                 start_session_id.clone(),
                                 &workspace_root,
                                 &session_root,
                                 session_file.as_deref(),
                                 &selection,
                             )
-                            .map_err(|error| {
-                                if let Some(typed) = error
-                                    .downcast_ref::<crate::pi::process::RuntimeStartPhaseError>()
-                                {
-                                    phase = typed.phase;
-                                    reason = typed.reason;
-                                } else if let Some(typed) =
-                                    error.downcast_ref::<crate::pi::process::RuntimeStartError>()
-                                {
-                                    phase = "adoption";
-                                    reason = match typed {
-                                        crate::pi::process::RuntimeStartError::Stopping {
-                                            ..
-                                        } => "stopping",
-                                        crate::pi::process::RuntimeStartError::Capacity {
-                                            ..
-                                        } => "capacity",
-                                    };
-                                } else {
-                                    phase = "unknown";
-                                    reason = "unknown";
-                                }
-                                error.to_string()
-                            }),
+                        }
+                        .map_err(|error| {
+                            if let Some(typed) =
+                                error.downcast_ref::<crate::pi::process::RuntimeStartPhaseError>()
+                            {
+                                phase = typed.phase;
+                                reason = typed.reason;
+                            } else if let Some(typed) =
+                                error.downcast_ref::<crate::pi::process::RuntimeStartError>()
+                            {
+                                phase = "adoption";
+                                reason = match typed {
+                                    crate::pi::process::RuntimeStartError::Stopping { .. } => {
+                                        "stopping"
+                                    }
+                                    crate::pi::process::RuntimeStartError::Capacity { .. } => {
+                                        "capacity"
+                                    }
+                                };
+                            } else {
+                                phase = "unknown";
+                                reason = "unknown";
+                            }
+                            error.to_string()
+                        }),
                     }
                 });
             producer.submitted = tx

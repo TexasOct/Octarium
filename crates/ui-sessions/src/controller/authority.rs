@@ -447,7 +447,12 @@ impl SessionController {
                     workspace_root,
                 },
             };
-            self.retain_backend_command(id, command, Purpose::Open)
+            let scope = self.sessions[id].open_log_scope.clone();
+            if let Some(scope) = scope {
+                scope.run(|| self.retain_backend_command(id, command, Purpose::Open))
+            } else {
+                self.retain_backend_command(id, command, Purpose::Open)
+            }
         });
         match result {
             Ok(_) => {
@@ -466,7 +471,18 @@ impl SessionController {
                     .expect("retained opening")
                     .history_loading = true;
             }
-            Err(error) => self.backend_failure(id, &error, true, cx),
+            Err(error) => {
+                if let Some(owned) = self.sessions.get_mut(id) {
+                    let token = owned.open_token;
+                    owned.open_log_scope = None;
+                    self.observe_restore_open(
+                        id,
+                        token,
+                        super::restoration::RestoreOutcome::Failed,
+                    );
+                }
+                self.backend_failure(id, &error, true, cx);
+            }
         }
     }
 
@@ -1052,6 +1068,21 @@ impl SessionController {
                 }
                 changed = true;
                 continue;
+            }
+            if matches!(pending.purpose, Purpose::Open) {
+                let result = if !outcome.correlated {
+                    super::restoration::RestoreOutcome::Abandoned
+                } else if matches!(&outcome.result, Ok(CommandResult::SessionOpened(_))) {
+                    super::restoration::RestoreOutcome::Opened
+                } else {
+                    super::restoration::RestoreOutcome::Failed
+                };
+                self.observe_restore_open(&pending.session, pending.incarnation, result);
+                if let Some(owned) = self.sessions.get_mut(&pending.session)
+                    && owned.open_token == pending.incarnation
+                {
+                    owned.open_log_scope = None;
+                }
             }
             if !self
                 .sessions

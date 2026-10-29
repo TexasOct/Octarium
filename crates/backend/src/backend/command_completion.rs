@@ -48,6 +48,7 @@ pub(super) struct CommandCompletion {
     timing: Arc<Timing>,
     quiet: bool,
     operation: &'static str,
+    restore: bool,
 }
 impl CommandCompletion {
     pub(super) fn new(
@@ -69,6 +70,8 @@ impl CommandCompletion {
         Self {
             quiet,
             operation: "unknown",
+            restore: minipi_logging::LogScope::capture()
+                .is_some_and(|scope| scope.origin() == minipi_logging::OperationOrigin::Restore),
             timing: Arc::new(Timing {
                 id: inner.id().clone(),
                 started: admitted.then_some(started),
@@ -105,6 +108,9 @@ impl CommandCompletion {
     pub(super) fn with_operation(mut self, operation: &'static str) -> Self {
         self.operation = operation;
         self
+    }
+    pub(super) fn is_restore(&self) -> bool {
+        self.restore
     }
     pub(super) fn operation(&self) -> &'static str {
         self.operation

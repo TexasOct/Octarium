@@ -1,5 +1,6 @@
 #[path = "capture_verifier.rs"]
 mod capture_verifier;
+mod daily_identity;
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},

@@ -172,6 +172,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
         let mut resource =
             SessionResource::new(summary.clone()).with_logger(self.state.runtime.logger().cloned());
+        if let Some(logger) = self.state.runtime.logger() {
+            resource = resource.with_session_identity(&crate::instrumentation::service_context(
+                logger,
+                &self.inner.identity.service,
+                Some(&key.workspace),
+                Some(&key.session.0),
+            ));
+        }
         if initial.model.is_some() || initial.thinking.is_some() {
             resource.settings.local = Some(crate::pi::protocol::SelectionSnapshot {
                 session_id: key.session.0.clone(),

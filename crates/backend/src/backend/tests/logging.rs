@@ -1,6 +1,7 @@
 use minipi_api::CommandResult;
 
 use super::*;
+mod daily;
 #[test]
 fn original_prompt_supersession_cancel_late_and_cached_polls_emit_once() {
     let logs = tempdir().unwrap();

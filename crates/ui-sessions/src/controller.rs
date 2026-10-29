@@ -62,6 +62,7 @@ struct OwnedSession {
     initial_state: Option<minipi_api::commands::SessionInitialState>,
     history_loading: bool,
     history_loaded: bool,
+    open_log_scope: Option<minipi_logging::LogScope>,
 }
 
 pub(crate) struct SessionController {
@@ -72,6 +73,7 @@ pub(crate) struct SessionController {
     focused: Option<SessionId>,
     locale: crate::domain::settings::locale::SupportedLocale,
     next_load_token: u64,
+    restore_batch: Option<restoration::RestoreBatch>,
     #[cfg(test)]
     performance: ControllerPerformance,
 }
@@ -92,6 +94,7 @@ mod lifecycle;
 mod opening;
 mod projection;
 mod queue;
+mod restoration;
 pub(crate) use queue::{QueueAction, QueueCard, QueueTarget};
 mod runtime;
 mod settings;
@@ -113,6 +116,7 @@ impl SessionController {
             focused: None,
             locale: Default::default(),
             next_load_token: 0,
+            restore_batch: None,
             #[cfg(test)]
             performance: ControllerPerformance::default(),
         };
@@ -205,6 +209,33 @@ impl SessionController {
     }
     pub(crate) fn resource(&self, id: &SessionId) -> Option<&Entity<SessionResource>> {
         self.sessions.get(id).map(|owned| &owned.resource)
+    }
+    /// Last observed settings from a retained session. Pi owns the model
+    /// catalog, so a fresh client without sessions has none; the focused
+    /// session wins over any resident fallback.
+    pub(crate) fn known_settings<C: AppContext>(
+        &self,
+        cx: &C,
+    ) -> Option<minipi_api::snapshots::SettingsSnapshot> {
+        let mut fallback = None;
+        for (id, owned) in &self.sessions {
+            let Some(settings) = owned
+                .resource
+                .read_with(cx, |resource, _| resource.settings().cloned())
+            else {
+                continue;
+            };
+            if settings.models.is_empty() {
+                continue;
+            }
+            if self.focused.as_ref() == Some(id) {
+                return Some(settings);
+            }
+            if fallback.is_none() {
+                fallback = Some(settings);
+            }
+        }
+        fallback
     }
     pub(crate) fn panel(&self, id: &SessionId) -> Option<&Entity<SessionPanel>> {
         self.sessions.get(id).map(|owned| &owned.panel)

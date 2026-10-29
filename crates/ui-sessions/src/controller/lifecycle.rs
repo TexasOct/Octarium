@@ -45,7 +45,13 @@ impl SessionController {
     }
     pub(super) fn remove_closed(&mut self, id: &SessionId) {
         self.invalidate_inspection(id);
-        self.sessions.remove(id);
+        if let Some(owned) = self.sessions.remove(id) {
+            self.observe_restore_open(
+                id,
+                owned.open_token,
+                super::restoration::RestoreOutcome::Abandoned,
+            );
+        }
         if self.focused.as_ref() == Some(id) {
             self.focused = None;
         }

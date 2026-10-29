@@ -2429,6 +2429,7 @@ fn logged_start_attempt_fields_come_from_actual_original_selection_without_extra
         serde_json::to_value(crate::instrumentation::start_context(
             &logger,
             &h.service.service,
+            &h.service.sessions[&id].workspace,
             &id.0,
             1
         ))
@@ -2489,6 +2490,7 @@ fn original_start_completed_and_retired_disposition_log_actual_attempt_context()
             serde_json::to_value(crate::instrumentation::start_context(
                 &logger,
                 &h.service.service,
+                &h.service.sessions[&id].workspace,
                 &id.0,
                 1
             ))

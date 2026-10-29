@@ -2588,6 +2588,7 @@ fn backend_authority_refuses_adoption_over_an_existing_legacy_resource(cx: &mut 
             focused: None,
             locale: Default::default(),
             next_load_token: 0,
+            restore_batch: None,
             performance: Default::default(),
         },
         jobs: owner.jobs.clone(),
@@ -2614,6 +2615,7 @@ fn backend_authority_refuses_adoption_over_an_existing_legacy_resource(cx: &mut 
                 initial_state: None,
                 history_loading: false,
                 history_loaded: false,
+                open_log_scope: None,
             },
         );
         super::Harness {

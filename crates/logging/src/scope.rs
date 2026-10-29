@@ -12,6 +12,14 @@ thread_local! {
     static CURRENT: RefCell<Option<LogScope>> = const { RefCell::new(None) };
 }
 
+/// Reviewed call origin; does not grant business authority or alter deadlines.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OperationOrigin {
+    #[default]
+    Interactive,
+    Restore,
+}
+
 /// A cloned logger and already-reviewed context, explicitly bound at an operation boundary.
 /// Capture and rebind at task/callback/channel boundaries; no ambient payload fields are inherited.
 #[derive(Clone, Debug)]
@@ -19,6 +27,7 @@ pub struct LogScope {
     logger: Logger,
     context: LogContext,
     started: std::time::Instant,
+    origin: OperationOrigin,
 }
 
 impl LogScope {
@@ -27,7 +36,16 @@ impl LogScope {
             logger,
             context,
             started: std::time::Instant::now(),
+            origin: OperationOrigin::Interactive,
         }
+    }
+
+    pub fn with_origin(mut self, origin: OperationOrigin) -> Self {
+        self.origin = origin;
+        self
+    }
+    pub fn origin(&self) -> OperationOrigin {
+        self.origin
     }
 
     pub fn with_start(mut self, started: std::time::Instant) -> Self {

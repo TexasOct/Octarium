@@ -53,6 +53,11 @@ impl SessionResource {
         self
     }
 
+    pub(crate) fn with_session_identity(mut self, context: &minipi_logging::LogContext) -> Self {
+        self.observation_producer = self.observation_producer.with_session_identity(context);
+        self
+    }
+
     fn log_state_transition(&self, before: &'static str, after: &'static str) {
         if before != after
             && let Some(logger) = &self.logger
@@ -506,6 +511,9 @@ impl SessionResource {
             return false;
         }
         self.close = ClosePhase::Closed;
+        if self.conversation.interrupt_compaction() {
+            self.transcript_revision.sources += 1;
+        }
         self.omit_running_tool_timings();
         if self.conversation.finish_work(Instant::now()) {
             self.transcript_revision.sources += 1;

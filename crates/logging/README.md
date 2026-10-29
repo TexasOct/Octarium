@@ -3,8 +3,10 @@
 Standalone, headless client logging, now explicitly injected by Desktop into
 Pi/Backend/UI owners. The owned logging scope has passed independent correctness/
 privacy and coverage review; **whole-product, release, native and original index
-gates remain open**. See the [delivery and limitations](../../docs/plans/unified-client-logging/delivery.md)
-and current per-event [coverage matrix](../../docs/plans/unified-client-logging/instrumentation.md#12-current-r7-branch-reconciliation--review-pending).
+gates remain open**. The task is [archived at the user's request](../../.archive/unified-client-logging/archive-note.md),
+with the agreed [logging-only test acceptance](../../.archive/unified-client-logging/daily-output.md#logging-only-acceptance) passed.
+See the historical [delivery and limitations](../../.archive/unified-client-logging/delivery.md)
+and per-event [coverage matrix](../../.archive/unified-client-logging/instrumentation.md#12-current-r7-branch-reconciliation--review-pending).
 The legacy `minipi.runtime` emitter stays retired; child transcript diagnostics
 remain separate and unchanged.
 No network, telemetry, automatic AI analysis, GPUI or Domain dependency.
@@ -26,7 +28,7 @@ Rust 1.89+ is required for standard-library file locks.
 | [AI analysis contract](docs/analysis.md) | JSONL v1 fields, evidence and completeness interpretation |
 | [runnable example](examples/client.rs) | Headless usage without installing a global subscriber |
 
-Design history and remaining integration: [unified logging plan](../../docs/plans/unified-client-logging/design.md).
+Design history: [archived unified logging plan](../../.archive/unified-client-logging/design.md).
 
 ## Using the interface
 
@@ -108,6 +110,10 @@ Supply the exact service/epoch/supervisor scope for request IDs. Use
 `LogContext::with_observation(owner, sequence, source)` to connect event stages;
 allocate sequences at producers independently of filtering. Context is explicit,
 not inherited from ambient spans and not an admission/authorization capability.
+`session_identity()` projects only service/workspace/session references; producer,
+observation, generation and operation remain distinct. `LogScope::with_origin`
+carries reviewed logging-only Interactive/Restore origin across explicit capture;
+it is not serialized into JSONL v1 or used for business admission.
 
 ## Output and storage
 
@@ -123,7 +129,12 @@ Each launch writes:
 ```
 
 Text includes UTC time, level, target, fixed English explanation, primary context,
-event fields/name and record number. Segment headers identify the run. JSONL is
+event fields/name and record number. Text uses `operation_id` for operation
+identity and `action` for the structured `operation` field (unless an independent
+`action` field exists). A request equal to the operation reference is printed once.
+Known successful command/prompt/restore records omit their uninformative text
+reason/kind/phase/effect defaults; JSONL v1 keeps all original keys and values.
+Segment headers identify the run. JSONL is
 one complete safe record per line, with additional context for analysis. Interactive stderr uses tracing-style ANSI only when captured TTY/color policy permits.
 Files and redirected Auto stderr remain ANSI-free. Files and stderr receive the same effective event filter. Text/JSONL
 use a shared ordered queue and segment lifecycle; stderr has its own worker/queue
@@ -224,11 +235,11 @@ From the workspace root (see the [root gates](../../README.md)):
 
 ```sh
 cargo fmt -p minipi-logging -- --check
-cargo check -p minipi-logging --all-targets --locked --offline -j1
-cargo clippy -p minipi-logging --all-targets --all-features --locked --offline -j1 -- -D warnings
-cargo test -p minipi-logging --all-targets --locked --offline -j1 -- --test-threads=1
-cargo test -p minipi-logging --doc --locked --offline -j1
-cargo test -p minipi-logging --release --all-targets --locked --offline -j1 -- --test-threads=1
+cargo check -p minipi-logging --all-targets --locked --offline
+cargo clippy -p minipi-logging --all-targets --all-features --locked --offline -- -D warnings
+cargo test -p minipi-logging --all-targets --locked --offline -- --test-threads=1
+cargo test -p minipi-logging --doc --locked --offline
+cargo test -p minipi-logging --release --all-targets --locked --offline -- --test-threads=1
 cargo tree -p minipi-logging -e normal,build,dev --locked --offline
 cargo run -p minipi-logging --example client --locked --offline
 ```

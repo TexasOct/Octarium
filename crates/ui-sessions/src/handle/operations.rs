@@ -42,6 +42,39 @@ impl SessionsHandle {
         Ok(result)
     }
 
+    /// Restore-only counterpart to `open_retained`. The optional logging scope
+    /// is retained through deferred Backend admission, never used as authority.
+    pub fn restore_retained<C: AppContext>(
+        &self,
+        summary: SessionSummary,
+        initial: Option<minipi_api::commands::SessionInitialState>,
+        scope: Option<minipi_logging::LogScope>,
+        window: &mut Window,
+        cx: &mut C,
+    ) -> Result<OpenResult, CommandFeedback> {
+        let id = summary.id.clone();
+        let (result, panel) = {
+            let mut controller = self
+                .controller
+                .try_borrow_mut()
+                .map_err(|_| CommandFeedback::Busy)?;
+            let result = controller.restore_retained(summary, initial, scope, window, cx);
+            (result, controller.panel(&id).cloned())
+        };
+        if result == OpenResult::Opened {
+            self.bind_panel_actions(&panel.expect("new retained panel"), cx);
+        }
+        Ok(result)
+    }
+
+    /// Seal logging membership after the actual restore queue is exhausted.
+    /// Original admitted opens settle independently of Dock/history readiness.
+    pub fn seal_restore_logging(&self) {
+        if let Ok(mut controller) = self.controller.try_borrow_mut() {
+            controller.seal_restore_logging();
+        }
+    }
+
     /// Dispatches through the composer's retained typed settings command owner.
     /// The resulting selection is adopted from service observations.
     pub fn settings_intent<C: AppContext>(
@@ -71,6 +104,37 @@ impl SessionsHandle {
             .try_borrow_mut()
             .map_err(|_| CommandFeedback::Busy)?
             .ensure_session_runtime(id)
+    }
+
+    /// Last observed settings from a retained session, for a pre-session
+    /// picker. Pi owns the model catalog, so this is empty until a session has
+    /// observed one.
+    pub fn known_settings<C: AppContext>(
+        &self,
+        cx: &C,
+    ) -> Option<minipi_api::snapshots::SettingsSnapshot> {
+        self.controller.borrow().known_settings(cx)
+    }
+
+    /// Seeds the retained panel's prompt draft with a pre-session submission
+    /// and runs the normal composer path, so admission, queueing, refusal and
+    /// draft restoration are exactly those of a typed message. Returns false
+    /// when the panel is not mounted.
+    pub fn submit_first_prompt<C: AppContext>(
+        &self,
+        id: &SessionId,
+        text: String,
+        images: Vec<minipi_domain::session::PromptImage>,
+        window: &mut Window,
+        cx: &mut C,
+    ) -> bool {
+        let Some(panel) = self.panel(id) else {
+            return false;
+        };
+        panel.update(cx, |panel, cx| {
+            panel.submit_initial_prompt(text, images, window, cx)
+        });
+        true
     }
 
     /// Submits composer text through the retained session's typed command path.

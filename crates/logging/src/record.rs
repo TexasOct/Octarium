@@ -165,6 +165,17 @@ fn render_text(
         write!(&mut text, " {italic}{name}{reset}{dim}={reset}{value}").ok()?;
     }
     for (name, value) in &fields.values {
+        if omit_success_default(spec, name, value) {
+            continue;
+        }
+        // Structured v1 retains fields.operation; human text distinguishes the
+        // action from context.operation_id instead of flattening duplicate keys.
+        let name = if *name == "operation" && !fields.values.iter().any(|(key, _)| *key == "action")
+        {
+            "action"
+        } else {
+            name
+        };
         write!(&mut text, " {italic}{name}{reset}{dim}={reset}").ok()?;
         serde_json::to_writer(&mut text, value).ok()?;
     }
@@ -176,6 +187,27 @@ fn render_text(
     .ok()?;
     Some(text.into_inner())
 }
+
+fn omit_success_default(spec: &EventSpec, name: &str, value: &SafeValue) -> bool {
+    let successful = matches!(
+        spec.name,
+        "runtime.operation.completed" | "runtime.prompt.delivered" | "runtime.session.restored"
+    );
+    let SafeValue::Text(value) = value else {
+        return false;
+    };
+    successful
+        && matches!(
+            (name, value.as_ref()),
+            ("reason", "none")
+                | ("kind", "command")
+                | ("phase", "execute")
+                | ("effect", "confirmed")
+        )
+}
+
+#[cfg(test)]
+mod readability_tests;
 
 #[cfg(test)]
 mod color_tests {
@@ -218,7 +250,7 @@ mod color_tests {
             &[FieldSpec::new("count", FieldKind::Unsigned)],
         ),
     ];
-    fn strip_ansi(value: &[u8]) -> Vec<u8> {
+    pub(super) fn strip_ansi(value: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
         let mut escape = false;
         for &byte in value {

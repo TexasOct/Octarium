@@ -65,26 +65,14 @@ pub(crate) fn request_context(logger: &Logger, request: &RequestId) -> LogContex
 pub(crate) fn start_context(
     logger: &Logger,
     service: &ServiceId,
+    workspace: &WorkspaceKey,
     session: &str,
     attempt: u64,
 ) -> LogContext {
-    let context = service_context(logger, service, None, Some(session));
-    let parent = logger
-        .reference(
-            IdentityKind::Service,
-            None,
-            &format!(
-                "{}:{}:{}",
-                service.backend.as_str().len(),
-                service.backend.as_str(),
-                service.epoch
-            ),
-        )
-        .expect("bounded service");
-    let session = logger.reference(IdentityKind::Session, Some(&parent), session);
+    let context = service_context(logger, service, Some(workspace), Some(session));
     if let Some(operation) = logger.reference(
         IdentityKind::Operation,
-        session.as_ref(),
+        context.session_ref(),
         &attempt.to_string(),
     ) {
         context.with_reference(IdentityKind::Operation, operation)
@@ -417,6 +405,13 @@ pub(crate) static OP_COMPLETED: EventSpec = EventSpec::new(
     "Original command completed",
     RESULT_FIELDS,
 );
+pub(crate) static RESTORE_OPENED: EventSpec = EventSpec::new(
+    "minipi::runtime",
+    Level::Debug,
+    "runtime.session.restored",
+    "Restored session opened",
+    RESULT_FIELDS,
+);
 pub(crate) static OP_FAILED: EventSpec = EventSpec::new(
     "minipi::runtime",
     Level::Error,
@@ -681,6 +676,7 @@ pub static INVENTORY: &[&EventSpec] = &[
     &PROMPT_CANCELLED,
     &PROMPT_SUPERSEDED,
     &OP_COMPLETED,
+    &RESTORE_OPENED,
     &OP_FAILED,
     &DISPOSITION,
     &CANCEL_REQUESTED,

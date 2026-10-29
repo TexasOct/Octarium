@@ -55,7 +55,7 @@ pub use runtime::{
     EmitOutcome, Health, InitError, Logger, LoggingGuard, SafeTracingLayer, ShutdownReport,
     init_client, start,
 };
-pub use scope::{LogScope, ScopedFuture};
+pub use scope::{LogScope, OperationOrigin, ScopedFuture};
 #[doc(hidden)]
 pub use scope::{emit_checked, emit_scoped};
 

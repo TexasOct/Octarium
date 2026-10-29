@@ -504,6 +504,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             }
         } else if matches!(reason, "cancelled" | "superseded") {
             &log::DISPOSITION
+        } else if failure.is_none()
+            && completion
+                .as_ref()
+                .is_some_and(|c| c.is_restore() && c.operation() == "open_session")
+        {
+            &log::RESTORE_OPENED
         } else if failure.is_none() {
             &log::OP_COMPLETED
         } else {
@@ -1485,7 +1491,30 @@ fn settings_snapshot(
                 generation,
             }),
         context: settings.context,
-        models: settings.models.iter().map(model_option).collect(),
+        models: settings
+            .models
+            .iter()
+            .map(|model| {
+                let mut option = model_option(model);
+                // Runtime levels take precedence for their exact model; the offline
+                // catalog supplies capabilities for other initial model choices.
+                let levels = if settings.levels_model.as_ref() == Some(&model.identity()) {
+                    Some(&settings.levels)
+                } else {
+                    settings
+                        .local_capabilities
+                        .iter()
+                        .find(|c| c.model == model.identity())
+                        .map(|c| &c.levels)
+                };
+                option.levels = levels
+                    .into_iter()
+                    .flatten()
+                    .map(|level| minipi_api::commands::ThinkingChoice(level.as_str().to_owned()))
+                    .collect();
+                option
+            })
+            .collect(),
         levels_model: settings.levels_model.as_ref().map(model_choice),
         levels: settings
             .levels

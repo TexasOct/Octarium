@@ -309,8 +309,12 @@ impl SessionResource {
             }
             _ => None,
         };
+        let previous_phase = self.conversation.phase.clone();
+        let compaction_end = matches!(pi_event, PiEvent::CompactionEnd { .. });
         let next_state = runtime_state_after(&pi_event, &self.summary.runtime_state);
-        self.summary.runtime_state = next_state;
+        if !compaction_end {
+            self.summary.runtime_state = next_state.clone();
+        }
         let event_schema = match &pi_event {
             PiEvent::AgentSettled if !parent_was_settled => {
                 Some(&crate::instrumentation::PARENT_SETTLED)
@@ -342,6 +346,9 @@ impl SessionResource {
         };
         let retry_event = matches!(&pi_event, PiEvent::RetryEnd { .. });
         self.conversation.apply(pi_event);
+        if compaction_end && self.conversation.phase != previous_phase {
+            self.summary.runtime_state = next_state;
+        }
         let after = crate::instrumentation::state(&self.summary.runtime_state);
         observation.trace(
             self.logger.as_ref(),
@@ -382,7 +389,7 @@ impl SessionResource {
                 );
             }
         }
-        if source_len != self.conversation.timeline.len() {
+        if source_len != self.conversation.timeline.len() || compaction.is_some() {
             self.transcript_revision.sources += 1;
         }
         if let Some(old_blocks) = completion {
@@ -410,6 +417,9 @@ impl SessionResource {
         let was_attached = self.runtime.attached;
         let before = crate::instrumentation::state(&self.summary.runtime_state);
         self.omit_running_tool_timings();
+        if self.conversation.interrupt_compaction() {
+            self.transcript_revision.sources += 1;
+        }
         self.conversation.subagent_observation.disconnect();
         self.conversation.subagents = None;
         self.conversation.subagent_inspections.clear();

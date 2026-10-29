@@ -26,6 +26,9 @@ use crate::{
 /// One session's runtime transport.
 pub trait RuntimeAdapter: Send {
     fn set_logger(&mut self, _logger: Option<minipi_logging::Logger>) {}
+    /// Canonical logical logging identity consumed by a matching process start.
+    /// Not runtime admission, authority, or a mutable lookup for old events.
+    fn bind_session_identity(&mut self, _id: &SessionId, _context: minipi_logging::LogContext) {}
     /// Optional producer custody reservation. Admission alone is never drain
     /// evidence; unsupported adapters keep the conservative false barrier.
     fn reserve_queue_response_custody(&mut self, _id: &SessionId, _generation: u64) -> bool {
@@ -74,6 +77,9 @@ pub trait RuntimeAdapter: Send {
 impl RuntimeAdapter for RuntimeSupervisor {
     fn set_logger(&mut self, logger: Option<minipi_logging::Logger>) {
         RuntimeSupervisor::set_logger(self, logger);
+    }
+    fn bind_session_identity(&mut self, id: &SessionId, context: minipi_logging::LogContext) {
+        RuntimeSupervisor::bind_session_identity(self, id, context);
     }
     fn reserve_queue_response_custody(&mut self, id: &SessionId, generation: u64) -> bool {
         RuntimeSupervisor::reserve_queue_response_custody(self, id, generation)

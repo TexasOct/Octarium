@@ -1,6 +1,7 @@
 mod driver;
 mod no_prompt_fixture;
 mod owner;
+mod restoration;
 mod runtime;
 mod settings;
 use std::{

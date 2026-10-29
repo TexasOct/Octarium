@@ -9,6 +9,7 @@ mod diagnostic_capture;
 mod diagnostic_composition;
 mod dock_commands;
 mod file_controls;
+mod restore_logging;
 
 struct Controlled(ServiceId);
 impl Backend for Controlled {
