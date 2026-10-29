@@ -5,6 +5,7 @@ use std::{
     collections::HashMap,
     rc::Rc,
     sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 
 use gpui_kit::{App, AppContext as _, Entity, Window};
@@ -91,6 +92,10 @@ pub(crate) struct SubagentsOwner {
     pub(crate) children: HashMap<PanelKey, Entity<SubagentsSurface>>,
     pub(crate) browser: Option<Entity<SubagentsBrowser>>,
     pub(crate) sidebar: Option<Entity<SubagentsBrowser>>,
+    /// First instant each retained Agent view was observed finished. This map
+    /// only times presentation release; it carries no execution authority.
+    finished: HashMap<PanelKey, Instant>,
+    finished_linger: Duration,
 }
 /// A single-use presentation capture tied to this exact workspace owner.
 /// Browser state remains on the retained entity; this is only mounting intent.
@@ -146,7 +151,15 @@ impl SubagentsOwner {
             children: HashMap::new(),
             browser: None,
             sidebar: None,
+            finished: HashMap::new(),
+            finished_linger: minipi_ui_subagents::FINISHED_LINGER,
         })
+    }
+    /// Override how long a finished Agent view is kept before its retained panel
+    /// is released. Presentation only: no runtime or control state is involved.
+    #[cfg(test)]
+    pub(crate) fn set_finished_linger(&mut self, linger: Duration) {
+        self.finished_linger = linger;
     }
     pub(crate) fn action(&mut self, label: String) -> DockAction {
         // The top-chrome launcher paints the same label the Dock menu shows.
@@ -462,6 +475,7 @@ impl SelectedFeatures {
                 }
                 self.subagents.panels.remove(key);
                 self.subagents.labels.remove(key);
+                self.subagents.finished.remove(key);
             }
             retired._registrations.push(registration);
         }
@@ -474,6 +488,72 @@ impl SelectedFeatures {
         self.subagents.incarnations.remove(id);
         self.subagents.retired.push(retired);
         true
+    }
+    /// A finished Agent view stays open for as long as its Dock view is showing.
+    /// Once that view is gone, its retained panel, child surface, label and
+    /// registration are released instead of accumulating for the life of the
+    /// workspace owner. Release keeps the host's close fence: an entry the Dock
+    /// still mounts is retried on a later pass, never dropped under it. This
+    /// never stops a child or withdraws an accepted control.
+    fn release_finished_agent_panels(&mut self, window: &mut Window, cx: &mut App) -> bool {
+        if self.subagents.children.is_empty() {
+            return false;
+        }
+        // `children` is populated for exact Agent keys only, so the payload of
+        // each key is already known without decoding the panel state here.
+        let keys = self.subagents.children.keys().cloned().collect::<Vec<_>>();
+        let mut changed = false;
+        for key in keys {
+            let finished = self
+                .subagents
+                .children
+                .get(&key)
+                .is_some_and(|surface| surface.read(cx).agent_finished());
+            if !finished {
+                changed |= self.subagents.finished.remove(&key).is_some();
+                continue;
+            }
+            let since = *self
+                .subagents
+                .finished
+                .entry(key.clone())
+                .or_insert_with(Instant::now);
+            if since.elapsed() < self.subagents.finished_linger {
+                continue;
+            }
+            let Some(registration) = self.registrations.get(&key).cloned() else {
+                changed |= self.forget_agent_panel(&key, cx);
+                continue;
+            };
+            if self.dock.is_mounted(&registration, cx) {
+                // The host still shows this view. Keep it, and let it name its
+                // outcome; release is retried after the view really goes away.
+                continue;
+            }
+            if let Some(request) = self.dock.request_close(&registration, cx) {
+                self.dock
+                    .resolve_close(&request, CloseResolution::Accepted, window, cx);
+            }
+            self.dock.retire_detached(&registration, cx);
+            if self.dock.is_mounted(&registration, cx) || self.dock.is_retained(&registration) {
+                continue;
+            }
+            changed |= self.forget_agent_panel(&key, cx);
+        }
+        changed
+    }
+    /// Drop this exact Agent key's retained objects after the host detached its
+    /// registration. No settlement record is kept: release is the point.
+    fn forget_agent_panel(&mut self, key: &PanelKey, cx: &mut App) -> bool {
+        let mut released = self.registrations.remove(key).is_some();
+        released |= self.subagents.panels.remove(key).is_some();
+        released |= self.subagents.labels.remove(key).is_some();
+        released |= self.subagents.finished.remove(key).is_some();
+        if let Some(surface) = self.subagents.children.remove(key) {
+            surface.update(cx, |surface, cx| surface.retire_presentation(cx));
+            released = true;
+        }
+        released
     }
     fn ensure_subagents(
         &mut self,
@@ -854,6 +934,7 @@ impl SelectedFeatures {
                 changed = true;
             }
         }
+        changed |= self.release_finished_agent_panels(window, cx);
         if self.sessions.try_read().is_ok() {
             let sources = self.subagents.sources(cx);
             if let Some(browser) = &self.subagents.browser {

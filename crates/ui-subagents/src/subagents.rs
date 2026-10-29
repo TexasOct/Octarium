@@ -1,5 +1,9 @@
 //! One retained session surface, transferred between workspace hosts.
-use std::{collections::HashSet, rc::Rc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use gpui_kit::{
     Animation, AnimationExt as _, App, AppContext as _, Bounds, Context, Entity, FocusHandle,
@@ -89,6 +93,12 @@ pub struct SubagentsSurface {
     detail_dirty: bool,
     inspection_suspended: bool,
     refresh_scheduled: bool,
+    /// Row key to the instant this surface first observed its terminal state.
+    /// Display only: it records observation, never the producer's completion
+    /// time, and grants no runtime or reader authority.
+    finished_since: HashMap<String, Instant>,
+    finished_linger: Duration,
+    expiry: Option<Task<()>>,
 }
 
 pub type OpenAgentSink = Rc<dyn Fn(&SessionId, &AgentIdentity, String, &mut Window, &mut App)>;
@@ -218,6 +228,9 @@ impl SubagentsSurface {
             detail_dirty: false,
             inspection_suspended: false,
             refresh_scheduled: false,
+            finished_since: HashMap::new(),
+            finished_linger: crate::FINISHED_LINGER,
+            expiry: None,
         };
         surface.sync(cx);
         // Session acquisition can publish its first projection in the same App
@@ -281,6 +294,16 @@ impl SubagentsSurface {
             return;
         }
         self.i18n = I18n::new(locale);
+        cx.notify();
+    }
+    /// Set how long finished rows keep their place in this surface's list. The
+    /// window is presentation only; runtime state stays execution-owned.
+    pub fn set_finished_linger(&mut self, linger: Duration, cx: &mut Context<Self>) {
+        if self.finished_linger == linger {
+            return;
+        }
+        self.finished_linger = linger;
+        self.track_finished(cx);
         cx.notify();
     }
     pub fn available(&self) -> bool {
@@ -491,6 +514,7 @@ impl SubagentsSurface {
             })
             .detach();
         }
+        self.track_finished(cx);
     }
 
     fn admit_stream(&self, incoming: &ObservationInspection) -> bool {
@@ -731,12 +755,101 @@ impl SubagentsSurface {
         )
     }
     fn display_rows(&self) -> Vec<Row> {
-        if self.full_tree {
+        let rows = if self.full_tree {
             self.rows(&self.collapsed)
         } else {
-            model::task_rows(self.rows(&HashSet::new()))
+            self.rows(&HashSet::new())
+        };
+        let live = self.retain_live(rows);
+        if self.full_tree {
+            live
+        } else {
+            model::task_rows(live)
         }
     }
+    /// Finished rows leave the list once the linger window closes. A row keeps
+    /// its place while it is the inspected row, and only a row whose ancestors
+    /// are all terminal can leave, so a released child never orphans a running
+    /// tree. This filters the display list; the retained snapshot is untouched.
+    fn retain_live(&self, rows: Vec<Row>) -> Vec<Row> {
+        let released = (0..rows.len())
+            .map(|index| self.released(&rows, index))
+            .collect::<Vec<_>>();
+        rows.into_iter()
+            .zip(released)
+            .filter_map(|(row, released)| (!released).then_some(row))
+            .collect()
+    }
+    fn released(&self, rows: &[Row], index: usize) -> bool {
+        let row = &rows[index];
+        if !is_terminal(row.state)
+            || self
+                .selected
+                .as_ref()
+                .is_some_and(|selected| selected.key == row.key)
+            || !self
+                .finished_since
+                .get(&row.key)
+                .is_some_and(|since| since.elapsed() >= self.finished_linger)
+        {
+            return false;
+        }
+        rows[..index]
+            .iter()
+            .filter(|parent| is_ancestor_key(&parent.key, &row.key))
+            .all(|parent| is_terminal(parent.state))
+    }
+    /// Record terminal rows and arm one wake at the next release deadline, so a
+    /// finished list settles even when the producer publishes nothing again.
+    fn track_finished(&mut self, cx: &mut Context<Self>) {
+        let rows = self.rows(&HashSet::new());
+        let now = Instant::now();
+        let keys = rows
+            .iter()
+            .map(|row| row.key.as_str())
+            .collect::<HashSet<_>>();
+        self.finished_since
+            .retain(|key, _| keys.contains(key.as_str()));
+        for row in &rows {
+            if is_terminal(row.state) {
+                self.finished_since.entry(row.key.clone()).or_insert(now);
+            }
+        }
+        self.schedule_expiry(cx);
+    }
+    fn schedule_expiry(&mut self, cx: &mut Context<Self>) {
+        self.expiry = None;
+        let wait = self
+            .finished_since
+            .values()
+            .map(|since| self.finished_linger.saturating_sub(since.elapsed()))
+            .filter(|wait| !wait.is_zero())
+            .min();
+        let Some(wait) = wait else {
+            return;
+        };
+        self.expiry = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        }));
+    }
+}
+fn is_terminal(state: SubagentState) -> bool {
+    matches!(
+        state,
+        SubagentState::Complete
+            | SubagentState::Failed
+            | SubagentState::Partial
+            | SubagentState::Stopped
+            | SubagentState::Rejected
+    )
+}
+/// Row keys frame their parent chain (`{parent}/{len}:{id}`), so a prefix match
+/// identifies an ancestor without a second tree walk.
+fn is_ancestor_key(parent: &str, child: &str) -> bool {
+    child.len() > parent.len()
+        && child.starts_with(parent)
+        && child.as_bytes()[parent.len()] == b'/'
 }
 fn state_message(state: SubagentState) -> MessageId {
     match state {
@@ -773,7 +886,7 @@ impl Render for SubagentsSurface {
             self.observed.as_ref(),
             &HashSet::new(),
         );
-        let count = model::task_count(&inventory);
+        let count = model::task_count(&self.retain_live(inventory));
         let heading = self.i18n.tr(
             MessageId::SubagentsTasksCount,
             &[("count", UiValue::Unsigned(count as u64))],

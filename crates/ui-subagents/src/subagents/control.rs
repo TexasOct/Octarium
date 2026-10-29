@@ -38,6 +38,35 @@ impl SubagentsSurface {
     pub(crate) fn host_agent_identity(&self) -> Option<&AgentIdentity> {
         self.agent.as_ref().map(|agent| &agent.identity)
     }
+    /// This exact agent's rows are all terminal, or its adopted evidence no
+    /// longer lists it. Only an agent dock surface answers from its own
+    /// identity, and the answer is presentation-scoped: it releases the
+    /// retained view, never a runtime.
+    pub fn agent_finished(&self) -> bool {
+        let Some(identity) = self.agent.as_ref().map(|agent| &agent.identity) else {
+            return false;
+        };
+        let mut listed = false;
+        for row in self.rows(&HashSet::new()) {
+            if self.row_identity(&row).as_ref() != Some(identity) {
+                continue;
+            }
+            if !is_terminal(row.state) {
+                return false;
+            }
+            listed = true;
+        }
+        listed || self.snapshot.is_some() || self.observed.is_some()
+    }
+    /// The state this exact agent's own row reports, if the retained snapshot
+    /// still lists it.
+    fn agent_row_state(&self) -> Option<SubagentState> {
+        let identity = self.agent.as_ref().map(|agent| &agent.identity)?;
+        self.rows(&HashSet::new())
+            .into_iter()
+            .find(|row| self.row_identity(row).as_ref() == Some(identity))
+            .map(|row| row.state)
+    }
     #[cfg(test)]
     pub fn agent_draft(&self) -> Entity<TextareaState> {
         self.agent.as_ref().expect("agent").draft.clone()
@@ -499,6 +528,39 @@ impl SubagentsSurface {
             .track_focus(&self.focus)
             .bg(tokens.surface)
             .text_color(tokens.on_surface);
+        if let Some(state) = self.agent_row_state().filter(|state| is_terminal(*state)) {
+            // A finished child keeps its conversation readable; the strip names
+            // the outcome instead of letting a frozen stream look live.
+            let (icon, color) = match state {
+                SubagentState::Complete => (IconName::Check, tokens.success),
+                SubagentState::Failed | SubagentState::Rejected => {
+                    (IconName::CircleX, tokens.error)
+                }
+                SubagentState::Partial => (IconName::TriangleAlert, tokens.warning),
+                _ => (IconName::Ban, tokens.on_surface_variant),
+            };
+            let outcome = self.text(state_message(state));
+            body = body.child(
+                div()
+                    .id("sa-agent-outcome")
+                    .test_support()
+                    .h_flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap(theme::spacing::XS)
+                    .px(theme::spacing::SM)
+                    .py(theme::spacing::XS)
+                    .text_size(theme::typography::INTERFACE_SECONDARY.size)
+                    .text_color(tokens.on_surface_variant)
+                    .aria_label(outcome.clone())
+                    .child(
+                        Icon::new(icon)
+                            .size(theme::typography::CHROME_ICON)
+                            .text_color(color),
+                    )
+                    .child(outcome),
+            );
+        }
         body = body.child(self.agent_stream(cx));
         body.into_any_element()
     }

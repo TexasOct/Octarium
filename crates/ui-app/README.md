@@ -35,7 +35,7 @@ filesystem, metadata generation and Backend owner adaptation belong in
 | Native-window close, final capture, decisions and paired writer retirement | [app/native.rs](src/app/native.rs), [persistence.rs](src/persistence.rs) | [Persistence close deadline](../../docs/spec/workspace/client-preference-persistence-contract.md), [dock/native close](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
 | Selected feature registration and original session close requests | [hosting.rs](src/hosting.rs), [hosting/close.rs](src/hosting/close.rs) | [Session stream controls](../../docs/spec/sessions/session-stream-controls-contract.md), [retained runtime identity](../../docs/spec/sessions/retained-runtime-owner-contract.md) |
 | Owning-window file links, preview events, editor reuse and file close routing | [hosting/files.rs](src/hosting/files.rs) | [File admission](../../docs/spec/architecture/pi-rpc-gui-contract.md), [workspace/dock close](../../docs/spec/workspace/workspace-switch-contract.md) |
-| Selected-owner Subagents browser, child panel placement and restoration | [hosting/subagents.rs](src/hosting/subagents.rs) | [Subagent observation](../../docs/spec/sessions/subagent-observation-contract.md), [dock restoration](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
+| Selected-owner Subagents browser, child panel placement, restoration and finished-view release | [hosting/subagents.rs](src/hosting/subagents.rs) | [Subagent observation](../../docs/spec/sessions/subagent-observation-contract.md), [dock restoration](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
 | Terminal launch/restore and exact start/close settlement | [app/terminals.rs](src/app/terminals.rs) | [Retained PTYs](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
 | One syntax resource service for Settings and retained Files | [app/syntax.rs](src/app/syntax.rs) | [Syntax binding](../../docs/spec/ui/syntax-resource-binding-contract.md) |
 | Coalesced worker-to-foreground frame wake channel | [background.rs](src/background.rs) | [Async/testing conventions](../../docs/spec/engineering/quality-guidelines.md) |
@@ -97,7 +97,7 @@ assuming directory nesting is the Rust module boundary.
 | Active-only Files watches, creation-page suspension, startup replacement and changed-root cancellation | [file_watch_controls.rs](src/app/tests/selected_controls/navigation_controls/file_watch_controls.rs) |
 | Search trigger/shortcuts, filtering, Escape focus restoration and cross-workspace tab identity | [search_controls.rs](src/app/tests/selected_controls/navigation_controls/search_controls.rs) |
 | Owning-window file links, previews, syntax binding and clear/new-session interactions | [file_controls.rs](src/app/tests/selected_controls/file_controls.rs) |
-| Subagents source labels and stale same-key owner callbacks | [hosting/subagents/tests.rs](src/hosting/subagents/tests.rs) |
+| Subagents source labels, stale same-key owner callbacks and finished-view release | [hosting/subagents/tests.rs](src/hosting/subagents/tests.rs), [selected_controls.rs](src/app/tests/selected_controls.rs) |
 | Shared writer deadline, physical thread retirement and wake coalescing | [persistence/tests.rs](src/persistence/tests.rs), [background/tests.rs](src/background/tests.rs) |
 
 The [root README](../../README.md) is command authority. Scoped examples:

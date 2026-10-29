@@ -10,6 +10,7 @@ use super::SubagentsSurface;
 use crate::pi::protocol::PiEvent;
 
 mod observation;
+mod release;
 mod support;
 mod task_view;
 

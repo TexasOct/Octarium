@@ -159,6 +159,29 @@ Stop live animation for last-known/disconnected rows. Observation counts, histor
 visible nodes and inspector timers have **no retirement authority**. Existing
 registered liveness controls process retention, including hidden work.
 
+### Finished presentation release
+
+A finished child stops being presented, never stops running. Two windows use one
+`FINISHED_LINGER` (60 s) constant in `ui-subagents`, and both are presentation
+only:
+
+- the retained list hides a terminal row (`complete`, `failed`, `partial`,
+  `stopped`, `rejected`) once its own window closes, except while that row is the
+  inspected row and unless every ancestor row is terminal, so a released child
+  never orphans a running tree. The adopted snapshot is untouched; the filter is
+  applied to the display list and to the heading count;
+- the selected owner releases the exact Agent key's retained `SubagentDockPanel`,
+  child `SubagentsSurface`, label and registration after the same window. Release
+  keeps the host close fence and is refused while the Dock still mounts that
+  registration, so a view the user is looking at is never pulled out from under
+  it; it states the child's outcome instead. A released key reopens as a fresh
+  object and keeps no settlement record.
+
+The tracked instant is when this presentation first observed the terminal state,
+not the producer's completion time. Neither window authorizes stopping a child,
+withdrawing an accepted control, cancelling a read on a view that is still shown,
+or releasing a backend runtime; owner retirement and liveness keep that authority.
+
 ## Bounds and field evidence
 
 Producer inventory caps are 50 roots, 1,024 nodes, depth 16 and 60 KiB JSON.

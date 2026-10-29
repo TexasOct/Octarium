@@ -8,7 +8,7 @@ pub mod host;
 mod panel;
 mod stream;
 mod subagents;
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
 pub use browser::{ConversationSource, SubagentsBrowser};
 use domain::SessionId;
@@ -20,6 +20,11 @@ use minipi_test_support as test_support;
 pub use panel::{SubagentDockPanel, WorkspaceBrowserPanel};
 pub use stream::render_subagent_stream;
 pub use subagents::{AgentSummary, OpenAgentSink, SubagentsSurface, agent_summary};
+
+/// How long a finished subagent keeps its list row and its retained Dock panel.
+/// This is a presentation window: elapsed time here never authorizes stopping a
+/// child, withdrawing an accepted control or releasing a backend runtime.
+pub const FINISHED_LINGER: Duration = Duration::from_secs(60);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SubagentPlacement {
     Dock,

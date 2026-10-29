@@ -3839,6 +3839,102 @@ fn rework_agent_real_open_event_keeps_label_and_updates_same_surface(cx: &mut Te
     });
 }
 
+/// A finished child keeps its open view; once that view is closed, the retained
+/// panel, surface and registration are released instead of accumulating for the
+/// life of the owner, and the same key reopens as a fresh object.
+#[gpui_kit::test]
+fn finished_agent_view_is_kept_while_open_and_released_after_it_closes(cx: &mut TestAppContext) {
+    let backend = ClosingBackend::new(false);
+    rework_publish_tree(&backend, "anchor", "Readable worker");
+    let (root, _, cx) = mounted_app(cx, backend.clone(), None);
+    let id = minipi_domain::SessionId::new("anchor");
+    let identity = rework_identity(&id);
+    root.update_in(cx, |root, window, cx| {
+        root.selected
+            .as_mut()
+            .unwrap()
+            .open_subagents(&id, window, cx)
+            .unwrap();
+    });
+    poll_app(&root, cx);
+    cx.update(|window, cx| window.click("sa-node-[\"anchor\",\"p\",\"r\",\"opaque\"]", cx));
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click("sa-open-agent", cx);
+    });
+    poll_app(&root, cx);
+    let (key, surface) = root.read_with(cx, |root, _| {
+        let f = root.selected.as_ref().unwrap();
+        let key = minipi_ui_subagents::host::agent_key(f.dock.registry().scope(), &id, &identity)
+            .unwrap();
+        (key.clone(), f.subagents.children[&key].entity_id())
+    });
+    // The Dock still shows this finished child. Release never pulls the pane out
+    // from under the user: the view stays and names its outcome.
+    root.update_in(cx, |root, window, cx| {
+        let f = root.selected.as_mut().unwrap();
+        f.subagents.set_finished_linger(std::time::Duration::ZERO);
+        assert!(
+            !f.poll_subagents(window, cx).unwrap(),
+            "keeping a shown view is not a presentation change"
+        );
+        assert!(f.subagents.panels.contains_key(&key));
+        assert!(f.dock.is_retained(&f.registrations[&key]));
+    });
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.find("sa-agent-outcome").visible(),
+            "an open finished child states its outcome"
+        );
+    });
+    root.update_in(cx, |root, window, cx| {
+        let f = root.selected.as_mut().unwrap();
+        let registration = f.registrations[&key].clone();
+        let close = f
+            .dock
+            .request_close(&registration, cx)
+            .expect("closed child presentation");
+        assert!(f.dock.resolve_close(
+            &close,
+            minipi_ui_framework::CloseResolution::Accepted,
+            window,
+            cx
+        ));
+        assert!(!f.dock.is_mounted(&registration, cx));
+    });
+    poll_app(&root, cx);
+    root.read_with(cx, |root, _| {
+        let f = root.selected.as_ref().unwrap();
+        assert!(
+            !f.subagents.panels.contains_key(&key),
+            "the retained panel is released once its view is gone"
+        );
+        assert!(!f.subagents.children.contains_key(&key));
+        assert!(!f.registrations.contains_key(&key));
+    });
+    root.update_in(cx, |root, window, cx| {
+        root.selected
+            .as_mut()
+            .unwrap()
+            .open_agent(&id, &identity, window, cx)
+            .unwrap();
+    });
+    poll_app(&root, cx);
+    root.read_with(cx, |root, _| {
+        let f = root.selected.as_ref().unwrap();
+        assert!(
+            f.subagents.panels.contains_key(&key),
+            "the released key reopens instead of staying forgotten"
+        );
+        assert_ne!(
+            f.subagents.children[&key].entity_id(),
+            surface,
+            "a released view is rebuilt, not resurrected"
+        );
+    });
+}
+
 fn navigator_removal_case(cx: &mut TestAppContext, remove_project: bool, failure: Option<bool>) {
     use std::rc::Rc;
 
