@@ -1,0 +1,212 @@
+//! Neutral, disk/index-only Git observations and explicit local mutations.
+//!
+//! Absolute paths are local host paths, not Files authorization. `GitPath`
+//! preserves repository-relative Git bytes (including non-UTF-8 names).
+use std::{path::PathBuf, time::SystemTime};
+
+use crate::identity::{ServiceId, WorkspaceKey};
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GitRepository {
+    /// Shared identity across linked worktrees.
+    pub common_directory: PathBuf,
+    pub git_directory: PathBuf,
+    pub worktree_root: PathBuf,
+    pub workspace_root: PathBuf,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GitObservation<T> {
+    /// Fresh controller-service incarnation, including when the same workspace
+    /// is reopened in the same Backend. Compare this before comparing revisions.
+    pub service: ServiceId,
+    pub workspace: WorkspaceKey,
+    pub repository: GitRepository,
+    /// Monotonic within one controller lifetime, not a filesystem transaction.
+    pub revision: u64,
+    pub observed_at: SystemTime,
+    pub value: T,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct GitSnapshot {
+    pub status: GitStatus,
+    pub branches: Vec<GitBranch>,
+    pub worktrees: Vec<GitWorktree>,
+    pub remotes: Vec<GitRemote>,
+}
+
+/// A nonempty, normalized, repository-relative path. Not a pathspec or a
+/// workspace file identity. Conversion to a native path belongs to Backend.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct GitPath(Vec<u8>);
+
+impl GitPath {
+    pub fn new(bytes: impl Into<Vec<u8>>) -> Result<Self, &'static str> {
+        let bytes = bytes.into();
+        if bytes.contains(&0)
+            || bytes
+                .split(|byte| *byte == b'/')
+                .any(|part| part.is_empty() || part == b"." || part == b"..")
+        {
+            return Err("expected a normalized repository-relative Git path");
+        }
+        Ok(Self(bytes))
+    }
+
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum GitChange {
+    #[default]
+    Unchanged,
+    Added,
+    Modified,
+    Deleted,
+    Renamed,
+    Copied,
+    TypeChanged,
+    Unmerged,
+    Untracked,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GitSubmoduleStatus {
+    pub commit_changed: bool,
+    pub tracked_changes: bool,
+    pub untracked_changes: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GitPathStatus {
+    pub path: GitPath,
+    pub original_path: Option<GitPath>,
+    pub index: GitChange,
+    pub worktree: GitChange,
+    pub conflicted: bool,
+    pub submodule: Option<GitSubmoduleStatus>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct GitHead {
+    /// None for detached HEAD; an unborn branch still has a name.
+    pub branch: Option<String>,
+    pub oid: Option<String>,
+    pub upstream: Option<String>,
+    /// Local tracking-ref comparison only; never implies a fetch.
+    pub ahead: Option<u64>,
+    pub behind: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct GitStatus {
+    /// Repository-wide metadata even when paths are workspace-scoped.
+    pub head: GitHead,
+    pub paths: Vec<GitPathStatus>,
+}
+
+impl GitStatus {
+    /// Clean in this observation's scope, not necessarily the entire repository.
+    pub fn is_clean(&self) -> bool {
+        self.paths.is_empty()
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GitBranch {
+    pub reference: String,
+    pub oid: String,
+    pub current: bool,
+    pub upstream: Option<String>,
+    pub symbolic_target: Option<String>,
+    pub remote: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GitWorktree {
+    pub path: PathBuf,
+    pub head: Option<String>,
+    pub branch: Option<String>,
+    pub main: bool,
+    pub bare: bool,
+    pub detached: bool,
+    /// Some("") represents a lock with no reason.
+    pub locked: Option<String>,
+    pub prunable: Option<String>,
+    pub exists: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GitRemote {
+    pub name: String,
+    /// Configured URLs, before insteadOf rewriting; credentials may be present.
+    /// Consumers must not log these values indiscriminately.
+    pub fetch_urls: Vec<String>,
+    /// Falls back to fetch_urls when pushurl is absent.
+    pub push_urls: Vec<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum GitWorktreeCheckout {
+    ExistingBranch {
+        name: String,
+    },
+    NewBranch {
+        name: String,
+        start_point: Option<String>,
+    },
+    Detached {
+        start_point: Option<String>,
+    },
+}
+
+/// No raw Git arguments, implicit network access, force/reset-hard/clean,
+/// discard, commit or push operation is exposed by this first controller.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum GitMutation {
+    /// Explicit changed files only; rename pairs are staged together.
+    Stage {
+        paths: Vec<GitPath>,
+    },
+    /// Leaves worktree bytes untouched, including in an unborn repository.
+    Unstage {
+        paths: Vec<GitPath>,
+    },
+    CreateBranch {
+        name: String,
+        start_point: Option<String>,
+    },
+    SwitchBranch {
+        name: String,
+    },
+    AddWorktree {
+        path: PathBuf,
+        checkout: GitWorktreeCheckout,
+    },
+    MoveWorktree {
+        path: PathBuf,
+        destination: PathBuf,
+    },
+    RemoveWorktree {
+        path: PathBuf,
+    },
+    LockWorktree {
+        path: PathBuf,
+        reason: Option<String>,
+    },
+    UnlockWorktree {
+        path: PathBuf,
+    },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GitMutationReceipt {
+    pub service: ServiceId,
+    pub workspace: WorkspaceKey,
+    pub repository: GitRepository,
+    /// Invalidates earlier observations. Refresh separately after success.
+    pub revision: u64,
+}

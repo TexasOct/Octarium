@@ -5,6 +5,7 @@ use minipi_pi as pi;
 pub mod app;
 pub mod backend;
 pub mod files;
+pub mod git;
 pub mod instrumentation;
 pub mod persistence;
 pub mod sessions;

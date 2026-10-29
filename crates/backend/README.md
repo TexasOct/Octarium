@@ -10,7 +10,7 @@ private implementation paths are navigation targets, not cross-crate APIs.
 | Entry | Purpose |
 | --- | --- |
 | [Cargo.toml](Cargo.toml) | `minipi-backend`, headless dependencies and `test-support` feature |
-| [src/lib.rs](src/lib.rs) | Public app/backend/files/persistence/sessions/settings/terminal/workspaces facades |
+| [src/lib.rs](src/lib.rs) | Public app/backend/files/git/persistence/sessions/settings/terminal/workspaces facades |
 | [backend facade](src/backend.rs) | LocalBackend handle and mutable worker composition behind `minipi_api::Backend` |
 
 ## Construction and host ownership
@@ -22,6 +22,11 @@ private implementation paths are navigation targets, not cross-crate APIs.
 | [binding](src/app/backend_host/binding.rs), [runtime_dependencies](src/app/backend_host/runtime_dependencies.rs) | Staged host replacement/recovery and lazy injected adapter/offline reader | [Host binding](../../docs/spec/workspace/workspace-switch-contract.md#headless-workspace-host-binding-after-independent-repair-pass), [runtime composition](../../docs/spec/architecture/runtime-dependency-composition-contract.md) |
 | [owner](src/app/backend_host/owner.rs), [execution](src/app/backend_host/execution.rs) | Application-owned workspace slots and shared execution admission | [Workspace policy/status](../../docs/spec/workspace/workspace-switch-contract.md) |
 | [execution_reservations](src/app/execution_reservations.rs) | Separate reservation seam; its source explicitly records that RuntimeService start/send paths are not wired to it | [Ownership boundaries](../../docs/spec/architecture/directory-structure.md) |
+
+`LocalBackendOwner::project_settings_reader` exposes the captured session-free SDK
+reader restricted to registered project roots. Call it off the foreground thread;
+it does not acquire a workspace slot, construct a runtime, or register a session.
+The UI/desktop caller owns asynchronous request/page identity and publication.
 
 ## Typed Backend
 
@@ -40,7 +45,7 @@ These children are private to that implementation.
 | [inspection](src/backend/inspection.rs), [child_history](src/backend/child_history.rs), [watch](src/backend/child_history/watch.rs) | Hidden subagent inspection, read-only child history and native change invalidation. Withdrawn captures are retained under identity de-duplication, 8-per-parent/256-global count limits and a 64 MiB estimated-byte budget that evicts oldest-first | [Subagent observation](../../docs/spec/sessions/subagent-observation-contract.md) |
 | [preparation_admission](src/backend/preparation_admission.rs), [release](src/backend/release.rs) | Bounded preparation admission, exact captured authority and retained release progress | [Exact release](../../docs/spec/workspace/workspace-switch-contract.md) |
 | [retirement](src/backend/retirement.rs), [idle](src/backend/idle.rs) | Admission fencing, terminal handoff and injected idle-retirement seam | [Current continuation/lifetime scope](../../docs/spec/sessions/legacy-session-continuation-contract.md) |
-| [native_commands](src/backend/native_commands.rs) | Exact-lease manual compaction and original completion custody | [Pi RPC](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
+| [native_commands](src/backend/native_commands.rs) | Typed Pi RPC manual compact on the exact lease, with original completion and deadline custody | [Manual compaction](../../docs/spec/architecture/pi-rpc-gui-contract.md#manual-compaction) |
 
 ## Retained session state and runtime
 
@@ -58,6 +63,7 @@ These children are private to that implementation.
 | --- | --- | --- |
 | [files facade](src/files.rs), [service](src/files/service.rs), [api](src/files/api.rs) | Containment, canonical identity, staged writes and API result generations | [Filesystem boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [image snapshots](src/files/service/image.rs) | Verified bounded raster byte reads and format routing; no image decoding or GPUI dependency | [File authority](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
+| [structure watch](src/files/watch.rs) | Native structural invalidations, bounded mailbox/debounce/retry and asynchronous native cleanup; notifications never grant read authority | [Filesystem boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [file resource](src/files/resource.rs), [tree](src/files/tree.rs), [editor I/O](src/files/editor/io.rs) | Retained text/readonly image policy, lazy tree state and background I/O tokens | [Workspace close](../../docs/spec/workspace/workspace-switch-contract.md), [syntax preferences](../../docs/spec/ui/syntax-resource-binding-contract.md) |
 | [persistence facade](src/persistence.rs), [schema](src/persistence/schema.rs), [store](src/persistence/store.rs), [validation](src/persistence/validation.rs) | Legacy v3 metadata values, atomic store and validation retained alongside split storage | [Persistence boundary](../../docs/spec/workspace/client-preference-persistence-contract.md) |
 | [activation](src/persistence/activation.rs), [migration](src/persistence/migration.rs), [backend_state](src/persistence/backend_state.rs), [client_state](src/persistence/client_state.rs) | Validated split generations and publication; registry/client ownership separation | [Activated preferences](../../docs/spec/workspace/client-preference-persistence-contract.md) |
@@ -68,6 +74,39 @@ These children are private to that implementation.
 | [settings](src/settings.rs), [locale](src/settings/locale.rs), [os_locale](src/settings/os_locale.rs) | Preference/OS locale resolution policy | [Locale boundary](../../docs/spec/sessions/session-stream-controls-contract.md) |
 | [terminal](src/terminal.rs), [environment](src/terminal/environment.rs) | Retained PTY process/I/O ownership and login environment | [Terminal tabs](../../docs/spec/workspace/workspace-dock-snapshot-contract.md#terminal-tabs-and-retained-ptys) |
 
+`StructureWatch` is an owned, active-tree-only service. Its worker uses the
+existing `notify = 7.0.0`; `take_changes` only drains memory. FSEvents and Windows
+subscribe recursively at the canonical pinned project root without a user-space
+full-tree walk; inotify/kqueue register only root and UI-requested expanded
+directories without walking descendants. Contained aliases deduplicate by canonical
+target; escaping targets are rejected. Scope replacement is memory-only; new
+registrations publish a reconciliation barrier. Registration and recovery are
+background I/O. A coalesced publication wake replaces consumer polling timers.
+Events coalesce in a fixed 80 ms window; >256 dirty paths collapse to one rescan
+signal. Renames/removals reconcile cached UI branches, not the entire project.
+Three retry delays are bounded; unsupported/failed monitoring never becomes a
+filesystem polling loop. Drop revokes callback authority immediately and wakes
+the worker to dispose native subscriptions asynchronously. On slow filesystems,
+an already-running listing/syscall may finish after Drop; no closed mailbox or
+new tree can adopt it. Full behavior/lifecycle limits are documented by the
+[Files owner](../ui-files/README.md#active-project-structure-monitoring).
+
+## Git controller
+
+[GitController](src/git.rs) is a blocking, headless local service over installed
+Git, using neutral [API values](../api/src/git.rs). See the
+[controller contract and usage](docs/git-controller.md) for scope, worker ownership,
+capabilities, safe mutations and error handling. It is not yet wired into
+`Backend::command/query`, snapshot subscriptions or a UI refresh scheduler.
+
+| Source | Responsibility |
+| --- | --- |
+| [git facade](src/git.rs) | Canonical workspace/repository binding, observation incarnation/revision and Busy admission |
+| [process](src/git/process.rs) | Argument-array subprocesses, deadline/cancel/output bounds and Unix process-group cleanup |
+| [parse](src/git/parse.rs) | Porcelain v2/NUL status, worktree and config parsing; byte-preserving paths |
+| [mutation](src/git/mutation.rs) | Explicit file stage/unstage, branch create/switch, safe linked-worktree CRUD and locks |
+| [public tests](tests/git_controller.rs), [parser tests](src/git/tests.rs) | Isolated real repositories, containment, unusual paths, conflicts, process controls and no-fetch reads |
+
 ## Tests and scoped checks
 
 | Entry | Coverage route |
@@ -77,20 +116,24 @@ These children are private to that implementation.
 | [inspection tests](src/backend/tests/inspection.rs), [watch tests](src/backend/child_history/watch/tests.rs), [retention tests](src/backend/child_history/tests.rs) | Composed observation routes, watcher invalidation/failure controls and retained-capture eviction |
 | [runtime service tests](src/sessions/service/tests.rs), [resource tests](src/sessions/resource/tests.rs) | Scheduling/adapter controls and pure retained-state trees |
 | [host tests](src/app/backend_host/tests.rs), [binding](src/app/backend_host/binding/tests.rs), [owner](src/app/backend_host/owner/tests.rs), [services](src/app/services/tests.rs) | Actual construction, replacement, ownership and captured dependency policy |
-| [file service tests](src/files/service/tests.rs), [resource tests](src/files/resource/tests.rs), [file API tests](src/files/api/tests.rs) | Filesystem safety, retained file policy and typed adaptation |
+| [file service tests](src/files/service/tests.rs), [resource tests](src/files/resource/tests.rs), [file API tests](src/files/api/tests.rs), [watch tests](src/files/watch/tests.rs) | Filesystem safety, retained policy, typed adaptation, real create/delete/rename/deep events, bounded errors and worker retirement |
 | [persistence tests](src/persistence/tests.rs), [client writer](src/persistence/client_store/tests.rs), [coordinator](src/persistence/coordinator/tests.rs) | Split migration, durable writes, validation and shared coordination |
 | [dock tests](src/workspaces/dock/tests.rs), [registry API tests](src/workspaces/api/tests.rs), [terminal tests](src/terminal/tests.rs) | Restoration, durable registry operations and headless PTY lifecycle |
 
 Commands below scope the [root README](../../README.md) gates to this package:
 
 ```sh
-cargo check -p minipi-backend --all-targets --locked --offline -j1
-cargo clippy -p minipi-backend --all-targets --all-features --locked --offline -j1 -- -D warnings
-cargo test -p minipi-backend --all-targets --locked --offline -j1 -- --test-threads=1
+cargo check -p minipi-backend --all-targets --locked --offline
+cargo clippy -p minipi-backend --all-targets --all-features --locked --offline -- -D warnings
+cargo test -p minipi-backend --all-targets --locked --offline -- --test-threads=1
 ```
 
+For Git, use
+`cargo test -p minipi-backend --test git_controller --locked --offline -- --test-threads=1`
+and `cargo test -p minipi-backend --lib git::tests --locked --offline -- --test-threads=1`.
+
 For the typed worker branch, use
-`cargo test -p minipi-backend --lib backend::tests --locked --offline -j1 -- --test-threads=1`.
+`cargo test -p minipi-backend --lib backend::tests --locked --offline -- --test-threads=1`.
 Choose the owning module filter for narrower work; follow the root README for
 formatting and combined gates. Offline commands require the locked cache.
 
@@ -129,7 +172,7 @@ direct local synthetic application keeps its original distinct admission rules.
 `instrumentation/tests.rs`, `backend/tests/logging.rs`, physical-save and writer
 retirement tests cover privacy, quiet INFO, actual EOF/stdout routes, stale/cancel,
 late results and bounded capture. Catalog detail gaps are explicit in the
-[coverage matrix](../../docs/plans/unified-client-logging/instrumentation.md#12-current-r7-branch-reconciliation--review-pending).
+[coverage matrix](../../.archive/unified-client-logging/instrumentation.md#12-current-r7-branch-reconciliation--review-pending).
 
 Milestone-B instrumentation keeps original completion timing and a shared once-attempt
 marker together, marks known preexecution/preflight no-effect outcomes, and preserves

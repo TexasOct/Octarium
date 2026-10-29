@@ -1,0 +1,298 @@
+use minipi_api::{
+    error::ErrorCode,
+    git::{GitChange, GitMutation},
+};
+use minipi_backend::git::GitCancellation;
+
+use super::support::{Repository, controller, git, path};
+
+#[test]
+fn observes_overlapping_layers_and_reads_leave_index_and_refs_unchanged() {
+    let repo = Repository::committed();
+    repo.write("tracked.txt", "staged\n");
+    git(&repo.root, &["add", "tracked.txt"]);
+    repo.write("tracked.txt", "unstaged\n");
+    repo.write("untracked \n\t雪.txt", "new\n");
+    repo.write(".gitignore", "ignored\n");
+    repo.write("ignored", "not a change\n");
+    let index = std::fs::read(repo.root.join(".git/index")).unwrap();
+    let refs = git(&repo.root, &["show-ref"]);
+    let controller = repo.controller();
+    let snapshot = controller.observe(&GitCancellation::default()).unwrap();
+    assert_eq!(snapshot.workspace, *controller.workspace());
+    assert_eq!(snapshot.repository.worktree_root, repo.root);
+    assert_eq!(snapshot.value.status.head.branch.as_deref(), Some("main"));
+    let entry = snapshot
+        .value
+        .status
+        .paths
+        .iter()
+        .find(|entry| entry.path == path("tracked.txt"))
+        .unwrap();
+    assert_eq!(entry.index, GitChange::Modified);
+    assert_eq!(entry.worktree, GitChange::Modified);
+    assert!(
+        snapshot
+            .value
+            .status
+            .paths
+            .iter()
+            .any(|entry| entry.path == path("untracked \n\t雪.txt"))
+    );
+    assert!(
+        !snapshot
+            .value
+            .status
+            .paths
+            .iter()
+            .any(|entry| entry.path == path("ignored"))
+    );
+    assert_eq!(snapshot.value.branches.len(), 1);
+    assert_eq!(snapshot.value.worktrees.len(), 1);
+    assert!(snapshot.value.remotes.is_empty());
+    assert_eq!(std::fs::read(repo.root.join(".git/index")).unwrap(), index);
+    assert_eq!(git(&repo.root, &["show-ref"]), refs);
+    assert!(
+        controller
+            .status(&GitCancellation::default())
+            .unwrap()
+            .revision
+            > snapshot.revision
+    );
+}
+
+#[test]
+fn unborn_stage_and_unstage_preserve_working_bytes_and_handle_literal_paths() {
+    let repo = Repository::new();
+    let names = ["-option", ":(glob)*.txt", "line\n雪.txt"];
+    for name in names {
+        repo.write(name, "unsaved on disk\n");
+    }
+    let controller = repo.controller();
+    let initial = controller.status(&GitCancellation::default()).unwrap();
+    assert!(initial.value.head.oid.is_none());
+    assert_eq!(initial.value.head.branch.as_deref(), Some("main"));
+    let paths: Vec<_> = names.into_iter().map(path).collect();
+    repo.mutate(
+        &controller,
+        GitMutation::Stage {
+            paths: paths.clone(),
+        },
+    );
+    assert!(
+        controller
+            .status(&GitCancellation::default())
+            .unwrap()
+            .value
+            .paths
+            .iter()
+            .all(|entry| entry.index == GitChange::Added)
+    );
+    repo.mutate(&controller, GitMutation::Unstage { paths });
+    assert!(git(&repo.root, &["ls-files", "-z"]).is_empty());
+    for name in names {
+        assert_eq!(
+            std::fs::read_to_string(repo.root.join(name)).unwrap(),
+            "unsaved on disk\n"
+        );
+    }
+}
+
+#[test]
+fn tracked_stage_unstage_rename_and_delete_are_separate_from_disk_state() {
+    let repo = Repository::committed();
+    let controller = repo.controller();
+    repo.write("tracked.txt", "changed\n");
+    repo.mutate(
+        &controller,
+        GitMutation::Stage {
+            paths: vec![path("tracked.txt")],
+        },
+    );
+    let staged = controller
+        .status(&GitCancellation::default())
+        .unwrap()
+        .value;
+    assert_eq!(staged.paths[0].index, GitChange::Modified);
+    assert_eq!(staged.paths[0].worktree, GitChange::Unchanged);
+    repo.mutate(
+        &controller,
+        GitMutation::Unstage {
+            paths: vec![path("tracked.txt")],
+        },
+    );
+    assert_eq!(git(&repo.root, &["show", ":tracked.txt"]), b"base\n");
+    assert_eq!(
+        std::fs::read(repo.root.join("tracked.txt")).unwrap(),
+        b"changed\n"
+    );
+    // Start a fresh rename from the original bytes.
+    repo.write("tracked.txt", "base\n");
+    git(&repo.root, &["mv", "tracked.txt", "renamed \n.txt"]);
+    let status = controller
+        .status(&GitCancellation::default())
+        .unwrap()
+        .value;
+    assert_eq!(status.paths[0].path, path("renamed \n.txt"));
+    assert_eq!(status.paths[0].original_path, Some(path("tracked.txt")));
+    assert_eq!(status.paths[0].index, GitChange::Renamed);
+    repo.write("renamed \n.txt", "base\nx\n");
+    repo.mutate(
+        &controller,
+        GitMutation::Stage {
+            paths: vec![path("renamed \n.txt")],
+        },
+    );
+    assert_eq!(git(&repo.root, &["show", ":renamed \n.txt"]), b"base\nx\n");
+    repo.mutate(
+        &controller,
+        GitMutation::Unstage {
+            paths: vec![path("renamed \n.txt")],
+        },
+    );
+    assert!(repo.root.join("renamed \n.txt").exists());
+    let status = controller
+        .status(&GitCancellation::default())
+        .unwrap()
+        .value;
+    assert!(
+        status
+            .paths
+            .iter()
+            .any(|entry| entry.path == path("tracked.txt") && entry.worktree == GitChange::Deleted)
+    );
+}
+
+#[test]
+fn subtree_observation_keeps_repository_metadata_but_rejects_outside_mutations() {
+    let repo = Repository::committed();
+    repo.write("sub/inside.txt", "inside");
+    repo.write("outside.txt", "outside");
+    let controller = controller(&repo.root.join("sub"));
+    let status = controller.status(&GitCancellation::default()).unwrap();
+    assert_eq!(status.value.head.branch.as_deref(), Some("main"));
+    assert_eq!(status.value.paths.len(), 1);
+    assert_eq!(status.value.paths[0].path, path("sub/inside.txt"));
+    assert_eq!(
+        controller
+            .mutate(
+                GitMutation::Stage {
+                    paths: vec![path("outside.txt")]
+                },
+                &GitCancellation::default()
+            )
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidInput
+    );
+    repo.mutate(
+        &controller,
+        GitMutation::Stage {
+            paths: vec![path("sub/inside.txt")],
+        },
+    );
+    assert_eq!(git(&repo.root, &["ls-files", "outside.txt"]), b"");
+}
+
+#[test]
+fn remote_query_preserves_multiple_urls_and_does_not_fetch() {
+    let repo = Repository::committed();
+    git(
+        &repo.root,
+        &[
+            "config",
+            "--add",
+            "remote.origin.url",
+            "https://example.invalid/one",
+        ],
+    );
+    git(
+        &repo.root,
+        &[
+            "config",
+            "--add",
+            "remote.origin.url",
+            "ssh://example.invalid/two",
+        ],
+    );
+    git(
+        &repo.root,
+        &[
+            "config",
+            "--add",
+            "remote.origin.pushurl",
+            "ssh://example.invalid/push",
+        ],
+    );
+    git(
+        &repo.root,
+        &["config", "remote.other.url", "../local-other"],
+    );
+    git(
+        &repo.root,
+        &[
+            "config",
+            "remote.empty.fetch",
+            "+refs/heads/*:refs/remotes/empty/*",
+        ],
+    );
+    let controller = repo.controller();
+    let remotes = controller
+        .remotes(&GitCancellation::default())
+        .unwrap()
+        .value;
+    assert_eq!(remotes.len(), 3);
+    let origin = remotes
+        .iter()
+        .find(|remote| remote.name == "origin")
+        .unwrap();
+    assert_eq!(
+        origin.fetch_urls,
+        ["https://example.invalid/one", "ssh://example.invalid/two"]
+    );
+    assert_eq!(origin.push_urls, ["ssh://example.invalid/push"]);
+    let other = remotes
+        .iter()
+        .find(|remote| remote.name == "other")
+        .unwrap();
+    assert_eq!(other.push_urls, other.fetch_urls);
+    assert!(!repo.root.join(".git/FETCH_HEAD").exists());
+}
+
+#[test]
+fn conflict_dimensions_are_not_flattened() {
+    let repo = Repository::committed();
+    git(&repo.root, &["switch", "-c", "other"]);
+    repo.write("tracked.txt", "other\n");
+    git(&repo.root, &["commit", "-am", "other"]);
+    git(&repo.root, &["switch", "main"]);
+    repo.write("tracked.txt", "main\n");
+    git(&repo.root, &["commit", "-am", "main"]);
+    let output = std::process::Command::new("git")
+        .current_dir(&repo.root)
+        .args(["merge", "other"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let status = repo
+        .controller()
+        .status(&GitCancellation::default())
+        .unwrap()
+        .value;
+    assert!(status.paths[0].conflicted);
+    assert_eq!(status.paths[0].index, GitChange::Unmerged);
+}
+
+#[test]
+fn escaping_paths_are_rejected_at_the_api_boundary() {
+    assert!(minipi_api::git::GitPath::new(Vec::new()).is_err());
+    for bytes in [b"../x".as_slice(), b"/absolute", b"a//b", b"a\0b", b"a/./b"] {
+        assert!(minipi_api::git::GitPath::new(bytes.to_vec()).is_err());
+    }
+    assert_eq!(
+        minipi_api::git::GitPath::new(b"bad-\xff".to_vec())
+            .unwrap()
+            .as_bytes(),
+        b"bad-\xff"
+    );
+}
