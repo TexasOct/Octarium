@@ -11,9 +11,16 @@
         <title>MiniPi · Quiet 工作区</title>
         <link rel="stylesheet" href="quiet.css" />
         <link rel="stylesheet" href="quiet-results.css" />
+        <link rel="stylesheet" href="quiet-planner.css" />
+        <link rel="stylesheet" href="quiet-calendar.css" />
         <script src="information-bodies.js" defer></script>
         <script src="information-fixtures.js" defer></script>
         <script src="quiet-groups.js" defer></script>
+        <script src="quiet-import.js" defer></script>
+        <script src="quiet-schedule.js" defer></script>
+        <script src="quiet-report.js" defer></script>
+        <script src="quiet-calendar.js" defer></script>
+        <script src="quiet-planner.js" defer></script>
         <script src="quiet-workspace.js" defer></script>
     </head>
     <body>
@@ -74,7 +81,7 @@
                     aria-label="项目与工作区"
                 >
                     <div class="nav-heading">
-                        <span>工作空间</span
+                        <span id="nav-heading-label">工作空间</span
                         ><button
                             class="icon-button"
                             id="new-project"
@@ -82,12 +89,20 @@
                         >
                             <span data-icon="plus"></span>
                         </button>
+                        <button class="icon-button" id="plan-search-session" aria-label="搜索会话…" title="搜索会话 · ⌘ / Ctrl K" hidden><span data-icon="search"></span></button>
+                        <button class="icon-button" id="plan-import" aria-label="导入事项…" title="导入事项…" hidden><span data-icon="import"></span></button>
+                        <button class="icon-button" id="plan-add" aria-label="新建事项…" title="新建事项…" hidden><span data-icon="plus"></span></button>
+                    </div>
+                    <div class="nav-mode" role="group" aria-label="工作空间组织方式">
+                        <button id="nav-projects" aria-pressed="true">项目</button>
+                        <button id="nav-plan" aria-pressed="false">规划</button>
                     </div>
                     <button class="search-button" id="search-open">
                         <span data-icon="search"></span><span>搜索会话</span
                         ><kbd>⌘ K</kbd>
                     </button>
                     <div class="projects" id="project-list"></div>
+                    <section id="planner" class="planner" aria-label="事项规划预览" hidden></section>
                     <div class="nav-footer">
                         <button id="settings-open">
                             <span data-icon="settings"></span>设置<span

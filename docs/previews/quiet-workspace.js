@@ -29,6 +29,14 @@
     settings:
       "m9 3 6 0 1 3 3 1 2 5-2 5-3 1-1 3H9l-1-3-3-1-2-5 2-5 3-1ZM12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z",
     chevron: "m9 5 7 7-7 7",
+    "chevron-left": "m15 5-7 7 7 7",
+    calendar: "M4 5h16v16H4ZM4 10h16M8 3v4M16 3v4",
+    expand: "M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7",
+    import: "M12 3v12m-4-4 4 4 4-4M5 16v5h14v-5",
+    report: "M6 3h8l4 4v14H6ZM14 3v5h4M9 17v-3M12 17v-6M15 17v-4",
+    edit: "m16 3 5 5-12 12H4v-5ZM14 5l5 5",
+    open: "M14 3h7v7M21 3l-9 9M10 5H5v14h14v-5",
+    undo: "M3 10h11a6 6 0 0 1 0 12M3 10l5-5M3 10l5 5",
     "arrow-up": "M12 19V5m-6 6 6-6 6 6",
     paperclip: "m8 13 7-7a3 3 0 0 1 4 4l-9 9a5 5 0 0 1-7-7l9-9m-5 12 8-8",
     copy: "M9 8h11v13H9ZM5 16H3V3h12v2",
@@ -61,7 +69,7 @@
     const node = el("button", glyph ? "icon" : "", glyph ? undefined : label);
     node.type = "button";
     node.setAttribute("aria-label", label);
-    if (glyph) node.append(icon(glyph));
+    if (glyph) { node.append(icon(glyph)); node.title = label; }
     node.addEventListener("click", action);
     return node;
   }
@@ -751,6 +759,34 @@
     $(`#workspace-${id}`)?.focus();
     announce("已切换工作区，草稿和阅读位置分别保留。");
   }
+  // Shared preview creation boundary. Creation never changes the active space;
+  // navigation may open it explicitly, while planning only associates its id.
+  function createWorkspace({ projectId, projectName = "", name }) {
+    name = name.trim();
+    projectName = projectName.trim();
+    if (!name || name.length > 60) throw new Error("工作区名称需为 1–60 个字符。");
+    let project = projects.find((entry) => entry.id === projectId);
+    if (!projectId) {
+      if (!projectName || projectName.length > 60) throw new Error("项目名称需为 1–60 个字符。");
+      if (projects.some((entry) => entry.name.toLocaleLowerCase() === projectName.toLocaleLowerCase())) throw new Error("已有同名项目，请选择该项目。");
+    } else if (!project) throw new Error("所选项目已不可用，请重新选择。");
+    if (project?.workspaces.some((space) => space.name.toLocaleLowerCase() === name.toLocaleLowerCase())) throw new Error("该项目已有同名工作区，请直接选择或修改名称。");
+    if (!project) {
+      project = { id: `project-${++serial}`, name: projectName, open: true, workspaces: [] };
+      projects.push(project);
+    }
+    const workspace = { id: `space-${++serial}`, name };
+    project.open = true;
+    project.workspaces.push(workspace);
+    spaces.set(workspace.id, {
+      groups: [0, 1].map(() => {
+        const tab = makeTab(`new-${++serial}`, "新会话", "chat");
+        return { active: tab.id, tabs: [tab] };
+      }),
+    });
+    renderNavigation();
+    return { ...workspace, projectId: project.id, project: project.name };
+  }
   function renderNavigation() {
     const focusedId = $("#project-list").contains(document.activeElement)
       ? document.activeElement.id
@@ -772,16 +808,13 @@
         toggle,
         button(`在 ${project.name} 新建工作区…`, "plus", () =>
           nameDialog("新建工作区", "工作区名称", (name) => {
-            const id = `space-${++serial}`;
-            project.open = true;
-            project.workspaces.push({ id, name });
-            spaces.set(id, {
-              groups: [0, 1].map(() => {
-                const tab = makeTab(`new-${++serial}`, "新会话", "chat");
-                return { active: tab.id, tabs: [tab] };
-              }),
-            });
-            switchSpace(id);
+            try {
+              const workspace = createWorkspace({ projectId: project.id, name });
+              switchSpace(workspace.id);
+            } catch (error) {
+              announce(error.message);
+              return false;
+            }
           }),
         ),
       );
@@ -808,6 +841,7 @@
     $("#workspace-name").textContent = project.workspaces.find(
       (w) => w.id === currentSpace,
     ).name;
+    if (planner && navigationMode === "plan") planner.render();
     if (focusedId) document.getElementById(focusedId)?.focus();
   }
   function paintComposer(p) {
@@ -1032,17 +1066,29 @@
   for (const tab of $$("[data-inspector]"))
     tab.addEventListener("click", () => showInspector(tab.dataset.inspector));
   tabKeyNavigation($$("[data-inspector]"), (tab) => tab.click());
-  let modalReturn;
-  function openModal(title, body) {
-    modalReturn = document.activeElement;
+  let modalReturn, modalCancel;
+  function openModal(title, body, options = {}) {
+    // Replacing a detail with its editor keeps the original outside trigger.
+    if (!$("#modal").open) modalReturn = document.activeElement;
+    modalCancel = options.onCancel || null;
+    $("#modal").classList.toggle("calendar-dialog", options.layout === "calendar");
     $("#modal-title").textContent = title;
     $("#modal-body").replaceChildren(body);
-    $("#modal").showModal();
-    ($("#modal-body input") || $("#modal-close")).focus();
+    if (!$("#modal").open) $("#modal").showModal();
+    const firstField = $$("input, select, textarea", $("#modal-body")).find((node) => !node.disabled && node.getClientRects().length);
+    (firstField || $("#modal-close")).focus();
   }
   $("#modal-close").addEventListener("click", () => $("#modal").close());
+  $("#modal").addEventListener("cancel", (event) => {
+    if (modalCancel) { event.preventDefault(); modalCancel(); }
+  });
   $("#modal").addEventListener("close", () => {
-    if (modalReturn?.isConnected) modalReturn.focus();
+    modalCancel = null;
+    $("#modal").classList.remove("calendar-dialog");
+    const replacement = modalReturn?.id ? document.getElementById(modalReturn.id) : null;
+    if (modalReturn?.isConnected && modalReturn.getClientRects().length) modalReturn.focus();
+    else if (replacement?.getClientRects().length) replacement.focus();
+    else if (navigationMode === "plan") planner.focusSelection();
     else $("#toggle-nav").focus();
   });
   function nameDialog(title, label, onCommit) {
@@ -1063,7 +1109,7 @@
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       if (!input.value.trim()) return;
-      onCommit(input.value.trim());
+      if (onCommit(input.value.trim()) === false) return;
       $("#modal").close();
     });
     openModal(title, form);
@@ -1224,6 +1270,48 @@
     openModal("设置", body);
   }
   $("#settings-open").addEventListener("click", settingsDialog);
+  let navigationMode = params.get("nav") === "plan" ? "plan" : "projects";
+  let planner = window.QuietPlanner.create({
+    host: $("#planner"), el, button, icon, openModal,
+    workspaces: () => projects.flatMap((project) => project.workspaces.map((space) => ({ ...space, projectId: project.id, project: project.name }))),
+    projects: () => projects.map(({ id, name }) => ({ id, name })),
+    createWorkspace,
+    openWorkspace: switchSpace,
+    onViewChange: () => updateNavigationUrl(),
+  });
+  function updateNavigationUrl() {
+    // file:// may disallow replaceState. The preview still works without it.
+    try {
+      const url = new URL(location.href);
+      url.searchParams.set("nav", navigationMode);
+      url.searchParams.set("view", planner.view());
+      history.replaceState(null, "", url);
+    } catch {}
+  }
+  function setNavigationMode(mode) {
+    navigationMode = mode;
+    document.documentElement.dataset.navigation = mode;
+    $("#project-list").hidden = mode === "plan";
+    $("#planner").hidden = mode !== "plan";
+    $("#new-project").hidden = mode === "plan";
+    $("#plan-add").hidden = mode !== "plan";
+    $("#plan-import").hidden = mode !== "plan";
+    $("#plan-search-session").hidden = mode !== "plan";
+    $("#search-open").hidden = mode === "plan";
+    $("#nav-heading-label").textContent = mode === "plan" ? "规划" : "工作空间";
+    $("#nav-projects").setAttribute("aria-pressed", String(mode === "projects"));
+    $("#nav-plan").setAttribute("aria-pressed", String(mode === "plan"));
+    $("#navigation").setAttribute("aria-label", mode === "plan" ? "任务规划与工作区" : "项目与工作区");
+    $("#toggle-nav").setAttribute("aria-label", $("#navigation").hidden ? "显示工作空间导航" : "隐藏工作空间导航");
+    if (mode === "plan") planner.render();
+    updateNavigationUrl();
+    syncLayout();
+  }
+  $("#plan-search-session").addEventListener("click", searchDialog);
+  $("#plan-add").addEventListener("click", () => planner.addTask());
+  $("#plan-import").addEventListener("click", () => planner.importItems());
+  $("#nav-projects").addEventListener("click", () => setNavigationMode("projects"));
+  $("#nav-plan").addEventListener("click", () => setNavigationMode("plan"));
   let split = 50;
   function syncLayout() {
     const layout = $("#pane-layout"),
@@ -1274,7 +1362,7 @@
     $("#toggle-nav").setAttribute("aria-expanded", String(!nav.hidden));
     $("#toggle-nav").setAttribute(
       "aria-label",
-      nav.hidden ? "显示项目导航" : "隐藏项目导航",
+      nav.hidden ? "显示工作空间导航" : "隐藏工作空间导航",
     );
     syncLayout();
   });
@@ -1338,6 +1426,7 @@
   renderNavigation();
   renderPane(0);
   renderPane(1);
+  setNavigationMode(navigationMode);
   applyAppearance();
   syncLayout();
 })();
