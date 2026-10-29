@@ -351,6 +351,34 @@ fn reference_label_ast_boundaries_mixed_nested_reference_link(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+fn selected_inline_code_stays_visible_in_literal_paragraphs_and_headings(cx: &mut TestAppContext) {
+    let source = "prefix `code` <b>raw</b> suffix";
+    let (fixture, cx) = setup(cx, source, true);
+    for appearance in [
+        crate::theme::AppearancePreference::Light,
+        crate::theme::AppearancePreference::Dark,
+    ] {
+        cx.update(|window, cx| {
+            crate::theme::apply_theme(crate::theme::ThemePreset::Teal, appearance, window, cx)
+        });
+        for source in [source, "## prefix `code` <b>raw</b> suffix"] {
+            replace(&fixture, source, cx);
+            let observed = painted(source).pop().expect("mapped literal flow");
+            let code = range(&observed.layout.text(), "code");
+            assert_eq!(copy_range(&observed, code.clone(), cx), "`code`");
+            cx.update(|window, cx| {
+                super::super::selection_tests::assert_code_selection_visible(
+                    &observed.layout,
+                    code,
+                    window,
+                    cx,
+                )
+            });
+        }
+    }
+}
+
+#[gpui_kit::test]
 fn literal_flow_keeps_glyphs_styles_links_and_exact_range_copy(cx: &mut TestAppContext) {
     let source = "normal **strong** *emphasis* `code` [web](https://literal.example) <b>raw</b> and <em>中文</em> \\*escaped\\* &amp; end";
     let (fixture, cx) = setup(cx, source, true);

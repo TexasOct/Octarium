@@ -10,7 +10,7 @@ use gpui_kit::{
         TextSelectionRegistration, TextView, TextViewStyle, markdown_ast::Node,
     },
     canvas,
-    component::{IconName, StyledExt as _, WindowExt as _},
+    component::{StyledExt as _, WindowExt as _},
     div, px, rems, size,
 };
 
@@ -24,6 +24,10 @@ mod html_literals;
 mod images;
 mod mapped_view;
 mod references;
+mod selection_bridge;
+#[cfg(test)]
+mod selection_tests;
+mod table_copy;
 #[cfg(test)]
 mod tests;
 mod text_layout;
@@ -296,17 +300,11 @@ fn activate_target_with_file_host(
                                         }
                                     })
                             }))
-                            .child(
-                                minipi_component::controls::button("markdown-copy-target")
-                                    .compact()
-                                    .icon(IconName::Copy)
-                                    .tooltip(target.clone())
-                                    .on_click(move |_, _, cx| {
-                                        cx.write_to_clipboard(ClipboardItem::new_string(
-                                            copy.to_string(),
-                                        ));
-                                    }),
-                            ),
+                            .child(minipi_component::clipboard::CopyButton::new(
+                                "markdown-copy-target",
+                                Some(copy),
+                                target.clone(),
+                            )),
                     )
             });
         }
@@ -730,6 +728,7 @@ struct MarkdownRenderContext {
     fragments: FragmentCache,
     file_host: Option<FileOpenHost>,
     anchors: Option<anchors::Anchors>,
+    selection_owner: Option<selection_bridge::SelectionOwner>,
 }
 
 /// The outer registry owns the shared id-less registry. Its nested renderers
@@ -846,18 +845,13 @@ fn render_list(
                     offset,
                     heading,
                 } => {
-                    let view = styled_rich_text(
-                        TextView::markdown(
-                            format!("list-content-{offset}"),
-                            context.fragments.fragment(source, &context.definitions),
-                        ),
-                        &context.tokens,
-                        context.mono.clone(),
-                        context.typography,
-                    );
-                    let view = match nested {
-                        Some(nested) => view.markdown_extensions(nested.clone()),
-                        None => view,
+                    let fragment = context.fragments.fragment(source, &context.definitions);
+                    let view = FragmentView {
+                        id: format!("list-content-{offset}"),
+                        fragment,
+                        context: context.clone(),
+                        source_range: *offset..*offset + source.len(),
+                        extensions: nested.cloned(),
                     };
                     let anchor = context.anchors.clone().filter(|_| *heading);
                     let offset = *offset;
@@ -871,7 +865,7 @@ fn render_list(
                                 anchor.prepaint(offset, bounds, cx);
                             }
                         })
-                        .child(view.file_host(context.file_host.clone()))
+                        .child(view)
                         .into_any_element()
                 }
                 ListChild::List(items) => div()
@@ -1306,6 +1300,7 @@ fn rich_text(
         fragments: FragmentCache::default(),
         file_host: None,
         anchors: None,
+        selection_owner: None,
     };
     let extensions = document_extensions(
         None,
@@ -1337,6 +1332,7 @@ fn configured_extensions_with_reference_targets(
         fragments: FragmentCache::default(),
         file_host: None,
         anchors: None,
+        selection_owner: None,
     };
     document_extensions(
         id,
@@ -1587,6 +1583,62 @@ impl DocumentState {
     }
 }
 
+/// Managed list fragments retain the stock renderer, including table layout,
+/// but can intercept a table-local range Copy using that fragment's source map.
+#[derive(IntoElement)]
+struct FragmentView {
+    id: String,
+    fragment: SharedString,
+    source_range: std::ops::Range<usize>,
+    context: MarkdownRenderContext,
+    extensions: Option<MarkdownExtensions>,
+}
+impl RenderOnce for FragmentView {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let owner = self.context.selection_owner.clone();
+        let color = self.context.tokens.primary.alpha(0.22);
+        let applied =
+            window.use_keyed_state(format!("{}-inherited-selection", self.id), cx, |_, _| None);
+        let initial = self.fragment.clone();
+        let state = window.use_keyed_state(self.id.clone(), cx, move |_, cx| {
+            gpui_kit::base::TextViewState::markdown(&initial, cx)
+        });
+        state.update(cx, |view, cx| view.set_text(&self.fragment, cx));
+        let mut view = styled_rich_text(
+            TextView::new(&state),
+            &self.context.tokens,
+            self.context.mono,
+            self.context.typography,
+        )
+        .file_host(self.context.file_host);
+        if let Some(extensions) = self.extensions {
+            view = view.markdown_extensions(extensions);
+        }
+        let bridged = selection_bridge::Bridge::new(
+            view,
+            owner,
+            self.source_range,
+            state.clone(),
+            applied,
+            color,
+        );
+        div()
+            .min_w_0()
+            .w_full()
+            .capture_action(move |action: &gpui_kit::base::input::Copy, window, cx| {
+                if table_copy::copy(&state, &self.fragment, window, cx) {
+                    return;
+                }
+                if state.read(cx).selected_source_range().is_some() {
+                    copy_selection(action, window, cx);
+                } else {
+                    cx.propagate();
+                }
+            })
+            .child(bridged)
+    }
+}
+
 /// One top-level block group of a large document. Rendered only while it is
 /// near the viewport; otherwise the container keeps its last measured height.
 #[derive(IntoElement)]
@@ -1606,12 +1658,18 @@ impl RenderOnce for ChunkView {
             gpui_kit::base::TextViewState::markdown(&fragment, cx)
         });
         state.update(cx, |view, cx| view.set_text(&self.fragment, cx));
+        let mut context = self.context.clone();
+        context.selection_owner = Some(selection_bridge::SelectionOwner {
+            view: state.downgrade(),
+            document_all: context.selection_owner.and_then(|owner| owner.document_all),
+        });
         let extensions = document_extensions(
             Some(self.extensions_id.clone()),
             false,
             self.revision,
-            &self.context,
+            &context,
         );
+        let copy_source = self.fragment.clone();
         div()
             .id(id)
             .test_support()
@@ -1620,7 +1678,19 @@ impl RenderOnce for ChunkView {
             .min_w_0()
             .w_full()
             .text_color(self.context.tokens.on_surface)
-            .capture_action(copy_selection)
+            .capture_action({
+                let state = state.clone();
+                move |action: &gpui_kit::base::input::Copy, window, cx| {
+                    if table_copy::copy(&state, &copy_source, window, cx) {
+                        return;
+                    }
+                    if state.read(cx).selected_source_range().is_some() {
+                        copy_selection(action, window, cx);
+                    } else {
+                        cx.propagate();
+                    }
+                }
+            })
             .child(
                 styled_rich_text(
                     TextView::new(&state),
@@ -1770,6 +1840,10 @@ impl RenderOnce for MarkdownView {
         };
         let revision = definitions_revision(&definitions);
         let context = MarkdownRenderContext {
+            selection_owner: Some(selection_bridge::SelectionOwner {
+                view: view.downgrade(),
+                document_all: None,
+            }),
             prepared: self.prepared.clone(),
             #[cfg(test)]
             owner: self.id.clone(),
@@ -1794,15 +1868,25 @@ impl RenderOnce for MarkdownView {
             .min_w_0()
             .w_full()
             .text_color(self.tokens.on_surface)
-            // Base's TextView Copy handler trims payload whitespace. Capture
-            // it before that handler so source bytes survive Copy unchanged.
-            .capture_action(copy_selection);
+            // Chunk owners intercept table-local Copy before this fallback.
+            .on_action(copy_selection);
         if !chunked {
             // One nested registry per document/frame. Every list item and
             // heading reuses it instead of rebuilding the parser config.
             let extensions =
                 document_extensions(Some(self.id.clone()), self.literal, revision, &context);
+            let copy_view = view.clone();
             return root
+                .capture_action(move |action: &gpui_kit::base::input::Copy, window, cx| {
+                    if table_copy::copy(&copy_view, &self.source, window, cx) {
+                        return;
+                    }
+                    if copy_view.read(cx).selected_source_range().is_some() {
+                        copy_selection(action, window, cx);
+                    } else {
+                        cx.propagate();
+                    }
+                })
                 .capture_action(move |_: &gpui_kit::base::input::SelectAll, window, cx| {
                     gpui_kit::base::TextSelection::clear(window, cx);
                     let focus = select_view.read(cx).focus_handle().clone();
@@ -1835,6 +1919,10 @@ impl RenderOnce for MarkdownView {
             }
             state.select_all.clone()
         });
+        let mut context = context;
+        if let Some(owner) = &mut context.selection_owner {
+            owner.document_all = hidden.clone();
+        }
         let layout = state.read_with(cx, |state, _| state.layout.clone());
         // The first chunk keeps the document's own observation ids so existing
         // heading/code selectors stay stable; later chunks are namespaced.

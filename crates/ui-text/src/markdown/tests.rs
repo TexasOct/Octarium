@@ -16,6 +16,8 @@ use super::{LinkPolicy, has_markdown_structure, link_policy};
 
 const TEXT_BACKGROUND: u32 = 0x20f0b0;
 
+mod selection_lists;
+mod table_copy;
 mod table_graphemes;
 
 struct Harness {

@@ -691,8 +691,8 @@ impl Element for MappedText {
     }
     fn paint(
         &mut self,
-        id: Option<&GlobalElementId>,
-        inspector: Option<&InspectorElementId>,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         _: &mut (),
         hitbox: &mut Hitbox,
@@ -711,11 +711,17 @@ impl Element for MappedText {
             )],
             cx,
         );
+        // Opaque inline-code backgrounds belong below selection, glyphs above.
+        // StyledText::paint combines both passes and would hide selected code.
+        layout
+            .paint_background(window, cx)
+            .expect("prepainted Markdown background");
         for range in selected.ranges().iter().flatten() {
             paint_selection(&layout, range.clone(), self.color, window);
         }
-        self.styled
-            .paint(id, inspector, bounds, &mut (), &mut (), window, cx);
+        layout
+            .paint_foreground(window, cx)
+            .expect("prepainted Markdown foreground");
         #[cfg(test)]
         tests::record(
             self.state.clone(),

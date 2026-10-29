@@ -3,7 +3,8 @@
 use std::{cell::RefCell, rc::Rc};
 
 use gpui_kit::{
-    App, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
+    App, ClipboardItem, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
+    Styled as _,
     base::{TextSelection, TextSelectionHandle, TextSelectionRun, input::SelectAll},
     div,
 };
@@ -65,6 +66,15 @@ pub(super) fn scope(
         .w_full()
         .track_focus(&focus)
         .key_context(RETAINED_TEXT_CONTEXT)
+        // A rich-text ancestor's bubble Copy trims whitespace. This leaf owns
+        // the source selection, so capture first and preserve its exact bytes.
+        .capture_action(|_: &gpui_kit::base::input::Copy, window, cx| {
+            let text = TextSelection::selected_text(window, cx);
+            if !text.is_empty() {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                cx.stop_propagation();
+            }
+        })
         .capture_action(move |_: &SelectAll, window, cx| {
             TextSelection::clear(window, cx);
             handle.set_local_selection(true, cx);

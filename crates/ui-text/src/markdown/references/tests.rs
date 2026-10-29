@@ -189,6 +189,38 @@ fn copy_all(h: &Entity<Harness>, cx: &mut VisualTestContext) -> String {
     copied(cx)
 }
 
+#[gpui_kit::test]
+fn selected_inline_code_stays_visible_in_reference_paragraphs_and_headings(
+    cx: &mut TestAppContext,
+) {
+    let source = "prefix `code` [link][r] suffix\n\n[r]: https://reference.example";
+    let (fixture, cx) = setup(cx, source, true);
+    for appearance in [
+        crate::theme::AppearancePreference::Light,
+        crate::theme::AppearancePreference::Dark,
+    ] {
+        cx.update(|window, cx| {
+            crate::theme::apply_theme(crate::theme::ThemePreset::Teal, appearance, window, cx)
+        });
+        for source in [source.to_owned(), format!("## {source}")] {
+            replace(&fixture, &source, cx);
+            let observed = painted_text("prefix code link suffix");
+            let (start, end) = range_points(&observed, 7..11);
+            cx.update(|window, cx| window.drag(start, end, cx));
+            draw(cx);
+            assert_eq!(copied(cx), "`code`");
+            cx.update(|window, cx| {
+                markdown::selection_tests::assert_code_selection_visible(
+                    &observed.layout,
+                    7..11,
+                    window,
+                    cx,
+                )
+            });
+        }
+    }
+}
+
 #[test]
 fn definitions_keep_maintained_identifiers_first_targets_titles_and_nested_definitions() {
     let source = "[link][ MIX\n ED ]\n\n[mix\ted]: <https://first.example/a?x=1&amp;y=2> \"Title &amp; 中文\"\n[MIX ED]: https://second.example\n\n> [nested]: mailto:person@example.com\n\n```text\n[ignored]: https://ignored.example\n```";

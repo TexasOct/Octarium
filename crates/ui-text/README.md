@@ -24,6 +24,8 @@ selection/Copy, chunk layout, text containment or Files preview anchors.
 | [viewport](src/retained_text/viewport.rs), [index](src/retained_text/viewport/index.rs) | Complete shaped selection geometry, constraint caching and current-mask glyph painting | [Text/source geometry](../../docs/spec/ui/markdown-rendering-contract.md) |
 | [markdown.rs](src/markdown.rs), [updates](src/markdown/updates.rs) | Retained rich renderer, cumulative source/definition freshness, shared and preview render entrypoints | [Markdown contract](../../docs/spec/ui/markdown-rendering-contract.md) |
 | [references](src/markdown/references.rs), [flow](src/markdown/references/flow.rs) | Whole-document typed definitions and source-mapped reference blocks | [Reference compensation](../../docs/spec/ui/markdown-rendering-contract.md#application-owned-document-reference-compensation) |
+| [selection_bridge](src/markdown/selection_bridge.rs) | Paint-only inheritance for fully covered list text; source/range selection remains with its original participant | [Source identity](../../docs/spec/ui/markdown-rendering-contract.md) |
+| [table_copy](src/markdown/table_copy.rs) | Table-local drag and word-selection Copy over stock rendering/source mapping; document/source Copy stays exact | [Source identity](../../docs/spec/ui/markdown-rendering-contract.md) |
 | [html_literals](src/markdown/html_literals.rs), [mapped_view](src/markdown/mapped_view.rs) | Scoped literal fallback and shared mapped selection/Copy actions | [Public extension boundary](../../docs/spec/ui/markdown-rendering-contract.md#pinned-registry-markdown-extension-boundary) |
 | [chunk_layout](src/markdown/chunk_layout.rs), [text_layout](src/markdown/text_layout.rs) | Layout-keyed chunk measurements/estimates and observation of actual width/typography | [Styling/geometry](../../docs/spec/ui/markdown-rendering-contract.md#styling-and-geometry) |
 | [file_targets](src/markdown/file_targets.rs), [anchors](src/markdown/anchors.rs) | Typed local targets, host callbacks, AST heading destinations and document-scoped navigation | [File opening](../../docs/spec/ui/markdown-rendering-contract.md#stream-file-opening-host) and [preview anchors](../../docs/spec/ui/markdown-rendering-contract.md#markdown-file-preview-navigation) |
@@ -63,6 +65,8 @@ scopes. No syntax resource discovery, file I/O or network work is added here.
 - [Markdown tests](src/markdown/tests.rs),
   [reference tests](src/markdown/references/tests.rs),
   [HTML literal tests](src/markdown/html_literals/tests.rs)
+  [list selection paint tests](src/markdown/tests/selection_lists.rs),
+  [table range/word Copy tests](src/markdown/tests/table_copy.rs)
   and [update tests](src/markdown/updates/tests.rs) cover
   rendered structure, exact source Copy and cumulative/definition changes.
 - [Rendered anchor tests](src/markdown/anchors/tests/rendered.rs)
@@ -79,8 +83,8 @@ scopes. No syntax resource discovery, file I/O or network work is added here.
 The [root README](../../README.md) is command authority:
 
 ```sh
-cargo check -p minipi-ui-text --all-targets --locked --offline -j1
-cargo test -p minipi-ui-text --lib --locked --offline -j1 -- --test-threads=1
+cargo check -p minipi-ui-text --all-targets --locked --offline
+cargo test -p minipi-ui-text --lib --locked --offline -- --test-threads=1
 ```
 
 Historical Markdown receipts apply to their recorded source only. Current preview

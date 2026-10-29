@@ -53,6 +53,7 @@ mod retry;
 mod row_layout;
 mod scroll_layout;
 mod settings;
+mod split_copy;
 mod stream_adapters;
 mod stream_projection;
 mod text_layout;
