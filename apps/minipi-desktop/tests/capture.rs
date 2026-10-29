@@ -123,10 +123,16 @@ fn original_nonempty_scoped_discovery_partitions_catalog_and_restores_prior_hist
     }
     let path = root.join("metadata.json");
     UiMetadataStore::new(path.clone()).save(&state).unwrap();
-    let resources = LocalStartup(AppServices::from_config(StartupConfig {
-        metadata_path: path.clone(),
-        session_root_override: Some(sessions.clone()),
-    }))
+    let resources = LocalStartup(AppServices::from_config(
+        StartupConfig {
+            metadata_path: path.clone(),
+            session_root_override: Some(sessions.clone()),
+        },
+        minipi_backend::app::RuntimeDependencies::from_registration(
+            minipi_pi::agent::registration(),
+        )
+        .unwrap(),
+    ))
     .resolve(6);
     let initial = resources.metadata.restored_workspace(&workspace).unwrap();
     assert_eq!(
@@ -251,10 +257,16 @@ fn canonical_registered_capture_persists_geometry_to_original_generation() {
     let dock = serde_json::from_value(serde_json::to_value(&snapshot.dock).unwrap()).unwrap();
     state.snapshots.insert(workspace.clone(), snapshot);
     UiMetadataStore::new(path.clone()).save(&state).unwrap();
-    let resources = LocalStartup(AppServices::from_config(StartupConfig {
-        metadata_path: path.clone(),
-        session_root_override: None,
-    }))
+    let resources = LocalStartup(AppServices::from_config(
+        StartupConfig {
+            metadata_path: path.clone(),
+            session_root_override: None,
+        },
+        minipi_backend::app::RuntimeDependencies::from_registration(
+            minipi_pi::agent::registration(),
+        )
+        .unwrap(),
+    ))
     .resolve(5);
     assert_eq!(
         resources.metadata.workspaces().navigation.workspace_order,

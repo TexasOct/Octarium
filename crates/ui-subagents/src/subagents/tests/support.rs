@@ -154,9 +154,9 @@ pub(super) fn setup(
             ]
         })).unwrap();
         source.update(cx, |authority| {
-            authority.apply_pi_event(PiEvent::Subagents(SubagentEvent::Snapshot(Some(
+            authority.apply_session_event((PiEvent::Subagents(SubagentEvent::Snapshot(Some(
                 Box::new(snapshot),
-            ))));
+            )))).into());
         });
         let resource = source.resource();
         let surface = cx.new(|cx| {

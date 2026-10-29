@@ -71,16 +71,16 @@ fn long_model_and_factual_context_keep_toolbar_lanes_inside_both_appearances(
 ) {
     let (mut source, resource, panel, cx) = super::setup_source(cx, 0);
     let name = "A long model name with extended capabilities and a shared provider identity";
-    source.resource.settings.local = Some(crate::pi::protocol::decode_selection(
+    source.resource.settings.local = Some(crate::panel::tests::decode_agent_selection(
         serde_json::json!({
             "sessionId":"session-probe",
             "model":{"provider":"alpha","id":"shared","name":name,"reasoning":true,"contextWindow":100000},
             "thinkingLevel":"xhigh"
         })
     ).unwrap());
-    source.resource.settings.levels = vec![crate::pi::protocol::ThinkingLevel::Xhigh];
+    source.resource.settings.levels = vec![minipi_agent::ThinkingLevel::Xhigh];
     source.resource.settings.levels_model = Some(
-        crate::pi::protocol::decode_model(
+        crate::panel::tests::decode_agent_model(
             serde_json::json!({"provider":"alpha","id":"shared","name":name,"reasoning":true}),
         )
         .unwrap()

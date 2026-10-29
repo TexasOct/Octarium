@@ -13,6 +13,46 @@ pub struct HistoryBatch {
     pub leaf_id: Option<String>,
 }
 
+impl HistoryBatch {
+    /// Select exact active ancestry, rejecting duplicate IDs and cycles. An
+    /// omitted ancestor ends a bounded prefix; an unknown leaf selects no rows.
+    pub fn child_ancestry(&self) -> Result<Self, String> {
+        let mut entries = std::collections::HashMap::new();
+        for entry in &self.entries {
+            if matches!(entry.kind, SessionEntryKind::SessionHeader) {
+                continue;
+            }
+            let id = entry
+                .meta
+                .id
+                .as_ref()
+                .filter(|id| !id.is_empty())
+                .ok_or("missing child entry ID")?;
+            if entries.insert(id, entry).is_some() {
+                return Err("duplicate child entry ID".into());
+            }
+        }
+        let mut selected = Vec::new();
+        let mut visited = std::collections::HashSet::new();
+        let mut current = self.leaf_id.as_ref();
+        while let Some(id) = current {
+            if !visited.insert(id) {
+                return Err("child ancestry cycle".into());
+            }
+            let Some(entry) = entries.get(id) else {
+                break;
+            };
+            selected.push((*entry).clone());
+            current = entry.meta.parent_id.as_ref();
+        }
+        selected.reverse();
+        Ok(Self {
+            entries: selected,
+            leaf_id: self.leaf_id.clone(),
+        })
+    }
+}
+
 /// Shared original entry bytes and identity; snapshots never duplicate its JSON tree.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EntryMeta(Arc<EntryMetadata>);

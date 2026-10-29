@@ -41,6 +41,8 @@ impl Render for Host {
 }
 #[gpui_kit::test]
 fn original_native_factory_directory_and_painted_input_preserve_crlf(cx: &mut TestAppContext) {
+    // The native directory watcher wakes the UI task from an OS thread.
+    cx.executor().allow_parking();
     cx.update(gpui_kit::init);
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
@@ -75,10 +77,16 @@ fn original_native_factory_directory_and_painted_input_preserve_crlf(cx: &mut Te
     );
     let path = root.join("metadata.json");
     UiMetadataStore::new(path.clone()).save(&state).unwrap();
-    let resources = LocalStartup(AppServices::from_config(StartupConfig {
-        metadata_path: path,
-        session_root_override: None,
-    }))
+    let resources = LocalStartup(AppServices::from_config(
+        StartupConfig {
+            metadata_path: path,
+            session_root_override: None,
+        },
+        minipi_backend::app::RuntimeDependencies::from_registration(
+            minipi_pi::agent::registration(),
+        )
+        .unwrap(),
+    ))
     .resolve(9);
     let key = resources.selected.as_ref().unwrap().workspace.clone();
     let native = NativeStartupResources::new(resources);

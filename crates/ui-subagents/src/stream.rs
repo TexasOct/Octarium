@@ -218,6 +218,7 @@ pub(crate) fn live_messages(inspection: &ObservationInspection) -> Vec<Inspectio
             })
         })
         .map(|message| InspectionMessage {
+            normalized: message.normalized.clone(),
             raw_message: message.raw_message.clone(),
             tool_event: message.tool_event.clone(),
             tool_call_id: message.tool_call_id.clone(),
@@ -505,6 +506,7 @@ mod evidence_tests {
 
     fn message(text: &str) -> InspectionMessage {
         InspectionMessage {
+            normalized: None,
             raw_message: None,
             tool_event: None,
             tool_call_id: None,

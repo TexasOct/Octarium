@@ -66,21 +66,21 @@ fn prompt_template_submission_labels_both_live_and_persisted_user_rows() {
     resource.cache_prompt_commands(["trellis-start".to_owned()]);
     resource.note_command_submission(7, "trellis-start");
 
-    resource.route_runtime_event(pi_event("command-live", 1, user_end(BODY)));
+    resource.route_runtime_event((pi_event("command-live", 1, user_end(BODY))).into());
     assert_eq!(
         user_commands(&resource),
         vec![Some("/trellis-start".into())]
     );
 
     // The persisted entry replaces the live row and keeps the label.
-    resource.route_runtime_event(pi_event("command-live", 1, user_entry("e1", BODY)));
+    resource.route_runtime_event((pi_event("command-live", 1, user_entry("e1", BODY))).into());
     assert_eq!(
         user_commands(&resource),
         vec![Some("/trellis-start".into())]
     );
 
     // One submission owes exactly one message.
-    resource.route_runtime_event(pi_event("command-live", 1, user_end("plain question")));
+    resource.route_runtime_event((pi_event("command-live", 1, user_end("plain question"))).into());
     assert_eq!(
         user_commands(&resource),
         vec![Some("/trellis-start".into()), None]
@@ -93,17 +93,15 @@ fn extension_and_literal_commands_never_borrow_or_duplicate_a_label() {
     resource.cache_prompt_commands(["trellis-start".to_owned()]);
     // Extension commands execute without a user message and are not templates.
     resource.note_command_submission(1, "subagents");
-    resource.route_runtime_event(pi_event("command-guard", 1, user_end("plain question")));
+    resource.route_runtime_event((pi_event("command-guard", 1, user_end("plain question"))).into());
     assert_eq!(user_commands(&resource), vec![None]);
 
     // Unknown commands pass through literally, so the row already shows them.
     resource.note_command_submission(2, "trellis-start");
-    resource.route_runtime_event(pi_event(
-        "command-guard",
-        1,
-        user_end("/trellis-start please run"),
-    ));
-    resource.route_runtime_event(pi_event("command-guard", 1, user_end("next question")));
+    resource.route_runtime_event(
+        (pi_event("command-guard", 1, user_end("/trellis-start please run"))).into(),
+    );
+    resource.route_runtime_event((pi_event("command-guard", 1, user_end("next question"))).into());
     assert_eq!(user_commands(&resource), vec![None, None, None]);
 }
 
@@ -115,11 +113,9 @@ fn withdrawn_submission_does_not_label_a_later_message() {
     resource.withdraw_command_submission(1);
     resource.note_command_submission(2, "trellis-finish");
 
-    resource.route_runtime_event(pi_event(
-        "command-withdraw",
-        1,
-        user_end("# Finish Work\n\nWrap up."),
-    ));
+    resource.route_runtime_event(
+        (pi_event("command-withdraw", 1, user_end("# Finish Work\n\nWrap up."))).into(),
+    );
     assert_eq!(
         user_commands(&resource),
         vec![Some("/trellis-finish".into())]
@@ -132,7 +128,7 @@ fn replayed_history_restores_paired_labels_without_consuming_new_submissions() {
     let mut resource = attached("command-replay");
     resource.cache_prompt_commands(["trellis-start".to_owned()]);
     resource.note_command_submission(1, "trellis-start");
-    resource.route_runtime_event(pi_event("command-replay", 1, user_end(BODY)));
+    resource.route_runtime_event((pi_event("command-replay", 1, user_end(BODY))).into());
     assert_eq!(
         user_commands(&resource),
         vec![Some("/trellis-start".into())]
@@ -178,11 +174,14 @@ fn replayed_history_restores_paired_labels_without_consuming_new_submissions() {
     );
 
     // The owed submission still labels the next live message, not the replay.
-    resource.route_runtime_event(pi_event(
-        "command-replay",
-        1,
-        user_end("# Start Session\n\nSecond run."),
-    ));
+    resource.route_runtime_event(
+        (pi_event(
+            "command-replay",
+            1,
+            user_end("# Start Session\n\nSecond run."),
+        ))
+        .into(),
+    );
     assert_eq!(
         user_commands(&resource),
         vec![

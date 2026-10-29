@@ -7,7 +7,7 @@ fn event(source: &mut PresentationSource, value: serde_json::Value) {
     else {
         panic!("event")
     };
-    source.resource.apply_pi_event(*event);
+    source.resource.apply_session_event((*event).into());
 }
 fn compact_key(panel: &Entity<SessionPanel>, cx: &mut VisualTestContext) -> String {
     panel.read_with(cx, |panel,_| panel.transcript.presentation.borrow().rows.iter().find_map(|row| {

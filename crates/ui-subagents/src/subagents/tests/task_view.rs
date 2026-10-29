@@ -189,11 +189,14 @@ fn inspector_disconnected_and_last_known_running_steps_do_not_animate(cx: &mut T
     // Keep a structural root so the inspector also shows a descendant step.
     snapshot.roots[0].state = minipi_domain::session::subagents::SubagentState::Complete;
     source.update(cx, |resource| {
-        resource.apply_pi_event(PiEvent::Subagents(SubagentEvent::Observation(
-            minipi_domain::session::subagents::observation::ObservationEvent::Snapshot(Some(
-                Box::new(snapshot),
-            )),
-        )));
+        resource.apply_session_event(
+            (PiEvent::Subagents(SubagentEvent::Observation(
+                minipi_domain::session::subagents::observation::ObservationEvent::Snapshot(Some(
+                    Box::new(snapshot),
+                )),
+            )))
+            .into(),
+        );
     });
     draw(cx);
     toggle_tree(cx);
@@ -321,6 +324,12 @@ fn preview_task_cards_show_real_duration_origin_and_child_model_without_fake_rol
         .unwrap()
         .meta
         .raw["message"]["usage"]["input"] = json!(2400);
+    // A new producer capture is normalized by Pi before UI adoption.
+    let history = next.history.as_ref().unwrap();
+    next.history = Some(crate::pi::history::entry::decode_history_batch(json!({
+        "leafId": history.leaf_id,
+        "entries": history.entries.iter().map(|entry| entry.meta.raw.clone()).collect::<Vec<_>>(),
+    })));
     emit(&mut source, next, cx);
     for locale in [
         minipi_domain::settings::locale::SupportedLocale::EnUs,

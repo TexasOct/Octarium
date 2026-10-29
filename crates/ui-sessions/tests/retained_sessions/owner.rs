@@ -1,5 +1,5 @@
 use std::{
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -24,39 +24,39 @@ struct Trace {
 }
 pub struct Runtime(Arc<Mutex<Trace>>);
 impl RuntimeAdapter for Runtime {
-    fn status(&self, _: &SessionId) -> minipi_pi::runtime::RuntimeStatus {
-        minipi_pi::runtime::RuntimeStatus::NotRunning
+    fn status(&self, _: &SessionId) -> minipi_agent::AgentStatus {
+        minipi_agent::AgentStatus::NotRunning
     }
-    fn start_selected(
+    fn start(
         &mut self,
-        _: SessionId,
-        _: &Path,
-        _: &Path,
-        _: Option<&Path>,
-        _: &minipi_pi::history::saved::RecordedSelection,
-    ) -> anyhow::Result<u64> {
+        _request: minipi_agent::AgentLaunchRequest,
+    ) -> Result<u64, minipi_agent::AgentStartError> {
         self.0.lock().unwrap().starts += 1;
         panic!("opening a fresh retained view must not start a runtime")
     }
-    fn send_command(
+    fn send(
         &mut self,
         _: &SessionId,
-        command: serde_json::Value,
-    ) -> Result<String, minipi_pi::runtime::RuntimeCommandError> {
-        self.0.lock().unwrap().commands.push(command);
+        command: minipi_agent::SessionIntent,
+    ) -> Result<minipi_agent::Receipt, minipi_agent::AgentCommandError> {
+        self.0
+            .lock()
+            .unwrap()
+            .commands
+            .push(minipi_pi::agent::runtime::encode_intent(command)?);
         panic!("no-prompt retained view must not dispatch transport commands")
     }
     fn extension_response_typed(
         &mut self,
         _: &SessionId,
-        _: minipi_pi::protocol::ExtensionUiResponse,
-    ) -> Result<(), minipi_pi::runtime::RuntimeCommandError> {
+        _: minipi_agent::ExtensionReply,
+    ) -> Result<(), minipi_agent::AgentCommandError> {
         panic!("no extension request was issued")
     }
-    fn stop(&mut self, _: &SessionId, _: Duration) -> minipi_pi::runtime::RuntimeStopOutcome {
+    fn stop(&mut self, _: &SessionId, _: Duration) -> minipi_agent::AgentStopOutcome {
         panic!("no runtime was attached")
     }
-    fn poll(&mut self) -> Vec<minipi_pi::runtime::RuntimeEvent> {
+    fn poll(&mut self) -> Vec<minipi_agent::AgentEnvelope> {
         vec![]
     }
 }
@@ -107,11 +107,12 @@ impl Fixture {
             workspace: workspace_id,
         };
         let trace = Arc::new(Mutex::new(Trace::default()));
-        let runtime = RuntimeService::with_runtime(
+        let runtime = RuntimeService::with_catalog_runtime(
             allocate_service_id(backend_id.clone()),
             Runtime(trace.clone()),
             WorkerSpawner::threaded(),
             sessions,
+            std::sync::Arc::new(minipi_pi::agent::catalog::PiCatalog::default()),
         );
         let files = FileServiceAdapter::new(
             WorkspaceService::for_workspace(project.id.as_path(), workspace.workspace.clone())

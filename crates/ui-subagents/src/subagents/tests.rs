@@ -27,10 +27,10 @@ fn reply(request: &SubagentInspectRequest, task: &str) -> SubagentInspection {
 }
 fn emit(source: &mut SessionSource, inspection: SubagentInspection, cx: &mut VisualTestContext) {
     source.update(cx, |authority| {
-        authority.apply_pi_event(PiEvent::Subagents(SubagentEvent::Inspection(Some(
-            Box::new(inspection),
-        ))));
-        authority.apply_pi_event(PiEvent::Subagents(SubagentEvent::Inspection(None)));
+        authority.apply_session_event(
+            (PiEvent::Subagents(SubagentEvent::Inspection(Some(Box::new(inspection))))).into(),
+        );
+        authority.apply_session_event((PiEvent::Subagents(SubagentEvent::Inspection(None))).into());
     });
     draw(cx);
 }
@@ -165,7 +165,7 @@ fn status_retraction_cancels_pending_inspection_and_rejects_late_reply(cx: &mut 
     draw(cx);
     let request = requests.borrow()[0].clone();
     source.update(cx, |authority| {
-        authority.apply_pi_event(PiEvent::Subagents(SubagentEvent::Snapshot(None)));
+        authority.apply_session_event((PiEvent::Subagents(SubagentEvent::Snapshot(None))).into());
     });
     draw(cx);
     assert!(surface.read_with(cx, |surface, _| surface.request.is_none()
@@ -445,9 +445,12 @@ fn select_observation_phase(
         });
     });
     source.update(cx, |authority| {
-        authority.apply_pi_event(PiEvent::Subagents(SubagentEvent::Observation(
-            ObservationEvent::Snapshot(Some(Box::new(support::snapshot("negative-ui-phase", 1)))),
-        )));
+        authority.apply_session_event(
+            (PiEvent::Subagents(SubagentEvent::Observation(ObservationEvent::Snapshot(
+                Some(Box::new(support::snapshot("negative-ui-phase", 1))),
+            ))))
+            .into(),
+        );
     });
     draw(cx);
     let row = surface.read_with(cx, |surface, _| {

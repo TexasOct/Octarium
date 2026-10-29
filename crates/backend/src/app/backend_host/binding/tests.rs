@@ -954,10 +954,10 @@ fn hold_actual_candidates(f: &mut Fixture) -> HeldCandidates {
                 )
             },
             Arc::new(|_| {
-                Ok(crate::pi::offline::OfflineSettings {
+                Ok(minipi_agent::ModelCatalog {
                     models: vec![],
                     capabilities: vec![],
-                    default: crate::pi::offline::OfflineDefault {
+                    default: minipi_agent::ModelDefaults {
                         model: None,
                         thinking: None,
                     },
@@ -1146,7 +1146,12 @@ fn publication_deadline_attempt() -> bool {
 #[test]
 fn rework_recovery_helper_rejects_ineligible_target_without_repeated_successor_issuance() {
     let mut f = fixture(true);
-    let (trace, release) = inject(&mut f);
+    // Establish the publication failure before testing recovery eligibility.
+    // Held-poll Busy behavior has its own explicitly controlled tests.
+    let (trace, release) = inject_with_executor(
+        &mut f,
+        crate::sessions::service::WorkerSpawner::new(|job| job()),
+    );
     drop(release);
     attach(&mut f.host, &f.a, "ineligible-helper-recovery");
     let (failed, root) = actual_publication_failure(&mut f);
@@ -1252,7 +1257,13 @@ fn fixture(selected: bool) -> Fixture {
         backend: adopted.backend_id.clone(),
         workspace: WorkspaceId::parse("b").unwrap(),
     };
-    let host = LocalBackendHost::open(&metadata, &drafts, selected.then(|| a.clone())).unwrap();
+    let host = LocalBackendHost::open(
+        &metadata,
+        &drafts,
+        selected.then(|| a.clone()),
+        crate::app::RuntimeDependencies::default(),
+    )
+    .unwrap();
     Fixture {
         _dir: dir,
         metadata,
@@ -1744,43 +1755,48 @@ struct ControlledRuntime {
     trace: Arc<std::sync::Mutex<RuntimeTrace>>,
     stop_gate: Arc<std::sync::Mutex<Option<mpsc::Receiver<()>>>>,
 }
-impl crate::sessions::service::RuntimeAdapter for ControlledRuntime {
-    fn reserve_queue_response_custody(
-        &mut self,
-        id: &crate::domain::SessionId,
-        generation: u64,
-    ) -> bool {
+impl minipi_agent::QueueCustody for ControlledRuntime {
+    fn reserve(&mut self, id: &crate::domain::SessionId, generation: u64) -> bool {
         // responses remains owned across removal from generations; poll takes
         // its original frames. No native join/drain proof is simulated here.
         self.trace.lock().unwrap().generations.get(id) == Some(&generation)
     }
-    fn status(&self, id: &crate::domain::SessionId) -> crate::pi::runtime::RuntimeStatus {
+    fn drained(&mut self, _: &crate::domain::SessionId, _: u64) -> bool {
+        false // This fixture supplies no physical producer join/drain proof.
+    }
+    fn release(&mut self, _: &crate::domain::SessionId, _: u64) {}
+}
+
+impl crate::sessions::service::RuntimeAdapter for ControlledRuntime {
+    fn queue_custody(&mut self) -> Option<&mut dyn minipi_agent::QueueCustody> {
+        Some(self)
+    }
+    fn status(&self, id: &crate::domain::SessionId) -> crate::runtime::RuntimeStatus {
         self.trace.lock().unwrap().generations.get(id).map_or(
-            crate::pi::runtime::RuntimeStatus::NotRunning,
-            |generation| crate::pi::runtime::RuntimeStatus::Running {
+            crate::runtime::RuntimeStatus::NotRunning,
+            |generation| crate::runtime::RuntimeStatus::Running {
                 generation: *generation,
             },
         )
     }
-    fn start_selected(
+    fn start(
         &mut self,
-        id: crate::domain::SessionId,
-        _: &Path,
-        _: &Path,
-        _: Option<&Path>,
-        _: &crate::pi::history::saved::RecordedSelection,
-    ) -> anyhow::Result<u64> {
+        request: minipi_agent::AgentLaunchRequest,
+    ) -> Result<u64, minipi_agent::AgentStartError> {
+        let id = request.session;
         let mut trace = self.trace.lock().unwrap();
         trace.starts += 1;
         let generation = trace.starts as u64;
         trace.generations.insert(id, generation);
         Ok(generation)
     }
-    fn send_command(
+    fn send(
         &mut self,
         session: &crate::domain::SessionId,
-        command: serde_json::Value,
-    ) -> Result<String, crate::pi::runtime::RuntimeCommandError> {
+        command: minipi_agent::SessionIntent,
+    ) -> Result<minipi_agent::Receipt, crate::runtime::RuntimeCommandError> {
+        let command = crate::pi::agent::runtime::encode_intent(command)?;
+
         let mut trace = self.trace.lock().unwrap();
         trace.sends += 1;
         let request = format!("controlled-{}", trace.sends);
@@ -1810,20 +1826,20 @@ session_id: session.clone(),
         trace
             .commands
             .push((session.clone(), request.clone(), command));
-        Ok(request)
+        Ok(minipi_agent::Receipt::new(request))
     }
     fn extension_response_typed(
         &mut self,
         _: &crate::domain::SessionId,
-        _: crate::pi::protocol::ExtensionUiResponse,
-    ) -> Result<(), crate::pi::runtime::RuntimeCommandError> {
+        _: minipi_agent::ExtensionReply,
+    ) -> Result<(), crate::runtime::RuntimeCommandError> {
         unreachable!("no extension injection");
     }
     fn stop(
         &mut self,
         id: &crate::domain::SessionId,
         _: Duration,
-    ) -> crate::pi::runtime::RuntimeStopOutcome {
+    ) -> crate::runtime::RuntimeStopOutcome {
         {
             self.trace.lock().unwrap().stops += 1;
         }
@@ -1836,34 +1852,37 @@ session_id: session.clone(),
             .get(id)
             .expect("actual controlled runtime generation");
         if trace.fail_stop {
-            crate::pi::runtime::RuntimeStopOutcome::TimedOut {
+            crate::runtime::RuntimeStopOutcome::TimedOut {
                 session_id: id.clone(),
                 generation,
             }
         } else {
             trace.generations.remove(id);
-            crate::pi::runtime::RuntimeStopOutcome::Stopped {
+            crate::runtime::RuntimeStopOutcome::Stopped {
                 session_id: id.clone(),
                 generation,
                 code: Some(0),
             }
         }
     }
-    fn poll(&mut self) -> Vec<crate::pi::runtime::RuntimeEvent> {
-        let hold = self.trace.lock().unwrap().hold_poll;
-        if hold && let Some(gate) = self.stop_gate.lock().unwrap().take() {
-            self.trace.lock().unwrap().poll_started = true;
-            let _ = gate.recv();
-        }
-        let panic = {
-            let mut trace = self.trace.lock().unwrap();
-            if trace.panic_poll {
-                trace.panicked_poll = true;
+    fn poll(&mut self) -> Vec<crate::runtime::RuntimeEvent> {
+        let events: Vec<crate::pi::runtime::RuntimeEvent> = {
+            let hold = self.trace.lock().unwrap().hold_poll;
+            if hold && let Some(gate) = self.stop_gate.lock().unwrap().take() {
+                self.trace.lock().unwrap().poll_started = true;
+                let _ = gate.recv();
             }
-            trace.panic_poll
+            let panic = {
+                let mut trace = self.trace.lock().unwrap();
+                if trace.panic_poll {
+                    trace.panicked_poll = true;
+                }
+                trace.panic_poll
+            };
+            assert!(!panic, "actual owned runtime poll panic");
+            std::mem::take(&mut self.trace.lock().unwrap().responses)
         };
-        assert!(!panic, "actual owned runtime poll panic");
-        std::mem::take(&mut self.trace.lock().unwrap().responses)
+        events.into_iter().map(Into::into).collect()
     }
 }
 fn inject(f: &mut Fixture) -> (Arc<std::sync::Mutex<RuntimeTrace>>, mpsc::Sender<()>) {
@@ -1907,10 +1926,10 @@ fn inject_with_executor(
                         trace.panic_catalog
                     };
                     assert!(!panic, "actual owned catalog producer panic");
-                    Ok(crate::pi::offline::OfflineSettings {
+                    Ok(minipi_agent::ModelCatalog {
                         models: vec![],
                         capabilities: vec![],
-                        default: crate::pi::offline::OfflineDefault {
+                        default: minipi_agent::ModelDefaults {
                             model: None,
                             thinking: None,
                         },
@@ -2103,10 +2122,10 @@ fn stepped_fixture() -> SteppedFixture {
             workspace: f.a.clone(),
             capabilities: desktop_capabilities(),
             offline_reader: Arc::new(|_| {
-                Ok(crate::pi::offline::OfflineSettings {
+                Ok(minipi_agent::ModelCatalog {
                     models: vec![],
                     capabilities: vec![],
-                    default: crate::pi::offline::OfflineDefault {
+                    default: minipi_agent::ModelDefaults {
                         model: None,
                         thinking: None,
                     },
@@ -3607,10 +3626,10 @@ fn actual_none_source_recovers_to_none_without_service_worker_runtime_or_invente
                 )
             },
             Arc::new(|_| {
-                Ok(crate::pi::offline::OfflineSettings {
+                Ok(minipi_agent::ModelCatalog {
                     models: vec![],
                     capabilities: vec![],
-                    default: crate::pi::offline::OfflineDefault {
+                    default: minipi_agent::ModelDefaults {
                         model: None,
                         thinking: None,
                     },
@@ -3782,6 +3801,7 @@ mod configured_root_policy {
             &f.metadata,
             None,
             Some(sessions.clone()),
+            crate::app::RuntimeDependencies::default(),
         )
         .unwrap();
         assert!(f.host.handle().is_none());
@@ -3864,6 +3884,7 @@ mod configured_root_policy {
             &f.metadata,
             &DraftStore::for_metadata_path(f.metadata.path()),
             None,
+            crate::app::RuntimeDependencies::default(),
         )
         .unwrap();
         assert!(default.session_root_override.is_none());
@@ -3896,10 +3917,10 @@ fn controlled_host_fixture() -> SteppedFixture {
                 )
             },
             Arc::new(|_| {
-                Ok(crate::pi::offline::OfflineSettings {
+                Ok(minipi_agent::ModelCatalog {
                     models: vec![],
                     capabilities: vec![],
-                    default: crate::pi::offline::OfflineDefault {
+                    default: minipi_agent::ModelDefaults {
                         model: None,
                         thinking: None,
                     },

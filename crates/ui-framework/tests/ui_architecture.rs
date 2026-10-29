@@ -205,10 +205,14 @@ fn exposes_public_entry(words: &[String], name: &str) -> bool {
     })
 }
 
-// The only include! exception is the existing performance fixture inside an
-// inline #[cfg(test)] module. All other includes, including test shards, fail.
+// Implementation includes are forbidden. The scoped performance fixture and
+// the syntax crate's exact build-generated resource table are data exceptions.
 // More complex cfg expressions and out-of-line test modules need explicit review.
 fn production_include_free(input: &str) -> bool {
+    production_include_free_in(input, false)
+}
+
+fn production_include_free_in(input: &str, syntax_resource_owner: bool) -> bool {
     let words = tokens(input);
     let code = code_only(input);
     let identifier_byte = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
@@ -234,8 +238,13 @@ fn production_include_free(input: &str) -> bool {
             let offset = include_offsets.next().expect("include token offset");
             if words.get(index + 1).is_some_and(|next| next == "!") {
                 let end = code[offset..].find(';').map(|end| offset + end);
-                let allowed = test_scopes.last().copied().unwrap_or(false)
-                    && end.is_some_and(|end| is_performance_fixture_include(&input[offset..end]));
+                let allowed = end.is_some_and(|end| {
+                    let invocation = &input[offset..end];
+                    (test_scopes.last().copied().unwrap_or(false)
+                        && is_performance_fixture_include(invocation))
+                        || (syntax_resource_owner
+                            && is_generated_include(invocation, "OUT_DIR", "/bundled_syntax.rs"))
+                });
                 if !allowed {
                     return false;
                 }
@@ -246,13 +255,21 @@ fn production_include_free(input: &str) -> bool {
 }
 
 fn is_performance_fixture_include(invocation: &str) -> bool {
+    is_generated_include(
+        invocation,
+        "CARGO_MANIFEST_DIR",
+        "/tests/fixtures/session_performance_fixture.rs",
+    )
+}
+
+fn is_generated_include(invocation: &str, environment: &str, filename: &str) -> bool {
     let comments_removed = masked_source(invocation, false);
     let pieces: Vec<_> = comments_removed.split('"').collect();
     let mut words = tokens(invocation);
     words.retain(|word| word != ",");
     pieces.len() == 5
-        && pieces[1] == "CARGO_MANIFEST_DIR"
-        && pieces[3] == "/tests/fixtures/session_performance_fixture.rs"
+        && pieces[1] == environment
+        && pieces[3] == filename
         && words == tokens("include!(concat!(env!()))")
 }
 
@@ -709,6 +726,25 @@ fn production_include_guard_allows_only_the_scoped_performance_fixture() {
 }
 
 #[test]
+fn generated_syntax_table_exception_does_not_admit_implementation_shards() {
+    let manifest = "include!(concat!(env!(\"OUT_DIR\"), \"/bundled_syntax.rs\"));";
+    assert!(!production_include_free(manifest));
+    assert!(production_include_free_in(manifest, true));
+    for input in [
+        "include!(\"implementation.rs\");",
+        "include!(concat!(env!(\"OUT_DIR\"), \"/implementation.rs\"));",
+        "include!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/bundled_syntax.rs\"));",
+        "include!(concat!(env!(\"OUT_DIR\"), \"/bundled_syntax.rs\", \"/extra.rs\"));",
+    ] {
+        assert!(!production_include_free_in(input, true), "{input}");
+    }
+    assert!(!production_include_free_in(
+        &format!("{manifest}\ninclude!(\"implementation.rs\");"),
+        true
+    ));
+}
+
+#[test]
 fn public_open_app_guard_requires_a_public_entry() {
     assert!(exposes_open_app(&tokens("pub fn open_app() {}")));
     assert!(exposes_open_app(&tokens("pub use launch::open_app;")));
@@ -791,12 +827,13 @@ fn root_is_a_real_thin_facade() {
 
 #[test]
 fn ui_uses_modules_without_implementation_includes() {
+    let syntax_resource_owner = member_source("minipi-ui-syntax", "bundled.rs");
     for file in UI_CRATES
         .iter()
         .flat_map(|owner| rust_files(&member_source(owner, "")))
     {
         assert!(
-            production_include_free(&source(&file)),
+            production_include_free_in(&source(&file), file == syntax_resource_owner),
             "{} must use Rust modules, not include! implementation shards",
             file.display()
         );

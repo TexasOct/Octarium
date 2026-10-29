@@ -21,16 +21,16 @@ fn observation_owner_and_generation_gate_survive_exit_and_runtime_replacement() 
     owned.attach_runtime(1).unwrap();
     owned.drafts_mut().prompt = "keep".into();
     assert_eq!(
-        owned.route_runtime_event(pi_event("owner", 1, snapshot("foreign", "epoch-a"))),
+        owned.route_runtime_event((pi_event("owner", 1, snapshot("foreign", "epoch-a"))).into()),
         RoutedEvent::Rejected(EventRejection::ForeignSession)
     );
     assert!(owned.conversation().subagent_observation.snapshot.is_none());
     assert_eq!(
-        owned.route_runtime_event(pi_event("owner", 1, snapshot("owner", "epoch-a"))),
+        owned.route_runtime_event((pi_event("owner", 1, snapshot("owner", "epoch-a"))).into()),
         RoutedEvent::Applied
     );
     assert!(owned.conversation().subagent_observation.connected);
-    owned.route_runtime_event(event("owner", 1, RuntimeEventKind::Exited { code: None }));
+    owned.route_runtime_event((event("owner", 1, RuntimeEventKind::Exited { code: None })).into());
     assert!(!owned.conversation().subagent_observation.connected);
     assert_eq!(
         owned
@@ -45,11 +45,11 @@ fn observation_owner_and_generation_gate_survive_exit_and_runtime_replacement() 
     );
     owned.attach_runtime(2).unwrap();
     assert_eq!(
-        owned.route_runtime_event(pi_event("owner", 1, snapshot("owner", "epoch-old"))),
+        owned.route_runtime_event((pi_event("owner", 1, snapshot("owner", "epoch-old"))).into()),
         RoutedEvent::Rejected(EventRejection::StaleGeneration)
     );
     assert_eq!(
-        owned.route_runtime_event(pi_event("owner", 2, snapshot("owner", "epoch-b"))),
+        owned.route_runtime_event((pi_event("owner", 2, snapshot("owner", "epoch-b"))).into()),
         RoutedEvent::Applied
     );
     assert_eq!(

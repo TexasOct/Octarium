@@ -32,7 +32,11 @@ fn bash_after_refresh(success: bool) {
         .worker
         .state
         .runtime
-        .send_command(&key.session, json!({"type":"bash","command":"ls"}))
+        .send_command(
+            &key.session,
+            crate::pi::agent::runtime::intent_from_command(json!({"type":"bash","command":"ls"}))
+                .unwrap(),
+        )
         .unwrap();
     deliver(
         &mut h,
@@ -211,7 +215,10 @@ fn stale_selection_responses_cannot_change_the_new_refresh_or_send_followup_read
             .worker
             .state
             .runtime
-            .send_command(&key.session, command)
+            .send_command(
+                &key.session,
+                crate::pi::agent::runtime::intent_from_command(command).unwrap(),
+            )
             .unwrap();
         refresh(&mut h, &key);
         let before = public_snapshot(&mut h, &key);
@@ -255,7 +262,10 @@ fn accepted_history_survives_refresh_context_without_confirming_new_selection() 
         .worker
         .state
         .runtime
-        .send_command(&key.session, json!({"type":"get_entries"}))
+        .send_command(
+            &key.session,
+            crate::pi::agent::runtime::intent_from_command(json!({"type":"get_entries"})).unwrap(),
+        )
         .unwrap();
     refresh(&mut h, &key);
     let before = public_snapshot(&mut h, &key);
@@ -310,7 +320,11 @@ fn foreign_stale_and_quarantined_replies_never_complete_another_owned_activity()
         .worker
         .state
         .runtime
-        .send_command(&key.session, json!({"type":"bash","command":"ls"}))
+        .send_command(
+            &key.session,
+            crate::pi::agent::runtime::intent_from_command(json!({"type":"bash","command":"ls"}))
+                .unwrap(),
+        )
         .unwrap();
     deliver(
         &mut h,
@@ -386,7 +400,11 @@ fn foreign_stale_and_quarantined_replies_never_complete_another_owned_activity()
         .worker
         .state
         .runtime
-        .send_command(&key.session, json!({"type":"bash","command":"ls"}))
+        .send_command(
+            &key.session,
+            crate::pi::agent::runtime::intent_from_command(json!({"type":"bash","command":"ls"}))
+                .unwrap(),
+        )
         .unwrap();
     deliver(
         &mut h,
@@ -402,7 +420,10 @@ fn foreign_stale_and_quarantined_replies_never_complete_another_owned_activity()
         .worker
         .state
         .runtime
-        .send_command(&key.session, json!({"type":"get_state"}))
+        .send_command(
+            &key.session,
+            crate::pi::agent::runtime::intent_from_command(json!({"type":"get_state"})).unwrap(),
+        )
         .unwrap();
     deliver(
         &mut h,
@@ -473,7 +494,10 @@ fn identity_mismatch_quarantines_a_genuine_pending_history_response_in_the_same_
         .worker
         .state
         .runtime
-        .send_command(&key.session, json!({"type":"get_entries"}))
+        .send_command(
+            &key.session,
+            crate::pi::agent::runtime::intent_from_command(json!({"type":"get_entries"})).unwrap(),
+        )
         .unwrap();
     refresh(&mut h, &key);
     let state = h.issued("get_state");
@@ -563,13 +587,19 @@ fn stale_settings_response_logs_one_rejection_with_original_producer_and_keeps_h
         .worker
         .state
         .runtime
-        .send_command(&key.session, json!({"type":"get_state"}))
+        .send_command(
+            &key.session,
+            crate::pi::agent::runtime::intent_from_command(json!({"type":"get_state"})).unwrap(),
+        )
         .unwrap();
     let historical = h
         .worker
         .state
         .runtime
-        .send_command(&key.session, json!({"type":"get_entries"}))
+        .send_command(
+            &key.session,
+            crate::pi::agent::runtime::intent_from_command(json!({"type":"get_entries"})).unwrap(),
+        )
         .unwrap();
     refresh(&mut h, &key);
     let before = public_snapshot(&mut h, &key);

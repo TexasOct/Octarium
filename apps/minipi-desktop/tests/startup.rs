@@ -4,10 +4,16 @@ use minipi_ui_app::ports::StartupPort;
 #[test]
 fn unselected_startup_activates_without_process_directory_scope() {
     let dir = tempfile::tempdir().unwrap();
-    let result = LocalStartup(AppServices::from_config(StartupConfig {
-        metadata_path: dir.path().join("ui-metadata.json"),
-        session_root_override: None,
-    }))
+    let result = LocalStartup(AppServices::from_config(
+        StartupConfig {
+            metadata_path: dir.path().join("ui-metadata.json"),
+            session_root_override: None,
+        },
+        minipi_backend::app::RuntimeDependencies::from_registration(
+            minipi_pi::agent::registration(),
+        )
+        .unwrap(),
+    ))
     .resolve(42);
     assert_eq!(result.request_id, 42);
     assert!(result.owner.is_some());
@@ -21,10 +27,16 @@ fn activation_failure_keeps_legacy_resources_and_error() {
     let dir = tempfile::tempdir().unwrap();
     let blocked = dir.path().join("blocked");
     std::fs::write(&blocked, "not a directory").unwrap();
-    let mut result = LocalStartup(AppServices::from_config(StartupConfig {
-        metadata_path: blocked.join("ui-metadata.json"),
-        session_root_override: None,
-    }))
+    let mut result = LocalStartup(AppServices::from_config(
+        StartupConfig {
+            metadata_path: blocked.join("ui-metadata.json"),
+            session_root_override: None,
+        },
+        minipi_backend::app::RuntimeDependencies::from_registration(
+            minipi_pi::agent::registration(),
+        )
+        .unwrap(),
+    ))
     .resolve(43);
     assert_eq!(result.request_id, 43);
     assert!(result.owner.is_none());
@@ -70,10 +82,16 @@ fn activation_failure_keeps_legacy_resources_and_error() {
 fn original_coordinator_shutdown_refuses_new_admission() {
     use minipi_ui_app::{client::ClientPreferencesWriter, ports::StartupPort};
     let dir = tempfile::tempdir().unwrap();
-    let mut result = LocalStartup(AppServices::from_config(StartupConfig {
-        metadata_path: dir.path().join("metadata.json"),
-        session_root_override: None,
-    }))
+    let mut result = LocalStartup(AppServices::from_config(
+        StartupConfig {
+            metadata_path: dir.path().join("metadata.json"),
+            session_root_override: None,
+        },
+        minipi_backend::app::RuntimeDependencies::from_registration(
+            minipi_pi::agent::registration(),
+        )
+        .unwrap(),
+    ))
     .resolve(44);
     result
         .writer
@@ -127,10 +145,16 @@ fn logging_startup_and_activation_share_original_operation_and_typed_failure() {
         } else {
             dir.path().join("ui.json")
         };
-        let mut services = AppServices::from_config(StartupConfig {
-            metadata_path: metadata,
-            session_root_override: None,
-        });
+        let mut services = AppServices::from_config(
+            StartupConfig {
+                metadata_path: metadata,
+                session_root_override: None,
+            },
+            minipi_backend::app::RuntimeDependencies::from_registration(
+                minipi_pi::agent::registration(),
+            )
+            .unwrap(),
+        );
         services.runtime_dependencies = services.runtime_dependencies.with_logger(logger.clone());
         let result = LogScope::new(logger.clone(), context.clone())
             .run(|| LocalStartup(services).resolve(9));

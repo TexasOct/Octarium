@@ -7,17 +7,14 @@ use std::{
     time::Duration,
 };
 
+use minipi_agent::RecordedSelection;
 use minipi_api::BackendId;
 
 use super::super::*;
 use crate::{
     app::RuntimeDependencies,
     domain::workspace::WorkspaceId,
-    pi::{
-        history::saved::RecordedSelection,
-        protocol::ExtensionUiResponse,
-        runtime::{RuntimeCommandError, RuntimeEvent, RuntimeStatus, RuntimeStopOutcome},
-    },
+    runtime::{RuntimeCommandError, RuntimeStatus, RuntimeStopOutcome},
     sessions::RuntimeAdapter,
 };
 
@@ -158,61 +155,81 @@ impl RuntimeAdapter for Adapter {
         }
     }
 
-    fn start_selected(
+    fn start(
         &mut self,
-        id: SessionId,
-        project: &Path,
-        root: &Path,
-        file: Option<&Path>,
-        _: &RecordedSelection,
-    ) -> anyhow::Result<u64> {
-        self.calls += 1;
-        assert!(root.is_dir());
-        if let Some(file) = file {
-            let header: serde_json::Value = serde_json::from_str(fs::read_to_string(file)?.trim())?;
-            assert_eq!(header["id"], id.0);
-            assert_eq!(header["cwd"], project.to_str().unwrap());
-        }
-        let (release, wait) = mpsc::channel();
-        let (ready, started) = mpsc::channel();
-        let live = Arc::clone(&self.live);
-        let producer = thread::spawn(move || {
-            live.store(true, Ordering::SeqCst);
-            ready.send(()).unwrap();
-            let _ = wait.recv();
-            live.store(false, Ordering::SeqCst);
-        });
-        self.producer = Some(Producer {
-            release: Some(release),
-            thread: Some(producer),
-        });
-        started.recv_timeout(Duration::from_secs(2)).unwrap();
-        if let Some(entered) = self.entered.take() {
-            entered.send(()).unwrap();
-        }
-        if let Some(wait) = self.unblock.take() {
-            let _ = wait.recv();
-        }
-        match self.outcome {
-            Outcome::Success => Ok(17),
-            Outcome::Error => anyhow::bail!("original startup error after producer publication"),
-            Outcome::Zero => Ok(0),
-            Outcome::Panic => panic!("controlled startup unwind after producer publication"),
-        }
+        request: minipi_agent::AgentLaunchRequest,
+    ) -> Result<u64, minipi_agent::AgentStartError> {
+        let id = request.session;
+        let project = request.workspace.as_path();
+        let root = request
+            .storage_root
+            .as_deref()
+            .expect("fixture storage authority");
+        let file = request
+            .resume
+            .as_ref()
+            .and_then(minipi_agent::NativeSessionRef::as_file);
+        (|| -> anyhow::Result<u64> {
+            self.calls += 1;
+            assert!(root.is_dir());
+            if let Some(file) = file {
+                let header: serde_json::Value =
+                    serde_json::from_str(fs::read_to_string(file)?.trim())?;
+                assert_eq!(header["id"], id.0);
+                assert_eq!(header["cwd"], project.to_str().unwrap());
+            }
+            let (release, wait) = mpsc::channel();
+            let (ready, started) = mpsc::channel();
+            let live = Arc::clone(&self.live);
+            let producer = thread::spawn(move || {
+                live.store(true, Ordering::SeqCst);
+                ready.send(()).unwrap();
+                let _ = wait.recv();
+                live.store(false, Ordering::SeqCst);
+            });
+            self.producer = Some(Producer {
+                release: Some(release),
+                thread: Some(producer),
+            });
+            started.recv_timeout(Duration::from_secs(2)).unwrap();
+            if let Some(entered) = self.entered.take() {
+                entered.send(()).unwrap();
+            }
+            if let Some(wait) = self.unblock.take() {
+                let _ = wait.recv();
+            }
+            match self.outcome {
+                Outcome::Success => Ok(17),
+                Outcome::Error => {
+                    anyhow::bail!("original startup error after producer publication")
+                }
+                Outcome::Zero => Ok(0),
+                Outcome::Panic => panic!("controlled startup unwind after producer publication"),
+            }
+        })()
+        .map_err(|error| minipi_agent::AgentStartError::Transport {
+            detail: error.to_string(),
+            phase: "unknown",
+            reason: "unknown",
+        })
     }
 
-    fn send_command(
+    fn send(
         &mut self,
         _: &SessionId,
-        command: serde_json::Value,
-    ) -> Result<String, RuntimeCommandError> {
+        command: minipi_agent::SessionIntent,
+    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
+        let command = crate::pi::agent::runtime::encode_intent(command)?;
+
         self.commands.push(command);
-        Ok("original-retained-owner-receipt".into())
+        Ok(minipi_agent::Receipt::new(
+            "original-retained-owner-receipt",
+        ))
     }
     fn extension_response_typed(
         &mut self,
         _: &SessionId,
-        _: ExtensionUiResponse,
+        _: minipi_agent::ExtensionReply,
     ) -> Result<(), RuntimeCommandError> {
         Ok(())
     }
@@ -224,8 +241,9 @@ impl RuntimeAdapter for Adapter {
             code: Some(0),
         }
     }
-    fn poll(&mut self) -> Vec<RuntimeEvent> {
-        Vec::new()
+    fn poll(&mut self) -> Vec<crate::runtime::RuntimeEvent> {
+        let events: Vec<crate::pi::runtime::RuntimeEvent> = Vec::new();
+        events.into_iter().map(Into::into).collect()
     }
 }
 
@@ -300,17 +318,12 @@ fn retained_failure(outcome: Outcome, expected: ErrorCode) {
     assert_eq!(retained.calls, 1);
     assert_eq!(
         retained
-            .send_command(
-                owner.session(),
-                serde_json::json!({"type":"get_state","id":"original-read"})
-            )
+            .send(owner.session(), minipi_agent::SessionIntent::ReadSelection)
+            .map(|receipt| receipt.0)
             .unwrap(),
         "original-retained-owner-receipt"
     );
-    assert_eq!(
-        retained.commands,
-        [serde_json::json!({"type":"get_state","id":"original-read"})]
-    );
+    assert_eq!(retained.commands, [serde_json::json!({"type":"get_state"})]);
     assert!(matches!(
         retained.stop(owner.session(), Duration::from_millis(1)),
         RuntimeStopOutcome::Stopped { generation: 17, .. }
@@ -426,10 +439,14 @@ fn blocked_effect_allows_holder_receipts_and_admission_but_refuses_same_attempt(
     authority.verify(&holder_claim, &holder, Some(17)).unwrap();
     assert_eq!(
         holder_runtime
-            .send_command(
+            .send(
                 holder.session(),
-                serde_json::json!({"type":"set_session_name","name":"continuing"})
+                crate::pi::agent::runtime::intent_from_command(
+                    serde_json::json!({"type":"set_session_name","name":"continuing"})
+                )
+                .unwrap()
             )
+            .map(|receipt| receipt.0)
             .unwrap(),
         "original-retained-owner-receipt"
     );

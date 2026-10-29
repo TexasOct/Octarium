@@ -176,6 +176,14 @@ fn child_observables_follow_active_history_and_do_not_invent_runtime_defaults() 
     inspection.history.as_mut().unwrap().entries[1].meta.raw["parentId"] = json!("virtual");
     assert_eq!(
         child_observables(&inspection),
+        facts,
+        "raw source changes do not override typed ancestry"
+    );
+    inspection.history.as_mut().unwrap().entries[1]
+        .meta
+        .parent_id = Some("virtual".into());
+    assert_eq!(
+        child_observables(&inspection),
         ChildObservables::default(),
         "invalid ancestry cannot supply metrics"
     );

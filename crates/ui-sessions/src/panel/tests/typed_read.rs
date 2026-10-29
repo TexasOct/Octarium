@@ -1,8 +1,5 @@
 //! Borrowed read compatibility through public Backend observations and Root.
-use std::{
-    path::Path,
-    sync::{Arc, Mutex, mpsc},
-};
+use std::sync::{Arc, Mutex, mpsc};
 
 use minipi_api::{
     Backend, Command, CommandResult, Query, QueryResult,
@@ -36,58 +33,89 @@ struct Trace {
 
 struct FakeRuntime(Arc<Mutex<Trace>>);
 
-impl RuntimeAdapter for FakeRuntime {
-    fn reserve_queue_response_custody(&mut self, _: &SessionId, generation: u64) -> bool {
+impl minipi_agent::QueueCustody for FakeRuntime {
+    fn reserve(&mut self, _: &SessionId, generation: u64) -> bool {
         // Trace owns all original events until mem::take in poll. This fixture
         // has one generation and never stops/replaces its event source.
         generation == 1 && self.0.lock().unwrap().running
     }
-    fn status(&self, _: &SessionId) -> crate::pi::runtime::RuntimeStatus {
+    fn drained(&mut self, _: &SessionId, _: u64) -> bool {
+        false // This fixture supplies no physical producer join/drain proof.
+    }
+    fn release(&mut self, _: &SessionId, _: u64) {}
+}
+
+impl RuntimeAdapter for FakeRuntime {
+    fn queue_custody(&mut self) -> Option<&mut dyn minipi_agent::QueueCustody> {
+        Some(self)
+    }
+    fn status(&self, _: &SessionId) -> minipi_agent::AgentStatus {
         if self.0.lock().unwrap().running {
-            crate::pi::runtime::RuntimeStatus::Running { generation: 1 }
+            minipi_agent::AgentStatus::Running { generation: 1 }
         } else {
-            crate::pi::runtime::RuntimeStatus::NotRunning
+            minipi_agent::AgentStatus::NotRunning
         }
     }
 
-    fn start_selected(
+    fn start(
         &mut self,
-        _: SessionId,
-        _: &Path,
-        _: &Path,
-        _: Option<&Path>,
-        _: &crate::pi::history::saved::RecordedSelection,
-    ) -> anyhow::Result<u64> {
+        _request: minipi_agent::AgentLaunchRequest,
+    ) -> Result<u64, minipi_agent::AgentStartError> {
         let mut trace = self.0.lock().unwrap();
         trace.running = true;
         trace.starts += 1;
         Ok(1)
     }
 
-    fn send_command(
+    fn send(
         &mut self,
         _: &SessionId,
-        command: Value,
-    ) -> Result<String, crate::pi::runtime::RuntimeCommandError> {
+        command: minipi_agent::SessionIntent,
+    ) -> Result<minipi_agent::Receipt, minipi_agent::AgentCommandError> {
         let mut trace = self.0.lock().unwrap();
-        trace.commands.push(command);
-        Ok(format!("fixture-{}", trace.commands.len()))
+        trace
+            .commands
+            .push(minipi_pi::agent::runtime::encode_intent(command)?);
+        Ok(minipi_agent::Receipt::new(format!(
+            "fixture-{}",
+            trace.commands.len()
+        )))
     }
 
     fn extension_response_typed(
         &mut self,
         _: &SessionId,
-        _: crate::pi::protocol::ExtensionUiResponse,
-    ) -> Result<(), crate::pi::runtime::RuntimeCommandError> {
+        _: minipi_agent::ExtensionReply,
+    ) -> Result<(), minipi_agent::AgentCommandError> {
         panic!("reader never replies to extensions")
     }
 
-    fn stop(&mut self, _: &SessionId, _: Duration) -> crate::pi::runtime::RuntimeStopOutcome {
+    fn stop(&mut self, _: &SessionId, _: Duration) -> minipi_agent::AgentStopOutcome {
         panic!("reader never schedules stop")
     }
 
-    fn poll(&mut self) -> Vec<RuntimeEvent> {
-        std::mem::take(&mut self.0.lock().unwrap().events)
+    fn poll(&mut self) -> Vec<minipi_agent::AgentEnvelope> {
+        let mut trace = self.0.lock().unwrap();
+        std::mem::take(&mut trace.events)
+            .into_iter()
+            .map(|event| {
+                let accepted = match &event.kind {
+                    minipi_pi::runtime::RuntimeEventKind::Record(
+                        minipi_pi::protocol::DecodedRecord::Response(response),
+                    ) => trace
+                        .commands
+                        .iter()
+                        .enumerate()
+                        .find(|(index, _)| {
+                            response.id.as_deref()
+                                == Some(format!("fixture-{}", index + 1).as_str())
+                        })
+                        .and_then(|(_, command)| command["type"].as_str()),
+                    _ => None,
+                };
+                minipi_pi::agent::runtime::normalize_event(event, accepted)
+            })
+            .collect()
     }
 }
 
@@ -244,6 +272,7 @@ impl Fixture {
             session_root,
             &project.id,
             registry,
+            minipi_pi::agent::registration(),
             None,
         );
         Self {
@@ -576,7 +605,7 @@ fn public_runtime_snapshots_match_legacy_sparse_tokens_and_completion_keys() {
     ];
     let mut handoff_key = None;
     for (index, event) in stages.into_iter().enumerate() {
-        legacy.apply_pi_event(event.clone());
+        legacy.apply_session_event((event.clone()).into());
         fixture.event(event);
         let deadline = Instant::now() + BOUND;
         let snapshot = loop {
@@ -759,15 +788,16 @@ fn root_read_route_keeps_entities_keys_and_exact_virtual_copy(cx: &mut TestAppCo
     let source = r#"{"中文":"  exact 🦀","line":"\n"}"#;
     let (mut presentation_source, resource, panel, cx) = setup_source(cx, 0);
     activate(&panel, true, cx);
-    presentation_source
-        .resource
-        .apply_pi_event(PiEvent::MessageEnd {
+    presentation_source.resource.apply_session_event(
+        (PiEvent::MessageEnd {
             message: NormalizedMessage::new(
                 MessageRole::Assistant,
                 vec![ContentBlock::Text(source.into())],
                 json!({"role":"assistant"}),
             ),
-        });
+        })
+        .into(),
+    );
     presentation_source.publish(&resource, cx);
     for _ in 0..4 {
         paint(&panel, cx);
@@ -835,9 +865,8 @@ fn root_read_route_keeps_entities_keys_and_exact_virtual_copy(cx: &mut TestAppCo
 fn root_read_route_preserves_disclosure_and_wheel_pause_across_theme(cx: &mut TestAppContext) {
     let (mut presentation_source, resource, panel, cx) = setup_source(cx, 120);
     activate(&panel, true, cx);
-    presentation_source
-        .resource
-        .apply_pi_event(PiEvent::MessageEnd {
+    presentation_source.resource.apply_session_event(
+        (PiEvent::MessageEnd {
             message: NormalizedMessage::new(
                 MessageRole::Assistant,
                 vec![ContentBlock::Thinking(
@@ -845,7 +874,9 @@ fn root_read_route_preserves_disclosure_and_wheel_pause_across_theme(cx: &mut Te
                 )],
                 json!({"role":"assistant"}),
             ),
-        });
+        })
+        .into(),
+    );
     presentation_source.publish(&resource, cx);
     for _ in 0..4 {
         paint(&panel, cx);

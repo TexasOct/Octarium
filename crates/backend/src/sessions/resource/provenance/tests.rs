@@ -41,10 +41,13 @@ fn live_titles_follow_sdk_fixtures_and_metadata_preserves_provenance() {
         let mut r = resource();
         for raw in fixture["messages"].as_array().unwrap() {
             let message = crate::pi::protocol::normalize_message(raw.clone());
-            r.apply_pi_event(PiEvent::MessageStart {
-                message: message.clone(),
-            });
-            r.apply_pi_event(PiEvent::MessageEnd { message });
+            r.apply_session_event(
+                (PiEvent::MessageStart {
+                    message: message.clone(),
+                })
+                .into(),
+            );
+            r.apply_session_event((PiEvent::MessageEnd { message }).into());
         }
         let sources = r.transcript_revision().sources;
         let stream = r.transcript_revision().stream;
@@ -58,12 +61,15 @@ fn live_titles_follow_sdk_fixtures_and_metadata_preserves_provenance() {
                 json!({"type":"session_info_changed","name":name})
             });
             assert!(matches!(
-                r.route_runtime_event(RuntimeEvent {
-                    observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
-                    session_id: r.session_id().clone(),
-                    generation: 1,
-                    kind: RuntimeEventKind::Record(record)
-                }),
+                r.route_runtime_event(
+                    (RuntimeEvent {
+                        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+                        session_id: r.session_id().clone(),
+                        generation: 1,
+                        kind: RuntimeEventKind::Record(record)
+                    })
+                    .into()
+                ),
                 RoutedEvent::Applied
             ));
         }
@@ -89,14 +95,17 @@ fn stale_and_foreign_name_events_cannot_mutate_metadata() {
     r.set_name(Some("Saved".into()));
     for (session_id, generation) in [(SessionId::new("foreign"), 1), (r.session_id().clone(), 2)] {
         assert!(matches!(
-            r.route_runtime_event(RuntimeEvent {
-                observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
-                session_id,
-                generation,
-                kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(
-                    PiEvent::SessionInfoChanged { name: None }
-                )))
-            }),
+            r.route_runtime_event(
+                (RuntimeEvent {
+                    observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+                    session_id,
+                    generation,
+                    kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(
+                        PiEvent::SessionInfoChanged { name: None }
+                    )))
+                })
+                .into()
+            ),
             RoutedEvent::Rejected(_)
         ));
         assert_eq!(r.summary().name.as_deref(), Some("Saved"));
@@ -106,12 +115,15 @@ fn message(role: MessageRole, blocks: Vec<ContentBlock>) -> NormalizedMessage {
     NormalizedMessage::new(role, blocks, json!({"role":"assistant"}))
 }
 fn update(r: &mut SessionResource, index: usize) {
-    r.apply_pi_event(PiEvent::MessageUpdate {
-        delta: MessageDelta::Text {
-            index,
-            delta: "text".into(),
-        },
-    });
+    r.apply_session_event(
+        (PiEvent::MessageUpdate {
+            delta: MessageDelta::Text {
+                index,
+                delta: "text".into(),
+            },
+        })
+        .into(),
+    );
 }
 
 #[test]
@@ -120,17 +132,20 @@ fn api_transcript_snapshot_preserves_sparse_production_completion_and_epoch() {
     update(&mut r, 3);
     let active = r.transcript_revision().snapshot();
     assert_eq!(active.active.as_ref().unwrap().generation, Some(1));
-    r.apply_pi_event(PiEvent::MessageEnd {
-        message: message(
-            MessageRole::Assistant,
-            vec![
-                ContentBlock::Text("zero".into()),
-                ContentBlock::Text("one".into()),
-                ContentBlock::Text("two".into()),
-                ContentBlock::Text("text".into()),
-            ],
-        ),
-    });
+    r.apply_session_event(
+        (PiEvent::MessageEnd {
+            message: message(
+                MessageRole::Assistant,
+                vec![
+                    ContentBlock::Text("zero".into()),
+                    ContentBlock::Text("one".into()),
+                    ContentBlock::Text("two".into()),
+                    ContentBlock::Text("text".into()),
+                ],
+            ),
+        })
+        .into(),
+    );
     let completed = r.transcript_revision().snapshot();
     assert!(completed.active.is_none());
     assert_eq!(completed.completed.len(), 1);
@@ -140,10 +155,13 @@ fn api_transcript_snapshot_preserves_sparse_production_completion_and_epoch() {
     assert_eq!(handoff.timeline_index, 0);
     assert_eq!(handoff.blocks.keys().copied().collect::<Vec<_>>(), vec![3]);
     assert_eq!(handoff.blocks[&3], BlockIdentity::Text);
-    r.apply_pi_event(PiEvent::Diagnostic {
-        message: "later diagnostic".into(),
-        origin: DiagnosticOrigin::Unspecified,
-    });
+    r.apply_session_event(
+        (PiEvent::Diagnostic {
+            message: "later diagnostic".into(),
+            origin: DiagnosticOrigin::Unspecified,
+        })
+        .into(),
+    );
     assert!(r.transcript_revision().sources > completed.sources);
     assert_eq!(completed.completed[0].blocks.len(), 1);
 }
@@ -155,26 +173,32 @@ fn revisions_classify_source_stream_and_noncontent_events() {
     let stream = r.transcript_revision().stream;
     r.drafts_mut().prompt = "draft".into();
     r.set_expanded("display", true);
-    r.apply_pi_event(PiEvent::AgentStart);
-    r.apply_pi_event(PiEvent::TurnStart);
+    r.apply_session_event((PiEvent::AgentStart).into());
+    r.apply_session_event((PiEvent::TurnStart).into());
     assert_eq!(r.transcript_revision().sources, sources);
     assert_eq!(r.transcript_revision().stream, stream);
     update(&mut r, 3);
     assert_eq!(r.transcript_revision().sources, sources);
     assert_eq!(r.transcript_revision().stream, stream + 1);
     assert!(r.transcript_revision().active.is_some());
-    r.apply_pi_event(PiEvent::MessageEnd {
-        message: message(
-            MessageRole::Assistant,
-            vec![ContentBlock::Text("text".into())],
-        ),
-    });
+    r.apply_session_event(
+        (PiEvent::MessageEnd {
+            message: message(
+                MessageRole::Assistant,
+                vec![ContentBlock::Text("text".into())],
+            ),
+        })
+        .into(),
+    );
     assert_eq!(r.transcript_revision().sources, sources + 1);
     assert_eq!(r.transcript_revision().stream, stream + 2);
-    r.apply_pi_event(PiEvent::Diagnostic {
-        message: "error".into(),
-        origin: DiagnosticOrigin::Unspecified,
-    });
+    r.apply_session_event(
+        (PiEvent::Diagnostic {
+            message: "error".into(),
+            origin: DiagnosticOrigin::Unspecified,
+        })
+        .into(),
+    );
     assert_eq!(r.transcript_revision().sources, sources + 2);
     assert_eq!(r.transcript_revision().stream, stream + 2);
     r.conversation_mut();
@@ -187,14 +211,17 @@ fn batched_visible_completions_survive_settlement_next_start_and_append() {
     let mut r = resource();
     for _ in 0..3 {
         update(&mut r, 0);
-        r.apply_pi_event(PiEvent::MessageEnd {
-            message: message(
-                MessageRole::Assistant,
-                vec![ContentBlock::Text("text".into())],
-            ),
-        });
-        r.apply_pi_event(PiEvent::TurnEnd { raw: json!({}) });
-        r.apply_pi_event(PiEvent::AgentSettled);
+        r.apply_session_event(
+            (PiEvent::MessageEnd {
+                message: message(
+                    MessageRole::Assistant,
+                    vec![ContentBlock::Text("text".into())],
+                ),
+            })
+            .into(),
+        );
+        r.apply_session_event((PiEvent::TurnEnd { raw: json!({}) }).into());
+        r.apply_session_event((PiEvent::AgentSettled).into());
     }
     let completed = &r.transcript_revision().completed;
     assert_eq!(completed.len(), 3);
@@ -215,13 +242,19 @@ fn batched_visible_completions_survive_settlement_next_start_and_append() {
             .iter()
             .all(|h| h.blocks.get(&0) == Some(&BlockIdentity::Text))
     );
-    r.apply_pi_event(PiEvent::MessageStart {
-        message: message(MessageRole::Assistant, vec![]),
-    });
-    r.apply_pi_event(PiEvent::Diagnostic {
-        message: "later".into(),
-        origin: DiagnosticOrigin::Unspecified,
-    });
+    r.apply_session_event(
+        (PiEvent::MessageStart {
+            message: message(MessageRole::Assistant, vec![]),
+        })
+        .into(),
+    );
+    r.apply_session_event(
+        (PiEvent::Diagnostic {
+            message: "later".into(),
+            origin: DiagnosticOrigin::Unspecified,
+        })
+        .into(),
+    );
     assert_eq!(r.transcript_revision().completed.len(), 3);
 }
 
@@ -235,18 +268,21 @@ fn hidden_empty_marker_and_role_change_never_authorize_stream_identity() {
             vec![ContentBlock::Text("hidden".into())],
         );
         hidden.visibility = MessageVisibility::Hidden;
-        r.apply_pi_event(PiEvent::MessageEnd { message: hidden });
+        r.apply_session_event((PiEvent::MessageEnd { message: hidden }).into());
         assert!(r.transcript_revision().active.is_none());
     }
     assert!(r.transcript_revision().completed.is_empty());
     assert!(r.conversation().timeline.is_empty());
     update(&mut r, 0);
-    r.apply_pi_event(PiEvent::MessageEnd {
-        message: message(
-            MessageRole::User,
-            vec![ContentBlock::Text("different role".into())],
-        ),
-    });
+    r.apply_session_event(
+        (PiEvent::MessageEnd {
+            message: message(
+                MessageRole::User,
+                vec![ContentBlock::Text("different role".into())],
+            ),
+        })
+        .into(),
+    );
     assert!(r.transcript_revision().completed.is_empty());
     assert!(matches!(
         r.conversation().timeline.as_slice(),
@@ -258,25 +294,34 @@ fn hidden_empty_marker_and_role_change_never_authorize_stream_identity() {
 fn sparse_changed_kind_and_duplicate_tool_indexes_are_not_verified() {
     let mut r = resource();
     update(&mut r, 3);
-    r.apply_pi_event(PiEvent::MessageEnd {
-        message: message(
-            MessageRole::Assistant,
-            vec![ContentBlock::Text("text".into())],
-        ),
-    });
+    r.apply_session_event(
+        (PiEvent::MessageEnd {
+            message: message(
+                MessageRole::Assistant,
+                vec![ContentBlock::Text("text".into())],
+            ),
+        })
+        .into(),
+    );
     assert!(r.transcript_revision().completed.is_empty());
-    r.apply_pi_event(PiEvent::MessageStart {
-        message: message(
-            MessageRole::Assistant,
-            vec![ContentBlock::Thinking("old".into())],
-        ),
-    });
-    r.apply_pi_event(PiEvent::MessageEnd {
-        message: message(
-            MessageRole::Assistant,
-            vec![ContentBlock::Text("new".into())],
-        ),
-    });
+    r.apply_session_event(
+        (PiEvent::MessageStart {
+            message: message(
+                MessageRole::Assistant,
+                vec![ContentBlock::Thinking("old".into())],
+            ),
+        })
+        .into(),
+    );
+    r.apply_session_event(
+        (PiEvent::MessageEnd {
+            message: message(
+                MessageRole::Assistant,
+                vec![ContentBlock::Text("new".into())],
+            ),
+        })
+        .into(),
+    );
     assert!(r.transcript_revision().completed.is_empty());
     let call = ContentBlock::ToolCall {
         id: "a".into(),
@@ -284,12 +329,18 @@ fn sparse_changed_kind_and_duplicate_tool_indexes_are_not_verified() {
         arguments: json!({}),
         argument_buffer: String::new(),
     };
-    r.apply_pi_event(PiEvent::MessageStart {
-        message: message(MessageRole::Assistant, vec![call.clone(), call.clone()]),
-    });
-    r.apply_pi_event(PiEvent::MessageEnd {
-        message: message(MessageRole::Assistant, vec![call.clone(), call]),
-    });
+    r.apply_session_event(
+        (PiEvent::MessageStart {
+            message: message(MessageRole::Assistant, vec![call.clone(), call.clone()]),
+        })
+        .into(),
+    );
+    r.apply_session_event(
+        (PiEvent::MessageEnd {
+            message: message(MessageRole::Assistant, vec![call.clone(), call]),
+        })
+        .into(),
+    );
     assert!(r.transcript_revision().completed.is_empty());
 }
 
@@ -303,19 +354,22 @@ fn rejection_and_runtime_generation_do_not_steal_retained_partial_stream() {
         (r.session_id().clone(), 0, EventRejection::StaleGeneration),
     ] {
         assert_eq!(
-            r.route_runtime_event(RuntimeEvent {
-                observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
-                session_id: session,
-                generation,
-                kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(
-                    PiEvent::MessageUpdate {
-                        delta: MessageDelta::Text {
-                            index: 0,
-                            delta: "rejected".into()
+            r.route_runtime_event(
+                (RuntimeEvent {
+                    observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+                    session_id: session,
+                    generation,
+                    kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(
+                        PiEvent::MessageUpdate {
+                            delta: MessageDelta::Text {
+                                index: 0,
+                                delta: "rejected".into()
+                            }
                         }
-                    }
-                )))
-            }),
+                    )))
+                })
+                .into()
+            ),
             RoutedEvent::Rejected(rejection)
         );
         assert_eq!(r.transcript_revision().stream, revision);
@@ -324,12 +378,15 @@ fn rejection_and_runtime_generation_do_not_steal_retained_partial_stream() {
     assert!(r.conversation().streaming.is_some());
     assert!(r.transcript_revision().active.is_none());
     r.attach_runtime(2).unwrap();
-    r.apply_pi_event(PiEvent::MessageEnd {
-        message: message(
-            MessageRole::Assistant,
-            vec![ContentBlock::Text("text".into())],
-        ),
-    });
+    r.apply_session_event(
+        (PiEvent::MessageEnd {
+            message: message(
+                MessageRole::Assistant,
+                vec![ContentBlock::Text("text".into())],
+            ),
+        })
+        .into(),
+    );
     assert!(r.transcript_revision().completed.is_empty());
 }
 
@@ -358,9 +415,12 @@ fn detached_marker_empty_and_mixed_completion_ranges_never_store_handoffs() {
             error: None,
             details: json!({"output":"completed"}),
         }]);
-        r.apply_pi_event(PiEvent::MessageEnd {
-            message: final_message,
-        });
+        r.apply_session_event(
+            (PiEvent::MessageEnd {
+                message: final_message,
+            })
+            .into(),
+        );
         assert!(r.transcript_revision().active.is_none());
         assert!(r.transcript_revision().completed.is_empty());
     }

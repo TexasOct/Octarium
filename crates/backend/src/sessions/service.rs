@@ -15,9 +15,8 @@
 //! - exact-generation stop scheduling and acknowledgement;
 //! - the idle-release grace predicate.
 //!
-//! Runtime access is behind [`RuntimeAdapter`]. Production uses the Pi
-//! [`RuntimeSupervisor`]; tests inject a deterministic fake. `RuntimeSupervisor`
-//! remains the single low-level process owner underneath this service.
+//! Runtime access is behind [`RuntimeAdapter`] (the neutral `AgentRuntimeHost`).
+//! Desktop supplies a registered implementation; tests inject deterministic hosts.
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -30,6 +29,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use minipi_agent::{HistoryAnchor, PromptDelivery, RecordedSelection, SessionIntent};
 use minipi_api::{
     BackendError, ErrorCode,
     identity::{RuntimeLease, ServiceId, SessionKey, WorkspaceKey},
@@ -41,12 +41,9 @@ use super::{
 };
 use crate::{
     domain::{SessionId, SessionSummary},
-    pi::{
-        history::saved::RecordedSelection,
-        runtime::{
-            EventReadyWake, RuntimeCommandError, RuntimeEvent, RuntimeEventKind, RuntimeStatus,
-            RuntimeStopOutcome, RuntimeSupervisor,
-        },
+    runtime::{
+        EventReadyWake, RuntimeCommandError, RuntimeEvent, RuntimeEventKind, RuntimeStatus,
+        RuntimeStopOutcome,
     },
 };
 
@@ -58,25 +55,20 @@ pub use adapter::{RuntimeAdapter, WorkerJob, WorkerSpawner};
 
 /// Captured-byte decoder policy. Construction never invokes this callback.
 pub type HistoryPreviewReader = Arc<
-    dyn Fn(&Path, &SessionId, &[u8]) -> Result<crate::pi::history::saved::SavedHistory, String>
-        + Send
-        + Sync,
+    dyn Fn(&Path, &SessionId, &[u8]) -> Result<minipi_agent::SavedHistory, String> + Send + Sync,
 >;
 
 #[derive(Clone)]
 pub struct HistoryPreviewPolicy {
     pub(crate) max_bytes: u64,
-    pub(crate) reader: HistoryPreviewReader,
+    pub(crate) reader: Option<HistoryPreviewReader>,
 }
 
 impl Default for HistoryPreviewPolicy {
     fn default() -> Self {
         Self {
             max_bytes: crate::files::service::DEFAULT_HISTORY_PREVIEW_BYTES,
-            reader: Arc::new(|path, session, bytes| {
-                crate::pi::history::saved::read_saved_history_snapshot(path, session, bytes)
-                    .map_err(|error| error.to_string())
-            }),
+            reader: None,
         }
     }
 }
@@ -89,7 +81,10 @@ impl HistoryPreviewPolicy {
 
     /// The decoder receives only captured source data and expected identity.
     pub fn new(max_bytes: u64, reader: HistoryPreviewReader) -> Self {
-        Self { max_bytes, reader }
+        Self {
+            max_bytes,
+            reader: Some(reader),
+        }
     }
 }
 
@@ -134,7 +129,9 @@ impl From<RuntimeCommandError> for ExecutionFeedback {
             RuntimeCommandError::Stopping { .. } => Self::Stopping,
             RuntimeCommandError::Backpressure { .. } => Self::Backpressure,
             RuntimeCommandError::Disconnected { .. } => Self::Disconnected,
-            RuntimeCommandError::InvalidCommand => {
+            RuntimeCommandError::InvalidCommand
+            | RuntimeCommandError::Unsupported { .. }
+            | RuntimeCommandError::Rejected { .. } => {
                 Self::StartFailed(String::from("invalid runtime command"))
             }
         }
@@ -229,7 +226,7 @@ pub enum RoutedExecutionEvent {
     Delivered(Box<RuntimeEvent>),
     /// The runtime exited; ownership for this generation is released.
     Released {
-        observation: minipi_pi::instrumentation::RuntimeObservation,
+        observation: minipi_agent::AgentObservation,
         code: Option<i32>,
         session_id: SessionId,
         generation: u64,
@@ -252,8 +249,8 @@ struct OwnedSession {
     generation: Option<u64>,
     /// Workspace root captured at open time for the start argv.
     workspace_root: PathBuf,
-    /// Pi session file captured at open time, if the session has one.
-    session_file: Option<PathBuf>,
+    /// Captured implementation handle, forwarded unchanged at launch.
+    native: Option<minipi_agent::NativeSessionRef>,
     /// Whether the conversation reducer currently reports active work.
     has_active_work: bool,
     /// False once a close decision or release removed the tab.
@@ -367,8 +364,7 @@ fn producer_lock_error<T>(error: TryLockError<T>) -> BackendError {
 
 /// Headless owner of start, poll and stop scheduling for open sessions.
 ///
-/// `A` is the runtime backend: [`RuntimeSupervisor`] in production, a
-/// deterministic fake in tests.
+/// `A` is the captured agent host; the service does not select an implementation.
 struct DetachedQueueReceipts {
     operation: minipi_api::RequestId,
     lease: RuntimeLease,
@@ -378,13 +374,13 @@ struct DetachedQueueReceipts {
     captured: HashMap<String, Box<[u8]>>,
 }
 
-pub struct RuntimeService<A = RuntimeSupervisor> {
+pub struct RuntimeService<A> {
     logger: Option<minipi_logging::Logger>,
     last_diagnostic_generation: u64,
     service: ServiceId,
     prompt_delivery_paused: bool,
     sessions: HashMap<SessionId, OwnedSession>,
-    /// Exact receipts detached from expired observers. This is the sole Pi-ID
+    /// Exact receipts detached from expired observers. This is the sole receipt-ID
     /// table for these receipts and survives ordinary host/epoch cleanup.
     queue_physical: Vec<DetachedQueueReceipts>,
     queue_owners: Vec<(minipi_api::RequestId, RuntimeLease, Instant)>,
@@ -425,6 +421,8 @@ pub struct RuntimeService<A = RuntimeSupervisor> {
     workers: WorkerSpawner,
     opening_executor: WorkerSpawner,
     history_preview_policy: HistoryPreviewPolicy,
+    agent_catalog: Arc<dyn minipi_agent::AgentCatalog>,
+    agent_profile: Option<Arc<dyn minipi_agent::AgentProfile>>,
     discovery_executor: Option<WorkerSpawner>,
     worker_wake: Option<Arc<dyn Fn() + Send + Sync>>,
     event_ready_wake: Arc<Mutex<Option<EventReadyWake>>>,
@@ -434,14 +432,21 @@ pub struct RuntimeService<A = RuntimeSupervisor> {
     setup_rx: Receiver<ProducerResult<()>>,
 }
 
-impl RuntimeService<RuntimeSupervisor> {
-    /// Production constructor. `session_root` is the Pi session directory used
-    /// for sessions this service starts itself.
-    pub fn new(service: ServiceId, supervisor: RuntimeSupervisor, session_root: PathBuf) -> Self {
-        Self::with_runtime(service, supervisor, WorkerSpawner::threaded(), session_root)
+pub(crate) enum InspectionTransport {
+    Session(SessionIntent),
+    DiscoverSubagents,
+    Subagent(minipi_agent::SubagentAction),
+}
+impl From<SessionIntent> for InspectionTransport {
+    fn from(intent: SessionIntent) -> Self {
+        Self::Session(intent)
     }
 }
-
+impl From<minipi_agent::SubagentAction> for InspectionTransport {
+    fn from(action: minipi_agent::SubagentAction) -> Self {
+        Self::Subagent(action)
+    }
+}
 impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     pub fn with_logger(mut self, logger: Option<minipi_logging::Logger>) -> Self {
         self.logger = logger;
@@ -738,11 +743,12 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         state.unclaimed.remove(&id)
     }
     /// Deterministic construction for the headless harness.
-    pub fn with_runtime(
+    pub fn with_catalog_runtime(
         service: ServiceId,
         runtime: A,
         workers: WorkerSpawner,
         session_root: PathBuf,
+        catalog: Arc<dyn minipi_agent::AgentCatalog>,
     ) -> Self {
         let (poll_tx, poll_rx) = mpsc::channel();
         let (stop_tx, stop_rx) = mpsc::channel();
@@ -787,6 +793,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             retiring_starts: HashMap::new(),
             opening_executor: workers.clone(),
             history_preview_policy: HistoryPreviewPolicy::default(),
+            agent_catalog: catalog,
+            agent_profile: None,
             discovery_executor: None,
             workers,
             worker_wake: None,
@@ -796,6 +804,17 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             setup_tx,
             setup_rx,
         }
+    }
+
+    pub fn with_agent_profile(
+        mut self,
+        profile: Option<Arc<dyn minipi_agent::AgentProfile>>,
+    ) -> Self {
+        self.agent_profile = profile;
+        self
+    }
+    pub fn agent_profile(&self) -> Option<Arc<dyn minipi_agent::AgentProfile>> {
+        self.agent_profile.clone()
     }
 
     /// Installs a coalescing wake for completed workers and newly enqueued
@@ -867,9 +886,36 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         }));
     }
 
-    /// Retains a session identity for execution without starting Pi. Reopening
+    /// Retains a session identity for execution without starting an agent. Reopening
     /// an identity keeps its prior execution state.
-    pub fn open(&mut self, workspace: WorkspaceKey, summary: SessionSummary) {
+    pub fn open(
+        &mut self,
+        workspace: WorkspaceKey,
+        summary: SessionSummary,
+    ) -> Result<(), BackendError> {
+        let native = match summary.session_file.as_ref() {
+            Some(path) => Some(
+                self.agent_catalog
+                    .native_ref(&summary.workspace_root, path)
+                    .ok_or_else(|| {
+                        BackendError::new(
+                            ErrorCode::Unsupported,
+                            "saved file locator is unsupported by this agent",
+                        )
+                    })?,
+            ),
+            None => None,
+        };
+        self.open_with_native(workspace, summary, native);
+        Ok(())
+    }
+
+    pub(crate) fn open_with_native(
+        &mut self,
+        workspace: WorkspaceKey,
+        summary: SessionSummary,
+        native: Option<minipi_agent::NativeSessionRef>,
+    ) {
         let id = summary.id.clone();
         if self
             .sessions
@@ -889,7 +935,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             workspace,
             generation: None,
             workspace_root: summary.workspace_root.clone(),
-            session_file: summary.session_file.clone(),
+            native,
             has_active_work: false,
             close_open: true,
         });
@@ -898,6 +944,14 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// Service identity this runtime is scoped to.
     pub fn service_id(&self) -> &ServiceId {
         &self.service
+    }
+
+    pub fn with_agent_catalog(mut self, catalog: Arc<dyn minipi_agent::AgentCatalog>) -> Self {
+        self.agent_catalog = catalog;
+        self
+    }
+    pub(crate) fn agent_catalog(&self) -> Arc<dyn minipi_agent::AgentCatalog> {
+        self.agent_catalog.clone()
     }
 
     pub(crate) fn session_root(&self) -> &Path {
@@ -1274,20 +1328,16 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// A full or disconnected command queue is a typed refusal with no pending
     /// entry and no effect on any draft; the caller may defer and retry. This is
     /// the local queue-admission/uncertain-outcome seam: acceptance means the
-    /// command reached Pi, not that the agent settled.
+    /// command reached the agent, not that the agent settled.
     pub fn send_command(
         &mut self,
         id: &SessionId,
-        command: serde_json::Value,
+        command: SessionIntent,
     ) -> Result<String, ExecutionFeedback> {
         if self.release_in_flight(id) {
             return Err(ExecutionFeedback::Stopping);
         }
-        let kind = command
-            .get("type")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or("unknown")
-            .to_owned();
+        let kind = command.name().to_owned();
         if self.queue_control_pending(id)
             && !matches!(
                 kind.as_str(),
@@ -1299,12 +1349,20 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         {
             return Err(ExecutionFeedback::Busy);
         }
-        let cursor = kind == "get_entries" && command.get("since").is_some();
+        let cursor = matches!(
+            &command,
+            SessionIntent::ReadHistory {
+                anchor: HistoryAnchor::After(_)
+            }
+        );
         if !self.sessions.contains_key(id) {
             return Err(ExecutionFeedback::NotOpen);
         }
         let result = match self.runtime.try_lock() {
-            Ok(mut runtime) => runtime.send_command(id, command).map_err(Into::into),
+            Ok(mut runtime) => runtime
+                .send(id, command)
+                .map(|receipt| receipt.0)
+                .map_err(Into::into),
             Err(TryLockError::WouldBlock) => Err(ExecutionFeedback::Busy),
             Err(TryLockError::Poisoned(_)) => Err(ExecutionFeedback::Disconnected),
         };
@@ -1359,11 +1417,39 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         })
     }
 
+    pub(crate) fn validate_subagent_action(
+        &self,
+        action: &minipi_agent::SubagentAction,
+    ) -> Result<(), BackendError> {
+        let mut runtime = self.runtime.try_lock().map_err(|_| {
+            BackendError::new(ErrorCode::Busy, "inspection runtime lock unavailable")
+        })?;
+        runtime
+            .subagents()
+            .ok_or_else(|| {
+                BackendError::new(
+                    ErrorCode::Unsupported,
+                    "active subagent transport unavailable",
+                )
+            })?
+            .validate(action)
+            .map_err(|error| {
+                BackendError::new(
+                    if matches!(error, RuntimeCommandError::Unsupported { .. }) {
+                        ErrorCode::Unsupported
+                    } else {
+                        ErrorCode::InvalidInput
+                    },
+                    error.to_string(),
+                )
+            })
+    }
+
     /// Status and the original absolute deadline are checked at transport admission.
     pub(crate) fn send_inspection_command(
         &mut self,
         lease: &RuntimeLease,
-        command: serde_json::Value,
+        command: impl Into<InspectionTransport>,
         deadline: Instant,
     ) -> Result<String, BackendError> {
         self.try_send_inspection_command(lease, command, deadline)
@@ -1399,7 +1485,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     pub(crate) fn try_send_inspection_command(
         &mut self,
         lease: &RuntimeLease,
-        command: serde_json::Value,
+        command: impl Into<InspectionTransport>,
         deadline: Instant,
     ) -> Result<String, InspectionAttemptError> {
         self.validate_lease(lease)?;
@@ -1426,7 +1512,13 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         {
             return Err(BackendError::new(ErrorCode::Busy, "mutation owns the session").into());
         }
-        let kind = command["type"].as_str().unwrap_or("unknown").to_owned();
+        let command = command.into();
+        let kind = match &command {
+            InspectionTransport::Session(intent) => intent.name(),
+            InspectionTransport::DiscoverSubagents => "get_commands",
+            InspectionTransport::Subagent(_) => "subagent-command",
+        }
+        .to_owned();
         let request = {
             let mut runtime = self.runtime.try_lock().map_err(|error| match error {
                 TryLockError::WouldBlock => InspectionAttemptError::MutexWouldBlock,
@@ -1466,13 +1558,52 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 )
                 .into());
             }
-            runtime.send_command(id, command).map_err(|error| {
+            let sent = match command {
+                InspectionTransport::Session(intent) => runtime.send(id, intent),
+                command => {
+                    let port = runtime.subagents().ok_or_else(|| {
+                        InspectionAttemptError::Refused(BackendError::new(
+                            ErrorCode::Unsupported,
+                            "active subagent transport unavailable",
+                        ))
+                    })?;
+                    match command {
+                        InspectionTransport::DiscoverSubagents => port.discover(id),
+                        InspectionTransport::Subagent(action) => {
+                            port.validate(&action).map_err(|error| {
+                                InspectionAttemptError::Refused(BackendError::new(
+                                    if matches!(error, RuntimeCommandError::Unsupported { .. }) {
+                                        ErrorCode::Unsupported
+                                    } else {
+                                        ErrorCode::InvalidInput
+                                    },
+                                    error.to_string(),
+                                ))
+                            })?;
+                            match action {
+                                minipi_agent::SubagentAction::Refresh => port.refresh(id),
+                                minipi_agent::SubagentAction::Inspect(request) => {
+                                    port.inspect(id, request)
+                                }
+                                minipi_agent::SubagentAction::Steer(request) => {
+                                    port.steer(id, request)
+                                }
+                            }
+                        }
+                        InspectionTransport::Session(_) => unreachable!(),
+                    }
+                }
+            };
+            sent.map(|receipt| receipt.0).map_err(|error| {
                 let code = match error {
                     RuntimeCommandError::NotRunning { .. }
                     | RuntimeCommandError::Disconnected { .. } => ErrorCode::NotRunning,
                     RuntimeCommandError::Stopping { .. } => ErrorCode::Stopping,
                     RuntimeCommandError::Backpressure { .. } => ErrorCode::Backpressure,
-                    RuntimeCommandError::InvalidCommand => ErrorCode::InvalidInput,
+                    RuntimeCommandError::Unsupported { .. } => ErrorCode::Unsupported,
+                    RuntimeCommandError::InvalidCommand | RuntimeCommandError::Rejected { .. } => {
+                        ErrorCode::InvalidInput
+                    }
                 };
                 BackendError::new(code, format!("{error:?}"))
             })?
@@ -1506,7 +1637,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     pub(crate) fn deliver_extension_response(
         &mut self,
         lease: &RuntimeLease,
-        response: crate::pi::protocol::ExtensionUiResponse,
+        response: minipi_agent::ExtensionReply,
         deadline: Option<Instant>,
     ) -> Result<(), BackendError> {
         self.validate_lease(lease)?;
@@ -1586,7 +1717,9 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                     | RuntimeCommandError::Disconnected { .. } => ErrorCode::NotRunning,
                     RuntimeCommandError::Stopping { .. } => ErrorCode::Stopping,
                     RuntimeCommandError::Backpressure { .. } => ErrorCode::Backpressure,
-                    RuntimeCommandError::InvalidCommand => ErrorCode::InvalidInput,
+                    RuntimeCommandError::InvalidCommand
+                    | RuntimeCommandError::Unsupported { .. }
+                    | RuntimeCommandError::Rejected { .. } => ErrorCode::InvalidInput,
                 };
                 BackendError::new(code, format!("{error:?}"))
             })
@@ -1722,7 +1855,13 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 .iter()
                 .any(|(operation, candidate)| operation == &owner && candidate == lease)
             {
-                if !runtime.reserve_queue_response_custody(id, lease.generation) {
+                let custody = runtime.queue_custody().ok_or_else(|| {
+                    BackendError::new(
+                        ErrorCode::Backpressure,
+                        "exact response custody is unavailable",
+                    )
+                })?;
+                if !custody.reserve(id, lease.generation) {
                     return Err(BackendError::new(
                         ErrorCode::Backpressure,
                         "exact response custody capacity reached",
@@ -1731,14 +1870,24 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 self.queue_pinned_owners.push((owner, lease.clone()));
             }
             runtime
-                .send_command(id, serde_json::json!({"type":kind}))
+                .send(
+                    id,
+                    if abort {
+                        SessionIntent::Abort
+                    } else {
+                        SessionIntent::ClearQueue
+                    },
+                )
+                .map(|receipt| receipt.0)
                 .map_err(|error| {
                     let code = match error {
                         RuntimeCommandError::NotRunning { .. }
                         | RuntimeCommandError::Disconnected { .. } => ErrorCode::NotRunning,
                         RuntimeCommandError::Stopping { .. } => ErrorCode::Stopping,
                         RuntimeCommandError::Backpressure { .. } => ErrorCode::Backpressure,
-                        RuntimeCommandError::InvalidCommand => ErrorCode::InvalidInput,
+                        RuntimeCommandError::InvalidCommand
+                        | RuntimeCommandError::Unsupported { .. }
+                        | RuntimeCommandError::Rejected { .. } => ErrorCode::InvalidInput,
                     };
                     BackendError::new(code, format!("{error:?}"))
                 })?
@@ -1913,8 +2062,10 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 .position(|(owner, candidate)| owner == &operation && candidate == lease)
         {
             self.queue_pinned_owners.remove(index);
-            if let Ok(mut runtime) = self.runtime.try_lock() {
-                runtime.release_queue_response_custody(&lease.session.session, lease.generation);
+            if let Ok(mut runtime) = self.runtime.try_lock()
+                && let Some(custody) = runtime.queue_custody()
+            {
+                custody.release(&lease.session.session, lease.generation);
             } else {
                 self.queue_custody_releases.push(lease.clone());
             }
@@ -1925,9 +2076,12 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         let Ok(mut runtime) = self.runtime.try_lock() else {
             return;
         };
+        let Some(custody) = runtime.queue_custody() else {
+            return;
+        };
         for lease in self.queue_custody_releases.drain(..) {
             // A later command may have reserved the same still-live process.
-            runtime.release_queue_response_custody(&lease.session.session, lease.generation);
+            custody.release(&lease.session.session, lease.generation);
         }
     }
 
@@ -1955,14 +2109,17 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         let Some(_producers) = self.queue_drain_accounting_guard() else {
             return Vec::new();
         };
-        let Ok(runtime) = self.runtime.try_lock() else {
+        let Ok(mut runtime) = self.runtime.try_lock() else {
+            return Vec::new();
+        };
+        let Some(custody) = runtime.queue_custody() else {
             return Vec::new();
         };
         self.queue_physical
             .iter()
             .filter(|p| {
                 p.captured.is_empty()
-                    && runtime.queue_responses_drained(&p.lease.session.session, p.lease.generation)
+                    && custody.drained(&p.lease.session.session, p.lease.generation)
             })
             .map(|p| (p.operation.clone(), p.lease.clone()))
             .collect()
@@ -1991,7 +2148,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         &mut self,
         id: &SessionId,
         generation: u64,
-        response: &crate::pi::protocol::RpcResponse,
+        response: &minipi_agent::AgentResponse,
     ) -> Option<(minipi_api::RequestId, RuntimeLease, PendingCommand)> {
         let request = response.id.as_deref()?;
         let index = self.queue_physical.iter().position(|p| {
@@ -2027,7 +2184,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         operation: minipi_api::RequestId,
         lease: RuntimeLease,
         receipt: PendingCommand,
-        response: &crate::pi::protocol::RpcResponse,
+        response: &minipi_agent::AgentResponse,
     ) {
         let request = response.id.clone().expect("actually correlated response");
         self.queue_physical.push(DetachedQueueReceipts {
@@ -2038,11 +2195,9 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         });
     }
 
-    fn captured_queue_proof(kind: &str, response: &crate::pi::protocol::RpcResponse) -> Box<[u8]> {
+    fn captured_queue_proof(kind: &str, response: &minipi_agent::AgentResponse) -> Box<[u8]> {
         let clear = if kind == "clear_queue" && response.success {
-            let decoded = crate::pi::protocol::decode_cleared_queue(
-                response.data.clone().unwrap_or(serde_json::Value::Null),
-            );
+            let decoded = response.cleared();
             Some(serde_json::json!({"steering":decoded.steering,"followUp":decoded.follow_up}))
         } else {
             None
@@ -2050,14 +2205,14 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         // Serialization into bytes removes arbitrary Value tree/map capacity
         // overhead. The pre-effect frame-rooted reservation covers this retained
         // typed proof; irrelevant raw fields grant no reconciliation authority.
-        serde_json::to_vec(&serde_json::json!({"success":response.success,"queued":response.data.as_ref().and_then(|d| d.get("disposition")).and_then(serde_json::Value::as_str)==Some("queued"),"clear":clear})).expect("JSON typed proof serialization").into_boxed_slice()
+        serde_json::to_vec(&serde_json::json!({"success":response.success,"queued":response.queued(),"clear":clear})).expect("JSON typed proof serialization").into_boxed_slice()
     }
 
     pub(crate) fn finish_detached_queue_response(
         &mut self,
         operation: &minipi_api::RequestId,
         lease: &RuntimeLease,
-        response: &crate::pi::protocol::RpcResponse,
+        response: &minipi_agent::AgentResponse,
     ) {
         let Some(request) = response.id.as_deref() else {
             return;
@@ -2081,9 +2236,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         if self.lease(&lease.session.session).as_ref() == Some(lease) {
             match receipt.kind.as_str() {
                 "clear_queue" if response.success => {
-                    let decoded = crate::pi::protocol::decode_cleared_queue(
-                        response.data.clone().unwrap_or(serde_json::Value::Null),
-                    );
+                    let decoded = response.cleared();
                     self.cleared_prompt_payload(
                         &lease.session.session,
                         decoded.steering,
@@ -2187,16 +2340,15 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             ));
         }
         let id = &lease.session.session;
-        let mut command =
-            minipi_domain::session::prompt::prompt_command(&payload.text, &payload.images);
-        command["streamingBehavior"] = serde_json::Value::String(
-            if payload.slot == minipi_domain::session::DraftMode::Steer {
-                "steer"
+        let command = SessionIntent::Prompt {
+            text: payload.text.clone(),
+            images: payload.images.clone(),
+            delivery: if payload.slot == minipi_domain::session::DraftMode::Steer {
+                PromptDelivery::Steer
             } else {
-                "followUp"
-            }
-            .into(),
-        );
+                PromptDelivery::FollowUp
+            },
+        };
         let request = {
             let mut runtime = self.runtime.try_lock().map_err(|_| {
                 BackendError::new(ErrorCode::Busy, "runtime supervisor unavailable")
@@ -2209,7 +2361,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 ));
             }
             runtime
-                .send_command(id, command)
+                .send(id, command)
+                .map(|receipt| receipt.0)
                 .map_err(|e| BackendError::new(ErrorCode::Rejected, format!("{e:?}")))?
         };
         let host = &mut self.sessions.get_mut(id).expect("validated session").host;
@@ -2433,7 +2586,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                         f.unsigned("attempt", identity);
                         f.boolean("model_selection_present", selection.model.is_some());
                         f.boolean("thinking_selection_present", selection.thinking.is_some());
-                        f.boolean("saved_session_present", owned.session_file.is_some());
+                        f.boolean("saved_session_present", owned.native.is_some());
                     },
                 );
             }
@@ -2502,7 +2655,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
 
         self.next_start_token = token;
         let workspace_root = PathBuf::from(&self.sessions[id].workspace_root);
-        let session_file = self.sessions[id].session_file.clone();
+        let native = self.sessions[id].native.clone();
         let session_root = self.session_root.clone();
         let runtime = Arc::clone(&self.runtime);
         let tx = self.start_tx.clone();
@@ -2569,35 +2722,36 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                             if let Some(context) = log_identity {
                                 runtime.bind_session_identity(&start_session_id, context);
                             }
-                            runtime.start_selected(
-                                start_session_id.clone(),
-                                &workspace_root,
-                                &session_root,
-                                session_file.as_deref(),
-                                &selection,
-                            )
+                            runtime.start(minipi_agent::AgentLaunchRequest {
+                                session: start_session_id.clone(),
+                                workspace: workspace_root.clone(),
+                                storage_root: Some(session_root.clone()),
+                                resume: native.clone(),
+                                selection: selection.clone(),
+                            })
                         }
                         .map_err(|error| {
-                            if let Some(typed) =
-                                error.downcast_ref::<crate::pi::process::RuntimeStartPhaseError>()
-                            {
-                                phase = typed.phase;
-                                reason = typed.reason;
-                            } else if let Some(typed) =
-                                error.downcast_ref::<crate::pi::process::RuntimeStartError>()
-                            {
-                                phase = "adoption";
-                                reason = match typed {
-                                    crate::pi::process::RuntimeStartError::Stopping { .. } => {
-                                        "stopping"
-                                    }
-                                    crate::pi::process::RuntimeStartError::Capacity { .. } => {
-                                        "capacity"
-                                    }
-                                };
-                            } else {
-                                phase = "unknown";
-                                reason = "unknown";
+                            match &error {
+                                minipi_agent::AgentStartError::Transport {
+                                    phase: actual_phase,
+                                    reason: actual_reason,
+                                    ..
+                                } => {
+                                    phase = actual_phase;
+                                    reason = actual_reason;
+                                }
+                                minipi_agent::AgentStartError::Stopping { .. } => {
+                                    phase = "adoption";
+                                    reason = "stopping";
+                                }
+                                minipi_agent::AgentStartError::Capacity { .. } => {
+                                    phase = "adoption";
+                                    reason = "capacity";
+                                }
+                                _ => {
+                                    phase = "unknown";
+                                    reason = "unknown";
+                                }
                             }
                             error.to_string()
                         }),
@@ -2707,16 +2861,18 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         let Some((text, images, queue, mode)) = self.deferred_prompt_intent(id) else {
             return;
         };
-        let mut command = minipi_domain::session::prompt::prompt_command(&text, &images);
-        if queue {
-            command["streamingBehavior"] = serde_json::Value::String(
+        let command = SessionIntent::Prompt {
+            text: text.clone(),
+            images: images.clone(),
+            delivery: if !queue {
+                PromptDelivery::Now
+            } else {
                 match mode {
-                    ComposerMode::Steer => "steer",
-                    ComposerMode::FollowUp => "followUp",
+                    ComposerMode::Steer => PromptDelivery::Steer,
+                    ComposerMode::FollowUp => PromptDelivery::FollowUp,
                 }
-                .to_owned(),
-            );
-        }
+            },
+        };
         let version = self
             .deferred_prompt(id)
             .expect("matching unsent prompt")
@@ -2727,7 +2883,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 RuntimeStatus::Running {
                     generation: current,
                 } if current == generation => runtime
-                    .send_command(id, command)
+                    .send(id, command)
+                    .map(|receipt| receipt.0)
                     .map_err(|error| PromptFailure::Feedback(error.into())),
                 RuntimeStatus::Running { .. } => Err(PromptFailure::StaleGeneration),
                 RuntimeStatus::Stopping { .. } => {
@@ -2848,15 +3005,10 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     pub(crate) fn prompt_image_response(
         &mut self,
         id: &SessionId,
-        response: &crate::pi::protocol::RpcResponse,
+        response: &minipi_agent::AgentResponse,
     ) -> Option<super::runtime::host::AcceptedPrompt> {
         if let Some(owned) = self.sessions.get_mut(id) {
-            let queued = response
-                .data
-                .as_ref()
-                .and_then(|d| d.get("disposition"))
-                .and_then(serde_json::Value::as_str)
-                == Some("queued");
+            let queued = response.queued();
             if let Some(request) = response.id.as_deref() {
                 return owned
                     .host
@@ -2931,7 +3083,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
 
     /// Schedules one runtime poll on a worker.
     ///
-    /// `RuntimeSupervisor::poll` can drain an arbitrarily long producer queue,
+    /// `AgentRuntimeHost::poll` can drain an arbitrarily long producer queue,
     /// so it never runs on a UI frame. Returns true when a job was scheduled,
     /// false while a poll is in flight or an event batch is still retained.
     pub fn request_poll(&mut self) -> bool {

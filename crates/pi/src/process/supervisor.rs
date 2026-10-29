@@ -17,6 +17,7 @@ use anyhow::{Context as _, Result};
 use serde_json::{Value, json};
 
 use super::{
+    event_queue::{EventQueue, EventReceiver},
     lifecycle::{RuntimeStartError, RuntimeStatus, RuntimeStopOutcome},
     liveness_bridge::LivenessBridge,
     transport::{
@@ -77,7 +78,7 @@ pub type EventReadyWake = Arc<dyn Fn() + Send + Sync>;
 
 #[derive(Clone)]
 pub(super) struct EventSender {
-    sender: SyncSender<RuntimeEvent>,
+    queue: Arc<EventQueue<RuntimeEvent>>,
     wake: Arc<Mutex<Option<EventReadyWake>>>,
     queue_response_pins: Arc<Mutex<HashMap<(SessionId, u64), usize>>>,
     producer_owner_alive: Arc<AtomicBool>,
@@ -154,7 +155,9 @@ impl EventSender {
         &self,
         event: RuntimeEvent,
     ) -> std::result::Result<(), Box<mpsc::SendError<RuntimeEvent>>> {
-        self.sender.send(event).map_err(Box::new)?;
+        self.queue
+            .send_blocking(event, |_| false)
+            .map_err(Box::new)?;
         self.notify();
         Ok(())
     }
@@ -163,9 +166,31 @@ impl EventSender {
         &self,
         event: RuntimeEvent,
     ) -> std::result::Result<(), Box<TrySendError<RuntimeEvent>>> {
-        self.sender.try_send(event).map_err(Box::new)?;
+        self.queue.try_send(event).map_err(Box::new)?;
         self.notify();
         Ok(())
+    }
+
+    /// Enqueue once the consumer makes space, waiting on the queue instead of a
+    /// timer. `abort` is re-evaluated whenever a slot frees or the process is
+    /// reaped; unlike [`Self::try_send`] this path may block, so it is only used
+    /// by producers (pipe readers) and never by a caller on a UI thread.
+    pub(super) fn send_blocking(
+        &self,
+        event: RuntimeEvent,
+        abort: impl FnMut(&RuntimeEvent) -> bool,
+    ) -> bool {
+        if self.queue.send_blocking(event, abort).is_err() {
+            return false;
+        }
+        self.notify();
+        true
+    }
+
+    /// Release producers waiting on a full queue so they can re-evaluate their
+    /// abort predicate. Called when this generation's process is reaped.
+    pub(super) fn wake_producers(&self) {
+        self.queue.wake_producers();
     }
 }
 
@@ -384,9 +409,10 @@ pub struct RuntimeSupervisor {
     stopping: HashMap<SessionId, StoppingRuntime>,
     generations: HashMap<SessionId, u64>,
     pending: HashMap<(SessionId, String), String>,
+    pub(crate) agent_pending: HashMap<(SessionId, u64, String), String>,
     next_request_id: u64,
     event_tx: EventSender,
-    event_rx: Receiver<RuntimeEvent>,
+    event_rx: EventReceiver<RuntimeEvent>,
     /// At most two undelivered events per session: an optional truncation
     /// diagnostic followed by Exited. A replacement supersedes its old events;
     /// other sessions retain theirs until poll/release. MAX_RUNTIME_SLOTS caps
@@ -401,7 +427,7 @@ pub struct RuntimeSupervisor {
 
 impl RuntimeSupervisor {
     pub fn new(pi_path: impl Into<PathBuf>) -> Self {
-        let (event_tx, event_rx) = mpsc::sync_channel(CHANNEL_CAPACITY);
+        let queue = Arc::new(EventQueue::new(CHANNEL_CAPACITY));
         Self {
             pi_path: pi_path.into(),
             shared_runtime: false,
@@ -412,6 +438,7 @@ impl RuntimeSupervisor {
             stopping: HashMap::new(),
             generations: HashMap::new(),
             pending: HashMap::new(),
+            agent_pending: HashMap::new(),
             next_request_id: 1,
             event_tx: EventSender {
                 producer_owner_alive: Arc::new(AtomicBool::new(true)),
@@ -420,10 +447,10 @@ impl RuntimeSupervisor {
                 #[cfg(test)]
                 emission_receipts: None,
                 queue_response_pins: Default::default(),
-                sender: event_tx,
+                queue: Arc::clone(&queue),
                 wake: Arc::new(Mutex::new(None)),
             },
-            event_rx,
+            event_rx: EventReceiver::new(queue),
             completions: HashMap::new(),
             queue_response_custody: HashMap::new(),
             next_session_identity: None,
@@ -448,6 +475,11 @@ impl RuntimeSupervisor {
         context: minipi_logging::LogContext,
     ) {
         self.next_session_identity = Some((session.clone(), context.session_identity()));
+    }
+
+    /// A rejected neutral launch never reaches start_selected's one-shot take.
+    pub(crate) fn abandon_start_identity(&mut self) {
+        self.next_session_identity.take();
     }
 
     fn session_events(&self, id: &SessionId) -> &EventSender {
@@ -723,6 +755,7 @@ impl RuntimeSupervisor {
             let reaped = Arc::new(AtomicBool::new(false));
             let worker_reaped = Arc::clone(&reaped);
             let process_logger = events.logger.clone();
+            let worker_events = events.clone();
             let process_context = process_logger
                 .as_ref()
                 .map(|logger| events.producer.context(logger, &session_id.0, generation));
@@ -741,6 +774,9 @@ impl RuntimeSupervisor {
                 }
                 let _ = done_tx.send(report);
                 worker_reaped.store(true, Ordering::Release);
+                // A reader may be parked on a full queue. Reaping is the event
+                // that lets it abandon its undeliverable tail.
+                worker_events.wake_producers();
             });
             let _ = control_tx.send(ProcessControl::Kill);
             self.stopping.insert(
@@ -1151,6 +1187,7 @@ impl RuntimeSupervisor {
         let worker_reaped = Arc::clone(&reaped);
         let worker_reader_reaped = Arc::clone(&reader_reaped);
         let process_logger = events.logger.clone();
+        let worker_events = events.clone();
         let process_context = process_logger
             .as_ref()
             .map(|logger| events.producer.context(logger, &session_id.0, generation));
@@ -1171,6 +1208,9 @@ impl RuntimeSupervisor {
             let _ = done_tx.send(report);
             worker_reaped.store(true, Ordering::Release);
             worker_reader_reaped.store(true, Ordering::Release);
+            // A reader may be parked on a full queue; reaping releases it so the
+            // abort predicate can abandon undeliverable output.
+            worker_events.wake_producers();
         });
 
         self.completions.remove(&session_id);
@@ -1661,8 +1701,10 @@ session_id: session_id.clone(),
             .get(&(session_id.clone(), id.to_owned()))
             .map(String::as_str)
     }
+}
 
-    pub fn reserve_queue_response_custody(&mut self, id: &SessionId, generation: u64) -> bool {
+impl minipi_agent::QueueCustody for RuntimeSupervisor {
+    fn reserve(&mut self, id: &SessionId, generation: u64) -> bool {
         let key = (id.clone(), generation);
         if self.queue_response_custody.contains_key(&key) {
             let mut pins = self
@@ -1694,11 +1736,11 @@ session_id: session_id.clone(),
         true
     }
 
-    pub fn queue_responses_drained(&self, id: &SessionId, generation: u64) -> bool {
+    fn drained(&mut self, id: &SessionId, generation: u64) -> bool {
         self.queue_response_custody.get(&(id.clone(), generation)) == Some(&true)
     }
 
-    pub fn release_queue_response_custody(&mut self, id: &SessionId, generation: u64) {
+    fn release(&mut self, id: &SessionId, generation: u64) {
         let key = (id.clone(), generation);
         let mut pins = self
             .event_tx
@@ -1723,6 +1765,9 @@ impl Drop for RuntimeSupervisor {
         self.event_tx
             .producer_owner_alive
             .store(false, Ordering::Release);
+        // Release any producer parked on a full queue so its reader thread can
+        // finish instead of waiting for a consumer that no longer exists.
+        self.event_rx.close();
     }
 }
 

@@ -1,0 +1,169 @@
+//! Read-only discovery and hydration. Implementations own layout and decoding;
+//! callers retain workspace/storage authority and captured-source identity.
+use std::path::{Path, PathBuf};
+
+use minipi_domain::{
+    SessionId,
+    session::{
+        catalog::SessionSummary, history::HistoryBatch, subagents::observation::RetainedObservation,
+    },
+};
+
+use crate::{AgentCatalogError, ModelCatalog, NativeSessionRef, RecordedSelection};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SavedSession {
+    pub summary: SessionSummary,
+    pub native: NativeSessionRef,
+}
+
+#[derive(Clone, Debug)]
+pub struct SavedHistory {
+    pub batch: HistoryBatch,
+    pub selection: RecordedSelection,
+    /// Empty for implementations without retained subagent observations.
+    pub observation: Box<RetainedObservation>,
+}
+
+#[derive(Clone, Debug)]
+pub struct SavedOpening {
+    pub session: SessionId,
+    pub native: NativeSessionRef,
+    pub history: SavedHistory,
+}
+
+/// Metadata decoded from exactly the supplied source bytes. The caller owns the
+/// filesystem capture and fingerprint; this result never grants read authority.
+#[derive(Clone, Debug)]
+pub struct CapturedHistory {
+    pub recorded_workspace: PathBuf,
+    pub format_version: u32,
+    pub history: SavedHistory,
+}
+
+#[derive(Clone, Debug)]
+pub struct CapturedHistorySource {
+    pub recorded_workspace: PathBuf,
+    pub format_version: u32,
+}
+
+/// Native source identity interpreted by the catalog, never execution authority.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedSourceIdentity {
+    pub session: SessionId,
+    pub workspace: PathBuf,
+    pub format_version: Option<u64>,
+}
+
+/// Validated native conflict identity. File captures retain generic inode and
+/// canonical alias exclusion; opaque identities compare exactly, across hosts.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum ExecutionSource {
+    File(PathBuf),
+    Opaque { namespace: String, key: String },
+}
+
+pub trait AgentCatalog: Send + Sync {
+    /// Interpret a resume locator for execution, without launching a runtime.
+    /// This validates adapter ownership; generic code still owns claim exclusion.
+    fn execution_source(
+        &self,
+        request: &crate::AgentLaunchRequest,
+    ) -> Result<Option<ExecutionSource>, AgentCatalogError> {
+        if request.resume.is_some() {
+            Err(AgentCatalogError::Unsupported)
+        } else {
+            Ok(None)
+        }
+    }
+    /// File-only compatibility admission. The catalog chooses any existing native
+    /// source; callers still canonicalize/revalidate and retain claims themselves.
+    fn execution_file(
+        &self,
+        workspace: &Path,
+        storage: &Path,
+        expected: &SessionId,
+        explicit: Option<&Path>,
+    ) -> Result<Option<PathBuf>, AgentCatalogError> {
+        let _ = (workspace, storage, expected);
+        if explicit.is_some() {
+            Err(AgentCatalogError::Unsupported)
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Interpret a bounded native source prefix captured by the reservation owner.
+    /// No transcript re-open, migration or model discovery is permitted here.
+    fn source_identity(&self, prefix: &[u8]) -> Result<SavedSourceIdentity, AgentCatalogError> {
+        let _ = prefix;
+        Err(AgentCatalogError::Unsupported)
+    }
+    /// Default storage authority for this implementation, without creating it.
+    fn storage_root(&self, workspace: &Path) -> Result<PathBuf, AgentCatalogError>;
+    /// Explicit storage authority includes caller overrides; no ambient fallback.
+    fn saved_sessions(
+        &self,
+        workspace: &Path,
+        storage_root: &Path,
+    ) -> Result<Vec<SavedSession>, AgentCatalogError>;
+    fn open_saved(
+        &self,
+        workspace: &Path,
+        expected: &SessionId,
+        native: &NativeSessionRef,
+    ) -> Result<SavedOpening, AgentCatalogError>;
+    fn model_catalog(&self, workspace: &Path) -> Result<ModelCatalog, AgentCatalogError>;
+    /// Validate identity/workspace/format and decode this captured source only.
+    /// Implementations must not re-open the transcript or run a legacy migrator.
+    fn read_captured(
+        &self,
+        workspace: &Path,
+        expected: &SessionId,
+        native: &NativeSessionRef,
+        bytes: &[u8],
+    ) -> Result<CapturedHistory, AgentCatalogError>;
+    /// Source validation for an injected captured-byte decoder policy. Native
+    /// implementations can override to avoid decoding the body or sidecar twice.
+    fn validate_captured(
+        &self,
+        workspace: &Path,
+        expected: &SessionId,
+        native: &NativeSessionRef,
+        bytes: &[u8],
+    ) -> Result<CapturedHistorySource, AgentCatalogError> {
+        self.read_captured(workspace, expected, native, bytes)
+            .map(|captured| CapturedHistorySource {
+                recorded_workspace: captured.recorded_workspace,
+                format_version: captured.format_version,
+            })
+    }
+    /// Transitional reconstruction for retained clients that still store entry
+    /// metadata rather than full semantic entries. Wire interpretation stays in
+    /// the implementation; canonical history retention can remove this seam.
+    fn retained_history(
+        &self,
+        entries: &[minipi_domain::session::history::EntryMeta],
+        leaf: Option<String>,
+    ) -> Result<HistoryBatch, AgentCatalogError> {
+        let _ = (entries, leaf);
+        Err(AgentCatalogError::Unsupported)
+    }
+    /// Decode a complete captured child transcript. Explicit locator and bytes
+    /// come from the caller's verified capture; never re-open or migrate it.
+    fn read_child_history(
+        &self,
+        expected: &SessionId,
+        native: &NativeSessionRef,
+        bytes: &[u8],
+    ) -> Result<HistoryBatch, AgentCatalogError> {
+        let _ = (expected, native, bytes);
+        Err(AgentCatalogError::Unsupported)
+    }
+    /// Adapt a retained file locator without inspecting it. Validation is deferred
+    /// to open/read; implementations that do not own files return None.
+    fn native_ref(&self, workspace: &Path, path: &Path) -> Option<NativeSessionRef> {
+        let _ = (workspace, path);
+        None
+    }
+}

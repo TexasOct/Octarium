@@ -80,7 +80,7 @@ fn composer_omits_last_known_for_recorded_and_detached_settings_in_both_locales(
         r.conversation_mut().current_model = Some("saved-model".into());
         r.conversation_mut().current_thinking_level = Some("high".into());
         r.settings.confirmed = Some(
-            crate::pi::protocol::decode_selection(
+            crate::panel::tests::decode_agent_selection(
                 json!({"sessionId":"session-probe","thinkingLevel":"low"}),
             )
             .unwrap(),

@@ -30,7 +30,12 @@ fn batch(h: &mut Harness, total: usize) -> (Vec<String>, Arc<std::sync::atomic::
             ))),
         })
         .collect();
-    let expected = events.iter().map(|event| format!("{event:?}")).collect();
+    let expected = events
+        .iter()
+        .cloned()
+        .map(minipi_agent::AgentEnvelope::from)
+        .map(|event| format!("{event:?}"))
+        .collect();
     h.service.test_runtime().lock().unwrap().queue_poll(events);
     assert!(h.service.request_poll());
     assert_eq!(h.run_jobs(), 1);

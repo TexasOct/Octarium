@@ -13,12 +13,8 @@ use minipi_api::ServiceId;
 
 use crate::{
     domain::SessionId,
-    pi::{
-        history::{SessionHeaderWire, saved::RecordedSelection},
-        protocol::ExtensionUiResponse,
-        runtime::{
-            EventReadyWake, RuntimeCommandError, RuntimeEvent, RuntimeStatus, RuntimeStopOutcome,
-        },
+    runtime::{
+        EventReadyWake, RuntimeCommandError, RuntimeEvent, RuntimeStatus, RuntimeStopOutcome,
     },
     sessions::RuntimeAdapter,
 };
@@ -33,6 +29,14 @@ enum ExecutionKey {
         id: SessionId,
     },
     File(PathBuf),
+    Native {
+        namespace: String,
+        key: String,
+    },
+    WorkspaceSession {
+        workspace: PathBuf,
+        id: SessionId,
+    },
     #[cfg(unix)]
     FileIdentity {
         device: u64,
@@ -57,10 +61,24 @@ struct State {
     claims: HashMap<u64, (ServiceId, SessionId)>,
 }
 
-#[derive(Clone, Default)]
-pub(super) struct ExecutionReservations(Arc<Mutex<State>>);
+#[derive(Clone)]
+pub(super) struct ExecutionReservations(Arc<Mutex<State>>, Arc<dyn minipi_agent::AgentCatalog>);
+#[cfg(test)]
+impl Default for ExecutionReservations {
+    fn default() -> Self {
+        Self::with_catalog(Arc::new(crate::pi::agent::catalog::PiCatalog::default()))
+    }
+}
 
 impl ExecutionReservations {
+    pub(crate) fn with_policy(mut self, catalog: Arc<dyn minipi_agent::AgentCatalog>) -> Self {
+        self.1 = catalog;
+        self
+    }
+
+    pub(super) fn with_catalog(catalog: Arc<dyn minipi_agent::AgentCatalog>) -> Self {
+        Self(Arc::new(Mutex::new(State::default())), catalog)
+    }
     fn reserve(
         &self,
         service: &ServiceId,
@@ -172,8 +190,9 @@ fn canonical_directory(path: &Path) -> Result<PathBuf> {
 fn execution_keys(
     session: &SessionId,
     workspace: &Path,
-    root: &Path,
-    file: Option<&Path>,
+    root: Option<&Path>,
+    source: Option<&minipi_agent::catalog::ExecutionSource>,
+    catalog: &dyn minipi_agent::AgentCatalog,
 ) -> Result<Vec<ExecutionKey>> {
     if session.0.is_empty() {
         bail!("empty session execution identity");
@@ -181,17 +200,32 @@ fn execution_keys(
     let workspace = workspace
         .canonicalize()
         .context("execution workspace is unavailable")?;
-    let root = if root.is_absolute() {
-        root.to_path_buf()
+    let mut keys = if let Some(root) = root {
+        let root = if root.is_absolute() {
+            root.to_path_buf()
+        } else {
+            workspace.join(root)
+        };
+        vec![ExecutionKey::Session {
+            root: canonical_directory(&root)?,
+            id: session.clone(),
+        }]
     } else {
-        workspace.join(root)
+        vec![ExecutionKey::WorkspaceSession {
+            workspace: workspace.clone(),
+            id: session.clone(),
+        }]
     };
-    let root = canonical_directory(&root)?;
-    let mut keys = vec![ExecutionKey::Session {
-        root,
-        id: session.clone(),
-    }];
-    if let Some(file) = file {
+    if let Some(minipi_agent::catalog::ExecutionSource::Opaque { namespace, key }) = source {
+        if namespace.is_empty() || key.is_empty() {
+            bail!("empty native execution identity");
+        }
+        keys.push(ExecutionKey::Native {
+            namespace: namespace.clone(),
+            key: key.clone(),
+        });
+    }
+    if let Some(minipi_agent::catalog::ExecutionSource::File(file)) = source {
         let file = file
             .canonicalize()
             .context("saved session is unavailable")?;
@@ -207,23 +241,11 @@ fn execution_keys(
         if header.len() as u64 > MAX_HEADER_BYTES {
             bail!("saved session header exceeds its bound");
         }
-        let raw: serde_json::Value =
-            serde_json::from_str(&header).context("saved session header is malformed")?;
-        if !raw.is_object() {
-            bail!("saved session header is not an object");
-        }
-        let header: SessionHeaderWire = serde_json::from_value(raw)?;
-        if header.record_type.as_deref() != Some("session")
-            || header.id.as_deref() != Some(session.0.as_ref())
-        {
+        let header = catalog.source_identity(header.as_bytes())?;
+        if header.session != *session {
             bail!("saved session header identity changed");
         }
-        let cwd = PathBuf::from(
-            header
-                .cwd
-                .context("saved session header has no workspace")?,
-        );
-        if cwd.canonicalize().ok().as_ref() != Some(&workspace) {
+        if header.workspace.canonicalize().ok().as_ref() != Some(&workspace) {
             bail!("saved session belongs to another workspace");
         }
         let source_root = ExecutionKey::Session {
@@ -295,26 +317,15 @@ impl RuntimeAdapter for ReservedRuntime {
     fn bind_session_identity(&mut self, id: &SessionId, context: minipi_logging::LogContext) {
         self.runtime.bind_session_identity(id, context);
     }
-    fn reserve_queue_response_custody(&mut self, session: &SessionId, generation: u64) -> bool {
-        self.can_deliver(session)
-            && self
-                .claims
-                .get(session)
-                .is_some_and(|claim| claim.generation == Some(generation))
-            && self
-                .runtime
-                .reserve_queue_response_custody(session, generation)
+    fn subagents(&mut self) -> Option<&mut dyn minipi_agent::SubagentObserver> {
+        self.runtime.subagents()?;
+        Some(self)
     }
-
-    fn queue_responses_drained(&self, session: &SessionId, generation: u64) -> bool {
-        // Cleanup authority belongs to the original native custody record,
-        // even after the current execution/source claim has been released.
-        self.runtime.queue_responses_drained(session, generation)
-    }
-
-    fn release_queue_response_custody(&mut self, session: &SessionId, generation: u64) {
-        self.runtime
-            .release_queue_response_custody(session, generation);
+    fn queue_custody(&mut self) -> Option<&mut dyn minipi_agent::QueueCustody> {
+        // Availability belongs to the source; claim loss must not hide custody
+        // already reserved for an older generation.
+        self.runtime.queue_custody()?;
+        Some(self)
     }
 
     fn set_event_ready_wake(&mut self, wake: Option<EventReadyWake>) {
@@ -341,32 +352,58 @@ impl RuntimeAdapter for ReservedRuntime {
         }
     }
 
-    fn start_selected(
+    fn start(
         &mut self,
-        session: SessionId,
-        workspace: &Path,
-        root: &Path,
-        file: Option<&Path>,
-        selection: &RecordedSelection,
-    ) -> Result<u64> {
-        let keys = execution_keys(&session, workspace, root, file)?;
+        request: minipi_agent::AgentLaunchRequest,
+    ) -> std::result::Result<u64, minipi_agent::AgentStartError> {
+        let source = self
+            .reservations
+            .1
+            .execution_source(&request)
+            .map_err(|error| minipi_agent::AgentStartError::InvalidResume {
+                detail: error.to_string(),
+            })?;
+        if request.resume.is_some() && source.is_none() {
+            return Err(minipi_agent::AgentStartError::InvalidResume {
+                detail: "catalog did not authorize the requested native source".into(),
+            });
+        }
+        let session = request.session.clone();
+        let keys = execution_keys(
+            &session,
+            &request.workspace,
+            request.storage_root.as_deref(),
+            source.as_ref(),
+            self.reservations.1.as_ref(),
+        )
+        .map_err(|error| minipi_agent::AgentStartError::InvalidResume {
+            detail: error.to_string(),
+        })?;
         self.release_drained();
         if let Some(claim) = self.claims.get(&session) {
             if claim.keys != keys || !self.reservations.owns(claim) {
-                bail!("session execution source changed");
+                return Err(minipi_agent::AgentStartError::InvalidResume {
+                    detail: "session execution source changed".into(),
+                });
             }
             if !claim.ready
                 || !matches!(self.runtime.status(&session), RuntimeStatus::Running { generation } if Some(generation) == claim.generation)
             {
-                bail!("previous session execution has not settled");
+                return Err(minipi_agent::AgentStartError::Stopping {
+                    session_id: session,
+                    generation: claim.generation.unwrap_or(0),
+                });
             }
         } else {
-            let claim = self.reservations.reserve(&self.service, &session, keys)?;
+            let claim = self
+                .reservations
+                .reserve(&self.service, &session, keys)
+                .map_err(|e| minipi_agent::AgentStartError::InvalidResume {
+                    detail: e.to_string(),
+                })?;
             self.claims.insert(session.clone(), claim);
         }
-        let result = self
-            .runtime
-            .start_selected(session.clone(), workspace, root, file, selection);
+        let result = self.runtime.start(request);
         let generation = match &result {
             Ok(generation) => Some(*generation),
             Err(_) => match self.runtime.status(&session) {
@@ -383,23 +420,23 @@ impl RuntimeAdapter for ReservedRuntime {
         result
     }
 
-    fn send_command(
+    fn send(
         &mut self,
         session: &SessionId,
-        command: serde_json::Value,
-    ) -> std::result::Result<String, RuntimeCommandError> {
+        command: minipi_agent::SessionIntent,
+    ) -> std::result::Result<minipi_agent::Receipt, RuntimeCommandError> {
         if !self.can_deliver(session) {
             return Err(RuntimeCommandError::NotRunning {
                 session_id: session.clone(),
             });
         }
-        self.runtime.send_command(session, command)
+        self.runtime.send(session, command)
     }
 
     fn extension_response_typed(
         &mut self,
         session: &SessionId,
-        response: ExtensionUiResponse,
+        response: minipi_agent::ExtensionReply,
     ) -> std::result::Result<(), RuntimeCommandError> {
         if !self.can_deliver(session) {
             return Err(RuntimeCommandError::NotRunning {
@@ -436,5 +473,112 @@ impl RuntimeAdapter for ReservedRuntime {
     }
 }
 
+impl minipi_agent::QueueCustody for ReservedRuntime {
+    fn reserve(&mut self, session: &SessionId, generation: u64) -> bool {
+        self.can_deliver(session)
+            && self
+                .claims
+                .get(session)
+                .is_some_and(|claim| claim.generation == Some(generation))
+            && self
+                .runtime
+                .queue_custody()
+                .is_some_and(|custody| custody.reserve(session, generation))
+    }
+
+    fn drained(&mut self, session: &SessionId, generation: u64) -> bool {
+        // The original custody record owns cleanup even after claim loss.
+        self.runtime
+            .queue_custody()
+            .is_some_and(|custody| custody.drained(session, generation))
+    }
+
+    fn release(&mut self, session: &SessionId, generation: u64) {
+        if let Some(custody) = self.runtime.queue_custody() {
+            custody.release(session, generation);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;
+
+impl minipi_agent::SubagentObserver for ReservedRuntime {
+    fn validate(
+        &mut self,
+        action: &minipi_agent::SubagentAction,
+    ) -> Result<(), RuntimeCommandError> {
+        self.runtime
+            .subagents()
+            .ok_or(RuntimeCommandError::Unsupported {
+                capability: minipi_agent::Capability::SubagentControl,
+            })?
+            .validate(action)
+    }
+    fn discover(
+        &mut self,
+        session: &SessionId,
+    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
+        if !self.can_deliver(session) {
+            return Err(RuntimeCommandError::NotRunning {
+                session_id: session.clone(),
+            });
+        }
+        self.runtime
+            .subagents()
+            .ok_or(RuntimeCommandError::Unsupported {
+                capability: minipi_agent::Capability::SubagentControl,
+            })?
+            .discover(session)
+    }
+    fn refresh(
+        &mut self,
+        session: &SessionId,
+    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
+        if !self.can_deliver(session) {
+            return Err(RuntimeCommandError::NotRunning {
+                session_id: session.clone(),
+            });
+        }
+        self.runtime
+            .subagents()
+            .ok_or(RuntimeCommandError::Unsupported {
+                capability: minipi_agent::Capability::SubagentControl,
+            })?
+            .refresh(session)
+    }
+    fn inspect(
+        &mut self,
+        session: &SessionId,
+        request: minipi_domain::session::subagents::SubagentInspectionRequest,
+    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
+        if !self.can_deliver(session) {
+            return Err(RuntimeCommandError::NotRunning {
+                session_id: session.clone(),
+            });
+        }
+        self.runtime
+            .subagents()
+            .ok_or(RuntimeCommandError::Unsupported {
+                capability: minipi_agent::Capability::SubagentControl,
+            })?
+            .inspect(session, request)
+    }
+    fn steer(
+        &mut self,
+        session: &SessionId,
+        request: minipi_domain::session::subagents::observation::ObservationSteerRequest,
+    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
+        if !self.can_deliver(session) {
+            return Err(RuntimeCommandError::NotRunning {
+                session_id: session.clone(),
+            });
+        }
+        self.runtime
+            .subagents()
+            .ok_or(RuntimeCommandError::Unsupported {
+                capability: minipi_agent::Capability::SubagentControl,
+            })?
+            .steer(session, request)
+    }
+}

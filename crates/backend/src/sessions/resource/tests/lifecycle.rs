@@ -46,7 +46,7 @@ fn idle_close_releases_immediately_and_rejects_late_events() {
     ));
     assert_eq!(resource.request_close(now), CloseRequest::AlreadyClosing);
     assert_eq!(
-        resource.route_runtime_event(pi_event("session-1", 1, PiEvent::AgentStart)),
+        resource.route_runtime_event((pi_event("session-1", 1, PiEvent::AgentStart)).into()),
         RoutedEvent::Rejected(EventRejection::Disposed)
     );
     assert_eq!(
@@ -97,7 +97,7 @@ fn canceling_an_active_close_leaves_everything_unchanged() {
     let restored = resource.cancel_close();
     assert!(restored);
     assert_eq!(
-        resource.route_runtime_event(pi_event("session-1", 1, PiEvent::AgentSettled)),
+        resource.route_runtime_event((pi_event("session-1", 1, PiEvent::AgentSettled)).into()),
         RoutedEvent::Applied
     );
     assert_eq!(resource.runtime_state(), &RuntimeState::Idle);
@@ -138,14 +138,17 @@ fn stop_and_close_waits_for_its_bounded_deadline_then_requires_a_forced_stop() {
 
     // Late events during the stop no longer reshape the model.
     assert_eq!(
-        resource.route_runtime_event(pi_event(
-            "session-1",
-            1,
-            PiEvent::Diagnostic {
-                message: "late".into(),
-                origin: crate::domain::DiagnosticOrigin::Unspecified,
-            },
-        )),
+        resource.route_runtime_event(
+            (pi_event(
+                "session-1",
+                1,
+                PiEvent::Diagnostic {
+                    message: "late".into(),
+                    origin: crate::domain::DiagnosticOrigin::Unspecified,
+                },
+            ))
+            .into()
+        ),
         RoutedEvent::Rejected(EventRejection::Closing)
     );
     assert!(resource.conversation().timeline.is_empty());
@@ -155,7 +158,7 @@ fn stop_and_close_waits_for_its_bounded_deadline_then_requires_a_forced_stop() {
     assert!(!resource.note_stopped(1));
     assert_eq!(resource.poll_close(after_deadline), CloseProgress::Released);
     assert_eq!(
-        resource.route_runtime_event(pi_event("session-1", 1, PiEvent::AgentStart)),
+        resource.route_runtime_event((pi_event("session-1", 1, PiEvent::AgentStart)).into()),
         RoutedEvent::Rejected(EventRejection::Disposed)
     );
 }
@@ -179,15 +182,13 @@ fn queued_work_without_a_live_process_releases_without_a_stop_command() {
     let mut resource = resource("session-1");
     resource.attach_runtime(1).unwrap();
     assert_eq!(
-        resource.route_runtime_event(pi_event("session-1", 1, queue_update(&["queued"]))),
+        resource.route_runtime_event((pi_event("session-1", 1, queue_update(&["queued"]))).into()),
         RoutedEvent::Applied
     );
     assert_eq!(
-        resource.route_runtime_event(event(
-            "session-1",
-            1,
-            RuntimeEventKind::Exited { code: Some(9) }
-        )),
+        resource.route_runtime_event(
+            (event("session-1", 1, RuntimeEventKind::Exited { code: Some(9) })).into()
+        ),
         RoutedEvent::RuntimeExited { code: Some(9) }
     );
     assert!(matches!(
@@ -265,11 +266,9 @@ fn exit_during_the_close_decision_releases_without_stopping_the_dead_generation(
 
     // The process dies while the user is still deciding.
     assert_eq!(
-        resource.route_runtime_event(event(
-            "session-1",
-            1,
-            RuntimeEventKind::Exited { code: Some(7) }
-        )),
+        resource.route_runtime_event(
+            (event("session-1", 1, RuntimeEventKind::Exited { code: Some(7) })).into()
+        ),
         RoutedEvent::RuntimeExited { code: Some(7) }
     );
     assert!(!resource.has_runtime());
@@ -298,11 +297,9 @@ fn canceling_an_exited_decision_does_not_resurrect_the_runtime() {
     let now = Instant::now();
     assert_eq!(resource.request_close(now), CloseRequest::AwaitDecision);
     assert_eq!(
-        resource.route_runtime_event(event(
-            "session-1",
-            1,
-            RuntimeEventKind::Exited { code: None }
-        )),
+        resource.route_runtime_event(
+            (event("session-1", 1, RuntimeEventKind::Exited { code: None })).into()
+        ),
         RoutedEvent::RuntimeExited { code: None }
     );
 
@@ -322,11 +319,9 @@ fn stale_callbacks_cannot_detach_or_close_a_replacement() {
     let mut resource = resource("session-1");
     let first = resource.attach_runtime(1).unwrap();
     assert_eq!(
-        resource.route_runtime_event(event(
-            "session-1",
-            1,
-            RuntimeEventKind::Exited { code: Some(0) }
-        )),
+        resource.route_runtime_event(
+            (event("session-1", 1, RuntimeEventKind::Exited { code: Some(0) })).into()
+        ),
         RoutedEvent::RuntimeExited { code: Some(0) }
     );
     // Already detached by the exit; a second detach for the same lease is a

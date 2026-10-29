@@ -7,24 +7,22 @@ use std::{
     time::Instant,
 };
 
+use minipi_agent::RecordedSelection;
 use minipi_api::{Command, CommandResult, Query, QueryResult, RequestPoll, WorkspaceKey};
 
 use super::super::*;
 use crate::{
-    app::{RuntimeDependencies, backend_host::default_session_root},
+    app::RuntimeDependencies,
     domain::{
         SessionId,
         workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId},
     },
     persistence::{DraftStore, UiMetadataStore, UiStateV3, paths_for_metadata_store},
     pi::{
-        history::saved::RecordedSelection,
         protocol::{ExtensionUiResponse, ExtensionUiResponsePayload},
-        runtime::{
-            EventReadyWake, RuntimeCommandError, RuntimeEvent, RuntimeEventKind, RuntimeStatus,
-            RuntimeStopOutcome,
-        },
+        runtime::{RuntimeEvent, RuntimeEventKind},
     },
+    runtime::{EventReadyWake, RuntimeCommandError, RuntimeStatus, RuntimeStopOutcome},
     sessions::RuntimeAdapter,
 };
 
@@ -50,14 +48,20 @@ impl RuntimeAdapter for Runtime {
             RuntimeStatus::NotRunning
         }
     }
-    fn start_selected(
+    fn start(
         &mut self,
-        id: SessionId,
-        workspace: &Path,
-        root: &Path,
-        file: Option<&Path>,
-        _: &RecordedSelection,
-    ) -> anyhow::Result<u64> {
+        request: minipi_agent::AgentLaunchRequest,
+    ) -> Result<u64, minipi_agent::AgentStartError> {
+        let id = request.session;
+        let workspace = request.workspace.as_path();
+        let root = request
+            .storage_root
+            .as_deref()
+            .expect("fixture storage authority");
+        let file = request
+            .resume
+            .as_ref()
+            .and_then(minipi_agent::NativeSessionRef::as_file);
         assert!(file.is_none());
         self.trace.lock().unwrap().starts.push((
             self.index,
@@ -68,17 +72,17 @@ impl RuntimeAdapter for Runtime {
         self.running.insert(id);
         Ok(41)
     }
-    fn send_command(
+    fn send(
         &mut self,
         _: &SessionId,
-        _: serde_json::Value,
-    ) -> Result<String, RuntimeCommandError> {
-        Ok("supplied-receipt".into())
+        _: minipi_agent::SessionIntent,
+    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
+        Ok(minipi_agent::Receipt::new("supplied-receipt"))
     }
     fn extension_response_typed(
         &mut self,
         _: &SessionId,
-        _: ExtensionUiResponse,
+        _: minipi_agent::ExtensionReply,
     ) -> Result<(), RuntimeCommandError> {
         Ok(())
     }
@@ -95,9 +99,12 @@ impl RuntimeAdapter for Runtime {
             code: Some(0),
         }
     }
-    fn poll(&mut self) -> Vec<RuntimeEvent> {
-        self.trace.lock().unwrap().polls.push(self.index);
-        Vec::new()
+    fn poll(&mut self) -> Vec<crate::runtime::RuntimeEvent> {
+        let events: Vec<crate::pi::runtime::RuntimeEvent> = {
+            self.trace.lock().unwrap().polls.push(self.index);
+            Vec::new()
+        };
+        events.into_iter().map(Into::into).collect()
     }
 }
 
@@ -352,8 +359,9 @@ fn production_initial_candidate_and_rebound_keep_policy_roots_identities_and_rel
             assert_eq!(workspace, &f.roots[index]);
             assert_eq!(
                 root,
-                &raw.clone()
-                    .unwrap_or_else(|| default_session_root(&f.roots[index]))
+                &raw.clone().unwrap_or_else(|| RuntimeDependencies::default()
+                    .storage_root(&f.roots[index])
+                    .unwrap())
             );
             assert!(trace.polls.contains(&index));
         }
@@ -566,36 +574,47 @@ fn boxed_delegate_preserves_every_payload_wake_receipt_and_error_category() {
                 .push(format!("status:{}", id.0));
             RuntimeStatus::Stopping { generation: 73 }
         }
-        fn start_selected(
+        fn start(
             &mut self,
-            id: SessionId,
-            workspace: &Path,
-            root: &Path,
-            file: Option<&Path>,
-            selection: &RecordedSelection,
-        ) -> anyhow::Result<u64> {
+            request: minipi_agent::AgentLaunchRequest,
+        ) -> Result<u64, minipi_agent::AgentStartError> {
+            let id = request.session;
+            let workspace = request.workspace.as_path();
+            let root = request
+                .storage_root
+                .as_deref()
+                .expect("fixture storage authority");
+            let file = request
+                .resume
+                .as_ref()
+                .and_then(minipi_agent::NativeSessionRef::as_file);
+            let selection = &request.selection;
             self.0.lock().unwrap().calls.push(format!(
                 "start:{id}:{workspace:?}:{root:?}:{file:?}:{selection:?}"
             ));
             Ok(73)
         }
-        fn send_command(
+        fn send(
             &mut self,
             id: &SessionId,
-            command: serde_json::Value,
-        ) -> Result<String, RuntimeCommandError> {
+            command: minipi_agent::SessionIntent,
+        ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
+            let command = crate::pi::agent::runtime::encode_intent(command)?;
+
             let mut trace = self.0.lock().unwrap();
             trace.calls.push(format!("command:{id}:{command}"));
             trace
                 .error
                 .clone()
-                .map_or_else(|| Ok("original-receipt".into()), Err)
+                .map_or_else(|| Ok(minipi_agent::Receipt::new("original-receipt")), Err)
         }
         fn extension_response_typed(
             &mut self,
             id: &SessionId,
-            response: ExtensionUiResponse,
+            response: minipi_agent::ExtensionReply,
         ) -> Result<(), RuntimeCommandError> {
+            let response: crate::pi::protocol::ExtensionUiResponse = response.into();
+
             let mut trace = self.0.lock().unwrap();
             trace.calls.push(format!("extension:{id}:{response:?}"));
             trace.error.clone().map_or(Ok(()), Err)
@@ -612,16 +631,19 @@ fn boxed_delegate_preserves_every_payload_wake_receipt_and_error_category() {
                 code: Some(9),
             }
         }
-        fn poll(&mut self) -> Vec<RuntimeEvent> {
-            self.0.lock().unwrap().calls.push("poll".into());
-            let observation = minipi_pi::instrumentation::RuntimeObservation::synthetic();
-            self.0.lock().unwrap().observation = Some(observation.clone());
-            vec![RuntimeEvent {
-                observation,
-                session_id: SessionId("delegate".into()),
-                generation: 73,
-                kind: RuntimeEventKind::Stderr("verbatim".into()),
-            }]
+        fn poll(&mut self) -> Vec<crate::runtime::RuntimeEvent> {
+            let events: Vec<crate::pi::runtime::RuntimeEvent> = {
+                self.0.lock().unwrap().calls.push("poll".into());
+                let observation = minipi_pi::instrumentation::RuntimeObservation::synthetic();
+                self.0.lock().unwrap().observation = Some(observation.clone());
+                vec![RuntimeEvent {
+                    observation,
+                    session_id: SessionId("delegate".into()),
+                    generation: 73,
+                    kind: RuntimeEventKind::Stderr("verbatim".into()),
+                }]
+            };
+            events.into_iter().map(Into::into).collect()
         }
     }
     let trace = Arc::new(Mutex::new(DelegateTrace::default()));
@@ -644,25 +666,31 @@ fn boxed_delegate_preserves_every_payload_wake_receipt_and_error_category() {
         RuntimeStatus::Stopping { generation: 73 }
     );
     let selection = RecordedSelection {
-        thinking: Some(crate::pi::protocol::ThinkingLevel::High),
+        thinking: Some(minipi_agent::ThinkingLevel::High),
         has_messages: true,
         ..Default::default()
     };
     assert_eq!(
         adapter
-            .start_selected(
-                id.clone(),
-                Path::new("workspace"),
-                Path::new("raw/../root"),
-                Some(Path::new("file")),
-                &selection
-            )
+            .start(minipi_agent::AgentLaunchRequest {
+                session: id.clone(),
+                workspace: Path::new("workspace").to_path_buf(),
+                storage_root: Some(Path::new("raw/../root").to_path_buf()),
+                resume: Some(minipi_agent::NativeSessionRef::file(Path::new("file"))),
+                selection: selection.clone(),
+            })
             .unwrap(),
         73
     );
-    let command = serde_json::json!({"type":"verbatim","id":"client","payload":[1,2]});
+    let command = serde_json::json!({"type":"bash","command":"echo controlled"});
     assert_eq!(
-        adapter.send_command(&id, command.clone()).unwrap(),
+        adapter
+            .send(
+                &id,
+                crate::pi::agent::runtime::intent_from_command(command.clone()).unwrap()
+            )
+            .map(|receipt| receipt.0)
+            .unwrap(),
         "original-receipt"
     );
     let response = ExtensionUiResponse::new(
@@ -670,7 +698,7 @@ fn boxed_delegate_preserves_every_payload_wake_receipt_and_error_category() {
         ExtensionUiResponsePayload::Confirm { confirmed: false },
     );
     adapter
-        .extension_response_typed(&id, response.clone())
+        .extension_response_typed(&id, response.clone().into())
         .unwrap();
     for error in [
         RuntimeCommandError::NotRunning {
@@ -690,11 +718,16 @@ fn boxed_delegate_preserves_every_payload_wake_receipt_and_error_category() {
     ] {
         trace.lock().unwrap().error = Some(error.clone());
         assert_eq!(
-            adapter.send_command(&id, command.clone()),
+            adapter
+                .send(
+                    &id,
+                    crate::pi::agent::runtime::intent_from_command(command.clone()).unwrap()
+                )
+                .map(|receipt| receipt.0),
             Err(error.clone())
         );
         assert_eq!(
-            adapter.extension_response_typed(&id, response.clone()),
+            adapter.extension_response_typed(&id, response.clone().into()),
             Err(error)
         );
     }
@@ -713,7 +746,8 @@ fn boxed_delegate_preserves_every_payload_wake_receipt_and_error_category() {
             session_id: id.clone(),
             generation: 73,
             kind: RuntimeEventKind::Stderr("verbatim".into())
-        }]
+        }
+        .into()]
     );
     let calls = &trace.lock().unwrap().calls;
     assert_eq!(&calls[..3], ["wake:true", "wake:false", "status:delegate"]);

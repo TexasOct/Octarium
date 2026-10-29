@@ -15,10 +15,16 @@ fn actual_paired_writers_retire_through_app(cx: &mut gpui_kit::TestAppContext) {
     use minipi_ui_app::{client::ClientPreferencesWriter, persistence::PairedCloseWriters};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("metadata.json");
-    let mut resources = LocalStartup(AppServices::from_config(StartupConfig {
-        metadata_path: path.clone(),
-        session_root_override: None,
-    }))
+    let mut resources = LocalStartup(AppServices::from_config(
+        StartupConfig {
+            metadata_path: path.clone(),
+            session_root_override: None,
+        },
+        minipi_backend::app::RuntimeDependencies::from_registration(
+            minipi_pi::agent::registration(),
+        )
+        .unwrap(),
+    ))
     .resolve(1);
     assert!(resources.writer.activated.is_some());
     let metadata_store = UiMetadataStore::new(path.clone());
@@ -146,10 +152,16 @@ fn real_store_failure_and_expired_deadline_remain_terminal_until_physical_join()
 fn paired_capability_preserves_supplied_expired_deadline(cx: &mut gpui_kit::TestAppContext) {
     use minipi_ui_app::persistence::PairedCloseWriters;
     let dir = tempfile::tempdir().unwrap();
-    let resources = LocalStartup(AppServices::from_config(StartupConfig {
-        metadata_path: dir.path().join("metadata.json"),
-        session_root_override: None,
-    }))
+    let resources = LocalStartup(AppServices::from_config(
+        StartupConfig {
+            metadata_path: dir.path().join("metadata.json"),
+            session_root_override: None,
+        },
+        minipi_backend::app::RuntimeDependencies::from_registration(
+            minipi_pi::agent::registration(),
+        )
+        .unwrap(),
+    ))
     .resolve(2);
     assert!(resources.writer.activated.is_some());
     let result = resources.writer.retire_until(
@@ -239,10 +251,16 @@ fn native_classified_admission_and_retirement_keep_actual_deadline_reason(
 ) {
     use minipi_ui_app::client::{CloseFailureReason, ClosePhase, NativeWindowResources};
     let directory = tempfile::tempdir().unwrap();
-    let resources = LocalStartup(AppServices::from_config(StartupConfig {
-        metadata_path: directory.path().join("metadata.json"),
-        session_root_override: None,
-    }))
+    let resources = LocalStartup(AppServices::from_config(
+        StartupConfig {
+            metadata_path: directory.path().join("metadata.json"),
+            session_root_override: None,
+        },
+        minipi_backend::app::RuntimeDependencies::from_registration(
+            minipi_pi::agent::registration(),
+        )
+        .unwrap(),
+    ))
     .resolve(3);
     let mut native = minipi_desktop::startup::NativeStartupResources::new(resources);
     let deadline = Instant::now() - Duration::from_millis(1);
@@ -284,10 +302,16 @@ fn native_classified_retirement_success_delivers_once_after_both_writer_receipts
     use minipi_ui_app::client::{ClientPreferencesWriter, NativeWindowResources};
     let directory = tempfile::tempdir().unwrap();
     let metadata = directory.path().join("metadata.json");
-    let mut resources = LocalStartup(AppServices::from_config(StartupConfig {
-        metadata_path: metadata.clone(),
-        session_root_override: None,
-    }))
+    let mut resources = LocalStartup(AppServices::from_config(
+        StartupConfig {
+            metadata_path: metadata.clone(),
+            session_root_override: None,
+        },
+        minipi_backend::app::RuntimeDependencies::from_registration(
+            minipi_pi::agent::registration(),
+        )
+        .unwrap(),
+    ))
     .resolve(4);
     let revision = resources
         .writer

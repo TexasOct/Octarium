@@ -11,10 +11,13 @@ fn captured_session_override_reaches_actual_host_discovery() {
     let root = root.canonicalize().unwrap();
     let sessions = dir.path().join("configured-sessions");
     std::fs::create_dir(&sessions).unwrap();
-    let services = AppServices::from_config(StartupConfig {
-        session_root_override: Some(sessions.clone()),
-        metadata_path: dir.path().join("metadata.json"),
-    });
+    let services = AppServices::from_config(
+        StartupConfig {
+            session_root_override: Some(sessions.clone()),
+            metadata_path: dir.path().join("metadata.json"),
+        },
+        crate::app::RuntimeDependencies::default(),
+    );
     let project = crate::domain::workspace::ProjectId::from_persisted_path(&root).unwrap();
     let workspace = crate::domain::workspace::WorkspaceId::parse("config-workset").unwrap();
     let mut state = UiStateV3::default();

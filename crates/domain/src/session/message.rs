@@ -170,6 +170,7 @@ pub struct NormalizedMessage(Arc<MessageData>);
 pub struct MessageData {
     /// Stable committed source entry identity, assigned by the source adapter.
     pub source_entry_id: Option<String>,
+    pub model_identity: Option<(String, Option<String>)>,
     pub reported_duration: Option<MessageDuration>,
     pub compaction_boundary: Option<CompactionBoundary>,
     pub role: MessageRole,
@@ -211,6 +212,7 @@ impl NormalizedMessage {
     pub fn new(role: MessageRole, blocks: Vec<ContentBlock>, raw: Value) -> Self {
         Self(Arc::new(MessageData {
             source_entry_id: None,
+            model_identity: None,
             reported_duration: None,
             compaction_boundary: None,
             role,

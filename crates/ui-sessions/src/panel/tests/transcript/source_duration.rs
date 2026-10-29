@@ -7,7 +7,7 @@ fn event(source: &mut PresentationSource, value: serde_json::Value) {
     else {
         panic!("event")
     };
-    source.resource.apply_pi_event(*event);
+    source.resource.apply_session_event((*event).into());
 }
 
 #[gpui_kit::test]

@@ -5,9 +5,8 @@
 //! RuntimeService's existing start/send paths are not yet wired to this module.
 
 use std::{
-    collections::HashSet,
     fs::{self, File},
-    io::{BufRead, BufReader},
+    io::{BufRead, BufReader, Read},
     num::{NonZeroU64, NonZeroUsize},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
@@ -17,7 +16,7 @@ use minipi_api::{
     BackendError, ErrorCode, ServiceId, SessionKey, WorkspaceKey, identity::ResourceKey,
 };
 
-use crate::{domain::SessionId, pi::history::SessionHeaderWire};
+use crate::domain::SessionId;
 
 /// Captured service and workspace identity, validated before admission.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -59,8 +58,14 @@ impl ExecutionClaim {
     }
 }
 
-#[derive(Clone, Debug)]
-pub struct ExecutionReservations(Arc<Mutex<State>>);
+#[derive(Clone)]
+pub struct ExecutionReservations(Arc<Mutex<State>>, Arc<dyn minipi_agent::AgentCatalog>);
+impl std::fmt::Debug for ExecutionReservations {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ExecutionReservations")
+            .finish_non_exhaustive()
+    }
+}
 
 #[derive(Debug)]
 struct State {
@@ -98,6 +103,7 @@ struct Plan {
     header: Option<Header>,
 }
 
+#[cfg(test)]
 impl Default for ExecutionReservations {
     fn default() -> Self {
         Self::new(NonZeroUsize::new(128).expect("nonzero reservation capacity"))
@@ -105,13 +111,34 @@ impl Default for ExecutionReservations {
 }
 
 impl ExecutionReservations {
+    pub(crate) fn with_policy(mut self, catalog: Arc<dyn minipi_agent::AgentCatalog>) -> Self {
+        self.1 = catalog;
+        self
+    }
+
+    #[cfg(test)]
     pub fn new(capacity: NonZeroUsize) -> Self {
-        Self(Arc::new(Mutex::new(State {
-            capacity: capacity.get(),
-            next: 0,
-            next_attempt: 0,
-            claims: Vec::new(),
-        })))
+        Self::new_with_catalog(
+            capacity,
+            Arc::new(crate::pi::agent::catalog::PiCatalog::default()),
+        )
+    }
+    pub fn with_catalog(catalog: Arc<dyn minipi_agent::AgentCatalog>) -> Self {
+        Self::new_with_catalog(NonZeroUsize::new(128).unwrap(), catalog)
+    }
+    pub fn new_with_catalog(
+        capacity: NonZeroUsize,
+        catalog: Arc<dyn minipi_agent::AgentCatalog>,
+    ) -> Self {
+        Self(
+            Arc::new(Mutex::new(State {
+                capacity: capacity.get(),
+                next: 0,
+                next_attempt: 0,
+                claims: Vec::new(),
+            })),
+            catalog,
+        )
     }
 
     fn lock(&self) -> Result<MutexGuard<'_, State>, BackendError> {
@@ -142,7 +169,7 @@ impl ExecutionReservations {
             .checked_add(1)
             .and_then(NonZeroU64::new)
             .ok_or_else(|| error(ErrorCode::Busy, "execution claim sequence exhausted"))?;
-        let plan = Plan::read(&owner, project, session_root, session_file)?;
+        let plan = Plan::read(&owner, project, session_root, session_file, self.1.as_ref())?;
         for held in &state.claims {
             if plan.candidate.is_some() && held.saved == plan.candidate
                 || held.plan.root == plan.root
@@ -230,6 +257,7 @@ impl ExecutionReservations {
                 &held.plan.project_input,
                 &held.plan.root_input,
                 held.plan.file_input.as_deref(),
+                self.1.as_ref(),
             )?;
             if current != held.plan {
                 return Err(error(
@@ -326,7 +354,7 @@ impl ExecutionReservations {
         }
         match fs::symlink_metadata(&input) {
             Ok(_) => {
-                let header = read_header(&input)?;
+                let header = read_header(&input, self.1.as_ref())?;
                 validate_header(owner, &held.plan.project, &header)?;
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -350,6 +378,7 @@ impl Plan {
         project: &Path,
         root: &Path,
         file: Option<&Path>,
+        catalog: &dyn minipi_agent::AgentCatalog,
     ) -> Result<Self, BackendError> {
         if !project.is_absolute() {
             return Err(error(
@@ -378,10 +407,28 @@ impl Plan {
             Err(error) => return Err(read_error(error)),
         }
         let file_input = file.map(|file| absolute(&canonical_project, file));
-        let (candidate, header) = if let Some(file) = &file_input {
-            let path = canonical_future(file)?;
-            let header = match fs::symlink_metadata(file) {
-                Ok(_) => Some(read_header(file)?),
+        let selected = catalog
+            .execution_file(
+                &canonical_project,
+                &root_input,
+                owner.session(),
+                file_input.as_deref(),
+            )
+            .map_err(|cause| {
+                error(
+                    match cause {
+                        minipi_agent::AgentCatalogError::Conflict { .. } => ErrorCode::Conflict,
+                        minipi_agent::AgentCatalogError::Io { .. }
+                        | minipi_agent::AgentCatalogError::Corrupt { .. } => ErrorCode::ReadFailed,
+                        _ => ErrorCode::InvalidInput,
+                    },
+                    cause.to_string(),
+                )
+            })?;
+        let (candidate, header) = if let Some(file) = selected {
+            let path = canonical_future(&file)?;
+            let header = match fs::symlink_metadata(&file) {
+                Ok(_) => Some(read_header(&file, catalog)?),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
                 Err(error) => return Err(read_error(error)),
             };
@@ -390,48 +437,7 @@ impl Plan {
             }
             (Some(path), header)
         } else {
-            let default = crate::pi::history::index::default_session_root(&canonical_project)
-                .ok_or_else(|| error(ErrorCode::ReadFailed, "default session root unavailable"))?;
-            let filter_cwd = canonical_future(&default)? != canonical_root;
-            let entries = match fs::read_dir(&root_input) {
-                Ok(entries) => Some(entries),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-                Err(error) => return Err(read_error(error)),
-            };
-            let mut candidates = Vec::new();
-            let mut seen = HashSet::new();
-            for entry in entries.into_iter().flatten() {
-                let file = entry.map_err(read_error)?.path();
-                if file.extension().and_then(|extension| extension.to_str()) != Some("jsonl") {
-                    continue;
-                }
-                let header = read_header(&file)?;
-                if &header.session != owner.session() {
-                    continue;
-                }
-                if header.cwd != canonical_project {
-                    if filter_cwd {
-                        continue;
-                    }
-                    return Err(error(
-                        ErrorCode::InvalidInput,
-                        "default-root candidate belongs to another project",
-                    ));
-                }
-                let path = file.canonicalize().map_err(read_error)?;
-                if seen.insert(path.clone()) {
-                    candidates.push((path, header));
-                }
-            }
-            if candidates.len() > 1 {
-                return Err(error(
-                    ErrorCode::Conflict,
-                    "ambiguous existing session identity",
-                ));
-            }
-            candidates
-                .pop()
-                .map_or((None, None), |(path, header)| (Some(path), Some(header)))
+            (None, None)
         };
         if canonical_future(&root_input)? != canonical_root
             || project.canonicalize().map_err(read_error)? != canonical_project
@@ -453,7 +459,10 @@ impl Plan {
     }
 }
 
-fn read_header(path: &Path) -> Result<Header, BackendError> {
+fn read_header(
+    path: &Path,
+    catalog: &dyn minipi_agent::AgentCatalog,
+) -> Result<Header, BackendError> {
     if !fs::metadata(path).map_err(read_error)?.is_file() {
         return Err(error(
             ErrorCode::NotRegularFile,
@@ -462,35 +471,22 @@ fn read_header(path: &Path) -> Result<Header, BackendError> {
     }
     let mut line = String::new();
     BufReader::new(File::open(path).map_err(read_error)?)
+        .take(8193)
         .read_line(&mut line)
         .map_err(read_error)?;
-    let value: serde_json::Value = serde_json::from_str(&line).map_err(read_error)?;
-    if !value.is_object() {
+    if line.len() > 8192 {
         return Err(error(
             ErrorCode::InvalidInput,
-            "session header is not an object",
+            "session header exceeds bound",
         ));
     }
-    let header: SessionHeaderWire = serde_json::from_value(value).map_err(read_error)?;
-    let id = header
-        .id
-        .filter(|id| !id.is_empty())
-        .ok_or_else(|| error(ErrorCode::InvalidInput, "missing session identity"))?;
-    let cwd = header
-        .cwd
-        .map(PathBuf::from)
-        .filter(|cwd| cwd.is_absolute())
-        .ok_or_else(|| error(ErrorCode::InvalidInput, "missing absolute session cwd"))?;
-    if header.record_type.as_deref() != Some("session") {
-        return Err(error(
-            ErrorCode::InvalidInput,
-            "invalid session header type",
-        ));
-    }
+    let header = catalog
+        .source_identity(line.as_bytes())
+        .map_err(read_error)?;
     Ok(Header {
-        session: SessionId::new(id),
-        cwd: cwd.canonicalize().map_err(read_error)?,
-        version: header.version,
+        session: header.session,
+        cwd: header.workspace.canonicalize().map_err(read_error)?,
+        version: header.format_version,
     })
 }
 

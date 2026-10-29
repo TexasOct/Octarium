@@ -2,10 +2,7 @@
 use std::os::fd::AsRawFd;
 use std::{
     io::{self, Write},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        mpsc::TrySendError,
-    },
+    sync::atomic::{AtomicBool, Ordering},
     thread,
 };
 
@@ -28,10 +25,14 @@ pub(super) fn set_nonblocking(pipe: &impl AsRawFd) -> io::Result<()> {
 
 /// Apply backpressure while Pi runs. Once the PID is reaped, abandon an
 /// undeliverable tail rather than leaving a reader blocked indefinitely.
+///
+/// The wait is on the queue itself: as soon as the consumer frees a slot the
+/// producer is woken, so delivery no longer costs a fixed retry interval. The
+/// abort predicate keeps the post-reap guarantee that a reader cannot hang.
 pub(super) fn send_until_reaped(
     sender: &EventSender,
     reaped: &AtomicBool,
-    mut event: RuntimeEvent,
+    event: RuntimeEvent,
 ) -> bool {
     event.observation.trace(
         sender.logger(),
@@ -45,21 +46,9 @@ pub(super) fn send_until_reaped(
         "received",
         ("unknown", "unknown"),
     );
-    loop {
-        match sender.try_send(event) {
-            Ok(()) => return true,
-            Err(error) => match *error {
-                TrySendError::Disconnected(_) => return false,
-                TrySendError::Full(unsent) => {
-                    event = unsent;
-                    if reaped.load(Ordering::Acquire) && !sender.protects_response(&event) {
-                        return false;
-                    }
-                    thread::sleep(super::supervisor::WORKER_POLL_INTERVAL);
-                }
-            },
-        }
-    }
+    sender.send_blocking(event, |event| {
+        reaped.load(Ordering::Acquire) && !sender.protects_response(event)
+    })
 }
 
 /// A synthetic delimiter reveals whether stdout ended with a buffered line.

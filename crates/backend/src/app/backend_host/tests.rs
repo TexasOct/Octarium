@@ -144,7 +144,13 @@ fn host_without_a_workspace_migrates_but_composes_no_service() {
     let drafts = DraftStore::for_metadata_path(&metadata_path);
     metadata.save(&metadata_with_workspace(&root)).unwrap();
 
-    let mut host = LocalBackendHost::open(&metadata, &drafts, None).unwrap();
+    let mut host = LocalBackendHost::open(
+        &metadata,
+        &drafts,
+        None,
+        crate::app::RuntimeDependencies::default(),
+    )
+    .unwrap();
     assert!(host.handle().is_none());
     assert!(host.service_id().is_none());
 
@@ -169,7 +175,13 @@ fn host_with_a_workspace_composes_a_backend_scoped_to_the_registered_root() {
         backend: adopted.backend_id.clone(),
         workspace: minipi_domain::workspace::WorkspaceId::parse("ws-main").unwrap(),
     };
-    let mut host = LocalBackendHost::open(&metadata, &drafts, Some(workspace.clone())).unwrap();
+    let mut host = LocalBackendHost::open(
+        &metadata,
+        &drafts,
+        Some(workspace.clone()),
+        crate::app::RuntimeDependencies::default(),
+    )
+    .unwrap();
 
     let handle = host
         .handle()
@@ -230,7 +242,13 @@ fn a_failed_worker_shutdown_is_reported_not_hidden() {
         backend: adopted.backend_id.clone(),
         workspace: minipi_domain::workspace::WorkspaceId::parse("ws-main").unwrap(),
     };
-    let mut host = LocalBackendHost::open(&metadata, &drafts, Some(workspace)).expect("host opens");
+    let mut host = LocalBackendHost::open(
+        &metadata,
+        &drafts,
+        Some(workspace),
+        crate::app::RuntimeDependencies::default(),
+    )
+    .expect("host opens");
 
     host.shutdown(Duration::from_secs(2)).unwrap();
     // A second shutdown is a no-op success, not a fabricated failure.
@@ -247,7 +265,13 @@ fn shutdown_timeout_cannot_become_success_on_a_second_call() {
     let metadata = UiMetadataStore::new(dir.path().join("ui-metadata.json"));
     metadata.save(&UiStateV3::default()).unwrap();
     let drafts = DraftStore::for_metadata_path(metadata.path());
-    let mut host = LocalBackendHost::open(&metadata, &drafts, None).unwrap();
+    let mut host = LocalBackendHost::open(
+        &metadata,
+        &drafts,
+        None,
+        crate::app::RuntimeDependencies::default(),
+    )
+    .unwrap();
     let (release, held) = std::sync::mpsc::channel::<()>();
     host.worker = Some(std::thread::spawn(move || {
         let _ = held.recv();
@@ -267,7 +291,13 @@ fn shutdown_worker_panic_is_retained_as_failure() {
     let metadata = UiMetadataStore::new(dir.path().join("ui-metadata.json"));
     metadata.save(&UiStateV3::default()).unwrap();
     let drafts = DraftStore::for_metadata_path(metadata.path());
-    let mut host = LocalBackendHost::open(&metadata, &drafts, None).unwrap();
+    let mut host = LocalBackendHost::open(
+        &metadata,
+        &drafts,
+        None,
+        crate::app::RuntimeDependencies::default(),
+    )
+    .unwrap();
     host.worker = Some(std::thread::spawn(|| panic!("owned worker panic control")));
     assert!(host.shutdown(Duration::from_secs(2)).is_err());
     assert!(host.shutdown(Duration::from_secs(2)).is_err());
@@ -308,6 +338,7 @@ mod configured_discovery {
                     &store,
                     Some(key.clone()),
                     Some(sessions.clone()),
+                    crate::app::RuntimeDependencies::default(),
                 )
             } else {
                 LocalBackendHost::open_with_session_root_override(
@@ -315,6 +346,7 @@ mod configured_discovery {
                     &drafts,
                     Some(key.clone()),
                     Some(sessions.clone()),
+                    crate::app::RuntimeDependencies::default(),
                 )
             }
             .unwrap();

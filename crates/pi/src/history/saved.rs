@@ -53,11 +53,24 @@ pub fn read_saved_history_snapshot(
     expected: &SessionId,
     bytes: &[u8],
 ) -> Result<SavedHistory> {
+    hydrate_records(
+        path,
+        expected,
+        read_saved_snapshot_records(expected, bytes)?,
+    )
+}
+
+/// Header/current-format validation and raw JSONL parsing only. Child adapters
+/// must validate native identity fields before invoking the lossy hydrator.
+pub(crate) fn read_saved_snapshot_records(
+    expected: &SessionId,
+    bytes: &[u8],
+) -> Result<Vec<Value>> {
     let (header, entries) = read_records(BufReader::new(bytes), expected)?;
     if header.version.unwrap_or(1) < 3 {
         bail!("Read-only saved-history snapshots require version 3 or later");
     }
-    hydrate_records(path, expected, entries)
+    Ok(entries)
 }
 
 fn read_records(
@@ -92,7 +105,11 @@ fn read_records(
     Ok((header, entries))
 }
 
-fn hydrate_records(path: &Path, expected: &SessionId, entries: Vec<Value>) -> Result<SavedHistory> {
+pub(crate) fn hydrate_records(
+    path: &Path,
+    expected: &SessionId,
+    entries: Vec<Value>,
+) -> Result<SavedHistory> {
     let leaf = entries
         .iter()
         .rev()

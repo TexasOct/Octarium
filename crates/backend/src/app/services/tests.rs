@@ -11,10 +11,13 @@ fn configured_services_share_the_store_used_by_the_persistence_worker() {
     let dir = tempfile::tempdir().unwrap();
     let metadata_path = dir.path().join("ui-metadata.json");
     let session_root_override = Some(PathBuf::from("/sessions"));
-    let services = AppServices::from_config(StartupConfig {
-        session_root_override: session_root_override.clone(),
-        metadata_path: metadata_path.clone(),
-    });
+    let services = AppServices::from_config(
+        StartupConfig {
+            session_root_override: session_root_override.clone(),
+            metadata_path: metadata_path.clone(),
+        },
+        crate::app::RuntimeDependencies::default(),
+    );
 
     assert_eq!(services.session_root_override, session_root_override);
     assert_eq!(services.metadata_store.path(), metadata_path.as_path());
@@ -36,10 +39,13 @@ fn configured_services_share_the_store_used_by_the_persistence_worker() {
 fn opening_the_backend_activates_the_split_store_beside_the_legacy_document() {
     let dir = tempfile::tempdir().unwrap();
     let metadata_path = dir.path().join("ui-metadata.json");
-    let services = AppServices::from_config(StartupConfig {
-        session_root_override: None,
-        metadata_path: metadata_path.clone(),
-    });
+    let services = AppServices::from_config(
+        StartupConfig {
+            session_root_override: None,
+            metadata_path: metadata_path.clone(),
+        },
+        crate::app::RuntimeDependencies::default(),
+    );
 
     // Seed a valid legacy document so the rollback input exists on disk.
     let legacy = UiStateV3::default();

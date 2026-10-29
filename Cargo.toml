@@ -8,6 +8,7 @@ edition = "2024"
 version = "0.1.0"
 
 [workspace.dependencies]
+minipi-agent        = { path = "crates/agent" }
 minipi-api          = { path = "crates/api" }
 minipi-backend      = { path = "crates/backend" }
 minipi-component    = { path = "crates/ui-component" }

@@ -66,7 +66,7 @@ fn quiet_info_ten_thousand_unchanged_events_and_duplicate_settlement() {
     let mut resource =
         SessionResource::new(summary("PRIVATE_ID_SENTINEL")).with_logger(Some(logger.clone()));
     resource.attach_runtime(1).unwrap();
-    resource.apply_pi_event(PiEvent::AgentStart);
+    resource.apply_session_event((PiEvent::AgentStart).into());
     let producer = minipi_pi::instrumentation::ObservationProducer::default();
     for _ in 0..10_000 {
         let event = RuntimeEvent {
@@ -78,12 +78,12 @@ fn quiet_info_ten_thousand_unchanged_events_and_duplicate_settlement() {
             }))),
         };
         assert!(matches!(
-            resource.route_runtime_event(event),
+            resource.route_runtime_event((event).into()),
             crate::sessions::resource::RoutedEvent::Applied
         ));
     }
-    resource.apply_pi_event(PiEvent::AgentSettled);
-    resource.apply_pi_event(PiEvent::AgentSettled);
+    resource.apply_session_event((PiEvent::AgentSettled).into());
+    resource.apply_session_event((PiEvent::AgentSettled).into());
     assert_eq!(logger.health().invalid_fields(), 0);
     assert!(guard.shutdown(Duration::from_millis(500)).is_completed());
     let (text, records) = records(&directory);
@@ -168,7 +168,7 @@ fn composed_capture_attempt(attempt: usize) -> bool {
     .with_logger(Some(logger.clone()));
     let mut input = summary("PRIVATE_SESSION_SENTINEL");
     input.workspace_root = root.path().to_path_buf();
-    service.open(workspace, input.clone());
+    service.open(workspace, input.clone()).unwrap();
     service
         .ensure_runtime(&input.id, Default::default())
         .unwrap();
@@ -247,15 +247,26 @@ fn composed_capture_attempt(attempt: usize) -> bool {
     }
     assert_eq!(applied, 3);
     assert!(resource.conversation().timeline.iter().any(|d| matches!(d, minipi_domain::session::conversation::TimelineItem::Diagnostic { message, .. } if message.contains("PRIVATE_CONTENT_SENTINEL"))));
-    // Direct synthetic foreign owner guard has created/rejected, never decoded/applied.
-    let direct = resource.apply_test_local_pi_event(PiEvent::SessionLiveness {
-        session_id: "PRIVATE_FOREIGN_SENTINEL".into(),
-        value: minipi_domain::session::subagents::SessionLiveness {
-            active: true,
-            subagents_registered: false,
-        },
-        raw: serde_json::Value::Null,
-    });
+    // Native foreign owner validation runs in the adapter before neutral routing.
+    let direct = minipi_agent::AgentObservation::synthetic();
+    resource.route_runtime_event(
+        RuntimeEvent {
+            observation: direct.clone(),
+            session_id: input.id.clone(),
+            generation,
+            kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(
+                PiEvent::SessionLiveness {
+                    session_id: "PRIVATE_FOREIGN_SENTINEL".into(),
+                    value: minipi_domain::session::subagents::SessionLiveness {
+                        active: true,
+                        subagents_registered: false,
+                    },
+                    raw: serde_json::Value::Null,
+                },
+            ))),
+        }
+        .into(),
+    );
     let direct_context =
         serde_json::to_value(direct.context(&logger, &input.id.0, generation)).unwrap();
     // Explicit stale service and resource guards carry the producer token unchanged.
@@ -267,11 +278,11 @@ fn composed_capture_attempt(attempt: usize) -> bool {
         kind: RuntimeEventKind::Stderr("PRIVATE_ERROR_SENTINEL".into()),
     };
     assert!(matches!(
-        service.route_event(stale.clone()),
+        service.route_event((stale.clone()).into()),
         RoutedExecutionEvent::Rejected
     ));
     assert!(matches!(
-        resource.route_runtime_event(stale),
+        resource.route_runtime_event((stale).into()),
         crate::sessions::resource::RoutedEvent::Rejected(_)
     ));
     assert_eq!(logger.health().invalid_fields(), 0);
@@ -295,7 +306,7 @@ fn composed_capture_attempt(attempt: usize) -> bool {
         "unknown",
     ));
     expected.push((stale_context, "resource", "rejected", "unknown", "unknown"));
-    // Actual direct synthetic created/rejected pair is checked separately, never relabeled decoded.
+    // The adapter-rejected synthetic envelope is checked separately.
     let synthetic: Vec<_> = trace
         .iter()
         .filter(|r| {
@@ -317,13 +328,6 @@ fn composed_capture_attempt(attempt: usize) -> bool {
             }
         );
     }
-    expected.push((
-        direct_context.clone(),
-        "created",
-        "received",
-        "unknown",
-        "unknown",
-    ));
     expected.push((direct_context, "resource", "rejected", "unknown", "unknown"));
     let artifacts = std::path::Path::new(
         "/tmp/minipi-logging-instrumentation-dispatch/rework-r6-final/backend-captures",
@@ -367,7 +371,11 @@ fn composed_capture_attempt(attempt: usize) -> bool {
             .count(),
         3
     );
-    assert_eq!(synthetic.len(), 2);
+    assert_eq!(
+        synthetic.len(),
+        1,
+        "only adapter rejection is synthetic; there is no legacy local Pi entrance"
+    );
     true
 }
 #[test]
@@ -388,7 +396,7 @@ fn unknown_exit_code_does_not_invent_unexpected_cause() {
         let mut resource =
             SessionResource::new(summary("PRIVATE_ID_SENTINEL")).with_logger(Some(logger));
         resource.attach_runtime(1).unwrap();
-        resource.apply_pi_event(PiEvent::AgentStart);
+        resource.apply_session_event((PiEvent::AgentStart).into());
         resource.note_exit(code);
         resource.note_exit(code);
         assert!(guard.shutdown(Duration::from_millis(500)).is_completed());
@@ -472,11 +480,11 @@ fn bounded_capture_saturation_does_not_change_resource_settlement() {
     let mut resource =
         SessionResource::new(summary("PRIVATE_ID_SENTINEL")).with_logger(Some(logger.clone()));
     resource.attach_runtime(1).unwrap();
-    resource.apply_pi_event(PiEvent::AgentStart);
+    resource.apply_session_event((PiEvent::AgentStart).into());
     for _ in 0..10_000 {
-        resource.apply_pi_event(PiEvent::AgentEnd { will_retry: false });
+        resource.apply_session_event((PiEvent::AgentEnd { will_retry: false }).into());
     }
-    resource.apply_pi_event(PiEvent::AgentSettled);
+    resource.apply_session_event((PiEvent::AgentSettled).into());
     assert_eq!(resource.runtime_state(), &RuntimeState::Idle);
     assert!(resource.has_observed_parent_settlement());
     let health = logger.health();
@@ -511,10 +519,13 @@ fn direct_synthetic_application_keeps_local_detached_and_closing_semantics() {
     let directory = logger.directory().unwrap().to_path_buf();
     let mut resource =
         SessionResource::new(summary("PRIVATE_ID_SENTINEL")).with_logger(Some(logger.clone()));
-    resource.apply_pi_event(PiEvent::Diagnostic {
-        message: "PRIVATE_DETACHED_SENTINEL".into(),
-        origin: crate::domain::DiagnosticOrigin::Unspecified,
-    });
+    resource.apply_session_event(
+        (PiEvent::Diagnostic {
+            message: "PRIVATE_DETACHED_SENTINEL".into(),
+            origin: crate::domain::DiagnosticOrigin::Unspecified,
+        })
+        .into(),
+    );
     resource.attach_runtime(1).unwrap();
     if matches!(
         resource.request_close(Instant::now()),
@@ -522,18 +533,31 @@ fn direct_synthetic_application_keeps_local_detached_and_closing_semantics() {
     ) {
         resource.confirm_stop_and_close(Instant::now()).unwrap();
     }
-    resource.apply_pi_event(PiEvent::Diagnostic {
-        message: "PRIVATE_CLOSING_SENTINEL".into(),
-        origin: crate::domain::DiagnosticOrigin::Unspecified,
-    });
-    resource.apply_pi_event(PiEvent::SessionLiveness {
-        session_id: "PRIVATE_FOREIGN_SENTINEL".into(),
-        value: SessionLiveness {
-            active: true,
-            subagents_registered: false,
-        },
-        raw: serde_json::Value::Null,
-    });
+    resource.apply_session_event(
+        (PiEvent::Diagnostic {
+            message: "PRIVATE_CLOSING_SENTINEL".into(),
+            origin: crate::domain::DiagnosticOrigin::Unspecified,
+        })
+        .into(),
+    );
+    resource.route_runtime_event(
+        RuntimeEvent {
+            observation: minipi_agent::AgentObservation::synthetic(),
+            session_id: resource.session_id().clone(),
+            generation: 1,
+            kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(
+                PiEvent::SessionLiveness {
+                    session_id: "PRIVATE_FOREIGN_SENTINEL".into(),
+                    value: SessionLiveness {
+                        active: true,
+                        subagents_registered: false,
+                    },
+                    raw: serde_json::Value::Null,
+                },
+            ))),
+        }
+        .into(),
+    );
     let event = RuntimeEvent {
         observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
         session_id: resource.session_id().clone(),
@@ -541,7 +565,7 @@ fn direct_synthetic_application_keeps_local_detached_and_closing_semantics() {
         kind: RuntimeEventKind::Stderr("PRIVATE_TRANSPORT_SENTINEL".into()),
     };
     assert!(matches!(
-        resource.route_runtime_event(event),
+        resource.route_runtime_event((event).into()),
         crate::sessions::resource::RoutedEvent::Rejected(_)
     ));
     let messages: Vec<_> = resource
@@ -606,14 +630,17 @@ fn retry_numeric_and_compaction_flags_are_safe_and_do_not_imply_settlement() {
     let mut resource =
         SessionResource::new(summary("PRIVATE_SESSION_SENTINEL")).with_logger(Some(logger.clone()));
     resource.attach_runtime(1).unwrap();
-    resource.apply_pi_event(PiEvent::RetryStart { raw: serde_json::json!({"attempt":2,"maxAttempts":4,"delayMs":75,"reason":"PRIVATE_ERROR_SENTINEL"}) });
-    resource.apply_pi_event(PiEvent::CompactionEnd {
-        result: None,
-        aborted: true,
-        will_retry: true,
-        error_message: Some("PRIVATE_ERROR_SENTINEL".into()),
-        raw: serde_json::Value::Null,
-    });
+    resource.apply_session_event((PiEvent::RetryStart { raw: serde_json::json!({"attempt":2,"maxAttempts":4,"delayMs":75,"reason":"PRIVATE_ERROR_SENTINEL"}) }).into());
+    resource.apply_session_event(
+        (PiEvent::CompactionEnd {
+            result: None,
+            aborted: true,
+            will_retry: true,
+            error_message: Some("PRIVATE_ERROR_SENTINEL".into()),
+            raw: serde_json::Value::Null,
+        })
+        .into(),
+    );
     assert!(!resource.has_observed_parent_settlement());
     assert_eq!(logger.health().invalid_fields(), 0);
     assert!(guard.shutdown(Duration::from_millis(500)).is_completed());
@@ -750,13 +777,15 @@ fn real_spawn_failure_keeps_safe_phase_and_does_not_claim_process_or_prompt_succ
     .with_logger(Some(logger.clone()));
     let mut input = summary("PRIVATE_SESSION_SENTINEL");
     input.workspace_root = root.path().into();
-    service.open(
-        minipi_api::WorkspaceKey {
-            backend,
-            workspace: minipi_domain::workspace::WorkspaceId::new(),
-        },
-        input.clone(),
-    );
+    service
+        .open(
+            minipi_api::WorkspaceKey {
+                backend,
+                workspace: minipi_domain::workspace::WorkspaceId::new(),
+            },
+            input.clone(),
+        )
+        .unwrap();
     service
         .ensure_runtime(&input.id, Default::default())
         .unwrap();
@@ -816,7 +845,7 @@ fn actual_retry_recovered_and_compaction_started_have_positive_original_observat
             "runtime.compaction.started",
         ),
     ] {
-        let observation = resource.apply_test_local_pi_event(event);
+        let observation = resource.apply_session_event((event).into());
         expected.push((
             name,
             serde_json::to_value(observation.context(&logger, "PRIVATE_RETRY", 1)).unwrap(),

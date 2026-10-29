@@ -727,3 +727,32 @@ fn default_history_preview_budget_accepts_more_than_the_text_preview_limit() {
     assert_no_native_effects(&h);
     assert_eq!(file_tree(h._dir.path()), tree);
 }
+
+#[test]
+fn captured_decoder_policy_owns_body_failures_after_catalog_source_validation() {
+    let policy = crate::sessions::service::HistoryPreviewPolicy::new(
+        64 * 1024 * 1024,
+        Arc::new(|_, _, bytes| {
+            assert!(bytes.ends_with(b"malformed body\n"));
+            Err("injected decoder body refusal".into())
+        }),
+    );
+    let mut h = harness_with_preview_policy(None, None, Some(policy));
+    let key = h.session_key("decoder-policy-body");
+    let (source, mut bytes) = h.saved_fixture(&key.session.0);
+    bytes.extend_from_slice(b"malformed body\n");
+    fs::write(&source, &bytes).unwrap();
+    let query = h
+        .backend
+        .query(Query::PreviewSessionHistory {
+            session: key,
+            source: source.clone(),
+        })
+        .unwrap();
+    finish_preview(&mut h, &query);
+    assert!(
+        matches!(query.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::ReadFailed && error.detail == "injected decoder body refusal")
+    );
+    assert_eq!(fs::read(source).unwrap(), bytes);
+    assert_no_native_effects(&h);
+}

@@ -1,10 +1,11 @@
 //! Original UI-controller worker cases at the actual headless scheduling owner.
 use std::time::Instant;
 
+use minipi_agent::RecordedSelection;
+
 use super::{Arc, Duration, Harness};
 use crate::{
     domain::SessionId,
-    pi::history::saved::RecordedSelection,
     sessions::service::{ExecutionFeedback, ExecutionReady, RetiringStart},
 };
 
@@ -17,7 +18,7 @@ fn lifecycle_completion_quota_defers_excess_and_requests_a_frame() {
         {
             let mut runtime = runtime.lock().unwrap();
             runtime.running.insert(id.clone(), 1);
-            runtime.stop_outcome = Some(crate::pi::runtime::RuntimeStopOutcome::Stopped {
+            runtime.stop_outcome = Some(crate::runtime::RuntimeStopOutcome::Stopped {
                 session_id: id.clone(),
                 generation: 1,
                 code: None,

@@ -1,6 +1,6 @@
 use super::{
-    ClosePhase, DecodedRecord, EventRejection, PiEvent, RoutedEvent, RuntimeEvent,
-    RuntimeEventKind, RuntimeState, SessionId, SessionResource,
+    ClosePhase, EventRejection, RoutedEvent, RuntimeEvent, RuntimeEventKind, RuntimeState,
+    SessionEvent, SessionId, SessionResource,
 };
 use crate::domain::{ActivityState, ConversationPhase, DiagnosticOrigin};
 
@@ -9,7 +9,7 @@ impl SessionResource {
     ///
     /// The resource first checks session identity, close phase, and runtime
     /// generation, so an event for another session, a superseded generation, or
-    /// a released resource can never mutate this state. Typed Pi events are
+    /// a released resource can never mutate this state. Typed session events are
     /// applied to the conversation projection. An RPC response is returned to
     /// the caller untouched: the session controller owns response correlation
     /// and projection, and this resource never decodes one.
@@ -27,47 +27,38 @@ impl SessionResource {
         }
 
         match event.kind {
-            RuntimeEventKind::Record(DecodedRecord::Event(pi_event)) => {
-                if matches!(pi_event.as_ref(), PiEvent::SessionLiveness { session_id, .. }
-                    if session_id != &self.summary.id.0)
-                    || matches!(pi_event.as_ref(), PiEvent::Subagents(minipi_domain::session::subagents::SubagentEvent::Observation(event))
-                        if event.owner().is_some_and(|owner| owner != self.summary.id.0))
-                {
-                    event.observation.trace(
-                        self.logger.as_ref(),
-                        &event.session_id.0,
-                        event.generation,
-                        "resource",
-                        "rejected",
-                        ("unknown", "unknown"),
-                    );
-                    return RoutedEvent::Rejected(EventRejection::ForeignSession);
-                }
-                self.apply_observed_pi_event_at(
-                    *pi_event,
+            RuntimeEventKind::Session(session_event) => {
+                self.apply_observed_session_event_at(
+                    session_event,
                     std::time::Instant::now(),
                     &event.observation,
                 );
                 RoutedEvent::Applied
             }
-            RuntimeEventKind::Record(DecodedRecord::Response(response)) => {
-                RoutedEvent::RpcResponse(Box::new(response))
+            RuntimeEventKind::Response(response) => RoutedEvent::RpcResponse(response),
+            RuntimeEventKind::ForeignSession => {
+                event.observation.trace(
+                    self.logger.as_ref(),
+                    &event.session_id.0,
+                    event.generation,
+                    "resource",
+                    "rejected",
+                    ("unknown", "unknown"),
+                );
+                RoutedEvent::Rejected(EventRejection::ForeignSession)
             }
-            RuntimeEventKind::Record(DecodedRecord::Unknown(raw)) => {
-                self.apply_observed_pi_event_at(
-                    PiEvent::Unknown(raw),
+            RuntimeEventKind::Unknown { raw, .. } => {
+                self.apply_observed_session_event_at(
+                    SessionEvent::Unknown(raw),
                     std::time::Instant::now(),
                     &event.observation,
                 );
                 RoutedEvent::Applied
             }
             RuntimeEventKind::MalformedRecord { line, error } => {
-                // Preserved verbatim from the pre-extraction shell behavior.
-                self.apply_observed_pi_event_at(
-                    PiEvent::Diagnostic {
-                        message: format!(
-                            "Ignored malformed Pi RPC record: {error}. Record: {line}"
-                        ),
+                self.apply_observed_session_event_at(
+                    SessionEvent::Diagnostic {
+                        message: format!("Ignored malformed agent record: {error}. Record: {line}"),
                         origin: DiagnosticOrigin::Unspecified,
                     },
                     std::time::Instant::now(),
@@ -76,8 +67,8 @@ impl SessionResource {
                 RoutedEvent::Applied
             }
             RuntimeEventKind::Stderr(line) => {
-                self.apply_observed_pi_event_at(
-                    PiEvent::Diagnostic {
+                self.apply_observed_session_event_at(
+                    SessionEvent::Diagnostic {
                         message: line,
                         origin: DiagnosticOrigin::Unspecified,
                     },
@@ -89,6 +80,17 @@ impl SessionResource {
             RuntimeEventKind::Exited { code } => {
                 self.note_observed_exit(code, &event.observation);
                 RoutedEvent::RuntimeExited { code }
+            }
+            RuntimeEventKind::Diagnostic(diagnostic) => {
+                self.apply_observed_session_event_at(
+                    SessionEvent::Diagnostic {
+                        message: format!("{diagnostic:?}"),
+                        origin: DiagnosticOrigin::Unspecified,
+                    },
+                    std::time::Instant::now(),
+                    &event.observation,
+                );
+                RoutedEvent::Applied
             }
         }
     }
@@ -113,21 +115,19 @@ impl SessionResource {
         None
     }
 
-    pub fn apply_pi_event(&mut self, pi_event: PiEvent) {
-        self.apply_pi_event_at(pi_event, std::time::Instant::now());
+    /// Apply a local product fact without entering runtime correlation custody.
+    pub fn apply_session_event(&mut self, event: SessionEvent) -> minipi_agent::AgentObservation {
+        self.apply_session_event_at(event, std::time::Instant::now())
     }
 
-    pub(super) fn apply_pi_event_at(&mut self, pi_event: PiEvent, now: std::time::Instant) {
-        self.apply_local_pi_event(pi_event, now);
-    }
-    fn apply_local_pi_event(
+    pub(crate) fn apply_session_event_at(
         &mut self,
-        pi_event: PiEvent,
+        event: SessionEvent,
         now: std::time::Instant,
-    ) -> minipi_pi::instrumentation::RuntimeObservation {
+    ) -> minipi_agent::AgentObservation {
         let observation = self
             .observation_producer
-            .observe(minipi_pi::instrumentation::ObservationSource::Synthetic);
+            .observe(minipi_agent::ObservationOrigin::Synthetic);
         observation.trace(
             self.logger.as_ref(),
             &self.summary.id.0,
@@ -136,25 +136,16 @@ impl SessionResource {
             "received",
             ("unknown", "unknown"),
         );
-        self.apply_observed_pi_event_at(pi_event, now, &observation);
+        self.apply_observed_session_event_at(event, now, &observation);
         observation
     }
-    #[cfg(test)]
-    pub(crate) fn apply_test_local_pi_event(
+    fn apply_observed_session_event_at(
         &mut self,
-        event: PiEvent,
-    ) -> minipi_pi::instrumentation::RuntimeObservation {
-        self.apply_local_pi_event(event, std::time::Instant::now())
-    }
-    fn apply_observed_pi_event_at(
-        &mut self,
-        mut pi_event: PiEvent,
+        mut pi_event: SessionEvent,
         now: std::time::Instant,
-        observation: &minipi_pi::instrumentation::RuntimeObservation,
+        observation: &minipi_agent::AgentObservation,
     ) {
-        if matches!(&pi_event, PiEvent::SessionLiveness { session_id, .. }
-            if session_id != &self.summary.id.0)
-            || matches!(&pi_event, PiEvent::Subagents(minipi_domain::session::subagents::SubagentEvent::Observation(event))
+        if matches!(&pi_event, SessionEvent::Subagents(minipi_domain::session::subagents::SubagentEvent::Observation(event))
                 if event.owner().is_some_and(|owner| owner != self.summary.id.0))
         {
             observation.trace(
@@ -169,7 +160,7 @@ impl SessionResource {
         }
         let before = crate::instrumentation::state(&self.summary.runtime_state);
         let parent_was_settled = self.runtime.parent_settled;
-        if let PiEvent::SessionInfoChanged { name } = pi_event {
+        if let SessionEvent::SessionInfoChanged { name } = pi_event {
             self.set_name(name);
             observation.trace(
                 self.logger.as_ref(),
@@ -181,7 +172,7 @@ impl SessionResource {
             );
             return;
         }
-        if let PiEvent::EntryAppended { mut entry } = pi_event {
+        if let SessionEvent::EntryAppended { mut entry } = pi_event {
             if let minipi_domain::session::history::SessionEntryKind::Message(message) =
                 &mut entry.kind
             {
@@ -208,26 +199,28 @@ impl SessionResource {
             );
             return;
         }
-        if matches!(pi_event, PiEvent::AgentSettled) {
+        if matches!(pi_event, SessionEvent::AgentSettled) {
             self.runtime.parent_settled = true;
         } else if matches!(
             pi_event,
-            PiEvent::AgentStart
-                | PiEvent::TurnStart
-                | PiEvent::RetryStart { .. }
-                | PiEvent::CompactionStart { .. }
+            SessionEvent::AgentStart
+                | SessionEvent::TurnStart
+                | SessionEvent::RetryStart { .. }
+                | SessionEvent::CompactionStart { .. }
         ) {
             self.runtime.parent_settled = false;
         }
-        if let PiEvent::MessageEnd { message } = &mut pi_event {
+        if let SessionEvent::MessageEnd { message } = &mut pi_event {
             // A live user row is replaced by its persisted entry below; pair the
             // owed command here so both projections show it.
             self.label_live_user_message(message);
         }
-        if let PiEvent::MessageStart { message } | PiEvent::MessageEnd { message } = &pi_event {
+        if let SessionEvent::MessageStart { message } | SessionEvent::MessageEnd { message } =
+            &pi_event
+        {
             self.cache_first_message(message);
         }
-        if matches!(pi_event, PiEvent::AgentSettled) {
+        if matches!(pi_event, SessionEvent::AgentSettled) {
             // A background session raises its badge; the foreground session does not.
             self.summary.unread_activity = !self.presentation.is_active();
         }
@@ -235,7 +228,7 @@ impl SessionResource {
         let source_len = self.conversation.timeline.len();
         let generation = self.runtime_generation();
         match &pi_event {
-            PiEvent::ThinkingLevelChanged { level } => {
+            SessionEvent::ThinkingLevelChanged { level } => {
                 if !self.settings.operation.as_ref().is_some_and(|op| {
                     matches!(
                         op.stage,
@@ -244,10 +237,10 @@ impl SessionResource {
                     )
                 }) && let Some(state) = self.settings.confirmed.as_mut()
                 {
-                    state.thinking_level = Some(level.clone());
+                    state.thinking_level = Some(minipi_agent::ThinkingLevel::from(level.clone()));
                 }
             }
-            PiEvent::MessageStart { message } => {
+            SessionEvent::MessageStart { message } => {
                 self.transcript_revision.stream += 1;
                 self.transcript_revision
                     .start(generation, message.role.clone());
@@ -257,7 +250,7 @@ impl SessionResource {
                     active.is_error = message.is_error;
                 }
             }
-            PiEvent::MessageUpdate { .. } => {
+            SessionEvent::MessageUpdate { .. } => {
                 self.transcript_revision.stream += 1;
                 if self.transcript_revision.active.is_none() {
                     self.transcript_revision.start(
@@ -266,39 +259,39 @@ impl SessionResource {
                     );
                 }
             }
-            PiEvent::MessageEnd { .. } => self.transcript_revision.stream += 1,
-            PiEvent::SessionInfoChanged { .. }
-            | PiEvent::EntryAppended { .. }
-            | PiEvent::AgentStart
-            | PiEvent::AgentEnd { .. }
-            | PiEvent::AgentSettled
-            | PiEvent::TurnStart
-            | PiEvent::TurnEnd { .. }
-            | PiEvent::ToolStart { .. }
-            | PiEvent::ToolUpdate { .. }
-            | PiEvent::ToolEnd { .. }
-            | PiEvent::QueueUpdate { .. }
-            | PiEvent::RetryStart { .. }
-            | PiEvent::RetryEnd { .. }
-            | PiEvent::CompactionStart { .. }
-            | PiEvent::CompactionEnd { .. }
-            | PiEvent::ExtensionRequest(_)
-            | PiEvent::Subagents(_)
-            | PiEvent::SessionLiveness { .. }
-            | PiEvent::ExtensionNotification { .. }
-            | PiEvent::ExtensionStatus { .. }
-            | PiEvent::ExtensionWidget { .. }
-            | PiEvent::ExtensionTitle { .. }
-            | PiEvent::ExtensionEditorText { .. }
-            | PiEvent::ExtensionError { .. }
-            | PiEvent::BashUpdate { .. }
-            | PiEvent::Diagnostic { .. }
-            | PiEvent::Unknown(_) => {}
+            SessionEvent::MessageEnd { .. } => self.transcript_revision.stream += 1,
+            SessionEvent::SessionInfoChanged { .. }
+            | SessionEvent::EntryAppended { .. }
+            | SessionEvent::AgentStart
+            | SessionEvent::AgentEnd { .. }
+            | SessionEvent::AgentSettled
+            | SessionEvent::TurnStart
+            | SessionEvent::TurnEnd { .. }
+            | SessionEvent::ToolStart { .. }
+            | SessionEvent::ToolUpdate { .. }
+            | SessionEvent::ToolEnd { .. }
+            | SessionEvent::QueueUpdate { .. }
+            | SessionEvent::RetryStart { .. }
+            | SessionEvent::RetryEnd { .. }
+            | SessionEvent::CompactionStart { .. }
+            | SessionEvent::CompactionEnd { .. }
+            | SessionEvent::ExtensionRequest(_)
+            | SessionEvent::Subagents(_)
+            | SessionEvent::SessionLiveness(_)
+            | SessionEvent::ExtensionNotification { .. }
+            | SessionEvent::ExtensionStatus { .. }
+            | SessionEvent::ExtensionWidget { .. }
+            | SessionEvent::ExtensionTitle { .. }
+            | SessionEvent::ExtensionEditorText { .. }
+            | SessionEvent::ExtensionError { .. }
+            | SessionEvent::BashUpdate { .. }
+            | SessionEvent::Diagnostic { .. }
+            | SessionEvent::Unknown(_) => {}
         }
         // Only completion needs the old block correspondence. Other events do
         // not clone the stream or committed payloads.
         let completion = match &pi_event {
-            PiEvent::MessageEnd { .. } => {
+            SessionEvent::MessageEnd { .. } => {
                 Some(self.conversation.streaming.as_ref().map(|stream| {
                     stream
                         .blocks
@@ -310,25 +303,29 @@ impl SessionResource {
             _ => None,
         };
         let previous_phase = self.conversation.phase.clone();
-        let compaction_end = matches!(pi_event, PiEvent::CompactionEnd { .. });
+        let compaction_end = matches!(pi_event, SessionEvent::CompactionEnd { .. });
         let next_state = runtime_state_after(&pi_event, &self.summary.runtime_state);
         if !compaction_end {
             self.summary.runtime_state = next_state.clone();
         }
         let event_schema = match &pi_event {
-            PiEvent::AgentSettled if !parent_was_settled => {
+            SessionEvent::AgentSettled if !parent_was_settled => {
                 Some(&crate::instrumentation::PARENT_SETTLED)
             }
-            PiEvent::RetryStart { .. } => Some(&crate::instrumentation::RETRY_SCHEDULED),
-            PiEvent::RetryEnd { success: true, .. } => {
+            SessionEvent::RetryStart { .. } => Some(&crate::instrumentation::RETRY_SCHEDULED),
+            SessionEvent::RetryEnd { success: true, .. } => {
                 Some(&crate::instrumentation::RETRY_RECOVERED)
             }
-            PiEvent::CompactionStart { .. } => Some(&crate::instrumentation::COMPACTION_STARTED),
-            PiEvent::CompactionEnd { .. } => Some(&crate::instrumentation::COMPACTION_FINISHED),
+            SessionEvent::CompactionStart { .. } => {
+                Some(&crate::instrumentation::COMPACTION_STARTED)
+            }
+            SessionEvent::CompactionEnd { .. } => {
+                Some(&crate::instrumentation::COMPACTION_FINISHED)
+            }
             _ => None,
         };
         let retry_numbers = match &pi_event {
-            PiEvent::RetryStart { raw } => Some((
+            SessionEvent::RetryStart { raw } => Some((
                 raw.get("attempt").and_then(|v| v.as_u64()),
                 raw.get("maxAttempts").and_then(|v| v.as_u64()),
                 raw.get("delayMs").and_then(|v| v.as_u64()),
@@ -336,7 +333,7 @@ impl SessionResource {
             _ => None,
         };
         let compaction = match &pi_event {
-            PiEvent::CompactionEnd {
+            SessionEvent::CompactionEnd {
                 aborted,
                 will_retry,
                 error_message,
@@ -344,7 +341,7 @@ impl SessionResource {
             } => Some((*aborted, *will_retry, error_message.is_some())),
             _ => None,
         };
-        let retry_event = matches!(&pi_event, PiEvent::RetryEnd { .. });
+        let retry_event = matches!(&pi_event, SessionEvent::RetryEnd { .. });
         self.conversation.apply(pi_event);
         if compaction_end && self.conversation.phase != previous_phase {
             self.summary.runtime_state = next_state;
@@ -406,13 +403,13 @@ impl SessionResource {
     pub fn note_exit(&mut self, code: Option<i32>) {
         let observation = self
             .observation_producer
-            .observe(minipi_pi::instrumentation::ObservationSource::Synthetic);
+            .observe(minipi_agent::ObservationOrigin::Synthetic);
         self.note_observed_exit(code, &observation);
     }
     pub(crate) fn note_observed_exit(
         &mut self,
         code: Option<i32>,
-        observation: &minipi_pi::instrumentation::RuntimeObservation,
+        observation: &minipi_agent::AgentObservation,
     ) {
         let was_attached = self.runtime.attached;
         let before = crate::instrumentation::state(&self.summary.runtime_state);
@@ -436,7 +433,7 @@ impl SessionResource {
                 RuntimeState::Dormant
             } else {
                 RuntimeState::Crashed {
-                    reason: format!("Pi RPC exited with status {code:?}"),
+                    reason: format!("Agent exited with status {code:?}"),
                 }
             };
         if !settled {
@@ -501,24 +498,24 @@ impl SessionResource {
         }
     }
 
-    fn observe_tool_clock(&mut self, event: &PiEvent, now: std::time::Instant) {
+    fn observe_tool_clock(&mut self, event: &SessionEvent, now: std::time::Instant) {
         use minipi_domain::session::activity::{ActivityTiming, ObservedToolTiming};
         let (id, name, start) = match event {
-            PiEvent::ToolStart {
+            SessionEvent::ToolStart {
                 tool_call_id,
                 tool_name,
                 ..
             } => (tool_call_id, tool_name, true),
-            PiEvent::ToolEnd {
+            SessionEvent::ToolEnd {
                 tool_call_id,
                 tool_name,
                 ..
             } => (tool_call_id, tool_name, false),
-            PiEvent::AgentSettled => {
+            SessionEvent::AgentSettled => {
                 self.omit_running_tool_timings();
                 return;
             }
-            PiEvent::MessageEnd { message } if message.was_aborted() => {
+            SessionEvent::MessageEnd { message } if message.was_aborted() => {
                 self.omit_running_tool_timings();
                 return;
             }
@@ -588,36 +585,36 @@ impl SessionResource {
     }
 }
 
-/// Runtime-state transition for one typed Pi event.
+/// Runtime-state transition for one typed session event.
 ///
 /// This is the resource-side single source of truth for the catalog badge. It
 /// replaces the shell-level helper of the same shape once session resources own
 /// runtime state.
-pub(super) fn runtime_state_after(event: &PiEvent, current: &RuntimeState) -> RuntimeState {
+pub(super) fn runtime_state_after(event: &SessionEvent, current: &RuntimeState) -> RuntimeState {
     match event {
-        PiEvent::AgentStart | PiEvent::TurnStart => RuntimeState::Running,
+        SessionEvent::AgentStart | SessionEvent::TurnStart => RuntimeState::Running,
         // Custom/subagent, system and echoed user messages can arrive outside
         // a parent turn. Their transcript streaming phase is not delivery
         // authority: promoting them would bind an idle composer to a queue
         // draft until the next settlement, hiding the visible Prompt.
-        PiEvent::MessageStart { message }
-            if message.role == crate::pi::protocol::MessageRole::Assistant =>
+        SessionEvent::MessageStart { message }
+            if message.role == minipi_domain::session::message::MessageRole::Assistant =>
         {
             RuntimeState::Running
         }
-        PiEvent::AgentSettled => RuntimeState::Idle,
-        PiEvent::RetryStart { .. } => RuntimeState::Retrying,
-        PiEvent::RetryEnd { .. } => RuntimeState::Running,
-        PiEvent::CompactionStart { .. } => RuntimeState::Compacting,
-        PiEvent::CompactionEnd { will_retry, .. } => {
+        SessionEvent::AgentSettled => RuntimeState::Idle,
+        SessionEvent::RetryStart { .. } => RuntimeState::Retrying,
+        SessionEvent::RetryEnd { .. } => RuntimeState::Running,
+        SessionEvent::CompactionStart { .. } => RuntimeState::Compacting,
+        SessionEvent::CompactionEnd { will_retry, .. } => {
             if *will_retry {
                 RuntimeState::Retrying
             } else {
                 RuntimeState::Running
             }
         }
-        PiEvent::ExtensionRequest(_) => RuntimeState::WaitingForInput,
-        PiEvent::ExtensionError { .. } => current.clone(),
+        SessionEvent::ExtensionRequest(_) => RuntimeState::WaitingForInput,
+        SessionEvent::ExtensionError { .. } => current.clone(),
         _ => current.clone(),
     }
 }

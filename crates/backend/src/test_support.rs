@@ -7,7 +7,7 @@
 
 use std::{
     collections::{HashMap, VecDeque},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{Arc, Mutex, mpsc},
     time::Duration,
 };
@@ -21,12 +21,10 @@ use crate::{
     },
     persistence::{DraftStore, UiMetadataStore, UiStateV3, paths_for_metadata_store},
     pi::{
-        history::saved::RecordedSelection,
-        protocol::{DecodedRecord, ExtensionUiResponse, PiEvent, RpcResponse},
-        runtime::{
-            RuntimeCommandError, RuntimeEvent, RuntimeEventKind, RuntimeStatus, RuntimeStopOutcome,
-        },
+        protocol::{DecodedRecord, PiEvent, RpcResponse},
+        runtime::{RuntimeEvent, RuntimeEventKind},
     },
+    runtime::{RuntimeCommandError, RuntimeStatus, RuntimeStopOutcome},
     sessions::RuntimeAdapter,
 };
 
@@ -53,11 +51,21 @@ pub(crate) struct Runtime {
     pub(crate) stop_gate: Option<mpsc::Receiver<()>>,
 }
 
-impl RuntimeAdapter for Runtime {
-    fn reserve_queue_response_custody(&mut self, id: &SessionId, generation: u64) -> bool {
+impl minipi_agent::QueueCustody for Runtime {
+    fn reserve(&mut self, id: &SessionId, generation: u64) -> bool {
         // events/held_history are owned queues, not projections of running;
         // stop does not erase them and poll drains original frames unchanged.
         self.trace.lock().unwrap().running.get(id) == Some(&generation)
+    }
+    fn drained(&mut self, _: &SessionId, _: u64) -> bool {
+        false // This fixture supplies no physical producer join/drain proof.
+    }
+    fn release(&mut self, _: &SessionId, _: u64) {}
+}
+
+impl RuntimeAdapter for Runtime {
+    fn queue_custody(&mut self) -> Option<&mut dyn minipi_agent::QueueCustody> {
+        Some(self)
     }
     fn status(&self, id: &SessionId) -> RuntimeStatus {
         {
@@ -78,14 +86,16 @@ impl RuntimeAdapter for Runtime {
                 }
             })
     }
-    fn start_selected(
+    fn start(
         &mut self,
-        id: SessionId,
-        root: &Path,
-        sessions: &Path,
-        _: Option<&Path>,
-        _: &RecordedSelection,
-    ) -> anyhow::Result<u64> {
+        request: minipi_agent::AgentLaunchRequest,
+    ) -> Result<u64, minipi_agent::AgentStartError> {
+        let id = request.session;
+        let root = request.workspace.as_path();
+        let sessions = request
+            .storage_root
+            .as_deref()
+            .expect("fixture storage authority");
         let mut trace = self.trace.lock().unwrap();
         trace
             .starts
@@ -94,11 +104,13 @@ impl RuntimeAdapter for Runtime {
         trace.running.insert(id, generation);
         Ok(generation)
     }
-    fn send_command(
+    fn send(
         &mut self,
         id: &SessionId,
-        command: serde_json::Value,
-    ) -> Result<String, RuntimeCommandError> {
+        command: minipi_agent::SessionIntent,
+    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
+        let command = crate::pi::agent::runtime::encode_intent(command)?;
+
         let mut trace = self.trace.lock().unwrap();
         let request = format!("settled-{}", trace.commands.len() + 1);
         let kind = command["type"].as_str().unwrap().to_owned();
@@ -142,12 +154,12 @@ impl RuntimeAdapter for Runtime {
                     .push_back(event(id, generation, PiEvent::AgentStart));
             }
         }
-        Ok(request)
+        Ok(minipi_agent::Receipt::new(request))
     }
     fn extension_response_typed(
         &mut self,
         _: &SessionId,
-        _: ExtensionUiResponse,
+        _: minipi_agent::ExtensionReply,
     ) -> Result<(), RuntimeCommandError> {
         Ok(())
     }
@@ -186,8 +198,10 @@ impl RuntimeAdapter for Runtime {
             }
         }
     }
-    fn poll(&mut self) -> Vec<RuntimeEvent> {
-        self.trace.lock().unwrap().events.drain(..).collect()
+    fn poll(&mut self) -> Vec<crate::runtime::RuntimeEvent> {
+        let events: Vec<crate::pi::runtime::RuntimeEvent> =
+            self.trace.lock().unwrap().events.drain(..).collect();
+        events.into_iter().map(Into::into).collect()
     }
 }
 
@@ -200,7 +214,7 @@ pub(crate) fn event(id: &SessionId, generation: u64, kind: PiEvent) -> RuntimeEv
     }
 }
 
-pub(crate) fn reader() -> crate::pi::offline::OfflineReader {
+pub(crate) fn reader() -> minipi_agent::ModelCatalogReader {
     Arc::new(|_| {
         serde_json::from_value(serde_json::json!({"models":[{"provider":"isolated","id":"model","name":"Injected","reasoning":false}],"capabilities":[],"default":{"model":{"provider":"isolated","modelId":"model"},"thinking":"off"}})).map_err(|error| error.to_string())
     })
@@ -274,4 +288,54 @@ pub(crate) fn log_sink_dropped(health: &serde_json::Value) -> u64 {
             .as_array()
             .map(|levels| levels.iter().filter_map(serde_json::Value::as_u64).sum())
             .unwrap_or(0)
+}
+
+/// Semantic settings fixtures; Pi decoding stays behind the implementation.
+pub(crate) fn decode_agent_model(
+    value: serde_json::Value,
+) -> Result<minipi_agent::AvailableModel, String> {
+    crate::pi::protocol::decode_model(value).map(Into::into)
+}
+pub(crate) fn decode_agent_selection(
+    value: serde_json::Value,
+) -> Result<minipi_agent::SessionSelection, String> {
+    crate::pi::protocol::decode_selection(value).map(Into::into)
+}
+
+// Deliberate Pi-backed adapter fixtures; never compiled into Backend production.
+impl Default for crate::app::RuntimeDependencies {
+    fn default() -> Self {
+        Self::from_registration(minipi_pi::agent::registration()).unwrap()
+    }
+}
+impl crate::app::RuntimeDependencies {
+    pub(crate) fn new<F>(factory: F, reader: minipi_agent::ModelCatalogReader) -> Self
+    where
+        F: Fn() -> Box<dyn crate::sessions::RuntimeAdapter> + Send + Sync + 'static,
+    {
+        Self::from_catalog(
+            factory,
+            Arc::new(minipi_pi::agent::catalog::PiCatalog::with_model_reader(
+                reader,
+            )),
+        )
+        .with_profile(Arc::new(minipi_pi::agent::PiAgent))
+    }
+}
+impl<A: crate::sessions::RuntimeAdapter + 'static> crate::sessions::RuntimeService<A> {
+    pub(crate) fn with_runtime(
+        service: minipi_api::ServiceId,
+        runtime: A,
+        workers: crate::sessions::WorkerSpawner,
+        root: PathBuf,
+    ) -> Self {
+        Self::with_catalog_runtime(
+            service,
+            runtime,
+            workers,
+            root,
+            Arc::new(minipi_pi::agent::catalog::PiCatalog::default()),
+        )
+        .with_agent_profile(Some(Arc::new(minipi_pi::agent::PiAgent)))
+    }
 }

@@ -50,7 +50,18 @@ pub fn normalize_message(raw: Value) -> NormalizedMessage {
 
     let detached_custom = adapt_custom_message(wire.custom_type.as_deref(), wire.details.as_ref());
     let coverage = super::coverage::prepare(&raw, wire.details.as_ref(), &blocks, &role);
+    let model_identity = (raw["api"] != "pi-virtual")
+        .then(|| {
+            let model = raw["model"].as_str().filter(|model| !model.is_empty())?;
+            let provider = raw["provider"]
+                .as_str()
+                .filter(|provider| !provider.is_empty())
+                .map(str::to_owned);
+            Some((model.to_owned(), provider))
+        })
+        .flatten();
     let mut message = NormalizedMessage::new(role, blocks, raw);
+    message.model_identity = model_identity;
     if message.role == MessageRole::CompactionSummary {
         message.compaction_boundary = message
             .raw

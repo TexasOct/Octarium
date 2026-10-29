@@ -16,148 +16,52 @@ use minipi_ui_message::{
     transcript_input::{TranscriptRead, TranscriptRevision},
 };
 
-/// Normalize producer blocks through the same boundary as normal agent history.
-/// Missing identities stay empty/unpaired; progress is not a settled result.
-fn normalize_evidence(
-    message: &minipi_domain::session::subagents::InspectionMessage,
-) -> minipi_domain::session::message::NormalizedMessage {
-    use minipi_domain::session::subagents::InspectionMessageKind;
-    if let Some(raw) = &message.raw_message {
-        return minipi_pi::protocol::normalize_message(raw.clone());
-    }
-    if let Some(event) = &message.tool_event {
-        let field = if event["type"] == "tool_execution_update" {
-            "partialResult"
-        } else {
-            "result"
-        };
-        let mut raw = event[field].as_object().cloned().unwrap_or_default();
-        raw.insert("role".into(), serde_json::json!("toolResult"));
-        // Event duration is authoritative; never inherit a nested result duration.
-        raw.remove("durationMs");
-        if let Some(duration) = event.get("durationMs") {
-            raw.insert("durationMs".into(), duration.clone());
-        }
-        raw.insert("toolCallId".into(), event["toolCallId"].clone());
-        raw.insert("toolName".into(), event["toolName"].clone());
-        if let Some(error) = event.get("isError") {
-            raw.insert("isError".into(), error.clone());
-        }
-        return minipi_pi::protocol::normalize_message(serde_json::Value::Object(raw));
-    }
-    let content = message.content.clone().unwrap_or_else(|| {
-        if message.kind == InspectionMessageKind::ToolCall {
-            vec![serde_json::json!({"type":"toolCall","id":message.tool_call_id.as_deref().unwrap_or(""),"name":message.name,"arguments":serde_json::from_str::<serde_json::Value>(&message.text).unwrap_or_else(|_|serde_json::Value::String(message.text.clone()))})]
-        } else { vec![serde_json::json!({"type":"text","text":message.text})] }
-    });
-    // Legacy bounded evidence has no original envelope. Preserve block metadata,
-    // but don't invent a Source section for adapter-synthesized routing fields.
-    let mut normalized = minipi_pi::protocol::normalize_message(serde_json::json!({
-        "role":if message.role == "tool" { "toolResult" } else { &message.role },
-        "content":content,
-    }));
-    normalized.tool_call_id.clone_from(&message.tool_call_id);
-    normalized.tool_name.clone_from(&message.name);
-    normalized.is_error = message.is_error.unwrap_or(false);
-    normalized.raw["toolCallId"] = serde_json::json!(message.tool_call_id);
-    normalized.raw["toolName"] = serde_json::json!(message.name);
-    normalized.raw["isError"] = serde_json::json!(message.is_error.unwrap_or(false));
-    normalized
-}
-
-/// Replay execution facts only for actual IDs; bounded legacy evidence is unpaired.
+/// Replay only adapter-normalized facts. Raw message/tool envelopes are retained
+/// for Source/Copy, never interpreted or promoted into execution authority here.
 fn apply_evidence(
     conversation: &mut ConversationState,
     evidence: &minipi_domain::session::subagents::InspectionMessage,
 ) {
-    let message = normalize_evidence(evidence);
-    if apply_execution(conversation, evidence, &message) {
+    let Some(normalized) = &evidence.normalized else {
+        return;
+    };
+    if apply_execution(conversation, normalized) {
         conversation
             .timeline
-            .push(minipi_domain::session::conversation::TimelineItem::Message(
-                message,
+            .push(minipi_domain::TimelineItem::Message(
+                normalized.message.clone(),
             ));
     }
 }
-
-/// Update tool facts without inserting temporary messages into canonical history.
 fn apply_execution(
     conversation: &mut ConversationState,
-    evidence: &minipi_domain::session::subagents::InspectionMessage,
-    message: &minipi_domain::session::message::NormalizedMessage,
+    evidence: &minipi_domain::session::subagents::ChildMessageEvidence,
 ) -> bool {
-    use minipi_domain::session::{
-        event::SessionEvent,
-        message::ContentBlock,
-        subagents::{InspectionMessageKind, observation::ObservationStreamPhase},
-    };
-    if evidence.kind == InspectionMessageKind::ToolResult
-        && evidence.tool_event.is_some()
-        && let Some(id) = evidence.tool_call_id.as_ref().filter(|id| !id.is_empty())
-        && !conversation.activities.contains_key(id)
-    {
-        // History may already own the invocation while only its output is live.
-        // Reuse its exact ID/arguments, never a tool name or neighbouring row.
-        let call = conversation.timeline.iter().find_map(|item| {
-            let (minipi_domain::TimelineItem::Message(message)
-            | minipi_domain::TimelineItem::HistoryMessage(message)) = item
-            else {
-                return None;
-            };
-            message.blocks.iter().find_map(|block| match block {
-                ContentBlock::ToolCall {
-                    id: actual,
-                    name,
-                    arguments,
-                    ..
-                } if actual == id => Some((name.clone(), arguments.clone())),
-                _ => None,
-            })
-        });
-        if let Some((name, args)) = call {
-            conversation.apply(SessionEvent::ToolStart {
-                tool_call_id: id.clone(),
-                tool_name: name,
-                args,
-            });
+    use minipi_domain::session::{event::SessionEvent, message::ContentBlock};
+    for event in &evidence.execution {
+        if let SessionEvent::ToolUpdate {
+            tool_call_id: id, ..
         }
-    }
-    if let Some(raw) = &evidence.tool_event
-        && let minipi_pi::protocol::DecodedRecord::Event(event) =
-            minipi_pi::protocol::decode_record(raw.clone())
-    {
-        let event = minipi_domain::session::event::SessionEvent::from(*event);
-        if matches!(
-            event,
-            SessionEvent::ToolStart { .. }
-                | SessionEvent::ToolUpdate { .. }
-                | SessionEvent::ToolEnd { .. }
-        ) {
-            let complete = matches!(event, SessionEvent::ToolEnd { .. });
-            conversation.apply(event);
-            return complete;
-        }
-    }
-    if evidence.kind == InspectionMessageKind::ToolResult
-        && evidence.phase == Some(ObservationStreamPhase::Streaming)
-        && let Some(id) = evidence.tool_call_id.as_ref().filter(|id| !id.is_empty())
-    {
-        // A committed assistant invocation can precede its still-live result.
-        // Match only its actual ID, never a name or neighboring row.
-        if !conversation.activities.contains_key(id) {
+        | SessionEvent::ToolEnd {
+            tool_call_id: id, ..
+        } = event
+            && !conversation.activities.contains_key(id)
+        {
+            // History may own the invocation while only its output is live.
+            // Reuse its exact typed ID/arguments, never a name or adjacent row.
             let call = conversation.timeline.iter().find_map(|item| {
-                use minipi_domain::session::conversation::TimelineItem;
-                let (TimelineItem::Message(message) | TimelineItem::HistoryMessage(message)) = item
+                let (minipi_domain::TimelineItem::Message(message)
+                | minipi_domain::TimelineItem::HistoryMessage(message)) = item
                 else {
                     return None;
                 };
                 message.blocks.iter().find_map(|block| match block {
                     ContentBlock::ToolCall {
-                        id: call_id,
+                        id: actual,
                         name,
                         arguments,
                         ..
-                    } if call_id == id => Some((name.clone(), arguments.clone())),
+                    } if actual == id => Some((name.clone(), arguments.clone())),
                     _ => None,
                 })
             });
@@ -169,51 +73,9 @@ fn apply_execution(
                 });
             }
         }
-        conversation.apply(SessionEvent::ToolUpdate {
-            tool_call_id: id.clone(),
-            tool_name: evidence.name.clone().unwrap_or_default(),
-            partial_result: if evidence.raw_message.is_some() {
-                message.raw.clone()
-            } else {
-                serde_json::json!({"content": message.raw["content"]})
-            },
-        });
-        return false;
+        conversation.apply(event.clone());
     }
-    for block in &message.blocks {
-        if let ContentBlock::ToolCall {
-            id,
-            name,
-            arguments,
-            ..
-        } = block
-            && !id.is_empty()
-        {
-            conversation.apply(SessionEvent::ToolStart {
-                tool_call_id: id.clone(),
-                tool_name: name.clone(),
-                args: arguments.clone(),
-            });
-        }
-    }
-    if evidence.kind == InspectionMessageKind::ToolResult
-        && let Some(id) = evidence.tool_call_id.as_ref().filter(|id| !id.is_empty())
-    {
-        conversation.apply(SessionEvent::ToolEnd {
-            tool_call_id: id.clone(),
-            tool_name: evidence.name.clone().unwrap_or_default(),
-            result: message.raw.clone(),
-            is_error: message.is_error,
-            execution_duration: match message.reported_duration {
-                Some(minipi_domain::session::message::MessageDuration::ToolExecution(elapsed)) => {
-                    Some(elapsed)
-                }
-                _ => None,
-            },
-            projection: None,
-        });
-    }
-    true
+    evidence.append_message
 }
 
 pub(crate) struct ChildTranscript {
@@ -312,8 +174,7 @@ impl ChildTranscript {
             return;
         }
         if self.identity != identity || self.history_key != history_key {
-            let Ok(selected) = minipi_pi::protocol::subagents::validate_child_history_batch(batch)
-            else {
+            let Ok(selected) = batch.child_ancestry() else {
                 return;
             };
             if self.identity != identity {
@@ -361,64 +222,9 @@ impl ChildTranscript {
             .activities
             .clone_from(&self.canonical_activities);
         self.live.clear();
-        // Reassemble only producer-declared adjacent blocks. Old producers keep
-        // their bounded per-projection fallback; never parse their display keys.
-        let mut grouped: Vec<
-            minipi_domain::session::subagents::observation::ObservationStreamMessage,
-        > = Vec::new();
         for projection in live {
-            if let Some(previous) = grouped.last_mut()
-                && projection.message_key.is_some()
-                && previous.message_key == projection.message_key
-                && previous.role == projection.role
-                && previous.canonical_id == projection.canonical_id
-                && previous.phase == projection.phase
-                && previous.raw_message.is_some() == projection.raw_message.is_some()
-                && previous
-                    .block_offset
-                    .zip(projection.block_offset)
-                    .is_some_and(|(start, next)| {
-                        previous
-                            .content
-                            .as_ref()
-                            .is_some_and(|content| start.saturating_add(content.len()) == next)
-                    })
-                && let Some(content) = &projection.content
-            {
-                previous
-                    .content
-                    .as_mut()
-                    .expect("checked content")
-                    .extend(content.iter().cloned());
-                match (&mut previous.raw_message, &projection.raw_message) {
-                    (Some(previous_raw), Some(raw)) => {
-                        if let (Some(previous_content), Some(content)) = (
-                            previous_raw["content"].as_array_mut(),
-                            raw["content"].as_array(),
-                        ) {
-                            previous_content.extend(content.iter().cloned());
-                        } else {
-                            previous.raw_message = None;
-                        }
-                    }
-                    _ => previous.raw_message = None,
-                }
+            let Some(evidence) = &projection.normalized else {
                 continue;
-            }
-            grouped.push(projection.clone());
-        }
-        for projection in &grouped {
-            let evidence = minipi_domain::session::subagents::InspectionMessage {
-                raw_message: projection.raw_message.clone(),
-                tool_event: projection.tool_event.clone(),
-                role: projection.role.clone(),
-                kind: projection.kind,
-                text: projection.text.clone(),
-                name: projection.name.clone(),
-                is_error: Some(projection.is_error),
-                tool_call_id: projection.tool_call_id.clone(),
-                content: projection.content.clone(),
-                phase: Some(projection.phase),
             };
             let committed = projection
                 .canonical_id
@@ -434,15 +240,10 @@ impl ChildTranscript {
                 // the observer's compatibility projection.
                 continue;
             }
-            let message = normalize_evidence(&evidence);
+            let message = evidence.message.clone();
             if !committed {
-                apply_execution(&mut self.conversation, &evidence, &message);
-                if evidence.phase == Some(minipi_domain::session::subagents::observation::ObservationStreamPhase::Streaming)
-                    && evidence.kind == minipi_domain::session::subagents::InspectionMessageKind::ToolResult
-                    && evidence.tool_call_id.as_ref().is_some_and(|id| self.conversation.activities.contains_key(id))
-                {
-                    // Match main-session ToolUpdate: output belongs to the actual
-                    // invocation activity, not a second synthetic result message.
+                apply_execution(&mut self.conversation, evidence);
+                if !evidence.append_message {
                     continue;
                 }
             }

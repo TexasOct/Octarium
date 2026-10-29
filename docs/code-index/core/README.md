@@ -10,6 +10,7 @@ its manifest, facade, meaningful module groups, contracts and validation seams.
 
 | Package | Read when changing | Crate index |
 | --- | --- | --- |
+| `minipi-agent` | Neutral profile/registration, runtime, catalog and optional ports | [agent](../../../crates/agent/README.md) |
 | `minipi-api` | Typed commands, queries, identities, admission or observer delivery | [api](../../../crates/api/README.md) |
 | `minipi-backend` | Local service composition, retained sessions, files, persistence, workspace policy or PTYs | [backend](../../../crates/backend/README.md) |
 | `minipi-domain` | Neutral values, conversation projection, workspace identities or preferences | [domain](../../../crates/domain/README.md) |

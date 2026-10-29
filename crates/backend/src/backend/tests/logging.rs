@@ -740,7 +740,7 @@ fn actual_response_guards_keep_finite_reason_command_and_original_observation() 
             assert!(!h.worker.project_observed_session_response(
                 &key.session,
                 lease.generation,
-                response,
+                response.into(),
                 Some(&observation)
             ));
         } else {

@@ -115,6 +115,7 @@ fn retained_foreign_clear_proof_survives_a_drain_cleanup_attempt() {
     ) else {
         panic!("response fixture");
     };
+    let response: minipi_agent::AgentResponse = response.into();
     let (operation, actual_lease, receipt) = h
         .service
         .take_detached_queue_response(&id, generation, &response)
@@ -138,7 +139,148 @@ fn retained_foreign_clear_proof_survives_a_drain_cleanup_attempt() {
             .test_runtime()
             .lock()
             .unwrap()
-            .queue_responses_drained(&id, generation),
+            .queue_custody()
+            .expect("fixture custody")
+            .drained(&id, generation),
         "the fixture has no native producer join proof"
+    );
+}
+
+#[test]
+fn unavailable_or_refused_custody_never_admits_a_destructive_queue_send() {
+    for unavailable in [false, true] {
+        let mut h = Harness::new();
+        let id = SessionId::new("custody-refusal");
+        h.open(&id.0);
+        h.run_start(&id);
+        let lease = h.service.lease(&id).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let owner = admitted_queue_owner(&mut h, &lease, deadline);
+        {
+            let source = h.service.test_runtime();
+            let mut runtime = source.lock().unwrap();
+            runtime.custody_unavailable = unavailable;
+            runtime.custody_refused = !unavailable;
+        }
+        let before = h
+            .service
+            .test_runtime()
+            .lock()
+            .unwrap()
+            .ordinary_commands
+            .len();
+        let error = h
+            .service
+            .send_queue_phase(&lease, false, deadline)
+            .unwrap_err();
+        assert_eq!(error.code, minipi_api::ErrorCode::Backpressure);
+        assert_eq!(
+            h.service
+                .test_runtime()
+                .lock()
+                .unwrap()
+                .ordinary_commands
+                .len(),
+            before
+        );
+        assert!(h.service.queue_pinned_owners.is_empty());
+        assert_eq!(h.service.sessions[&id].host.queue_control_deadline, None);
+        assert!(
+            h.service.sessions[&id]
+                .host
+                .pending
+                .values()
+                .all(|p| p.kind != "clear_queue")
+        );
+        assert_eq!(
+            h.service.queue_owners,
+            [(owner.id().clone(), lease.clone(), deadline)]
+        );
+        assert!(h.service.completed_queue_drains().is_empty());
+        h.service.release_queue_owner(&lease, deadline);
+        assert!(h.service.queue_owners.is_empty());
+        assert!(h.service.queue_custody_releases.is_empty());
+    }
+}
+
+#[test]
+fn missing_port_never_proves_detached_drain_or_discards_an_owed_release() {
+    let mut h = Harness::new();
+    let id = SessionId::new("missing-custody-proof");
+    h.open(&id.0);
+    let generation = h.run_start(&id);
+    h.run_jobs();
+    h.service.drain(Duration::from_millis(20));
+    assert!(h.service.take_events().is_empty());
+    assert!(h.service.queue_drain_accounting_guard().is_some());
+    let lease = h.service.lease(&id).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let owner = admitted_queue_owner(&mut h, &lease, deadline);
+    h.service.send_queue_phase(&lease, false, deadline).unwrap();
+    assert!(
+        h.service
+            .detach_queue_receipts(&lease, owner.id().clone(), deadline)
+    );
+    assert_eq!(
+        h.service.queue_pinned_owners,
+        [(owner.id().clone(), lease.clone())]
+    );
+    let pending = h.service.queue_physical[0].pending.clone();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending.values().next().unwrap().deadline, deadline);
+    // Defensive absence after acceptance supplies no evidence, even when status
+    // says NotRunning or exposes a newer generation. Neither is a join barrier.
+    for replacement in [None, Some(generation + 1)] {
+        let source = h.service.test_runtime();
+        let mut runtime = source.lock().unwrap();
+        runtime.custody_unavailable = true;
+        runtime.running.remove(&id);
+        if let Some(replacement) = replacement {
+            runtime.running.insert(id.clone(), replacement);
+        }
+        drop(runtime);
+        assert!(h.service.queue_drain_accounting_guard().is_some());
+        assert!(h.service.completed_queue_drains().is_empty());
+        assert_eq!(h.service.queue_physical.len(), 1);
+        assert_eq!(h.service.queue_physical[0].pending.len(), pending.len());
+        assert_eq!(
+            h.service.queue_physical[0]
+                .pending
+                .values()
+                .next()
+                .unwrap()
+                .deadline,
+            deadline
+        );
+    }
+    h.service.release_queue_owner(&lease, deadline);
+    assert_eq!(
+        h.service.queue_custody_releases.as_slice(),
+        std::slice::from_ref(&lease)
+    );
+    h.service.retry_queue_custody_releases();
+    assert_eq!(
+        h.service.queue_custody_releases.as_slice(),
+        std::slice::from_ref(&lease)
+    );
+    assert!(
+        h.service
+            .test_runtime()
+            .lock()
+            .unwrap()
+            .custody_releases
+            .is_empty()
+    );
+    h.service.test_runtime().lock().unwrap().custody_unavailable = false;
+    h.service.retry_queue_custody_releases();
+    assert!(h.service.queue_custody_releases.is_empty());
+    assert_eq!(
+        h.service.test_runtime().lock().unwrap().custody_releases,
+        [(id, generation)]
+    );
+    assert_eq!(
+        h.service.queue_physical.len(),
+        1,
+        "release is not completion"
     );
 }

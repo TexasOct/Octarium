@@ -7,13 +7,14 @@ use std::{
     time::{Duration, Instant},
 };
 
+use minipi_agent::QueueCustody as _;
 use serde_json::{Value, json};
 mod daily_identity;
 
 use super::{
-    EventSender, ExitReport, FORCED_STOP_TIMEOUT, ProcessControl, RuntimeCommandError,
-    RuntimeEvent, RuntimeEventKind, RuntimeHandle, RuntimeStopOutcome, RuntimeSupervisor,
-    RuntimeWorker, count_stderr_records, send_until_reaped,
+    super::event_queue::EventQueue, EventSender, ExitReport, FORCED_STOP_TIMEOUT, ProcessControl,
+    RuntimeCommandError, RuntimeEvent, RuntimeEventKind, RuntimeHandle, RuntimeStopOutcome,
+    RuntimeSupervisor, RuntimeWorker, count_stderr_records, send_until_reaped,
 };
 use crate::{
     domain::SessionId,
@@ -75,7 +76,11 @@ fn retained_old_response_crosses_replacement_only_after_actual_reader_delivery_a
     // Channel-backed producer control, not an OS-process/reap claim. IDs
     // still come from the production supervisor's transport admission.
     let (mut supervisor, session, old_commands) = supervisor_with_runtime(1, 2);
-    assert!(supervisor.reserve_queue_response_custody(&session, 1));
+    assert!(supervisor.reserve(&session, 1));
+    let foreign = SessionId::new("foreign-custody");
+    assert!(!supervisor.reserve(&foreign, 1));
+    assert!(!supervisor.drained(&foreign, 1));
+    minipi_agent::QueueCustody::release(&mut supervisor, &foreign, 1);
     let request = supervisor
         .send_command(&session, json!({"type":"prompt","message":"old"}))
         .unwrap();
@@ -107,31 +112,34 @@ fn retained_old_response_crosses_replacement_only_after_actual_reader_delivery_a
         .recv_timeout(Duration::from_secs(1))
         .unwrap();
     assert!(supervisor.poll().is_empty());
-    assert!(!supervisor.queue_responses_drained(&session, 1));
-    assert!(!supervisor.queue_responses_drained(&session, 2));
+    assert!(!supervisor.drained(&session, 1));
+    assert!(!supervisor.drained(&session, 2));
     release_tx.send(()).unwrap();
     let until = Instant::now() + Duration::from_secs(1);
     let mut observed = Vec::new();
-    while !supervisor.queue_responses_drained(&session, 1) && Instant::now() < until {
+    while !supervisor.drained(&session, 1) && Instant::now() < until {
         observed.extend(supervisor.poll());
         std::thread::yield_now();
     }
     assert_eq!(observed, vec![expected]);
-    assert!(supervisor.queue_responses_drained(&session, 1));
+    assert!(supervisor.drained(&session, 1));
+    assert!(!supervisor.drained(&foreign, 1));
+    minipi_agent::QueueCustody::release(&mut supervisor, &foreign, 1);
+    assert!(supervisor.drained(&session, 1));
     assert_eq!(
         supervisor.pending_command(&session, &replacement_request),
         Some("prompt")
     );
     assert!(supervisor.poll().is_empty());
-    supervisor.release_queue_response_custody(&session, 1);
-    assert!(!supervisor.queue_responses_drained(&session, 1));
+    minipi_agent::QueueCustody::release(&mut supervisor, &session, 1);
+    assert!(!supervisor.drained(&session, 1));
 }
 
 #[test]
 fn protected_response_backpressures_a_full_queue_after_reap_without_a_side_queue() {
     let (mut supervisor, session, commands) = supervisor_with_runtime(1, 1);
-    assert!(supervisor.reserve_queue_response_custody(&session, 1));
-    assert!(supervisor.reserve_queue_response_custody(&session, 1));
+    assert!(supervisor.reserve(&session, 1));
+    assert!(supervisor.reserve(&session, 1));
     let request = supervisor
         .send_command(&session, json!({"type":"prompt","message":"owned"}))
         .unwrap();
@@ -159,7 +167,7 @@ fn protected_response_backpressures_a_full_queue_after_reap_without_a_side_queue
     });
     started_rx.recv_timeout(Duration::from_secs(1)).unwrap();
     assert_eq!(done_rx.try_recv(), Err(TryRecvError::Empty));
-    supervisor.release_queue_response_custody(&session, 1);
+    minipi_agent::QueueCustody::release(&mut supervisor, &session, 1);
     assert!(
         supervisor.event_tx.protects_generation(&session, 1),
         "second owner must retain the reader pin"
@@ -173,10 +181,10 @@ fn protected_response_backpressures_a_full_queue_after_reap_without_a_side_queue
         1
     );
     assert!(
-        !supervisor.queue_responses_drained(&session, 1),
+        !supervisor.drained(&session, 1),
         "a live runtime is not a join/drain barrier"
     );
-    supervisor.release_queue_response_custody(&session, 1);
+    minipi_agent::QueueCustody::release(&mut supervisor, &session, 1);
     assert!(!supervisor.event_tx.protects_generation(&session, 1));
 }
 
@@ -216,19 +224,19 @@ fn a_late_event_wakes_after_a_confirmed_empty_poll_without_a_new_request() {
 #[test]
 fn callback_runs_only_after_the_event_is_receivable() {
     let session = SessionId::new("a");
-    let (tx, rx) = mpsc::sync_channel(1);
-    let rx = Arc::new(std::sync::Mutex::new(rx));
+    let queue = Arc::new(EventQueue::new(1));
     let expected = stderr_event(&session, 1, "queued");
     let observed = expected.clone();
+    let probe = Arc::clone(&queue);
     let sender = EventSender {
         producer: Default::default(),
         logger: None,
         emission_receipts: None,
         producer_owner_alive: Arc::new(AtomicBool::new(true)),
         queue_response_pins: Default::default(),
-        sender: tx,
+        queue: Arc::clone(&queue),
         wake: Arc::new(std::sync::Mutex::new(Some(Arc::new(move || {
-            assert_eq!(rx.lock().unwrap().try_recv(), Ok(observed.clone()));
+            assert_eq!(probe.try_recv(), Ok(observed.clone()));
         })))),
     };
     sender.try_send(expected).unwrap();
@@ -313,15 +321,15 @@ fn disconnected_sender_and_removed_or_replaced_wakes_are_safe() {
     assert_eq!(second.try_recv(), Ok(()));
     assert_eq!(supervisor.poll().len(), 0); // No live generation.
 
-    let (tx, rx) = mpsc::sync_channel(1);
-    drop(rx);
+    let closed = Arc::new(EventQueue::new(1));
+    closed.close();
     let disconnected = EventSender {
         producer: Default::default(),
         logger: None,
         emission_receipts: None,
         producer_owner_alive: Arc::new(AtomicBool::new(true)),
         queue_response_pins: Default::default(),
-        sender: tx,
+        queue: closed,
         wake: Arc::clone(&supervisor.event_tx.wake),
     };
     assert!(

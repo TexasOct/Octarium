@@ -48,11 +48,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     "Stop current work with /abort before compacting",
                 ));
             }
-            let command = crate::pi::protocol::PiCommand::Compact {
-                custom_instructions: instructions,
-            };
-            let command =
-                serde_json::to_value(command).expect("typed compaction command must serialize");
+            let command = minipi_agent::SessionIntent::Compact { instructions };
             self.state
                 .runtime
                 .try_send_inspection_command(&lease, command, deadline)
@@ -94,9 +90,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         &mut self,
         id: &SessionId,
         generation: u64,
-        event: &crate::pi::protocol::PiEvent,
+        event: &minipi_domain::session::event::SessionEvent,
     ) {
-        use crate::pi::protocol::PiEvent;
+        use minipi_domain::session::event::SessionEvent as PiEvent;
         let Some(owner) = self.state.sessions.get(id).map(|r| r.retained_owner()) else {
             return;
         };
@@ -129,7 +125,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 pending.owns_work = false
             }
             PiEvent::MessageStart { message }
-                if message.role == crate::pi::protocol::MessageRole::Assistant =>
+                if message.role == minipi_domain::session::message::MessageRole::Assistant =>
             {
                 pending.owns_work = false
             }
@@ -162,7 +158,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         else {
             return;
         };
-        resource.apply_pi_event(crate::pi::protocol::PiEvent::AgentSettled);
+        resource.apply_session_event(minipi_domain::session::event::SessionEvent::AgentSettled);
         let id = lease.session.session.clone();
         self.note_applied_settlement(&id, lease.generation, true, self.settled_now());
     }
@@ -183,7 +179,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         id: &SessionId,
         generation: u64,
         receipt: &str,
-        response: &crate::pi::protocol::RpcResponse,
+        response: &minipi_agent::AgentResponse,
     ) {
         if !self.state.native_commands.get(id).is_some_and(|p| {
             p.lease.generation == generation
@@ -220,10 +216,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         if owns_current_work {
             // The matched producer response can end the observed operation even
             // after our request deadline. It never rewrites the original receipt.
-            let summary = response
-                .data
-                .clone()
-                .and_then(crate::pi::protocol::normalize_compaction_result);
+            let summary = match &response.payload {
+                minipi_agent::ResponsePayload::Compaction(summary) => summary.clone(),
+                _ => None,
+            };
             let resource = self.state.sessions.get_mut(id).expect("validated owner");
             resource.conversation_mut().confirm_compaction_response(
                 pending.stream_item,

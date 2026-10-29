@@ -1,16 +1,17 @@
 //! Dialog incarnation authority; request details and deadlines stay in domain.
 use std::{collections::HashMap, num::NonZeroU64, time::Instant};
 
+use minipi_agent::{ExtensionReply, intent::ExtensionAnswer as AgentAnswer};
 use minipi_api::{
     BackendError, CommandResult, ErrorCode,
     commands::ExtensionAnswer,
     identity::{ExtensionRequestVersion, RuntimeLease},
 };
+use minipi_domain::session::message::ExtensionMethod;
 
 use super::LocalBackendWorker;
 use crate::{
     domain::{ConversationPhase, RuntimeState, SessionId},
-    pi::protocol::{ExtensionMethod, ExtensionUiResponse, ExtensionUiResponsePayload},
     sessions::service::RuntimeAdapter,
 };
 
@@ -139,16 +140,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             ));
         }
         let payload = match (pending.method.clone(), answer) {
-            (_, ExtensionAnswer::Cancel) => {
-                ExtensionUiResponsePayload::Cancelled { cancelled: true }
-            }
+            (_, ExtensionAnswer::Cancel) => AgentAnswer::Cancelled,
             (ExtensionMethod::Confirm, ExtensionAnswer::Confirm(confirmed)) => {
-                ExtensionUiResponsePayload::Confirm { confirmed }
+                AgentAnswer::Confirmed(confirmed)
             }
             (
                 ExtensionMethod::Select | ExtensionMethod::Input | ExtensionMethod::Editor,
                 ExtensionAnswer::Text(value),
-            ) => ExtensionUiResponsePayload::Value { value },
+            ) => AgentAnswer::Value(value),
             _ => {
                 return Err(BackendError::new(
                     ErrorCode::InvalidInput,
@@ -159,7 +158,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let deadline = resource.conversation().pending_extension_deadline;
         let result = self.state.runtime.deliver_extension_response(
             &lease,
-            ExtensionUiResponse::new(request, payload),
+            ExtensionReply {
+                id: request,
+                answer: payload,
+            },
             deadline,
         );
         if let Err(error) = result {

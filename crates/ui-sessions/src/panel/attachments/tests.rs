@@ -800,15 +800,16 @@ fn attachment_limit_keeps_the_first_twelve_selections(cx: &mut TestAppContext) {
 fn user_gallery_shares_one_bubble_and_opens_the_selected_original(cx: &mut TestAppContext) {
     let (mut source, resource, panel, cx) = setup_source(cx, 0);
     activate(&panel, true, cx);
-    source
-        .resource
-        .apply_pi_event(crate::pi::protocol::PiEvent::MessageEnd {
+    source.resource.apply_session_event(
+        (crate::pi::protocol::PiEvent::MessageEnd {
             message: crate::pi::protocol::normalize_message(
                 serde_json::json!({"role":"user", "content":[{"type":"text","text":"compare these"},
                 {"type":"image","mimeType":"image/png","data":A},
                 {"type":"image","mimeType":"image/png","data":B}]}),
             ),
-        });
+        })
+        .into(),
+    );
     source.publish(&resource, cx);
     cx.run_until_parked();
     assert_eq!(

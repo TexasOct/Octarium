@@ -179,10 +179,11 @@ impl LocalBackendHost {
         metadata_store: &UiMetadataStore,
         draft_store: &DraftStore,
         workspace: Option<minipi_api::WorkspaceKey>,
+        runtime_dependencies: RuntimeDependencies,
     ) -> Result<Self, HostError> {
         let paths = paths_for_metadata_store(metadata_store);
         let adopted = activate(&paths, metadata_store, draft_store)?;
-        Self::compose(paths, adopted, workspace)
+        Self::compose(paths, adopted, workspace, runtime_dependencies)
     }
 
     /// Open using the captured process policy for the exact session directory.
@@ -191,6 +192,7 @@ impl LocalBackendHost {
         draft_store: &DraftStore,
         workspace: Option<minipi_api::WorkspaceKey>,
         session_root_override: Option<PathBuf>,
+        runtime_dependencies: RuntimeDependencies,
     ) -> Result<Self, HostError> {
         let paths = paths_for_metadata_store(metadata_store);
         let adopted = activate(&paths, metadata_store, draft_store)?;
@@ -199,7 +201,7 @@ impl LocalBackendHost {
             adopted,
             workspace,
             session_root_override,
-            RuntimeDependencies::default(),
+            runtime_dependencies,
         )
     }
 
@@ -227,8 +229,14 @@ impl LocalBackendHost {
     pub fn open_published(
         metadata_store: &UiMetadataStore,
         workspace: Option<minipi_api::WorkspaceKey>,
+        runtime_dependencies: RuntimeDependencies,
     ) -> Result<Self, HostError> {
-        Self::open_published_with_session_root_override(metadata_store, workspace, None)
+        Self::open_published_with_session_root_override(
+            metadata_store,
+            workspace,
+            None,
+            runtime_dependencies,
+        )
     }
 
     /// Reopen the published pair with the same captured directory policy.
@@ -236,6 +244,7 @@ impl LocalBackendHost {
         metadata_store: &UiMetadataStore,
         workspace: Option<minipi_api::WorkspaceKey>,
         session_root_override: Option<PathBuf>,
+        runtime_dependencies: RuntimeDependencies,
     ) -> Result<Self, HostError> {
         let paths = paths_for_metadata_store(metadata_store);
         let activation = load_activation(&paths)?.ok_or_else(|| {
@@ -252,7 +261,7 @@ impl LocalBackendHost {
             adopted,
             workspace,
             session_root_override,
-            RuntimeDependencies::default(),
+            runtime_dependencies,
         )
     }
 
@@ -260,14 +269,9 @@ impl LocalBackendHost {
         paths: SplitStorePaths,
         adopted: AdoptedSplit,
         workspace: Option<minipi_api::WorkspaceKey>,
+        runtime_dependencies: RuntimeDependencies,
     ) -> Result<Self, HostError> {
-        Self::compose_configured(
-            paths,
-            adopted,
-            workspace,
-            None,
-            RuntimeDependencies::default(),
-        )
+        Self::compose_configured(paths, adopted, workspace, None, runtime_dependencies)
     }
 
     fn compose_configured(
@@ -302,26 +306,35 @@ impl LocalBackendHost {
             adopted,
             workspace,
             |service_id, root| {
-                let runtime = RuntimeService::with_runtime(
+                let runtime = RuntimeService::with_catalog_runtime(
                     service_id.clone(),
                     runtime_policy.scoped_runtime(service_id),
                     crate::sessions::WorkerSpawner::threaded(),
-                    runtime_root_override.unwrap_or_else(|| default_session_root(root)),
+                    match runtime_root_override {
+                        Some(root) => root,
+                        None => runtime_policy
+                            .storage_root(root)
+                            .map_err(|error| HostError::Backend(error.to_string()))?,
+                    },
+                    runtime_policy.catalog(),
                 );
-                let runtime = runtime.with_logger(runtime_policy.logger().cloned());
+                let runtime = runtime
+                    .with_logger(runtime_policy.logger().cloned())
+                    .with_agent_profile(runtime_policy.profile());
                 let runtime =
                     runtime.with_history_preview_policy(runtime_policy.history_preview_policy());
                 let runtime = match runtime_policy.opening_executor() {
                     Some(executor) => runtime.with_opening_executor(executor),
                     None => runtime,
                 };
-                match runtime_policy.discovery_executor() {
+                Ok(match runtime_policy.discovery_executor() {
                     Some(executor) => runtime.with_discovery_executor(executor),
                     None => runtime,
-                }
+                })
             },
             runtime_dependencies.offline_reader(),
             registry,
+            runtime_dependencies.clone(),
         )?;
         host.session_root_override = session_root_override;
         host.runtime_dependencies = runtime_dependencies;
@@ -334,18 +347,27 @@ impl LocalBackendHost {
         adopted: AdoptedSplit,
         workspace: Option<minipi_api::WorkspaceKey>,
         runtime: impl FnOnce(minipi_api::ServiceId, &Path) -> RuntimeService<A>,
-        offline_reader: crate::pi::offline::OfflineReader,
+        offline_reader: minipi_agent::ModelCatalogReader,
     ) -> Result<Self, HostError> {
-        Self::compose_with_registry(paths, adopted, workspace, runtime, offline_reader, None)
+        Self::compose_with_registry(
+            paths,
+            adopted,
+            workspace,
+            |service, root| Ok(runtime(service, root)),
+            offline_reader,
+            None,
+            RuntimeDependencies::default(),
+        )
     }
 
     fn compose_with_registry<A: crate::sessions::service::RuntimeAdapter + 'static>(
         paths: SplitStorePaths,
         adopted: AdoptedSplit,
         workspace: Option<minipi_api::WorkspaceKey>,
-        runtime: impl FnOnce(minipi_api::ServiceId, &Path) -> RuntimeService<A>,
-        offline_reader: crate::pi::offline::OfflineReader,
+        runtime: impl FnOnce(minipi_api::ServiceId, &Path) -> Result<RuntimeService<A>, HostError>,
+        offline_reader: minipi_agent::ModelCatalogReader,
         registry: Option<WorkspaceRegistryAdapter>,
+        runtime_dependencies: RuntimeDependencies,
     ) -> Result<Self, HostError> {
         if registry.as_ref().is_some_and(|registry| {
             !registry.matches_address(&paths, &adopted.generation, &adopted.backend_id)
@@ -386,7 +408,7 @@ impl LocalBackendHost {
                 file_drafts,
                 workspace: None,
                 session_root_override: None,
-                runtime_dependencies: RuntimeDependencies::default(),
+                runtime_dependencies,
                 shared_registry,
                 owner,
                 revision: 1,
@@ -461,7 +483,7 @@ impl LocalBackendHost {
 
         let service_id = try_allocate_service_id(adopted.backend_id.clone())
             .map_err(|error| HostError::Backend(error.to_string()))?;
-        let runtime = runtime(service_id, &project_root);
+        let runtime = runtime(service_id, &project_root)?;
         let config = LocalBackendConfig {
             backend_id: adopted.backend_id.clone(),
             workspace: workspace.clone(),
@@ -518,7 +540,7 @@ impl LocalBackendHost {
             file_drafts,
             workspace: Some(workspace),
             session_root_override: None,
-            runtime_dependencies: RuntimeDependencies::default(),
+            runtime_dependencies,
             shared_registry,
             owner,
             revision: 1,
@@ -826,11 +848,6 @@ pub fn activate_with_logger(
         );
     }
     result
-}
-
-fn default_session_root(root: &Path) -> PathBuf {
-    crate::pi::history::index::default_session_root(root)
-        .unwrap_or_else(|| root.join(".pi-sessions"))
 }
 
 /// The local backend's capability advertisement. Kept here so the desktop and

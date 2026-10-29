@@ -28,7 +28,9 @@ fn background_message_starts_preserve_delivery_state_and_drafts() {
             assert!(
                 matches!(&record, DecodedRecord::Event(event) if matches!(event.as_ref(), PiEvent::MessageStart { .. }))
             );
-            resource.route_runtime_event(event("continuity", 1, RuntimeEventKind::Record(record)));
+            resource.route_runtime_event(
+                (event("continuity", 1, RuntimeEventKind::Record(record))).into(),
+            );
             assert_eq!(resource.runtime_state(), &state, "{role}");
             assert_eq!(resource.uses_queue_drafts(), state == RuntimeState::Running);
             assert_eq!(resource.drafts().prompt, "visible \n\t");
@@ -47,18 +49,24 @@ fn genuine_parent_starts_still_select_queue_delivery_until_settlement() {
         let mut resource = resource("continuity");
         resource.attach_runtime(1).unwrap();
         resource.set_runtime_state(RuntimeState::Idle);
-        resource.route_runtime_event(event(
-            "continuity",
-            1,
-            RuntimeEventKind::Record(decode_record(start)),
-        ));
+        resource.route_runtime_event(
+            (event(
+                "continuity",
+                1,
+                RuntimeEventKind::Record(decode_record(start)),
+            ))
+            .into(),
+        );
         assert_eq!(resource.runtime_state(), &RuntimeState::Running);
         assert!(resource.uses_queue_drafts());
-        resource.route_runtime_event(event(
-            "continuity",
-            1,
-            RuntimeEventKind::Record(decode_record(json!({"type":"agent_settled"}))),
-        ));
+        resource.route_runtime_event(
+            (event(
+                "continuity",
+                1,
+                RuntimeEventKind::Record(decode_record(json!({"type":"agent_settled"}))),
+            ))
+            .into(),
+        );
         assert_eq!(resource.runtime_state(), &RuntimeState::Idle);
         assert!(!resource.uses_queue_drafts());
     }

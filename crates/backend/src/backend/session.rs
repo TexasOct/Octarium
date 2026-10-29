@@ -24,6 +24,7 @@ use std::{
     time::{Instant, UNIX_EPOCH},
 };
 
+use minipi_agent::RecordedSelection;
 use minipi_api::{
     BackendError, ErrorCode,
     commands::{
@@ -39,7 +40,6 @@ use minipi_api::{
 use super::{LocalBackendWorker, SessionClosePreparation, WorkspaceReleasePreparation};
 use crate::{
     domain::{RuntimeState, SessionId, SessionSummary},
-    pi::history::saved::RecordedSelection,
     sessions::{
         SettingsFailureKind, SettingsStage,
         resource::{ComposerMode, SessionResource},
@@ -181,17 +181,15 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             ));
         }
         if initial.model.is_some() || initial.thinking.is_some() {
-            resource.settings.local = Some(crate::pi::protocol::SelectionSnapshot {
+            resource.settings.local = Some(minipi_agent::SessionSelection {
                 session_id: key.session.0.clone(),
-                model: initial
-                    .model
-                    .map(|model| crate::pi::protocol::AvailableModel {
-                        provider: model.identity.provider,
-                        id: model.identity.id,
-                        name: model.name,
-                        reasoning: model.reasoning,
-                        metadata: Default::default(),
-                    }),
+                model: initial.model.map(|model| minipi_agent::AvailableModel {
+                    provider: model.identity.provider,
+                    id: model.identity.id,
+                    name: model.name,
+                    reasoning: model.reasoning,
+                    metadata: Default::default(),
+                }),
                 thinking_level: initial.thinking.map(|level| level.0.into()),
                 is_streaming: None,
                 is_compacting: None,
@@ -200,9 +198,30 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             });
             resource.settings.local_explicit = true;
         }
+        let native = self
+            .state
+            .opening
+            .native
+            .get(&key.session)
+            .cloned()
+            .or_else(|| {
+                summary.session_file.as_ref().and_then(|path| {
+                    self.state
+                        .runtime
+                        .agent_catalog()
+                        .native_ref(&summary.workspace_root, path)
+                })
+            });
+        if native.is_none() && summary.session_file.is_some() {
+            return Err(super::opening::session_error(
+                key,
+                ErrorCode::Unsupported,
+                "saved file locator is unsupported by this agent",
+            ));
+        }
         self.state
             .runtime
-            .open(key.workspace.clone(), summary.clone());
+            .open_with_native(key.workspace.clone(), summary.clone(), native);
         self.state.sessions.insert(key.session.clone(), resource);
         self.state.extensions.pending.remove(&key.session);
         self.state.editor_text.invalidate(&key.session);
@@ -347,6 +366,31 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             runtime_state: crate::domain::RuntimeState::Dormant,
             unread_activity: false,
         };
+        // An explicit source replaces discovery authority, including an explicit
+        // pathless choice. Later discovery cannot rewrite this retained capture.
+        let native = match summary.session_file.as_ref() {
+            Some(path) => Some(
+                self.state
+                    .runtime
+                    .agent_catalog()
+                    .native_ref(&summary.workspace_root, path)
+                    .ok_or_else(|| {
+                        super::opening::session_error(
+                            &key,
+                            ErrorCode::Unsupported,
+                            "saved file locator is unsupported by this agent",
+                        )
+                    })?,
+            ),
+            None => None,
+        };
+        self.state.opening.native.remove(&key.session);
+        if let Some(native) = native {
+            self.state
+                .opening
+                .native
+                .insert(key.session.clone(), native);
+        }
         self.retain_session_initialized(&key, summary, initial)?;
         Ok(CommandResult::SessionOpened(key))
     }
@@ -386,7 +430,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .runtime
             .send_command(
                 &session.session,
-                serde_json::json!({"type": "set_session_name", "name": name.trim()}),
+                minipi_agent::SessionIntent::RenameSession {
+                    name: Some(name.trim().to_owned()),
+                },
             )
             .map_err(|feedback| feedback_error(&session, feedback))?;
         if let Some(resource) = self.state.sessions.get_mut(&session.session) {
@@ -579,25 +625,21 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 result
             }
             SettingsIntent::Model(choice) => {
-                let identity = crate::pi::protocol::ModelIdentity {
+                let identity = minipi_agent::ModelIdentity {
                     provider: choice.provider.clone(),
                     id: choice.id.clone(),
                 };
                 self.apply_setter_command(
                     &session,
-                    serde_json::json!({
-                        "type": "set_model",
-                        "provider": identity.provider,
-                        "modelId": identity.id,
-                    }),
+                    minipi_agent::SessionIntent::SetModel { model: identity },
                     "model change was refused",
                 )
             }
             SettingsIntent::Thinking(ThinkingChoice(level)) => {
-                let parsed = crate::pi::protocol::ThinkingLevel::from(level.clone());
+                let parsed = minipi_agent::ThinkingLevel::from(level.clone());
                 self.apply_setter_command(
                     &session,
-                    serde_json::json!({"type": "set_thinking_level", "level": parsed.as_str()}),
+                    minipi_agent::SessionIntent::SetThinking { level: parsed },
                     "thinking change was refused",
                 )
             }
@@ -640,7 +682,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let settings = &mut resource.settings;
         let result = match intent {
             SettingsIntent::Model(choice) => {
-                let identity = crate::pi::protocol::ModelIdentity {
+                let identity = minipi_agent::ModelIdentity {
                     provider: choice.provider,
                     id: choice.id,
                 };
@@ -658,7 +700,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         if capability.default_thinking.is_known()
                             && capability.levels.contains(&capability.default_thinking) =>
                     {
-                        settings.local = Some(crate::pi::protocol::SelectionSnapshot {
+                        settings.local = Some(minipi_agent::SessionSelection {
                             session_id: session.session.0.clone(),
                             model: Some(model),
                             thinking_level: Some(capability.default_thinking.clone()),
@@ -674,7 +716,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 }
             }
             SettingsIntent::Thinking(ThinkingChoice(level)) => {
-                let level = crate::pi::protocol::ThinkingLevel::from(level);
+                let level = minipi_agent::ThinkingLevel::from(level);
                 let model = settings.local.as_ref().and_then(|s| s.model.as_ref());
                 if level.is_known()
                     && settings.levels.contains(&level)
@@ -730,7 +772,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     fn apply_setter_command(
         &mut self,
         session: &SessionKey,
-        command: serde_json::Value,
+        command: minipi_agent::SessionIntent,
         refusal: &str,
     ) -> Result<CommandResult, BackendError> {
         let readiness = self
@@ -1437,10 +1479,17 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     )
                 })?,
         };
-        let batch = crate::pi::history::entry::decode_history_batch(serde_json::json!({
-            "entries": conversation.history_entries[start..].iter().map(|entry| entry.raw.clone()).collect::<Vec<_>>(),
-            "leafId": conversation.leaf_id,
-        }));
+        let batch = self
+            .state
+            .runtime
+            .agent_catalog()
+            .retained_history(
+                &conversation.history_entries[start..],
+                conversation.leaf_id.clone(),
+            )
+            .map_err(|error| {
+                super::opening::session_error(&session, ErrorCode::ReadFailed, error.to_string())
+            })?;
         Ok(QueryResult::History(batch))
     }
 

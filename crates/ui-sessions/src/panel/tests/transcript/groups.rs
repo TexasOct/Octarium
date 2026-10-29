@@ -49,15 +49,21 @@ fn streaming_thinking_header_does_not_inherit_an_earlier_tool_failure(cx: &mut T
         cx,
     );
     activate(&panel, true, cx);
-    source.resource.apply_pi_event(PiEvent::MessageStart {
-        message: NormalizedMessage::new(MessageRole::Assistant, vec![], json!({})),
-    });
-    source.resource.apply_pi_event(PiEvent::MessageUpdate {
-        delta: crate::domain::session::message::MessageDelta::Thinking {
-            index: 0,
-            delta: "Still evaluating the next step".into(),
-        },
-    });
+    source.resource.apply_session_event(
+        (PiEvent::MessageStart {
+            message: NormalizedMessage::new(MessageRole::Assistant, vec![], json!({})),
+        })
+        .into(),
+    );
+    source.resource.apply_session_event(
+        (PiEvent::MessageUpdate {
+            delta: crate::domain::session::message::MessageDelta::Thinking {
+                index: 0,
+                delta: "Still evaluating the next step".into(),
+            },
+        })
+        .into(),
+    );
     source.publish(&resource, cx);
     draw(&panel, cx);
     for (locale, summary) in [
@@ -105,12 +111,15 @@ fn streaming_thinking_header_does_not_inherit_an_earlier_tool_failure(cx: &mut T
         click_group(&panel, cx);
     }
     // Token refresh must keep the same normal Thinking label as a full rebuild.
-    source.resource.apply_pi_event(PiEvent::MessageUpdate {
-        delta: crate::domain::session::message::MessageDelta::Thinking {
-            index: 0,
-            delta: " while streaming".into(),
-        },
-    });
+    source.resource.apply_session_event(
+        (PiEvent::MessageUpdate {
+            delta: crate::domain::session::message::MessageDelta::Thinking {
+                index: 0,
+                delta: " while streaming".into(),
+            },
+        })
+        .into(),
+    );
     source.publish(&resource, cx);
     draw(&panel, cx);
     cx.update(|window, _| assert!(window.try_find("session-activity-target").is_none()));
@@ -145,30 +154,42 @@ fn thinking_header_stays_neutral_when_a_previous_tool_fails_during_state_refresh
     let (mut source, resource, panel, cx) = setup_source(cx, 0);
     install_source(&mut source, &resource, vec![call("live", json!({}))], cx);
     activate(&panel, true, cx);
-    source.resource.apply_pi_event(PiEvent::ToolStart {
-        tool_call_id: "live".into(),
-        tool_name: "read".into(),
-        args: json!({}),
-    });
-    source.resource.apply_pi_event(PiEvent::MessageStart {
-        message: NormalizedMessage::new(MessageRole::Assistant, vec![], json!({})),
-    });
-    source.resource.apply_pi_event(PiEvent::MessageUpdate {
-        delta: crate::domain::session::message::MessageDelta::Thinking {
-            index: 0,
-            delta: "Thinking continues".into(),
-        },
-    });
+    source.resource.apply_session_event(
+        (PiEvent::ToolStart {
+            tool_call_id: "live".into(),
+            tool_name: "read".into(),
+            args: json!({}),
+        })
+        .into(),
+    );
+    source.resource.apply_session_event(
+        (PiEvent::MessageStart {
+            message: NormalizedMessage::new(MessageRole::Assistant, vec![], json!({})),
+        })
+        .into(),
+    );
+    source.resource.apply_session_event(
+        (PiEvent::MessageUpdate {
+            delta: crate::domain::session::message::MessageDelta::Thinking {
+                index: 0,
+                delta: "Thinking continues".into(),
+            },
+        })
+        .into(),
+    );
     source.publish(&resource, cx);
     draw(&panel, cx);
     let group = group_key(&panel, cx);
-    source.resource.apply_pi_event(PiEvent::ToolEnd {
-        tool_call_id: "live".into(),
-        tool_name: "read".into(),
-        result: json!({"content":[{"type":"text","text":"actual failure"}]}),
-        is_error: true,
-        execution_duration: None,
-    });
+    source.resource.apply_session_event(
+        (PiEvent::ToolEnd {
+            tool_call_id: "live".into(),
+            tool_name: "read".into(),
+            result: json!({"content":[{"type":"text","text":"actual failure"}]}),
+            is_error: true,
+            execution_duration: None,
+        })
+        .into(),
+    );
     source.publish(&resource, cx);
     draw(&panel, cx);
     assert_eq!(group_key(&panel, cx), group);
@@ -219,11 +240,14 @@ fn action_chain_defaults_closed_updates_latest_and_retains_child_disclosure(
         .conversation_mut()
         .timeline
         .push(call("two", json!({"path":"latest.rs"})));
-    source.resource.apply_pi_event(PiEvent::ToolStart {
-        tool_call_id: "two".into(),
-        tool_name: "read".into(),
-        args: json!({"path":"latest.rs"}),
-    });
+    source.resource.apply_session_event(
+        (PiEvent::ToolStart {
+            tool_call_id: "two".into(),
+            tool_name: "read".into(),
+            args: json!({"path":"latest.rs"}),
+        })
+        .into(),
+    );
     source.publish(&resource, cx);
     draw(&panel, cx);
     assert_eq!(group_key(&panel, cx), group);
@@ -353,7 +377,7 @@ fn action_header_tracks_live_tool_state_without_reformatting_history(cx: &mut Te
             "failed",
         ),
     ] {
-        source.resource.apply_pi_event(event);
+        source.resource.apply_session_event((event).into());
         source.publish(&resource, cx);
         draw(&panel, cx);
         assert_eq!(group_key(&panel, cx), group);
@@ -454,11 +478,14 @@ fn action_chain_stays_virtualized_and_open_when_new_actions_arrive(cx: &mut Test
         .conversation_mut()
         .timeline
         .push(call("appended", json!({"path":"newest.rs"})));
-    source.resource.apply_pi_event(PiEvent::ToolStart {
-        tool_call_id: "appended".into(),
-        tool_name: "read".into(),
-        args: json!({"path":"newest.rs"}),
-    });
+    source.resource.apply_session_event(
+        (PiEvent::ToolStart {
+            tool_call_id: "appended".into(),
+            tool_name: "read".into(),
+            args: json!({"path":"newest.rs"}),
+        })
+        .into(),
+    );
     source.publish(&resource, cx);
     draw(&panel, cx);
     assert_eq!(group_key(&panel, cx), group);
@@ -545,11 +572,14 @@ fn action_headers_stay_left_aligned_and_contain_long_targets(cx: &mut TestAppCon
             ],
             cx,
         );
-        source.resource.apply_pi_event(PiEvent::ToolStart {
-            tool_call_id: "layout".into(),
-            tool_name: "read".into(),
-            args: json!({"path":path}),
-        });
+        source.resource.apply_session_event(
+            (PiEvent::ToolStart {
+                tool_call_id: "layout".into(),
+                tool_name: "read".into(),
+                args: json!({"path":path}),
+            })
+            .into(),
+        );
         source.publish(&resource, cx);
         for appearance in [
             crate::theme::AppearancePreference::Light,
@@ -1035,11 +1065,11 @@ fn execution_code_summary_expands_independently_and_retains_source(cx: &mut Test
     assert!(!expanded(&panel, 2, 0, cx));
     cx.update(|window, _| assert!(window.try_find("session-code-detail-content").is_some()));
     let code_key = key(&panel, 1, 0, cx);
-    source.resource.apply_pi_event(PiEvent::ToolStart {
+    source.resource.apply_session_event((PiEvent::ToolStart {
         tool_call_id: "workflow".into(),
         tool_name: "subagent".into(),
         args: json!({"workflow":true,"code":"const runtime = await runs.run({ task: 'build' });"}),
-    });
+    }).into());
     source.publish(&resource, cx);
     draw(&panel, cx);
     assert_eq!(key(&panel, 1, 0, cx), code_key);
@@ -1072,21 +1102,30 @@ fn streaming_code_preview_uses_code_group_and_disclosure(cx: &mut TestAppContext
     let (mut source, resource, panel, cx) = setup_source(cx, 0);
     install_source(&mut source, &resource, vec![], cx);
     activate(&panel, true, cx);
-    source.resource.apply_pi_event(PiEvent::MessageStart {
-        message: NormalizedMessage::new(MessageRole::Assistant, vec![], json!({})),
-    });
-    source.resource.apply_pi_event(PiEvent::MessageUpdate {
-        delta: crate::domain::session::message::MessageDelta::Thinking {
-            index: 0,
-            delta: "Inspecting the workflow".into(),
-        },
-    });
-    source.resource.apply_pi_event(PiEvent::MessageUpdate {
-        delta: crate::domain::session::message::MessageDelta::Text {
-            index: 1,
-            delta: "```js\nconst result = await run();".into(),
-        },
-    });
+    source.resource.apply_session_event(
+        (PiEvent::MessageStart {
+            message: NormalizedMessage::new(MessageRole::Assistant, vec![], json!({})),
+        })
+        .into(),
+    );
+    source.resource.apply_session_event(
+        (PiEvent::MessageUpdate {
+            delta: crate::domain::session::message::MessageDelta::Thinking {
+                index: 0,
+                delta: "Inspecting the workflow".into(),
+            },
+        })
+        .into(),
+    );
+    source.resource.apply_session_event(
+        (PiEvent::MessageUpdate {
+            delta: crate::domain::session::message::MessageDelta::Text {
+                index: 1,
+                delta: "```js\nconst result = await run();".into(),
+            },
+        })
+        .into(),
+    );
     source.resource.conversation_mut().streaming_hidden = true;
     source.publish(&resource, cx);
     draw(&panel, cx);
@@ -1170,43 +1209,54 @@ fn streaming_code_preview_uses_code_group_and_disclosure(cx: &mut TestAppContext
         assert!(window.try_find("session-code-detail-content").is_some());
     });
 
-    source.resource.apply_pi_event(PiEvent::MessageUpdate {
-        delta: crate::domain::session::message::MessageDelta::TextEnd {
-            index: 1,
-            content: "```js\nconst result = await run();\n```\n".into(),
-        },
-    });
-    source.resource.apply_pi_event(PiEvent::MessageUpdate {
-        delta: crate::domain::session::message::MessageDelta::ToolEnd {
-            index: 2,
-            block: ContentBlock::ToolCall {
-                id: "workflow".into(),
-                name: "subagent".into(),
-                arguments: json!({"workflow":true,"code":"const result = await run();"}),
-                argument_buffer: String::new(),
+    source.resource.apply_session_event(
+        (PiEvent::MessageUpdate {
+            delta: crate::domain::session::message::MessageDelta::TextEnd {
+                index: 1,
+                content: "```js\nconst result = await run();\n```\n".into(),
             },
-        },
-    });
-    source.publish(&resource, cx);
-    draw(&panel, cx);
-
-    source.resource.apply_pi_event(PiEvent::MessageEnd {
-        message: NormalizedMessage::new(
-            MessageRole::Assistant,
-            vec![
-                ContentBlock::Thinking("Inspecting the workflow".into()),
-                ContentBlock::Text("```js\nconst result = await run();\n```\n".into()),
-                ContentBlock::ToolCall {
+        })
+        .into(),
+    );
+    source.resource.apply_session_event(
+        (PiEvent::MessageUpdate {
+            delta: crate::domain::session::message::MessageDelta::ToolEnd {
+                index: 2,
+                block: ContentBlock::ToolCall {
                     id: "workflow".into(),
                     name: "subagent".into(),
                     arguments: json!({"workflow":true,"code":"const result = await run();"}),
                     argument_buffer: String::new(),
                 },
-            ],
-            json!({}),
-        ),
-    });
-    source.resource.apply_pi_event(PiEvent::AgentSettled);
+            },
+        })
+        .into(),
+    );
+    source.publish(&resource, cx);
+    draw(&panel, cx);
+
+    source.resource.apply_session_event(
+        (PiEvent::MessageEnd {
+            message: NormalizedMessage::new(
+                MessageRole::Assistant,
+                vec![
+                    ContentBlock::Thinking("Inspecting the workflow".into()),
+                    ContentBlock::Text("```js\nconst result = await run();\n```\n".into()),
+                    ContentBlock::ToolCall {
+                        id: "workflow".into(),
+                        name: "subagent".into(),
+                        arguments: json!({"workflow":true,"code":"const result = await run();"}),
+                        argument_buffer: String::new(),
+                    },
+                ],
+                json!({}),
+            ),
+        })
+        .into(),
+    );
+    source
+        .resource
+        .apply_session_event((PiEvent::AgentSettled).into());
     source.publish(&resource, cx);
     draw(&panel, cx);
     panel.read_with(cx, |panel, _| {

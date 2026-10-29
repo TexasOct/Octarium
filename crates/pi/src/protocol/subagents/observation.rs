@@ -476,6 +476,8 @@ pub(super) fn decode_widget(raw: &Value) -> Option<SubagentEvent> {
                 let mut value: ObservationInspectReply =
                     super::parse(source, OBSERVATION_INSPECTION_KIND)?;
                 reply(&value)?;
+                crate::agent::child::normalize_observation_reply(&mut value);
+                crate::agent::child::locate_history(value.history.as_mut(), source);
                 Ok(event(ObservationEvent::Inspection(Some(Box::new(
                     ObservationInspection {
                         history: {

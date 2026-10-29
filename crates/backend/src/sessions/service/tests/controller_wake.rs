@@ -1,11 +1,12 @@
 //! Original controller poll/wake cases at their canonical execution/resource owners.
 use std::{sync::atomic::Ordering, time::Instant};
 
+use minipi_agent::RecordedSelection;
+
 use super::{Arc, Duration, Harness};
 use crate::{
     domain::{DiagnosticOrigin, SessionId, TimelineItem},
     pi::{
-        history::saved::RecordedSelection,
         protocol::{DecodedRecord, PiEvent},
         runtime::{RuntimeEvent, RuntimeEventKind},
     },

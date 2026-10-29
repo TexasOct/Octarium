@@ -56,7 +56,7 @@ fn data(text: &str, sequence: u64) -> ObservationInspection {
     ObservationInspection {
         history: Some(minipi_pi::history::entry::decode_history_batch(history)),
         source: raw.to_string(),
-        reply: serde_json::from_value(raw).unwrap(),
+        reply: normalized_reply(raw),
     }
 }
 
@@ -114,4 +114,12 @@ fn public_stream_updates_running_output_after_call_commits(cx: &mut TestAppConte
             );
         });
     }
+}
+
+fn normalized_reply(
+    raw: serde_json::Value,
+) -> minipi_domain::session::subagents::observation::ObservationInspectReply {
+    let mut reply = serde_json::from_value(raw).unwrap();
+    minipi_pi::agent::child::normalize_observation_reply(&mut reply);
+    reply
 }

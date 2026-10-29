@@ -32,16 +32,15 @@ use std::{
     time::{Duration, Instant},
 };
 
+use minipi_agent::AgentResponse as RpcResponse;
+use minipi_domain::session::event::SessionEvent;
 pub use minipi_domain::session::presentation::{
     ClosePhase, CloseRequest, ComposerMode, StopDirective,
 };
 
 use crate::{
     domain::{ConversationDrafts, ConversationState, RuntimeState, SessionId, SessionSummary},
-    pi::{
-        protocol::{DecodedRecord, PiEvent, RpcResponse},
-        runtime::{RuntimeEvent, RuntimeEventKind},
-    },
+    runtime::{RuntimeEvent, RuntimeEventKind},
 };
 
 /// Permission token for the runtime generation currently owned by a resource.
@@ -309,7 +308,7 @@ pub enum RoutedEvent {
     /// Applied to this resource's conversation and runtime state.
     Applied,
     /// An RPC response belongs to the session controller, not to the session
-    /// model. Boxed for the same reason as [`DecodedRecord::Event`].
+    /// model. Boxed to keep routed outcomes small.
     ///
     /// The controller correlates the response id with the command it issued and
     /// projects the payload: history batches from `get_entries`, `get_state`
@@ -337,7 +336,7 @@ impl RetainedOwner {
 #[derive(Debug)]
 pub struct SessionResource {
     logger: Option<minipi_logging::Logger>,
-    observation_producer: minipi_pi::instrumentation::ObservationProducer,
+    observation_producer: minipi_agent::observation::ObservationProducer,
     retained_owner: RetainedOwner,
     pub settings: settings::SessionSettings,
     summary: SessionSummary,

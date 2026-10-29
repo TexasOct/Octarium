@@ -13,6 +13,7 @@ underlying persistence, workspace validation and runtime services.
 - [Cargo manifest](Cargo.toml): package `minipi-desktop`, binary `minipi-ui`.
 - [Binary main](src/main.rs) → [composition facade](src/composition.rs) → [bootstrap](src/composition/bootstrap.rs).
 - [Library facade](src/lib.rs): concrete adapters exported through explicit `#[path]` module declarations.
+- [Agent registration](src/composition/agent.rs): selects the real Pi profile/catalog/factory in `AgentRegistry`, then injects one captured registration into Backend startup. No agent discovery occurs during registration.
 - [Native open](src/composition/native.rs): builds the real Shell, Settings and AppView through `ui-app::launch::open_app`.
 
 The binary initializes Kit/assets/themes and application search/settings
@@ -28,7 +29,7 @@ running `main`.
 | Background startup, captured dependency/store recovery, selected resource descriptors | [startup.rs](src/composition/startup.rs) | [Runtime dependency composition](../../docs/spec/architecture/runtime-dependency-composition-contract.md), [activated preferences](../../docs/spec/workspace/client-preference-persistence-contract.md) |
 | Original request admission/observation with bounded deadlines | [startup/request_wait.rs](src/composition/startup/request_wait.rs) | [Workspace lifecycle](../../docs/spec/workspace/workspace-switch-contract.md) |
 | Concrete navigator edits and confirmed project/workspace removal | [startup/navigation.rs](src/composition/startup/navigation.rs), [startup/removal.rs](src/composition/startup/removal.rs), [project_validation.rs](src/composition/project_validation.rs) | [Registration after activation](../../docs/spec/workspace/client-preference-persistence-contract.md), [switch/close sequencing](../../docs/spec/workspace/workspace-switch-contract.md) |
-| Session-free creation model discovery via the owner's captured reader; project defaults and exact model capabilities, without workspace acquisition | [discovery.rs](src/composition/discovery.rs), `project_settings_tests` | [Composer settings](../../docs/spec/sessions/session-settings-contract.md) |
+| Session-free creation model discovery via the owner's captured semantic catalog reader; project defaults and exact model capabilities, without workspace acquisition | [discovery.rs](src/composition/discovery.rs), `project_settings_tests` | [Composer settings](../../docs/spec/sessions/session-settings-contract.md) |
 | Discovery receipts, saved/live dock capture and restoration eligibility | [discovery.rs](src/composition/discovery.rs), [capture.rs](src/composition/capture.rs) | [Dock snapshot boundary](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
 | Local editor policy, exact-root directory service and native structure-watch adaptation | [files.rs](src/composition/files.rs) | [File admission](../../docs/spec/architecture/pi-rpc-gui-contract.md), [workspace sequencing](../../docs/spec/workspace/workspace-switch-contract.md) |
 | Original draft captures, persistence receipts and factory-local delivery tickets | [file_drafts.rs](src/composition/file_drafts.rs), [draft_delivery.rs](src/composition/draft_delivery.rs) | [Dock/file restoration](../../docs/spec/workspace/workspace-dock-snapshot-contract.md), [persistence](../../docs/spec/workspace/client-preference-persistence-contract.md) |

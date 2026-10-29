@@ -30,14 +30,14 @@ pub struct AppServices {
 }
 
 impl AppServices {
-    pub fn from_environment() -> Self {
-        Self::from_config(StartupConfig::from_environment())
+    pub fn from_environment(runtime_dependencies: RuntimeDependencies) -> Self {
+        Self::from_config(StartupConfig::from_environment(), runtime_dependencies)
     }
 
     /// Share one metadata store between background restore and the writer.
     /// An explicit config also allows construction without mutating process env.
-    pub fn from_config(config: StartupConfig) -> Self {
-        Self::from_config_with_runtime_dependencies(config, RuntimeDependencies::default())
+    pub fn from_config(config: StartupConfig, runtime_dependencies: RuntimeDependencies) -> Self {
+        Self::from_config_with_runtime_dependencies(config, runtime_dependencies)
     }
 
     pub fn from_config_with_runtime_dependencies(

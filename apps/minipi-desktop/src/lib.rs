@@ -27,3 +27,6 @@ pub mod project_validation;
 pub mod startup;
 #[path = "composition/workspaces.rs"]
 pub mod workspaces;
+
+#[path = "composition/agent.rs"]
+pub mod agent;

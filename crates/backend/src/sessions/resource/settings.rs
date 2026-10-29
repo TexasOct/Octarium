@@ -1,9 +1,9 @@
 //! Confirmed runtime selection is independent of recorded history markers.
 use std::time::Instant;
 
-use crate::pi::{
-    history::saved::RecordedSelection,
-    protocol::{AvailableModel, ModelIdentity, SelectionSnapshot, ThinkingLevel},
+use minipi_agent::{
+    AvailableModel, ModelIdentity, RecordedSelection, SessionSelection as SelectionSnapshot,
+    ThinkingLevel,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,8 +55,8 @@ pub struct SessionSettings {
     pub local: Option<SelectionSnapshot>,
     pub local_explicit: bool,
     pub recorded: Option<RecordedSelection>,
-    pub local_capabilities: Vec<crate::pi::offline::ModelCapabilities>,
-    pub local_default: Option<crate::pi::offline::OfflineDefault>,
+    pub local_capabilities: Vec<minipi_agent::ModelCapabilities>,
+    pub local_default: Option<minipi_agent::ModelDefaults>,
     pub models: Vec<AvailableModel>,
     pub levels: Vec<ThinkingLevel>,
     pub levels_model: Option<ModelIdentity>,
@@ -80,7 +80,7 @@ impl SessionSettings {
     }
 
     pub fn recorded_model(&self) -> Option<&ModelIdentity> {
-        crate::pi::offline::OfflineSettings::recorded_identity(
+        minipi_agent::ModelCatalog::recorded_identity(
             &self.local_capabilities,
             self.recorded.as_ref(),
         )

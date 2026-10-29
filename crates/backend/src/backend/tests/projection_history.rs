@@ -11,6 +11,7 @@ use crate::{
 };
 
 mod entry_appended;
+mod neutral_runtime;
 mod response_lifecycle;
 
 fn attached() -> (Harness, minipi_api::SessionKey, u64) {
@@ -168,7 +169,11 @@ fn correlated_state_names_clear_explicit_title_and_keep_first_prompt() {
             .worker
             .state
             .runtime
-            .send_command(&id, json!({"type":"get_state"}))
+            .send_command(
+                &id,
+                crate::pi::agent::runtime::intent_from_command(json!({"type":"get_state"}))
+                    .unwrap(),
+            )
             .unwrap();
         let mut data = json!({"sessionId":id.0});
         if let Some(value) = value.clone() {
@@ -218,7 +223,10 @@ fn a_response_id_is_correlated_with_the_command_that_was_actually_sent() {
         .worker
         .state
         .runtime
-        .send_command(&key.session, json!({"type":"get_state"}))
+        .send_command(
+            &key.session,
+            crate::pi::agent::runtime::intent_from_command(json!({"type":"get_state"})).unwrap(),
+        )
         .expect("sent");
     // The payload claims `get_entries`, but this id belongs to `get_state`.
     deliver(
@@ -298,7 +306,11 @@ fn a_direct_bash_result_updates_its_activity() {
         .worker
         .state
         .runtime
-        .send_command(&key.session, json!({"type":"bash","command":"ls"}))
+        .send_command(
+            &key.session,
+            crate::pi::agent::runtime::intent_from_command(json!({"type":"bash","command":"ls"}))
+                .unwrap(),
+        )
         .expect("sent");
     // Pi announces the direct command before the response.
     deliver(
@@ -377,7 +389,11 @@ fn duplicate_bash_response_cannot_rewrite_the_completed_activity() {
         .worker
         .state
         .runtime
-        .send_command(&key.session, json!({"type":"bash","command":"ls"}))
+        .send_command(
+            &key.session,
+            crate::pi::agent::runtime::intent_from_command(json!({"type":"bash","command":"ls"}))
+                .unwrap(),
+        )
         .unwrap();
     deliver(
         &mut h,
@@ -554,7 +570,13 @@ fn get_entries_projects_full_then_incremental_history_and_applies_the_session_na
         .worker
         .state
         .runtime
-        .send_command(&key.session, json!({"type":"get_entries","since":"e2"}))
+        .send_command(
+            &key.session,
+            crate::pi::agent::runtime::intent_from_command(
+                json!({"type":"get_entries","since":"e2"}),
+            )
+            .unwrap(),
+        )
         .expect("sent");
     deliver(
         &mut h,
@@ -606,7 +628,10 @@ fn non_cursor_get_entries_failure_keeps_history_without_replay() {
         .worker
         .state
         .runtime
-        .send_command(&key.session, json!({"type":"get_entries"}))
+        .send_command(
+            &key.session,
+            crate::pi::agent::runtime::intent_from_command(json!({"type":"get_entries"})).unwrap(),
+        )
         .unwrap();
     deliver(
         &mut h,

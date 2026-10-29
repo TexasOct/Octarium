@@ -24,6 +24,7 @@ editor highlight adapter. UI architecture checks live in
 The other libraries own the capabilities used by the UI:
 
 - `minipi-domain`: session projections, workspace identities, and persisted appearance identities.
+- [`minipi-agent`](crates/agent/README.md): neutral profile, registry/factory, runtime, catalog and optional feature ports. Desktop registers Pi; Backend/UI production graphs do not depend on the implementation.
 - `minipi-pi`: Pi protocol, subprocess I/O, saved history, and offline SDK discovery.
 - `minipi-backend`: local file services, retained session state, persistence, workspace policy, and service construction.
 - `minipi-i18n`: typed messages and embedded Fluent catalogs.

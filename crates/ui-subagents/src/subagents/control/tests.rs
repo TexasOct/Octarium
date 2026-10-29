@@ -240,7 +240,7 @@ fn disconnect_refresh_fixture(
     let reply = ObservationInspection {
         history: None,
         source: raw.to_string(),
-        reply: serde_json::from_value(raw).unwrap(),
+        reply: normalized_reply(raw),
     };
     source.update(cx, |r| {
         r.conversation_mut()
@@ -499,7 +499,7 @@ fn successful_refresh_order(cx: &mut TestAppContext, snapshot_first: bool) {
                 ObservationEvent::Inspection(Some(Box::new(ObservationInspection {
                     history: None,
                     source: raw.to_string(),
-                    reply: serde_json::from_value(raw).unwrap(),
+                    reply: normalized_reply(raw),
                 }))),
             )))
     });
@@ -730,7 +730,7 @@ fn refreshed_full_batch_retains_all_300_copy_records_with_native_error(cx: &mut 
             ObservationInspection {
                 history: Some(batch.clone()),
                 source: reply.to_string(),
-                reply: serde_json::from_value(reply).unwrap(),
+                reply: normalized_reply(reply),
             }
         };
     let publish = |source: &mut SessionSource, inspection, cx: &mut VisualTestContext| {
@@ -894,7 +894,7 @@ fn monitoring_stream_admission_rejects_regression_retired_attempt_and_foreign_ta
         let incoming = ObservationInspection {
             history: None,
             source: raw.to_string(),
-            reply: serde_json::from_value(raw.clone()).unwrap(),
+            reply: normalized_reply(raw.clone()),
         };
         source.update(cx, |r| {
             r.conversation_mut()
@@ -973,7 +973,7 @@ fn monitoring_dirty_in_flight_drains_once_and_idle_close_reconnect_are_event_dri
         ObservationInspection {
             history: None,
             source: raw.to_string(),
-            reply: serde_json::from_value(raw).unwrap(),
+            reply: normalized_reply(raw),
         }
     };
     let publish = |source: &mut SessionSource, reply, cx: &mut VisualTestContext| {
@@ -1097,7 +1097,7 @@ fn monitoring_canonical_id_merge_and_history_failure_keep_good_batch(cx: &mut Te
             json!({"entries":[entry],"leafId":"canonical"}),
         )),
         source: raw.to_string(),
-        reply: serde_json::from_value(raw).unwrap(),
+        reply: normalized_reply(raw),
     };
     assert_eq!(
         crate::stream::live_messages(&inspection)
@@ -1151,7 +1151,7 @@ fn monitoring_history_before_commit_mapping_keeps_coherent_capture_until_exact_i
         let incoming = ObservationInspection {
             history: (phase > 0).then(|| batch.clone()),
             source: raw.to_string(),
-            reply: serde_json::from_value(raw.clone()).unwrap(),
+            reply: normalized_reply(raw.clone()),
         };
         source.update(cx, |r| {
             r.conversation_mut()
@@ -1706,7 +1706,7 @@ fn canonical_toolbar_copy_uses_original_records_without_querying(cx: &mut TestAp
             json!({"entries":entries,"leafId":"opaque"}),
         )),
         source: reply.to_string(),
-        reply: serde_json::from_value(reply).unwrap(),
+        reply: normalized_reply(reply),
     };
     source.update(cx, |resource| {
         resource
@@ -1761,7 +1761,7 @@ fn child_dock_reader_has_shared_body_without_fixed_chrome_or_input(cx: &mut Test
     let inspection = minipi_domain::session::subagents::observation::ObservationInspection {
         history: None,
         source: raw.to_string(),
-        reply: serde_json::from_value(raw).unwrap(),
+        reply: normalized_reply(raw),
     };
     source.update(cx, |resource| {
         resource
@@ -1845,7 +1845,7 @@ fn agent_same_wire_history_adopts_full_batches_and_copies_selected_records(
                 json!({"entries":selected,"leafId":leaf}),
             )),
             source: reply.to_string(),
-            reply: serde_json::from_value(reply.clone()).unwrap(),
+            reply: normalized_reply(reply.clone()),
         };
         source.update(cx, |resource| {
             resource
@@ -1902,7 +1902,7 @@ fn bounded_tool_evidence_toolbar_copies_exact_original_transcript_source(cx: &mu
     let inspection = ObservationInspection {
         history: None,
         source: raw.to_string(),
-        reply: serde_json::from_value(raw).unwrap(),
+        reply: normalized_reply(raw),
     };
     source.update(cx, |resource| {
         resource
@@ -1955,7 +1955,7 @@ fn mounted_stream_resource_updates_render_partial_output_without_refresh(cx: &mu
                     crate::pi::history::entry::decode_history_batch(history.clone())
                 }),
                 source: raw.to_string(),
-                reply: serde_json::from_value(raw.clone()).unwrap(),
+                reply: normalized_reply(raw.clone()),
             };
             source.update(cx, |r| {
                 r.conversation_mut()
@@ -2105,4 +2105,12 @@ fn mounted_stream_resource_updates_render_partial_output_without_refresh(cx: &mu
         source.backend.try_next().is_none(),
         "resource publications do not request Refresh"
     );
+}
+
+fn normalized_reply(
+    raw: serde_json::Value,
+) -> minipi_domain::session::subagents::observation::ObservationInspectReply {
+    let mut reply = serde_json::from_value(raw).unwrap();
+    crate::pi::agent::child::normalize_observation_reply(&mut reply);
+    reply
 }

@@ -4,6 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use minipi_agent::AgentResponse as RpcResponse;
 use minipi_api::{
     BackendError, Command, CommandResult, ErrorCode, QueueControlKind, QueueControlReceipt,
     QueuedText,
@@ -16,7 +17,6 @@ use minipi_domain::session::DraftMode;
 use super::{CommandCompletion, LocalBackendWorker, RetainedOutcome};
 use crate::{
     domain::SessionId,
-    pi::protocol::{RpcResponse, decode_cleared_queue},
     sessions::{
         resource::ClosePhase,
         runtime::host::{AcceptedPrompt, PendingCommand},
@@ -934,8 +934,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     return;
                 }
                 slot.clear = Some(if response.success {
-                    let text =
-                        decode_cleared_queue(response.data.unwrap_or(serde_json::Value::Null));
+                    let text = response.cleared();
                     Ok(self
                         .state
                         .runtime
@@ -974,12 +973,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     .flight
                     .take()
                     .expect("flight");
-                let queued = response
-                    .data
-                    .as_ref()
-                    .and_then(|d| d.get("disposition"))
-                    .and_then(serde_json::Value::as_str)
-                    == Some("queued");
+                let queued = response.queued();
                 self.state.runtime.prompt_image_response(id, &response);
                 if response.success && queued {
                     let item = slot.item.as_mut().expect("item");
@@ -1072,7 +1066,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     }
 
     fn item_clear_response(&mut self, mut slot: PendingQueueControl, response: RpcResponse) {
-        let decoded = decode_cleared_queue(response.data.unwrap_or(serde_json::Value::Null));
+        let decoded = response.cleared();
         let owned = self.state.runtime.queue_inventory(&slot.lease);
         let proven = inventory_matches(&owned, &decoded.steering, &decoded.follow_up);
         let cleared = self.state.runtime.cleared_prompt_payload(
@@ -1316,10 +1310,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 ),
             ] {
                 if let Some(error) = error {
-                    resource.apply_pi_event(crate::pi::protocol::PiEvent::Diagnostic {
-                        message: format!("Could not {phase}: {}", error.detail),
-                        origin: crate::domain::DiagnosticOrigin::Unspecified,
-                    });
+                    resource.apply_session_event(
+                        minipi_domain::session::event::SessionEvent::Diagnostic {
+                            message: format!("Could not {phase}: {}", error.detail),
+                            origin: crate::domain::DiagnosticOrigin::Unspecified,
+                        },
+                    );
                 }
             }
         }

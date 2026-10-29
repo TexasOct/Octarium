@@ -33,13 +33,13 @@ fn background_message_interleaving_keeps_pending_image_job_and_exact_payload_own
     focus_composer(&panel, cx);
     let (id, release) = held_import(&panel, DraftSlot::Prompt, cx);
     for kind in ["message_start", "message_end"] {
-        assert_eq!(presentation_source.resource.route_runtime_event(RuntimeEvent {
+        assert_eq!(presentation_source.resource.route_runtime_event((RuntimeEvent {
             observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
 session_id: SessionId::new("session-probe"), generation: 1,
             kind: RuntimeEventKind::Record(decode_record(json!({
                 "type":kind,"message":{"role":"custom","customType":"subagent","content":"done"}
             }))),
-        }), RoutedEvent::Applied);
+        }).into()), RoutedEvent::Applied);
         presentation_source.publish(&resource, cx);
         cx.run_until_parked();
         paint(&panel, cx);

@@ -40,7 +40,7 @@ and worker scheduling do not belong in this view; continue in [Pi](../pi/README.
 and [Backend child history](../backend/src/backend/child_history.rs).
 
 Canonical history and bounded inspection evidence are distinct rendering paths.
-`ChildTranscript` validates and replays a selected history batch, deliberately
+`ChildTranscript` selects and replays typed active ancestry, deliberately
 discards history effects, and supplies `TranscriptRevision::Child` to
 [ui-message](../ui-message/README.md). Without a hydrated batch, `stream.rs` presents the
 actual returned messages or literal/task/output fallback. It does not fabricate a
@@ -62,7 +62,8 @@ Producer keys retain live disclosure identity; actual commit IDs plus original
 block offsets authorize handoff to committed rows. No text/name matching or
 runtime ownership is introduced. Legacy bounded messages and literal fallback
 retain their existing evidence semantics. Optional original message/tool-event
-envelopes use the main Pi normalizer and tool-event adapter; real result metadata
+envelopes are normalized by Pi before snapshot adoption. The UI consumes typed
+message/execution facts and never decodes those envelopes; real result metadata
 and duration survive while legacy synthesized routing fields do not create extra
 Source sections. Running output updates the actual invocation activity, not a
 second result message. Current child runtime metadata supplements validated

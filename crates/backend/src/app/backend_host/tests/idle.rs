@@ -470,14 +470,34 @@ fn public_host_actual_preparation_freezes_grace_then_cancel_and_none_rebind_pres
         },
         reader(),
     );
-    let mut host = LocalBackendHost::open_with_runtime_dependencies(
-        &f.store,
-        &f.drafts,
+    // Run actual runtime jobs to completion on the host's background worker.
+    // This success-path test must not race poll's runtime mutex with the
+    // original Prepare/Validate/Commit requests. Held-poll tests in binding
+    // keep exercising the real Busy refusal separately.
+    let paths = paths_for_metadata_store(&f.store);
+    let adopted = activate(&paths, &f.store, &f.drafts).unwrap();
+    let policy = dependencies.clone();
+    let runtime_root = raw.clone();
+    let mut host = LocalBackendHost::compose_with_registry(
+        paths,
+        adopted,
         Some(f.workspace.clone()),
-        Some(raw.clone()),
+        move |service, _| {
+            Ok(RuntimeService::with_catalog_runtime(
+                service.clone(),
+                policy.scoped_runtime(service),
+                crate::sessions::WorkerSpawner::new(|job| job()),
+                runtime_root,
+                policy.catalog(),
+            )
+            .with_agent_profile(policy.profile()))
+        },
+        dependencies.offline_reader(),
+        None,
         dependencies,
     )
     .unwrap();
+    host.session_root_override = Some(raw.clone());
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let handle = host.handle().unwrap();
         let first_service = handle.identity();
@@ -493,18 +513,22 @@ fn public_host_actual_preparation_freezes_grace_then_cancel_and_none_rebind_pres
             panic!("create pending")
         };
         wait_for(&handle, &session, |value| value.settings.catalog_loaded);
-        assert!(matches!(
-            handle
-                .command(Command::Prompt {
-                    session: session.clone(),
-                    text: "captured prompt".into(),
-                    mode: minipi_api::commands::PromptMode::Prompt
-                })
-                .unwrap()
-                .wait_timeout(Duration::from_secs(2))
-                .unwrap(),
-            RequestPoll::Ready(Ok(CommandResult::Delivered(_)))
-        ));
+        let prompt = handle
+            .command(Command::Prompt {
+                session: session.clone(),
+                text: "captured prompt".into(),
+                mode: minipi_api::commands::PromptMode::Prompt,
+            })
+            .unwrap();
+        let prompt_id = prompt.id().clone();
+        let prompt_outcome = prompt.wait_timeout(Duration::from_secs(2)).unwrap();
+        eprintln!("original prompt {prompt_id:?} outcome: {prompt_outcome:?}");
+        assert!(
+            matches!(&prompt_outcome,
+                RequestPoll::Ready(Ok(CommandResult::Delivered(receipt)))
+                    if receipt.request == prompt_id),
+            "original prompt {prompt_id:?} outcome: {prompt_outcome:?}"
+        );
         wait_for(&handle, &session, |value| {
             matches!(value.runtime, crate::domain::RuntimeState::Running)
         });

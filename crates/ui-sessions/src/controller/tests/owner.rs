@@ -21,28 +21,98 @@ pub(super) type StartDispatch = (
 );
 pub(super) struct Runtime(Arc<Mutex<FakeRuntime>>, Arc<Mutex<Option<StartPause>>>);
 
-impl RuntimeAdapter for Runtime {
-    fn reserve_queue_response_custody(&mut self, id: &SessionId, generation: u64) -> bool {
+impl minipi_agent::QueueCustody for Runtime {
+    fn reserve(&mut self, id: &SessionId, generation: u64) -> bool {
         // The shared FakeRuntime owns poll_batches independently of running;
         // its stop leaves those original frames available to poll unchanged.
         self.0.lock().unwrap().running.get(id) == Some(&generation)
     }
-    fn set_event_ready_wake(&mut self, wake: Option<crate::pi::runtime::EventReadyWake>) {
+    fn drained(&mut self, _: &SessionId, _: u64) -> bool {
+        false // This fixture supplies no physical producer join/drain proof.
+    }
+    fn release(&mut self, _: &SessionId, _: u64) {}
+}
+
+// Deliberate Pi transport fixture: exercise the actual optional-port encoder.
+impl minipi_agent::SubagentObserver for Runtime {
+    fn validate(
+        &mut self,
+        action: &minipi_agent::SubagentAction,
+    ) -> Result<(), minipi_agent::AgentCommandError> {
+        minipi_pi::agent::subagents::encode_action(action).map(|_| ())
+    }
+    fn discover(
+        &mut self,
+        id: &SessionId,
+    ) -> Result<minipi_agent::Receipt, minipi_agent::AgentCommandError> {
+        self.send(id, minipi_agent::SessionIntent::DiscoverCommands)
+    }
+    fn inspect(
+        &mut self,
+        id: &SessionId,
+        request: minipi_domain::session::subagents::SubagentInspectionRequest,
+    ) -> Result<minipi_agent::Receipt, minipi_agent::AgentCommandError> {
+        self.child_action(id, minipi_agent::SubagentAction::Inspect(request))
+    }
+    fn refresh(
+        &mut self,
+        id: &SessionId,
+    ) -> Result<minipi_agent::Receipt, minipi_agent::AgentCommandError> {
+        self.child_action(id, minipi_agent::SubagentAction::Refresh)
+    }
+    fn steer(
+        &mut self,
+        id: &SessionId,
+        request: minipi_domain::session::subagents::observation::ObservationSteerRequest,
+    ) -> Result<minipi_agent::Receipt, minipi_agent::AgentCommandError> {
+        self.child_action(id, minipi_agent::SubagentAction::Steer(request))
+    }
+}
+impl Runtime {
+    fn child_action(
+        &mut self,
+        id: &SessionId,
+        action: minipi_agent::SubagentAction,
+    ) -> Result<minipi_agent::Receipt, minipi_agent::AgentCommandError> {
+        self.0
+            .lock()
+            .unwrap()
+            .send_command(id, minipi_pi::agent::subagents::encode_action(&action)?)
+            .map(minipi_agent::Receipt)
+            .map_err(Into::into)
+    }
+}
+impl RuntimeAdapter for Runtime {
+    fn subagents(&mut self) -> Option<&mut dyn minipi_agent::SubagentObserver> {
+        Some(self)
+    }
+
+    fn queue_custody(&mut self) -> Option<&mut dyn minipi_agent::QueueCustody> {
+        Some(self)
+    }
+    fn set_event_ready_wake(&mut self, wake: Option<minipi_agent::AgentWake>) {
         self.0.lock().unwrap().set_event_ready_wake(wake);
     }
 
-    fn status(&self, id: &SessionId) -> crate::pi::runtime::RuntimeStatus {
-        self.0.lock().unwrap().status(id)
+    fn status(&self, id: &SessionId) -> minipi_agent::AgentStatus {
+        self.0.lock().unwrap().status(id).into()
     }
 
-    fn start_selected(
+    fn start(
         &mut self,
-        id: SessionId,
-        workspace: &Path,
-        root: &Path,
-        source: Option<&Path>,
-        selection: &crate::pi::history::saved::RecordedSelection,
-    ) -> anyhow::Result<u64> {
+        request: minipi_agent::AgentLaunchRequest,
+    ) -> Result<u64, minipi_agent::AgentStartError> {
+        let id = request.session;
+        let workspace = request.workspace.as_path();
+        let root = request
+            .storage_root
+            .as_deref()
+            .expect("fixture storage authority");
+        let source = request
+            .resume
+            .as_ref()
+            .and_then(minipi_agent::NativeSessionRef::as_file);
+        let selection = &request.selection;
         if let Some((entered, release)) = self.1.lock().unwrap().take() {
             // Receiver disposal is normal cancellation during assertion unwind.
             let _ = entered.send(());
@@ -57,25 +127,36 @@ impl RuntimeAdapter for Runtime {
         self.0
             .lock()
             .unwrap()
-            .start_selected(id, workspace, root, source, selection)
+            .start_selected(id, workspace, root, source, &selection.clone().into())
+            .map_err(|error| minipi_agent::AgentStartError::Transport {
+                detail: error.to_string(),
+                phase: "unknown",
+                reason: "unknown",
+            })
     }
 
-    fn send_command(
+    fn send(
         &mut self,
         id: &SessionId,
-        command: serde_json::Value,
-    ) -> Result<String, crate::pi::runtime::RuntimeCommandError> {
-        self.0.lock().unwrap().send_command(id, command)
+        command: minipi_agent::SessionIntent,
+    ) -> Result<minipi_agent::Receipt, minipi_agent::AgentCommandError> {
+        self.0
+            .lock()
+            .unwrap()
+            .send_command(id, minipi_pi::agent::runtime::encode_intent(command)?)
+            .map_err(Into::into)
+            .map(minipi_agent::Receipt)
     }
 
     fn extension_response_typed(
         &mut self,
         id: &SessionId,
-        response: crate::pi::protocol::ExtensionUiResponse,
-    ) -> Result<(), crate::pi::runtime::RuntimeCommandError> {
+        response: minipi_agent::ExtensionReply,
+    ) -> Result<(), minipi_agent::AgentCommandError> {
+        let response: crate::pi::protocol::ExtensionUiResponse = response.into();
         let mut runtime = self.0.lock().unwrap();
         if let Some(error) = runtime.send_error.clone() {
-            return Err(error);
+            return Err(error.into());
         }
         let mut payload = serde_json::to_value(&response).expect("typed extension serialization");
         let object = payload
@@ -89,16 +170,29 @@ impl RuntimeAdapter for Runtime {
         Ok(())
     }
 
-    fn stop(
-        &mut self,
-        id: &SessionId,
-        timeout: Duration,
-    ) -> crate::pi::runtime::RuntimeStopOutcome {
-        self.0.lock().unwrap().stop(id, timeout)
+    fn stop(&mut self, id: &SessionId, timeout: Duration) -> minipi_agent::AgentStopOutcome {
+        self.0.lock().unwrap().stop(id, timeout).into()
     }
 
-    fn poll(&mut self) -> Vec<crate::pi::runtime::RuntimeEvent> {
-        self.0.lock().unwrap().poll()
+    fn poll(&mut self) -> Vec<minipi_agent::AgentEnvelope> {
+        let mut runtime = self.0.lock().unwrap();
+        runtime
+            .poll()
+            .into_iter()
+            .map(|event| {
+                let accepted = match &event.kind {
+                    minipi_pi::runtime::RuntimeEventKind::Record(
+                        minipi_pi::protocol::DecodedRecord::Response(response),
+                    ) => runtime
+                        .commands
+                        .iter()
+                        .find(|command| command["id"].as_str() == response.id.as_deref())
+                        .and_then(|command| command["type"].as_str()),
+                    _ => None,
+                };
+                minipi_pi::agent::runtime::normalize_event(event, accepted)
+            })
+            .collect()
     }
 }
 
@@ -260,7 +354,8 @@ impl FixtureOwner {
                 subscription_capacity: std::num::NonZeroUsize::new(256).unwrap(),
                 lifetime,
             },
-            offline_reader: offline_reader.unwrap_or_else(|| {
+            offline_reader: {
+                let reader = offline_reader.unwrap_or_else(|| {
                 Arc::new(|_| {
                     serde_json::from_value(serde_json::json!({
                         "models":[{"provider":"p","id":"a","name":"A","reasoning":false}],
@@ -269,7 +364,9 @@ impl FixtureOwner {
                     }))
                     .map_err(|error| error.to_string())
                 })
-            }),
+            });
+                Arc::new(move |root| reader(root).map(Into::into))
+            },
         };
         // The fixture owns the worker executor so tests can advance exactly one
         // queued job at a time instead of racing spawned threads.
@@ -305,6 +402,7 @@ impl FixtureOwner {
                 session_root.to_path_buf(),
                 &project.id,
                 registry,
+                minipi_pi::agent::registration(),
                 initial,
             );
         Self {

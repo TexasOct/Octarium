@@ -99,7 +99,7 @@ struct BackendState<A: RuntimeAdapter + 'static> {
     /// Backend-owned session catalog: active/archived ordering and timestamps.
     catalog: SessionCatalog,
     /// Offline model/thinking catalog reader used by the Refresh/Retry intents.
-    offline_reader: crate::pi::offline::OfflineReader,
+    offline_reader: minipi_agent::ModelCatalogReader,
     history_refresh: std::collections::HashSet<SessionId>,
     history_recovery: std::collections::HashSet<SessionId>,
     opening: opening::OpeningState,
@@ -136,6 +136,7 @@ impl<A: RuntimeAdapter + 'static> BackendState<A> {
 /// Shared handle state: bounded queues, the event hub, and the completion
 /// registry used by `cancel` and `RequestOutcome` lookups.
 struct Inner {
+    profile: Option<Arc<dyn minipi_agent::AgentProfile>>,
     command_started: Arc<Mutex<HashMap<RequestId, std::time::Instant>>>,
     identity: ServiceIdentity,
     requests: RequestQueue<Command, CommandResult>,
@@ -170,10 +171,10 @@ pub struct LocalBackendConfig {
     pub workspace: WorkspaceKey,
     pub capabilities: Capabilities,
     /// Reads the workspace's offline model/thinking catalog without starting Pi.
-    /// Production supplies the Pi [`crate::pi::offline::read_settings`]; tests
-    /// inject a deterministic reader. It never consults a developer SDK store
+    /// Production captures [`minipi_agent::AgentCatalog::model_catalog`]; tests
+    /// inject a deterministic semantic reader. It never consults a developer SDK store
     /// unless the caller supplies it.
-    pub offline_reader: crate::pi::offline::OfflineReader,
+    pub offline_reader: minipi_agent::ModelCatalogReader,
 }
 
 impl LocalBackend {
@@ -230,6 +231,7 @@ impl LocalBackend {
         };
         let hub = EventHub::new(service.clone(), initial_snapshot);
         let inner = Arc::new(Inner {
+            profile: runtime.agent_profile(),
             identity: ServiceIdentity {
                 service: service.clone(),
                 capabilities: config.capabilities,
@@ -318,20 +320,22 @@ impl Backend for LocalBackend {
         target: minipi_domain::session::subagents::SubagentInspectionTarget,
         lines: usize,
     ) -> Result<minipi_domain::session::subagents::SubagentInspectionRequest, BackendError> {
-        use minipi_domain::session::subagents::{
-            SubagentInspectionRequest, SubagentInspectionTarget,
-        };
-        let request = match target {
-            SubagentInspectionTarget::Legacy { async_id, child_id } => {
-                crate::pi::protocol::subagents::new_inspection_request(async_id, child_id, lines)
-                    .map(SubagentInspectionRequest::Legacy)
-            }
-            SubagentInspectionTarget::Observation(target) => {
-                crate::pi::protocol::subagents::observation::new_inspection_request(target, lines)
-                    .map(SubagentInspectionRequest::Observation)
-            }
-        };
-        request.map_err(|message| BackendError::new(ErrorCode::InvalidInput, message))
+        self.inner
+            .profile
+            .as_ref()
+            .filter(|profile| {
+                profile
+                    .capabilities()
+                    .supports(minipi_agent::Capability::SubagentControl)
+            })
+            .ok_or_else(|| {
+                BackendError::new(
+                    ErrorCode::Unsupported,
+                    "agent does not support active subagent requests",
+                )
+            })?
+            .new_subagent_inspection(target, lines)
+            .map_err(|message| BackendError::new(ErrorCode::InvalidInput, message))
     }
 
     fn new_subagent_steering(
@@ -340,7 +344,21 @@ impl Backend for LocalBackend {
         text: String,
     ) -> Result<minipi_domain::session::subagents::observation::ObservationSteerRequest, BackendError>
     {
-        crate::pi::protocol::subagents::observation::new_steer_request(target, text)
+        self.inner
+            .profile
+            .as_ref()
+            .filter(|profile| {
+                profile
+                    .capabilities()
+                    .supports(minipi_agent::Capability::SubagentControl)
+            })
+            .ok_or_else(|| {
+                BackendError::new(
+                    ErrorCode::Unsupported,
+                    "agent does not support active subagent requests",
+                )
+            })?
+            .new_subagent_steering(target, text)
             .map_err(|message| BackendError::new(ErrorCode::InvalidInput, message))
     }
 
@@ -603,9 +621,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let mut changed = self.sync_session_runtimes();
         let events = self.state.runtime.take_events();
         for event in events {
-            if let crate::pi::runtime::RuntimeEventKind::Record(
-                crate::pi::protocol::DecodedRecord::Response(response),
-            ) = &event.kind
+            if let crate::runtime::RuntimeEventKind::Response(response) = &event.kind
                 && self.project_detached_queue_response(
                     &event.session_id,
                     event.generation,
@@ -656,44 +672,40 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             continue;
                         }
                         let extension_arrived = matches!(&event.kind,
-                            crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::DecodedRecord::Event(pi_event))
-                                if matches!(pi_event.as_ref(), crate::pi::protocol::PiEvent::ExtensionRequest(_)));
+                            crate::runtime::RuntimeEventKind::Session(pi_event)
+                                if matches!(pi_event, minipi_domain::session::event::SessionEvent::ExtensionRequest(_)));
                         let selection_feedback = matches!(&event.kind,
-                            crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::DecodedRecord::Event(pi_event))
-                                if matches!(pi_event.as_ref(), crate::pi::protocol::PiEvent::ThinkingLevelChanged { .. }))
+                            crate::runtime::RuntimeEventKind::Session(pi_event)
+                                if matches!(pi_event, minipi_domain::session::event::SessionEvent::ThinkingLevelChanged { .. }))
                             && resource.settings.operation.as_ref().is_some_and(|op| {
                                 op.stage == crate::sessions::SettingsStage::Synchronizing
                                     && op.state_done
                             });
                         let settled = matches!(&event.kind,
-                            crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::DecodedRecord::Event(pi_event))
-                                if pi_event.establishes_runtime_quiescence());
+                            crate::runtime::RuntimeEventKind::Session(pi_event)
+                                if (matches!(pi_event, minipi_domain::session::event::SessionEvent::AgentSettled)
+                                    || matches!(pi_event, minipi_domain::session::event::SessionEvent::SessionLiveness(value) if !value.active && value.subagents_registered)));
                         let editor_text = match &event.kind {
-                            crate::pi::runtime::RuntimeEventKind::Record(
-                                crate::pi::protocol::DecodedRecord::Event(pi_event),
-                            ) => match pi_event.as_ref() {
-                                crate::pi::protocol::PiEvent::ExtensionEditorText {
-                                    text, ..
-                                } => Some(text.clone()),
-                                _ => None,
-                            },
+                            crate::runtime::RuntimeEventKind::Session(
+                                minipi_domain::session::event::SessionEvent::ExtensionEditorText {
+                                    text,
+                                    ..
+                                },
+                            ) => Some(text.clone()),
                             _ => None,
                         };
                         let consumed_request = match &event.kind {
-                            crate::pi::runtime::RuntimeEventKind::Record(
-                                crate::pi::protocol::DecodedRecord::Event(pi_event),
-                            ) => match pi_event.as_ref() {
-                                crate::pi::protocol::PiEvent::MessageStart { message } => {
-                                    self.state.runtime.matching_prompt_images(&id, message)
-                                }
-                                _ => None,
-                            },
+                            crate::runtime::RuntimeEventKind::Session(
+                                minipi_domain::session::event::SessionEvent::MessageStart {
+                                    message,
+                                },
+                            ) => self.state.runtime.matching_prompt_images(&id, message),
                             _ => None,
                         };
                         let manual_event = match &event.kind {
-                            crate::pi::runtime::RuntimeEventKind::Record(
-                                crate::pi::protocol::DecodedRecord::Event(pi_event),
-                            ) => Some(pi_event.as_ref().clone()),
+                            crate::runtime::RuntimeEventKind::Session(pi_event) => {
+                                Some(pi_event.clone())
+                            }
                             _ => None,
                         };
                         let observation = event.observation.clone();
@@ -1418,7 +1430,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     /// Test seam: replace the offline catalog reader so a failing read path can
     /// be driven deterministically.
     #[cfg(test)]
-    pub(crate) fn set_offline_reader(&mut self, reader: crate::pi::offline::OfflineReader) {
+    pub(crate) fn set_offline_reader(&mut self, reader: minipi_agent::ModelCatalogReader) {
         self.state.offline_reader = reader;
     }
 }
@@ -1556,7 +1568,7 @@ fn settings_snapshot(
 }
 
 fn selection_from_snapshot(
-    selection: &crate::pi::protocol::SelectionSnapshot,
+    selection: &minipi_agent::SessionSelection,
 ) -> minipi_api::snapshots::Selection {
     minipi_api::snapshots::Selection {
         model: selection.model.as_ref().map(model_choice_from_available),
@@ -1575,7 +1587,7 @@ fn selection_from_snapshot(
     }
 }
 
-fn model_choice(model: &crate::pi::protocol::ModelIdentity) -> minipi_api::commands::ModelChoice {
+fn model_choice(model: &minipi_agent::ModelIdentity) -> minipi_api::commands::ModelChoice {
     minipi_api::commands::ModelChoice {
         provider: model.provider.clone(),
         id: model.id.clone(),
@@ -1583,7 +1595,7 @@ fn model_choice(model: &crate::pi::protocol::ModelIdentity) -> minipi_api::comma
 }
 
 fn model_choice_from_available(
-    model: &crate::pi::protocol::AvailableModel,
+    model: &minipi_agent::AvailableModel,
 ) -> minipi_api::commands::ModelChoice {
     minipi_api::commands::ModelChoice {
         provider: model.provider.clone(),
@@ -1591,7 +1603,7 @@ fn model_choice_from_available(
     }
 }
 
-fn model_option(model: &crate::pi::protocol::AvailableModel) -> minipi_api::snapshots::ModelOption {
+fn model_option(model: &minipi_agent::AvailableModel) -> minipi_api::snapshots::ModelOption {
     minipi_api::snapshots::ModelOption {
         identity: model_choice_from_available(model),
         name: model.name.clone(),
@@ -1603,7 +1615,7 @@ fn model_option(model: &crate::pi::protocol::AvailableModel) -> minipi_api::snap
     }
 }
 
-fn model_context_window(model: &crate::pi::protocol::AvailableModel) -> Option<u64> {
+fn model_context_window(model: &minipi_agent::AvailableModel) -> Option<u64> {
     model
         .metadata
         .get("contextWindow")

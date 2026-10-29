@@ -61,16 +61,17 @@ fn synchronization_accounts_for_all_three_outcomes_and_exit_is_honest() {
 #[test]
 fn startup_keeps_the_resolved_snapshot_without_restoring_unavailable_recorded_fields() {
     let s = SessionSettings {
-        recorded: Some(crate::pi::history::saved::RecordedSelection {
-            model: Some(crate::pi::protocol::ModelIdentity {
+        recorded: Some(minipi_agent::RecordedSelection {
+            model: Some(minipi_agent::ModelIdentity {
                 provider: "removed".into(),
                 id: "old".into(),
             }),
-            thinking: Some(crate::pi::protocol::ThinkingLevel::High),
+            thinking: Some(minipi_agent::ThinkingLevel::High),
             ..Default::default()
         }),
         local: Some(
-            crate::pi::protocol::decode_selection(serde_json::json!({"sessionId":"s"})).unwrap(),
+            crate::test_support::decode_agent_selection(serde_json::json!({"sessionId":"s"}))
+                .unwrap(),
         ),
         ..Default::default()
     };
@@ -82,16 +83,16 @@ fn startup_keeps_the_resolved_snapshot_without_restoring_unavailable_recorded_fi
 #[test]
 fn unreadable_catalog_leaves_saved_startup_resolution_to_pi() {
     let mut s = SessionSettings {
-        recorded: Some(crate::pi::history::saved::RecordedSelection {
-            model: Some(crate::pi::protocol::ModelIdentity {
+        recorded: Some(minipi_agent::RecordedSelection {
+            model: Some(minipi_agent::ModelIdentity {
                 provider: "physical".into(),
                 id: "answer".into(),
             }),
-            preceding_model_change: Some(crate::pi::protocol::ModelIdentity {
+            preceding_model_change: Some(minipi_agent::ModelIdentity {
                 provider: "router".into(),
                 id: "auto".into(),
             }),
-            thinking: Some(crate::pi::protocol::ThinkingLevel::High),
+            thinking: Some(minipi_agent::ThinkingLevel::High),
             has_messages: true,
         }),
         catalog_error: Some("settings could not be read".into()),
@@ -100,14 +101,11 @@ fn unreadable_catalog_leaves_saved_startup_resolution_to_pi() {
     let selected = s.startup_selection();
     assert!(selected.model.is_none());
     assert!(selected.thinking.is_none());
-    s.local = Some(crate::pi::protocol::decode_selection(serde_json::json!({
+    s.local = Some(crate::test_support::decode_agent_selection(serde_json::json!({
         "sessionId":"s","model":{"provider":"chosen","id":"local","name":"Local","reasoning":true},
         "thinkingLevel":"max"
     })).unwrap());
     let selected = s.startup_selection();
     assert_eq!(selected.model.unwrap().id, "local");
-    assert_eq!(
-        selected.thinking,
-        Some(crate::pi::protocol::ThinkingLevel::Max)
-    );
+    assert_eq!(selected.thinking, Some(minipi_agent::ThinkingLevel::Max));
 }

@@ -135,13 +135,13 @@ fn attached_prompt_terminal_owner_guards_preserve_original_refusals_without_repl
                 runtime
                     .lock()
                     .unwrap()
-                    .start_selected(
-                        key.session.clone(),
-                        &h.project_root,
-                        &h._dir.path().join("sessions"),
-                        None,
-                        &RecordedSelection::default(),
-                    )
+                    .start(minipi_agent::AgentLaunchRequest {
+                        session: key.session.clone(),
+                        workspace: h.project_root.to_path_buf(),
+                        storage_root: Some(h._dir.path().join("sessions").to_path_buf()),
+                        resume: None,
+                        selection: RecordedSelection::default(),
+                    })
                     .unwrap();
             }
             _ => unreachable!(),
@@ -450,7 +450,13 @@ fn real_changed_history_source_precedes_overlapping_settings_uncertainty() {
         .worker
         .state
         .runtime
-        .send_command(&key.session, serde_json::json!({"type":"get_entries"}))
+        .send_command(
+            &key.session,
+            crate::pi::agent::runtime::intent_from_command(
+                serde_json::json!({"type":"get_entries"}),
+            )
+            .unwrap(),
+        )
         .unwrap();
     for raw in [
         serde_json::json!({"type":"response","id":history,"success":true,"data":{"entries":[{"type":"message","id":"advanced","parentId":null,"message":{"role":"user","content":"new authoritative source"}}],"leafId":"advanced"}}),

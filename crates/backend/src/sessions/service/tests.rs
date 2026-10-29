@@ -7,11 +7,12 @@
 
 use std::{
     collections::{HashMap, VecDeque},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
+use minipi_agent::RecordedSelection;
 use minipi_api::identity::{BackendId, RuntimeLease, ServiceId, WorkspaceKey};
 use minipi_domain::workspace::WorkspaceId;
 
@@ -22,13 +23,8 @@ use super::{
 };
 use crate::{
     domain::{RuntimeState, SessionId, SessionSummary},
-    pi::{
-        history::saved::RecordedSelection,
-        runtime::{
-            EventReadyWake, RuntimeCommandError, RuntimeEvent, RuntimeEventKind, RuntimeStatus,
-            RuntimeStopOutcome,
-        },
-    },
+    pi::runtime::{RuntimeEvent, RuntimeEventKind},
+    runtime::{EventReadyWake, RuntimeCommandError, RuntimeStatus, RuntimeStopOutcome},
 };
 
 type JobQueue = Arc<Mutex<VecDeque<WorkerJob>>>;
@@ -92,7 +88,11 @@ fn extension_expired_deadline_cannot_override_retained_start_reservation() {
     let generation = h.run_start(&id);
     let lease = h.service.lease(&id).unwrap();
     h.service
-        .send_command(&id, serde_json::json!({"type":"get_state"}))
+        .send_command(
+            &id,
+            crate::pi::agent::runtime::intent_from_command(serde_json::json!({"type":"get_state"}))
+                .unwrap(),
+        )
         .unwrap();
     let before = h.service.sessions[&id].host.pending.len();
     // Controlled attached-start reservation, as in the existing lifecycle control.
@@ -100,7 +100,7 @@ fn extension_expired_deadline_cannot_override_retained_start_reservation() {
     let deadline = std::time::Instant::now() - Duration::from_secs(1);
     assert_eq!(
         h.service
-            .deliver_extension_response(&lease, typed_extension_reply(), Some(deadline))
+            .deliver_extension_response(&lease, typed_extension_reply().into(), Some(deadline))
             .unwrap_err()
             .code,
         minipi_api::ErrorCode::Starting
@@ -132,7 +132,11 @@ fn extension_transport_is_dedicated_and_retains_all_unrelated_issued_receipts() 
         .distinct_command_ids = true;
     for kind in ["get_state", "get_entries", "set_model"] {
         h.service
-            .send_command(&id, serde_json::json!({"type":kind}))
+            .send_command(
+                &id,
+                crate::pi::agent::runtime::intent_from_command(serde_json::json!({"type":kind}))
+                    .unwrap(),
+            )
             .unwrap();
     }
     let before: Vec<_> = h.service.sessions[&id]
@@ -143,7 +147,7 @@ fn extension_transport_is_dedicated_and_retains_all_unrelated_issued_receipts() 
         .collect();
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
     h.service
-        .deliver_extension_response(&lease, typed_extension_reply(), Some(deadline))
+        .deliver_extension_response(&lease, typed_extension_reply().into(), Some(deadline))
         .unwrap();
     let host = &h.service.sessions[&id].host;
     assert_eq!(host.pending.len(), before.len());
@@ -187,7 +191,7 @@ fn extension_transport_checks_status_and_deadline_inside_actual_admission_lock()
     let guard = runtime.lock().unwrap();
     assert_eq!(
         h.service
-            .deliver_extension_response(&lease, typed_extension_reply(), None)
+            .deliver_extension_response(&lease, typed_extension_reply().into(), None)
             .unwrap_err()
             .code,
         ErrorCode::Busy
@@ -200,7 +204,7 @@ fn extension_transport_checks_status_and_deadline_inside_actual_admission_lock()
         .insert(id.clone(), generation + 1);
     assert_eq!(
         h.service
-            .deliver_extension_response(&lease, typed_extension_reply(), None)
+            .deliver_extension_response(&lease, typed_extension_reply().into(), None)
             .unwrap_err()
             .code,
         ErrorCode::StaleGeneration
@@ -208,7 +212,7 @@ fn extension_transport_checks_status_and_deadline_inside_actual_admission_lock()
     runtime.lock().unwrap().running.remove(&id);
     assert_eq!(
         h.service
-            .deliver_extension_response(&lease, typed_extension_reply(), None)
+            .deliver_extension_response(&lease, typed_extension_reply().into(), None)
             .unwrap_err()
             .code,
         ErrorCode::NotRunning
@@ -225,7 +229,7 @@ fn extension_transport_checks_status_and_deadline_inside_actual_admission_lock()
         .insert(id.clone(), generation);
     assert_eq!(
         h.service
-            .deliver_extension_response(&lease, typed_extension_reply(), None)
+            .deliver_extension_response(&lease, typed_extension_reply().into(), None)
             .unwrap_err()
             .code,
         ErrorCode::Stopping
@@ -236,7 +240,7 @@ fn extension_transport_checks_status_and_deadline_inside_actual_admission_lock()
     let deadline = std::time::Instant::now() + Duration::from_millis(2);
     assert_eq!(
         h.service
-            .deliver_extension_response(&lease, typed_extension_reply(), Some(deadline))
+            .deliver_extension_response(&lease, typed_extension_reply().into(), Some(deadline))
             .unwrap_err()
             .code,
         ErrorCode::DeadlineExceeded
@@ -273,7 +277,7 @@ fn extension_transport_checks_status_and_deadline_inside_actual_admission_lock()
         runtime.lock().unwrap().send_error = Some(error);
         assert_eq!(
             h.service
-                .deliver_extension_response(&lease, typed_extension_reply(), None)
+                .deliver_extension_response(&lease, typed_extension_reply().into(), None)
                 .unwrap_err()
                 .code,
             expected
@@ -289,7 +293,7 @@ fn extension_transport_checks_status_and_deadline_inside_actual_admission_lock()
     .join();
     assert_eq!(
         h.service
-            .deliver_extension_response(&lease, typed_extension_reply(), None)
+            .deliver_extension_response(&lease, typed_extension_reply().into(), None)
             .unwrap_err()
             .code,
         ErrorCode::WorkerFailed
@@ -312,7 +316,7 @@ fn extension_transport_refuses_authoritative_idle_release_start_queue_and_close_
     assert_eq!(idle[0].generation, generation);
     assert_eq!(
         h.service
-            .deliver_extension_response(&lease, typed_extension_reply(), None)
+            .deliver_extension_response(&lease, typed_extension_reply().into(), None)
             .unwrap_err()
             .code,
         ErrorCode::Stopping
@@ -324,7 +328,7 @@ fn extension_transport_refuses_authoritative_idle_release_start_queue_and_close_
     h.service.sessions.get_mut(&id).unwrap().host.start_token = Some(55);
     assert_eq!(
         h.service
-            .deliver_extension_response(&lease, typed_extension_reply(), None)
+            .deliver_extension_response(&lease, typed_extension_reply().into(), None)
             .unwrap_err()
             .code,
         ErrorCode::Starting
@@ -335,7 +339,7 @@ fn extension_transport_refuses_authoritative_idle_release_start_queue_and_close_
     h.service.send_queue_phase(&lease, false, deadline).unwrap();
     assert_eq!(
         h.service
-            .deliver_extension_response(&lease, typed_extension_reply(), None)
+            .deliver_extension_response(&lease, typed_extension_reply().into(), None)
             .unwrap_err()
             .code,
         ErrorCode::Busy
@@ -343,7 +347,7 @@ fn extension_transport_refuses_authoritative_idle_release_start_queue_and_close_
     h.service.close_session(&id, Some(generation));
     assert_eq!(
         h.service
-            .deliver_extension_response(&lease, typed_extension_reply(), None)
+            .deliver_extension_response(&lease, typed_extension_reply().into(), None)
             .unwrap_err()
             .code,
         ErrorCode::Stopping
@@ -395,7 +399,13 @@ fn queue_control_transport_owns_exact_receipts_deadline_and_idle_protection() {
     );
     assert_eq!(
         h.service
-            .send_command(&id, serde_json::json!({"type":"prompt","message":"new"}))
+            .send_command(
+                &id,
+                crate::pi::agent::runtime::intent_from_command(
+                    serde_json::json!({"type":"prompt","message":"new"})
+                )
+                .unwrap()
+            )
             .unwrap_err(),
         ExecutionFeedback::Busy
     );
@@ -481,13 +491,13 @@ fn queue_control_transport_rechecks_actual_generation_and_refusal_inserts_no_rec
     let replacement = runtime
         .lock()
         .unwrap()
-        .start_selected(
-            id.clone(),
-            h._root.path(),
-            h._root.path(),
-            None,
-            &RecordedSelection::default(),
-        )
+        .start(minipi_agent::AgentLaunchRequest {
+            session: id.clone(),
+            workspace: h._root.path().to_path_buf(),
+            storage_root: Some(h._root.path().to_path_buf()),
+            resume: None,
+            selection: RecordedSelection::default(),
+        })
         .unwrap();
     assert_ne!(replacement, generation);
     assert_eq!(
@@ -742,7 +752,7 @@ fn held_prompt_versions_block_start_attachment_and_flush_until_authorized() {
     assert!(h.service.delivered_prompt(&id).is_none());
     h.service.authorize_prompt(&id, first);
     let selection = RecordedSelection {
-        thinking: Some(crate::pi::protocol::ThinkingLevel::High),
+        thinking: Some(minipi_agent::ThinkingLevel::High),
         ..Default::default()
     };
     assert_eq!(
@@ -786,14 +796,21 @@ fn held_prompt_versions_block_start_attachment_and_flush_until_authorized() {
 fn selected_start_retry_keeps_exact_parameters_across_contention_and_duplicate_requests() {
     let mut harness = Harness::new();
     let id = SessionId::new("selected-retry");
-    harness.open(&id.0);
+    let native = minipi_agent::NativeSessionRef::opaque("memory", "exact/雪/thread:1");
+    harness
+        .service
+        .open_with_native(workspace_key(), summary(&id.0), Some(native.clone()));
     let selection = RecordedSelection {
-        model: Some(crate::pi::protocol::ModelIdentity {
+        model: Some(minipi_agent::ModelIdentity {
             provider: "provider with spaces".into(),
             id: "model/one".into(),
         }),
-        thinking: Some(crate::pi::protocol::ThinkingLevel::High),
-        ..Default::default()
+        thinking: Some(minipi_agent::ThinkingLevel::High),
+        preceding_model_change: Some(minipi_agent::ModelIdentity {
+            provider: "virtual-provider".into(),
+            id: "registered-route".into(),
+        }),
+        has_messages: true,
     };
     let runtime = harness.service.test_runtime();
     let guard = runtime.lock().unwrap();
@@ -825,8 +842,20 @@ fn selected_start_retry_keeps_exact_parameters_across_contention_and_duplicate_r
     let runtime = runtime.lock().unwrap();
     assert_eq!(runtime.start_calls, 1);
     assert_eq!(runtime.startup_selections[0].0, id);
-    assert_eq!(runtime.startup_selections[0].1.model, selection.model);
-    assert_eq!(runtime.startup_selections[0].1.thinking, selection.thinking);
+    assert_eq!(
+        runtime.startup_selections[0].1, selection,
+        "startup must retain virtual routing provenance and continuation facts"
+    );
+    assert_eq!(
+        runtime.launches,
+        [minipi_agent::AgentLaunchRequest {
+            session: id.clone(),
+            workspace: summary(&id.0).workspace_root,
+            storage_root: Some(harness._root.path().to_path_buf()),
+            resume: Some(native),
+            selection,
+        }]
+    );
     assert!(
         harness
             .service
@@ -884,6 +913,7 @@ struct FakeRuntime {
     next_generation: u64,
     start_calls: usize,
     startup_selections: Vec<(SessionId, RecordedSelection)>,
+    launches: Vec<minipi_agent::AgentLaunchRequest>,
     start_error: Option<String>,
     stop_outcome: Option<RuntimeStopOutcome>,
     stop_calls: Vec<(SessionId, u64)>,
@@ -894,6 +924,9 @@ struct FakeRuntime {
     extension_status_delay: Duration,
     distinct_command_ids: bool,
     ordinary_commands: Vec<serde_json::Value>,
+    custody_unavailable: bool,
+    custody_refused: bool,
+    custody_releases: Vec<(SessionId, u64)>,
 }
 
 impl FakeRuntime {
@@ -908,11 +941,27 @@ impl FakeRuntime {
     }
 }
 
-impl super::RuntimeAdapter for FakeRuntime {
-    fn reserve_queue_response_custody(&mut self, id: &SessionId, generation: u64) -> bool {
+impl minipi_agent::QueueCustody for FakeRuntime {
+    fn reserve(&mut self, id: &SessionId, generation: u64) -> bool {
         // poll_batches is retained independently of running/reserved maps and
         // is delivered unchanged after stop. This opt-in supplies no barrier.
-        self.running.get(id) == Some(&generation)
+        !self.custody_refused && self.running.get(id) == Some(&generation)
+    }
+    fn drained(&mut self, _: &SessionId, _: u64) -> bool {
+        false // This fixture supplies no physical producer join/drain proof.
+    }
+    fn release(&mut self, id: &SessionId, generation: u64) {
+        self.custody_releases.push((id.clone(), generation));
+    }
+}
+
+impl super::RuntimeAdapter for FakeRuntime {
+    fn queue_custody(&mut self) -> Option<&mut dyn minipi_agent::QueueCustody> {
+        if self.custody_unavailable {
+            None
+        } else {
+            Some(self)
+        }
     }
     fn set_event_ready_wake(&mut self, wake: Option<EventReadyWake>) {
         self.event_ready_wake = wake;
@@ -935,49 +984,57 @@ impl super::RuntimeAdapter for FakeRuntime {
         }
     }
 
-    fn start_selected(
+    fn start(
         &mut self,
-        session_id: SessionId,
-        _workspace: &Path,
-        _session_root: &Path,
-        _session_file: Option<&Path>,
-        selection: &RecordedSelection,
-    ) -> anyhow::Result<u64> {
-        self.start_calls += 1;
-        self.startup_selections
-            .push((session_id.clone(), selection.clone()));
-        if let Some(error) = &self.start_error {
-            return Err(anyhow::anyhow!(error.clone()));
-        }
-        if let Some(generation) = self.reserved.get(&session_id) {
-            return Err(anyhow::anyhow!(
-                "session {session_id} is still stopping generation {generation}"
-            ));
-        }
-        if let Some(generation) = self.running.get(&session_id) {
-            return Ok(*generation);
-        }
-        self.next_generation += 1;
-        self.running.insert(session_id, self.next_generation);
-        Ok(self.next_generation)
+        request: minipi_agent::AgentLaunchRequest,
+    ) -> Result<u64, minipi_agent::AgentStartError> {
+        self.launches.push(request.clone());
+        let session_id = request.session;
+        let selection = &request.selection;
+        (|| -> anyhow::Result<u64> {
+            self.start_calls += 1;
+            self.startup_selections
+                .push((session_id.clone(), selection.clone()));
+            if let Some(error) = &self.start_error {
+                return Err(anyhow::anyhow!(error.clone()));
+            }
+            if let Some(generation) = self.reserved.get(&session_id) {
+                return Err(anyhow::anyhow!(
+                    "session {session_id} is still stopping generation {generation}"
+                ));
+            }
+            if let Some(generation) = self.running.get(&session_id) {
+                return Ok(*generation);
+            }
+            self.next_generation += 1;
+            self.running.insert(session_id, self.next_generation);
+            Ok(self.next_generation)
+        })()
+        .map_err(|error| minipi_agent::AgentStartError::Transport {
+            detail: error.to_string(),
+            phase: "unknown",
+            reason: "unknown",
+        })
     }
 
-    fn send_command(
+    fn send(
         &mut self,
         _session_id: &SessionId,
-        command: serde_json::Value,
-    ) -> Result<String, RuntimeCommandError> {
+        command: minipi_agent::SessionIntent,
+    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
+        let command = crate::pi::agent::runtime::encode_intent(command)?;
+
         if let Some(error) = self.send_error.clone() {
             return Err(error);
         }
         self.ordinary_commands.push(command);
         if self.distinct_command_ids {
-            Ok(format!(
+            Ok(minipi_agent::Receipt::new(format!(
                 "extension-control-{}",
                 self.ordinary_commands.len()
-            ))
+            )))
         } else {
-            Ok("fake-request".to_owned())
+            Ok(minipi_agent::Receipt::new("fake-request".to_owned()))
         }
     }
 
@@ -1004,8 +1061,10 @@ impl super::RuntimeAdapter for FakeRuntime {
     fn extension_response_typed(
         &mut self,
         session_id: &SessionId,
-        response: crate::pi::protocol::ExtensionUiResponse,
+        response: minipi_agent::ExtensionReply,
     ) -> Result<(), RuntimeCommandError> {
+        let response: crate::pi::protocol::ExtensionUiResponse = response.into();
+
         if let Some(error) = self.send_error.clone() {
             return Err(error);
         }
@@ -1014,11 +1073,14 @@ impl super::RuntimeAdapter for FakeRuntime {
         Ok(())
     }
 
-    fn poll(&mut self) -> Vec<RuntimeEvent> {
-        self.poll_batches
-            .pop_front()
-            .map(|batch| batch.into_iter().collect())
-            .unwrap_or_default()
+    fn poll(&mut self) -> Vec<crate::runtime::RuntimeEvent> {
+        let events: Vec<crate::pi::runtime::RuntimeEvent> = {
+            self.poll_batches
+                .pop_front()
+                .map(|batch| batch.into_iter().collect())
+                .unwrap_or_default()
+        };
+        events.into_iter().map(Into::into).collect()
     }
 }
 
@@ -1064,7 +1126,7 @@ impl Harness {
     }
 
     fn open(&mut self, id: &str) {
-        self.service.open(workspace_key(), summary(id));
+        self.service.open(workspace_key(), summary(id)).unwrap();
     }
 
     /// Requests a start and runs queued worker jobs until a generation attaches.
@@ -1419,12 +1481,12 @@ fn stale_generation_events_are_rejected() {
     let generation = harness.run_start(&id);
     let stale = response(&id, generation + 1, "late");
     assert_eq!(
-        harness.service.route_event(stale),
+        harness.service.route_event((stale).into()),
         RoutedExecutionEvent::Rejected
     );
     let live = response(&id, generation, "live");
     assert!(matches!(
-        harness.service.route_event(live),
+        harness.service.route_event((live).into()),
         RoutedExecutionEvent::Delivered(_)
     ));
 }
@@ -1440,7 +1502,7 @@ fn exit_releases_only_its_exact_generation() {
     let exit = exited(&id, generation);
     let observation = exit.observation.clone();
     assert_eq!(
-        harness.service.route_event(exit),
+        harness.service.route_event((exit).into()),
         RoutedExecutionEvent::Released {
             observation,
             code: Some(0),
@@ -1451,7 +1513,9 @@ fn exit_releases_only_its_exact_generation() {
     assert_eq!(harness.service.generation(&id), None);
     // A late exit for the released generation is a rejection, not a re-release.
     assert_eq!(
-        harness.service.route_event(exited(&id, generation)),
+        harness
+            .service
+            .route_event((exited(&id, generation)).into()),
         RoutedExecutionEvent::Rejected
     );
 }
@@ -1464,18 +1528,19 @@ fn quarantined_generation_rejects_data_but_preserves_exact_exit_delivery() {
     let generation = h.run_start(&id);
     h.service.quarantine(&id, generation);
     assert_eq!(
-        h.service.route_event(response(&id, generation, "blocked")),
+        h.service
+            .route_event((response(&id, generation, "blocked")).into()),
         RoutedExecutionEvent::Rejected
     );
     assert_eq!(
-        h.service.route_event(exited(&id, generation + 1)),
+        h.service.route_event((exited(&id, generation + 1)).into()),
         RoutedExecutionEvent::Rejected
     );
     assert_eq!(h.service.generation(&id), Some(generation));
     let exit = exited(&id, generation);
     let observation = exit.observation.clone();
     assert_eq!(
-        h.service.route_event(exit),
+        h.service.route_event((exit).into()),
         RoutedExecutionEvent::Released {
             observation,
             code: Some(0),
@@ -1485,7 +1550,7 @@ fn quarantined_generation_rejects_data_but_preserves_exact_exit_delivery() {
     );
     assert_eq!(h.service.generation(&id), None);
     assert_eq!(
-        h.service.route_event(exited(&id, generation)),
+        h.service.route_event((exited(&id, generation)).into()),
         RoutedExecutionEvent::Rejected
     );
 }
@@ -1657,7 +1722,10 @@ fn refused_command_registers_no_receipt() {
     });
     let command = serde_json::json!({"type": "prompt", "message": "hi"});
     assert_eq!(
-        harness.service.send_command(&id, command),
+        harness.service.send_command(
+            &id,
+            crate::pi::agent::runtime::intent_from_command(command).unwrap()
+        ),
         Err(ExecutionFeedback::Backpressure)
     );
     assert_eq!(
@@ -1678,7 +1746,10 @@ fn accepted_command_registers_exactly_one_receipt() {
     let command = serde_json::json!({"type": "get_entries", "since": "leaf"});
     let request = harness
         .service
-        .send_command(&id, command)
+        .send_command(
+            &id,
+            crate::pi::agent::runtime::intent_from_command(command).unwrap(),
+        )
         .expect("command accepted");
     let pending = harness
         .service
@@ -1807,10 +1878,10 @@ mod unsubmitted_exact_stop {
                 workspace: workspace.clone(),
                 capabilities: crate::app::desktop_capabilities(),
                 offline_reader: Arc::new(|_| {
-                    Ok(crate::pi::offline::OfflineSettings {
+                    Ok(minipi_agent::ModelCatalog {
                         models: vec![],
                         capabilities: vec![],
-                        default: crate::pi::offline::OfflineDefault {
+                        default: minipi_agent::ModelDefaults {
                             model: None,
                             thinking: None,
                         },
@@ -2117,7 +2188,7 @@ mod unsubmitted_exact_stop {
                 h.service.sessions.get_mut(&id).unwrap().generation = Some(generation + 1);
             } else {
                 h.service.runtime.lock().unwrap().stop_outcome =
-                    Some(crate::pi::runtime::RuntimeStopOutcome::Stopped {
+                    Some(crate::runtime::RuntimeStopOutcome::Stopped {
                         session_id: SessionId::new("foreign-completion"),
                         generation,
                         code: Some(0),
@@ -2236,7 +2307,11 @@ fn logging_owner_queue_attempt() -> bool {
     let id = SessionId::new("PRIVATE_QUEUE_SESSION_SENTINEL");
     let generation = h.run_start(&id);
     h.service
-        .send_command(&id, serde_json::json!({"type":"get_state"}))
+        .send_command(
+            &id,
+            crate::pi::agent::runtime::intent_from_command(serde_json::json!({"type":"get_state"}))
+                .unwrap(),
+        )
         .unwrap();
     let logs = tempfile::tempdir().unwrap();
     let guard = minipi_logging::start(
@@ -2419,11 +2494,11 @@ fn logged_start_attempt_fields_come_from_actual_original_selection_without_extra
     h.open("PRIVATE_START_FLAGS");
     let id = SessionId::new("PRIVATE_START_FLAGS");
     let selection = RecordedSelection {
-        model: Some(crate::pi::protocol::ModelIdentity {
+        model: Some(minipi_agent::ModelIdentity {
             provider: "PRIVATE_PROVIDER".into(),
             id: "PRIVATE_MODEL".into(),
         }),
-        thinking: Some(crate::pi::protocol::ThinkingLevel::High),
+        thinking: Some(minipi_agent::ThinkingLevel::High),
         ..Default::default()
     };
     h.service.ensure_runtime(&id, selection.clone()).unwrap();

@@ -223,7 +223,11 @@ done
     worker
         .state
         .runtime
-        .send_command(&key.session, serde_json::json!({"type":"abort"}))
+        .send_command(
+            &key.session,
+            crate::pi::agent::runtime::intent_from_command(serde_json::json!({"type":"abort"}))
+                .unwrap(),
+        )
         .unwrap();
     while !worker.state.sessions[&key.session].has_observed_parent_settlement() {
         h.run_jobs();
@@ -246,7 +250,7 @@ done
             .lock()
             .unwrap()
             .stop(&key.session, Duration::from_secs(1)),
-        RuntimeStopOutcome::Stopped { .. }
+        crate::pi::runtime::RuntimeStopOutcome::Stopped { .. }
     ));
     assert_eq!(logger.health().invalid_fields(), 0);
     assert!(guard.shutdown(Duration::from_millis(500)).is_completed());

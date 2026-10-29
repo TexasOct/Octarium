@@ -40,10 +40,13 @@ fn provider_errors_are_directly_visible_and_copy_exactly_in_live_and_saved_strea
                     HistoryApplyMode::Full,
                 );
             } else {
-                resource.apply_pi_event(PiEvent::MessageEnd {
-                    message: normalize_message(raw),
-                });
-                resource.apply_pi_event(PiEvent::AgentSettled);
+                resource.apply_session_event(
+                    (PiEvent::MessageEnd {
+                        message: normalize_message(raw),
+                    })
+                    .into(),
+                );
+                resource.apply_session_event((PiEvent::AgentSettled).into());
             }
         }
         presentation_source.publish(&resource, cx);
@@ -95,12 +98,15 @@ fn provider_error_without_details_has_a_localized_visible_fallback(cx: &mut Test
     let (_root, mut presentation_source, resource, panel, cx) = super::setup_with_source(cx, 0);
     {
         let resource = &mut presentation_source.resource;
-        resource.apply_pi_event(PiEvent::MessageEnd {
-            message: normalize_message(
-                json!({"role":"assistant","content":[],"stopReason":"error"}),
-            ),
-        });
-        resource.apply_pi_event(PiEvent::AgentSettled);
+        resource.apply_session_event(
+            (PiEvent::MessageEnd {
+                message: normalize_message(
+                    json!({"role":"assistant","content":[],"stopReason":"error"}),
+                ),
+            })
+            .into(),
+        );
+        resource.apply_session_event((PiEvent::AgentSettled).into());
     }
     presentation_source.publish(&resource, cx);
     activate(&panel, true, cx);
@@ -132,18 +138,22 @@ fn provider_error_without_details_has_a_localized_visible_fallback(cx: &mut Test
 fn provider_error_keeps_model_picker_usable_after_settlement(cx: &mut TestAppContext) {
     use serde_json::json;
 
-    use crate::pi::protocol::{PiEvent, decode_model, normalize_message};
+    use super::decode_agent_model as decode_model;
+    use crate::pi::protocol::{PiEvent, normalize_message};
     let (_root, mut presentation_source, resource, panel, cx) = super::setup_with_source(cx, 0);
     let model =
         decode_model(json!({"provider":"p","id":"b","name":"Model B","reasoning":true})).unwrap();
     {
         let resource = &mut presentation_source.resource;
         resource.settings.models = vec![model.clone()];
-        resource.apply_pi_event(PiEvent::MessageEnd {
-            message: normalize_message(json!({
+        resource.apply_session_event(
+            (PiEvent::MessageEnd {
+                message: normalize_message(json!({
             "role":"assistant","content":[],"stopReason":"error","errorMessage":"stream failed"})),
-        });
-        resource.apply_pi_event(PiEvent::AgentSettled);
+            })
+            .into(),
+        );
+        resource.apply_session_event((PiEvent::AgentSettled).into());
     }
     presentation_source.publish(&resource, cx);
     let intents = Rc::new(RefCell::new(Vec::new()));

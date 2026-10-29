@@ -9,8 +9,8 @@ use std::{
 
 use super::*;
 use crate::pi::{
-    protocol::{DecodedRecord, decode_record},
-    runtime::RuntimeEventKind,
+    protocol::decode_record,
+    runtime::{RuntimeEvent, RuntimeEventKind},
 };
 
 #[derive(Default)]
@@ -28,8 +28,8 @@ struct Trace {
 }
 
 struct Recording(Arc<Mutex<Trace>>);
-impl RuntimeAdapter for Recording {
-    fn reserve_queue_response_custody(&mut self, id: &SessionId, generation: u64) -> bool {
+impl minipi_agent::QueueCustody for Recording {
+    fn reserve(&mut self, id: &SessionId, generation: u64) -> bool {
         let mut trace = self.0.lock().unwrap();
         trace.reservations.push((id.clone(), generation));
         if trace.generation != Some(generation) {
@@ -38,12 +38,12 @@ impl RuntimeAdapter for Recording {
         *trace.pins.entry((id.clone(), generation)).or_default() += 1;
         true
     }
-    fn queue_responses_drained(&self, id: &SessionId, generation: u64) -> bool {
+    fn drained(&mut self, id: &SessionId, generation: u64) -> bool {
         let mut trace = self.0.lock().unwrap();
         trace.queries.push((id.clone(), generation));
         trace.barriers.contains(&(id.clone(), generation))
     }
-    fn release_queue_response_custody(&mut self, id: &SessionId, generation: u64) {
+    fn release(&mut self, id: &SessionId, generation: u64) {
         let mut trace = self.0.lock().unwrap();
         trace.releases.push((id.clone(), generation));
         let key = (id.clone(), generation);
@@ -54,6 +54,12 @@ impl RuntimeAdapter for Recording {
             }
         }
     }
+}
+
+impl RuntimeAdapter for Recording {
+    fn queue_custody(&mut self) -> Option<&mut dyn minipi_agent::QueueCustody> {
+        Some(self)
+    }
     fn status(&self, _: &SessionId) -> RuntimeStatus {
         self.0
             .lock()
@@ -63,25 +69,23 @@ impl RuntimeAdapter for Recording {
                 RuntimeStatus::Running { generation }
             })
     }
-    fn start_selected(
+    fn start(
         &mut self,
-        _: SessionId,
-        _: &Path,
-        _: &Path,
-        _: Option<&Path>,
-        _: &RecordedSelection,
-    ) -> anyhow::Result<u64> {
+        _request: minipi_agent::AgentLaunchRequest,
+    ) -> Result<u64, minipi_agent::AgentStartError> {
         let mut trace = self.0.lock().unwrap();
         trace.starts += 1;
         let generation = trace.starts;
         trace.generation = Some(generation);
         Ok(generation)
     }
-    fn send_command(
+    fn send(
         &mut self,
         id: &SessionId,
-        command: serde_json::Value,
-    ) -> Result<String, RuntimeCommandError> {
+        command: minipi_agent::SessionIntent,
+    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
+        let command = crate::pi::agent::runtime::encode_intent(command)?;
+
         let mut trace = self.0.lock().unwrap();
         let generation = trace.generation.expect("started recording source");
         assert!(
@@ -96,12 +100,12 @@ impl RuntimeAdapter for Recording {
         trace.effects.push((id.clone(), generation, issued.clone()));
         trace.frames.push_back(RuntimeEvent { observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
 session_id: id.clone(), generation, kind: RuntimeEventKind::Record(decode_record(serde_json::json!({"type":"response","id":issued,"command":command["type"],"success":true,"data":{"steering":[],"followUp":[]}}))) });
-        Ok(issued)
+        Ok(minipi_agent::Receipt::new(issued))
     }
     fn extension_response_typed(
         &mut self,
         _: &SessionId,
-        _: ExtensionUiResponse,
+        _: minipi_agent::ExtensionReply,
     ) -> Result<(), RuntimeCommandError> {
         unreachable!("not an extension control")
     }
@@ -119,8 +123,10 @@ session_id: id.clone(), generation, kind: RuntimeEventKind::Record(decode_record
             code: Some(0),
         }
     }
-    fn poll(&mut self) -> Vec<RuntimeEvent> {
-        self.0.lock().unwrap().frames.drain(..).collect()
+    fn poll(&mut self) -> Vec<crate::runtime::RuntimeEvent> {
+        let events: Vec<crate::pi::runtime::RuntimeEvent> =
+            self.0.lock().unwrap().frames.drain(..).collect();
+        events.into_iter().map(Into::into).collect()
     }
 }
 
@@ -145,25 +151,47 @@ fn scoped_boxed_and_reserved_compositions_forward_original_custody_after_claim_l
         let directory = tempfile::tempdir().unwrap();
         let id = SessionId::new("owned-source");
         let original = runtime
-            .start_selected(
-                id.clone(),
-                directory.path(),
-                directory.path(),
-                None,
-                &RecordedSelection::default(),
-            )
+            .start(minipi_agent::AgentLaunchRequest {
+                session: id.clone(),
+                workspace: directory.path().to_path_buf(),
+                storage_root: Some(directory.path().to_path_buf()),
+                resume: None,
+                selection: RecordedSelection::default(),
+            })
             .unwrap();
-        assert!(!runtime.reserve_queue_response_custody(&id, original + 1));
+        assert!(
+            !runtime
+                .queue_custody()
+                .expect("custody port")
+                .reserve(&id, original + 1)
+        );
         assert_eq!(
             trace.lock().unwrap().reservations.len(),
             if reserved { 0 } else { 1 },
             "reserved source guard precedes inner admission"
         );
         assert!(trace.lock().unwrap().pins.is_empty());
-        assert!(runtime.reserve_queue_response_custody(&id, original));
-        assert!(runtime.reserve_queue_response_custody(&id, original));
+        assert!(
+            runtime
+                .queue_custody()
+                .expect("custody port")
+                .reserve(&id, original)
+        );
+        assert!(
+            runtime
+                .queue_custody()
+                .expect("custody port")
+                .reserve(&id, original)
+        );
         let request = runtime
-            .send_command(&id, serde_json::json!({"type":"clear_queue"}))
+            .send(
+                &id,
+                crate::pi::agent::runtime::intent_from_command(
+                    serde_json::json!({"type":"clear_queue"}),
+                )
+                .unwrap(),
+            )
+            .map(|receipt| receipt.0)
             .unwrap();
         assert_eq!(
             trace.lock().unwrap().effects,
@@ -172,46 +200,84 @@ fn scoped_boxed_and_reserved_compositions_forward_original_custody_after_claim_l
         runtime.stop(&id, Duration::ZERO);
         if reserved {
             let before = trace.lock().unwrap().reservations.len();
-            assert!(!runtime.reserve_queue_response_custody(&id, original));
+            assert!(
+                !runtime
+                    .queue_custody()
+                    .expect("custody port")
+                    .reserve(&id, original)
+            );
             assert_eq!(trace.lock().unwrap().reservations.len(), before);
             assert!(
                 runtime
-                    .send_command(&id, serde_json::json!({"type":"clear_queue"}))
+                    .send(
+                        &id,
+                        crate::pi::agent::runtime::intent_from_command(
+                            serde_json::json!({"type":"clear_queue"})
+                        )
+                        .unwrap()
+                    )
+                    .map(|receipt| receipt.0)
                     .is_err()
             );
             assert_eq!(trace.lock().unwrap().effects.len(), 1);
         }
         // ReservedRuntime has released its execution claim; source custody is
         // still independently reachable and neither status nor claim loss is a barrier.
-        assert!(!runtime.queue_responses_drained(&id, original));
-        runtime.release_queue_response_custody(&id, original);
+        assert!(
+            !runtime
+                .queue_custody()
+                .expect("custody port")
+                .drained(&id, original)
+        );
+        runtime
+            .queue_custody()
+            .expect("custody port")
+            .release(&id, original);
         assert_eq!(trace.lock().unwrap().pins[&(id.clone(), original)], 1);
         let replacement = runtime
-            .start_selected(
-                id.clone(),
-                directory.path(),
-                directory.path(),
-                None,
-                &RecordedSelection::default(),
-            )
+            .start(minipi_agent::AgentLaunchRequest {
+                session: id.clone(),
+                workspace: directory.path().to_path_buf(),
+                storage_root: Some(directory.path().to_path_buf()),
+                resume: None,
+                selection: RecordedSelection::default(),
+            })
             .unwrap();
         assert_ne!(replacement, original);
         let frames = runtime.poll();
         assert_eq!(frames.len(), 1);
         assert_eq!(frames[0].generation, original);
         assert!(
-            matches!(&frames[0].kind, RuntimeEventKind::Record(DecodedRecord::Response(response)) if response.id.as_deref() == Some(request.as_str()) && response.command.as_deref() == Some("clear_queue"))
+            matches!(&frames[0].kind, crate::runtime::RuntimeEventKind::Response(response) if response.id.as_deref() == Some(request.as_str()) && response.command.as_deref() == Some("clear_queue"))
         );
-        assert!(!runtime.queue_responses_drained(&id, original));
+        assert!(
+            !runtime
+                .queue_custody()
+                .expect("custody port")
+                .drained(&id, original)
+        );
         // An explicitly supplied boundary answer, not a native completion.
         trace
             .lock()
             .unwrap()
             .barriers
             .insert((id.clone(), original));
-        assert!(runtime.queue_responses_drained(&id, original));
-        assert!(!runtime.queue_responses_drained(&id, replacement));
-        runtime.release_queue_response_custody(&id, original);
+        assert!(
+            runtime
+                .queue_custody()
+                .expect("custody port")
+                .drained(&id, original)
+        );
+        assert!(
+            !runtime
+                .queue_custody()
+                .expect("custody port")
+                .drained(&id, replacement)
+        );
+        runtime
+            .queue_custody()
+            .expect("custody port")
+            .release(&id, original);
         let trace = trace.lock().unwrap();
         assert!(trace.pins.is_empty());
         assert_eq!(
@@ -227,47 +293,64 @@ impl RuntimeAdapter for Unsupported {
     fn status(&self, _: &SessionId) -> RuntimeStatus {
         unreachable!("no status evidence in this default-method control")
     }
-    fn start_selected(
+    fn start(
         &mut self,
-        _: SessionId,
-        _: &Path,
-        _: &Path,
-        _: Option<&Path>,
-        _: &RecordedSelection,
-    ) -> anyhow::Result<u64> {
+        _request: minipi_agent::AgentLaunchRequest,
+    ) -> Result<u64, minipi_agent::AgentStartError> {
         unreachable!("no physical source")
     }
-    fn send_command(
+    fn send(
         &mut self,
         _: &SessionId,
-        _: serde_json::Value,
-    ) -> Result<String, RuntimeCommandError> {
+        _: minipi_agent::SessionIntent,
+    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
         unreachable!("custody must refuse before a send")
     }
     fn extension_response_typed(
         &mut self,
         _: &SessionId,
-        _: ExtensionUiResponse,
+        _: minipi_agent::ExtensionReply,
     ) -> Result<(), RuntimeCommandError> {
         unreachable!()
     }
     fn stop(&mut self, _: &SessionId, _: Duration) -> RuntimeStopOutcome {
         unreachable!()
     }
-    fn poll(&mut self) -> Vec<RuntimeEvent> {
+    fn poll(&mut self) -> Vec<crate::runtime::RuntimeEvent> {
         unreachable!()
     }
 }
 
 #[test]
-fn boxed_unsupported_adapter_cannot_claim_custody_or_a_drain_barrier() {
-    let policy =
-        RuntimeDependencies::new(|| Box::new(Unsupported), Arc::new(|_| Err("unused".into())));
-    let mut runtime = policy.runtime();
-    let id = SessionId::new("unowned-source");
-    assert!(!runtime.reserve_queue_response_custody(&id, 1));
-    assert!(!runtime.queue_responses_drained(&id, 1));
-    runtime.release_queue_response_custody(&id, 1);
+fn boxed_and_reserved_unsupported_adapter_cannot_claim_custody_or_a_drain_barrier() {
+    for reserved in [false, true] {
+        let mut policy =
+            RuntimeDependencies::new(|| Box::new(Unsupported), Arc::new(|_| Err("unused".into())));
+        if reserved {
+            policy =
+                policy.with_reservations(super::super::execution::ExecutionReservations::default());
+        }
+        let service = crate::backend::try_allocate_service_id(
+            minipi_api::BackendId::parse("absent-custody").unwrap(),
+        )
+        .unwrap();
+        let mut runtime = policy.scoped_runtime(service);
+        let id = SessionId::new("unowned-source");
+        assert!(runtime.queue_custody().is_none());
+        assert!(
+            !runtime
+                .queue_custody()
+                .is_some_and(|port| port.reserve(&id, 1))
+        );
+        assert!(
+            !runtime
+                .queue_custody()
+                .is_some_and(|port| port.drained(&id, 1))
+        );
+        if let Some(port) = runtime.queue_custody() {
+            port.release(&id, 1);
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -286,7 +369,7 @@ fn native_supervisor_compositions_forward_custody_reservation_drain_and_release(
         .unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         let mut policy = RuntimeDependencies::new(
-            move || Box::new(RuntimeSupervisor::new(script.clone())),
+            move || Box::new(crate::pi::runtime::RuntimeSupervisor::new(script.clone())),
             Arc::new(|_| Err("unused offline reader".into())),
         );
         if reserved {
@@ -300,18 +383,30 @@ fn native_supervisor_compositions_forward_custody_reservation_drain_and_release(
         let mut runtime = policy.scoped_runtime(service);
         let id = SessionId::new("native-custody");
         let generation = runtime
-            .start_selected(
-                id.clone(),
-                directory.path(),
-                directory.path(),
-                None,
-                &RecordedSelection::default(),
-            )
+            .start(minipi_agent::AgentLaunchRequest {
+                session: id.clone(),
+                workspace: directory.path().to_path_buf(),
+                storage_root: Some(directory.path().to_path_buf()),
+                resume: None,
+                selection: RecordedSelection::default(),
+            })
             .unwrap();
-        let wrong_generation = runtime.reserve_queue_response_custody(&id, generation + 1);
-        let first = runtime.reserve_queue_response_custody(&id, generation);
-        let second = runtime.reserve_queue_response_custody(&id, generation);
-        let live_drained = runtime.queue_responses_drained(&id, generation);
+        let wrong_generation = runtime
+            .queue_custody()
+            .expect("custody port")
+            .reserve(&id, generation + 1);
+        let first = runtime
+            .queue_custody()
+            .expect("custody port")
+            .reserve(&id, generation);
+        let second = runtime
+            .queue_custody()
+            .expect("custody port")
+            .reserve(&id, generation);
+        let live_drained = runtime
+            .queue_custody()
+            .expect("custody port")
+            .drained(&id, generation);
         // Always settle the child before an assertion, including the red run.
         let outcome = runtime.stop(&id, Duration::from_secs(2));
         assert!(!wrong_generation);
@@ -323,24 +418,352 @@ fn native_supervisor_compositions_forward_custody_reservation_drain_and_release(
         assert!(matches!(outcome, RuntimeStopOutcome::Stopped { .. }));
 
         let deadline = Instant::now() + Duration::from_secs(2);
-        while !runtime.queue_responses_drained(&id, generation) && Instant::now() < deadline {
+        while !runtime
+            .queue_custody()
+            .expect("custody port")
+            .drained(&id, generation)
+            && Instant::now() < deadline
+        {
             runtime.poll();
             std::thread::yield_now();
         }
         assert!(
-            runtime.queue_responses_drained(&id, generation),
+            runtime
+                .queue_custody()
+                .expect("custody port")
+                .drained(&id, generation),
             "native drain barrier must cross the adapter"
         );
-        assert!(!runtime.queue_responses_drained(&id, generation + 1));
-        runtime.release_queue_response_custody(&id, generation);
         assert!(
-            runtime.queue_responses_drained(&id, generation),
+            !runtime
+                .queue_custody()
+                .expect("custody port")
+                .drained(&id, generation + 1)
+        );
+        runtime
+            .queue_custody()
+            .expect("custody port")
+            .release(&id, generation);
+        assert!(
+            runtime
+                .queue_custody()
+                .expect("custody port")
+                .drained(&id, generation),
             "one original pin remains"
         );
-        runtime.release_queue_response_custody(&id, generation);
+        runtime
+            .queue_custody()
+            .expect("custody port")
+            .release(&id, generation);
         assert!(
-            !runtime.queue_responses_drained(&id, generation),
+            !runtime
+                .queue_custody()
+                .expect("custody port")
+                .drained(&id, generation),
             "last release removes the native custody entry"
+        );
+    }
+}
+
+// Intentionally has no Pi codec, file layout or legacy hooks. This host accepts
+// its own opaque references and returns an adapter-owned receipt unchanged.
+#[derive(Default)]
+struct CanonicalTrace {
+    launches: Vec<minipi_agent::AgentLaunchRequest>,
+    intents: Vec<(SessionId, minipi_agent::SessionIntent)>,
+    replies: Vec<(SessionId, minipi_agent::ExtensionReply)>,
+    children: Vec<(SessionId, minipi_agent::SubagentAction)>,
+    child_discoveries: Vec<SessionId>,
+}
+struct CanonicalHost(Arc<Mutex<CanonicalTrace>>);
+impl RuntimeAdapter for CanonicalHost {
+    fn subagents(&mut self) -> Option<&mut dyn minipi_agent::SubagentObserver> {
+        Some(self)
+    }
+    fn status(&self, session: &SessionId) -> RuntimeStatus {
+        if self
+            .0
+            .lock()
+            .unwrap()
+            .launches
+            .iter()
+            .any(|r| &r.session == session)
+        {
+            RuntimeStatus::Running { generation: 91 }
+        } else {
+            RuntimeStatus::NotRunning
+        }
+    }
+    fn start(
+        &mut self,
+        request: minipi_agent::AgentLaunchRequest,
+    ) -> Result<u64, minipi_agent::AgentStartError> {
+        self.0.lock().unwrap().launches.push(request);
+        Ok(91)
+    }
+    fn send(
+        &mut self,
+        session: &SessionId,
+        intent: minipi_agent::SessionIntent,
+    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
+        self.0
+            .lock()
+            .unwrap()
+            .intents
+            .push((session.clone(), intent));
+        Ok(minipi_agent::Receipt::new("memory:receipt/雪/opaque"))
+    }
+    fn extension_response_typed(
+        &mut self,
+        session: &SessionId,
+        reply: minipi_agent::ExtensionReply,
+    ) -> Result<(), RuntimeCommandError> {
+        self.0
+            .lock()
+            .unwrap()
+            .replies
+            .push((session.clone(), reply));
+        Ok(())
+    }
+    fn stop(&mut self, session: &SessionId, _: Duration) -> RuntimeStopOutcome {
+        RuntimeStopOutcome::NotRunning {
+            session_id: session.clone(),
+        }
+    }
+    fn poll(&mut self) -> Vec<crate::runtime::RuntimeEvent> {
+        vec![]
+    }
+}
+
+#[test]
+fn canonical_overrides_survive_boxed_and_reserved_forwarding_without_pi_hooks() {
+    use minipi_agent::{
+        AgentLaunchRequest, ExtensionReply, NativeSessionRef, Receipt, SessionIntent,
+        intent::ExtensionAnswer,
+    };
+    for reserved in [false, true] {
+        let trace = Arc::new(Mutex::new(CanonicalTrace::default()));
+        let captured = trace.clone();
+        let mut policy = RuntimeDependencies::new(
+            move || Box::new(CanonicalHost(captured.clone())),
+            Arc::new(|_| Err("unused".into())),
+        );
+        if reserved {
+            policy =
+                policy.with_reservations(super::super::execution::ExecutionReservations::default());
+        }
+        let service = crate::backend::try_allocate_service_id(
+            minipi_api::BackendId::parse("canonical-forwarding").unwrap(),
+        )
+        .unwrap();
+        let mut host = policy.scoped_runtime(service);
+        let directory = tempfile::tempdir().unwrap();
+        let mut request =
+            AgentLaunchRequest::new(SessionId::new("memory-session"), directory.path());
+        request.resume = Some(NativeSessionRef::opaque("memory", "not/a/file:雪"));
+        request.selection = RecordedSelection {
+            model: Some(minipi_agent::ModelIdentity::new("provider", "effective")),
+            preceding_model_change: Some(minipi_agent::ModelIdentity::new("router", "virtual")),
+            thinking: Some(minipi_agent::ThinkingLevel::Unknown("future".into())),
+            has_messages: true,
+        };
+        if reserved {
+            // This fixture captures Pi's catalog policy, which refuses foreign
+            // locators before the independent canonical host receives a launch.
+            let error = host.start(request.clone()).unwrap_err();
+            assert!(
+                matches!(error, minipi_agent::AgentStartError::InvalidResume { detail } if detail.contains("unsupported"))
+            );
+            assert!(trace.lock().unwrap().launches.is_empty());
+            request.resume = None;
+            // Keep the raw captured root, including its spelling, for the host.
+            request.storage_root = Some(directory.path().join("raw/../storage"));
+        }
+        assert_eq!(host.start(request.clone()).unwrap(), 91);
+        assert_eq!(trace.lock().unwrap().launches, [request.clone()]);
+        let intent = SessionIntent::Compact {
+            instructions: Some("preserve exact intent".into()),
+        };
+        assert_eq!(
+            host.send(&request.session, intent.clone()).unwrap(),
+            Receipt::new("memory:receipt/雪/opaque")
+        );
+        let reply = ExtensionReply {
+            id: "dialog:opaque".into(),
+            answer: ExtensionAnswer::Cancelled,
+        };
+        host.extension_response_typed(&request.session, reply.clone())
+            .unwrap();
+        let trace = trace.lock().unwrap();
+        assert_eq!(trace.intents, [(request.session.clone(), intent)]);
+        assert_eq!(trace.replies, [(request.session, reply)]);
+    }
+}
+
+impl minipi_agent::SubagentObserver for CanonicalHost {
+    fn validate(&mut self, _: &minipi_agent::SubagentAction) -> Result<(), RuntimeCommandError> {
+        Ok(())
+    }
+    fn discover(
+        &mut self,
+        session: &SessionId,
+    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
+        self.0
+            .lock()
+            .unwrap()
+            .child_discoveries
+            .push(session.clone());
+        Ok(minipi_agent::Receipt::new("child:discovery"))
+    }
+    fn refresh(
+        &mut self,
+        session: &SessionId,
+    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
+        self.child_action(session, minipi_agent::SubagentAction::Refresh)
+    }
+    fn inspect(
+        &mut self,
+        session: &SessionId,
+        request: minipi_domain::session::subagents::SubagentInspectionRequest,
+    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
+        self.child_action(session, minipi_agent::SubagentAction::Inspect(request))
+    }
+    fn steer(
+        &mut self,
+        session: &SessionId,
+        request: minipi_domain::session::subagents::observation::ObservationSteerRequest,
+    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
+        self.child_action(session, minipi_agent::SubagentAction::Steer(request))
+    }
+}
+impl CanonicalHost {
+    fn child_action(
+        &mut self,
+        session: &SessionId,
+        action: minipi_agent::SubagentAction,
+    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
+        self.0
+            .lock()
+            .unwrap()
+            .children
+            .push((session.clone(), action));
+        Ok(minipi_agent::Receipt::new("child:exact-receipt"))
+    }
+}
+
+#[test]
+fn optional_child_port_composition_preserves_absence_claims_and_exact_requests() {
+    use minipi_agent::{AgentLaunchRequest, Receipt, SubagentAction};
+    use minipi_domain::session::subagents::{
+        SubagentInspectRequest, SubagentInspectionRequest,
+        observation::{
+            ObservationIdentity, ObservationInspectRequest, ObservationSteerRequest,
+            ObservationTarget,
+        },
+    };
+    for reserved in [false, true] {
+        let absent =
+            RuntimeDependencies::new(|| Box::new(Unsupported), Arc::new(|_| Err("unused".into())));
+        let absent = if reserved {
+            absent.with_reservations(super::super::execution::ExecutionReservations::default())
+        } else {
+            absent
+        };
+        let service = crate::backend::try_allocate_service_id(
+            minipi_api::BackendId::parse("absent-subagents").unwrap(),
+        )
+        .unwrap();
+        assert!(absent.scoped_runtime(service).subagents().is_none());
+        let trace = Arc::new(Mutex::new(CanonicalTrace::default()));
+        let captured = trace.clone();
+        let policy = RuntimeDependencies::new(
+            move || Box::new(CanonicalHost(captured.clone())),
+            Arc::new(|_| Err("unused".into())),
+        );
+        let policy = if reserved {
+            policy.with_reservations(super::super::execution::ExecutionReservations::default())
+        } else {
+            policy
+        };
+        let service = crate::backend::try_allocate_service_id(
+            minipi_api::BackendId::parse("child-forwarding").unwrap(),
+        )
+        .unwrap();
+        let mut host = policy.scoped_runtime(service);
+        let directory = tempfile::tempdir().unwrap();
+        let id = SessionId::new("child-owner");
+        if reserved {
+            assert!(matches!(
+                host.subagents().unwrap().refresh(&id),
+                Err(RuntimeCommandError::NotRunning { .. })
+            ));
+            assert!(trace.lock().unwrap().children.is_empty());
+        }
+        let mut launch = AgentLaunchRequest::new(id.clone(), directory.path());
+        launch.storage_root = Some(directory.path().join("sessions"));
+        host.start(launch).unwrap();
+        let target = ObservationTarget {
+            identity: ObservationIdentity {
+                owner_session_uuid: id.0.clone(),
+                provider_id: "another-agent".into(),
+                run_id: "opaque run / 雪".into(),
+                node_id: "nested:0".into(),
+            },
+            epoch: "exact-epoch".into(),
+        };
+        let legacy = SubagentInspectionRequest::Legacy(SubagentInspectRequest {
+            request_id: "legacy-original".into(),
+            async_id: "run".into(),
+            child_id: Some("step".into()),
+            lines: 8,
+        });
+        let observed = SubagentInspectionRequest::Observation(ObservationInspectRequest {
+            request_id: "observed-original".into(),
+            target: target.clone(),
+            limit: 19,
+        });
+        let probe = ObservationSteerRequest {
+            request_id: "uncertain-original".into(),
+            target,
+            message: String::new(),
+            receipt_only: true,
+        };
+        let port = host.subagents().unwrap();
+        assert_eq!(port.discover(&id).unwrap(), Receipt::new("child:discovery"));
+        assert_eq!(
+            port.inspect(&id, legacy.clone()).unwrap(),
+            Receipt::new("child:exact-receipt")
+        );
+        assert_eq!(
+            port.inspect(&id, observed.clone()).unwrap(),
+            Receipt::new("child:exact-receipt")
+        );
+        assert_eq!(
+            port.steer(&id, probe.clone()).unwrap(),
+            Receipt::new("child:exact-receipt")
+        );
+        assert_eq!(
+            port.refresh(&id).unwrap(),
+            Receipt::new("child:exact-receipt")
+        );
+        let trace = trace.lock().unwrap();
+        assert_eq!(
+            trace.child_discoveries.as_slice(),
+            std::slice::from_ref(&id)
+        );
+        assert_eq!(
+            trace.children,
+            [
+                SubagentAction::Inspect(legacy),
+                SubagentAction::Inspect(observed),
+                SubagentAction::Steer(probe),
+                SubagentAction::Refresh
+            ]
+            .map(|action| (id.clone(), action))
+        );
+        assert!(
+            trace.intents.is_empty(),
+            "active children never become parent intents"
         );
     }
 }

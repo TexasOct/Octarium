@@ -17,7 +17,7 @@ fn appended_custom_notice_is_readable_copyable_and_stable_after_history_confirma
         else {
             panic!("event")
         };
-        source.resource.apply_pi_event(*event);
+        source.resource.apply_session_event((*event).into());
     }
     source.publish(&resource, cx);
     cx.run_until_parked();

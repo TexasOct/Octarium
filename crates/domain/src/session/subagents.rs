@@ -176,9 +176,12 @@ pub enum InspectionMessageKind {
     #[serde(rename = "toolResult")]
     ToolResult,
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InspectionMessage {
+    /// Implementation-normalized evidence; never deserialized from source JSON.
+    #[serde(skip)]
+    pub normalized: Option<Box<ChildMessageEvidence>>,
     /// Original bounded message envelope, when supplied by the capture owner.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raw_message: Option<serde_json::Value>,
@@ -220,11 +223,27 @@ pub struct InspectionError {
     pub code: InspectionErrorCode,
     pub message: String,
 }
+/// Typed, bounded child message and tool execution facts from the adapter.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChildMessageEvidence {
+    pub message: super::message::NormalizedMessage,
+    pub execution: Vec<super::event::SessionEvent>,
+    pub append_message: bool,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChildHistorySource {
+    pub path: std::path::PathBuf,
+    pub session: crate::SessionId,
+}
+
 /// Original Pi JSONL records. Absence means unsupported; an empty entries array
 /// is a successful read. A bounded tail does not prove complete ancestry.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChildSessionHistory {
+    /// Validated explicit source locator; raw JSON grants no read authority.
+    #[serde(skip)]
+    pub locator: Option<ChildHistorySource>,
     pub version: u32,
     pub session_id: Option<String>,
     pub leaf_id: Option<String>,
@@ -244,7 +263,7 @@ pub struct ChildHistoryTruncated {
     pub partial_records: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubagentInspectReply {
     #[serde(default)]

@@ -30,17 +30,29 @@ fn work_time_keeps_one_start_across_turns_retries_and_compaction_until_settlemen
         (7, PiEvent::CompactionStart { raw: json!({}) }),
         (10, PiEvent::AgentEnd { will_retry: false }),
     ] {
-        session.apply_pi_event_at(event, start + Duration::from_secs(second));
+        session.apply_session_event_at((event).into(), start + Duration::from_secs(second));
         assert_eq!(session.conversation().work_started_at, Some(start));
         assert!(durations(&session).is_empty());
     }
-    session.apply_pi_event_at(PiEvent::AgentSettled, start + Duration::from_secs(1742));
+    session.apply_session_event_at(
+        (PiEvent::AgentSettled).into(),
+        start + Duration::from_secs(1742),
+    );
     assert_eq!(session.conversation().work_started_at, None);
     assert_eq!(durations(&session), vec![Duration::from_secs(1742)]);
-    session.apply_pi_event_at(PiEvent::AgentSettled, start + Duration::from_secs(1800));
+    session.apply_session_event_at(
+        (PiEvent::AgentSettled).into(),
+        start + Duration::from_secs(1800),
+    );
     assert_eq!(durations(&session).len(), 1);
-    session.apply_pi_event_at(PiEvent::AgentStart, start + Duration::from_secs(1810));
-    session.apply_pi_event_at(PiEvent::AgentSettled, start + Duration::from_secs(1815));
+    session.apply_session_event_at(
+        (PiEvent::AgentStart).into(),
+        start + Duration::from_secs(1810),
+    );
+    session.apply_session_event_at(
+        (PiEvent::AgentSettled).into(),
+        start + Duration::from_secs(1815),
+    );
     assert_eq!(
         durations(&session),
         vec![Duration::from_secs(1742), Duration::from_secs(5)]
@@ -51,7 +63,7 @@ fn work_time_keeps_one_start_across_turns_retries_and_compaction_until_settlemen
 fn work_time_pauses_for_input_and_starts_fresh_on_the_real_resume_setter() {
     let mut session = resource("waiting");
     let start = Instant::now();
-    session.apply_pi_event_at(PiEvent::AgentStart, start);
+    session.apply_session_event_at((PiEvent::AgentStart).into(), start);
     let request = crate::domain::session::message::ExtensionRequest {
         id: "input".into(),
         method: crate::domain::session::message::ExtensionMethod::Confirm,
@@ -63,8 +75,8 @@ fn work_time_pauses_for_input_and_starts_fresh_on_the_real_resume_setter() {
         timeout_ms: None,
         raw: json!({}),
     };
-    session.apply_pi_event_at(
-        PiEvent::ExtensionRequest(request),
+    session.apply_session_event_at(
+        (PiEvent::ExtensionRequest(request)).into(),
         start + Duration::from_secs(2),
     );
     assert_eq!(durations(&session), vec![Duration::from_secs(2)]);
@@ -74,7 +86,10 @@ fn work_time_pauses_for_input_and_starts_fresh_on_the_real_resume_setter() {
         .conversation()
         .work_started_at
         .expect("the admitted reply setter starts timing");
-    session.apply_pi_event_at(PiEvent::AgentSettled, resumed + Duration::from_secs(5));
+    session.apply_session_event_at(
+        (PiEvent::AgentSettled).into(),
+        resumed + Duration::from_secs(5),
+    );
     assert_eq!(
         durations(&session),
         vec![Duration::from_secs(2), Duration::from_secs(5)]
@@ -87,13 +102,13 @@ fn work_time_rejects_foreign_or_stale_starts_and_finishes_once_on_process_loss()
     session.attach_runtime(3).unwrap();
     for (id, generation) in [("other", 3), ("owner", 2)] {
         assert!(matches!(
-            session.route_runtime_event(pi_event(id, generation, PiEvent::AgentStart)),
+            session.route_runtime_event((pi_event(id, generation, PiEvent::AgentStart)).into()),
             RoutedEvent::Rejected(_)
         ));
         assert_eq!(session.conversation().work_started_at, None);
     }
-    session.apply_pi_event_at(
-        PiEvent::AgentStart,
+    session.apply_session_event_at(
+        (PiEvent::AgentStart).into(),
         Instant::now() - Duration::from_secs(10),
     );
     session.note_exit(Some(1));
@@ -108,7 +123,7 @@ fn work_time_keeps_running_until_matching_stop_ack_and_finishes_once() {
     let mut session = resource("owner");
     session.attach_runtime(3).unwrap();
     let start = Instant::now() - Duration::from_secs(10);
-    session.apply_pi_event_at(PiEvent::AgentStart, start);
+    session.apply_session_event_at((PiEvent::AgentStart).into(), start);
     let now = Instant::now();
     assert_eq!(session.request_close(now), CloseRequest::AwaitDecision);
     assert_eq!(

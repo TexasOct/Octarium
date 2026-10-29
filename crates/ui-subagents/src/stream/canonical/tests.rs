@@ -384,7 +384,7 @@ fn complete_child_replay_has_no_wire_tail_limit_and_failed_refresh_retains_rows(
         });
         assert_eq!(child.read(cx).conversation.history_entries.len(), 300);
         let mut broken = batch.clone();
-        broken.entries[1].meta.raw["id"] = json!("entry-0");
+        broken.entries[1].meta.id = Some("entry-0".into());
         child.update(cx, |view, cx| {
             view.sync(
                 "exact-child".into(),
@@ -409,7 +409,7 @@ fn bounded_tool_evidence_uses_shared_disclosure_and_copies_complete_formatted_ar
         minipi_component::selection::register(cx);
     });
     let input = " {\"path\":\"中文.rs\"} ";
-    let evidence: Vec<minipi_domain::session::subagents::InspectionMessage> = serde_json::from_value(json!([
+    let evidence: Vec<minipi_domain::session::subagents::InspectionMessage> = decode_evidence(json!([
         {"role":"assistant","kind":"text","text":"Actual assistant output"},
         {"role":"assistant","kind":"toolCall","name":"read","text":input},
         {"role":"toolResult","kind":"toolResult","name":"read","text":"original result\n".repeat(1000)}
@@ -517,7 +517,7 @@ fn child_tool_identity_matches_normal_projection(cx: &mut TestAppContext) {
             {"type":"message","id":"result","parentId":"call","message":result}
         ]}),
     );
-    let evidence: Vec<minipi_domain::session::subagents::InspectionMessage> = serde_json::from_value(json!([
+    let evidence: Vec<minipi_domain::session::subagents::InspectionMessage> = decode_evidence(json!([
         {"role":"assistant","kind":"toolCall","name":"bash","text":"{\"command\":\"printf ok\"}","toolCallId":"real-call","content":[call]},
         {"role":"toolResult","kind":"toolResult","name":"bash","text":"ok","toolCallId":"real-call","content":[{"type":"text","text":"ok"}],"isError":false,"rawMessage":result}
     ])).unwrap();
@@ -561,7 +561,7 @@ fn child_legacy_missing_identity_stays_unpaired_and_progress_is_not_success(
     cx: &mut TestAppContext,
 ) {
     let evidence: Vec<minipi_domain::session::subagents::InspectionMessage> =
-        serde_json::from_value(json!([
+        decode_evidence(json!([
             {"role":"assistant","kind":"toolCall","name":"bash","text":"{}"},
             {"role":"toolResult","kind":"toolResult","name":"bash","text":"ok"}
         ]))
@@ -592,7 +592,7 @@ fn child_legacy_missing_identity_stays_unpaired_and_progress_is_not_success(
             }
         }
     });
-    let progress = serde_json::from_value(json!({"role":"toolResult","kind":"toolResult","toolCallId":"real","name":"bash","text":"partial","phase":"streaming"})).unwrap();
+    let progress = decode_evidence(json!({"role":"toolResult","kind":"toolResult","toolCallId":"real","name":"bash","text":"partial","phase":"streaming"})).unwrap();
     let mut conversation = ConversationState::default();
     apply_evidence(&mut conversation, &progress);
     assert!(
@@ -605,7 +605,7 @@ fn child_legacy_missing_identity_stays_unpaired_and_progress_is_not_success(
 fn child_live_structured_pair_hands_off_to_history_without_duplicate(cx: &mut TestAppContext) {
     let call =
         json!({"type":"toolCall","id":"actual","name":"bash","arguments":{"command":"printf ok"}});
-    let live: Vec<minipi_domain::session::subagents::observation::ObservationStreamMessage> = serde_json::from_value(json!([
+    let live: Vec<minipi_domain::session::subagents::observation::ObservationStreamMessage> = decode_evidence(json!([
         {"key":"display-call","role":"assistant","kind":"text","text":"reason","content":[{"type":"thinking","thinking":"reason"}],"phase":"streaming"},
         {"key":"different-display-key","role":"assistant","kind":"toolCall","toolCallId":"actual","text":"{}","name":"bash","content":[call.clone()],"phase":"complete"},
         {"key":"display-result","role":"toolResult","kind":"toolResult","toolCallId":"actual","name":"bash","text":"ok","content":[{"type":"text","text":"ok"}],"phase":"complete"}
@@ -659,11 +659,11 @@ fn child_running_partial_matches_normal_session_events_in_both_paths(cx: &mut Te
     use minipi_domain::session::event::SessionEvent;
     let call = json!({"type":"toolCall","id":"running-real","name":"bash","arguments":{"command":"printf partial"}});
     let partial = json!({"content":[{"type":"text","text":"complete partial output"}]});
-    let evidence: Vec<minipi_domain::session::subagents::InspectionMessage> = serde_json::from_value(json!([
+    let evidence: Vec<minipi_domain::session::subagents::InspectionMessage> = decode_evidence(json!([
         {"role":"assistant","kind":"toolCall","name":"bash","text":"{}","toolCallId":"running-real","content":[call.clone()],"phase":"complete"},
         {"role":"toolResult","kind":"toolResult","name":"bash","text":"complete partial output","toolCallId":"running-real","content":partial["content"],"phase":"streaming"}
     ])).unwrap();
-    let live = serde_json::from_value::<Vec<minipi_domain::session::subagents::observation::ObservationStreamMessage>>(json!([
+    let live = decode_evidence::<Vec<minipi_domain::session::subagents::observation::ObservationStreamMessage>>(json!([
         {"key":"call","role":"assistant","kind":"toolCall","name":"bash","text":"{}","toolCallId":"running-real","content":[call.clone()],"phase":"complete"},
         {"key":"result","role":"toolResult","kind":"toolResult","name":"bash","text":"complete partial output","toolCallId":"running-real","content":partial["content"],"phase":"streaming"}
     ])).unwrap();
@@ -784,7 +784,7 @@ fn child_token_updates_do_not_replay_or_copy_canonical_history(cx: &mut TestAppC
         for sequence in 0..20 {
             let live: Vec<
                 minipi_domain::session::subagents::observation::ObservationStreamMessage,
-            > = serde_json::from_value(json!([{
+            > = decode_evidence(json!([{
                 "key":"actual-message:0","blockOffset":0,"role":"assistant","kind":"text",
                 "text":format!("live {sequence}"),"phase":"streaming"
             }]))
@@ -822,7 +822,7 @@ fn child_token_updates_do_not_replay_or_copy_canonical_history(cx: &mut TestAppC
 
 #[gpui_kit::test]
 fn producer_message_slots_preserve_the_main_conversation_bubble_structure(cx: &mut TestAppContext) {
-    let live: Vec<minipi_domain::session::subagents::observation::ObservationStreamMessage> = serde_json::from_value(json!([
+    let live: Vec<minipi_domain::session::subagents::observation::ObservationStreamMessage> = decode_evidence(json!([
         {"key":"user:0","messageKey":"user","blockOffset":0,"role":"user","kind":"text","text":"task","content":[{"type":"text","text":"task"}],"phase":"complete"},
         {"key":"user:1","messageKey":"user","blockOffset":1,"role":"user","kind":"text","text":"image","content":[{"type":"image","mimeType":"image/png","data":"AAAA"}],"phase":"complete"},
         {"key":"assistant:0","messageKey":"assistant","blockOffset":0,"role":"assistant","kind":"text","text":"reason","content":[{"type":"thinking","thinking":"reason"}],"phase":"streaming"},
@@ -854,17 +854,11 @@ fn producer_message_slots_preserve_the_main_conversation_bubble_structure(cx: &m
         for (role, content) in [
             (
                 "user",
-                json!([
-                    live[0].content.as_ref().unwrap()[0],
-                    live[1].content.as_ref().unwrap()[0]
-                ]),
+                serde_json::to_value(live[0].content.as_ref().unwrap()).unwrap(),
             ),
             (
                 "assistant",
-                json!([
-                    live[2].content.as_ref().unwrap()[0],
-                    live[3].content.as_ref().unwrap()[0]
-                ]),
+                serde_json::to_value(live[1].content.as_ref().unwrap()).unwrap(),
             ),
         ] {
             normal.apply(minipi_domain::session::event::SessionEvent::MessageEnd {
@@ -914,7 +908,7 @@ fn committed_hidden_and_context_only_records_never_reappear_as_live_messages(
             {"type":"context_edit","id":"context","parentId":"hidden","targetId":"hidden","replacement":null}
         ]
     }));
-    let live: Vec<minipi_domain::session::subagents::observation::ObservationStreamMessage> = serde_json::from_value(json!([
+    let live: Vec<minipi_domain::session::subagents::observation::ObservationStreamMessage> = decode_evidence(json!([
         {"key":"hidden:0","messageKey":"hidden","blockOffset":0,"role":"assistant","kind":"text","text":"private source","phase":"complete","canonicalId":"hidden"},
         {"key":"context:0","messageKey":"context","blockOffset":0,"role":"assistant","kind":"text","text":"not a transcript message","phase":"complete","canonicalId":"context"}
     ])).unwrap();
@@ -946,7 +940,7 @@ fn committed_hidden_and_context_only_records_never_reappear_as_live_messages(
 fn child_original_tool_envelopes_match_main_session_sections_and_metadata(cx: &mut TestAppContext) {
     let call = json!({"role":"assistant","content":[{"type":"toolCall","id":"actual-tool","name":"read","arguments":{"path":"src/example.rs"}}]});
     let result = json!({"role":"toolResult","toolCallId":"actual-tool","toolName":"read","content":[{"type":"text","text":"original output"}],"details":{"lines":7,"metadata":{"source":"actual"}},"durationMs":1240,"isError":false,"futureMeta":{"keep":true}});
-    let evidence:Vec<minipi_domain::session::subagents::InspectionMessage>=serde_json::from_value(json!([
+    let evidence:Vec<minipi_domain::session::subagents::InspectionMessage>=decode_evidence(json!([
         {"role":"assistant","kind":"toolCall","toolCallId":"actual-tool","name":"read","text":"{}","content":call["content"],"rawMessage":call,"phase":"complete"},
         {"role":"toolResult","kind":"toolResult","toolCallId":"actual-tool","name":"read","text":"original output","content":result["content"],"isError":false,"rawMessage":result,"phase":"complete"}
     ])).unwrap();
@@ -1004,7 +998,7 @@ fn observed_tool_progress_uses_main_event_path_without_an_extra_source_section(
     use minipi_pi::protocol::{DecodedRecord, decode_record};
     let call = json!({"role":"assistant","content":[{"type":"toolCall","id":"progress","name":"read","arguments":{"path":"src/file.rs"}}]});
     let update = json!({"type":"tool_execution_update","toolCallId":"progress","toolName":"read","partialResult":{"content":[{"type":"text","text":"partial"}],"details":{"lines":3},"unknown":{"preserve":true}}});
-    let live:Vec<minipi_domain::session::subagents::observation::ObservationStreamMessage>=serde_json::from_value(json!([
+    let live:Vec<minipi_domain::session::subagents::observation::ObservationStreamMessage>=decode_evidence(json!([
         {"key":"call:0","messageKey":"call","blockOffset":0,"role":"assistant","kind":"toolCall","name":"read","toolCallId":"progress","text":"{}","content":call["content"],"rawMessage":call,"phase":"complete"},
         {"key":"tool-progress","role":"toolResult","kind":"toolResult","name":"read","toolCallId":"progress","text":"partial","content":update["partialResult"]["content"],"toolEvent":update,"phase":"streaming"}
     ])).unwrap();
@@ -1045,7 +1039,7 @@ fn observed_tool_end_and_canonical_commit_preserve_main_payload_and_duration(
     ] {
         final_message[key] = value;
     }
-    let live:Vec<minipi_domain::session::subagents::observation::ObservationStreamMessage>=serde_json::from_value(json!([
+    let live:Vec<minipi_domain::session::subagents::observation::ObservationStreamMessage>=decode_evidence(json!([
         {"key":"call:0","messageKey":"call","blockOffset":0,"role":"assistant","kind":"toolCall","name":"read","toolCallId":"finish","text":"{}","content":call["content"],"rawMessage":call,"phase":"complete"},
         {"key":"tool-finish","role":"toolResult","kind":"toolResult","name":"read","toolCallId":"finish","text":"final output","content":result["content"],"toolEvent":event,"phase":"complete","isError":true}
     ])).unwrap();
@@ -1067,7 +1061,7 @@ fn observed_tool_end_and_canonical_commit_preserve_main_payload_and_duration(
             {"type":"message","id":"call-record","parentId":null,"message":call},
             {"type":"message","id":"result-record","parentId":"call-record","message":final_message}
         ]}));
-        let receipts:Vec<minipi_domain::session::subagents::observation::ObservationStreamMessage>=serde_json::from_value(json!([
+        let receipts:Vec<minipi_domain::session::subagents::observation::ObservationStreamMessage>=decode_evidence(json!([
             {"key":"call:0","messageKey":"call","blockOffset":0,"role":"assistant","kind":"toolCall","name":"read","toolCallId":"finish","text":"{}","content":call["content"],"rawMessage":call,"phase":"complete","canonicalId":"call-record"},
             {"key":"result:0","messageKey":"result","blockOffset":0,"role":"toolResult","kind":"toolResult","name":"read","toolCallId":"finish","text":"final output","content":final_message["content"],"rawMessage":final_message,"phase":"complete","canonicalId":"result-record","isError":true}
         ])).unwrap();
@@ -1129,4 +1123,56 @@ fn exact_delegated_task_stays_visible_with_inherited_and_steering_turns(cx: &mut
                 if blocks.iter().any(|block| block.text.as_deref() == Some("Task: large delegated wrapper and output instructions"))
         )), "delegated prompt must render as the same user message as main sessions");
     });
+}
+
+trait EvidenceFixture: serde::de::DeserializeOwned {
+    fn normalize(&mut self);
+}
+impl EvidenceFixture for minipi_domain::session::subagents::InspectionMessage {
+    fn normalize(&mut self) {
+        minipi_pi::agent::child::normalize_child_message(self);
+    }
+}
+impl EvidenceFixture for Vec<minipi_domain::session::subagents::InspectionMessage> {
+    fn normalize(&mut self) {
+        for message in self {
+            minipi_pi::agent::child::normalize_child_message(message);
+        }
+    }
+}
+impl EvidenceFixture
+    for Vec<minipi_domain::session::subagents::observation::ObservationStreamMessage>
+{
+    fn normalize(&mut self) {
+        minipi_pi::agent::child::normalize_stream_messages(self);
+    }
+}
+fn decode_evidence<T: EvidenceFixture>(value: serde_json::Value) -> serde_json::Result<T> {
+    let mut evidence: T = serde_json::from_value(value)?;
+    evidence.normalize();
+    Ok(evidence)
+}
+
+#[test]
+fn raw_child_envelopes_do_not_override_normalized_message_or_execution_facts() {
+    let mut evidence: minipi_domain::session::subagents::InspectionMessage = decode_evidence(json!({
+        "role":"assistant", "kind":"toolCall", "text":"{}", "name":"read", "toolCallId":"real-call",
+        "content":[{"type":"text","text":"typed original"},{"type":"toolCall","id":"real-call","name":"read","arguments":{"path":"original.rs"}}]
+    })).unwrap();
+    evidence.raw_message = Some(json!({"role":"user","content":"raw impostor"}));
+    evidence.tool_event = Some(
+        json!({"type":"tool_execution_end","toolCallId":"foreign-call","toolName":"bash","result":{"content":[{"type":"text","text":"foreign"}]},"isError":true}),
+    );
+    let mut conversation = ConversationState::default();
+    apply_evidence(&mut conversation, &evidence);
+    assert!(conversation.activities.contains_key("real-call"));
+    assert!(!conversation.activities.contains_key("foreign-call"));
+    assert!(
+        matches!(&conversation.timeline[0], minipi_domain::TimelineItem::Message(message) if message.plain_text() == "typed original\nTool: read")
+    );
+    evidence.normalized = None;
+    let mut unnormalized = ConversationState::default();
+    apply_evidence(&mut unnormalized, &evidence);
+    assert!(unnormalized.timeline.is_empty());
+    assert!(unnormalized.activities.is_empty());
 }

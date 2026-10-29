@@ -226,11 +226,11 @@ fn preparation_observation_failure_does_not_strand_an_unreturned_capture() {
 fn settings_observation_preserves_recorded_identity_and_resolved_virtual_display() {
     let mut h = harness();
     let key = open_and_attach(&mut h, "presentation-recorded-model");
-    let physical = crate::pi::protocol::ModelIdentity {
+    let physical = minipi_agent::ModelIdentity {
         provider: "physical".into(),
         id: "resolved".into(),
     };
-    let virtual_model = crate::pi::protocol::ModelIdentity {
+    let virtual_model = minipi_agent::ModelIdentity {
         provider: "virtual".into(),
         id: "router".into(),
     };
@@ -246,12 +246,12 @@ fn settings_observation_preserves_recorded_identity_and_resolved_virtual_display
         preceding_model_change: Some(virtual_model.clone()),
         ..Default::default()
     });
-    settings.local_capabilities = vec![crate::pi::offline::ModelCapabilities {
+    settings.local_capabilities = vec![minipi_agent::ModelCapabilities {
         model: virtual_model.clone(),
-        levels: vec![crate::pi::protocol::ThinkingLevel::Off],
-        default_thinking: crate::pi::protocol::ThinkingLevel::Off,
-        continuation_thinking: crate::pi::protocol::ThinkingLevel::Off,
-        is_virtual: true,
+        levels: vec![minipi_agent::ThinkingLevel::Off],
+        default_thinking: minipi_agent::ThinkingLevel::Off,
+        continuation_thinking: minipi_agent::ThinkingLevel::Off,
+        virtual_model: true,
     }];
     let query_settings = |h: &mut Harness| {
         let request = h
@@ -294,7 +294,7 @@ fn settings_observation_preserves_recorded_identity_and_resolved_virtual_display
         .unwrap()
         .settings
         .local_capabilities[0]
-        .is_virtual = false;
+        .virtual_model = false;
     let observed = query_settings(&mut h);
     assert_eq!(
         observed.recorded_model.as_ref().unwrap().provider,

@@ -33,6 +33,25 @@ has the new monitoring capability merely because MiniPi was rebuilt.
 - The existing retained Subagents Entity renders the feed across Dock and sidebar
   placements. Display row keys are not command targets.
 
+Active transport crosses `minipi_agent::SubagentObserver`, independently of passive
+`SubagentEvents`. Pi exposes the optional port and normalizes bounded discovery
+into typed capabilities; an absent port or missing discovered operation refuses
+active work without suppressing passive facts. Legacy run/child IDs, observed
+identity/epoch, original request ID, limits and receipt-only uncertainty probes
+cross this seam unchanged. Dispatch receipts remain distinct from producer
+acceptance/delivery receipts. Boxed composition preserves `None`; reserved
+composition checks its current execution claim before every active send.
+
+Pi normalizes child messages, tool execution events and adjacent producer blocks
+before adoption. Domain retains typed message/execution evidence and explicit
+child source locators alongside raw envelopes for Source/Copy. Those typed fields
+are never deserialized from producer JSON. Backend does not reparse raw source to
+discover paths/capabilities; UI does not decode messages, tools or history records.
+Typed history IDs select active ancestry without consulting `EntryMeta.raw`.
+Complete contained captures use `AgentCatalog::read_child_history`; the existing
+reader registry, commit-boundary checks, native watch, retained cache and late
+result/withdrawal fences remain Backend responsibilities.
+
 The full read flow is producer → app bridge → Pi decode → backend resource →
 domain projection → existing service snapshot/event cursor → UI resource →
 retained surface. Saved index reading runs in existing saved-opening workers.

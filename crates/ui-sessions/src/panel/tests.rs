@@ -155,9 +155,12 @@ fn large_first_prompt_remains_shared_across_summary_clones_and_title_paints(
     {
         let r = &mut presentation_source.resource;
         r.set_name(None);
-        r.apply_pi_event(PiEvent::MessageEnd {
-            message: crate::pi::protocol::normalize_message(raw.clone()),
-        });
+        r.apply_session_event(
+            (PiEvent::MessageEnd {
+                message: crate::pi::protocol::normalize_message(raw.clone()),
+            })
+            .into(),
+        );
     }
     presentation_source.publish(&resource, cx);
     let summary = resource.read_with(cx, |r, _| r.summary().clone());
@@ -171,13 +174,14 @@ fn large_first_prompt_remains_shared_across_summary_clones_and_title_paints(
         let again = panel.read_with(cx, |panel, cx| panel.tab_name(cx).unwrap());
         assert_eq!(title.as_ptr(), again.as_ptr());
     }
-    presentation_source
-        .resource
-        .apply_pi_event(PiEvent::MessageEnd {
+    presentation_source.resource.apply_session_event(
+        (PiEvent::MessageEnd {
             message: crate::pi::protocol::normalize_message(
                 json!({"role":"user","content":"later"}),
             ),
-        });
+        })
+        .into(),
+    );
     presentation_source.publish(&resource, cx);
     assert!(resource.read_with(cx, |r, _| std::sync::Arc::ptr_eq(
         summary.first_message.as_ref().unwrap(),
@@ -199,11 +203,14 @@ fn title_consumers_follow_first_prompt_explicit_name_and_clear(cx: &mut TestAppC
     {
         let r = &mut presentation_source.resource;
         r.set_name(None);
-        r.apply_pi_event(PiEvent::MessageEnd {
-            message: crate::pi::protocol::normalize_message(
-                json!({"role":"user","content":"First  prompt\ncontinued"}),
-            ),
-        });
+        r.apply_session_event(
+            (PiEvent::MessageEnd {
+                message: crate::pi::protocol::normalize_message(
+                    json!({"role":"user","content":"First  prompt\ncontinued"}),
+                ),
+            })
+            .into(),
+        );
     }
     presentation_source.publish(&resource, cx);
     for (name, expected) in [
@@ -495,3 +502,12 @@ fn focus_extension_input(panel: &Entity<SessionPanel>, cx: &mut VisualTestContex
 }
 
 mod typed_read;
+
+fn decode_agent_model(value: serde_json::Value) -> Result<minipi_agent::AvailableModel, String> {
+    crate::pi::protocol::decode_model(value).map(Into::into)
+}
+fn decode_agent_selection(
+    value: serde_json::Value,
+) -> Result<minipi_agent::SessionSelection, String> {
+    crate::pi::protocol::decode_selection(value).map(Into::into)
+}

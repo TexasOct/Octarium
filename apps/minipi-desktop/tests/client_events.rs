@@ -16,10 +16,16 @@ fn actual_async_client_success_and_failure_drain_once_with_original_revision_and
         let dir = tempfile::tempdir().unwrap();
         let metadata = UiMetadataStore::new(dir.path().join("metadata.json"));
         let drafts = DraftStore::for_metadata_path(metadata.path());
-        let mut resources = LocalStartup(AppServices::from_config(StartupConfig {
-            metadata_path: metadata.path().to_owned(),
-            session_root_override: None,
-        }))
+        let mut resources = LocalStartup(AppServices::from_config(
+            StartupConfig {
+                metadata_path: metadata.path().to_owned(),
+                session_root_override: None,
+            },
+            minipi_backend::app::RuntimeDependencies::from_registration(
+                minipi_pi::agent::registration(),
+            )
+            .unwrap(),
+        ))
         .resolve(1);
         assert!(resources.writer.drain_client_events().is_empty());
         let adopted = minipi_backend::app::read_adopted_split(&metadata, &drafts).unwrap();

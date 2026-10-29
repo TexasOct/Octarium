@@ -4,15 +4,20 @@ use super::*;
 fn work_footer_is_a_stream_item_and_completed_time_precedes_the_next_user(cx: &mut TestAppContext) {
     let (mut source, resource, panel, cx) = setup_source(cx, 0);
     let start = cx.executor().now();
-    source.resource.apply_pi_event(PiEvent::AgentStart);
+    source
+        .resource
+        .apply_session_event((PiEvent::AgentStart).into());
     source.resource.conversation_mut().work_started_at = Some(start);
-    source.resource.apply_pi_event(PiEvent::MessageEnd {
-        message: NormalizedMessage::new(
-            MessageRole::Assistant,
-            vec![ContentBlock::Text("本轮真实回答".into())],
-            json!({}),
-        ),
-    });
+    source.resource.apply_session_event(
+        (PiEvent::MessageEnd {
+            message: NormalizedMessage::new(
+                MessageRole::Assistant,
+                vec![ContentBlock::Text("本轮真实回答".into())],
+                json!({}),
+            ),
+        })
+        .into(),
+    );
     source.publish(&resource, cx);
     activate(&panel, true, cx);
     draw(&panel, cx);
@@ -37,14 +42,19 @@ fn work_footer_is_a_stream_item_and_completed_time_precedes_the_next_user(cx: &m
         .resource
         .conversation_mut()
         .finish_work(start + Duration::from_secs(17));
-    source.resource.apply_pi_event(PiEvent::AgentSettled);
-    source.resource.apply_pi_event(PiEvent::MessageEnd {
-        message: NormalizedMessage::new(
-            MessageRole::User,
-            vec![ContentBlock::Text("下一条用户消息".into())],
-            json!({}),
-        ),
-    });
+    source
+        .resource
+        .apply_session_event((PiEvent::AgentSettled).into());
+    source.resource.apply_session_event(
+        (PiEvent::MessageEnd {
+            message: NormalizedMessage::new(
+                MessageRole::User,
+                vec![ContentBlock::Text("下一条用户消息".into())],
+                json!({}),
+            ),
+        })
+        .into(),
+    );
     source.publish(&resource, cx);
     draw(&panel, cx);
     panel.read_with(cx, |panel, _| {
@@ -81,32 +91,42 @@ fn work_footer_is_a_stream_item_and_completed_time_precedes_the_next_user(cx: &m
 fn settled_work_time_does_not_restart_for_late_notifications(cx: &mut TestAppContext) {
     let (mut source, resource, panel, cx) = setup_source(cx, 0);
     let start = cx.executor().now();
-    source.resource.apply_pi_event(PiEvent::AgentStart);
+    source
+        .resource
+        .apply_session_event((PiEvent::AgentStart).into());
     source.resource.conversation_mut().work_started_at = Some(start);
-    source.resource.apply_pi_event(PiEvent::MessageEnd {
-        message: NormalizedMessage::new(
-            MessageRole::Assistant,
-            vec![ContentBlock::Text("finished".into())],
-            json!({"role":"assistant"}),
-        ),
-    });
+    source.resource.apply_session_event(
+        (PiEvent::MessageEnd {
+            message: NormalizedMessage::new(
+                MessageRole::Assistant,
+                vec![ContentBlock::Text("finished".into())],
+                json!({"role":"assistant"}),
+            ),
+        })
+        .into(),
+    );
     source
         .resource
         .conversation_mut()
         .finish_work(start + Duration::from_secs(23));
-    source.resource.apply_pi_event(PiEvent::AgentSettled);
+    source
+        .resource
+        .apply_session_event((PiEvent::AgentSettled).into());
     source.publish(&resource, cx);
     activate(&panel, true, cx);
     draw(&panel, cx);
 
     for role in [MessageRole::User, MessageRole::Custom("notice".into())] {
         let message = NormalizedMessage::new(role, vec![], json!({}));
-        source.resource.apply_pi_event(PiEvent::MessageStart {
-            message: message.clone(),
-        });
+        source.resource.apply_session_event(
+            (PiEvent::MessageStart {
+                message: message.clone(),
+            })
+            .into(),
+        );
         source
             .resource
-            .apply_pi_event(PiEvent::MessageEnd { message });
+            .apply_session_event((PiEvent::MessageEnd { message }).into());
         source.publish(&resource, cx);
         draw(&panel, cx);
         cx.update(|window, _| {
@@ -236,7 +256,9 @@ fn work_time_start_replaces_legacy_placeholder_without_a_content_revision(cx: &m
         source.resource.transcript_revision().sources,
         source.resource.transcript_revision().stream,
     );
-    source.resource.apply_pi_event(PiEvent::AgentStart);
+    source
+        .resource
+        .apply_session_event((PiEvent::AgentStart).into());
     let after = source.resource.transcript_revision();
     assert_eq!(before.0, after.sources);
     assert_eq!(before.1, after.stream);
@@ -257,7 +279,9 @@ fn work_time_is_continuous_through_content_ticks_without_reformatting_and_reopen
 ) {
     let (mut source, resource, panel, cx) = setup_source(cx, 0);
     let start = cx.executor().now();
-    source.resource.apply_pi_event(PiEvent::AgentStart);
+    source
+        .resource
+        .apply_session_event((PiEvent::AgentStart).into());
     source.resource.conversation_mut().work_started_at = Some(start);
     source.publish(&resource, cx);
     activate(&panel, true, cx);
@@ -278,13 +302,16 @@ fn work_time_is_continuous_through_content_ticks_without_reformatting_and_reopen
             argument_buffer: String::new(),
         }],
     ] {
-        source.resource.apply_pi_event(PiEvent::MessageStart {
-            message: NormalizedMessage::new(
-                MessageRole::Assistant,
-                blocks,
-                json!({"role":"assistant"}),
-            ),
-        });
+        source.resource.apply_session_event(
+            (PiEvent::MessageStart {
+                message: NormalizedMessage::new(
+                    MessageRole::Assistant,
+                    blocks,
+                    json!({"role":"assistant"}),
+                ),
+            })
+            .into(),
+        );
         source.publish(&resource, cx);
         draw(&panel, cx);
         cx.update(|window, _| {
@@ -357,18 +384,23 @@ fn work_time_is_continuous_through_content_ticks_without_reformatting_and_reopen
             Some("正在工作 29m 2s")
         )
     });
-    source.resource.apply_pi_event(PiEvent::MessageEnd {
-        message: NormalizedMessage::new(
-            MessageRole::Assistant,
-            vec![ContentBlock::Text("finished".into())],
-            json!({"role":"assistant"}),
-        ),
-    });
+    source.resource.apply_session_event(
+        (PiEvent::MessageEnd {
+            message: NormalizedMessage::new(
+                MessageRole::Assistant,
+                vec![ContentBlock::Text("finished".into())],
+                json!({"role":"assistant"}),
+            ),
+        })
+        .into(),
+    );
     source
         .resource
         .conversation_mut()
         .finish_work(start + Duration::from_secs(1742));
-    source.resource.apply_pi_event(PiEvent::AgentSettled);
+    source
+        .resource
+        .apply_session_event((PiEvent::AgentSettled).into());
     source.publish(&resource, cx);
     draw(&panel, cx);
     cx.update(|window, _| {
@@ -379,7 +411,9 @@ fn work_time_is_continuous_through_content_ticks_without_reformatting_and_reopen
         );
     });
     let second = cx.executor().now();
-    source.resource.apply_pi_event(PiEvent::AgentStart);
+    source
+        .resource
+        .apply_session_event((PiEvent::AgentStart).into());
     source.resource.conversation_mut().work_started_at = Some(second);
     source.publish(&resource, cx);
     draw(&panel, cx);
@@ -397,7 +431,9 @@ fn work_time_is_continuous_through_content_ticks_without_reformatting_and_reopen
         .resource
         .conversation_mut()
         .finish_work(second + Duration::from_secs(5));
-    source.resource.apply_pi_event(PiEvent::AgentSettled);
+    source
+        .resource
+        .apply_session_event((PiEvent::AgentSettled).into());
     source.publish(&resource, cx);
     draw(&panel, cx);
     let rows = panel.read_with(cx, |p, _| {
@@ -432,19 +468,24 @@ fn work_time_is_continuous_through_content_ticks_without_reformatting_and_reopen
 fn stopped_partial_stream_keeps_its_duration_after_the_unfinished_content(cx: &mut TestAppContext) {
     let (mut source, resource, panel, cx) = setup_source(cx, 0);
     let start = cx.executor().now();
-    source.resource.apply_pi_event(PiEvent::MessageStart {
-        message: NormalizedMessage::new(
-            MessageRole::Assistant,
-            vec![ContentBlock::Text("unfinished source".into())],
-            json!({"role":"assistant"}),
-        ),
-    });
+    source.resource.apply_session_event(
+        (PiEvent::MessageStart {
+            message: NormalizedMessage::new(
+                MessageRole::Assistant,
+                vec![ContentBlock::Text("unfinished source".into())],
+                json!({"role":"assistant"}),
+            ),
+        })
+        .into(),
+    );
     source.resource.conversation_mut().work_started_at = Some(start);
     source
         .resource
         .conversation_mut()
         .finish_work(start + Duration::from_secs(7));
-    source.resource.apply_pi_event(PiEvent::AgentSettled);
+    source
+        .resource
+        .apply_session_event((PiEvent::AgentSettled).into());
     source.publish(&resource, cx);
     activate(&panel, true, cx);
     draw(&panel, cx);

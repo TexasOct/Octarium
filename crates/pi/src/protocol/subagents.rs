@@ -76,6 +76,8 @@ pub(super) fn decode_widget(raw: &Value) -> Option<SubagentEvent> {
         } else {
             let mut reply: SubagentInspectReply = parse(source, INSPECT_KIND)?;
             validate_reply(&reply)?;
+            crate::agent::child::normalize_legacy_reply(&mut reply);
+            crate::agent::child::locate_history(reply.history.as_mut(), source);
             Ok(SubagentEvent::Inspection(Some(Box::new(
                 SubagentInspection {
                     history: decode_child_history(reply.history.as_mut())?,
@@ -398,30 +400,24 @@ fn select_child_history(
     {
         return Err("child history omission count exceeds producer range".into());
     }
-    let mut by_id = std::collections::HashMap::new();
-    for entry in &history.entries {
-        let kind = entry
-            .get("type")
-            .and_then(Value::as_str)
-            .filter(|kind| !kind.is_empty() && kind.len() <= 256)
-            .ok_or("invalid child history entry type")?;
-        if kind == "session" {
-            continue;
-        }
-        let id = entry
-            .get("id")
-            .and_then(Value::as_str)
-            .filter(|id| !id.is_empty() && id.len() <= 256)
-            .ok_or("missing original child entry ID")?;
-        match entry.get("parentId") {
-            Some(Value::Null) => {}
-            Some(Value::String(id)) if !id.is_empty() && id.len() <= 256 => {}
-            _ => return Err("invalid child parent ID".into()),
-        }
-        if by_id.insert(id.to_owned(), entry.clone()).is_some() {
-            return Err("duplicate child entry ID".into());
-        }
-    }
+    crate::history::entry::validate_child_history_records(
+        &history.entries,
+        history.leaf_id.as_deref(),
+    )?;
+    let by_id: std::collections::HashMap<_, _> = history
+        .entries
+        .iter()
+        .filter(|entry| entry["type"] != "session")
+        .map(|entry| {
+            (
+                entry["id"]
+                    .as_str()
+                    .expect("validated child entry ID")
+                    .to_owned(),
+                entry.clone(),
+            )
+        })
+        .collect();
     let mut selected = Vec::new();
     let mut visited = std::collections::HashSet::new();
     let mut current = history.leaf_id.clone();
@@ -451,30 +447,4 @@ fn select_child_history(
     Ok(Some(crate::pi::history::entry::decode_history_batch(
         serde_json::json!({"entries":history.entries,"leafId":history.leaf_id}),
     )))
-}
-
-/// Defend direct child replay against batches assembled outside widget decoding.
-/// Parent history decoding intentionally retains its existing semantics.
-pub fn validate_child_history_batch(
-    batch: &minipi_domain::session::history::HistoryBatch,
-) -> Result<minipi_domain::session::history::HistoryBatch, String> {
-    let mut history = ChildSessionHistory {
-        version: 1,
-        session_id: None,
-        leaf_id: batch.leaf_id.clone(),
-        task_entry_id: None,
-        entries: batch
-            .entries
-            .iter()
-            .map(|entry| entry.meta.raw.clone())
-            .collect(),
-        truncated: minipi_domain::session::subagents::ChildHistoryTruncated {
-            earlier: false,
-            oversized_records: 0,
-            malformed_records: 0,
-            partial_records: 0,
-        },
-        error: None,
-    };
-    select_child_history(Some(&mut history), false)?.ok_or_else(|| "missing child history".into())
 }

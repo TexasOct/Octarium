@@ -23,6 +23,7 @@ minipi-ui-theme.workspace     = true
 minipi-ui-workspace.workspace = true
 
 [dev-dependencies]
+minipi-agent.workspace = true
 alacritty_terminal.workspace = true
 anyhow.workspace             = true
 gpui-kit                     = { workspace = true, features = ["test-support"] }

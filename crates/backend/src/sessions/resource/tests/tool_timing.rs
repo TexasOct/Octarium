@@ -25,7 +25,7 @@ fn tool_source_duration_is_not_the_local_reception_interval_or_detached_run_time
     let mut session = resource("source-timed");
     session.attach_runtime(1).unwrap();
     let now = Instant::now();
-    session.apply_pi_event_at(start("a"), now);
+    session.apply_session_event_at((start("a")).into(), now);
     let mut finished = end("a", false);
     if let PiEvent::ToolEnd {
         execution_duration, ..
@@ -33,7 +33,7 @@ fn tool_source_duration_is_not_the_local_reception_interval_or_detached_run_time
     {
         *execution_duration = Some(Duration::from_millis(57321));
     }
-    session.apply_pi_event_at(finished, now + Duration::from_millis(3));
+    session.apply_session_event_at((finished).into(), now + Duration::from_millis(3));
     assert_eq!(
         session.conversation().tool_timings["a"].timing,
         ActivityTiming::Completed {
@@ -63,8 +63,8 @@ fn tool_timing_running_duplicate_start_end_and_failed_result_are_monotonic() {
         let mut session = resource("timed");
         session.attach_runtime(1).unwrap();
         let now = Instant::now();
-        session.apply_pi_event_at(start("a"), now);
-        session.apply_pi_event_at(start("a"), now + Duration::from_secs(2));
+        session.apply_session_event_at((start("a")).into(), now);
+        session.apply_session_event_at((start("a")).into(), now + Duration::from_secs(2));
         assert_eq!(
             session.conversation().tool_timings["a"].timing,
             ActivityTiming::Running { started_at: now }
@@ -73,8 +73,8 @@ fn tool_timing_running_duplicate_start_end_and_failed_result_are_monotonic() {
         let snapshot =
             crate::domain::session::projection::ConversationSnapshot::from(session.conversation());
         assert_eq!(snapshot.tool_timings, session.conversation().tool_timings);
-        session.apply_pi_event_at(end("a", failed), now + Duration::from_secs(5));
-        session.apply_pi_event_at(end("a", failed), now + Duration::from_secs(9));
+        session.apply_session_event_at((end("a", failed)).into(), now + Duration::from_secs(5));
+        session.apply_session_event_at((end("a", failed)).into(), now + Duration::from_secs(9));
         assert_eq!(
             session.conversation().tool_timings["a"].timing,
             ActivityTiming::Completed {
@@ -89,7 +89,7 @@ fn tool_timing_running_duplicate_start_end_and_failed_result_are_monotonic() {
                 crate::domain::ActivityState::Succeeded
             }
         );
-        session.apply_pi_event_at(start("a"), now + Duration::from_secs(10));
+        session.apply_session_event_at((start("a")).into(), now + Duration::from_secs(10));
         assert!(!session.conversation().tool_timings.contains_key("a"));
     }
 }
@@ -99,23 +99,23 @@ fn tool_timing_unmatched_end_reuse_and_foreign_generation_do_not_invent_duration
     let mut session = resource("timed");
     session.attach_runtime(1).unwrap();
     let now = Instant::now();
-    session.apply_pi_event_at(end("unmatched", false), now);
-    session.apply_pi_event_at(start("unmatched"), now);
+    session.apply_session_event_at((end("unmatched", false)).into(), now);
+    session.apply_session_event_at((start("unmatched")).into(), now);
     assert!(session.conversation().tool_timings.is_empty());
-    session.apply_pi_event_at(start("a"), now);
-    session.apply_pi_event_at(end("a", false), now + Duration::from_secs(2));
+    session.apply_session_event_at((start("a")).into(), now);
+    session.apply_session_event_at((end("a", false)).into(), now + Duration::from_secs(2));
     session.note_exit(Some(0));
     session.attach_runtime(2).unwrap();
     assert!(matches!(
-        session.route_runtime_event(pi_event("timed", 1, start("late"))),
+        session.route_runtime_event((pi_event("timed", 1, start("late"))).into()),
         RoutedEvent::Rejected(EventRejection::StaleGeneration)
     ));
     assert!(matches!(
-        session.route_runtime_event(pi_event("foreign", 2, start("foreign"))),
+        session.route_runtime_event((pi_event("foreign", 2, start("foreign"))).into()),
         RoutedEvent::Rejected(EventRejection::ForeignSession)
     ));
     assert_eq!(session.conversation().tool_timings.len(), 1);
-    session.apply_pi_event_at(start("a"), now + Duration::from_secs(10));
+    session.apply_session_event_at((start("a")).into(), now + Duration::from_secs(10));
     assert!(session.conversation().tool_timings.is_empty());
 }
 
@@ -134,20 +134,20 @@ fn tool_timing_omits_unfinished_on_settlement_abort_exit_and_matching_stop_only(
         let mut session = resource("timed");
         session.attach_runtime(1).unwrap();
         let now = Instant::now();
-        session.apply_pi_event_at(start("a"), now);
-        session.apply_pi_event_at(terminal, now + Duration::from_secs(2));
+        session.apply_session_event_at((start("a")).into(), now);
+        session.apply_session_event_at((terminal).into(), now + Duration::from_secs(2));
         assert!(session.conversation().tool_timings.is_empty());
-        session.apply_pi_event_at(end("a", false), now + Duration::from_secs(3));
+        session.apply_session_event_at((end("a", false)).into(), now + Duration::from_secs(3));
         assert!(session.conversation().tool_timings.is_empty());
     }
     let mut session = resource("timed");
     session.attach_runtime(1).unwrap();
-    session.apply_pi_event_at(start("a"), Instant::now());
+    session.apply_session_event_at((start("a")).into(), Instant::now());
     session.note_exit(Some(1));
     session.note_exit(Some(1));
     assert!(session.conversation().tool_timings.is_empty());
     session.attach_runtime(2).unwrap();
-    session.apply_pi_event_at(start("b"), Instant::now());
+    session.apply_session_event_at((start("b")).into(), Instant::now());
     assert_eq!(
         session.request_close(Instant::now()),
         CloseRequest::AwaitDecision
@@ -165,12 +165,12 @@ fn tool_timing_replaced_detached_projection_retains_only_tool_identity() {
     let mut session = resource("timed");
     session.attach_runtime(1).unwrap();
     let now = Instant::now();
-    session.apply_pi_event_at(start("launch"), now);
+    session.apply_session_event_at((start("launch")).into(), now);
     let mut event = end("launch", false);
     if let PiEvent::ToolEnd { result, .. } = &mut event {
         *result = json!({"details":{"task":{"id":"background","name":"build","status":"running"}}});
     }
-    session.apply_pi_event_at(event, now + Duration::from_secs(3));
+    session.apply_session_event_at((event).into(), now + Duration::from_secs(3));
     assert!(!session.conversation().activities.contains_key("launch"));
     assert!(
         !session
@@ -191,13 +191,13 @@ fn tool_timing_interrupted_id_cannot_be_reused_in_a_new_generation() {
     let mut session = resource("timed");
     session.attach_runtime(1).unwrap();
     let now = Instant::now();
-    session.apply_pi_event_at(start("a"), now);
+    session.apply_session_event_at((start("a")).into(), now);
     session.note_exit(Some(1));
     session.attach_runtime(2).unwrap();
-    session.apply_pi_event_at(start("a"), now + Duration::from_secs(10));
-    session.apply_pi_event_at(end("a", false), now + Duration::from_secs(11));
+    session.apply_session_event_at((start("a")).into(), now + Duration::from_secs(10));
+    session.apply_session_event_at((end("a", false)).into(), now + Duration::from_secs(11));
     assert!(session.conversation().tool_timings.is_empty());
-    session.apply_pi_event_at(start("b"), now + Duration::from_secs(12));
+    session.apply_session_event_at((start("b")).into(), now + Duration::from_secs(12));
     session.set_runtime_state(RuntimeState::Crashed {
         reason: "lost".into(),
     });

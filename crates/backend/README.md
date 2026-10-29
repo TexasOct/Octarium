@@ -55,7 +55,7 @@ These children are private to that implementation.
 | [resource routing](src/sessions/resource/routing.rs), [state](src/sessions/resource/state.rs), [settings](src/sessions/resource/settings.rs) | Generation admission, state transitions and separate local/recorded/confirmed selection | [Settings](../../docs/spec/sessions/session-settings-contract.md) |
 | [resource observation](src/sessions/resource/observation.rs), [provenance](src/sessions/resource/provenance.rs), [workspace](src/sessions/resource/workspace.rs) | Typed presentation adoption, transcript invalidation and retained switch/close transitions | [Observer snapshots](../../docs/spec/workspace/workspace-dock-snapshot-contract.md#backend-observer-snapshot-prerequisite), [workspace switching](../../docs/spec/workspace/workspace-switch-contract.md) |
 | [runtime host](src/sessions/runtime/host.rs) | Per-session accepted receipts, unsent prompts and reservations | [First prompt](../../docs/spec/sessions/first-prompt-delivery-contract.md), [queue control](../../docs/spec/sessions/queue-control-contract.md) |
-| [service](src/sessions/service.rs), [adapter](src/sessions/service/adapter.rs) | Headless scheduling, exact-generation stops, poll/wake coordination and injectable Pi runtime | [Runtime composition](../../docs/spec/architecture/runtime-dependency-composition-contract.md), [release](../../docs/spec/workspace/workspace-switch-contract.md) |
+| [service](src/sessions/service.rs), [adapter](src/sessions/service/adapter.rs), [neutral vocabulary](src/runtime.rs) | Headless scheduling, exact-generation stops, enqueue wake/nonwaiting drain and injectable `AgentRuntimeHost`; `RuntimeAdapter` is its compatibility name | [Runtime composition](../../docs/spec/architecture/runtime-dependency-composition-contract.md), [release](../../docs/spec/workspace/workspace-switch-contract.md) |
 
 ## Files, persistence and workspaces
 
@@ -185,3 +185,56 @@ metadata. Private cfg(test) PTY faults are checked at actual worker I/O calls an
 cleanup; real PTYs exercise read/write/wait/resize failure, original context, once-only
 cleanup/panic/deadline and late physical join. These controls do not establish native
 UI/provider behavior or acceptance of the broader logging catalog.
+
+Live-session sends now use `minipi_agent::SessionIntent`; runtime intake carries
+normalized domain events and typed correlated results. Pi owns their wire codecs.
+Saved opening, discovery, captured history previews and retained selection now use
+`minipi_agent::AgentCatalog` and semantic settings values. `RuntimeDependencies::from_catalog`
+injects the same catalog into host storage policy, worker reads and project defaults;
+Pi composition owns the concrete implementation. Active child commands use the
+optional `SubagentObserver` port and typed discovered capabilities; passive facts
+remain session events. Child locators are adapter-normalized facts; complete
+captured bytes decode through `AgentCatalog::read_child_history`, with containment,
+commit-boundary checks, exact reader/lease admission, retention and watches still
+owned here. Retained-history reconstruction remains a transitional catalog seam;
+source admission is now catalog-interpreted, with generic execution claims retained.
+
+Runtime hosts implement only canonical `start(AgentLaunchRequest)` and
+`send(SessionIntent) -> Receipt`. Boxed composition forwards both unchanged;
+ReservedRuntime validates its captured catalog admission policy and shared
+file/root/inode or opaque conflict authority, then forwards the original request.
+Queue-response reservation/drain/release use only the optional
+`AgentRuntimeHost::queue_custody` port. Boxed composition preserves absence;
+ReservedRuntime guards new reservations with the exact execution claim while
+forwarding old-generation drain/release after claim loss. Missing custody never
+authorizes a destructive send or settles an unknown flight. Service producer and
+extracted-batch accounting still precedes physical drain adoption; original
+semantic outcomes and deadlines remain independently owned.
+
+## Agent dependency boundary
+
+Production depends on [minipi-agent](../agent/README.md); Pi is an explicit dev
+fixture dependency only. Desktop supplies `RuntimeDependencies::from_registration`
+with matching profile/catalog/factory. `AppServices`, direct Host constructors
+and `RuntimeService::with_catalog_runtime` require captured dependencies; none
+selects Pi or probes Node. Private unit fixtures compose Pi deliberately.
+
+Native source interpretation belongs to the captured catalog. Production shared
+reservations accept catalog-owned opaque conflict keys, retain exact claims and
+lifecycle authority, and keep canonical file/inode exclusion for file policies.
+The separate legacy reservation helper is file-only and delegates candidate
+selection/prefix interpretation to the catalog. Unsupported SavedFile locators
+are refused before opening/start; explicit Pathless remains fresh.
+
+Only normalized `AgentEnvelope` and local `SessionEvent` enter resource routing;
+public Pi compatibility entrances have been removed. Typed selection projects
+name/file as well as model/thinking; supplemental metadata still independently
+fences foreign identity on malformed responses. A confirmed absent name clears
+the title, while absent file retains the known file.
+
+The [non-Pi Owner flow](src/app/backend_host/owner/tests/neutral.rs) exercises real
+registration, scoped reservations, saved opening, prompt, stop/release, shared
+opaque conflict/retry and Pathless behavior. [Typed summary projection](src/backend/tests/projection_history/neutral_runtime.rs)
+checks stale context/generation fences; [dependency architecture](../agent/tests/architecture.rs)
+checks production dependency graphs. These are scoped tests, not whole-workspace
+or native/provider acceptance.

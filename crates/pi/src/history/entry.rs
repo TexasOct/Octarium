@@ -6,6 +6,43 @@ pub use crate::domain::session::history::{
 };
 use crate::pi::protocol::normalize_message;
 
+/// Child identity must survive the compatibility decoder unchanged. Validate
+/// original native records before optional-string coercion can erase a corrupt
+/// type, ID or parent. Full captured files share these rules, not wire-tail caps.
+pub(crate) fn validate_child_history_records(
+    entries: &[Value],
+    leaf_id: Option<&str>,
+) -> Result<(), String> {
+    if leaf_id.is_some_and(|id| id.encode_utf16().count() > 256) {
+        return Err("string exceeds protocol bound".into());
+    }
+    let mut ids = std::collections::HashSet::new();
+    for entry in entries {
+        let kind = entry
+            .get("type")
+            .and_then(Value::as_str)
+            .filter(|kind| !kind.is_empty() && kind.len() <= 256)
+            .ok_or("invalid child history entry type")?;
+        if kind == "session" {
+            continue;
+        }
+        let id = entry
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty() && id.len() <= 256)
+            .ok_or("missing original child entry ID")?;
+        match entry.get("parentId") {
+            Some(Value::Null) => {}
+            Some(Value::String(id)) if !id.is_empty() && id.len() <= 256 => {}
+            _ => return Err("invalid child parent ID".into()),
+        }
+        if !ids.insert(id) {
+            return Err("duplicate child entry ID".into());
+        }
+    }
+    Ok(())
+}
+
 pub fn decode_history_batch(data: Value) -> HistoryBatch {
     let batch = if data.is_object() {
         serde_json::from_value(data).unwrap_or_default()

@@ -125,10 +125,13 @@ fn typed_queue_waiting_admission_rechecks_inventory_after_poll() {
         .sessions
         .get_mut(&key.session)
         .unwrap()
-        .apply_pi_event(crate::pi::protocol::PiEvent::QueueUpdate {
-            steering: vec!["foreign".into()],
-            follow_up: vec!["same".into(), "same".into()],
-        });
+        .apply_session_event(
+            (crate::pi::protocol::PiEvent::QueueUpdate {
+                steering: vec!["foreign".into()],
+                follow_up: vec!["same".into(), "same".into()],
+            })
+            .into(),
+        );
     h.worker.inner.advance_queue_controls(Instant::now());
     assert!(
         matches!(command.try_poll().unwrap(), RequestPoll::Ready(Err(e)) if e.code == ErrorCode::StaleRevision)

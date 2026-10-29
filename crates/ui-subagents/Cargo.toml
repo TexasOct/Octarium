@@ -7,7 +7,6 @@ gpui-kit.workspace            = true
 minipi-component.workspace    = true
 minipi-domain.workspace       = true
 minipi-i18n.workspace         = true
-minipi-pi.workspace           = true
 minipi-ui-framework.workspace = true
 minipi-ui-message.workspace   = true
 minipi-ui-sessions.workspace  = true
@@ -18,5 +17,7 @@ serde_json.workspace          = true
 gpui-kit             = { workspace = true, features = ["test-support"] }
 minipi-api.workspace = true
 minipi-backend       = { workspace = true, features = ["test-support"] }
+minipi-pi.workspace  = true
 minipi-test-support  = { workspace = true, features = ["ui"] }
 minipi-ui-message    = { workspace = true, features = ["test-support"] }
+serde.workspace      = true

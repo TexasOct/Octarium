@@ -2,10 +2,10 @@
 //! controlled.
 use std::{
     collections::{HashMap, VecDeque},
-    path::Path,
     time::Duration,
 };
 
+use minipi_agent as agent;
 use minipi_backend::{
     backend::{LocalBackend, LocalBackendConfig},
     files::{
@@ -19,7 +19,6 @@ use minipi_backend::{
     sessions::service::{RuntimeAdapter, RuntimeService, WorkerJob, WorkerSpawner},
     workspaces::WorkspaceRegistryAdapter,
 };
-use minipi_pi::runtime as minipi_pi_types;
 use minipi_ui_files::client::{Wake, *};
 
 use super::*;
@@ -32,55 +31,48 @@ struct DiagnosticRuntime {
     admitted_commands: Arc<std::sync::atomic::AtomicU64>,
 }
 impl RuntimeAdapter for DiagnosticRuntime {
-    fn status(&self, id: &minipi_domain::SessionId) -> minipi_pi_types::RuntimeStatus {
+    fn status(&self, id: &minipi_domain::SessionId) -> agent::AgentStatus {
         self.running
             .get(id)
-            .map(|generation| minipi_pi_types::RuntimeStatus::Running {
+            .map(|generation| agent::AgentStatus::Running {
                 generation: *generation,
             })
-            .unwrap_or(minipi_pi_types::RuntimeStatus::NotRunning)
+            .unwrap_or(agent::AgentStatus::NotRunning)
     }
-    fn start_selected(
+    fn start(
         &mut self,
-        id: minipi_domain::SessionId,
-        _: &Path,
-        _: &Path,
-        _: Option<&Path>,
-        _: &minipi_pi::history::saved::RecordedSelection,
-    ) -> anyhow::Result<u64> {
+        request: minipi_agent::AgentLaunchRequest,
+    ) -> Result<u64, agent::AgentStartError> {
+        let id = request.session;
         self.running.insert(id, 1);
         Ok(1)
     }
-    fn send_command(
+    fn send(
         &mut self,
         _: &minipi_domain::SessionId,
-        _: serde_json::Value,
-    ) -> Result<String, minipi_pi_types::RuntimeCommandError> {
+        _: agent::SessionIntent,
+    ) -> Result<minipi_agent::Receipt, agent::AgentCommandError> {
         self.next += 1;
         self.admitted_commands
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Ok(format!("fixture-{}", self.next))
+        Ok(minipi_agent::Receipt::new(format!("fixture-{}", self.next)))
     }
     fn extension_response_typed(
         &mut self,
         _: &minipi_domain::SessionId,
-        _: minipi_pi::protocol::ExtensionUiResponse,
-    ) -> Result<(), minipi_pi_types::RuntimeCommandError> {
+        _: agent::ExtensionReply,
+    ) -> Result<(), agent::AgentCommandError> {
         Ok(())
     }
-    fn stop(
-        &mut self,
-        id: &minipi_domain::SessionId,
-        _: Duration,
-    ) -> minipi_pi_types::RuntimeStopOutcome {
+    fn stop(&mut self, id: &minipi_domain::SessionId, _: Duration) -> agent::AgentStopOutcome {
         self.running.remove(id);
-        minipi_pi_types::RuntimeStopOutcome::Stopped {
+        agent::AgentStopOutcome::Stopped {
             session_id: id.clone(),
             generation: 1,
             code: Some(0),
         }
     }
-    fn poll(&mut self) -> Vec<minipi_pi_types::RuntimeEvent> {
+    fn poll(&mut self) -> Vec<agent::AgentEnvelope> {
         vec![]
     }
 }
@@ -270,7 +262,7 @@ fn composition_attempt(cx: &mut TestAppContext, attempt: usize) -> bool {
         epoch: 17,
     };
     let admitted_first = Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let runtime = RuntimeService::with_runtime(
+    let runtime = RuntimeService::with_catalog_runtime(
         service.clone(),
         DiagnosticRuntime {
             admitted_commands: admitted_first.clone(),
@@ -278,6 +270,7 @@ fn composition_attempt(cx: &mut TestAppContext, attempt: usize) -> bool {
         },
         WorkerSpawner::new(move |job| queued.lock().unwrap().push_back(job)),
         root_dir.path().join("sessions"),
+        std::sync::Arc::new(minipi_pi::agent::catalog::PiCatalog::default()),
     )
     .with_logger(Some(logger.clone()));
     let config = LocalBackendConfig {
@@ -285,10 +278,10 @@ fn composition_attempt(cx: &mut TestAppContext, attempt: usize) -> bool {
         workspace: workspace.clone(),
         capabilities: minipi_backend::app::desktop_capabilities(),
         offline_reader: Arc::new(|_| {
-            Ok(minipi_pi::offline::OfflineSettings {
+            Ok(minipi_agent::ModelCatalog {
                 models: vec![],
                 capabilities: vec![],
-                default: minipi_pi::offline::OfflineDefault {
+                default: minipi_agent::ModelDefaults {
                     model: None,
                     thinking: None,
                 },
@@ -396,7 +389,7 @@ fn composition_attempt(cx: &mut TestAppContext, attempt: usize) -> bool {
         &mut visual,
     );
     let admitted_second = Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let mut other_service = RuntimeService::with_runtime(
+    let mut other_service = RuntimeService::with_catalog_runtime(
         ServiceId {
             backend: workspace.backend.clone(),
             epoch: 18,
@@ -407,6 +400,7 @@ fn composition_attempt(cx: &mut TestAppContext, attempt: usize) -> bool {
         },
         WorkerSpawner::new(|job| job()),
         root_dir.path().join("other-sessions"),
+        std::sync::Arc::new(minipi_pi::agent::catalog::PiCatalog::default()),
     )
     .with_logger(Some(logger.clone()));
     let original = api
@@ -417,13 +411,13 @@ fn composition_attempt(cx: &mut TestAppContext, attempt: usize) -> bool {
         .sessions[0]
         .summary
         .clone();
-    other_service.open(workspace.clone(), original);
+    other_service.open(workspace.clone(), original).unwrap();
     other_service
         .ensure_runtime(&session.session, Default::default())
         .unwrap();
     other_service.drain(Duration::from_millis(10));
     other_service
-        .send_command(&session.session, serde_json::json!({"type":"get_state"}))
+        .send_command(&session.session, agent::SessionIntent::ReadSelection)
         .unwrap();
     let initial_snapshot = api
         .handle()

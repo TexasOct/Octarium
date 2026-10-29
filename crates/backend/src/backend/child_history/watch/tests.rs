@@ -141,8 +141,14 @@ fn actual_native_append_atomic_replace_partial_tail_final_commit_and_cleanup() {
     let mut watch = HistoryWatch::new(&path);
     assert!(watch.failure().is_none(), "{:?}", watch.failure());
     assert!(watch.begin_read());
-    let first =
-        crate::backend::child_history::read_child(dir.path(), &workspace, &path, &session).unwrap();
+    let first = crate::backend::child_history::read_child(
+        &crate::pi::agent::catalog::PiCatalog::default(),
+        dir.path(),
+        &workspace,
+        &path,
+        &session,
+    )
+    .unwrap();
     watch.finish_read();
     assert!(first.entries.is_empty());
 
@@ -155,7 +161,14 @@ fn actual_native_append_atomic_replace_partial_tail_final_commit_and_cleanup() {
     drop(file);
     wait_for_read(&mut watch);
     assert!(
-        crate::backend::child_history::read_child(dir.path(), &workspace, &path, &session).is_err()
+        crate::backend::child_history::read_child(
+            &crate::pi::agent::catalog::PiCatalog::default(),
+            dir.path(),
+            &workspace,
+            &path,
+            &session
+        )
+        .is_err()
     );
     watch.finish_read();
 
@@ -167,9 +180,14 @@ fn actual_native_append_atomic_replace_partial_tail_final_commit_and_cleanup() {
     let deadline = Instant::now() + Duration::from_secs(5);
     let good = loop {
         wait_for_read(&mut watch);
-        let batch =
-            crate::backend::child_history::read_child(dir.path(), &workspace, &path, &session)
-                .unwrap();
+        let batch = crate::backend::child_history::read_child(
+            &crate::pi::agent::catalog::PiCatalog::default(),
+            dir.path(),
+            &workspace,
+            &path,
+            &session,
+        )
+        .unwrap();
         watch.finish_read();
         if batch.entries.len() == 1 {
             break batch;
@@ -187,8 +205,14 @@ fn actual_native_append_atomic_replace_partial_tail_final_commit_and_cleanup() {
     writeln!(file, "{}", serde_json::json!({"type":"message","id":"m1","parentId":"m0","message":{"role":"assistant","content":"final"}})).unwrap();
     drop(file);
     wait_for_read(&mut watch);
-    let final_batch =
-        crate::backend::child_history::read_child(dir.path(), &workspace, &path, &session).unwrap();
+    let final_batch = crate::backend::child_history::read_child(
+        &crate::pi::agent::catalog::PiCatalog::default(),
+        dir.path(),
+        &workspace,
+        &path,
+        &session,
+    )
+    .unwrap();
     watch.finish_read();
     assert_eq!(final_batch.entries.len(), 2);
     assert_eq!(final_batch.leaf_id.as_deref(), Some("m1"));

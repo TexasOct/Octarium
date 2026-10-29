@@ -103,7 +103,9 @@ impl LocalBackendOwner {
             paths,
             adopted,
             registry,
-            reservations: super::execution::ExecutionReservations::default(),
+            reservations: super::execution::ExecutionReservations::with_catalog(
+                runtime_dependencies.catalog(),
+            ),
             session_root_override,
             runtime_dependencies,
             capacity,
@@ -116,7 +118,7 @@ impl LocalBackendOwner {
     /// Captures the configured session-free reader, restricted to registered
     /// project roots. Invoke off the foreground thread; no workspace slot,
     /// runtime, session or persistent registration is created by this read.
-    pub fn project_settings_reader(&self) -> crate::pi::offline::OfflineReader {
+    pub fn project_settings_reader(&self) -> minipi_agent::ModelCatalogReader {
         let registry = self.registry.clone();
         let reader = self.runtime_dependencies.offline_reader();
         std::sync::Arc::new(move |root| {
@@ -130,6 +132,17 @@ impl LocalBackendOwner {
             }
             reader(root)
         })
+    }
+
+    /// Captured adapter storage policy, including the configured override.
+    pub fn session_storage_root(
+        &self,
+        workspace: &Path,
+    ) -> Result<PathBuf, minipi_agent::AgentCatalogError> {
+        self.session_root_override
+            .clone()
+            .map(Ok)
+            .unwrap_or_else(|| self.runtime_dependencies.storage_root(workspace))
     }
 
     pub fn backend_id(&self) -> &BackendId {

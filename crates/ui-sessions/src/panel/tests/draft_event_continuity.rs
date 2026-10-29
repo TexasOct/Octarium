@@ -35,7 +35,9 @@ fn idle_background_presentation_keeps_send_and_hides_stop(cx: &mut TestAppContex
         }))),
     };
     assert_eq!(
-        presentation_source.resource.route_runtime_event(event),
+        presentation_source
+            .resource
+            .route_runtime_event((event).into()),
         RoutedEvent::Applied
     );
     assert_eq!(
@@ -101,11 +103,11 @@ fn normalized_background_messages_keep_dirty_editor_identity_focus_and_selection
                 cx.update(|window, cx| {
                     let record = decode_record(json!({"type":"message_start","message":message.clone()}));
                     assert!(matches!(&record, DecodedRecord::Event(event) if matches!(event.as_ref(), PiEvent::MessageStart { .. })));
-                    assert_eq!(presentation_source.resource.route_runtime_event(RuntimeEvent {
+                    assert_eq!(presentation_source.resource.route_runtime_event((RuntimeEvent {
                         observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
 session_id: SessionId::new("session-probe"), generation: 1,
                         kind: RuntimeEventKind::Record(record),
-                    }), RoutedEvent::Applied);
+                    }).into()), RoutedEvent::Applied);
                     presentation_source.publish(&resource, cx);
                     window.input("typed ", cx);
                 });
@@ -129,15 +131,16 @@ session_id: SessionId::new("session-probe"), generation: 1,
                 cx.simulate_keystrokes("cmd-a");
                 let record = decode_record(json!({"type":"message_end","message":message}));
                 assert_eq!(
-                    presentation_source
-                        .resource
-                        .route_runtime_event(RuntimeEvent {
+                    presentation_source.resource.route_runtime_event(
+                        (RuntimeEvent {
                             observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(
                             ),
                             session_id: SessionId::new("session-probe"),
                             generation: 1,
                             kind: RuntimeEventKind::Record(record),
-                        }),
+                        })
+                        .into()
+                    ),
                     RoutedEvent::Applied
                 );
                 presentation_source.publish(&resource, cx);

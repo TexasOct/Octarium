@@ -6,25 +6,22 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use minipi_agent::ThinkingLevel;
 pub use minipi_domain::workspace::DOCK_STATE_VERSION;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::domain::{
+    SessionId,
+    workspace::{
+        DecodedPanelPayload, IdentityError, MAX_EXPANDED_PATHS, MAX_LAYOUT_DEPTH, MAX_LAYOUT_NODES,
+        MAX_OPEN_TABS, PanelPayloadError, ProjectId, RestorePathError, RestoredPathStatus,
+        UnavailableResourceReason, WorkspaceFileId, WorkspaceId, WorkspacePanelPayload,
+        WorkspaceRestoreResolver, WorkspaceTabKey, decode_panel_payload, encode_panel_payload,
+    },
+};
 #[cfg(test)]
 use crate::workspaces::registry::ProjectIdExt as _;
-use crate::{
-    domain::{
-        SessionId,
-        workspace::{
-            DecodedPanelPayload, IdentityError, MAX_EXPANDED_PATHS, MAX_LAYOUT_DEPTH,
-            MAX_LAYOUT_NODES, MAX_OPEN_TABS, PanelPayloadError, ProjectId, RestorePathError,
-            RestoredPathStatus, UnavailableResourceReason, WorkspaceFileId, WorkspaceId,
-            WorkspacePanelPayload, WorkspaceRestoreResolver, WorkspaceTabKey, decode_panel_payload,
-            encode_panel_payload,
-        },
-    },
-    pi::protocol::ThinkingLevel,
-};
 pub(crate) const STACK_PANEL_NAME: &str = "StackPanel";
 pub const TAB_PANEL_NAME: &str = "TabPanel";
 pub const MAX_SESSION_NAME_BYTES: usize = 256;

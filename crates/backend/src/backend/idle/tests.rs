@@ -4,6 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use minipi_agent::RecordedSelection;
 use minipi_api::{
     Backend, Command, CommandResult, ErrorCode, Query, QueryResult, RequestPoll, SessionKey,
 };
@@ -14,10 +15,10 @@ use crate::{
     files::{WorkspaceService, api::FileServiceAdapter},
     persistence::paths_for_metadata_store,
     pi::{
-        history::saved::RecordedSelection,
         protocol::{DecodedRecord, PiEvent},
-        runtime::{RuntimeEvent, RuntimeEventKind, RuntimeStatus},
+        runtime::{RuntimeEvent, RuntimeEventKind},
     },
+    runtime::RuntimeStatus,
     sessions::service::{RuntimeService, WorkerJob, WorkerSpawner},
     test_support::{Runtime, Stores, Trace, event, reader, stores},
     workspaces::api::WorkspaceRegistryAdapter,

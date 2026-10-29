@@ -18,7 +18,7 @@ Keep a single-consumer helper with that consumer's test tree.
 
 | Source | Responsibility | Use with |
 | --- | --- | --- |
-| [backend](src/backend.rs) | Real local-service composition with injected adapters/spawners; ControlledBackend exposes admitted requests and caller-controlled completions | [Backend](../backend/README.md), [API admission/observers](../api/README.md) |
+| [backend](src/backend.rs) | Real local-service composition with injected adapters/spawners and a registered profile/catalog; ControlledBackend exposes admitted requests and caller-controlled completions | [Backend](../backend/README.md), [API admission/observers](../api/README.md) |
 | [pi](src/pi.rs) | Identity-only session-summary builder with an idle default; it does not execute Pi | [Domain session catalog](../domain/src/session/catalog.rs) |
 | [performance](src/performance.rs) | Test-side counters and render-duration sampling on sample drop | Consumer-owned performance assertions |
 | [app](src/app.rs) | Optional `ui` initialization; sessions-specific Kit/settings/theme/selection setup and the smaller themed setup remain distinct | Feature consumer virtual-window tests |
@@ -26,7 +26,9 @@ Keep a single-consumer helper with that consumer's test tree.
 
 Composition helpers construct the services; the caller retains its adapter spy,
 catalog producer, completion controls and execution loop. ControlledBackend is
-a deterministic public-API fixture, not a replacement production driver.
+a deterministic public-API fixture. Its child requests use semantic structs and
+fixture-owned identities; native codec validation belongs in deliberate adapter
+tests. This library has no Pi dependency.
 
 ## Consumer and validation routes
 

@@ -25,7 +25,11 @@ domain and user-facing policy in Backend/UI.
 | [extension](src/protocol/extension.rs) | Extension dialog/UI wire decoding and dedicated reply encoding | [Extension replies](../../docs/spec/sessions/extension-reply-contract.md) |
 | [liveness](src/protocol/liveness.rs), [subagents](src/protocol/subagents.rs), [observation](src/protocol/subagents/observation.rs) | Dedicated widgets, observation validation and command encoding | [Subagent observation](../../docs/spec/sessions/subagent-observation-contract.md) |
 | [activity](src/activity.rs), [activity/wire](src/activity/wire.rs) | Tool/custom-message adaptation into detached activity facts | [Activity boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md), [subagents](../../docs/spec/sessions/subagent-observation-contract.md) |
+| [agent catalog](src/agent/catalog.rs) | `AgentCatalog`: storage defaults, discovery, workspace-validated saved hydration, captured-source decoding and complete semantic SDK catalog | [Saved opening](../../docs/spec/sessions/saved-opening-history-contract.md), [settings](../../docs/spec/sessions/session-settings-contract.md) |
+| [agent runtime](src/agent/runtime.rs), [value adaptation](src/agent/values.rs) | `AgentRuntimeHost`: typed intent encoding, correlated response normalization, identity validation before domain conversion | [Settings](../../docs/spec/sessions/session-settings-contract.md), [queue control](../../docs/spec/sessions/queue-control-contract.md) |
+| [active subagents](src/agent/subagents.rs), [child evidence](src/agent/child.rs) | Optional `SubagentObserver`: exact legacy/observed requests, fresh typed capabilities, refresh and steering/probes; bounded message/tool/slot normalization before product adoption | [Subagent observation](../../docs/spec/sessions/subagent-observation-contract.md) |
 | [process facade](src/process.rs), [supervisor](src/process/supervisor.rs) | Per-session process ownership, bounded queues, generation events and command/stop coordination | [Process lifecycle](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
+| [event_queue](src/process/event_queue.rs) | Bounded condition-variable backpressure; production consumers receive enqueue wake and drain without waiting; reaping releases producers | [JSONL ownership](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [lifecycle](src/process/lifecycle.rs), [transport](src/process/transport.rs) | Runtime status/outcomes and subprocess I/O; unconditional `minipi.runtime` application logging is retired | [Process boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md), [diagnostic status](../../docs/spec/sessions/session-stream-controls-contract.md#capturing-streamabort-lifecycle-diagnostics) |
 | [liveness_bridge](src/process/liveness_bridge.rs), [liveness.ts](src/process/liveness.ts), [subagents_bridge.ts](src/process/subagents_bridge.ts), [subagents_preload.mjs](src/process/subagents_preload.mjs) | Process-owned bridge lease, automatic hash-guarded observation preload (no global plugin writes), durable detached-runner assets and embedded Pi extension modules | [Observation bridge](../../docs/spec/sessions/subagent-observation-contract.md) |
 | [runtime](src/runtime.rs) | Compatibility re-export of the process facade | Use the process owner above; this is not another process driver |
@@ -130,3 +134,27 @@ reap-truncation fields. A private cfg(test) bounded receipt channel observes act
 spawn/protocol emission outcomes outside lazy fields; integration uses at most three
 fresh complete suites only for attributable admission loss, not production replay
 or deterministic delivery. Captures/limits are documented in the r5 milestone-B report.
+
+The neutral host requires canonical launch requests and typed receipts. Pi alone
+adapts supported file resume references and rejects foreign opaque handles; its
+inherent native supervisor start/send APIs retain their original behavior.
+Pi exposes its native response protection through the optional `QueueCustody`
+port. Reservations pin exact session/generation responses across stop and
+replacement; only producer join followed by poll drain supplies physical proof.
+A stop result, accepted receipt or pin release alone supplies no such proof.
+
+## Registered agent
+
+[src/agent.rs](src/agent.rs) supplies the actual profile, per-host factory and
+PiCatalog registration. Desktop chooses that registration. Reading identity,
+version or availability uses only `runtime_resolution::cached`; unprobed,
+not-installed and incompatible are distinct. Registration/host construction
+never launches Node. Active subagent controls still require fresh command
+inventory in addition to the static feature declaration. Tool categories are
+descriptive; current specialized UI rendering remains unchanged.
+
+PiCatalog owns file candidate selection and bounded native source identity
+interpretation for reservation admission. Foreign opaque references remain
+unsupported, never fresh Pi launches. Generic Backend retains conflict claims,
+canonical aliases/inodes and cleanup. The explicit-stop outcome can suppress
+`Exited`; it is not proof that queue responses have physically drained.

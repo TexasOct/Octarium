@@ -530,7 +530,8 @@ pub fn open_with_logging_lifetime(
                 app.set_logging_shutdown(shutdown_logging);
                 app.enable_native(window, cx);
             });
-            let mut services = minipi_backend::app::AppServices::from_environment();
+            let mut services =
+                minipi_backend::app::AppServices::from_environment(crate::agent::dependencies());
             if let Some(logger) = &logger {
                 services.runtime_dependencies =
                     services.runtime_dependencies.with_logger(logger.clone());

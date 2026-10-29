@@ -1,0 +1,134 @@
+//! The live-session port.
+//!
+//! One host owns the sessions it started. Mutations require `&mut self`: there
+//! is exactly one writer per host, and callers hold it behind a mutex or own it
+//! on a worker thread.
+//!
+//! # Delivery obligations
+//!
+//! These are the behaviours the Pi adapter had to satisfy in practice. Every
+//! implementation inherits them because the pump relies on them:
+//!
+//! 1. **Wake after enqueue.** An accepted event is drainable before the registered [`AgentWake`]
+//!    runs, and the wake runs for every accepted event, including any terminal event that is
+//!    enqueued. A coalesced signal is fine; losing the last one is not.
+//! 2. **No interval.** Peers never learn about an event by waiting out a timer. An empty
+//!    [`AgentRuntimeHost::poll`] means "nothing was pending", never "ask again later".
+//! 3. **`poll` drains, it never waits.** It must not block on the agent.
+//! 4. **`stop` is bounded and blocking.** It runs off the UI thread and reports the physical stop
+//!    attempt. Terminal event delivery can remain pending until a subsequent drain; callers must
+//!    retain exact-generation custody. Explicit successful stop may suppress an Exited event;
+//!    physical outcomes do not replace queue drain barriers.
+//! 5. **Reaping releases producers.** Output that can no longer be delivered is abandoned rather
+//!    than blocking a reader thread forever.
+//!
+//! This revision models the long-lived sessions exercised by the current
+//! implementation. A different process lifetime requires its own explicit
+//! contract; it is not inferred from another tool's transport format.
+
+use std::{sync::Arc, time::Duration};
+
+use minipi_domain::SessionId;
+use minipi_logging::{LogContext, Logger};
+
+use crate::{
+    AgentEnvelope, AgentLaunchRequest, AgentStartError, AgentStopOutcome, Generation, Receipt,
+    SessionIntent, custody::QueueCustody, error::AgentCommandError, subagents::SubagentObserver,
+};
+
+/// Non-blocking wake attached to the event sink.
+///
+/// Implementations must return promptly and must not call into the UI directly.
+pub type AgentWake = Arc<dyn Fn() + Send + Sync>;
+
+/// Lifecycle of one session inside a host.
+///
+/// Deliberately narrower than the product's `RuntimeState`: crash/retry/idle are
+/// projected from [`crate::AgentEvent`]s, not from this status.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentStatus {
+    NotRunning,
+    Running { generation: Generation },
+    Stopping { generation: Generation },
+}
+
+impl AgentStatus {
+    pub fn generation(&self) -> Option<Generation> {
+        match self {
+            Self::NotRunning => None,
+            Self::Running { generation } | Self::Stopping { generation } => Some(*generation),
+        }
+    }
+
+    pub fn is_running(&self) -> bool {
+        matches!(self, Self::Running { .. })
+    }
+}
+
+/// Ownership and transport for a set of live sessions.
+pub trait AgentRuntimeHost: Send {
+    /// Optional safe logger. Bounded emission only; never raw protocol bytes.
+    fn set_logger(&mut self, _logger: Option<Logger>) {}
+
+    /// Canonical logging identity applied to the matching process start.
+    /// Old events keep the identity they were emitted with.
+    fn bind_session_identity(&mut self, _session: &SessionId, _context: LogContext) {}
+
+    /// Attach the wake this host must signal once an event is drainable.
+    ///
+    /// Signalling before the event is enqueued lets an empty `poll` swallow it;
+    /// signalling only for some events starves the pump. See the module
+    /// delivery obligations.
+    fn set_event_ready_wake(&mut self, _wake: Option<AgentWake>) {}
+
+    fn status(&self, session: &SessionId) -> AgentStatus;
+
+    /// Bring a session up and return its generation. The implementation owns
+    /// discovery, argv, environment, storage layout and handshake, and may block
+    /// on any of them: callers run this off the UI thread.
+    /// The complete captured request is authoritative. Implementations interpret
+    /// their own native resume references and explicitly refuse unsupported ones.
+    fn start(&mut self, request: AgentLaunchRequest) -> Result<Generation, AgentStartError>;
+
+    /// Deliver one intent. Returns a receipt for intents whose answer arrives
+    /// asynchronously ([`crate::AgentEvent::Response`]); other intents may return
+    /// a receipt that nothing correlates to.
+    fn send(
+        &mut self,
+        session: &SessionId,
+        intent: SessionIntent,
+    ) -> Result<Receipt, AgentCommandError>;
+    /// Dialog replies have no ordinary asynchronous command receipt.
+    fn extension_response_typed(
+        &mut self,
+        session: &SessionId,
+        reply: crate::ExtensionReply,
+    ) -> Result<(), AgentCommandError>;
+
+    /// Blocking, bounded shutdown. Callers run this off the UI thread. The
+    /// outcome describes the physical stop attempt, not delivery of an Exited
+    /// envelope. Terminal I/O and exit delivery can remain pending for poll;
+    /// consumers retain exact-generation custody until their lifecycle checks pass.
+    fn stop(&mut self, session: &SessionId, timeout: Duration) -> AgentStopOutcome;
+
+    /// Drain already-produced envelopes without waiting.
+    ///
+    /// Callers reach this method because a wake fired or a write completed, never
+    /// because an interval elapsed.
+    fn poll(&mut self) -> Vec<AgentEnvelope>;
+
+    /// Queue-response custody, when the agent can protect accepted responses
+    /// through physical stop and prove their eventual drain. This port remains
+    /// available while reservations outlive the current runtime generation.
+    /// `None` supplies neither reservation authority nor drain proof; callers
+    /// keep their conservative barrier.
+    fn queue_custody(&mut self) -> Option<&mut dyn QueueCustody> {
+        None
+    }
+
+    /// Subagent inspection/steering, when [`crate::Capability::SubagentControl`]
+    /// is declared. `None` means the capability must not be declared.
+    fn subagents(&mut self) -> Option<&mut dyn SubagentObserver> {
+        None
+    }
+}

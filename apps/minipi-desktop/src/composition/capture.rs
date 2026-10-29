@@ -188,7 +188,7 @@ pub(crate) fn capture(
             thinking_level: displayed
                 .and_then(|s| s.thinking.as_ref())
                 .filter(|level| valid(&level.0))
-                .map(|level| minipi_pi::protocol::ThinkingLevel::from(level.0.clone())),
+                .map(|level| minipi_agent::ThinkingLevel::from(level.0.clone())),
         };
         snapshot.sessions.insert(session.id, state);
     }

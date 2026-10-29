@@ -1,6 +1,7 @@
 //! Backend-owned discovery and hidden inspection transport. Replies remain snapshots.
 use std::time::{Duration, Instant};
 
+use minipi_agent::{AgentResponse as RpcResponse, SessionIntent};
 use minipi_api::{
     BackendError, CommandResult, ErrorCode,
     identity::RuntimeLease,
@@ -16,10 +17,6 @@ use minipi_domain::session::subagents::{
 use super::{CommandCompletion, LocalBackendWorker};
 use crate::{
     domain::SessionId,
-    pi::protocol::{
-        RpcResponse,
-        subagents::{has_inspection_command, inspection_command},
-    },
     sessions::{
         resource::ClosePhase,
         service::{InspectionAttemptError, RuntimeAdapter},
@@ -40,6 +37,13 @@ enum HiddenSubagentRequest {
     Steering(ObservationSteerRequest),
 }
 impl HiddenSubagentRequest {
+    fn action(&self) -> minipi_agent::SubagentAction {
+        match self {
+            Self::Rediscovery(_) => minipi_agent::SubagentAction::Refresh,
+            Self::Inspection(request) => minipi_agent::SubagentAction::Inspect(request.clone()),
+            Self::Steering(request) => minipi_agent::SubagentAction::Steer(request.clone()),
+        }
+    }
     fn request_id(&self) -> &str {
         match self {
             Self::Rediscovery(request) => request,
@@ -118,8 +122,6 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         request: &HiddenSubagentRequest,
     ) -> Result<(), BackendError> {
         self.validate_lease(lease)?;
-        inspection_transport(request)
-            .map_err(|error| BackendError::new(ErrorCode::InvalidInput, error))?;
         let resource = self
             .state
             .sessions
@@ -262,21 +264,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         lease: RuntimeLease,
         completion: CommandCompletion,
     ) {
-        match crate::pi::protocol::subagents::new_inspection_request(
-            "observation-refresh".into(),
-            None,
-            1,
-        ) {
-            Ok(request) => self.admit_hidden_subagent(
-                lease,
-                HiddenSubagentRequest::Rediscovery(request.request_id),
-                completion,
-            ),
-            Err(error) => self.finish_inspection(
-                completion,
-                Err(BackendError::new(ErrorCode::InvalidInput, error)),
-            ),
-        }
+        self.admit_hidden_subagent(
+            lease,
+            HiddenSubagentRequest::Rediscovery(format!("rediscovery:{}", completion.id().sequence)),
+            completion,
+        );
     }
 
     pub(super) fn admit_child_steering(
@@ -296,6 +288,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     ) {
         let deadline = Instant::now() + Duration::from_secs(10);
         let result = self.validate_inspection(&lease, &request).and_then(|()| {
+            self.state
+                .runtime
+                .validate_subagent_action(&request.action())?;
             if self.state.inspections.len() >= 256 {
                 return Err(BackendError::new(
                     ErrorCode::Backpressure,
@@ -320,7 +315,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             }
             self.state.runtime.send_inspection_command(
                 &lease,
-                serde_json::json!({"type":"get_commands"}),
+                crate::sessions::service::InspectionTransport::DiscoverSubagents,
                 deadline,
             )
         });
@@ -379,26 +374,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let result = self
             .validate_inspection(&pending.lease, &pending.request)
             .and_then(|()| {
-                if !response.success
-                    || response.command.as_deref() != Some("get_commands")
-                    || !inspection_capability(
-                        &pending.request,
-                        response.data.as_ref().unwrap_or(&serde_json::Value::Null),
-                    )
-                    .unwrap_or(false)
+                if !response.success || response.command.as_deref() != Some("get_commands")
+                    || !matches!(&response.payload, minipi_agent::ResponsePayload::Commands(Ok(inventory)) if inventory.subagents.supports(&pending.request.action()))
                 {
-                    return Err(BackendError::new(
-                        ErrorCode::Unsupported,
-                        "inspection extension command unavailable",
-                    ));
+                    return Err(BackendError::new(ErrorCode::Unsupported, "inspection extension command unavailable"));
                 }
-                let command = inspection_transport(&pending.request)
-                    .map_err(|error| BackendError::new(ErrorCode::InvalidInput, error))?;
-                self.state.runtime.send_inspection_command(
-                    &pending.lease,
-                    command,
-                    pending.deadline,
-                )?;
+                self.state.runtime.send_inspection_command(&pending.lease, pending.request.action(), pending.deadline)?;
                 Ok(match pending.request {
                     HiddenSubagentRequest::Rediscovery(_) => CommandResult::Applied { revision: 0 },
                     HiddenSubagentRequest::Inspection(SubagentInspectionRequest::Legacy(
@@ -472,49 +453,6 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     }
 }
 
-fn inspection_transport(request: &HiddenSubagentRequest) -> Result<serde_json::Value, String> {
-    match request {
-        HiddenSubagentRequest::Rediscovery(_) => {
-            Ok(serde_json::json!({"type":"prompt","message":"/minipi-subagents-observe"}))
-        }
-        HiddenSubagentRequest::Inspection(SubagentInspectionRequest::Legacy(request)) => {
-            inspection_command(request)
-        }
-        HiddenSubagentRequest::Inspection(SubagentInspectionRequest::Observation(request)) => {
-            crate::pi::protocol::subagents::observation::inspection_command(request)
-        }
-        HiddenSubagentRequest::Steering(request) => {
-            crate::pi::protocol::subagents::observation::steer_command(request)
-        }
-    }
-}
-
-fn inspection_capability(
-    request: &HiddenSubagentRequest,
-    data: &serde_json::Value,
-) -> Result<bool, String> {
-    match request {
-        HiddenSubagentRequest::Rediscovery(_) => Ok(data
-            .get("commands")
-            .and_then(serde_json::Value::as_array)
-            .is_some_and(|commands| {
-                commands.len() <= 4096
-                    && commands.iter().any(|c| {
-                        c["name"] == "minipi-subagents-observe" && c["source"] == "extension"
-                    })
-            })),
-        HiddenSubagentRequest::Inspection(SubagentInspectionRequest::Legacy(_)) => {
-            has_inspection_command(data)
-        }
-        HiddenSubagentRequest::Inspection(SubagentInspectionRequest::Observation(_)) => {
-            crate::pi::protocol::subagents::observation::has_inspection_command(data)
-        }
-        HiddenSubagentRequest::Steering(_) => {
-            crate::pi::protocol::subagents::observation::has_steer_command(data)
-        }
-    }
-}
-
 /// Original query completion remains bound to the exact runtime generation.
 pub(super) struct PendingCommandDiscovery {
     catalog: bool,
@@ -548,7 +486,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             self.validate_command_discovery(&lease)?;
             let receipt = match self.state.runtime.try_send_inspection_command(
                 &lease,
-                serde_json::json!({"type":"get_commands"}),
+                SessionIntent::DiscoverCommands,
                 deadline,
             ) {
                 Ok(receipt) => Some(receipt),
@@ -639,17 +577,22 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let pending = self.state.command_discoveries.remove(ix);
         // A successful catalog is also this session's prompt-template inventory;
         // only those commands persist a user message that can carry a label.
+        let inventory = match &response.payload {
+            minipi_agent::ResponsePayload::Commands(Ok(inventory)) => Some(inventory),
+            _ => None,
+        };
         let prompt_commands = (pending.catalog && response.success)
-            .then(|| response.data.as_ref()?.get("commands")?.as_array())
-            .flatten()
-            .map(|commands| {
-                commands
-                    .iter()
-                    .filter(|command| command["source"].as_str() == Some("prompt"))
-                    .filter_map(|command| command["name"].as_str())
-                    .map(str::to_owned)
-                    .collect::<Vec<_>>()
-            });
+            .then(|| {
+                inventory.map(|inventory| {
+                    inventory
+                        .commands
+                        .iter()
+                        .filter(|command| command.source == "prompt")
+                        .map(|command| command.name.clone())
+                        .collect::<Vec<_>>()
+                })
+            })
+            .flatten();
         let result = self
             .validate_command_discovery(&pending.lease)
             .and_then(|()| {
@@ -668,31 +611,27 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             .unwrap_or_else(|| "command discovery failed".into()),
                     ));
                 }
-                let data = response.data.as_ref().unwrap_or(&serde_json::Value::Null);
-                let names = parse_command_inventory(data)?;
+                let inventory = inventory.ok_or_else(|| {
+                    BackendError::new(ErrorCode::InvalidInput, "invalid agent command inventory")
+                })?;
+                let mut commands = inventory.commands.clone();
+                commands.sort_by(|a, b| a.name.cmp(&b.name));
+                commands.dedup_by(|a, b| a.name == b.name);
                 if pending.catalog {
-                    let commands = data["commands"].as_array().expect("validated inventory");
                     Ok(minipi_api::QueryResult::SessionCommandCatalog(
-                        names
+                        commands
                             .into_iter()
-                            .map(|name| {
-                                let command = commands
-                                    .iter()
-                                    .find(|c| c["name"].as_str() == Some(&name))
-                                    .expect("validated name");
-                                minipi_api::queries::SessionCommand {
-                                    name,
-                                    description: command["description"].as_str().map(str::to_owned),
-                                    source: command["source"]
-                                        .as_str()
-                                        .unwrap_or("extension")
-                                        .to_owned(),
-                                }
+                            .map(|command| minipi_api::queries::SessionCommand {
+                                name: command.name,
+                                description: command.description,
+                                source: command.source,
                             })
                             .collect(),
                     ))
                 } else {
-                    Ok(minipi_api::QueryResult::SessionCommands(names))
+                    Ok(minipi_api::QueryResult::SessionCommands(
+                        commands.into_iter().map(|command| command.name).collect(),
+                    ))
                 }
             });
         if let Some(commands) = prompt_commands
@@ -720,7 +659,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 if p.receipt.is_none() {
                     match self.state.runtime.try_send_inspection_command(
                         &p.lease,
-                        serde_json::json!({"type":"get_commands"}),
+                        SessionIntent::DiscoverCommands,
                         p.deadline,
                     ) {
                         Ok(receipt) => p.receipt = Some(receipt),
@@ -744,34 +683,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     }
 }
 
-fn parse_command_inventory(data: &serde_json::Value) -> Result<Vec<String>, BackendError> {
-    let invalid = || BackendError::new(ErrorCode::InvalidInput, "invalid agent command inventory");
-    let commands = data
-        .get("commands")
-        .and_then(serde_json::Value::as_array)
-        .filter(|v| v.len() <= 4096)
-        .ok_or_else(invalid)?;
-    let mut names = Vec::new();
-    for command in commands {
-        let name = command
-            .get("name")
-            .and_then(serde_json::Value::as_str)
-            .filter(|name| {
-                !name.is_empty() && name.len() <= 512 && !name.chars().any(char::is_whitespace)
-            })
-            .ok_or_else(invalid)?;
-        names.push(name.to_owned());
-    }
-    names.sort();
-    names.dedup();
-    Ok(names)
-}
-
 impl PendingCommandDiscovery {
     pub(super) fn retire(self) {
         let _ = self.completion.complete(Err(super::retirement::closed()));
     }
 }
-
-#[cfg(test)]
-mod tests;

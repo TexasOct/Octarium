@@ -35,31 +35,37 @@ fn original_split_stream_sequence_requires_each_canonical_applied_disposition() 
             },
         ] {
             assert!(matches!(
-                resource.route_runtime_event(RuntimeEvent {
-                    observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
-                    session_id: ids[index].clone(),
-                    generation: 1,
-                    kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(event))),
-                }),
+                resource.route_runtime_event(
+                    (RuntimeEvent {
+                        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+                        session_id: ids[index].clone(),
+                        generation: 1,
+                        kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(event))),
+                    })
+                    .into()
+                ),
                 RoutedEvent::Applied
             ));
         }
     }
     for (index, resource) in resources.iter_mut().enumerate() {
         assert!(matches!(
-            resource.route_runtime_event(RuntimeEvent {
-                observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
-                session_id: ids[index].clone(),
-                generation: 1,
-                kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(
-                    PiEvent::MessageUpdate {
-                        delta: MessageDelta::Text {
-                            index: 0,
-                            delta: " + next".into()
-                        },
-                    }
-                ))),
-            }),
+            resource.route_runtime_event(
+                (RuntimeEvent {
+                    observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+                    session_id: ids[index].clone(),
+                    generation: 1,
+                    kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(
+                        PiEvent::MessageUpdate {
+                            delta: MessageDelta::Text {
+                                index: 0,
+                                delta: " + next".into()
+                            },
+                        }
+                    ))),
+                })
+                .into()
+            ),
             RoutedEvent::Applied
         ));
         assert_eq!(

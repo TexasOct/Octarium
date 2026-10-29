@@ -290,13 +290,10 @@ impl NativeStartupResources {
             workspace_order: state.workspace_order.clone(),
             active_workspace: Some(id.clone()),
         })?;
-        let session_root = self
+        let session_root = owner
             .0
-            .metadata
-            .session_root_override
-            .clone()
-            .or_else(|| minipi_pi::history::index::default_session_root(&root))
-            .unwrap_or_else(|| root.join(".pi-sessions"));
+            .session_storage_root(&root)
+            .map_err(|error| error.to_string())?;
         self.0.selected = Some(StartupScope {
             workspace: workspace.clone(),
             token: token.clone(),

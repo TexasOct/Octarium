@@ -1,0 +1,282 @@
+//! Pi active child transport and bounded command discovery normalization.
+use minipi_agent::{
+    AgentCommandError, AgentRuntimeHost, Receipt, SessionIntent, SubagentAction, SubagentObserver,
+    response::{AgentCommand, CommandInventory},
+};
+use minipi_domain::{
+    SessionId,
+    session::subagents::{SubagentInspectionRequest, observation::ObservationSteerRequest},
+};
+
+use crate::{process::RuntimeSupervisor, protocol::subagents as wire};
+
+pub fn encode_action(action: &SubagentAction) -> Result<serde_json::Value, AgentCommandError> {
+    match action {
+        SubagentAction::Refresh => {
+            Ok(serde_json::json!({"type":"prompt","message":"/minipi-subagents-observe"}))
+        }
+        SubagentAction::Inspect(SubagentInspectionRequest::Legacy(request)) => {
+            wire::inspection_command(request)
+        }
+        SubagentAction::Inspect(SubagentInspectionRequest::Observation(request)) => {
+            wire::observation::inspection_command(request)
+        }
+        SubagentAction::Steer(request) => wire::observation::steer_command(request),
+    }
+    .map_err(|_| AgentCommandError::InvalidCommand)
+}
+fn dispatch(
+    host: &mut RuntimeSupervisor,
+    id: &SessionId,
+    action: SubagentAction,
+) -> Result<Receipt, AgentCommandError> {
+    let foreign = match &action {
+        SubagentAction::Inspect(SubagentInspectionRequest::Observation(request)) => {
+            request.target.identity.owner_session_uuid != id.0
+        }
+        SubagentAction::Steer(request) => request.target.identity.owner_session_uuid != id.0,
+        _ => false,
+    };
+    if foreign {
+        return Err(AgentCommandError::InvalidCommand);
+    }
+    let command = encode_action(&action)?;
+    // Native extension command is prompt-shaped, but its receipt is tracked by
+    // the active-child owner, never as a parent prompt/queue mutation.
+    let receipt = host.send_command(id, command)?;
+    if let crate::process::RuntimeStatus::Running { generation } = host.status(id) {
+        host.agent_pending
+            .insert((id.clone(), generation, receipt.clone()), "prompt".into());
+    }
+    Ok(Receipt(receipt))
+}
+impl SubagentObserver for RuntimeSupervisor {
+    fn validate(&mut self, action: &SubagentAction) -> Result<(), AgentCommandError> {
+        encode_action(action).map(|_| ())
+    }
+    fn discover(&mut self, id: &SessionId) -> Result<Receipt, AgentCommandError> {
+        AgentRuntimeHost::send(self, id, SessionIntent::DiscoverCommands)
+    }
+    fn refresh(&mut self, id: &SessionId) -> Result<Receipt, AgentCommandError> {
+        dispatch(self, id, SubagentAction::Refresh)
+    }
+    fn inspect(
+        &mut self,
+        id: &SessionId,
+        request: SubagentInspectionRequest,
+    ) -> Result<Receipt, AgentCommandError> {
+        dispatch(self, id, SubagentAction::Inspect(request))
+    }
+    fn steer(
+        &mut self,
+        id: &SessionId,
+        request: ObservationSteerRequest,
+    ) -> Result<Receipt, AgentCommandError> {
+        dispatch(self, id, SubagentAction::Steer(request))
+    }
+}
+
+pub fn command_inventory(data: &serde_json::Value) -> Result<CommandInventory, String> {
+    let commands = data
+        .get("commands")
+        .and_then(serde_json::Value::as_array)
+        .filter(|v| v.len() <= 4096)
+        .ok_or("invalid command inventory")?;
+    let mut inventory = CommandInventory::default();
+    let active_valid = commands.iter().all(|c| {
+        c.get("source")
+            .and_then(serde_json::Value::as_str)
+            .is_some()
+    });
+    for command in commands {
+        let name = command
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .filter(|name| {
+                !name.is_empty() && name.len() <= 512 && !name.chars().any(char::is_whitespace)
+            })
+            .ok_or("invalid command name")?;
+        let source = command
+            .get("source")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("extension");
+        if active_valid && source == "extension" {
+            match name {
+                "minipi-subagents-observe" => inventory.subagents.refresh = true,
+                "subagents-inspect-rpc" => inventory.subagents.legacy_inspect = true,
+                "minipi-subagents-inspect" => inventory.subagents.inspect = true,
+                "minipi-subagents-steer" => inventory.subagents.steer = true,
+                _ => {}
+            }
+        }
+        inventory.commands.push(AgentCommand {
+            name: name.into(),
+            description: command
+                .get("description")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned),
+            source: source.into(),
+        });
+    }
+    Ok(inventory)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn target() -> minipi_domain::session::subagents::observation::ObservationTarget {
+        serde_json::from_value(json!({"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"opaque run / 空格","nodeId":"node:0","epoch":"epoch-2"})).unwrap()
+    }
+    #[test]
+    fn bounded_discovery_requires_explicit_extension_authority() {
+        for source in ["prompt", "skill", "extension"] {
+            let data = json!({"commands":[{"name":"minipi-subagents-steer","source":source}]});
+            let result = command_inventory(&data).unwrap();
+            assert_eq!(result.subagents.steer, source == "extension");
+            assert!(!result.subagents.inspect);
+        }
+        assert!(command_inventory(&json!({})).is_err());
+        assert!(
+            command_inventory(&json!({"commands":[]}))
+                .unwrap()
+                .commands
+                .is_empty()
+        );
+        assert!(command_inventory(&json!({"commands":[{"name":"bad name"}]})).is_err());
+        assert!(!command_inventory(&json!({"commands":[{"name":"minipi-subagents-steer","source":"extension"},{"name":"legacy-no-source"}]})).unwrap().subagents.steer);
+        assert!(
+            command_inventory(
+                &json!({"commands":vec![json!({"name":"ok","source":"extension"});4097]})
+            )
+            .is_err()
+        );
+    }
+    #[test]
+    fn exact_request_epoch_and_uncertainty_probe_round_trip_in_pi_only() {
+        use base64::Engine as _;
+        let request = ObservationSteerRequest {
+            request_id: "same-request".into(),
+            target: target(),
+            message: String::new(),
+            receipt_only: true,
+        };
+        let wire = encode_action(&SubagentAction::Steer(request.clone())).unwrap();
+        let encoded = wire["message"]
+            .as_str()
+            .unwrap()
+            .strip_prefix("/minipi-subagents-steer ")
+            .unwrap();
+        let decoded: ObservationSteerRequest = serde_json::from_slice(
+            &base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .decode(encoded)
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(decoded, request);
+        let mut invalid = request;
+        invalid.receipt_only = false;
+        assert_eq!(
+            encode_action(&SubagentAction::Steer(invalid)),
+            Err(AgentCommandError::InvalidCommand)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn actual_optional_port_dispatches_legacy_observed_refresh_and_probe() {
+        use std::{
+            os::unix::fs::PermissionsExt,
+            sync::{Arc, mpsc},
+            time::{Duration, Instant},
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let script = directory.path().join("echo-port");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\nwhile IFS= read -r command; do\nprintf '%s\\n' \"$command\"\ndone\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut host = RuntimeSupervisor::new(script);
+        let (tx, rx) = mpsc::channel();
+        AgentRuntimeHost::set_event_ready_wake(
+            &mut host,
+            Some(Arc::new(move || {
+                let _ = tx.send(());
+            })),
+        );
+        let id = SessionId::new("owner");
+        let mut launch = minipi_agent::AgentLaunchRequest::new(id.clone(), directory.path());
+        launch.storage_root = Some(directory.path().join("sessions"));
+        AgentRuntimeHost::start(&mut host, launch).unwrap();
+        let port =
+            AgentRuntimeHost::subagents(&mut host).expect("declared active capability has a port");
+        let discovery = port.discover(&id).unwrap();
+        let legacy = minipi_domain::session::subagents::SubagentInspectRequest {
+            request_id: "legacy-exact".into(),
+            async_id: "run".into(),
+            child_id: Some("step:0".into()),
+            lines: 3,
+        };
+        let observed = minipi_domain::session::subagents::observation::ObservationInspectRequest {
+            request_id: "observed-exact".into(),
+            target: target(),
+            limit: 7,
+        };
+        let probe = ObservationSteerRequest {
+            request_id: "probe-exact".into(),
+            target: target(),
+            message: String::new(),
+            receipt_only: true,
+        };
+        let expected = [
+            SubagentAction::Inspect(SubagentInspectionRequest::Legacy(legacy.clone())),
+            SubagentAction::Inspect(SubagentInspectionRequest::Observation(observed.clone())),
+            SubagentAction::Refresh,
+            SubagentAction::Steer(probe.clone()),
+        ];
+        let receipts = [
+            port.inspect(&id, SubagentInspectionRequest::Legacy(legacy))
+                .unwrap(),
+            port.inspect(&id, SubagentInspectionRequest::Observation(observed))
+                .unwrap(),
+            port.refresh(&id).unwrap(),
+            port.steer(&id, probe.clone()).unwrap(),
+        ];
+        let mut foreign = probe;
+        foreign.target.identity.owner_session_uuid = "foreign".into();
+        assert_eq!(
+            port.steer(&id, foreign),
+            Err(AgentCommandError::InvalidCommand)
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut commands = Vec::new();
+        while commands.len() < 5 {
+            for event in AgentRuntimeHost::poll(&mut host) {
+                if let minipi_agent::AgentEvent::Session(
+                    minipi_domain::session::event::SessionEvent::Unknown(raw),
+                ) = event.kind
+                {
+                    commands.push(raw);
+                }
+            }
+            if commands.len() < 5 {
+                rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                    .expect("enqueued command wake");
+            }
+        }
+        assert_eq!(commands[0]["type"], "get_commands");
+        assert_eq!(commands[0]["id"], discovery.0);
+        for ((command, action), receipt) in commands[1..].iter().zip(expected).zip(receipts) {
+            assert_eq!(
+                command["message"],
+                encode_action(&action).unwrap()["message"]
+            );
+            assert_eq!(command["id"], receipt.0);
+        }
+        AgentRuntimeHost::stop(&mut host, &id, Duration::from_secs(1));
+    }
+}

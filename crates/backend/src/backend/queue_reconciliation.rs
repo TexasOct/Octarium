@@ -245,7 +245,7 @@ impl ReconciliationLedger {
         &mut self,
         owner: &RecoveryOwner,
         kind: &str,
-        response: &crate::pi::protocol::RpcResponse,
+        response: &minipi_agent::AgentResponse,
     ) -> Result<(), BackendError> {
         let entry = self.entries.get(owner).ok_or_else(|| {
             BackendError::new(ErrorCode::NotFound, "physical queue owner missing")
@@ -285,12 +285,10 @@ impl ReconciliationLedger {
     fn resolve_clear(
         &mut self,
         owner: &RecoveryOwner,
-        response: &crate::pi::protocol::RpcResponse,
+        response: &minipi_agent::AgentResponse,
     ) -> Result<(), BackendError> {
         use minipi_api::commands::PromptMode;
-        let decoded = crate::pi::protocol::decode_cleared_queue(
-            response.data.clone().unwrap_or(serde_json::Value::Null),
-        );
+        let decoded = response.cleared();
         let entry = self.entries.get_mut(owner).expect("physical clear owner");
         let mut late = Vec::new();
         for (mode, texts) in [

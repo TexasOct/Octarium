@@ -1,4 +1,16 @@
 //! Backend-owned evidence. No raw result/error formatting crosses this seam.
+const STATES: &[&str] = &[
+    "dormant",
+    "starting",
+    "idle",
+    "running",
+    "retrying",
+    "compacting",
+    "waiting_for_input",
+    "stopping",
+    "crashed",
+    "unknown",
+];
 use minipi_api::{BackendError, ErrorCode, RequestId, ServiceId, WorkspaceKey};
 use minipi_logging::{EventSpec, FieldKind, FieldSpec, IdentityKind, Level, LogContext, Logger};
 pub(crate) fn service_context(
@@ -443,14 +455,8 @@ const STATE_FIELDS: &[FieldSpec] = &[
     FieldSpec::new("aborted", FieldKind::Boolean),
     FieldSpec::new("will_retry", FieldKind::Boolean),
     FieldSpec::new("error_present", FieldKind::Boolean),
-    FieldSpec::new(
-        "before",
-        FieldKind::Label(minipi_pi::instrumentation::STATES),
-    ),
-    FieldSpec::new(
-        "after",
-        FieldKind::Label(minipi_pi::instrumentation::STATES),
-    ),
+    FieldSpec::new("before", FieldKind::Label(STATES)),
+    FieldSpec::new("after", FieldKind::Label(STATES)),
 ];
 pub(crate) static STATE_CHANGED: EventSpec = EventSpec::new(
     "minipi::runtime",
@@ -500,14 +506,8 @@ pub(crate) static WORK_INTERRUPTED: EventSpec = EventSpec::new(
     "runtime.work.interrupted",
     "Parent activity interrupted with unknown cause",
     &[
-        FieldSpec::new(
-            "before",
-            FieldKind::Label(minipi_pi::instrumentation::STATES),
-        ),
-        FieldSpec::new(
-            "after",
-            FieldKind::Label(minipi_pi::instrumentation::STATES),
-        ),
+        FieldSpec::new("before", FieldKind::Label(STATES)),
+        FieldSpec::new("after", FieldKind::Label(STATES)),
         FieldSpec::new("cause", FieldKind::Label(&["unknown"])),
     ],
 );

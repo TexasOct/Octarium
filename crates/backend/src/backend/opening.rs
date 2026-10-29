@@ -7,6 +7,7 @@ use std::{
     },
 };
 
+use minipi_agent::{ModelCatalog as OfflineSettings, SavedHistory};
 use minipi_api::{
     BackendError, Command, CommandResult, ErrorCode, Query, QueryResult,
     identity::{SessionKey, WorkspaceKey},
@@ -15,8 +16,7 @@ use minipi_api::{
 
 use super::{CommandCompletion, LocalBackendWorker, QueryCompletion, RetainedOutcome};
 use crate::{
-    domain::{HistoryApplyMode, HistoryEffect, SessionId, SessionSummary},
-    pi::{history::saved::SavedHistory, offline::OfflineSettings},
+    domain::{HistoryApplyMode, HistoryEffect, SessionId},
     sessions::{SettingsFailureKind, SettingsStage, service::RuntimeAdapter},
 };
 
@@ -32,6 +32,7 @@ pub(super) struct OpeningState {
     preview_fatal: Option<BackendError>,
     preview_ids: std::collections::HashSet<minipi_api::RequestId>,
     discovery: u64,
+    pub(super) native: HashMap<SessionId, minipi_agent::NativeSessionRef>,
     pub(super) sessions: HashMap<SessionId, RetainedOpening>,
     pub(super) open_epochs: HashMap<SessionId, u64>,
     history_queries: Vec<(SessionKey, u64, Option<String>, QueryCompletion)>,
@@ -58,7 +59,7 @@ enum Pending {
 
 enum Outcome {
     Preview(u64, Result<QueryResult, BackendError>),
-    Discovery(u64, Result<Vec<SessionSummary>, String>),
+    Discovery(u64, Result<Vec<minipi_agent::SavedSession>, String>),
     History(SessionKey, u64, u64, Result<SavedHistory, String>),
     Catalog(SessionKey, u64, u64, Result<OfflineSettings, String>),
 }
@@ -237,6 +238,7 @@ impl OpeningState {
             preview_fatal: None,
             preview_ids: Default::default(),
             discovery: 0,
+            native: HashMap::new(),
             sessions: HashMap::new(),
             open_epochs: HashMap::new(),
             history_queries: Vec::new(),
@@ -455,6 +457,17 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             RetainedOutcome::Query(result.map(Box::new)),
         );
     }
+    fn merge_catalog_sessions(&mut self, sessions: Vec<minipi_agent::SavedSession>) {
+        for saved in sessions {
+            if !self.state.sessions.contains_key(&saved.summary.id) {
+                self.state
+                    .opening
+                    .native
+                    .insert(saved.summary.id.clone(), saved.native);
+            }
+            self.state.catalog.merge_discovered([saved.summary]);
+        }
+    }
     fn discover_opening(
         &mut self,
         workspace: &WorkspaceKey,
@@ -464,6 +477,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         self.ensure_opening_workspace(workspace)?;
         let root = self.workspace_root(workspace)?;
         let session_root = self.state.runtime.session_root().to_path_buf();
+        let catalog = self.state.runtime.agent_catalog();
         let tx = self.state.opening.tx.clone();
         let mut producer = self.state.opening.producer()?;
         let token = self.state.opening.token();
@@ -473,7 +487,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .runtime
             .discovery_workers()
             .spawn(Box::new(move || {
-                let result = crate::pi::history::index::discover_sessions(&root, &session_root)
+                let result = catalog
+                    .saved_sessions(&root, &session_root)
                     .map_err(|e| e.to_string());
                 producer.submitted = tx
                     .send(OpeningResult {
@@ -579,6 +594,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let root = self.workspace_root(&key.workspace)?;
         let session_root = self.state.runtime.session_root().to_path_buf();
         let policy = self.state.runtime.history_preview_policy();
+        let catalog = self.state.runtime.agent_catalog();
         let mut producer = self.state.opening.producer()?;
         let token = producer.id;
         producer.preview_failure = Some(self.state.opening.tx.clone());
@@ -599,8 +615,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .runtime
             .opening_workers()
             .spawn(Box::new(move || {
-                let result =
-                    super::history_preview::read_preview(key, source, session_root, root, policy);
+                let result = super::history_preview::read_preview(
+                    key,
+                    source,
+                    session_root,
+                    root,
+                    catalog,
+                    policy,
+                );
                 producer.submitted = tx
                     .send(OpeningResult {
                         id: producer.id,
@@ -944,7 +966,20 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .sessions
             .get(&key.session)
             .expect("retained resource");
-        let path = resource.summary().session_file.clone();
+        let native = self
+            .state
+            .opening
+            .native
+            .get(&key.session)
+            .cloned()
+            .or_else(|| {
+                resource.summary().session_file.as_ref().and_then(|path| {
+                    self.state
+                        .runtime
+                        .agent_catalog()
+                        .native_ref(&resource.summary().workspace_root, path)
+                })
+            });
         let revision = resource.transcript_revision().sources;
         self.state.opening.sessions.insert(
             key.session.clone(),
@@ -959,7 +994,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 deferred_catalog_diagnostics: Vec::new(),
             },
         );
-        if let Some(path) = path {
+        if let Some(native) = native {
+            let catalog = self.state.runtime.agent_catalog();
+            let root = resource.summary().workspace_root.clone();
             let job_key = key.clone();
             let tx = self.state.opening.tx.clone();
             match self.state.opening.producer() {
@@ -974,11 +1011,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         .runtime
                         .opening_workers()
                         .spawn(Box::new(move || {
-                            let result = crate::pi::history::saved::read_saved_history(
-                                &path,
+                            let result = read_catalog_history(
+                                catalog.as_ref(),
+                                &root,
                                 &job_key.session,
-                            )
-                            .map_err(|e| e.to_string());
+                                &native,
+                            );
                             producer.submitted = tx
                                 .send(OpeningResult {
                                     id: producer.id,
@@ -1094,7 +1132,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let current = resource.transcript_revision().sources;
         let current_catalog = opening.source_revision == current;
         for message in std::mem::take(&mut opening.deferred_catalog_diagnostics) {
-            resource.apply_pi_event(crate::pi::protocol::PiEvent::Diagnostic {
+            resource.apply_session_event(minipi_domain::session::event::SessionEvent::Diagnostic {
                 message,
                 origin: crate::domain::DiagnosticOrigin::ModelDiscovery,
             });
@@ -1113,10 +1151,26 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             return;
         }
         let resource = &self.state.sessions[&key.session];
-        let Some(path) = resource.summary().session_file.clone() else {
+        let Some(native) = self
+            .state
+            .opening
+            .native
+            .get(&key.session)
+            .cloned()
+            .or_else(|| {
+                resource.summary().session_file.as_ref().and_then(|path| {
+                    self.state
+                        .runtime
+                        .agent_catalog()
+                        .native_ref(&resource.summary().workspace_root, path)
+                })
+            })
+        else {
             return;
         };
         let incarnation = opening.incarnation;
+        let catalog = self.state.runtime.agent_catalog();
+        let root = resource.summary().workspace_root.clone();
         let revision = resource.transcript_revision().sources;
         let tx = self.state.opening.tx.clone();
         let mut producer = match self.state.opening.producer() {
@@ -1140,8 +1194,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .runtime
             .opening_workers()
             .spawn(Box::new(move || {
-                let result = crate::pi::history::saved::read_saved_history(&path, &key.session)
-                    .map_err(|e| e.to_string());
+                let result = read_catalog_history(catalog.as_ref(), &root, &key.session, &native);
                 producer.submitted = tx
                     .send(OpeningResult {
                         id: producer.id,
@@ -1307,12 +1360,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                         ));
                                     }
                                     if token == self.state.opening.discovery {
-                                        self.state.catalog.merge_discovered(summaries);
+                                        self.merge_catalog_sessions(summaries);
                                     } else if !self.state.sessions.contains_key(&key.session) {
-                                        self.state.catalog.merge_discovered(
+                                        self.merge_catalog_sessions(
                                             summaries
                                                 .into_iter()
-                                                .filter(|summary| summary.id == key.session),
+                                                .filter(|saved| saved.summary.id == key.session)
+                                                .collect(),
                                         );
                                     }
                                     #[cfg(test)]
@@ -1338,7 +1392,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                             "Session discovery was superseded",
                                         ));
                                     }
-                                    self.state.catalog.merge_discovered(summaries);
+                                    self.merge_catalog_sessions(summaries);
                                     self.discover_sessions(workspace)
                                 });
                             self.complete_opening_query(completion, result);
@@ -1602,4 +1656,19 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             }
         }
     }
+}
+
+fn read_catalog_history(
+    catalog: &dyn minipi_agent::AgentCatalog,
+    workspace: &std::path::Path,
+    expected: &SessionId,
+    native: &minipi_agent::NativeSessionRef,
+) -> Result<SavedHistory, String> {
+    let opening = catalog
+        .open_saved(workspace, expected, native)
+        .map_err(|error| error.to_string())?;
+    if &opening.session != expected || &opening.native != native {
+        return Err("Saved session identity changed during opening".into());
+    }
+    Ok(opening.history)
 }

@@ -16,10 +16,16 @@ fn no_repair_and_repaired_pair_keep_original_writer_admission_and_retirement() {
         store.save(&UiStateV3::default()).unwrap();
         let blocked = paths_for_metadata_store(&store).generations_dir();
         std::fs::write(&blocked, "not a directory").unwrap();
-        let services = AppServices::from_config(StartupConfig {
-            metadata_path: path.clone(),
-            session_root_override: None,
-        });
+        let services = AppServices::from_config(
+            StartupConfig {
+                metadata_path: path.clone(),
+                session_root_override: None,
+            },
+            minipi_backend::app::RuntimeDependencies::from_registration(
+                minipi_pi::agent::registration(),
+            )
+            .unwrap(),
+        );
         let recovery = LocalStartupRecovery::from_services(&services);
         let mut resources = LocalStartup(services).resolve(67);
         assert!(resources.owner.is_none());
@@ -91,20 +97,32 @@ fn retained_activated_writer_cannot_gain_different_repaired_store_layout_authori
     };
     let original = tempfile::tempdir().unwrap();
     let repaired = tempfile::tempdir().unwrap();
-    let a = AppServices::from_config(StartupConfig {
-        metadata_path: original.path().join("metadata.json"),
-        session_root_override: None,
-    });
+    let a = AppServices::from_config(
+        StartupConfig {
+            metadata_path: original.path().join("metadata.json"),
+            session_root_override: None,
+        },
+        minipi_backend::app::RuntimeDependencies::from_registration(
+            minipi_pi::agent::registration(),
+        )
+        .unwrap(),
+    );
     let recovery = LocalStartupRecovery::from_services(&a);
     let original_paths = paths_for_metadata_store(&a.metadata_store);
     let mut resources = LocalStartup(a).resolve(69);
     let first = resources.writer.schedule_fonts(Default::default()).unwrap();
     // Two genuine activated pairs exercise the retained-writer/path mismatch
     // without changing an identity or exposing a test-only authority setter.
-    let b = AppServices::from_config(StartupConfig {
-        metadata_path: repaired.path().join("metadata.json"),
-        session_root_override: None,
-    });
+    let b = AppServices::from_config(
+        StartupConfig {
+            metadata_path: repaired.path().join("metadata.json"),
+            session_root_override: None,
+        },
+        minipi_backend::app::RuntimeDependencies::from_registration(
+            minipi_pi::agent::registration(),
+        )
+        .unwrap(),
+    );
     let repaired_pair =
         minipi_backend::app::activate_for_desktop(&b.metadata_store, &b.draft_store).unwrap();
     let repaired_paths = paths_for_metadata_store(&b.metadata_store);
@@ -164,10 +182,16 @@ fn retained_activated_writer_cannot_gain_different_repaired_store_layout_authori
 fn existing_owner_recovery_returns_same_activated_writer_sequence() {
     use minipi_ui_app::client::ClientPreferencesWriter;
     let dir = tempfile::tempdir().unwrap();
-    let services = AppServices::from_config(StartupConfig {
-        metadata_path: dir.path().join("metadata.json"),
-        session_root_override: None,
-    });
+    let services = AppServices::from_config(
+        StartupConfig {
+            metadata_path: dir.path().join("metadata.json"),
+            session_root_override: None,
+        },
+        minipi_backend::app::RuntimeDependencies::from_registration(
+            minipi_pi::agent::registration(),
+        )
+        .unwrap(),
+    );
     let recovery = LocalStartupRecovery::from_services(&services);
     let mut resources = LocalStartup(services).resolve(68);
     let first = resources.writer.schedule_fonts(Default::default()).unwrap();

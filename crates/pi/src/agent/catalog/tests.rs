@@ -1,0 +1,104 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use super::*;
+
+fn fixture(workspace: &Path, id: &str) -> Vec<u8> {
+    let records = [
+        serde_json::json!({"type":"session","version":3,"id":id,"cwd":workspace}),
+        serde_json::json!({"type":"model_change","id":"model","parentId":null,"provider":"router","modelId":"auto"}),
+        serde_json::json!({"type":"message","id":"reply","parentId":"model","message":{"role":"assistant","api":"physical-api","provider":"physical","model":"answer","content":[]}}),
+    ];
+    records
+        .into_iter()
+        .map(|v| format!("{v}\n"))
+        .collect::<String>()
+        .into_bytes()
+}
+
+#[test]
+fn catalog_discovers_and_hydrates_with_exact_recorded_provenance_without_sdk() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("project");
+    let root = dir.path().join("explicit-storage");
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::create_dir_all(&root).unwrap();
+    let path = root.join("saved.jsonl");
+    let id = SessionId::new("saved");
+    let bytes = fixture(&workspace, &id.0);
+    std::fs::write(&path, &bytes).unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    let catalog = PiCatalog::with_model_reader(Arc::new(move |_| {
+        count.fetch_add(1, Ordering::SeqCst);
+        Ok(ModelCatalog::default())
+    }));
+    let sessions = catalog.saved_sessions(&workspace, &root).unwrap();
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].native, NativeSessionRef::file(&path));
+    let saved = catalog
+        .open_saved(&workspace, &id, &sessions[0].native)
+        .unwrap();
+    assert_eq!(
+        saved.history.selection.model,
+        Some(minipi_agent::ModelIdentity::new("physical", "answer"))
+    );
+    assert_eq!(
+        saved.history.selection.preceding_model_change,
+        Some(minipi_agent::ModelIdentity::new("router", "auto"))
+    );
+    assert!(saved.history.selection.has_messages);
+    assert!(saved.history.selection.thinking.is_none());
+    assert_eq!(saved.history.batch.leaf_id.as_deref(), Some("reply"));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    catalog.model_catalog(&workspace).unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+}
+
+#[test]
+fn captured_catalog_uses_supplied_bytes_and_rejects_foreign_identity_workspace_and_legacy() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("project");
+    let foreign = dir.path().join("foreign");
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::create_dir_all(&foreign).unwrap();
+    let path = dir.path().join("captured.jsonl");
+    let native = NativeSessionRef::file(&path);
+    let id = SessionId::new("captured");
+    let bytes = fixture(&workspace, &id.0);
+    std::fs::write(&path, b"replaced after capture").unwrap();
+    let catalog = PiCatalog::default();
+    let captured = catalog
+        .read_captured(&workspace, &id, &native, &bytes)
+        .unwrap();
+    assert_eq!(captured.recorded_workspace, workspace);
+    assert_eq!(captured.format_version, 3);
+    assert_eq!(captured.history.batch.leaf_id.as_deref(), Some("reply"));
+    assert_eq!(std::fs::read(&path).unwrap(), b"replaced after capture");
+    assert!(matches!(
+        catalog.read_captured(&foreign, &id, &native, &bytes),
+        Err(AgentCatalogError::Denied { .. })
+    ));
+    assert!(matches!(
+        catalog.read_captured(&workspace, &SessionId::new("another"), &native, &bytes),
+        Err(AgentCatalogError::Corrupt { .. })
+    ));
+    let legacy =
+        serde_json::json!({"type":"session","id":id.0,"version":2,"cwd":workspace}).to_string();
+    assert_eq!(
+        catalog
+            .read_captured(&workspace, &id, &native, legacy.as_bytes())
+            .unwrap_err(),
+        AgentCatalogError::UnsupportedFormat {
+            detail: "read-only history requires version 3 or later".into()
+        }
+    );
+    assert_eq!(
+        catalog
+            .open_saved(&workspace, &id, &NativeSessionRef::opaque("foreign", "x"))
+            .unwrap_err(),
+        AgentCatalogError::Unsupported
+    );
+}
+
+mod child_history;

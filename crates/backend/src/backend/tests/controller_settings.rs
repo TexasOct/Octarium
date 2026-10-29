@@ -1,4 +1,5 @@
 //! Complete authority cases from the former controller, driven by its real owner.
+use minipi_agent::ThinkingLevel;
 use minipi_api::{
     SessionKey,
     commands::{ModelChoice, SettingsIntent, ThinkingChoice},
@@ -8,10 +9,11 @@ use serde_json::{Value, json};
 use super::{Backend, Command, Harness, RequestPoll, RuntimeEvent, SessionId, harness};
 use crate::{
     pi::{
-        protocol::{DecodedRecord, PiEvent, RpcResponse, ThinkingLevel, decode_model},
+        protocol::{DecodedRecord, PiEvent, RpcResponse},
         runtime::RuntimeEventKind,
     },
     sessions::{SettingsFailureKind, SettingsStage},
+    test_support::decode_agent_model as decode_model,
 };
 
 fn model(id: &str) -> Value {
@@ -383,7 +385,10 @@ fn settings_timeout_preserves_history_receipt_for_late_reply_and_retry() {
     h.worker
         .state
         .runtime
-        .send_command(&key.session, json!({"type":"get_entries"}))
+        .send_command(
+            &key.session,
+            crate::pi::agent::runtime::intent_from_command(json!({"type":"get_entries"})).unwrap(),
+        )
         .unwrap();
     assert!(
         h.worker.state.sessions[&key.session]
@@ -462,15 +467,16 @@ fn dormant_model_choice_does_not_mutate_a_detached_runtime_confirmation() {
     h.worker.open_session(key.clone()).unwrap();
     {
         let resource = h.worker.state.sessions.get_mut(&key.session).unwrap();
-        resource.settings.confirmed =
-            Some(crate::pi::protocol::decode_selection(state(&key.session, "a", "high")).unwrap());
+        resource.settings.confirmed = Some(
+            crate::test_support::decode_agent_selection(state(&key.session, "a", "high")).unwrap(),
+        );
         resource.settings.models = vec![decode_model(model("a")).unwrap()];
-        resource.settings.local_capabilities = vec![crate::pi::offline::ModelCapabilities {
+        resource.settings.local_capabilities = vec![minipi_agent::ModelCapabilities {
             model: decode_model(model("a")).unwrap().identity(),
             levels: vec![ThinkingLevel::Off, ThinkingLevel::High],
             default_thinking: ThinkingLevel::High,
             continuation_thinking: ThinkingLevel::Low,
-            is_virtual: false,
+            virtual_model: false,
         }];
     }
     intent(
@@ -546,7 +552,7 @@ fn late_startup_state_and_old_levels_cannot_replace_model_default() {
         generation: generation(&h, &a),
         kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(
             PiEvent::ThinkingLevelChanged {
-                level: ThinkingLevel::Low,
+                level: ThinkingLevel::Low.into(),
             },
         ))),
     };
@@ -631,9 +637,12 @@ fn ack_then_confirm_noop_clamp_and_read_only_retry() {
         .sessions
         .get_mut(&key.session)
         .unwrap()
-        .apply_pi_event(PiEvent::ThinkingLevelChanged {
-            level: ThinkingLevel::Minimal,
-        });
+        .apply_session_event(
+            (PiEvent::ThinkingLevelChanged {
+                level: ThinkingLevel::Minimal.into(),
+            })
+            .into(),
+        );
     assert_eq!(
         h.worker.state.sessions[&key.session]
             .settings
@@ -841,7 +850,13 @@ fn settings_history_is_serialized_recovers_once_and_preserves_leaf() {
     h.worker
         .state
         .runtime
-        .send_command(&key.session, json!({"type":"get_entries","since":"t"}))
+        .send_command(
+            &key.session,
+            crate::pi::agent::runtime::intent_from_command(
+                json!({"type":"get_entries","since":"t"}),
+            )
+            .unwrap(),
+        )
         .unwrap();
     reply(&mut h, &key, "get_entries", Some(batch));
     assert_eq!(

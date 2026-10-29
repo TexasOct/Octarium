@@ -177,6 +177,45 @@ fn register_seeded_readers(h: &mut Harness, key: &minipi_api::SessionKey) {
         SubagentInspectRequest, SubagentInspectionRequest, observation::ObservationInspectRequest,
     };
     let lease = h.worker.state.runtime.lease(&key.session).unwrap();
+    // Fixtures cross the same Pi boundary as production before registration.
+    let c = h
+        .worker
+        .state
+        .sessions
+        .get_mut(&key.session)
+        .unwrap()
+        .conversation_mut();
+    for inspection in &mut c.subagent_inspections {
+        let event = crate::pi::protocol::decode_record(
+            serde_json::json!({"type":"extension_ui_request", "method":"setWidget", "widgetKey":"subagent-inspect", "widgetLines":[format!("PI_SUBAGENT_INSPECT_JSON:{}", inspection.source)]}),
+        );
+        let crate::pi::protocol::DecodedRecord::Event(event) = event else {
+            panic!("inspection fixture");
+        };
+        let crate::pi::protocol::PiEvent::Subagents(SubagentEvent::Inspection(Some(decoded))) =
+            *event
+        else {
+            panic!("validated inspection fixture");
+        };
+        inspection.reply = decoded.reply;
+    }
+    for inspection in &mut c.subagent_observation.inspections {
+        let event = crate::pi::protocol::decode_record(
+            serde_json::json!({"type":"extension_ui_request", "method":"setWidget", "widgetKey":"minipi-subagents-inspect", "widgetLines":[format!("MINIPI_SUBAGENTS_INSPECT_JSON:{}", inspection.source)]}),
+        );
+        let crate::pi::protocol::DecodedRecord::Event(event) = event else {
+            panic!("inspection fixture");
+        };
+        let crate::pi::protocol::PiEvent::Subagents(SubagentEvent::Observation(
+            minipi_domain::session::subagents::observation::ObservationEvent::Inspection(Some(
+                decoded,
+            )),
+        )) = *event
+        else {
+            panic!("validated inspection fixture");
+        };
+        inspection.reply = decoded.reply;
+    }
     let c = h.worker.state.sessions[&key.session].conversation();
     let requests: Vec<_> = c
         .subagent_inspections
@@ -1034,7 +1073,7 @@ fn composer_command_discovery_is_a_real_generation_bound_read() {
     h.worker.run_once();
     assert!(matches!(handle.try_poll().unwrap(), RequestPoll::Pending));
     let receipt = h.issued("get_commands");
-    let raw = serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"agent","source":"extension"},{"name":"help","source":"prompt"}]}});
+    let raw = serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"help","source":"prompt"},{"name":"agent","source":"extension"},{"name":"help","source":"prompt"}]}});
     h.trace.lock().unwrap().events.push(RuntimeEvent {
         observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
         session_id: key.session.clone(),
@@ -1183,7 +1222,7 @@ fn composer_command_discovery_ignores_foreign_generation_receipt_and_command() {
         else {
             panic!("response")
         };
-        response
+        minipi_agent::AgentResponse::from(response)
     };
     let actual = response("get_commands");
     h.worker
@@ -1912,4 +1951,150 @@ fn legacy_exact_reference_hydrates_child_metadata_and_original_tool_messages() {
     );
     assert_eq!(result.raw["details"]["original"], true);
     assert_eq!(result.raw["durationMs"], 1240);
+}
+
+#[test]
+fn missing_active_port_refuses_without_discovery_and_keeps_passive_facts() {
+    let mut h = harness();
+    let key = open_and_attach(&mut h, "passive-only");
+    seed(&mut h, &key);
+    let lease = h.worker.state.runtime.lease(&key.session).unwrap();
+    h.worker
+        .state
+        .runtime
+        .test_runtime()
+        .lock()
+        .unwrap()
+        .subagents_unavailable = true;
+    let before = h.trace.lock().unwrap().commands.len();
+    let request = minipi_domain::session::subagents::SubagentInspectRequest {
+        request_id: "exact-request".into(),
+        async_id: "run".into(),
+        child_id: Some("step:0".into()),
+        lines: 100,
+    };
+    let handle = h
+        .backend
+        .command(Command::InspectSubagent { lease, request })
+        .unwrap();
+    h.worker.run_once();
+    assert!(matches!(
+        handle.try_poll().unwrap(),
+        RequestPoll::Ready(Err(BackendError {
+            code: ErrorCode::Unsupported,
+            ..
+        }))
+    ));
+    assert_eq!(h.trace.lock().unwrap().commands.len(), before);
+    assert!(
+        h.worker.state.sessions[&key.session]
+            .conversation()
+            .subagents
+            .is_some()
+    );
+}
+
+#[test]
+fn inspection_discovery_uses_typed_capability_and_ignores_opaque_inventory() {
+    use minipi_agent::{
+        AgentEnvelope, AgentEvent, AgentResponse, ResponsePayload,
+        response::{CommandInventory, SessionOperation},
+    };
+    for supported in [false, true] {
+        let mut h = harness();
+        let key = open_and_attach(&mut h, "typed-capability");
+        seed(&mut h, &key);
+        let lease = h.worker.state.runtime.lease(&key.session).unwrap();
+        let request = minipi_domain::session::subagents::SubagentInspectRequest {
+            request_id: "preserved-request".into(),
+            async_id: "run".into(),
+            child_id: Some("step:0".into()),
+            lines: 100,
+        };
+        let handle = h
+            .backend
+            .command(Command::InspectSubagent {
+                lease: lease.clone(),
+                request: request.clone(),
+            })
+            .unwrap();
+        h.worker.run_once();
+        let receipt = h.issued("get_commands");
+        let before = h.command_count("prompt");
+        h.trace.lock().unwrap().neutral_events.push(AgentEnvelope {
+            session_id: key.session.clone(), generation: lease.generation, observation: minipi_agent::AgentObservation::synthetic(),
+            kind: AgentEvent::Response(Box::new(AgentResponse {
+                id: Some(receipt), command: Some(SessionOperation::DiscoverCommands), success: true, error: None, selection_metadata: None,
+                payload: ResponsePayload::Commands(Ok(CommandInventory { subagents: minipi_agent::SubagentCapabilities { legacy_inspect: supported, ..Default::default() }, ..Default::default() })),
+                output: Some(serde_json::json!({"commands":[{"name": if supported { "foreign" } else { "subagents-inspect-rpc" }, "source":"extension"}]})),
+            })),
+        });
+        h.drain_runtime();
+        if supported {
+            assert!(
+                matches!(handle.try_poll().unwrap(), RequestPoll::Ready(Ok(CommandResult::InspectionDispatched { request: returned, .. })) if returned == request)
+            );
+            assert_eq!(h.command_count("prompt"), before + 1);
+        } else {
+            assert!(matches!(
+                handle.try_poll().unwrap(),
+                RequestPoll::Ready(Err(BackendError {
+                    code: ErrorCode::Unsupported,
+                    ..
+                }))
+            ));
+            assert_eq!(h.command_count("prompt"), before);
+        }
+    }
+}
+
+#[test]
+fn raw_child_locator_alone_never_creates_a_capture_or_watch() {
+    let mut h = harness();
+    let key = open_and_attach(&mut h, "raw-locator");
+    seed(&mut h, &key);
+    let lease = h.worker.state.runtime.lease(&key.session).unwrap();
+    let path = h._dir.path().join("raw-child.jsonl");
+    std::fs::write(
+        &path,
+        format!(
+            "{}\n",
+            serde_json::json!({"type":"session","version":3,"id":"child","cwd":h.project_root})
+        ),
+    )
+    .unwrap();
+    let raw = serde_json::json!({"kind":"pi-subagents.inspect-reply","version":1,"requestId":"raw-only","asyncId":"run","childId":"step:0","messages":[],"history":{"version":1,"sessionId":"child","sessionFile":path,"entries":[],"truncated":{"earlier":false,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}}});
+    let reply = serde_json::from_value(raw.clone()).unwrap();
+    h.worker
+        .state
+        .sessions
+        .get_mut(&key.session)
+        .unwrap()
+        .conversation_mut()
+        .subagent_inspections
+        .push_back(minipi_domain::session::subagents::SubagentInspection {
+            history: None,
+            reply,
+            source: raw.to_string(),
+        });
+    let request = minipi_domain::session::subagents::SubagentInspectionRequest::Legacy(
+        minipi_domain::session::subagents::SubagentInspectRequest {
+            request_id: "raw-only".into(),
+            async_id: "run".into(),
+            child_id: Some("step:0".into()),
+            lines: 100,
+        },
+    );
+    h.worker.register_child_reader(&lease, &request).unwrap();
+    h.worker.tick_child_history(&mut Vec::new());
+    assert!(h.jobs.lock().unwrap().is_empty());
+    assert!(
+        h.worker.state.sessions[&key.session]
+            .conversation()
+            .subagent_inspections
+            .back()
+            .unwrap()
+            .history
+            .is_none()
+    );
 }

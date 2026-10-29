@@ -157,13 +157,13 @@ impl Drop for SeedDiscovery {
 
 /// Project defaults, not any previously selected session's local/history state.
 fn project_settings_snapshot(
-    settings: minipi_pi::offline::OfflineSettings,
+    settings: minipi_agent::ModelCatalog,
 ) -> minipi_api::snapshots::SettingsSnapshot {
     use minipi_api::{
         commands::{ModelChoice, ThinkingChoice},
         snapshots::{ModelOption, SelectedModel, Selection, SettingsSnapshot},
     };
-    let identity = |m: &minipi_pi::protocol::ModelIdentity| ModelChoice {
+    let identity = |m: &minipi_agent::ModelIdentity| ModelChoice {
         provider: m.provider.clone(),
         id: m.id.clone(),
     };
@@ -245,20 +245,22 @@ mod project_settings_tests {
         let expected = root.clone();
         let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let counted = calls.clone();
-        let dependencies = RuntimeDependencies::new(
+        let dependencies = RuntimeDependencies::from_catalog(
             || panic!("settings cannot compose a runtime"),
-            std::sync::Arc::new(move |root| {
-                assert_eq!(root, expected);
-                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                Ok(minipi_pi::offline::OfflineSettings {
-                    models: vec![],
-                    capabilities: vec![],
-                    default: minipi_pi::offline::OfflineDefault {
-                        model: None,
-                        thinking: None,
-                    },
-                })
-            }),
+            std::sync::Arc::new(minipi_pi::agent::catalog::PiCatalog::with_model_reader(
+                std::sync::Arc::new(move |root| {
+                    assert_eq!(root, expected);
+                    counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    Ok(minipi_agent::ModelCatalog {
+                        models: vec![],
+                        capabilities: vec![],
+                        default: minipi_agent::ModelDefaults {
+                            model: None,
+                            thinking: None,
+                        },
+                    })
+                }),
+            )),
         );
         let services = AppServices::from_config_with_runtime_dependencies(
             StartupConfig {
@@ -291,7 +293,7 @@ mod project_settings_tests {
 
     #[test]
     fn project_catalog_projection_preserves_defaults_and_each_models_exact_levels() {
-        let settings: minipi_pi::offline::OfflineSettings = serde_json::from_value(serde_json::json!({
+        let settings: minipi_agent::ModelCatalog = serde_json::from_value(serde_json::json!({
             "models": [
                 { "provider": "p", "id": "a", "name": "A", "reasoning": true, "contextWindow": 1000 },
                 { "provider": "p", "id": "b", "name": "B", "reasoning": true }

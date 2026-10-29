@@ -58,10 +58,13 @@ fn runtime_intent_public_close_reopen_never_attaches_old_observer_to_new_owner()
         .sessions
         .get_mut(&key.session)
         .unwrap()
-        .apply_pi_event(crate::pi::protocol::PiEvent::Diagnostic {
-            message: "source advanced after close preparation".into(),
-            origin: crate::domain::DiagnosticOrigin::Unspecified,
-        });
+        .apply_session_event(
+            (crate::pi::protocol::PiEvent::Diagnostic {
+                message: "source advanced after close preparation".into(),
+                origin: crate::domain::DiagnosticOrigin::Unspecified,
+            })
+            .into(),
+        );
     h.worker.inner.pump();
     let RequestPoll::Ready(Err(old_error)) = old.try_poll().unwrap() else {
         panic!("prepared old observer")
@@ -394,11 +397,11 @@ fn runtime_intent_public_duplicates_attach_without_prompt_or_name() {
     assert_eq!(
         h.worker.state.sessions[&key.session].settings.recorded,
         Some(RecordedSelection {
-            model: Some(crate::pi::protocol::ModelIdentity {
+            model: Some(minipi_agent::ModelIdentity {
                 provider: "p".into(),
                 id: "a".into()
             }),
-            thinking: Some(crate::pi::protocol::ThinkingLevel::High),
+            thinking: Some(minipi_agent::ThinkingLevel::High),
             preceding_model_change: None,
             has_messages: true,
         })
@@ -445,11 +448,11 @@ fn runtime_intent_public_duplicates_attach_without_prompt_or_name() {
     assert_eq!(h.trace.lock().unwrap().start_calls, 1);
     let starts = h.trace.lock().unwrap().starts.clone();
     let expected = RecordedSelection {
-        model: Some(crate::pi::protocol::ModelIdentity {
+        model: Some(minipi_agent::ModelIdentity {
             provider: "p".into(),
             id: "a".into(),
         }),
-        thinking: Some(crate::pi::protocol::ThinkingLevel::High),
+        thinking: Some(minipi_agent::ThinkingLevel::High),
         preceding_model_change: None,
         has_messages: false,
     };

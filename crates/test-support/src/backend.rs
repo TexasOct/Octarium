@@ -19,6 +19,7 @@ pub fn compose<R: RuntimeAdapter + 'static>(
     session_root: PathBuf,
     project: &ProjectId,
     registry: WorkspaceRegistryAdapter,
+    registration: minipi_agent::AgentRegistration,
 ) -> (LocalBackend, LocalBackendWorker<R>) {
     compose_with_spawner(
         config,
@@ -27,6 +28,7 @@ pub fn compose<R: RuntimeAdapter + 'static>(
         session_root,
         project,
         registry,
+        registration,
         None,
     )
 }
@@ -41,6 +43,7 @@ pub fn compose_with_spawner<R: RuntimeAdapter + 'static>(
     session_root: PathBuf,
     project: &ProjectId,
     registry: WorkspaceRegistryAdapter,
+    registration: minipi_agent::AgentRegistration,
     initial: Option<minipi_domain::SessionSummary>,
 ) -> (LocalBackend, LocalBackendWorker<R>) {
     let (backend, worker, _) = compose_with_spawner_and_runtime(
@@ -50,6 +53,7 @@ pub fn compose_with_spawner<R: RuntimeAdapter + 'static>(
         session_root,
         project,
         registry,
+        registration,
         initial,
     );
     (backend, worker)
@@ -64,18 +68,25 @@ pub fn compose_with_spawner_and_runtime<R: RuntimeAdapter + 'static>(
     session_root: PathBuf,
     project: &ProjectId,
     registry: WorkspaceRegistryAdapter,
+    registration: minipi_agent::AgentRegistration,
     initial: Option<minipi_domain::SessionSummary>,
 ) -> (LocalBackend, LocalBackendWorker<R>, Arc<Mutex<R>>) {
-    let mut service = RuntimeService::with_runtime(
+    let mut service = RuntimeService::with_catalog_runtime(
         minipi_backend::backend::allocate_service_id(config.backend_id.clone()),
         adapter,
         spawner,
         session_root,
-    );
+        registration
+            .catalog
+            .expect("fixture registration has a catalog"),
+    )
+    .with_agent_profile(Some(registration.profile));
     let runtime = service.test_runtime();
     if let Some(summary) = initial {
         let id = summary.id.clone();
-        service.open(config.workspace.clone(), summary);
+        service
+            .open(config.workspace.clone(), summary)
+            .expect("fixture locator supported by its catalog");
         service
             .ensure_runtime(&id, Default::default())
             .expect("the registered no-prompt start is accepted");
@@ -266,19 +277,33 @@ impl Backend for ControlledBackend {
         lines: usize,
     ) -> Result<minipi_domain::session::subagents::SubagentInspectionRequest, BackendError> {
         use minipi_domain::session::subagents::{
-            SubagentInspectionRequest, SubagentInspectionTarget,
+            SubagentInspectRequest, SubagentInspectionRequest, SubagentInspectionTarget,
+            observation::ObservationInspectRequest,
         };
-        match target {
+        if !(1..=minipi_domain::session::subagents::MAX_INSPECTION_MESSAGES).contains(&lines) {
+            return Err(BackendError::new(
+                ErrorCode::InvalidInput,
+                "invalid fixture inspection limit",
+            ));
+        }
+        let request_id = next_fixture_request();
+        Ok(match target {
             SubagentInspectionTarget::Legacy { async_id, child_id } => {
-                minipi_pi::protocol::subagents::new_inspection_request(async_id, child_id, lines)
-                    .map(SubagentInspectionRequest::Legacy)
+                SubagentInspectionRequest::Legacy(SubagentInspectRequest {
+                    request_id,
+                    async_id,
+                    child_id,
+                    lines,
+                })
             }
             SubagentInspectionTarget::Observation(target) => {
-                minipi_pi::protocol::subagents::observation::new_inspection_request(target, lines)
-                    .map(SubagentInspectionRequest::Observation)
+                SubagentInspectionRequest::Observation(ObservationInspectRequest {
+                    request_id,
+                    target,
+                    limit: lines,
+                })
             }
-        }
-        .map_err(|message| BackendError::new(ErrorCode::InvalidInput, message))
+        })
     }
     fn new_subagent_steering(
         &self,
@@ -286,8 +311,14 @@ impl Backend for ControlledBackend {
         text: String,
     ) -> Result<minipi_domain::session::subagents::observation::ObservationSteerRequest, BackendError>
     {
-        minipi_pi::protocol::subagents::observation::new_steer_request(target, text)
-            .map_err(|message| BackendError::new(ErrorCode::InvalidInput, message))
+        Ok(
+            minipi_domain::session::subagents::observation::ObservationSteerRequest {
+                request_id: next_fixture_request(),
+                target,
+                message: text,
+                receipt_only: false,
+            },
+        )
     }
     fn identity(&self) -> ServiceId {
         self.service.clone()
@@ -343,4 +374,13 @@ impl Backend for ControlledBackend {
             .ok_or_else(|| BackendError::new(ErrorCode::Unsupported, "unknown original request"))?
             .cancel()
     }
+}
+
+// Deterministic identity for controlled semantic requests, no native wire encoder.
+fn next_fixture_request() -> String {
+    static REQUEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    format!(
+        "fixture_{}",
+        REQUEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    )
 }

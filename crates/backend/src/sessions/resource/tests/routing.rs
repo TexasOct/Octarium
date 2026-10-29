@@ -37,7 +37,7 @@ fn agent_end_and_compaction_preserve_busy_until_actual_settlement() {
         ),
         (PiEvent::AgentSettled, RuntimeState::Idle),
     ] {
-        state = runtime_state_after(&event, &state);
+        state = runtime_state_after(&event.into(), &state);
         assert_eq!(state, expected);
     }
 }
@@ -48,7 +48,7 @@ fn settled_runtime_release_retains_the_logical_scroll_anchor() {
     resource.attach_runtime(1).unwrap();
     resource.drafts_mut().prompt = "kept draft".to_owned();
     resource.scroll_mut().anchor_to("row-1", 4.0);
-    resource.route_runtime_event(pi_event("idle-release", 1, PiEvent::AgentSettled));
+    resource.route_runtime_event((pi_event("idle-release", 1, PiEvent::AgentSettled)).into());
     // The idle-release worker applies this same resource transition after its
     // exact generation stop acknowledgement; timer/worker coverage stays in UI.
     resource.note_exit(None);
@@ -62,24 +62,30 @@ fn failed_generation_exit_requires_actual_parent_settlement() {
     for settled in [false, true] {
         let mut resource = resource("failed-generation");
         resource.attach_runtime(1).unwrap();
-        resource.route_runtime_event(pi_event("failed-generation", 1, PiEvent::AgentStart));
-        resource.route_runtime_event(pi_event(
-            "failed-generation",
-            1,
-            PiEvent::MessageEnd {
-                message: crate::pi::protocol::normalize_message(
-                    json!({"role":"assistant","content":[],
+        resource
+            .route_runtime_event((pi_event("failed-generation", 1, PiEvent::AgentStart)).into());
+        resource.route_runtime_event(
+            (pi_event(
+                "failed-generation",
+                1,
+                PiEvent::MessageEnd {
+                    message: crate::pi::protocol::normalize_message(
+                        json!({"role":"assistant","content":[],
                 "stopReason":"error","errorMessage":"stream failed"}),
-                ),
-            },
-        ));
+                    ),
+                },
+            ))
+            .into(),
+        );
         assert_eq!(
             resource.conversation().phase,
             crate::domain::ConversationPhase::Failed
         );
         assert!(!resource.has_finished_turn());
         if settled {
-            resource.route_runtime_event(pi_event("failed-generation", 1, PiEvent::AgentSettled));
+            resource.route_runtime_event(
+                (pi_event("failed-generation", 1, PiEvent::AgentSettled)).into(),
+            );
             assert_eq!(resource.runtime_state(), &RuntimeState::Idle);
             assert!(resource.has_finished_turn());
             assert!(!resource.has_active_work());
@@ -120,7 +126,7 @@ fn events_never_mutate_another_session_resource() {
         },
     );
     assert_eq!(
-        second.route_runtime_event(intruder),
+        second.route_runtime_event((intruder).into()),
         RoutedEvent::Rejected(EventRejection::ForeignSession)
     );
     assert!(second.conversation().timeline.is_empty());
@@ -134,7 +140,10 @@ fn events_never_mutate_another_session_resource() {
             origin: DiagnosticOrigin::Unspecified,
         },
     );
-    assert_eq!(first.route_runtime_event(genuine), RoutedEvent::Applied);
+    assert_eq!(
+        first.route_runtime_event((genuine).into()),
+        RoutedEvent::Applied
+    );
     assert_eq!(first.conversation().timeline.len(), 1);
     assert!(second.conversation().timeline.is_empty());
 }
@@ -160,17 +169,15 @@ fn late_generation_events_are_rejected_after_a_runtime_replacement() {
     let mut resource = resource("session-1");
     resource.attach_runtime(1).unwrap();
     assert_eq!(
-        resource.route_runtime_event(pi_event("session-1", 1, PiEvent::AgentStart)),
+        resource.route_runtime_event((pi_event("session-1", 1, PiEvent::AgentStart)).into()),
         RoutedEvent::Applied
     );
     assert_eq!(resource.runtime_state(), &RuntimeState::Running);
 
     assert_eq!(
-        resource.route_runtime_event(event(
-            "session-1",
-            1,
-            RuntimeEventKind::Exited { code: Some(3) }
-        )),
+        resource.route_runtime_event(
+            (event("session-1", 1, RuntimeEventKind::Exited { code: Some(3) })).into()
+        ),
         RoutedEvent::RuntimeExited { code: Some(3) }
     );
     assert!(matches!(
@@ -180,11 +187,11 @@ fn late_generation_events_are_rejected_after_a_runtime_replacement() {
 
     resource.attach_runtime(2).unwrap();
     assert_eq!(
-        resource.route_runtime_event(pi_event("session-1", 1, PiEvent::AgentStart)),
+        resource.route_runtime_event((pi_event("session-1", 1, PiEvent::AgentStart)).into()),
         RoutedEvent::Rejected(EventRejection::StaleGeneration)
     );
     assert_eq!(
-        resource.route_runtime_event(pi_event("session-1", 2, PiEvent::AgentStart)),
+        resource.route_runtime_event((pi_event("session-1", 2, PiEvent::AgentStart)).into()),
         RoutedEvent::Applied
     );
     assert_eq!(resource.runtime_state(), &RuntimeState::Running);
@@ -194,7 +201,7 @@ fn late_generation_events_are_rejected_after_a_runtime_replacement() {
 fn events_without_an_attached_runtime_are_stale() {
     let mut resource = resource("session-1");
     assert_eq!(
-        resource.route_runtime_event(pi_event("session-1", 1, PiEvent::AgentStart)),
+        resource.route_runtime_event((pi_event("session-1", 1, PiEvent::AgentStart)).into()),
         RoutedEvent::Rejected(EventRejection::StaleGeneration)
     );
     assert_eq!(resource.runtime_state(), &RuntimeState::Idle);
@@ -210,7 +217,7 @@ fn inactive_resources_keep_applying_model_updates() {
     resource.set_expanded("entry-1", true);
 
     assert_eq!(
-        resource.route_runtime_event(pi_event("session-1", 1, message_end("background"))),
+        resource.route_runtime_event((pi_event("session-1", 1, message_end("background"))).into()),
         RoutedEvent::Applied
     );
     assert_eq!(resource.conversation().timeline.len(), 1);
@@ -224,7 +231,7 @@ fn inactive_resources_keep_applying_model_updates() {
     // The catalog runtime badge keeps updating while the panel is suspended.
     let original_content = resource.conversation().timeline.clone();
     assert_eq!(
-        resource.route_runtime_event(pi_event("session-1", 1, PiEvent::AgentStart)),
+        resource.route_runtime_event((pi_event("session-1", 1, PiEvent::AgentStart)).into()),
         RoutedEvent::Applied
     );
     assert_eq!(resource.runtime_state(), &RuntimeState::Running);
@@ -232,7 +239,7 @@ fn inactive_resources_keep_applying_model_updates() {
     let started = resource.conversation().work_started_at.unwrap();
     let before_settle = std::time::Instant::now();
     assert_eq!(
-        resource.route_runtime_event(pi_event("session-1", 1, PiEvent::AgentSettled)),
+        resource.route_runtime_event((pi_event("session-1", 1, PiEvent::AgentSettled)).into()),
         RoutedEvent::Applied
     );
     assert_eq!(resource.runtime_state(), &RuntimeState::Idle);
@@ -269,30 +276,34 @@ fn transport_diagnostics_and_unknown_records_land_in_the_owning_conversation() {
     resource.attach_runtime(1).unwrap();
 
     assert_eq!(
-        resource.route_runtime_event(event(
-            "session-1",
-            1,
-            RuntimeEventKind::Stderr("boom".into())
-        )),
+        resource.route_runtime_event(
+            (event("session-1", 1, RuntimeEventKind::Stderr("boom".into()))).into()
+        ),
         RoutedEvent::Applied
     );
     assert_eq!(
-        resource.route_runtime_event(event(
-            "session-1",
-            1,
-            RuntimeEventKind::MalformedRecord {
-                line: "{".into(),
-                error: "unexpected end of input".into(),
-            }
-        )),
+        resource.route_runtime_event(
+            (event(
+                "session-1",
+                1,
+                RuntimeEventKind::MalformedRecord {
+                    line: "{".into(),
+                    error: "unexpected end of input".into(),
+                }
+            ))
+            .into()
+        ),
         RoutedEvent::Applied
     );
     assert_eq!(
-        resource.route_runtime_event(event(
-            "session-1",
-            1,
-            RuntimeEventKind::Record(DecodedRecord::Unknown(json!({ "type": "brand_new" })))
-        )),
+        resource.route_runtime_event(
+            (event(
+                "session-1",
+                1,
+                RuntimeEventKind::Record(DecodedRecord::Unknown(json!({ "type": "brand_new" })))
+            ))
+            .into()
+        ),
         RoutedEvent::Applied
     );
 
@@ -301,7 +312,7 @@ fn transport_diagnostics_and_unknown_records_land_in_the_owning_conversation() {
     assert_eq!(
         timeline[1],
         crate::domain::TimelineItem::Diagnostic {
-            message: "Ignored malformed Pi RPC record: unexpected end of input. Record: {".into(),
+            message: "Ignored malformed agent record: unexpected end of input. Record: {".into(),
             origin: DiagnosticOrigin::Unspecified,
         }
     );
@@ -324,12 +335,15 @@ fn rpc_responses_are_handed_back_without_touching_the_model() {
         raw: json!({ "type": "response" }),
     };
 
-    match resource.route_runtime_event(event(
-        "session-1",
-        1,
-        RuntimeEventKind::Record(DecodedRecord::Response(response.clone())),
-    )) {
-        RoutedEvent::RpcResponse(actual) => assert_eq!(*actual, response),
+    match resource.route_runtime_event(
+        (event(
+            "session-1",
+            1,
+            RuntimeEventKind::Record(DecodedRecord::Response(response.clone())),
+        ))
+        .into(),
+    ) {
+        RoutedEvent::RpcResponse(actual) => assert_eq!(*actual, response.into()),
         other => panic!("expected an RPC response handoff, got {other:?}"),
     }
     assert!(resource.conversation().timeline.is_empty());
@@ -341,7 +355,7 @@ fn idle_session_with_a_live_process_releases_its_generation_without_prompting() 
     let mut resource = resource("session-1");
     resource.attach_runtime(1).unwrap();
     assert_eq!(
-        resource.route_runtime_event(pi_event("session-1", 1, PiEvent::AgentSettled)),
+        resource.route_runtime_event((pi_event("session-1", 1, PiEvent::AgentSettled)).into()),
         RoutedEvent::Applied
     );
     assert_eq!(resource.runtime_state(), &RuntimeState::Idle);
@@ -364,7 +378,7 @@ fn idle_session_with_a_live_process_releases_its_generation_without_prompting() 
     ));
     assert_eq!(resource.request_close(now), CloseRequest::AlreadyClosing);
     assert_eq!(
-        resource.route_runtime_event(pi_event("session-1", 1, PiEvent::AgentStart)),
+        resource.route_runtime_event((pi_event("session-1", 1, PiEvent::AgentStart)).into()),
         RoutedEvent::Rejected(EventRejection::Closing)
     );
 
@@ -387,23 +401,23 @@ fn parent_settlement_is_observed_per_run_and_never_inherited_by_a_replacement() 
     resource.attach_runtime(1).unwrap();
     assert!(!resource.has_observed_parent_settlement());
     assert_eq!(
-        resource.route_runtime_event(pi_event("parent", 1, PiEvent::AgentSettled)),
+        resource.route_runtime_event((pi_event("parent", 1, PiEvent::AgentSettled)).into()),
         RoutedEvent::Applied
     );
     assert!(resource.has_observed_parent_settlement());
     assert_eq!(
-        resource.route_runtime_event(pi_event("parent", 1, PiEvent::AgentStart)),
+        resource.route_runtime_event((pi_event("parent", 1, PiEvent::AgentStart)).into()),
         RoutedEvent::Applied
     );
     assert!(!resource.has_observed_parent_settlement());
-    resource.route_runtime_event(pi_event("parent", 1, PiEvent::AgentSettled));
+    resource.route_runtime_event((pi_event("parent", 1, PiEvent::AgentSettled)).into());
     assert!(resource.has_observed_parent_settlement());
     resource.note_exit(Some(0));
     assert!(!resource.has_observed_parent_settlement());
     resource.attach_runtime(2).unwrap();
     assert!(!resource.has_observed_parent_settlement());
     assert_eq!(
-        resource.route_runtime_event(pi_event("parent", 1, PiEvent::AgentSettled)),
+        resource.route_runtime_event((pi_event("parent", 1, PiEvent::AgentSettled)).into()),
         RoutedEvent::Rejected(EventRejection::StaleGeneration)
     );
     assert!(!resource.has_observed_parent_settlement());

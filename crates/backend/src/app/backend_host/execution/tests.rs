@@ -1,3 +1,4 @@
+use minipi_agent::RecordedSelection;
 use minipi_api::BackendId;
 use serde_json::json;
 
@@ -18,39 +19,48 @@ impl RuntimeAdapter for Runtime {
     fn status(&self, _: &SessionId) -> RuntimeStatus {
         self.0.lock().unwrap().status
     }
-    fn start_selected(
+    fn start(
         &mut self,
-        _: SessionId,
-        _: &Path,
-        root: &Path,
-        _: Option<&Path>,
-        _: &RecordedSelection,
-    ) -> Result<u64> {
-        let mut trace = self.0.lock().unwrap();
-        if let RuntimeStatus::Running { generation } = trace.status {
-            return Ok(generation);
-        }
-        trace.starts += 1;
-        let generation = trace.starts as u64 + 40;
-        trace.status = RuntimeStatus::Running { generation };
-        trace.raw_roots.push(root.to_path_buf());
-        if trace.fail_start {
-            bail!("startup failed after physical admission");
-        }
-        Ok(generation)
+        request: minipi_agent::AgentLaunchRequest,
+    ) -> std::result::Result<u64, minipi_agent::AgentStartError> {
+        let root = request
+            .storage_root
+            .as_deref()
+            .expect("fixture storage authority");
+        (|| -> anyhow::Result<u64> {
+            let mut trace = self.0.lock().unwrap();
+            if let RuntimeStatus::Running { generation } = trace.status {
+                return Ok(generation);
+            }
+            trace.starts += 1;
+            let generation = trace.starts as u64 + 40;
+            trace.status = RuntimeStatus::Running { generation };
+            trace.raw_roots.push(root.to_path_buf());
+            if trace.fail_start {
+                bail!("startup failed after physical admission");
+            }
+            Ok(generation)
+        })()
+        .map_err(|error| minipi_agent::AgentStartError::Transport {
+            detail: error.to_string(),
+            phase: "unknown",
+            reason: "unknown",
+        })
     }
-    fn send_command(
+    fn send(
         &mut self,
         _: &SessionId,
-        command: serde_json::Value,
-    ) -> std::result::Result<String, RuntimeCommandError> {
+        command: minipi_agent::SessionIntent,
+    ) -> std::result::Result<minipi_agent::Receipt, RuntimeCommandError> {
+        let command = crate::pi::agent::runtime::encode_intent(command)?;
+
         self.0.lock().unwrap().commands.push(command);
-        Ok("original-request".into())
+        Ok(minipi_agent::Receipt::new("original-request"))
     }
     fn extension_response_typed(
         &mut self,
         _: &SessionId,
-        _: ExtensionUiResponse,
+        _: minipi_agent::ExtensionReply,
     ) -> std::result::Result<(), RuntimeCommandError> {
         panic!("test does not answer extensions")
     }
@@ -67,12 +77,15 @@ impl RuntimeAdapter for Runtime {
             code: Some(0),
         }
     }
-    fn poll(&mut self) -> Vec<RuntimeEvent> {
-        let mut trace = self.0.lock().unwrap();
-        if trace.drain_io && matches!(trace.status, RuntimeStatus::Stopping { .. }) {
-            trace.status = RuntimeStatus::NotRunning;
-        }
-        vec![]
+    fn poll(&mut self) -> Vec<crate::runtime::RuntimeEvent> {
+        let events: Vec<crate::pi::runtime::RuntimeEvent> = {
+            let mut trace = self.0.lock().unwrap();
+            if trace.drain_io && matches!(trace.status, RuntimeStatus::Stopping { .. }) {
+                trace.status = RuntimeStatus::NotRunning;
+            }
+            vec![]
+        };
+        events.into_iter().map(Into::into).collect()
     }
 }
 
@@ -116,25 +129,25 @@ fn unsaved_aliases_reserve_once_and_keep_the_raw_start_directory() {
     let raw = root.parent().unwrap().join("missing/../sessions");
     assert_eq!(
         first
-            .start_selected(
-                id.clone(),
-                &project,
-                &raw,
-                None,
-                &RecordedSelection::default()
-            )
+            .start(minipi_agent::AgentLaunchRequest {
+                session: id.clone(),
+                workspace: project.to_path_buf(),
+                storage_root: Some(raw.to_path_buf()),
+                resume: None,
+                selection: RecordedSelection::default(),
+            })
             .unwrap(),
         41
     );
     assert!(
         second
-            .start_selected(
-                id.clone(),
-                &project,
-                &root,
-                None,
-                &RecordedSelection::default()
-            )
+            .start(minipi_agent::AgentLaunchRequest {
+                session: id.clone(),
+                workspace: project.to_path_buf(),
+                storage_root: Some(root.to_path_buf()),
+                resume: None,
+                selection: RecordedSelection::default(),
+            })
             .is_err()
     );
     assert_eq!(second_trace.lock().unwrap().starts, 0);
@@ -145,13 +158,13 @@ fn unsaved_aliases_reserve_once_and_keep_the_raw_start_directory() {
     );
     assert_eq!(
         first
-            .start_selected(
-                id.clone(),
-                &project,
-                &root,
-                None,
-                &RecordedSelection::default()
-            )
+            .start(minipi_agent::AgentLaunchRequest {
+                session: id.clone(),
+                workspace: project.to_path_buf(),
+                storage_root: Some(root.to_path_buf()),
+                resume: None,
+                selection: RecordedSelection::default(),
+            })
             .unwrap(),
         41
     );
@@ -162,20 +175,26 @@ fn unsaved_aliases_reserve_once_and_keep_the_raw_start_directory() {
     ));
     assert!(
         second
-            .start_selected(
-                id.clone(),
-                &project,
-                &root,
-                None,
-                &RecordedSelection::default()
-            )
+            .start(minipi_agent::AgentLaunchRequest {
+                session: id.clone(),
+                workspace: project.to_path_buf(),
+                storage_root: Some(root.to_path_buf()),
+                resume: None,
+                selection: RecordedSelection::default(),
+            })
             .is_err()
     );
     first_trace.lock().unwrap().drain_io = true;
     first.poll();
     assert_eq!(
         second
-            .start_selected(id, &project, &root, None, &RecordedSelection::default())
+            .start(minipi_agent::AgentLaunchRequest {
+                session: id,
+                workspace: project.to_path_buf(),
+                storage_root: Some(root.to_path_buf()),
+                resume: None,
+                selection: RecordedSelection::default(),
+            })
             .unwrap(),
         41
     );
@@ -204,13 +223,13 @@ fn saved_symlinks_and_hardlinks_stay_reserved_until_physical_io_drains() {
     let (mut first, first_trace) = runtime(&reservations);
     let (mut second, second_trace) = runtime(&reservations);
     first
-        .start_selected(
-            id.clone(),
-            &project,
-            &root,
-            Some(&file),
-            &RecordedSelection::default(),
-        )
+        .start(minipi_agent::AgentLaunchRequest {
+            session: id.clone(),
+            workspace: project.to_path_buf(),
+            storage_root: Some(root.to_path_buf()),
+            resume: Some(minipi_agent::NativeSessionRef::file(&file)),
+            selection: RecordedSelection::default(),
+        })
         .unwrap();
     for (directory, source) in [
         (&alias, alias.join("saved.jsonl")),
@@ -218,26 +237,26 @@ fn saved_symlinks_and_hardlinks_stay_reserved_until_physical_io_drains() {
     ] {
         assert!(
             second
-                .start_selected(
-                    id.clone(),
-                    &project,
-                    directory,
-                    Some(&source),
-                    &RecordedSelection::default()
-                )
+                .start(minipi_agent::AgentLaunchRequest {
+                    session: id.clone(),
+                    workspace: project.to_path_buf(),
+                    storage_root: Some(directory.to_path_buf()),
+                    resume: Some(minipi_agent::NativeSessionRef::file(&source)),
+                    selection: RecordedSelection::default(),
+                })
                 .is_err()
         );
     }
     first.stop(&id, Duration::from_millis(1));
     assert!(
         second
-            .start_selected(
-                id.clone(),
-                &project,
-                &other_root,
-                Some(&hardlink),
-                &RecordedSelection::default()
-            )
+            .start(minipi_agent::AgentLaunchRequest {
+                session: id.clone(),
+                workspace: project.to_path_buf(),
+                storage_root: Some(other_root.to_path_buf()),
+                resume: Some(minipi_agent::NativeSessionRef::file(&hardlink)),
+                selection: RecordedSelection::default(),
+            })
             .is_err()
     );
     assert_eq!(second_trace.lock().unwrap().starts, 0);
@@ -245,13 +264,13 @@ fn saved_symlinks_and_hardlinks_stay_reserved_until_physical_io_drains() {
     first.poll();
     assert_eq!(
         second
-            .start_selected(
-                id,
-                &project,
-                &other_root,
-                Some(&hardlink),
-                &RecordedSelection::default()
-            )
+            .start(minipi_agent::AgentLaunchRequest {
+                session: id,
+                workspace: project.to_path_buf(),
+                storage_root: Some(other_root.to_path_buf()),
+                resume: Some(minipi_agent::NativeSessionRef::file(&hardlink)),
+                selection: RecordedSelection::default(),
+            })
             .unwrap(),
         41
     );
@@ -278,13 +297,13 @@ fn invalid_or_foreign_saved_headers_refuse_before_process_admission() {
         std::fs::write(&file, &bytes).unwrap();
         assert!(
             runtime
-                .start_selected(
-                    id.clone(),
-                    &project,
-                    &root,
-                    Some(&file),
-                    &RecordedSelection::default()
-                )
+                .start(minipi_agent::AgentLaunchRequest {
+                    session: id.clone(),
+                    workspace: project.to_path_buf(),
+                    storage_root: Some(root.to_path_buf()),
+                    resume: Some(minipi_agent::NativeSessionRef::file(&file)),
+                    selection: RecordedSelection::default(),
+                })
                 .is_err()
         );
         assert_eq!(std::fs::read_to_string(&file).unwrap(), bytes);
@@ -301,13 +320,13 @@ fn failed_admission_and_replacement_generation_cannot_receive_or_be_stopped() {
     trace.lock().unwrap().fail_start = true;
     assert!(
         runtime
-            .start_selected(
-                id.clone(),
-                &project,
-                &root,
-                None,
-                &RecordedSelection::default()
-            )
+            .start(minipi_agent::AgentLaunchRequest {
+                session: id.clone(),
+                workspace: project.to_path_buf(),
+                storage_root: Some(root.to_path_buf()),
+                resume: None,
+                selection: RecordedSelection::default(),
+            })
             .is_err()
     );
     assert!(matches!(
@@ -316,7 +335,14 @@ fn failed_admission_and_replacement_generation_cannot_receive_or_be_stopped() {
     ));
     assert!(
         runtime
-            .send_command(&id, json!({"type":"prompt", "message":"refused"}))
+            .send(
+                &id,
+                crate::pi::agent::runtime::intent_from_command(
+                    json!({"type":"prompt", "message":"refused"})
+                )
+                .unwrap()
+            )
+            .map(|receipt| receipt.0)
             .is_err()
     );
     assert!(trace.lock().unwrap().commands.is_empty());
@@ -326,20 +352,27 @@ fn failed_admission_and_replacement_generation_cannot_receive_or_be_stopped() {
     trace.lock().unwrap().fail_start = false;
     assert_eq!(
         runtime
-            .start_selected(
-                id.clone(),
-                &project,
-                &root,
-                None,
-                &RecordedSelection::default()
-            )
+            .start(minipi_agent::AgentLaunchRequest {
+                session: id.clone(),
+                workspace: project.to_path_buf(),
+                storage_root: Some(root.to_path_buf()),
+                resume: None,
+                selection: RecordedSelection::default(),
+            })
             .unwrap(),
         42
     );
     trace.lock().unwrap().status = RuntimeStatus::Running { generation: 99 };
     assert!(
         runtime
-            .send_command(&id, json!({"type":"prompt", "message":"stale"}))
+            .send(
+                &id,
+                crate::pi::agent::runtime::intent_from_command(
+                    json!({"type":"prompt", "message":"stale"})
+                )
+                .unwrap()
+            )
+            .map(|receipt| receipt.0)
             .is_err()
     );
     assert!(matches!(
@@ -359,13 +392,13 @@ fn exhausted_execution_identity_refuses_without_a_process_or_directory() {
     for _ in 0..2 {
         assert!(
             runtime
-                .start_selected(
-                    id.clone(),
-                    &project,
-                    &root,
-                    None,
-                    &RecordedSelection::default()
-                )
+                .start(minipi_agent::AgentLaunchRequest {
+                    session: id.clone(),
+                    workspace: project.to_path_buf(),
+                    storage_root: Some(root.to_path_buf()),
+                    resume: None,
+                    selection: RecordedSelection::default(),
+                })
                 .is_err()
         );
     }
@@ -383,25 +416,25 @@ fn relative_directory_uses_process_workspace_and_preserves_raw_arguments() {
     let raw = Path::new("missing/../relative-sessions");
     assert_eq!(
         first
-            .start_selected(
-                id.clone(),
-                &project,
-                raw,
-                None,
-                &RecordedSelection::default()
-            )
+            .start(minipi_agent::AgentLaunchRequest {
+                session: id.clone(),
+                workspace: project.to_path_buf(),
+                storage_root: Some(raw.to_path_buf()),
+                resume: None,
+                selection: RecordedSelection::default(),
+            })
             .unwrap(),
         41
     );
     assert!(
         second
-            .start_selected(
-                id,
-                &project,
-                &project.join("relative-sessions"),
-                None,
-                &RecordedSelection::default()
-            )
+            .start(minipi_agent::AgentLaunchRequest {
+                session: id,
+                workspace: project.to_path_buf(),
+                storage_root: Some(project.join("relative-sessions").to_path_buf()),
+                resume: None,
+                selection: RecordedSelection::default(),
+            })
             .is_err()
     );
     assert_eq!(first_trace.lock().unwrap().raw_roots, vec![raw]);
@@ -423,36 +456,36 @@ fn explicit_saved_source_survives_a_changed_creation_directory_policy() {
     let creation = dir.path().join("new-unsaved-session-store");
     assert_eq!(
         first
-            .start_selected(
-                id.clone(),
-                &project,
-                &creation,
-                Some(&file),
-                &RecordedSelection::default()
-            )
+            .start(minipi_agent::AgentLaunchRequest {
+                session: id.clone(),
+                workspace: project.to_path_buf(),
+                storage_root: Some(creation.to_path_buf()),
+                resume: Some(minipi_agent::NativeSessionRef::file(&file)),
+                selection: RecordedSelection::default(),
+            })
             .unwrap(),
         41
     );
     assert!(
         second
-            .start_selected(
-                id,
-                &project,
-                &old,
-                Some(&file),
-                &RecordedSelection::default()
-            )
+            .start(minipi_agent::AgentLaunchRequest {
+                session: id,
+                workspace: project.to_path_buf(),
+                storage_root: Some(old.to_path_buf()),
+                resume: Some(minipi_agent::NativeSessionRef::file(&file)),
+                selection: RecordedSelection::default(),
+            })
             .is_err()
     );
     assert!(
         second
-            .start_selected(
-                SessionId::new("original-session"),
-                &project,
-                &old,
-                None,
-                &RecordedSelection::default()
-            )
+            .start(minipi_agent::AgentLaunchRequest {
+                session: SessionId::new("original-session"),
+                workspace: project.to_path_buf(),
+                storage_root: Some(old.to_path_buf()),
+                resume: None,
+                selection: RecordedSelection::default(),
+            })
             .is_err()
     );
     assert_eq!(trace.lock().unwrap().raw_roots, vec![creation]);

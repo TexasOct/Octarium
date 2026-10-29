@@ -14,6 +14,7 @@ pub(super) fn read_preview(
     source: PathBuf,
     session_root: PathBuf,
     workspace_root: PathBuf,
+    catalog: Arc<dyn minipi_agent::AgentCatalog>,
     policy: HistoryPreviewPolicy,
 ) -> Result<QueryResult, BackendError> {
     let relative = source.strip_prefix(&session_root).map_err(|_| {
@@ -31,61 +32,43 @@ pub(super) fn read_preview(
     let (path, bytes, fingerprint) = directory
         .capture_history_preview(relative, policy.max_bytes)
         .map_err(|error| crate::files::api::map_file_error(&session.workspace, error))?;
-    let line = bytes
-        .split(|byte| *byte == b'\n')
-        .next()
-        .unwrap_or_default();
-    let header: serde_json::Value = serde_json::from_slice(line)
-        .map_err(|error| BackendError::new(ErrorCode::ReadFailed, error.to_string()))?;
-    if header["type"].as_str() != Some("session")
-        || header["id"].as_str() != Some(&session.session.0)
-    {
-        return Err(BackendError::new(
-            ErrorCode::ReadFailed,
-            "Pi session header does not match expected identity",
-        ));
-    }
-    let version = match header.get("version") {
-        None => 1,
-        Some(value) => value.as_u64().ok_or_else(|| {
-            BackendError::new(ErrorCode::ReadFailed, "invalid history format version")
-        })?,
-    };
-    if version < 3 {
-        return Err(BackendError::new(
-            ErrorCode::Unsupported,
-            "read-only history requires version 3 or later",
-        ));
-    }
-    let version = u32::try_from(version).map_err(|_| {
-        BackendError::new(
-            ErrorCode::ReadFailed,
-            "history format version is out of range",
-        )
+    let native = catalog.native_ref(&workspace_root, &path).ok_or_else(|| {
+        BackendError::new(ErrorCode::Unsupported, "history source is unsupported")
     })?;
-    let cwd = header["cwd"]
-        .as_str()
-        .map(PathBuf::from)
-        .ok_or_else(|| BackendError::new(ErrorCode::ReadFailed, "history header has no cwd"))?;
-    let actual_cwd = cwd
-        .canonicalize()
-        .map_err(|error| BackendError::new(ErrorCode::ReadFailed, error.to_string()))?;
-    let actual_workspace = workspace_root
-        .canonicalize()
-        .map_err(|error| BackendError::new(ErrorCode::ReadFailed, error.to_string()))?;
-    if actual_cwd != actual_workspace {
-        return Err(BackendError::new(
-            ErrorCode::Denied,
-            "history belongs to another workspace",
-        ));
-    }
-    let saved = (policy.reader)(&path, &session.session, &bytes)
-        .map_err(|message| BackendError::new(ErrorCode::ReadFailed, message))?;
+    let map_catalog_error = |error: minipi_agent::AgentCatalogError| {
+        let code = match &error {
+            minipi_agent::AgentCatalogError::Denied { .. } => ErrorCode::Denied,
+            minipi_agent::AgentCatalogError::Unsupported
+            | minipi_agent::AgentCatalogError::UnsupportedFormat { .. } => ErrorCode::Unsupported,
+            _ => ErrorCode::ReadFailed,
+        };
+        BackendError::new(code, error.to_string())
+    };
+    let (cwd, version, saved) = match policy.reader {
+        Some(reader) => {
+            let source = catalog
+                .validate_captured(&workspace_root, &session.session, &native, &bytes)
+                .map_err(map_catalog_error)?;
+            let saved = reader(&path, &session.session, &bytes)
+                .map_err(|message| BackendError::new(ErrorCode::ReadFailed, message))?;
+            (source.recorded_workspace, source.format_version, saved)
+        }
+        None => {
+            let captured = catalog
+                .read_captured(&workspace_root, &session.session, &native, &bytes)
+                .map_err(map_catalog_error)?;
+            (
+                captured.recorded_workspace,
+                captured.format_version,
+                captured.history,
+            )
+        }
+    };
     let mut conversation = crate::domain::ConversationState::default();
     conversation.apply_history_batch(saved.batch.clone(), crate::domain::HistoryApplyMode::Full);
     conversation.subagent_observation = (*saved.observation).clone();
     let conversation = Box::new(crate::domain::ConversationSnapshot::from(&conversation));
-    let model = |identity: crate::pi::protocol::ModelIdentity| minipi_api::commands::ModelChoice {
+    let model = |identity: minipi_agent::ModelIdentity| minipi_api::commands::ModelChoice {
         provider: identity.provider,
         id: identity.id,
     };

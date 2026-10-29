@@ -359,7 +359,6 @@ pub struct LocalStartupView {
     pub(crate) logger: Option<minipi_logging::Logger>,
     pub(crate) log_context: minipi_logging::LogContext,
     syntax_directory: std::path::PathBuf,
-    session_root_override: Option<std::path::PathBuf>,
     pub(crate) file_service: Option<minipi_backend::files::WorkspaceService>,
     pub(crate) file_delivery: crate::draft_delivery::DraftDelivery,
     restored: std::collections::HashMap<
@@ -589,21 +588,19 @@ fn resolve_native(
                 }
             });
         match result {
-            Ok((token, binding, handle)) => {
-                let session_root = services
-                    .session_root_override
-                    .clone()
-                    .or_else(|| minipi_pi::history::index::default_session_root(&root))
-                    .unwrap_or_else(|| root.join(".pi-sessions"));
-                selected = Some(StartupScope {
-                    workspace,
-                    token,
-                    binding,
-                    handle,
-                    workspace_root: root,
-                    session_root,
-                });
-            }
+            Ok((token, binding, handle)) => match owner.0.session_storage_root(&root) {
+                Ok(session_root) => {
+                    selected = Some(StartupScope {
+                        workspace,
+                        token,
+                        binding,
+                        handle,
+                        workspace_root: root,
+                        session_root,
+                    })
+                }
+                Err(error) => backend_error = Some(error.to_string()),
+            },
             Err(error) => backend_error = Some(error.to_string()),
         }
     }
@@ -636,7 +633,6 @@ fn resolve_native(
             logger: logger.clone(),
             log_context: log_context.clone(),
             syntax_directory,
-            session_root_override: services.session_root_override,
             file_service: file_service.map(|service| service.with_logger(logger.clone())),
             file_delivery: Default::default(),
             restored: restored_readback,

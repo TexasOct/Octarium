@@ -45,6 +45,13 @@ remain intact. This avoids cross-version copies, not content deduplication of
 independently decoded equivalent records. The sharing/isolation regression lives
 in `src/session/projection/tests/sharing.rs`.
 
+Child observations retain adapter-normalized `ChildMessageEvidence` and explicit
+`ChildHistorySource` facts beside raw Source/Copy envelopes. These typed fields
+are skipped during producer JSON deserialization. `HistoryBatch::child_ancestry`
+selects semantic IDs/parents and rejects duplicates/cycles without re-decoding
+raw records; normalized assistant model identity likewise comes from the adapter.
+None of these read-only facts grants runtime, filesystem or retention authority.
+
 [Committed append observations](src/session/projection/appended.rs) reuse this
 projection while retaining unconfirmed source entries across snapshots. They do
 not advance the confirmed history cursor/leaf or settle a stream. Ordered history

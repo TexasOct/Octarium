@@ -31,7 +31,7 @@ fn startup_to_idle_or_running_switches_only_the_delivery_policy() {
     idle.attach_runtime(1).unwrap();
     assert!(!idle.uses_queue_drafts());
     assert_eq!(
-        idle.route_runtime_event(pi_event("idle", 1, PiEvent::AgentSettled)),
+        idle.route_runtime_event((pi_event("idle", 1, PiEvent::AgentSettled)).into()),
         RoutedEvent::Applied
     );
     assert_eq!(idle.runtime_state(), &RuntimeState::Idle);
@@ -41,7 +41,7 @@ fn startup_to_idle_or_running_switches_only_the_delivery_policy() {
     running.attach_runtime(1).unwrap();
     assert!(!running.uses_queue_drafts());
     assert_eq!(
-        running.route_runtime_event(pi_event("running", 1, PiEvent::AgentStart)),
+        running.route_runtime_event((pi_event("running", 1, PiEvent::AgentStart)).into()),
         RoutedEvent::Applied
     );
     assert_eq!(running.runtime_state(), &RuntimeState::Running);
@@ -64,7 +64,7 @@ fn independent_sessions_keep_independent_state() {
     second.attach_runtime(1).unwrap();
 
     assert_eq!(
-        first.route_runtime_event(pi_event("session-a", 1, message_end("hello"))),
+        first.route_runtime_event((pi_event("session-a", 1, message_end("hello"))).into()),
         RoutedEvent::Applied
     );
     assert_eq!(first.conversation().timeline.len(), 1);
@@ -83,7 +83,7 @@ fn independent_sessions_keep_independent_state() {
     assert_eq!(second.composer_mode(), ComposerMode::Steer);
 
     assert_eq!(
-        first.route_runtime_event(pi_event("session-a", 1, queue_update(&["steer"]))),
+        first.route_runtime_event((pi_event("session-a", 1, queue_update(&["steer"]))).into()),
         RoutedEvent::Applied
     );
     assert_eq!(

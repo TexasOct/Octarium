@@ -26,6 +26,7 @@ UI facades below to repair intentionally deferred production Desktop assembly.
 | Package | Location | Responsibility |
 | --- | --- | --- |
 | `minipi-desktop` | `apps/minipi-desktop` | `minipi-ui` binary, GPUI initialization, window/native launch wiring |
+| `minipi-agent` | `crates/agent` | Neutral profile/registry/factory, catalog, runtime and optional ports |
 | `minipi-domain` | `crates/domain` | Session projections, workspace identities/restore traits, persisted appearance identities |
 | `minipi-pi` | `crates/pi` | Protocol decoding, subprocess I/O, saved history, embedded SDK helper |
 | `minipi-backend` | `crates/backend` | File I/O and resource policy, retained sessions/runtime receipts, persistence, workspaces, startup config/services |
@@ -61,8 +62,9 @@ not a cross-package API.
 ## 3. Dependency, module and resource contracts
 
 - Domain has no dependency on Pi, backend, i18n or UI. Pi and i18n consume
-  domain; backend consumes domain and Pi; UI composes the headless members;
-  desktop launches UI. Domain/Pi/backend/i18n must exclude GPUI from normal,
+  domain; backend consumes domain and agent; Desktop registers the Pi implementation
+  and launches UI. Backend/UI normal and build graphs must exclude Pi; explicit
+  Pi dev dependencies are permitted for adapter fixtures. Domain/Pi/backend/i18n must exclude GPUI from normal,
   build and dev dependency graphs.
 - Files, drafts, persistence and workspace validation remain together in
   backend. The retained GPUI editor/controller lives in

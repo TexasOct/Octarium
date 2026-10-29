@@ -46,10 +46,16 @@ fn fixture() -> (tempfile::TempDir, NativeStartupResources) {
     let path = root.join("metadata.json");
     UiMetadataStore::new(path.clone()).save(&state).unwrap();
     let resources = NativeStartupResources::new(
-        LocalStartup(AppServices::from_config(StartupConfig {
-            metadata_path: path,
-            session_root_override: Some(root.join("history")),
-        }))
+        LocalStartup(AppServices::from_config(
+            StartupConfig {
+                metadata_path: path,
+                session_root_override: Some(root.join("history")),
+            },
+            minipi_backend::app::RuntimeDependencies::from_registration(
+                minipi_pi::agent::registration(),
+            )
+            .unwrap(),
+        ))
         .resolve(1),
     );
     (directory, resources)

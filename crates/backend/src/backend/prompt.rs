@@ -43,7 +43,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             return;
         };
         let before = resource.transcript_revision().sources;
-        resource.apply_pi_event(crate::pi::protocol::PiEvent::Diagnostic {
+        resource.apply_session_event(minipi_domain::session::event::SessionEvent::Diagnostic {
             message,
             origin: crate::domain::DiagnosticOrigin::Unspecified,
         });
@@ -421,10 +421,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 self.reject_prompt_error(&id, error.clone());
                 if diagnose {
                     if let Some(resource) = self.state.sessions.get_mut(&id) {
-                        resource.apply_pi_event(crate::pi::protocol::PiEvent::Diagnostic {
-                            message: error.detail.clone(),
-                            origin: crate::domain::DiagnosticOrigin::Unspecified,
-                        });
+                        resource.apply_session_event(
+                            minipi_domain::session::event::SessionEvent::Diagnostic {
+                                message: error.detail.clone(),
+                                origin: crate::domain::DiagnosticOrigin::Unspecified,
+                            },
+                        );
                     }
                     let _ = self.publish_session(&id);
                 }

@@ -11,6 +11,10 @@ fn empty() -> (tempfile::TempDir, NativeStartupResources) {
                 metadata_path: dir.path().join("metadata.json"),
                 session_root_override: Some(dir.path().join("history")),
             },
+            minipi_backend::app::RuntimeDependencies::from_registration(
+                minipi_pi::agent::registration(),
+            )
+            .unwrap(),
         ))
         .resolve(1),
     );

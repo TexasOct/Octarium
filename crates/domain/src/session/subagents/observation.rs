@@ -151,7 +151,7 @@ pub struct ObservationTruncated {
 }
 /// Absolute live projection for one producer attempt. Canonical record IDs come
 /// from the actual child session commit, never content or display identities.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ObservationStream {
     pub attempt: String,
@@ -182,9 +182,12 @@ pub enum ObservationStreamPhase {
     Streaming,
     Complete,
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ObservationStreamMessage {
+    /// Implementation-normalized evidence; never deserialized from source JSON.
+    #[serde(skip)]
+    pub normalized: Option<Box<super::ChildMessageEvidence>>,
     /// Original bounded message envelope; unlike text fallback, preserves metadata.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raw_message: Option<serde_json::Value>,

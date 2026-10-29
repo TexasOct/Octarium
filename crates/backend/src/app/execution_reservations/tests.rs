@@ -3,17 +3,14 @@ use std::{
     time::Duration,
 };
 
+use minipi_agent::RecordedSelection;
 use minipi_api::BackendId;
 
 use super::*;
 use crate::{
     app::RuntimeDependencies,
     domain::workspace::WorkspaceId,
-    pi::{
-        history::saved::RecordedSelection,
-        protocol::ExtensionUiResponse,
-        runtime::{RuntimeCommandError, RuntimeEvent, RuntimeStatus, RuntimeStopOutcome},
-    },
+    runtime::{RuntimeCommandError, RuntimeStatus, RuntimeStopOutcome},
     sessions::RuntimeAdapter,
 };
 
@@ -81,42 +78,58 @@ impl RuntimeAdapter for Adapter {
     fn status(&self, _: &SessionId) -> RuntimeStatus {
         RuntimeStatus::Running { generation: 73 }
     }
-    fn start_selected(
+    fn start(
         &mut self,
-        id: SessionId,
-        project: &Path,
-        root: &Path,
-        file: Option<&Path>,
-        _: &RecordedSelection,
-    ) -> anyhow::Result<u64> {
-        if let Some(file) = file {
-            let raw: serde_json::Value = serde_json::from_str(fs::read_to_string(file)?.trim())?;
-            anyhow::ensure!(
-                raw["id"].as_str() == Some(&id.0),
-                "captured header identity changed"
-            );
-        }
-        fs::write(&self.marker, "startup reached process boundary")?;
-        self.trace.lock().unwrap().starts.push((
-            id,
-            project.to_path_buf(),
-            root.to_path_buf(),
-            file.map(Path::to_path_buf),
-        ));
-        Ok(73)
+        request: minipi_agent::AgentLaunchRequest,
+    ) -> Result<u64, minipi_agent::AgentStartError> {
+        let id = request.session;
+        let project = request.workspace.as_path();
+        let root = request
+            .storage_root
+            .as_deref()
+            .expect("fixture storage authority");
+        let file = request
+            .resume
+            .as_ref()
+            .and_then(minipi_agent::NativeSessionRef::as_file);
+        (|| -> anyhow::Result<u64> {
+            if let Some(file) = file {
+                let raw: serde_json::Value =
+                    serde_json::from_str(fs::read_to_string(file)?.trim())?;
+                anyhow::ensure!(
+                    raw["id"].as_str() == Some(&id.0),
+                    "captured header identity changed"
+                );
+            }
+            fs::write(&self.marker, "startup reached process boundary")?;
+            self.trace.lock().unwrap().starts.push((
+                id,
+                project.to_path_buf(),
+                root.to_path_buf(),
+                file.map(Path::to_path_buf),
+            ));
+            Ok(73)
+        })()
+        .map_err(|error| minipi_agent::AgentStartError::Transport {
+            detail: error.to_string(),
+            phase: "unknown",
+            reason: "unknown",
+        })
     }
-    fn send_command(
+    fn send(
         &mut self,
         _: &SessionId,
-        command: serde_json::Value,
-    ) -> Result<String, RuntimeCommandError> {
+        command: minipi_agent::SessionIntent,
+    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
+        let command = crate::pi::agent::runtime::encode_intent(command)?;
+
         self.trace.lock().unwrap().commands.push(command);
-        Ok("actual-owned-receipt".into())
+        Ok(minipi_agent::Receipt::new("actual-owned-receipt"))
     }
     fn extension_response_typed(
         &mut self,
         _: &SessionId,
-        _: ExtensionUiResponse,
+        _: minipi_agent::ExtensionReply,
     ) -> Result<(), RuntimeCommandError> {
         Ok(())
     }
@@ -127,8 +140,9 @@ impl RuntimeAdapter for Adapter {
             code: Some(0),
         }
     }
-    fn poll(&mut self) -> Vec<RuntimeEvent> {
-        Vec::new()
+    fn poll(&mut self) -> Vec<crate::runtime::RuntimeEvent> {
+        let events: Vec<crate::pi::runtime::RuntimeEvent> = Vec::new();
+        events.into_iter().map(Into::into).collect()
     }
 }
 
@@ -193,10 +207,14 @@ fn unique_unsaved_candidate_is_captured_through_the_existing_start_argument() {
     );
     assert_eq!(
         runtime
-            .send_command(
+            .send(
                 &SessionId::new("s"),
-                serde_json::json!({"type":"prompt","message":"original"})
+                crate::pi::agent::runtime::intent_from_command(
+                    serde_json::json!({"type":"prompt","message":"original"})
+                )
+                .unwrap()
             )
+            .map(|receipt| receipt.0)
             .unwrap(),
         "actual-owned-receipt"
     );
@@ -484,10 +502,14 @@ fn multiple_unsaved_barriers_narrow_atomically_and_do_not_suspend_existing_holde
         .unwrap();
     assert_eq!(
         runtime
-            .send_command(
+            .send(
                 &SessionId::new("live"),
-                serde_json::json!({"type":"set_session_name","name":"kept"})
+                crate::pi::agent::runtime::intent_from_command(
+                    serde_json::json!({"type":"set_session_name","name":"kept"})
+                )
+                .unwrap()
             )
+            .map(|receipt| receipt.0)
             .unwrap(),
         "actual-owned-receipt"
     );

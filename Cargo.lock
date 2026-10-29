@@ -4308,6 +4308,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
 
 [[package]]
+name = "minipi-agent"
+version = "0.1.0"
+dependencies = [
+ "minipi-domain",
+ "minipi-logging",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "minipi-api"
 version = "0.1.0"
 dependencies = [
@@ -4323,6 +4333,7 @@ dependencies = [
  "anyhow",
  "errno",
  "libc",
+ "minipi-agent",
  "minipi-api",
  "minipi-domain",
  "minipi-logging",
@@ -4351,6 +4362,7 @@ dependencies = [
  "alacritty_terminal",
  "gpui-kit",
  "markdown",
+ "minipi-agent",
  "minipi-api",
  "minipi-backend",
  "minipi-domain",
@@ -4416,6 +4428,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "libc",
+ "minipi-agent",
  "minipi-domain",
  "minipi-logging",
  "serde",
@@ -4428,11 +4441,11 @@ name = "minipi-test-support"
 version = "0.1.0"
 dependencies = [
  "gpui-kit",
+ "minipi-agent",
  "minipi-api",
  "minipi-backend",
  "minipi-component",
  "minipi-domain",
- "minipi-pi",
  "minipi-ui-theme",
 ]
 
@@ -4443,6 +4456,7 @@ dependencies = [
  "alacritty_terminal",
  "anyhow",
  "gpui-kit",
+ "minipi-agent",
  "minipi-api",
  "minipi-backend",
  "minipi-component",
@@ -4534,6 +4548,7 @@ dependencies = [
  "base64 0.22.1",
  "gpui-kit",
  "image",
+ "minipi-agent",
  "minipi-api",
  "minipi-backend",
  "minipi-component",
@@ -4590,6 +4605,7 @@ dependencies = [
  "minipi-ui-sessions",
  "minipi-ui-text",
  "minipi-ui-theme",
+ "serde",
  "serde_json",
 ]
 

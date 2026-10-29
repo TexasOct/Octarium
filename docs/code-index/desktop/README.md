@@ -23,7 +23,7 @@ and test links; this index adds no behavioral requirements.
    [bootstrap](../../../apps/minipi-desktop/src/composition/bootstrap.rs), which
    initializes Kit and themes before opening the window.
 2. [Native composition](../../../apps/minipi-desktop/src/composition/native.rs)
-   supplies concrete resources to the [application launch seam](../../../crates/ui-app/src/launch.rs).
+   captures [agent registration](../../../apps/minipi-desktop/src/composition/agent.rs) and supplies concrete resources to the [application launch seam](../../../crates/ui-app/src/launch.rs).
 3. [AppView](../../../crates/ui-app/src/app.rs) retains Shell and Settings, adopts
    startup resources, and coordinates selected and resident workspace features.
 4. [ShellView](../../../crates/ui-shell/src/view.rs) mounts supplied slots;

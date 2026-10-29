@@ -1,6 +1,9 @@
 use gpui_kit::{AppContext as _, TestAppContext, test::TestWindowExt as _};
 
 use super::super::*;
+
+#[path = "native_menu_controls/runtime.rs"]
+mod runtime;
 /// Creates a workspace the way the UI does: the add action opens the guided
 /// page, and its first prompt names and registers the row.
 fn create_workspace(cx: &mut gpui_kit::VisualTestContext, project: &ProjectId, prompt: &str) {
@@ -120,11 +123,15 @@ fn persisted_within(
 fn navigation_real_native_empty_menu_registers_renames_and_selects_original_activated_store(
     cx: &mut TestAppContext,
 ) {
+    // The real native structure watcher and host callbacks wake from OS threads.
+    cx.executor().allow_parking();
     cx.update(|cx| {
         gpui_kit::init(cx);
         minipi_ui_theme::register_themes(cx);
         cx.set_reduce_motion(true);
     });
+    let runtime_trace = std::sync::Arc::new(std::sync::Mutex::new(runtime::Trace::default()));
+    let factory_trace = runtime_trace.clone();
     let dir = tempfile::tempdir().unwrap();
     let project_root = dir.path().join("project");
     std::fs::create_dir(&project_root).unwrap();
@@ -136,18 +143,20 @@ fn navigation_real_native_empty_menu_registers_renames_and_selects_original_acti
             metadata_path,
             session_root_override: Some(dir.path().join("history")),
         },
-        minipi_backend::app::RuntimeDependencies::new(
-            || Box::new(minipi_pi::runtime::RuntimeSupervisor::with_shared_runtime()),
-            std::sync::Arc::new(|_| {
-                Ok(minipi_pi::offline::OfflineSettings {
-                    models: vec![],
-                    capabilities: vec![],
-                    default: minipi_pi::offline::OfflineDefault {
-                        model: None,
-                        thinking: None,
-                    },
-                })
-            }),
+        minipi_backend::app::RuntimeDependencies::from_catalog(
+            move || Box::new(runtime::MenuRuntime::new(factory_trace.clone())),
+            std::sync::Arc::new(minipi_pi::agent::catalog::PiCatalog::with_model_reader(
+                std::sync::Arc::new(|_| {
+                    Ok(minipi_agent::ModelCatalog {
+                        models: vec![],
+                        capabilities: vec![],
+                        default: minipi_agent::ModelDefaults {
+                            model: None,
+                            thinking: None,
+                        },
+                    })
+                }),
+            )),
         ),
     );
     let (_, cx) = cx.add_window_view(move |window, cx| {
@@ -373,6 +382,24 @@ fn navigation_real_native_empty_menu_registers_renames_and_selects_original_acti
     assert!(cx.cx.did_prompt_for_paths());
     cx.cx.simulate_path_prompt_response(|_| None);
     cx.run_until_parked();
+    let trace = runtime_trace.lock().unwrap();
+    let mut prompts = trace.prompts.clone();
+    prompts.sort();
+    assert_eq!(
+        prompts,
+        [
+            "Workspace four",
+            "Workspace one",
+            "Workspace three",
+            "Workspace two"
+        ]
+    );
+    assert_eq!(trace.starts.len(), 4);
+    assert_eq!(
+        trace.stops.len(),
+        4,
+        "removed owners stop their original runtimes"
+    );
 }
 
 #[gpui_kit::test]

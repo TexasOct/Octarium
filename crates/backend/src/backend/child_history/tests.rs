@@ -23,18 +23,50 @@ fn complete_child_history_exceeds_wire_tail_and_tracks_append_with_original_ids(
     }
     assert!(file.metadata().unwrap().len() > 256 * 1024);
     let workspace = minipi_domain::workspace::WorkspaceId::new();
-    let first = read_child(dir.path(), &workspace, &path, &SessionId("child".into())).unwrap();
+    let first = read_child(
+        &crate::pi::agent::catalog::PiCatalog::default(),
+        dir.path(),
+        &workspace,
+        &path,
+        &SessionId("child".into()),
+    )
+    .unwrap();
     assert_eq!(first.entries.len(), 300);
     assert_eq!(first.entries[0].meta.id.as_deref(), Some("m0"));
     writeln!(file, "{}", record(300)).unwrap();
-    let next = read_child(dir.path(), &workspace, &path, &SessionId("child".into())).unwrap();
+    let next = read_child(
+        &crate::pi::agent::catalog::PiCatalog::default(),
+        dir.path(),
+        &workspace,
+        &path,
+        &SessionId("child".into()),
+    )
+    .unwrap();
     assert_eq!(next.entries.len(), 301);
     assert_eq!(next.leaf_id.as_deref(), Some("m300"));
     assert_eq!(&next.entries[..300], first.entries.as_slice());
-    assert!(read_child(dir.path(), &workspace, &path, &SessionId("foreign".into())).is_err());
+    assert!(
+        read_child(
+            &crate::pi::agent::catalog::PiCatalog::default(),
+            dir.path(),
+            &workspace,
+            &path,
+            &SessionId("foreign".into())
+        )
+        .is_err()
+    );
     // Partial append fails closed; callers keep the last successful batch.
     write!(file, "{{").unwrap();
-    assert!(read_child(dir.path(), &workspace, &path, &SessionId("child".into())).is_err());
+    assert!(
+        read_child(
+            &crate::pi::agent::catalog::PiCatalog::default(),
+            dir.path(),
+            &workspace,
+            &path,
+            &SessionId("child".into())
+        )
+        .is_err()
+    );
     assert_eq!(next.entries.len(), 301);
 }
 #[test]
@@ -44,12 +76,30 @@ fn child_history_refuses_outside_and_symlink_sources() {
     let path = outside.path().join("child.jsonl");
     std::fs::write(&path, "{}").unwrap();
     let workspace = minipi_domain::workspace::WorkspaceId::new();
-    assert!(read_child(root.path(), &workspace, &path, &SessionId("child".into())).is_err());
+    assert!(
+        read_child(
+            &crate::pi::agent::catalog::PiCatalog::default(),
+            root.path(),
+            &workspace,
+            &path,
+            &SessionId("child".into())
+        )
+        .is_err()
+    );
     #[cfg(unix)]
     {
         let link = root.path().join("link.jsonl");
         std::os::unix::fs::symlink(&path, &link).unwrap();
-        assert!(read_child(root.path(), &workspace, &link, &SessionId("child".into())).is_err());
+        assert!(
+            read_child(
+                &crate::pi::agent::catalog::PiCatalog::default(),
+                root.path(),
+                &workspace,
+                &link,
+                &SessionId("child".into())
+            )
+            .is_err()
+        );
     }
 }
 
@@ -89,7 +139,7 @@ fn pending(path: PathBuf) -> Pending {
 }
 
 #[test]
-fn partial_tail_foreign_replacement_and_repair_project_errors_without_losing_last_good() {
+fn corrupt_native_records_partial_tail_foreign_replacement_and_repair_keep_last_good() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("exact.jsonl");
     let header = format!(
@@ -106,6 +156,7 @@ fn partial_tail_foreign_replacement_and_repair_project_errors_without_losing_las
         "truncated":{"earlier":true,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}
     })).unwrap());
     p.complete(read_child(
+        &crate::pi::agent::catalog::PiCatalog::default(),
         dir.path(),
         &p.lease.session.workspace.workspace,
         &path,
@@ -121,9 +172,30 @@ fn partial_tail_foreign_replacement_and_repair_project_errors_without_losing_las
     for bad in [
         format!("{content}{{"),
         "{\"type\":\"session\",\"version\":3,\"id\":\"foreign\",\"cwd\":\"/\"}\n".to_owned(),
+        format!(
+            "{header}{}\n",
+            json!({"type":"message","id":"bad","parentId":123,"message":{"role":"user","content":"must not replace last good"}})
+        ),
+        format!(
+            "{header}{}\n",
+            json!({"type":"message","id":"bad","message":{"role":"user","content":"missing parent"}})
+        ),
+        format!(
+            "{header}{}\n",
+            json!({"type":"message","id":"x".repeat(257),"parentId":null,"message":{"role":"user","content":"oversized ID"}})
+        ),
+        format!(
+            "{header}{}\n",
+            json!({"type":"message","id":"bad","parentId":"x".repeat(257),"message":{"role":"user","content":"oversized parent"}})
+        ),
+        format!(
+            "{header}{}\n",
+            json!({"type":"","id":"bad","parentId":null,"message":{"role":"user","content":"empty type"}})
+        ),
     ] {
         std::fs::write(&path, bad).unwrap();
         p.complete(read_child(
+            &crate::pi::agent::catalog::PiCatalog::default(),
             dir.path(),
             &p.lease.session.workspace.workspace,
             &path,
@@ -137,6 +209,7 @@ fn partial_tail_foreign_replacement_and_repair_project_errors_without_losing_las
     }
     std::fs::remove_file(&path).unwrap();
     p.complete(read_child(
+        &crate::pi::agent::catalog::PiCatalog::default(),
         dir.path(),
         &p.lease.session.workspace.workspace,
         &path,
@@ -146,6 +219,7 @@ fn partial_tail_foreign_replacement_and_repair_project_errors_without_losing_las
     assert_eq!(history, good);
     std::fs::write(&path, format!("{content}{}\n", record(1))).unwrap();
     p.complete(read_child(
+        &crate::pi::agent::catalog::PiCatalog::default(),
         dir.path(),
         &p.lease.session.workspace.workspace,
         &path,

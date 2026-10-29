@@ -39,7 +39,7 @@ fn inspection(messages: serde_json::Value) -> ObservationInspection {
     });
     ObservationInspection {
         history: None,
-        reply: serde_json::from_value(raw.clone()).unwrap(),
+        reply: normalized_reply(raw.clone()),
         source: raw.to_string(),
     }
 }
@@ -197,4 +197,12 @@ fn task_output_fallback_discloses_original_task_without_hiding_output(cx: &mut T
     });
     draw(cx);
     cx.update(|window, _| assert!(window.try_find("child-one-task-source").is_some()));
+}
+
+fn normalized_reply(
+    raw: serde_json::Value,
+) -> minipi_domain::session::subagents::observation::ObservationInspectReply {
+    let mut reply = serde_json::from_value(raw).unwrap();
+    minipi_pi::agent::child::normalize_observation_reply(&mut reply);
+    reply
 }

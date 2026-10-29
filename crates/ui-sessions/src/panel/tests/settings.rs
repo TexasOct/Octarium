@@ -1,5 +1,8 @@
 use gpui_kit::{Focusable as _, test::TestWindowExt as _};
+use minipi_agent::ThinkingLevel;
 use serde_json::json;
+
+use super::decode_agent_model as decode_model;
 
 mod search_field;
 
@@ -7,13 +10,9 @@ use super::{
     Rc, RefCell, TestAppContext, activate, focus_composer, paint, setup, setup_ab, setup_source,
     visible_draft,
 };
-use crate::{
-    domain::ConversationPhase,
-    pi::protocol::{ThinkingLevel, decode_model},
-    resource::fixture::PresentationSource,
-};
+use crate::{domain::ConversationPhase, resource::fixture::PresentationSource};
 
-fn model(provider: &str, id: &str, name: &str) -> crate::pi::protocol::AvailableModel {
+fn model(provider: &str, id: &str, name: &str) -> minipi_agent::AvailableModel {
     decode_model(json!({"provider":provider,"id":id,"name":name,"reasoning":true})).unwrap()
 }
 
@@ -253,7 +252,7 @@ fn active_work_allows_model_and_thinking_pointer_and_keyboard_changes(cx: &mut T
     let (mut source, resource, panel, cx) = setup_source(cx, 0);
     source.resource.settings.models = vec![model("p", "a", "Model A"), model("p", "b", "Model B")];
     source.resource.settings.local = Some(
-        crate::pi::protocol::decode_selection(json!({
+        crate::panel::tests::decode_agent_selection(json!({
             "sessionId":"session-probe", "model":{"provider":"p","id":"a","name":"Model A","reasoning":true}, "thinkingLevel":"high"
         }))
         .unwrap(),
@@ -370,7 +369,7 @@ fn checked_thinking_menu_pointer_and_keyboard_keep_input_focus(cx: &mut TestAppC
     let (mut presentation_source, resource, panel, cx) = setup_source(cx, 0);
     {
         let r = &mut presentation_source.resource;
-        r.settings.local=Some(crate::pi::protocol::decode_selection(json!({"sessionId":"session-probe","model":{"provider":"p","id":"a","name":"Model A","reasoning":true},"thinkingLevel":"high"})).unwrap());
+        r.settings.local=Some(crate::panel::tests::decode_agent_selection(json!({"sessionId":"session-probe","model":{"provider":"p","id":"a","name":"Model A","reasoning":true},"thinkingLevel":"high"})).unwrap());
         r.settings.levels = vec![ThinkingLevel::Off, ThinkingLevel::High, ThinkingLevel::Max];
         r.settings.levels_model = Some(model("p", "a", "Model A").identity());
     }
@@ -678,7 +677,7 @@ fn context_ring_needs_tokens_and_a_model_context_window(cx: &mut TestAppContext)
     // Selection snapshots can omit metadata already supplied by the matching
     // catalog. These are real facts, not a fallback preview percentage.
     presentation_source.resource.settings.local = Some(
-        crate::pi::protocol::decode_selection(json!({
+        crate::panel::tests::decode_agent_selection(json!({
             "sessionId": "session-probe",
             "model": {"provider":"alpha","id":"wide","name":"Wide","reasoning":true},
             "thinkingLevel":"high"
@@ -725,7 +724,7 @@ fn context_ring_needs_tokens_and_a_model_context_window(cx: &mut TestAppContext)
 
     // Never borrow another model's window from the old conversation.
     presentation_source.resource.settings.local = Some(
-        crate::pi::protocol::decode_selection(json!({
+        crate::panel::tests::decode_agent_selection(json!({
             "sessionId":"session-probe",
             "model":{"provider":"beta","id":"other","name":"Other","reasoning":true},
             "thinkingLevel":"high"

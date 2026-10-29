@@ -1,19 +1,12 @@
-use std::{
-    path::Path,
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
 };
 
 use super::super::*;
 use crate::{
     domain::SessionId,
-    pi::{
-        history::saved::RecordedSelection,
-        protocol::ExtensionUiResponse,
-        runtime::{RuntimeCommandError, RuntimeEvent, RuntimeStatus, RuntimeStopOutcome},
-    },
+    runtime::{RuntimeCommandError, RuntimeStatus, RuntimeStopOutcome},
     sessions::RuntimeAdapter,
 };
 
@@ -23,35 +16,32 @@ impl RuntimeAdapter for ObservedRuntime {
     fn status(&self, _: &SessionId) -> RuntimeStatus {
         RuntimeStatus::NotRunning
     }
-    fn start_selected(
+    fn start(
         &mut self,
-        _: SessionId,
-        _: &Path,
-        _: &Path,
-        _: Option<&Path>,
-        _: &RecordedSelection,
-    ) -> anyhow::Result<u64> {
+        _request: minipi_agent::AgentLaunchRequest,
+    ) -> Result<u64, minipi_agent::AgentStartError> {
         panic!("construction control must not start a session")
     }
-    fn send_command(
+    fn send(
         &mut self,
         _: &SessionId,
-        _: serde_json::Value,
-    ) -> Result<String, RuntimeCommandError> {
+        _: minipi_agent::SessionIntent,
+    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
         panic!("construction control must not deliver a command")
     }
     fn extension_response_typed(
         &mut self,
         _: &SessionId,
-        _: ExtensionUiResponse,
+        _: minipi_agent::ExtensionReply,
     ) -> Result<(), RuntimeCommandError> {
         panic!("construction control must not deliver an extension response")
     }
     fn stop(&mut self, _: &SessionId, _: Duration) -> RuntimeStopOutcome {
         panic!("construction control owns no runtime lease")
     }
-    fn poll(&mut self) -> Vec<RuntimeEvent> {
-        Vec::new()
+    fn poll(&mut self) -> Vec<crate::runtime::RuntimeEvent> {
+        let events: Vec<crate::pi::runtime::RuntimeEvent> = Vec::new();
+        events.into_iter().map(Into::into).collect()
     }
 }
 

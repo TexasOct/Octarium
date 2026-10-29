@@ -1,11 +1,13 @@
 //! Presentation adoption after a client validates its Backend cursor and scope.
+use minipi_agent::{
+    AvailableModel, ModelIdentity, SessionSelection as SelectionSnapshot, ThinkingLevel,
+};
 use minipi_api::{
     BackendError, ErrorCode,
     snapshots::{Selection, SessionSnapshot, SettingsSnapshot},
 };
 
 use super::{RuntimeSlot, SessionResource};
-use crate::pi::protocol::{AvailableModel, ModelIdentity, SelectionSnapshot, ThinkingLevel};
 
 impl SessionResource {
     /// Adopt authoritative facts without running a reducer or changing local
@@ -158,7 +160,7 @@ fn observed_settings(id: &str, snapshot: SettingsSnapshot) -> super::settings::S
         local_explicit: snapshot.local_explicit,
         recorded: snapshot
             .recorded
-            .map(|selection| crate::pi::history::saved::RecordedSelection {
+            .map(|selection| minipi_agent::RecordedSelection {
                 model: selection.model.map(model_identity),
                 thinking: selection
                     .thinking

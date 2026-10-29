@@ -317,7 +317,8 @@ fn saved_reopen_titles_match_shared_sdk_fixtures_without_writing_files(cx: &mut 
     for fixture in fixtures.as_array().unwrap() {
         let key = fixture["id"].as_str().unwrap();
         let file = p._session_root.path().join(format!("{key}.jsonl"));
-        let mut records = vec![json!({"type":"session","version":3,"id":key,"cwd":"/workspace"})];
+        let mut records =
+            vec![json!({"type":"session","version":3,"id":key,"cwd":p._session_root.path()})];
         let mut parent = serde_json::Value::Null;
         for (index, message) in fixture["messages"].as_array().unwrap().iter().enumerate() {
             let entry = format!("m-{index}");
@@ -372,7 +373,8 @@ fn saved_generated_and_legacy_unnamed_sessions_open_without_naming_commands(
     let (p, cx) = probe(cx);
     for (id, name) in [("generated", Some("New session 12")), ("legacy", None)] {
         let file = p._session_root.path().join(format!("{id}.jsonl"));
-        let mut records = vec![json!({"type":"session","version":3,"id":id,"cwd":"/workspace"})];
+        let mut records =
+            vec![json!({"type":"session","version":3,"id":id,"cwd":p._session_root.path()})];
         if let Some(name) = name {
             records.push(json!({"type":"session_info","id":"title","parentId":null,"name":name}));
         }
@@ -526,7 +528,7 @@ fn saved_history_arrives_before_catalog_and_restored_settings_override_defaults(
     let id = SessionId::new("saved");
     let file = p._session_root.path().join("saved.jsonl");
     let records = [
-        json!({"type":"session","version":3,"id":"saved","cwd":"/workspace"}),
+        json!({"type":"session","version":3,"id":"saved","cwd":p._session_root.path()}),
         json!({"type":"model_change","id":"model","parentId":null,"provider":"p","modelId":"a"}),
         json!({"type":"thinking_level_change","id":"thinking","parentId":"model","thinkingLevel":"high"}),
         json!({"type":"message","id":"latest","parentId":"thinking","message":{"role":"assistant","content":[{"type":"text","text":"LATEST"}]}}),
@@ -827,7 +829,7 @@ fn catalog_finishing_before_saved_history_never_displays_workspace_defaults(
     let (p, cx) = probe_with_reader(cx, catalog_reader(catalog("b")));
     let file = p._session_root.path().join("saved.jsonl");
     std::fs::write(&file, format!("{}\n{}\n{}\n",
-        json!({"type":"session","version":3,"id":"s","cwd":"/workspace"}),
+        json!({"type":"session","version":3,"id":"s","cwd":p._session_root.path()}),
         json!({"type":"model_change","id":"model","parentId":null,"provider":"p","modelId":"a"}),
         json!({"type":"thinking_level_change","id":"thinking","parentId":"model","thinkingLevel":"high"}))).unwrap();
     let mut saved = summary("s");
@@ -912,7 +914,7 @@ fn delayed_saved_virtual_selection_resolves_in_both_worker_orders_before_one_pro
             let (p, cx) = probe_with_reader(cx, catalog_reader(data));
             let file = p._session_root.path().join(format!("{name}.jsonl"));
             let records = [
-                json!({"type":"session","version":3,"id":name,"cwd":"/workspace"}),
+                json!({"type":"session","version":3,"id":name,"cwd":p._session_root.path()}),
                 json!({"type":"model_change","id":"marker","parentId":null,"provider":"router","modelId":"auto"}),
                 json!({"type":"message","id":"answer","parentId":"marker","message":{"role":"assistant","api":"physical","provider":"p","model":"a","content":[{"type":"text","text":"answer"}]}}),
                 json!({"type":"session_info","id":"tail","parentId":"answer","name":"Saved"}),
@@ -1096,7 +1098,7 @@ fn offline_catalog_failure_emits_a_retryable_stream_diagnostic(cx: &mut TestAppC
         &path,
         format!(
             "{}\n",
-            json!({"type":"session","version":3,"id":"catalog-failure","cwd":"/workspace"})
+            json!({"type":"session","version":3,"id":"catalog-failure","cwd":p._session_root.path()})
         ),
     )
     .unwrap();

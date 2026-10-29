@@ -31,7 +31,10 @@ fn appended_entry_does_not_complete_history_receipt_or_advance_since_and_full_re
         .worker
         .state
         .runtime
-        .send_command(&key.session, json!({"type":"get_entries"}))
+        .send_command(
+            &key.session,
+            crate::pi::agent::runtime::intent_from_command(json!({"type":"get_entries"})).unwrap(),
+        )
         .unwrap();
     let DecodedRecord::Event(appended) = crate::pi::protocol::decode_record(
         json!({"type":"entry_appended","entry":{

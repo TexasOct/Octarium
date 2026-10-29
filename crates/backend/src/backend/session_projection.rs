@@ -1,13 +1,12 @@
 //! Correlated attached settings reads. Transport admission never confirms selection.
 use std::time::Instant;
 
+use minipi_agent::{AgentResponse as RpcResponse, HistoryAnchor, ResponsePayload, SessionIntent};
 use minipi_api::{BackendError, CommandResult, ErrorCode, identity::SessionKey};
-use serde_json::{Value, json};
 
 use super::LocalBackendWorker;
 use crate::{
     domain::{HistoryApplyMode, HistoryEffect, RuntimeState, SessionId},
-    pi::protocol::{RpcResponse, decode_levels, decode_model, decode_models, decode_selection},
     sessions::{
         SettingsFailureKind, SettingsStage,
         service::{ExecutionFeedback, RuntimeAdapter},
@@ -52,7 +51,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         self.state
             .runtime
             .set_settings_context(&key.session, context);
-        let result = self.send_settings_read(&key.session, json!({"type":"get_state"}));
+        let result = self.send_settings_read(&key.session, SessionIntent::ReadSelection);
         self.publish_session(&key.session)?;
         result?;
         Ok(CommandResult::Applied { revision: 0 })
@@ -69,7 +68,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
     }
 
-    fn send_settings_read(&mut self, id: &SessionId, command: Value) -> Result<(), BackendError> {
+    fn send_settings_read(
+        &mut self,
+        id: &SessionId,
+        command: SessionIntent,
+    ) -> Result<(), BackendError> {
         self.state
             .runtime
             .send_command(id, command)
@@ -98,10 +101,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .sessions
             .get(id)
             .and_then(|r| r.conversation().last_entry_id.clone());
-        let mut command = json!({"type":"get_entries"});
-        if let Some(since) = since {
-            command["since"] = since.into();
-        }
+        let command = SessionIntent::ReadHistory {
+            anchor: since
+                .map(HistoryAnchor::After)
+                .unwrap_or(HistoryAnchor::Head),
+        };
         let _ = self.send_settings_read(id, command);
     }
 
@@ -134,16 +138,16 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         &mut self,
         id: &SessionId,
         generation: u64,
-        response: RpcResponse,
+        response: impl Into<RpcResponse>,
     ) -> bool {
-        self.project_observed_session_response(id, generation, response, None)
+        self.project_observed_session_response(id, generation, response.into(), None)
     }
     pub(super) fn project_observed_session_response(
         &mut self,
         id: &SessionId,
         generation: u64,
         response: RpcResponse,
-        observation: Option<&minipi_pi::instrumentation::RuntimeObservation>,
+        observation: Option<&minipi_agent::AgentObservation>,
     ) -> bool {
         let logger = self.state.runtime.logger().cloned();
         let rejected = |reason, command: &str| {
@@ -239,14 +243,16 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             }
             return true;
         }
-        let data = response.data.clone().unwrap_or(Value::Null);
         // Identity checks precede selection-context checks, including stale reads.
         if kind == "get_state"
             && response.success
-            && data
-                .get("sessionId")
-                .and_then(Value::as_str)
+            && (response
+                .selection_metadata
+                .as_ref()
+                .and_then(|m| m.session_id.as_deref())
                 .is_some_and(|actual| actual != id.0)
+                || matches!(&response.payload, ResponsePayload::Selection(Ok(selection))
+                    if selection.session_id != id.0))
         {
             self.state.runtime.quarantine(id, generation);
             if let Some(resource) = self.state.sessions.get_mut(id) {
@@ -297,25 +303,35 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 } else {
                     crate::domain::ActivityState::Failed
                 };
-                activity.latest = response.data.clone();
+                activity.latest = response.output.clone();
             }
             return true;
         }
         if current && kind == "get_state" && response.success {
             let resource = self.state.sessions.get_mut(id).expect("retained");
-            match data.get("sessionName") {
-                None | Some(Value::Null) => resource.set_name(None),
-                Some(Value::String(name)) => resource.set_name(Some(name.clone())),
-                _ => {}
-            }
-            if let Some(path) = data.get("sessionFile").and_then(Value::as_str) {
-                resource.set_session_file(Some(std::path::PathBuf::from(path)));
+            if let ResponsePayload::Selection(Ok(snapshot)) = &response.payload {
+                resource.set_name(snapshot.session_name.clone());
+                if let Some(path) = &snapshot.session_file {
+                    resource.set_session_file(Some(std::path::PathBuf::from(path)));
+                }
+            } else if let Some(metadata) = &response.selection_metadata {
+                if let Some(name) = &metadata.name {
+                    resource.set_name(name.clone());
+                }
+                if let Some(path) = &metadata.file {
+                    resource.set_session_file(Some(path.clone()));
+                }
             }
         }
         if kind == "get_entries" {
             if !response.success {
                 if receipt.cursor && self.state.history_recovery.insert(id.clone()) {
-                    let _ = self.send_settings_read(id, json!({"type":"get_entries"}));
+                    let _ = self.send_settings_read(
+                        id,
+                        SessionIntent::ReadHistory {
+                            anchor: HistoryAnchor::Head,
+                        },
+                    );
                     return true;
                 }
                 self.state.history_recovery.remove(id);
@@ -325,8 +341,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         .error
                         .unwrap_or_else(|| "Could not refresh Pi history".into()),
                 );
-            } else if response.data.is_some() {
-                let batch = crate::pi::history::entry::decode_history_batch(data);
+            } else if let ResponsePayload::History(Some(batch)) = response.payload.clone() {
                 let recovering = self.state.history_recovery.remove(id);
                 let refresh_pending = self.state.history_refresh.contains(id);
                 if let Some(resource) = self.state.sessions.get_mut(id) {
@@ -393,16 +408,27 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     op.stage = SettingsStage::Synchronizing;
                     op.deadline = Instant::now() + std::time::Duration::from_secs(30);
                 }
-                if kind == "set_model"
-                    && let Err(error) = decode_model(data)
-                {
-                    self.fail_settings_projection(id, error);
-                    return true;
+                if kind == "set_model" {
+                    match response.payload {
+                        ResponsePayload::Model(Ok(_)) => {}
+                        ResponsePayload::Model(Err(error)) => {
+                            self.fail_settings_projection(id, error);
+                            return true;
+                        }
+                        _ => {
+                            self.fail_settings_projection(id, "missing normalized selected model");
+                            return true;
+                        }
+                    }
                 }
-                let _ = self.send_settings_read(id, json!({"type":"get_state"}));
+                let _ = self.send_settings_read(id, SessionIntent::ReadSelection);
             }
             "get_state" => {
-                let selection = match decode_selection(data) {
+                let selection = match response.payload {
+                    ResponsePayload::Selection(result) => result,
+                    _ => Err("missing normalized selection".into()),
+                };
+                let selection = match selection {
                     Ok(selection)
                         if selection.model.is_some() && selection.thinking_level.is_some() =>
                     {
@@ -441,13 +467,16 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     op.state_done = true;
                 }
                 if self
-                    .send_settings_read(id, json!({"type":"get_available_thinking_levels"}))
+                    .send_settings_read(id, SessionIntent::ReadThinkingLevels)
                     .is_ok()
                 {
                     self.refresh_settings_history(id);
                 }
             }
-            "get_available_thinking_levels" => match decode_levels(data) {
+            "get_available_thinking_levels" => match match response.payload {
+                ResponsePayload::ThinkingLevels(result) => result,
+                _ => Err("missing normalized thinking levels".into()),
+            } {
                 Ok(levels) => {
                     let settings = &mut self.state.sessions.get_mut(id).expect("retained").settings;
                     settings.levels = levels;
@@ -463,7 +492,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 }
                 Err(error) => self.fail_settings_projection(id, error),
             },
-            "get_available_models" => match decode_models(data) {
+            "get_available_models" => match match response.payload {
+                ResponsePayload::Models(result) => result,
+                _ => Err("missing normalized models".into()),
+            } {
                 Ok(models) => {
                     let settings = &mut self.state.sessions.get_mut(id).expect("retained").settings;
                     settings.models = models;

@@ -505,7 +505,7 @@ pub(super) fn child_observables(inspection: &SubagentInspection) -> ChildObserva
     let Some(batch) = inspection
         .history
         .as_ref()
-        .and_then(|batch| minipi_pi::protocol::subagents::validate_child_history_batch(batch).ok())
+        .and_then(|batch| batch.child_ancestry().ok())
     else {
         return ChildObservables::default();
     };
@@ -514,16 +514,8 @@ pub(super) fn child_observables(inspection: &SubagentInspection) -> ChildObserva
         .iter()
         .rev()
         .find_map(|entry| match &entry.kind {
-            SessionEntryKind::Message(message)
-                if message.role == MessageRole::Assistant && message.raw["api"] != "pi-virtual" =>
-            {
-                let model = message.raw["model"]
-                    .as_str()
-                    .filter(|model| !model.is_empty())?;
-                let provider = message.raw["provider"]
-                    .as_str()
-                    .filter(|provider| !provider.is_empty());
-                Some((model.to_owned(), provider.map(str::to_owned)))
+            SessionEntryKind::Message(message) if message.role == MessageRole::Assistant => {
+                message.model_identity.clone()
             }
             SessionEntryKind::ModelChange {
                 model_id: Some(model),
@@ -554,10 +546,7 @@ pub(super) fn source(inspection: &SubagentInspection, tab: DetailTab) -> Option<
     match tab {
         DetailTab::Task => inspection.reply.task.clone().or_else(|| {
             use minipi_domain::session::{history::SessionEntryKind, message::MessageRole};
-            let batch = minipi_pi::protocol::subagents::validate_child_history_batch(
-                inspection.history.as_ref()?,
-            )
-            .ok()?;
+            let batch = inspection.history.as_ref()?.child_ancestry().ok()?;
             batch.entries.iter().find_map(|entry| match &entry.kind {
                 SessionEntryKind::Message(message) if message.role == MessageRole::User => {
                     Some(message.plain_text())
@@ -566,10 +555,11 @@ pub(super) fn source(inspection: &SubagentInspection, tab: DetailTab) -> Option<
             })
         }),
         DetailTab::Output => inspection.reply.final_output.clone(),
-        DetailTab::Transcript if inspection.history.is_some() => {
-            minipi_pi::protocol::subagents::validate_child_history_batch(
-                inspection.history.as_ref().unwrap(),
-            )
+        DetailTab::Transcript if inspection.history.is_some() => inspection
+            .history
+            .as_ref()
+            .unwrap()
+            .child_ancestry()
             .ok()
             .map(|batch| {
                 batch
@@ -578,8 +568,7 @@ pub(super) fn source(inspection: &SubagentInspection, tab: DetailTab) -> Option<
                     .map(|entry| serde_json::to_string(&entry.meta.raw).expect("raw history entry"))
                     .collect::<Vec<_>>()
                     .join("\n")
-            })
-        }
+            }),
         DetailTab::Transcript => (!inspection.reply.messages.is_empty()).then(|| {
             inspection
                 .reply

@@ -57,10 +57,16 @@ fn prepare_native(root: &std::path::Path) -> NativeStartupResources {
     let path = root.join("metadata.json");
     UiMetadataStore::new(path.clone()).save(&state).unwrap();
     NativeStartupResources::new(
-        LocalStartup(AppServices::from_config(StartupConfig {
-            metadata_path: path,
-            session_root_override: None,
-        }))
+        LocalStartup(AppServices::from_config(
+            StartupConfig {
+                metadata_path: path,
+                session_root_override: None,
+            },
+            minipi_backend::app::RuntimeDependencies::from_registration(
+                minipi_pi::agent::registration(),
+            )
+            .unwrap(),
+        ))
         .resolve(19),
     )
 }

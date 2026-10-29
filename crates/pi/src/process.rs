@@ -1,3 +1,4 @@
+mod event_queue;
 mod lifecycle;
 mod liveness_bridge;
 mod supervisor;

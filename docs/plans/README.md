@@ -70,4 +70,6 @@ AC1–AC9、其余语义适配、通用 command/skill 排队及 OS／selected-pr
 | 简化子代理详情并打开子 Stream | 进行中 | — | [需求](10-16-subagent-stream-window/prd.md) |
 | 主会话停滞、连续 aborted 与运行中消息可见性 | 规划中；现按用户要求行政归档，未判定修复或验收通过 | — | [归档需求](../../.archive/10-17-session-abort-message-visibility/prd.md) |
 
+| Agent 通用流程与适配器抽象 | 集成已实现并完成局部验证；全 workspace 与 lifecycle pull API 清理待最终关口 | — | [需求](10-29-agent-adapter/prd.md) · [设计](10-29-agent-adapter/design.md) · [实施](10-29-agent-adapter/implement.md) |
+
 主会话 aborted 问题在迁移时只有需求文档，其余任务的文档完整度以各目录为准。

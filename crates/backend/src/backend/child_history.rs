@@ -181,19 +181,6 @@ impl Default for ChildHistoryState {
         }
     }
 }
-fn evidence(source: &str, id: Option<&str>) -> Option<(PathBuf, SessionId)> {
-    let value: serde_json::Value = serde_json::from_str(source).ok()?;
-    let path = value
-        .pointer("/history/sessionFile")
-        .or_else(|| value.pointer("/history/session_file"))
-        .or_else(|| value.get("sessionFile"))?
-        .as_str()?;
-    let id = id?;
-    if id.is_empty() || id.len() > 256 || path.len() > 16384 || !Path::new(path).is_absolute() {
-        return None;
-    }
-    Some((PathBuf::from(path), SessionId(id.to_owned())))
-}
 struct Candidate {
     owner: SessionId,
     lease: RuntimeLease,
@@ -201,6 +188,7 @@ struct Candidate {
     source: String,
     path: PathBuf,
     session: SessionId,
+    producer_error: Option<String>,
 }
 impl Candidate {
     fn matches(&self, pending: &Pending) -> bool {
@@ -213,6 +201,7 @@ impl Candidate {
     }
 }
 fn read_child(
+    catalog: &dyn minipi_agent::AgentCatalog,
     root: &Path,
     workspace: &minipi_domain::workspace::WorkspaceId,
     path: &Path,
@@ -230,9 +219,12 @@ fn read_child(
     if !bytes.is_empty() && bytes.last() != Some(&b'\n') {
         return Err("child history write is incomplete".into());
     }
-    let saved = crate::pi::history::saved::read_saved_history_snapshot(&path, session, &bytes)
-        .map_err(|e| e.to_string())?;
-    crate::pi::protocol::subagents::validate_child_history_batch(&saved.batch)
+    let native = catalog
+        .native_ref(root, &path)
+        .ok_or("child history locator unsupported")?;
+    catalog
+        .read_child_history(session, &native, &bytes)
+        .map_err(|error| error.to_string())
 }
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(super) fn has_child_reader(&self, lease: &RuntimeLease, request_id: &str) -> bool {
@@ -301,15 +293,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             // Dropping Pending always closes the old watcher and revokes its serial.
         }
     }
-    pub(super) fn admit_child_reply(&mut self, event: &crate::pi::runtime::RuntimeEvent) -> bool {
+    pub(super) fn admit_child_reply(&mut self, event: &crate::runtime::RuntimeEvent) -> bool {
         use minipi_domain::session::subagents::{SubagentEvent, observation::ObservationEvent};
-        let crate::pi::runtime::RuntimeEventKind::Record(
-            crate::pi::protocol::DecodedRecord::Event(pi),
-        ) = &event.kind
-        else {
+        let crate::runtime::RuntimeEventKind::Session(pi) = &event.kind else {
             return true;
         };
-        let crate::pi::protocol::PiEvent::Subagents(subagent) = pi.as_ref() else {
+        let minipi_domain::session::event::SessionEvent::Subagents(subagent) = pi else {
             return true;
         };
         let matches = |request: &SubagentInspectionRequest| match (request, subagent) {
@@ -377,45 +366,44 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             };
             let conversation = resource.conversation();
             for inspection in &conversation.subagent_inspections {
-                let Some((path, session)) = evidence(
-                    &inspection.source,
-                    inspection
-                        .reply
-                        .history
-                        .as_ref()
-                        .and_then(|h| h.session_id.as_deref()),
-                ) else {
+                let Some(source) = inspection
+                    .reply
+                    .history
+                    .as_ref()
+                    .and_then(|history| history.locator.as_ref())
+                else {
                     continue;
                 };
                 let Some(async_id) = inspection.reply.async_id.clone() else {
                     continue;
                 };
-                let Ok(mut request) = crate::pi::protocol::subagents::new_inspection_request(
+                let request = minipi_domain::session::subagents::SubagentInspectRequest {
+                    request_id: inspection.reply.request_id.clone(),
                     async_id,
-                    inspection.reply.child_id.clone(),
-                    100,
-                ) else {
-                    continue;
+                    child_id: inspection.reply.child_id.clone(),
+                    lines: 100,
                 };
-                request.request_id = inspection.reply.request_id.clone();
                 candidates.push(Candidate {
                     owner: owner.clone(),
                     lease: lease.clone(),
                     request: SubagentInspectionRequest::Legacy(request),
                     source: inspection.source.clone(),
-                    path,
-                    session,
-                });
-            }
-            for inspection in &conversation.subagent_observation.inspections {
-                let Some((path, session)) = evidence(
-                    &inspection.source,
-                    inspection
+                    path: source.path.clone(),
+                    session: source.session.clone(),
+                    producer_error: inspection
                         .reply
                         .history
                         .as_ref()
-                        .and_then(|h| h.session_id.as_deref()),
-                ) else {
+                        .and_then(|history| history.error.clone()),
+                });
+            }
+            for inspection in &conversation.subagent_observation.inspections {
+                let Some(source) = inspection
+                    .reply
+                    .history
+                    .as_ref()
+                    .and_then(|history| history.locator.as_ref())
+                else {
                     continue;
                 };
                 let request =
@@ -429,8 +417,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     lease: lease.clone(),
                     request: SubagentInspectionRequest::Observation(request),
                     source: inspection.source.clone(),
-                    path,
-                    session,
+                    path: source.path.clone(),
+                    session: source.session.clone(),
+                    producer_error: inspection
+                        .reply
+                        .history
+                        .as_ref()
+                        .and_then(|history| history.error.clone()),
                 });
             }
         }
@@ -486,9 +479,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 batch,
                 watch: HistoryWatch::new(&c.path),
                 read_error: None,
-                producer_error: serde_json::from_str::<serde_json::Value>(&c.source)
-                    .ok()
-                    .and_then(|v| v.pointer("/history/error")?.as_str().map(str::to_owned)),
+                producer_error: c.producer_error.clone(),
             });
         }
         self.state
@@ -541,11 +532,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             let (path, session, serial) = (p.path.clone(), p.session.clone(), p.serial);
             let workspace = p.lease.session.workspace.workspace.clone();
             let tx = self.state.child_history.tx.clone();
+            let catalog = self.state.runtime.agent_catalog();
             self.state
                 .runtime
                 .opening_workers()
                 .spawn(Box::new(move || {
-                    let result = read_child(&root, &workspace, &path, &session);
+                    let result = read_child(catalog.as_ref(), &root, &workspace, &path, &session);
                     let _ = tx.send(Loaded { serial, result });
                 }));
         }

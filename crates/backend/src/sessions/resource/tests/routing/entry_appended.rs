@@ -22,13 +22,13 @@ fn append(
 fn committed_entries_update_title_and_sources_without_settling_stream_or_settings() {
     let mut r = resource("appended");
     r.attach_runtime(1).unwrap();
-    r.route_runtime_event(pi_event("appended", 1, PiEvent::AgentStart));
+    r.route_runtime_event((pi_event("appended", 1, PiEvent::AgentStart)).into());
     let DecodedRecord::Event(start) = crate::pi::protocol::decode_record(
         json!({"type":"message_start","message":{"role":"assistant","content":"ongoing"}}),
     ) else {
         panic!()
     };
-    r.route_runtime_event(pi_event("appended", 1, *start));
+    r.route_runtime_event((pi_event("appended", 1, *start)).into());
     let active = r
         .transcript_revision
         .active
@@ -38,11 +38,14 @@ fn committed_entries_update_title_and_sources_without_settling_stream_or_setting
     let source_revision = r.transcript_revision.sources;
     let started = r.conversation().work_started_at;
     assert_eq!(
-        r.route_runtime_event(append(
-            "appended",
-            1,
-            json!({"type":"session_info","id":"name","name":"Actual name"})
-        )),
+        r.route_runtime_event(
+            (append(
+                "appended",
+                1,
+                json!({"type":"session_info","id":"name","name":"Actual name"})
+            ))
+            .into()
+        ),
         RoutedEvent::Applied
     );
     assert_eq!(r.summary().name.as_deref(), Some("Actual name"));
@@ -63,7 +66,7 @@ fn committed_entries_update_title_and_sources_without_settling_stream_or_setting
     assert!(r.conversation().last_entry_id.is_none());
     assert!(!r.runtime.parent_settled);
     assert!(r.settings.confirmed.is_none());
-    assert_eq!(r.route_runtime_event(append("appended",1,json!({"type":"custom_message","id":"notice","customType":"subagent_supervisor_request","content":"Actual request","display":true}))),RoutedEvent::Applied);
+    assert_eq!(r.route_runtime_event((append("appended",1,json!({"type":"custom_message","id":"notice","customType":"subagent_supervisor_request","content":"Actual request","display":true}))).into()),RoutedEvent::Applied);
     assert!(
         matches!(&r.conversation().timeline[0],TimelineItem::HistoryMessage(m) if m.plain_text()=="Actual request")
     );
@@ -88,14 +91,14 @@ fn committed_entries_obey_session_generation_fences_and_cache_first_user_message
         ("appended", 2, EventRejection::StaleGeneration),
     ] {
         assert_eq!(
-            r.route_runtime_event(append(owner, generation, user.clone())),
+            r.route_runtime_event((append(owner, generation, user.clone())).into()),
             RoutedEvent::Rejected(reason)
         );
         assert!(r.conversation().history_entries.is_empty());
         assert!(r.summary().first_message.is_none());
     }
     assert_eq!(
-        r.route_runtime_event(append("appended", 3, user)),
+        r.route_runtime_event((append("appended", 3, user)).into()),
         RoutedEvent::Applied
     );
     assert_eq!(

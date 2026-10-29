@@ -12,11 +12,7 @@ use crate::{
         workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId},
     },
     persistence::UiStateV3,
-    pi::{
-        history::saved::RecordedSelection,
-        protocol::ExtensionUiResponse,
-        runtime::{RuntimeCommandError, RuntimeEvent, RuntimeStatus, RuntimeStopOutcome},
-    },
+    runtime::{RuntimeCommandError, RuntimeStatus, RuntimeStopOutcome},
     sessions::RuntimeAdapter,
 };
 
@@ -25,35 +21,32 @@ impl RuntimeAdapter for DormantRuntime {
     fn status(&self, _: &SessionId) -> RuntimeStatus {
         RuntimeStatus::NotRunning
     }
-    fn start_selected(
+    fn start(
         &mut self,
-        _: SessionId,
-        _: &Path,
-        _: &Path,
-        _: Option<&Path>,
-        _: &RecordedSelection,
-    ) -> anyhow::Result<u64> {
+        _request: minipi_agent::AgentLaunchRequest,
+    ) -> Result<u64, minipi_agent::AgentStartError> {
         panic!("acquisition cannot start Pi")
     }
-    fn send_command(
+    fn send(
         &mut self,
         _: &SessionId,
-        _: serde_json::Value,
-    ) -> Result<String, RuntimeCommandError> {
+        _: minipi_agent::SessionIntent,
+    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
         panic!("acquisition cannot send")
     }
     fn extension_response_typed(
         &mut self,
         _: &SessionId,
-        _: ExtensionUiResponse,
+        _: minipi_agent::ExtensionReply,
     ) -> Result<(), RuntimeCommandError> {
         panic!("acquisition cannot answer extensions")
     }
     fn stop(&mut self, _: &SessionId, _: Duration) -> RuntimeStopOutcome {
         panic!("acquisition cannot stop")
     }
-    fn poll(&mut self) -> Vec<RuntimeEvent> {
-        vec![]
+    fn poll(&mut self) -> Vec<crate::runtime::RuntimeEvent> {
+        let events: Vec<crate::pi::runtime::RuntimeEvent> = vec![];
+        events.into_iter().map(Into::into).collect()
     }
 }
 
@@ -536,10 +529,10 @@ fn project_settings_reader_uses_captured_policy_without_acquiring_workspace_or_s
         || Box::new(DormantRuntime),
         Arc::new(move |root| {
             read_roots.lock().unwrap().push(root.to_path_buf());
-            Ok(crate::pi::offline::OfflineSettings {
+            Ok(minipi_agent::ModelCatalog {
                 models: vec![],
                 capabilities: vec![],
-                default: crate::pi::offline::OfflineDefault {
+                default: minipi_agent::ModelDefaults {
                     model: None,
                     thinking: None,
                 },
@@ -564,3 +557,5 @@ fn project_settings_reader_uses_captured_policy_without_acquiring_workspace_or_s
     assert_eq!(before.workspaces, after.workspaces);
     assert!(!dir.path().join("sessions").exists());
 }
+
+mod neutral;

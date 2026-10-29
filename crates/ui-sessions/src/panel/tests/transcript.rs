@@ -884,16 +884,17 @@ fn inactive_panel_suspends_row_projection_but_keeps_model_state(cx: &mut TestApp
     for event in [PiEvent::AgentStart, PiEvent::AgentSettled] {
         let session_id = presentation_source.resource.session_id().clone();
         assert_eq!(
-            presentation_source
-                .resource
-                .route_runtime_event(RuntimeEvent {
+            presentation_source.resource.route_runtime_event(
+                (RuntimeEvent {
                     observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
                     session_id,
                     generation: 1,
                     kind: RuntimeEventKind::Record(crate::pi::protocol::DecodedRecord::Event(
                         Box::new(event)
                     ))
-                }),
+                })
+                .into()
+            ),
             RoutedEvent::Applied
         );
     }
@@ -955,15 +956,16 @@ fn tool_only_stream_replaces_thinking_placeholder_when_action_arrives(cx: &mut T
     presentation_source.publish(&r, cx);
     paint(&p, cx);
     assert!(cx.update(|w, _| w.try_find("session-thinking-placeholder").is_some()));
-    presentation_source
-        .resource
-        .apply_pi_event(PiEvent::MessageUpdate {
+    presentation_source.resource.apply_session_event(
+        (PiEvent::MessageUpdate {
             delta: crate::pi::protocol::MessageDelta::ToolStart {
                 index: 7,
                 id: "a".into(),
                 name: "read".into(),
             },
-        });
+        })
+        .into(),
+    );
     presentation_source.publish(&r, cx);
     draw(&p, cx);
     cx.update(|w, _| {
@@ -1700,7 +1702,9 @@ fn real_tool_events_repaint_status_without_body_changes_or_disclosure_loss(
             ActivityState::Failed,
         ),
     ] {
-        presentation_source.resource.apply_pi_event(event);
+        presentation_source
+            .resource
+            .apply_session_event((event).into());
         presentation_source.publish(&resource, cx);
         draw(&panel, cx);
         assert_eq!(key(&panel, 0, 0, cx), display);
@@ -2006,15 +2010,16 @@ fn mixed_stream_empty_thinking_transitions_and_waiting_progress_render(cx: &mut 
                 .timeline
                 .clear();
             cx.simulate_resize(gpui_kit::size(gpui_kit::px(width), gpui_kit::px(900.)));
-            presentation_source
-                .resource
-                .apply_pi_event(PiEvent::MessageStart {
+            presentation_source.resource.apply_session_event(
+                (PiEvent::MessageStart {
                     message: NormalizedMessage::new(
                         MessageRole::Assistant,
                         vec![ContentBlock::Text("visible prose".into())],
                         json!({"role":"assistant"}),
                     ),
-                });
+                })
+                .into(),
+            );
             presentation_source.publish(&r, cx);
             draw(&p, cx);
             let prose = p.read_with(cx, |p, _| p.transcript.presentation.borrow().rows[0].key);
@@ -2025,14 +2030,15 @@ fn mixed_stream_empty_thinking_transitions_and_waiting_progress_render(cx: &mut 
                 "another thought",
                 " \n\t",
             ] {
-                presentation_source
-                    .resource
-                    .apply_pi_event(PiEvent::MessageUpdate {
+                presentation_source.resource.apply_session_event(
+                    (PiEvent::MessageUpdate {
                         delta: crate::pi::protocol::MessageDelta::ThinkingEnd {
                             index: 7,
                             content: text.into(),
                         },
-                    });
+                    })
+                    .into(),
+                );
                 presentation_source.publish(&r, cx);
                 draw(&p, cx);
                 let visible = !text.trim().is_empty();
@@ -2077,15 +2083,16 @@ fn mixed_stream_empty_thinking_transitions_and_waiting_progress_render(cx: &mut 
                     });
                 }
             }
-            presentation_source
-                .resource
-                .apply_pi_event(PiEvent::MessageStart {
+            presentation_source.resource.apply_session_event(
+                (PiEvent::MessageStart {
                     message: NormalizedMessage::new(
                         MessageRole::Assistant,
                         vec![ContentBlock::Thinking(" \n\t".into())],
                         json!({"role":"assistant"}),
                     ),
-                });
+                })
+                .into(),
+            );
             presentation_source.publish(&r, cx);
             draw(&p, cx);
             cx.update(|w, cx| {
@@ -2127,7 +2134,7 @@ fn mixed_stream_empty_thinking_transitions_and_waiting_progress_render(cx: &mut 
             }
             presentation_source
                 .resource
-                .apply_pi_event(PiEvent::AgentSettled);
+                .apply_session_event((PiEvent::AgentSettled).into());
             presentation_source.publish(&r, cx);
             draw(&p, cx);
             p.read_with(cx, |p, cx| {
@@ -4360,11 +4367,12 @@ fn thinking_stream_updates_completion_and_remount_preserve_disclosure(cx: &mut T
     let TimelineItem::Message(mut start) = thinking("  first\n\tthought") else {
         unreachable!()
     };
-    presentation_source
-        .resource
-        .apply_pi_event(PiEvent::MessageStart {
+    presentation_source.resource.apply_session_event(
+        (PiEvent::MessageStart {
             message: start.clone(),
-        });
+        })
+        .into(),
+    );
     presentation_source.publish(&r, cx);
     draw(&p, cx);
     let display = p.read_with(cx, |p, _| {
@@ -4382,14 +4390,15 @@ fn thinking_stream_updates_completion_and_remount_preserve_disclosure(cx: &mut T
     cx.update(|w, cx| w.click(format!("{display}-header"), cx));
     draw(&p, cx);
     activate(&p, false, cx);
-    presentation_source
-        .resource
-        .apply_pi_event(PiEvent::MessageUpdate {
+    presentation_source.resource.apply_session_event(
+        (PiEvent::MessageUpdate {
             delta: crate::pi::protocol::MessageDelta::Thinking {
                 index: 0,
                 delta: "\n  complete".into(),
             },
-        });
+        })
+        .into(),
+    );
     presentation_source.publish(&r, cx);
     draw(&p, cx);
     assert!(r.read_with(cx, |r, _| r.is_expanded(&display)));
@@ -4414,10 +4423,10 @@ fn thinking_stream_updates_completion_and_remount_preserve_disclosure(cx: &mut T
     )];
     presentation_source
         .resource
-        .apply_pi_event(PiEvent::MessageEnd { message: start });
+        .apply_session_event((PiEvent::MessageEnd { message: start }).into());
     presentation_source
         .resource
-        .apply_pi_event(PiEvent::AgentSettled);
+        .apply_session_event((PiEvent::AgentSettled).into());
     presentation_source.publish(&r, cx);
     draw(&p, cx);
     assert_eq!(key(&p, 0, 0, cx), display);
@@ -4443,11 +4452,12 @@ fn observed_stream_disclosure_survives_batched_completion_and_next_epoch(cx: &mu
     let TimelineItem::Message(start) = call("a", json!({"path":"file"})) else {
         unreachable!()
     };
-    presentation_source
-        .resource
-        .apply_pi_event(PiEvent::MessageStart {
+    presentation_source.resource.apply_session_event(
+        (PiEvent::MessageStart {
             message: start.clone(),
-        });
+        })
+        .into(),
+    );
     presentation_source.publish(&r, cx);
     draw(&p, cx);
     let display = p.read_with(cx, |p, _| {
@@ -4479,7 +4489,9 @@ fn observed_stream_disclosure_survives_batched_completion_and_next_epoch(cx: &mu
             origin: DiagnosticOrigin::Unspecified,
         },
     ] {
-        presentation_source.resource.apply_pi_event(event);
+        presentation_source
+            .resource
+            .apply_session_event((event).into());
     }
     presentation_source.publish(&r, cx);
     draw(&p, cx);
@@ -4837,9 +4849,8 @@ fn valid_legacy_source_expansion_migrates_to_grouped_operation_and_stream_childr
     );
     activate(&old, false, cx);
     r.update(cx, |r, _| r.set_expanded("session-row-1", true));
-    presentation_source
-        .resource
-        .apply_pi_event(PiEvent::MessageStart {
+    presentation_source.resource.apply_session_event(
+        (PiEvent::MessageStart {
             message: NormalizedMessage::new(
                 MessageRole::Assistant,
                 vec![ContentBlock::ToolCall {
@@ -4850,7 +4861,9 @@ fn valid_legacy_source_expansion_migrates_to_grouped_operation_and_stream_childr
                 }],
                 json!({"role":"assistant"}),
             ),
-        });
+        })
+        .into(),
+    );
     presentation_source.publish(&r, cx);
     r.update(cx, |r, _| r.set_expanded("session-row-2", true));
     let p = root.update_in(cx, |root, w, cx| {
