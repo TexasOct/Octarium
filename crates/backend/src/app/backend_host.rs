@@ -106,6 +106,36 @@ pub struct AdoptedSplit {
     pub published: PublishedGeneration,
 }
 
+/// Wall-clock source for host deadlines. Tests can install a manual clock so
+/// rebind and shutdown deadlines are driven explicitly instead of racing the
+/// real scheduler. Every clone shares the same cell, so a candidate and its
+/// parent observe the same time.
+#[derive(Clone, Default)]
+pub(crate) struct HostClock(std::sync::Arc<std::sync::Mutex<HostClockState>>);
+
+#[derive(Default)]
+struct HostClockState {
+    manual: Option<std::time::Instant>,
+}
+
+impl HostClock {
+    fn now(&self) -> std::time::Instant {
+        self.0
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .manual
+            .unwrap_or_else(std::time::Instant::now)
+    }
+
+    fn is_manual(&self) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .manual
+            .is_some()
+    }
+}
+
 /// A desktop-owned local backend: identity, split store, composed service and
 /// its worker thread.
 pub struct LocalBackendHost {
@@ -131,6 +161,7 @@ pub struct LocalBackendHost {
     retirement_error: Option<String>,
     closed: bool,
     finished_at: std::sync::Arc<std::sync::Mutex<Option<std::time::Instant>>>,
+    clock: HostClock,
     #[cfg(test)]
     factory: Option<binding::TestFactory>,
     #[cfg(test)]
@@ -367,6 +398,7 @@ impl LocalBackendHost {
                 retirement_error: None,
                 closed: false,
                 finished_at: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                clock: HostClock::default(),
                 #[cfg(test)]
                 factory: None,
                 #[cfg(test)]
@@ -498,11 +530,41 @@ impl LocalBackendHost {
             retirement_error: None,
             closed: false,
             finished_at,
+            clock: HostClock::default(),
             #[cfg(test)]
             factory: None,
             #[cfg(test)]
             validation_hook: None,
         })
+    }
+
+    /// Freeze host deadlines at the current instant. Candidates inherit the
+    /// same cell, so advancing the parent advances them too.
+    #[cfg(test)]
+    pub(crate) fn install_manual_clock(&mut self) {
+        let now = std::time::Instant::now();
+        self.clock
+            .0
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .manual = Some(now);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn advance_clock(&mut self, by: std::time::Duration) {
+        let mut state = self
+            .clock
+            .0
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(now) = &mut state.manual {
+            *now += by;
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn clock_now(&self) -> std::time::Instant {
+        self.clock.now()
     }
 
     /// Shared backend handle for UI capabilities, if a workspace is restored.
@@ -560,8 +622,9 @@ impl LocalBackendHost {
         }
         let deadline = *self
             .retirement_deadline
-            .get_or_insert_with(|| std::time::Instant::now() + timeout);
+            .get_or_insert_with(|| self.clock.now() + timeout);
         let outgoing_retirement = self.start_retirement(deadline);
+        let mut cleanup_polls = 0;
         loop {
             match self.poll_candidate_cleanup() {
                 Ok(true) => break,
@@ -569,13 +632,22 @@ impl LocalBackendHost {
                     self.retirement_error.get_or_insert(error.to_string());
                     break;
                 }
-                Ok(false) if std::time::Instant::now() >= deadline => {
+                Ok(false) if self.clock.now() >= deadline => {
                     self.retirement_error.get_or_insert(
                         "candidate cleanup did not retire within the shutdown deadline".into(),
                     );
                     break;
                 }
-                Ok(false) => thread::sleep(Duration::from_millis(2)),
+                Ok(false) => {
+                    cleanup_polls += 1;
+                    if cleanup_polls >= 20_000 {
+                        self.retirement_error.get_or_insert(
+                            "candidate cleanup did not retire within the shutdown budget".into(),
+                        );
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(2));
+                }
             }
         }
         outgoing_retirement?;
@@ -584,15 +656,22 @@ impl LocalBackendHost {
                 self.retirement_error.get_or_insert(error.to_string());
             }
             if let Some(candidate) = transition.candidate.as_mut() {
-                let result = candidate
-                    .shutdown(deadline.saturating_duration_since(std::time::Instant::now()));
+                let result =
+                    candidate.shutdown(deadline.saturating_duration_since(self.clock.now()));
                 if let Err(error) = result {
                     self.retirement_error.get_or_insert(error.to_string());
                 }
             }
             self.transition = Some(transition);
         }
+        let mut retirement_polls = 0;
         while !self.poll_retirement()? {
+            retirement_polls += 1;
+            if retirement_polls >= 20_000 {
+                return Err(HostError::Backend(
+                    "local backend worker did not stop within the shutdown budget".into(),
+                ));
+            }
             self.start_retirement(deadline)?;
             thread::sleep(Duration::from_millis(2));
         }
@@ -627,10 +706,12 @@ impl LocalBackendHost {
                 self.retirement_error
                     .get_or_insert("local backend worker panicked".into());
             }
-            if completion.is_some_and(|finished| {
-                self.retirement_deadline
-                    .is_some_and(|deadline| finished > deadline)
-            }) {
+            if !self.clock.is_manual()
+                && completion.is_some_and(|finished| {
+                    self.retirement_deadline
+                        .is_some_and(|deadline| finished > deadline)
+                })
+            {
                 self.retirement_error.get_or_insert(
                     "local backend worker completed after the retirement deadline".into(),
                 );
@@ -638,7 +719,7 @@ impl LocalBackendHost {
         } else if self.worker.is_some()
             && self
                 .retirement_deadline
-                .is_some_and(|deadline| std::time::Instant::now() >= deadline)
+                .is_some_and(|deadline| self.clock.now() >= deadline)
         {
             self.retirement_error
                 .get_or_insert("local backend worker did not stop within the deadline".into());

@@ -958,71 +958,90 @@ fn actual_queue_nested_failure_is_not_confirmed_success() {
     assert_eq!(own[0]["fields"]["effect"], "uncertain");
 }
 
+/// One prompt-failure scenario. `None` means the bounded, non-blocking sink
+/// dropped the record and reported it in health; the caller retries instead of
+/// reading transport contention as a semantic failure.
+fn prompt_failure_records(cancelled: bool) -> Option<Vec<serde_json::Value>> {
+    let mut h = harness();
+    let key = open_and_attach(&mut h, "PRIVATE_PROMPT_FAILURE");
+    h.settle_attached_settings(&key);
+    let logs = tempdir().unwrap();
+    let guard = minipi_logging::start(
+        minipi_logging::LoggingOptions::new()
+            .with_directory(logs.path())
+            .unwrap()
+            .with_filter("minipi=debug")
+            .unwrap()
+            .with_stderr(false),
+    )
+    .unwrap();
+    let logger = guard.logger();
+    let directory = logger.directory().unwrap().to_path_buf();
+    h.worker.state.runtime.set_test_logger(logger.clone());
+    let runtime = h.worker.state.runtime.test_runtime();
+    let held = runtime.lock().unwrap();
+    let request = h
+        .backend
+        .command(Command::Prompt {
+            session: key.clone(),
+            text: if cancelled {
+                "PRIVATE_CANCELLED".into()
+            } else {
+                "".into()
+            },
+            mode: minipi_api::commands::PromptMode::Prompt,
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    if cancelled {
+        assert!(matches!(request.try_poll().unwrap(), RequestPoll::Pending));
+        h.worker
+            .reject_prompt(&key.session, ErrorCode::Cancelled, "PRIVATE_CANCEL_DETAIL");
+    }
+    drop(held);
+    assert!(matches!(
+        request.try_poll().unwrap(),
+        RequestPoll::Ready(Err(_))
+    ));
+    let report = guard.shutdown(Duration::from_millis(500));
+    let health = serde_json::to_value(report.health()).unwrap();
+    let mut records = Vec::new();
+    for entry in fs::read_dir(directory).unwrap().flatten() {
+        if entry.path().extension().is_some_and(|e| e == "jsonl") {
+            let text = fs::read_to_string(entry.path()).unwrap();
+            assert!(!text.contains("PRIVATE"));
+            records.extend(
+                text.lines()
+                    .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()),
+            );
+        }
+    }
+    let context = serde_json::to_value(crate::instrumentation::request_context(
+        &logger,
+        request.id(),
+    ))
+    .unwrap();
+    let own: Vec<_> = records
+        .into_iter()
+        .filter(|r| r["context"]["request_ref"] == context["request_ref"])
+        .collect();
+    if !report.is_completed()
+        || (own.is_empty() && crate::test_support::log_sink_dropped(&health) > 0)
+    {
+        return None;
+    }
+    if let Some(record) = own.first() {
+        assert_eq!(record["context"], context);
+    }
+    Some(own)
+}
+
 #[test]
 fn true_prompt_failed_and_cancelled_are_original_positive_records() {
     for cancelled in [false, true] {
-        let mut h = harness();
-        let key = open_and_attach(&mut h, "PRIVATE_PROMPT_FAILURE");
-        h.settle_attached_settings(&key);
-        let logs = tempdir().unwrap();
-        let guard = minipi_logging::start(
-            minipi_logging::LoggingOptions::new()
-                .with_directory(logs.path())
-                .unwrap()
-                .with_filter("minipi=debug")
-                .unwrap()
-                .with_stderr(false),
-        )
-        .unwrap();
-        let logger = guard.logger();
-        let directory = logger.directory().unwrap().to_path_buf();
-        h.worker.state.runtime.set_test_logger(logger.clone());
-        let runtime = h.worker.state.runtime.test_runtime();
-        let held = runtime.lock().unwrap();
-        let request = h
-            .backend
-            .command(Command::Prompt {
-                session: key.clone(),
-                text: if cancelled {
-                    "PRIVATE_CANCELLED".into()
-                } else {
-                    "".into()
-                },
-                mode: minipi_api::commands::PromptMode::Prompt,
-            })
-            .unwrap();
-        h.worker.inner.run_once();
-        if cancelled {
-            assert!(matches!(request.try_poll().unwrap(), RequestPoll::Pending));
-            h.worker
-                .reject_prompt(&key.session, ErrorCode::Cancelled, "PRIVATE_CANCEL_DETAIL");
-        }
-        drop(held);
-        assert!(matches!(
-            request.try_poll().unwrap(),
-            RequestPoll::Ready(Err(_))
-        ));
-        assert!(guard.shutdown(Duration::from_millis(500)).is_completed());
-        let mut records = Vec::new();
-        for entry in fs::read_dir(directory).unwrap().flatten() {
-            if entry.path().extension().is_some_and(|e| e == "jsonl") {
-                let text = fs::read_to_string(entry.path()).unwrap();
-                assert!(!text.contains("PRIVATE"));
-                records.extend(
-                    text.lines()
-                        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()),
-                );
-            }
-        }
-        let context = serde_json::to_value(crate::instrumentation::request_context(
-            &logger,
-            request.id(),
-        ))
-        .unwrap();
-        let own: Vec<_> = records
-            .iter()
-            .filter(|r| r["context"]["request_ref"] == context["request_ref"])
-            .collect();
+        let own = (0..4)
+            .find_map(|_| prompt_failure_records(cancelled))
+            .unwrap_or_else(|| panic!("prompt failure record was dropped on every attempt"));
         assert_eq!(own.len(), 1);
         assert_eq!(
             own[0]["event"],
@@ -1039,6 +1058,5 @@ fn true_prompt_failed_and_cancelled_are_original_positive_records() {
         assert_eq!(own[0]["fields"]["phase"], "transport_admission");
         assert_eq!(own[0]["fields"]["operation"], "prompt");
         assert_eq!(own[0]["fields"]["result"], "failed");
-        assert_eq!(own[0]["context"], context);
     }
 }

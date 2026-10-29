@@ -263,3 +263,15 @@ pub(crate) fn stores() -> Stores {
         rollback,
     }
 }
+
+/// Records dropped by the bounded, non-blocking log sink (lock contention or a
+/// full queue), as opposed to records removed by a semantic filter.
+pub(crate) fn log_sink_dropped(health: &serde_json::Value) -> u64 {
+    let files = &health["files_json"];
+    health["control_dropped"].as_u64().unwrap_or(0)
+        + files["contention_dropped"].as_u64().unwrap_or(0)
+        + files["queue_dropped"]
+            .as_array()
+            .map(|levels| levels.iter().filter_map(serde_json::Value::as_u64).sum())
+            .unwrap_or(0)
+}

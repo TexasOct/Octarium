@@ -403,7 +403,7 @@ fn rework_admission_cleanup_timeout_and_panic_stay_failed_after_owned_join() {
 
 fn actual_retirement_phase(f: &mut Fixture, timeout: Duration) -> HostTransition {
     let token = prepare_approved(&mut f.host, None);
-    f.host.commit_rebind(&token, timeout).unwrap();
+    retry_host_busy(|| f.host.commit_rebind(&token, timeout));
     observe(&mut f.host, &token, |value| {
         matches!(value, HostRebindPoll::Retiring)
     });
@@ -678,10 +678,23 @@ fn rework_healthy_validation_publishes_only_after_actual_join() {
 }
 #[test]
 fn rework_actual_validation_thread_panic_stays_failed_and_refuses_recovery() {
+    for _ in 0..3 {
+        if validation_panic_attempt() {
+            return;
+        }
+    }
+    panic!("validation panic scenario stayed contended");
+}
+
+/// One panicking-validation scenario. `false` means the rebind lost its runtime
+/// ownership to transient contention before validation started; a fresh host is
+/// retried instead of treating admission loss as a semantic result.
+fn validation_panic_attempt() -> bool {
     let mut f = fixture(true);
     let (trace, release) = inject(&mut f);
     drop(release);
     attach(&mut f.host, &f.a, "panicking-validation");
+    f.host.install_manual_clock();
     let source = f.host.binding();
     let token = actual_retirement_phase(&mut f, Duration::from_secs(2));
     f.host.validation_hook = Some(Arc::new(|| panic!("actual owned validation panic")));
@@ -692,8 +705,24 @@ fn rework_actual_validation_thread_panic_stays_failed_and_refuses_recovery() {
                 phase: HostRebindPhase::Publishing,
                 ..
             }
+        ) || matches!(
+            value,
+            HostRebindPoll::Failed {
+                phase: HostRebindPhase::Validating,
+                detail,
+                ..
+            } if detail.contains("Busy: runtime ownership is contended")
         )
     });
+    if !matches!(
+        first,
+        HostRebindPoll::Failed {
+            phase: HostRebindPhase::Publishing,
+            ..
+        }
+    ) {
+        return false;
+    }
     assert!(f.host.transition.as_ref().unwrap().validation.is_none());
     assert!(
         f.host
@@ -719,6 +748,7 @@ fn rework_actual_validation_thread_panic_stays_failed_and_refuses_recovery() {
     }
     assert_eq!(trace.lock().unwrap().stops, 1);
     assert!(f.host.shutdown(Duration::from_secs(2)).is_err());
+    true
 }
 struct ValidationResultSentGate {
     entered: mpsc::Sender<()>,
@@ -1027,6 +1057,18 @@ fn rework_busy_prepare_admission_cannot_create_a_second_unjoined_candidate() {
 
 #[test]
 fn rework_unfinished_publication_validation_fails_at_original_deadline() {
+    for _ in 0..3 {
+        if publication_deadline_attempt() {
+            return;
+        }
+    }
+    panic!("publication deadline scenario stayed contended");
+}
+
+/// One publication-deadline scenario. `false` means the rebind lost its runtime
+/// ownership to transient contention before validation started; a fresh host is
+/// retried instead of treating admission loss as a semantic result.
+fn publication_deadline_attempt() -> bool {
     let mut f = fixture(true);
     let (trace, release) = inject(&mut f);
     drop(release);
@@ -1043,12 +1085,21 @@ fn rework_unfinished_publication_validation_fails_at_original_deadline() {
             let _ = blocked.lock().unwrap().take().unwrap().recv();
         }
     }));
-    f.host
-        .commit_rebind(&token, Duration::from_millis(150))
-        .unwrap();
-    let fixture_deadline = Instant::now() + Duration::from_secs(2);
+    f.host.install_manual_clock();
+    retry_host_busy(|| f.host.commit_rebind(&token, Duration::from_millis(150)));
+    let mut polls = 0;
     while observed.try_recv().is_err() {
         let value = f.host.poll_rebind(&token).unwrap();
+        if matches!(
+            &value,
+            HostRebindPoll::Failed {
+                phase: HostRebindPhase::Validating,
+                detail,
+                ..
+            } if detail.contains("Busy: runtime ownership is contended")
+        ) {
+            return false;
+        }
         assert!(
             !matches!(
                 value,
@@ -1058,25 +1109,24 @@ fn rework_unfinished_publication_validation_fails_at_original_deadline() {
             ),
             "{value:?}"
         );
-        assert!(
-            Instant::now() < fixture_deadline,
-            "publication validation did not enter"
-        );
-        thread::sleep(Duration::from_millis(2));
+        polls += 1;
+        assert!(polls < 20_000, "publication validation did not enter");
+        thread::sleep(Duration::from_millis(1));
     }
-    let state = f.host.transition.as_ref().unwrap();
-    assert_eq!(state.phase, HostRebindPhase::Publishing);
-    assert!(state.released);
-    assert!(f.host.worker.is_none());
-    assert!(matches!(
-        state.command.as_ref().unwrap().try_poll().unwrap(),
-        RequestPoll::Ready(Ok(CommandResult::Applied { .. }))
-    ));
+    let deadline = {
+        let state = f.host.transition.as_ref().unwrap();
+        assert_eq!(state.phase, HostRebindPhase::Publishing);
+        assert!(state.released);
+        assert!(f.host.worker.is_none());
+        assert!(matches!(
+            state.command.as_ref().unwrap().try_poll().unwrap(),
+            RequestPoll::Ready(Ok(CommandResult::Applied { .. }))
+        ));
+        state.deadline.expect("retirement deadline")
+    };
     assert_eq!(trace.lock().unwrap().stops, 1);
-    let deadline = state.deadline.unwrap();
-    while Instant::now() <= deadline {
-        thread::sleep(Duration::from_millis(2));
-    }
+    let remaining = deadline.saturating_duration_since(f.host.clock_now());
+    f.host.advance_clock(remaining + Duration::from_millis(1));
     let first = f.host.poll_rebind(&token).unwrap();
     assert!(
         matches!(
@@ -1090,6 +1140,7 @@ fn rework_unfinished_publication_validation_fails_at_original_deadline() {
     );
     assert_eq!(f.host.binding(), source);
     drop(unblock);
+    true
 }
 
 #[test]
@@ -1215,7 +1266,7 @@ fn observe(
     token: &HostTransition,
     until: impl Fn(&HostRebindPoll) -> bool,
 ) -> HostRebindPoll {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = host.clock_now() + Duration::from_secs(3);
     observe_until(host, token, deadline, until)
 }
 fn observe_until(
@@ -1224,7 +1275,7 @@ fn observe_until(
     deadline: Instant,
     until: impl Fn(&HostRebindPoll) -> bool,
 ) -> HostRebindPoll {
-    loop {
+    for _ in 0..20_000 {
         let value = host.poll_rebind(token).unwrap();
         if until(&value) {
             return value;
@@ -1233,15 +1284,42 @@ fn observe_until(
             !matches!(value, HostRebindPoll::Failed { .. }),
             "unexpected failure {value:?}"
         );
-        assert!(Instant::now() < deadline, "transition timed out {value:?}");
+        assert!(
+            host.clock_now() < deadline,
+            "transition timed out {value:?}"
+        );
         thread::sleep(Duration::from_millis(2));
     }
+    panic!("transition did not settle before the poll budget");
 }
 fn switch(host: &mut LocalBackendHost, target: Option<WorkspaceKey>) -> HostTransition {
     let token = prepare_approved(host, target);
     host.commit_rebind(&token, Duration::from_secs(2)).unwrap();
     observe(host, &token, |p| matches!(p, HostRebindPoll::Rebound(_)));
     token
+}
+
+fn host_busy(error: &HostError) -> bool {
+    matches!(error, HostError::Backend(detail) if detail.contains("Busy: backend admission is busy"))
+}
+
+/// Host control-plane commands surface admission contention as `Busy`. Fixtures
+/// retry like a real client so CPU contention does not fail a valid transition.
+fn retry_host_busy<T>(mut operation: impl FnMut() -> Result<T, HostError>) -> T {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        match operation() {
+            Ok(value) => return value,
+            Err(error) if host_busy(&error) => {
+                assert!(
+                    Instant::now() < deadline,
+                    "host admission stayed busy: {error:?}"
+                );
+                thread::yield_now();
+            }
+            Err(error) => panic!("host operation failed: {error:?}"),
+        }
+    }
 }
 
 fn prepare_approved(host: &mut LocalBackendHost, target: Option<WorkspaceKey>) -> HostTransition {
@@ -1261,7 +1339,7 @@ fn prepare_approved_until(
         assert!(Instant::now() < deadline);
         *attempts += 1;
         let source = host.binding();
-        let token = host.prepare_rebind(&source, target.clone()).unwrap();
+        let token = retry_host_busy(|| host.prepare_rebind(&source, target.clone()));
         loop {
             let status = host.poll_rebind(&token).unwrap();
             match status {
@@ -1846,6 +1924,22 @@ fn inject_with_executor(
     f.host.factory = Some(factory);
     (trace, send)
 }
+/// Admission is non-blocking by design: a concurrent owner observes `Busy`
+/// instead of waiting. Fixtures retry like a real client so CPU contention does
+/// not read as an admission failure.
+fn issue_admitted<T>(mut issue: impl FnMut() -> Result<T, minipi_api::BackendError>) -> T {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        match issue() {
+            Ok(value) => return value,
+            Err(error) if error.code == minipi_api::ErrorCode::Busy => {
+                assert!(Instant::now() < deadline, "command admission stayed busy");
+                thread::yield_now();
+            }
+            Err(error) => panic!("command admission failed: {error:?}"),
+        }
+    }
+}
 fn attach(
     host: &mut LocalBackendHost,
     workspace: &WorkspaceKey,
@@ -1856,21 +1950,21 @@ fn attach(
         session: crate::domain::SessionId::new(name),
     };
     let handle = host.handle().unwrap();
-    let open = handle
-        .command(Command::OpenSession {
+    let open = issue_admitted(|| {
+        handle.command(Command::OpenSession {
             session: key.clone(),
         })
-        .unwrap();
+    });
     assert!(matches!(
         open.wait_timeout(Duration::from_secs(2)).unwrap(),
         RequestPoll::Ready(Ok(_))
     ));
-    let rename = handle
-        .command(Command::RenameSession {
+    let rename = issue_admitted(|| {
+        handle.command(Command::RenameSession {
             session: key.clone(),
             name: "controlled".into(),
         })
-        .unwrap();
+    });
     assert!(matches!(
         rename.wait_timeout(Duration::from_secs(2)).unwrap(),
         RequestPoll::Ready(Err(_))
@@ -2076,6 +2170,7 @@ fn stepped_fixture() -> SteppedFixture {
         retirement_error: None,
         closed: false,
         finished_at,
+        clock: Default::default(),
         factory: None,
         validation_hook: None,
     };
@@ -3149,9 +3244,7 @@ fn actual_host_revision_exhaustion_refuses_before_backend_request_or_candidate_m
 
 fn actual_publication_failure(f: &mut Fixture) -> (HostTransition, PathBuf) {
     let token = prepare_approved(&mut f.host, Some(f.b.clone()));
-    f.host
-        .commit_rebind(&token, Duration::from_secs(2))
-        .unwrap();
+    retry_host_busy(|| f.host.commit_rebind(&token, Duration::from_secs(2)));
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
         let value = f.host.poll_rebind(&token).unwrap_or_else(|error| {

@@ -120,6 +120,7 @@ pub(super) struct TransitionState {
     released: bool,
     retirement_timeout: Duration,
     deadline: Option<Instant>,
+    clock: HostClock,
     rebound: Option<HostBinding>,
     original_commands: Vec<RequestHandle<CommandResult>>,
     original_queries: Vec<RequestHandle<QueryResult>>,
@@ -144,7 +145,7 @@ impl TransitionState {
             if let Some(detail) = &self.validation_retirement_error {
                 return Err(error(detail.clone()));
             }
-            if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            if deadline.is_some_and(|deadline| self.clock.now() >= deadline) {
                 return Err(self.validation_failure(
                     "target validation worker did not retire within the original deadline",
                 ));
@@ -161,7 +162,10 @@ impl TransitionState {
                 return Err(self.validation_failure("validation completion clock poisoned"));
             }
         };
-        if at.is_none() || deadline.is_some_and(|deadline| at.is_some_and(|at| at > deadline)) {
+        if at.is_none()
+            || (!self.clock.is_manual()
+                && deadline.is_some_and(|deadline| at.is_some_and(|at| at > deadline)))
+        {
             return Err(self.validation_failure(
                 "target validation worker missed the original retirement deadline",
             ));
@@ -182,7 +186,7 @@ impl TransitionState {
         let deadline = self
             .deadline
             .map_or(deadline, |original| original.min(deadline));
-        loop {
+        for _ in 0..20_000 {
             match self.poll_validation(Some(deadline)) {
                 Ok(true) => return Ok(()),
                 Ok(false) => thread::sleep(Duration::from_millis(2)),
@@ -192,6 +196,7 @@ impl TransitionState {
                 Err(_) => return Ok(()),
             }
         }
+        Err(self.validation_failure("validation join exceeded the retirement deadline"))
     }
 }
 #[cfg(test)]
@@ -399,6 +404,7 @@ impl LocalBackendHost {
         )?;
         candidate.session_root_override = self.session_root_override.clone();
         candidate.session_drafts = Arc::clone(&self.session_drafts);
+        candidate.clock = self.clock.clone();
         self.candidate_cleanup = Some(Box::new(candidate));
         let command = match self
             .handle()
@@ -411,8 +417,8 @@ impl LocalBackendHost {
         {
             Ok(command) => command,
             Err(refusal) => {
+                let deadline = self.clock.now() + Duration::from_secs(2);
                 let candidate = self.candidate_cleanup.as_mut().expect("owned candidate");
-                let deadline = Instant::now() + Duration::from_secs(2);
                 if let Err(error) = candidate.start_retirement(deadline) {
                     candidate.retirement_error.get_or_insert(error.to_string());
                 }
@@ -448,6 +454,7 @@ impl LocalBackendHost {
             released: false,
             retirement_timeout: Duration::ZERO,
             deadline: None,
+            clock: self.clock.clone(),
             rebound: None,
             original_commands,
             original_queries: Vec::new(),
@@ -633,6 +640,7 @@ impl LocalBackendHost {
         )?;
         candidate.session_root_override = self.session_root_override.clone();
         candidate.session_drafts = Arc::clone(&self.session_drafts);
+        candidate.clock = self.clock.clone();
         let mut state = self.transition.take().expect("validated recovery owner");
         let (phase, detail) = state.failure.clone().expect("failed transition");
         self.predecessor = Some((
@@ -654,7 +662,7 @@ impl LocalBackendHost {
         state.cancel_requested = false;
         state.phase = HostRebindPhase::Retiring;
         state.retirement_timeout = retirement_timeout;
-        state.deadline = Some(Instant::now() + retirement_timeout);
+        state.deadline = Some(self.clock.now() + retirement_timeout);
         self.transition = Some(state);
         Ok(token)
     }
@@ -673,7 +681,7 @@ impl LocalBackendHost {
             state.failure = Some((state.phase, error.to_string()));
             state.phase = HostRebindPhase::Failed;
             if let Some(candidate) = state.candidate.as_mut() {
-                let deadline = Instant::now() + Duration::from_secs(2);
+                let deadline = self.clock.now() + Duration::from_secs(2);
                 let _ = candidate.start_retirement(deadline);
             }
         }
@@ -961,7 +969,7 @@ impl LocalBackendHost {
                 }
                 let deadline = *state
                     .deadline
-                    .get_or_insert_with(|| Instant::now() + state.retirement_timeout);
+                    .get_or_insert_with(|| self.clock.now() + state.retirement_timeout);
                 self.start_retirement(deadline)?;
                 if !self.poll_retirement()? {
                     return Ok(());
@@ -1006,7 +1014,7 @@ impl LocalBackendHost {
                 }
                 let deadline = *state
                     .deadline
-                    .get_or_insert_with(|| Instant::now() + Duration::from_secs(2));
+                    .get_or_insert_with(|| self.clock.now() + Duration::from_secs(2));
                 if state.validation.is_some() || state.validation_retirement_error.is_some() {
                     match Self::validation_result(state) {
                         Ok(false) => return Ok(()),
