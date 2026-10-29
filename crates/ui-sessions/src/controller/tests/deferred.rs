@@ -733,56 +733,6 @@ fn dormant_pending_prompt_preserves_later_edit_without_a_second_submission(
 }
 
 #[gpui_kit::test]
-#[ignore = "B5: start-retry state moved to minipi-backend::backend::runtime_intent and EnsureSessionRuntime admission is Backend-owned; bounded contention is owned by backend/src/backend/tests.rs::first_prompt_start_contention_and_attached_delivery_contention_are_bounded"]
-fn busy_dormant_start_is_bounded_and_cannot_revive_a_closed_tab(cx: &mut TestAppContext) {
-    let (probe, cx) = probe(cx);
-    let id = SessionId::new("session-1");
-    open(&probe, cx, "session-1");
-    let resource = resource_entity(&probe, &id);
-    resource.update(cx, |resource, _| {
-        resource.drafts_mut().prompt = "still unsent".into()
-    });
-    let runtime = probe.owner.runtime.clone();
-    let guard = runtime.lock().unwrap();
-    assert_eq!(
-        probe
-            .controller
-            .borrow_mut()
-            .submit_prompt(&id, "still unsent", cx),
-        Err(CommandFeedback::Deferred)
-    );
-    for _ in 0..=super::MAX_START_RETRIES {
-        probe
-            .controller
-            .borrow_mut()
-            .tick_startups(Instant::now(), cx);
-    }
-    assert!(matches!(
-        probe.controller.borrow().feedback(&id),
-        Some(CommandFeedback::StartFailed(_))
-    ));
-    assert_eq!(
-        resource.read_with(cx, |r, _| r.drafts().prompt.clone()),
-        "still unsent"
-    );
-    // The Backend owns start-retry state; the UI admits a further start request
-    // and the exhausted ownership refuses it there.
-    assert_eq!(
-        probe.controller.borrow_mut().ensure_runtime(&id, cx),
-        Ok(())
-    );
-    drop(guard);
-    close_dormant(&probe, cx, &id);
-    open(&probe, cx, "session-1");
-    probe
-        .controller
-        .borrow_mut()
-        .tick_startups(Instant::now(), cx);
-    assert!(probe.owner.jobs.lock().unwrap().is_empty());
-    assert_eq!(runtime.lock().unwrap().start_calls, 0);
-}
-
-#[gpui_kit::test]
 fn changed_deferred_submission_replaces_unsent_prompt_and_dedupes_same_text(
     cx: &mut TestAppContext,
 ) {

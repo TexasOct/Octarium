@@ -21,9 +21,7 @@ use minipi_backend::sessions::service::MAX_START_RETRIES;
 use runtime::FakeRuntime;
 use serde_json::{Value, json};
 
-use super::{
-    CommandFeedback, DrainResult, EVENT_BUDGET, EVENT_QUOTA, OpenResult, SessionController,
-};
+use super::{CommandFeedback, DrainResult, EVENT_QUOTA, OpenResult, SessionController};
 use crate::{
     domain::{ConversationPhase, DiagnosticOrigin, RuntimeState, SessionId, TimelineItem},
     pi::{

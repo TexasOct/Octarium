@@ -111,16 +111,6 @@ impl TestController {
         }
     }
 
-    pub(super) fn tick_idle<C: gpui_kit::AppContext>(
-        &mut self,
-        _now: Instant,
-        _grace: Duration,
-        cx: &mut C,
-    ) {
-        self.tick();
-        self.adopt(cx);
-    }
-
     pub(super) fn tick_startups<C: gpui_kit::AppContext>(&mut self, _now: Instant, cx: &mut C) {
         self.tick();
         self.adopt(cx);
@@ -193,10 +183,6 @@ impl TestController {
     }
 
     pub(super) fn flush_deferred<C: gpui_kit::AppContext>(&mut self, _id: &SessionId, cx: &mut C) {
-        self.advance(cx);
-    }
-
-    pub(super) fn load_history<C: gpui_kit::AppContext>(&mut self, _id: &SessionId, cx: &mut C) {
         self.advance(cx);
     }
 

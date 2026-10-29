@@ -128,10 +128,14 @@ it is not a runtime service. Source-owned presentation fixtures live in
 [resource/fixture.rs](src/resource/fixture.rs) under test
 configuration; they are not production observation reducers.
 
-Some legacy controller tests are explicitly ignored after authority moved to
-Backend. Follow each ignore reason to the owner before claiming equivalent
-coverage. [Quality](../../docs/spec/engineering/quality-guidelines.md) and
-[test organization](../../docs/spec/engineering/testing-guidelines.md) define evidence scope.
+Legacy controller tests are not kept as ignored leftovers: once their authority
+moved to Backend, each test was either matched to a backend-owned equivalent and
+removed, or removed as a UI-only projection with no remaining owner. Coverage
+for that behavior lives in the backend suites; adding a UI-side assertion back
+means writing a live test against the current chain, not re-enabling an ignored
+one. [Quality](../../docs/spec/engineering/quality-guidelines.md) and
+[test organization](../../docs/spec/engineering/testing-guidelines.md) define
+evidence scope.
 The [legacy continuation contract](../../docs/spec/sessions/legacy-session-continuation-contract.md)
 is historical; use the current typed contracts linked above. The
 [extraction archive](../../.archive/session-ui-split/implementation.md) retains

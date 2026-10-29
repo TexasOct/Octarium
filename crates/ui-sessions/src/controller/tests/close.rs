@@ -545,62 +545,6 @@ fn confirm_stop_and_close_stops_the_live_generation(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-#[ignore = "B5: bounded stop retry moved to minipi_backend::sessions::service; needs authority-owner port"]
-fn a_timed_out_stop_keeps_the_reservation_and_resource_then_retries(cx: &mut TestAppContext) {
-    let (probe, cx) = probe(cx);
-    let id = SessionId::new("session-1");
-    open(&probe, cx, "session-1");
-    attach(&probe, cx, &id);
-    let resource = resource_entity(&probe, &id);
-    idle(&probe, &id, cx);
-    let runtime_generation = generation(&probe, &id);
-
-    // The process outlives the graceful window; the fake keeps it reserved.
-    {
-        let _controller = probe.controller.borrow();
-        let mut runtime = probe.owner.runtime.lock().expect("fake runtime");
-        runtime.reserved.insert(id.clone(), runtime_generation);
-        runtime.stop_outcome = Some(super::RuntimeStopOutcome::TimedOut {
-            session_id: id.clone(),
-            generation: runtime_generation,
-        });
-    }
-    assert_eq!(
-        probe
-            .controller
-            .borrow_mut()
-            .request_close(&id, Instant::now(), cx),
-        Some(CloseRequest::ReleaseRuntime {
-            generation: runtime_generation
-        })
-    );
-    assert!(run_jobs(&probe) >= 1);
-    drain_all(&probe, cx);
-
-    // The timeout is not an exit acknowledgement: the reservation and the
-    // resource both survive.
-    assert!(probe.controller.borrow().is_open(&id));
-    assert!(matches!(
-        resource.read_with(cx, |r, _| r.close_phase()),
-        ClosePhase::Stopping { .. }
-    ));
-    assert_eq!(
-        resource.read_with(cx, |r, _| r.runtime_generation()),
-        Some(runtime_generation)
-    );
-    assert_eq!(
-        probe
-            .owner
-            .runtime
-            .lock()
-            .expect("fake runtime")
-            .stop_calls
-            .len(),
-        1
-    );
-}
-
-#[gpui_kit::test]
 fn a_stale_stop_result_never_releases_a_replacement_generation(cx: &mut TestAppContext) {
     let (probe, cx) = probe(cx);
     let id = SessionId::new("session-1");
@@ -629,41 +573,4 @@ fn a_stale_stop_result_never_releases_a_replacement_generation(cx: &mut TestAppC
         ClosePhase::Open
     );
     assert!(probe.controller.borrow().is_open(&id));
-}
-
-#[gpui_kit::test]
-#[ignore = "B5: staged stop acknowledgement and retry moved to minipi_backend::sessions::service; needs authority-owner port"]
-fn a_stop_completion_for_another_generation_leaves_a_pending_close_open(cx: &mut TestAppContext) {
-    let (probe, cx) = probe(cx);
-    let id = SessionId::new("session-1");
-    open(&probe, cx, "session-1");
-    attach(&probe, cx, &id);
-    let (first, second) = replace_generation(&probe, cx, &id);
-    let resource = resource_entity(&probe, &id);
-    idle(&probe, &id, cx);
-
-    assert_eq!(
-        probe
-            .controller
-            .borrow_mut()
-            .request_close(&id, Instant::now(), cx),
-        Some(CloseRequest::ReleaseRuntime { generation: second })
-    );
-    let refused = release(&probe, &id, first).expect_err("a superseded stop is refused");
-    assert_eq!(refused.code, minipi_api::ErrorCode::StaleGeneration);
-    drain_all(&probe, cx);
-    assert!(matches!(
-        resource.read_with(cx, |r, _| r.close_phase()),
-        ClosePhase::Stopping { .. }
-    ));
-    assert_eq!(
-        resource.read_with(cx, |r, _| r.runtime_generation()),
-        Some(second)
-    );
-    assert!(probe.controller.borrow().is_open(&id));
-
-    // The real acknowledgement releases it.
-    run_jobs(&probe);
-    drain_all(&probe, cx);
-    assert!(!probe.controller.borrow().is_open(&id));
 }

@@ -261,7 +261,8 @@ expired flight cannot authorize either. Only never-sent/refused work is restored
 before an unknown outcome. Late replies settle ownership without deadline renewal.
 Required controls are `ordinary_stop_after_settled_root_appends_independent_payloads_once`,
 the corrected sum-of-independent-images command oracle, and
-`legacy_stop_preserves_unknown_replay_and_original_deadline`.
+`d_stop_unknown_replay_keeps_original_deadline_through_ack_clear_abort`
+(backend-owned after the UI controller stopped owning the queue deadline).
 
 The private automatic Prompt-adoption owner must also append independently
 retained Prompt images, even when equal to current or returned images. The Root
