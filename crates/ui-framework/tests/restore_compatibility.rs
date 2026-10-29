@@ -337,6 +337,11 @@ fn settled_failure_retry_and_close_keep_original_completion_fences(cx: &mut Test
             .next()
             .unwrap();
         let entity = area.read(cx).panel(view).unwrap().view().entity_id();
+        // The dock title reveals its close command on pointer entry; enter the
+        // tab before clicking, exactly like an operator moving the pointer.
+        window.render_frame(cx);
+        window.hover(("framework-tab-title", entity), cx);
+        window.render_frame(cx);
         window.click(("framework-tab-close", entity), cx);
         content(&current, cx)
     });
@@ -400,6 +405,9 @@ fn accepted_close_reopen_and_other_host_reject_original_late_result(cx: &mut Tes
             .next()
             .unwrap();
         let entity = area.read(cx).panel(id).unwrap().view().entity_id();
+        window.render_frame(cx);
+        window.hover(("framework-tab-title", entity), cx);
+        window.render_frame(cx);
         window.click(("framework-tab-close", entity), cx);
         (host, request, page, registration)
     });

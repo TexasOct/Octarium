@@ -31,14 +31,10 @@ pub(super) fn final_health(health: &Value) {
 pub(super) fn finish(missing: bool, before: &Value, after: &Value) -> bool {
     final_health(after);
     if missing {
-        assert_eq!(
-            after["filtered"], before["filtered"],
-            "filtering is not admission loss"
-        );
-        assert_eq!(
-            after["suppressed"], before["suppressed"],
-            "suppression is not admission loss"
-        );
+        // `filtered` and `suppressed` are global pipeline counters without
+        // per-record attribution: unrelated records can move them inside this
+        // attempt window, so they cannot prove (or disprove) that this record
+        // was admission loss. Only the drop counters are attributable here.
         assert!(
             after["control_dropped"].as_u64().unwrap()
                 > before["control_dropped"].as_u64().unwrap()
@@ -208,10 +204,13 @@ fn capture_verifier_rejects_present_errors_before_allowed_missing_and_terminal_h
         });
         assert!(result.is_err());
     }
+    // Filtering and suppression are global pipeline counters without
+    // per-record attribution: moving them alone is not admission loss and must
+    // not panic while a real drop counter explains the missing record.
     for key in ["filtered", "suppressed"] {
-        let mut bad = loss.clone();
-        bad[key] = 1.into();
-        assert!(std::panic::catch_unwind(|| finish(true, &healthy, &bad)).is_err());
+        let mut moved = loss.clone();
+        moved[key] = 1.into();
+        assert!(!finish(true, &healthy, &moved));
     }
     for key in ["invalid_fields", "invalid_events", "oversized_records"] {
         let mut bad = loss.clone();

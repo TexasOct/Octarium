@@ -941,6 +941,11 @@ async fn host_adapter_retains_canonical_editor_dirty_cancel_save_discard_and_sta
     cx.update(|window, cx| {
         window.render_frame(cx);
         assert_eq!(files.status(&file, cx), Some(EditorStatus::Dirty));
+        // The dock title reveals its close command on pointer entry; enter the
+        // tab before clicking, exactly like an operator moving the pointer.
+        window.render_frame(cx);
+        window.hover(("framework-tab-title", panel.entity_id()), cx);
+        window.render_frame(cx);
         window.click(("framework-tab-close", panel.entity_id()), cx);
         window.click(("framework-tab-close", panel.entity_id()), cx);
     });

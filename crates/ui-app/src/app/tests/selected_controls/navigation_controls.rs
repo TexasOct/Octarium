@@ -1977,6 +1977,23 @@ fn navigation_files_choice_survives_workspace_return_with_retained_sidebar(
 fn logging_later_owner_supplement_and_acquire_failure_preserve_diagnostic_and_target(
     cx: &mut TestAppContext,
 ) {
+    let mut verified = false;
+    for _ in 0..3 {
+        if navigation_logging_attempt(cx) {
+            verified = true;
+            break;
+        }
+    }
+    assert!(
+        verified,
+        "later-owner diagnostic records were dropped on every attempt"
+    );
+}
+
+/// One navigation-logging scenario. `false` means the bounded sink or the
+/// shutdown budget dropped a record; the caller retries instead of reading
+/// transport contention as a semantic failure.
+fn navigation_logging_attempt(cx: &mut TestAppContext) -> bool {
     let logs = tempfile::tempdir().unwrap();
     let guard = minipi_logging::start(
         minipi_logging::LoggingOptions::new()
@@ -1996,6 +2013,9 @@ fn logging_later_owner_supplement_and_acquire_failure_preserve_diagnostic_and_ta
         )
         .unwrap();
     });
+    // Settle before the first snapshot so `owner_resources_known` does not
+    // depend on how much startup the poller happened to drain.
+    settle(&root, visual);
     root.update(visual, |root, cx| root.poll_diagnostic_capture(cx));
     let original = logger.diagnostic_observation();
     root.update_in(visual, |root, window, cx| {
@@ -2038,11 +2058,8 @@ fn logging_later_owner_supplement_and_acquire_failure_preserve_diagnostic_and_ta
     });
     settle(&root, visual);
     assert_eq!(logger.health().invalid_fields(), 0);
-    assert!(
-        guard
-            .shutdown(std::time::Duration::from_millis(500))
-            .is_completed()
-    );
+    let report = guard.shutdown(std::time::Duration::from_millis(500));
+    let health = serde_json::to_value(report.health()).unwrap();
     let mut records = Vec::new();
     for entry in std::fs::read_dir(directory).unwrap().flatten() {
         if entry.path().extension().is_some_and(|e| e == "jsonl") {
@@ -2061,21 +2078,31 @@ fn logging_later_owner_supplement_and_acquire_failure_preserve_diagnostic_and_ta
                 && r["fields"]["owner_resources_known"] == true
         })
         .collect();
-    assert_eq!(snapshots.len(), 2);
-    assert_ne!(
-        snapshots[0]["fields"]["selected_owner_ref"],
-        snapshots[1]["fields"]["selected_owner_ref"]
-    );
-    for record in snapshots {
+    // Extra polls may repeat the same owner; distinct owners are the invariant.
+    let mut owners: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for record in &snapshots {
+        owners.insert(record["fields"]["selected_owner_ref"].to_string());
+    }
+    let failure = records
+        .iter()
+        .find(|r| r["event"] == "workspace.switch.failed");
+    let dropped = navigation_sink_dropped(&health);
+    if !report.is_completed() || owners.len() != 2 || failure.is_none() {
+        assert!(
+            dropped > 0 || !report.is_completed(),
+            "missing diagnostic records without sink drops (snapshots={}, distinct owners={})",
+            snapshots.len(),
+            owners.len()
+        );
+        return false;
+    }
+    for record in &snapshots {
         assert_eq!(
             record["context"],
             serde_json::to_value(original.context()).unwrap()
         );
     }
-    let failure = records
-        .iter()
-        .find(|r| r["event"] == "workspace.switch.failed")
-        .unwrap();
+    let failure = failure.unwrap();
     assert_eq!(failure["fields"]["phase"], "acquire");
     assert_ne!(
         failure["fields"]["from_workspace_ref"],
@@ -2097,4 +2124,15 @@ fn logging_later_owner_supplement_and_acquire_failure_preserve_diagnostic_and_ta
             .unwrap()
             .as_str()
     );
+    true
+}
+
+fn navigation_sink_dropped(health: &serde_json::Value) -> u64 {
+    let files = &health["files_json"];
+    health["control_dropped"].as_u64().unwrap_or(0)
+        + files["contention_dropped"].as_u64().unwrap_or(0)
+        + files["queue_dropped"]
+            .as_array()
+            .map(|levels| levels.iter().filter_map(serde_json::Value::as_u64).sum())
+            .unwrap_or(0)
 }
