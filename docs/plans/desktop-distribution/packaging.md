@@ -38,7 +38,7 @@ python3 -m unittest discover -s packaging -p 'test_*.py' -v
 python3 packaging/distribute.py
 ```
 
-The command executes `cargo build --release --locked --bin minipi-ui`, derives the
+The command executes `cargo build --profile dist --locked --bin minipi-ui`, derives the
 version from Cargo.toml, and stages only explicitly named build inputs. No home
 folders, credentials, sessions, external Pi or plugins are copied. Outputs are fixed
 under `target/distribution/minipi-only/{darwin-arm64,linux-x64}`. Existing stage

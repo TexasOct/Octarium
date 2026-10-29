@@ -55,3 +55,32 @@ tracing-subscriber = { version = "=0.3.23", default-features = false, features =
     "std",
 ] }
 unic-langid = "=0.9.6"
+
+# 本地迭代：保留行号信息，丢掉依赖的完整调试信息。
+# 调试信息是 target/ 体积和链接时间的大头。
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.test]
+debug = "line-tables-only"
+
+[profile.test.package."*"]
+debug = false
+
+# 日常 release：薄 LTO + 并行 codegen，编译快，体积略大。
+# 只用于本地/QA 验证；正式发行用下面的 dist。
+[profile.release]
+codegen-units = 16
+lto           = "thin"
+opt-level     = "s"
+strip         = "symbols"
+
+# 发行构建：以小体积为目标（fat LTO + 单 codegen unit，编译较慢）。
+# `cargo ship` 或 packaging/distribute.py 使用这个 profile。
+[profile.dist]
+codegen-units = 1
+inherits      = "release"
+lto           = "fat"

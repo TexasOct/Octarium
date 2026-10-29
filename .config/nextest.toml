@@ -1,0 +1,12 @@
+# cargo-nextest profile.
+#
+# `test-threads` is the number of test processes run concurrently. The old
+# `--test-threads=1` policy serialized libtest threads; nextest already gives
+# every test its own process, so 4 is a safe default. Run `-j 1` for suites that
+# share fixed ports/temp paths, or `-j num-cpus` for a fast local pass.
+[profile.default]
+slow-timeout = { period = "180s", terminate-after = 2 }
+test-threads = 4
+
+[profile.max]
+test-threads = "num-cpus"

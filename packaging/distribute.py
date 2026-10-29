@@ -472,7 +472,8 @@ def main():
         messages = run(
             "cargo",
             "build",
-            "--release",
+            "--profile",
+            "dist",
             "--locked",
             "--bin",
             "minipi-ui",
@@ -495,8 +496,11 @@ def main():
             )
         binary = binaries[0]
     else:
-        run("cargo", "build", "--release", "--locked", "--bin", "minipi-ui", cwd=ROOT)
-        binary = ROOT / "target/release/minipi-ui"
+        run(
+            "cargo", "build", "--profile", "dist", "--locked", "--bin", "minipi-ui",
+            cwd=ROOT,
+        )
+        binary = ROOT / "target/dist/minipi-ui"
     provenance = {
         "source_commit": run("git", "rev-parse", "HEAD", cwd=ROOT),
         "source_dirty": bool(run("git", "status", "--porcelain", cwd=ROOT)),

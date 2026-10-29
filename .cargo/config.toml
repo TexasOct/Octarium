@@ -1,0 +1,9 @@
+# 快速迭代别名。约定见 AGENTS.md 的 "Build cadence"。
+#
+# 不在仓库里固定 `-j`：并发度由 Cargo 默认值决定（主机核数），
+# 需要限制时在主机级 ~/.cargo/config.toml 设置 [build] jobs。
+[alias]
+ck   = "check --message-format=short"
+ckt  = "check --message-format=short --tests"
+rel  = "build --release --locked --bin minipi-ui"
+ship = "build --profile dist --locked --bin minipi-ui"

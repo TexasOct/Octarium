@@ -63,7 +63,7 @@ jobs:
           python3 -B -m unittest discover -s .github/workflows -p 'test_macos_release.py' -v
           python3 -m unittest discover -s packaging -p 'test_*.py' -v
           node --test crates/pi/src/offline-settings.test.mjs
-          cargo test -p minipi-pi --all-targets --locked -j1 -- --test-threads=1
+          cargo test -p minipi-pi --all-targets --locked -- --test-threads=1
       - name: Provision isolated signing and notarization credentials
         env:
           MINIPI_CERTIFICATE_P12_BASE64: ${{ secrets.MINIPI_CERTIFICATE_P12_BASE64 }}
