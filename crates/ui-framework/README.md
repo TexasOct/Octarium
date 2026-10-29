@@ -71,9 +71,9 @@ uses the [design guides skill](../../.agents/skills/gpui-kit-design-guides/SKILL
 Use the [root README](../../README.md) for authoritative policy:
 
 ```sh
-cargo check -p minipi-ui-framework --all-targets --locked --offline -j1
-cargo test -p minipi-ui-framework --all-targets --locked --offline -j1 -- --test-threads=1
-cargo test -p minipi-ui-framework --doc --locked --offline -j1
+cargo check -p minipi-ui-framework --all-targets --locked --offline
+cargo test -p minipi-ui-framework --all-targets --locked --offline -- --test-threads=1
+cargo test -p minipi-ui-framework --doc --locked --offline
 ```
 
 The guide's compiled example and virtual controls are bounded evidence; they do

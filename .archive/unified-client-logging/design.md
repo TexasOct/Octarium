@@ -1,13 +1,15 @@
 # Unified client logging proposal
 
-Status: **standalone library implemented; application integration pending**.
-The user subsequently confirmed the human/AI, profile, storage and diagnostics
-policies summarized in the [decision and implementation record](implementation.md).
-The independent owner is [minipi-logging](../../../crates/logging/README.md).
-The unconditional `minipi.runtime` output has since been retired at the user's
-request; the [instrumentation catalog](instrumentation.md) defines replacement
-application events that are not wired yet. The lifecycle capture contract now
-records that gap; no installed-app/native acceptance is claimed.
+Status: **archived at the user's request; library and application instrumentation installed**.
+The agreed logging-only acceptance passed; see [archive scope](archive-note.md)
+and [latest acceptance](daily-output.md#logging-only-acceptance). Broader
+whole-product/release/native/index gates are not certified by that acceptance.
+The user confirmed the human/AI, profile, storage and diagnostics policies in the
+[decision and implementation record](implementation.md).
+The independent owner is [minipi-logging](../../crates/logging/README.md).
+The unconditional `minipi.runtime` output remains retired; the
+[instrumentation catalog](instrumentation.md) retains historical evidence grades
+and limits for its replacement events.
 
 The original proposal below is retained as design history. Where it differs,
 the confirmed decisions and current crate contract supersede it: files always
@@ -44,14 +46,14 @@ emitter runs in the desktop process, but no remote logging interface is added ye
 | Current behavior | Source | Design consequence |
 | --- | --- | --- |
 | Runtime diagnostics unconditionally enqueue JSON without severity or filtering | the former `crates/pi/src/process/diagnostics.rs` (removed; see [retirement](instrumentation.md#8-old-output-retirement-and-implementation-order)) | Move output policy out of Pi; filter before constructing detailed fields. |
-| A process-wide detached writer accepts 256 pending records, silently drops on overflow/failure and has no shutdown flush | diagnostics.rs and the [capture contract](../../spec/sessions/session-stream-controls-contract.md#capturing-streamabort-lifecycle-diagnostics) | Preserve nonblocking producers, add health/loss reporting and deadline-based flushing. |
-| Receipt and resource application deliberately produce separate stage records; application is logged even when runtime state is unchanged | [supervisor.rs](../../../crates/pi/src/process/supervisor.rs), [routing.rs](../../../crates/backend/src/sessions/resource/routing.rs) | Separate semantic summaries from trace-level observation; add event correlation. |
-| Resource application can be synthetic, and the EOF-tail delivery path does not have the normal receipt diagnostic | [native_commands.rs](../../../crates/backend/src/backend/native_commands.rs), supervisor.rs | Allocate observation identity at every actual producer, including synthetic/EOF paths. Do not infer a stdout receipt from an application record. |
+| A process-wide detached writer accepts 256 pending records, silently drops on overflow/failure and has no shutdown flush | diagnostics.rs and the [capture contract](../../docs/spec/sessions/session-stream-controls-contract.md#capturing-streamabort-lifecycle-diagnostics) | Preserve nonblocking producers, add health/loss reporting and deadline-based flushing. |
+| Receipt and resource application deliberately produce separate stage records; application is logged even when runtime state is unchanged | [supervisor.rs](../../crates/pi/src/process/supervisor.rs), [routing.rs](../../crates/backend/src/sessions/resource/routing.rs) | Separate semantic summaries from trace-level observation; add event correlation. |
+| Resource application can be synthetic, and the EOF-tail delivery path does not have the normal receipt diagnostic | [native_commands.rs](../../crates/backend/src/backend/native_commands.rs), supervisor.rs | Allocate observation identity at every actual producer, including synthetic/EOF paths. Do not infer a stdout receipt from an application record. |
 | Existing fields exclude content but include raw session identity and cached launch paths | diagnostics.rs, supervisor.rs | Tighten privacy; a String-backed session ID is not inherently a safe identifier. |
 | Child stderr/malformed records become conversation diagnostics containing child text | routing.rs | Conversation information is a separate product channel, not an application-log sink. Never forward it verbatim. |
-| Other owners print startup, persistence, i18n and paint failures independently | [bootstrap.rs](../../../apps/minipi-desktop/src/composition/bootstrap.rs), [coordinator.rs](../../../crates/backend/src/persistence/coordinator.rs), [i18n diagnostics](../../../crates/i18n/src/diagnostics.rs), [viewport index](../../../crates/ui-text/src/retained_text/viewport/index.rs) | Migrate by owner and meaning, not by mechanically replacing every print. |
+| Other owners print startup, persistence, i18n and paint failures independently | [bootstrap.rs](../../apps/minipi-desktop/src/composition/bootstrap.rs), [coordinator.rs](../../crates/backend/src/persistence/coordinator.rs), [i18n diagnostics](../../crates/i18n/src/diagnostics.rs), [viewport index](../../crates/ui-text/src/retained_text/viewport/index.rs) | Migrate by owner and meaning, not by mechanically replacing every print. |
 | Desktop bootstrap does not initialize a shared application logger | bootstrap.rs | Initialize once at the executable entry, before GPUI construction and worker startup. |
-| Logging guidelines are explicitly an unadopted template | [engineering index](../../spec/engineering/README.md#未填模板) | This proposal must not be presented as an existing repository rule. |
+| Logging guidelines are explicitly an unadopted template | [engineering index](../../docs/spec/engineering/README.md#未填模板) | This proposal must not be presented as an existing repository rule. |
 
 The four supplied `message_end/resource_applied` records have no usable event
 identity. They do **not** establish repeated application of the same event:
@@ -487,7 +489,7 @@ request custody, cancellation, generation admission or settlement authority.
 
 All items are **pending**. Validate through the public interface and composed
 owners; unit tests live under external child `tests` modules per the
-[test placement contract](../../spec/engineering/testing-guidelines.md).
+[test placement contract](../../docs/spec/engineering/testing-guidelines.md).
 
 - **Readable/default:** startup → workspace → prompt → settle → close produces a
   short meaningful INFO timeline. A fixture with 10,000 stream updates adds no
@@ -536,10 +538,10 @@ After creating the crate, scope the root README gates to affected packages:
 
 ```sh
 cargo fmt --all -- --check
-cargo check -p minipi-logging -p minipi-pi -p minipi-backend -p minipi-desktop --all-targets --locked --offline -j1
-cargo clippy -p minipi-logging -p minipi-pi -p minipi-backend -p minipi-desktop --all-targets --all-features --locked --offline -j1 -- -D warnings
-cargo test -p minipi-logging -p minipi-pi -p minipi-backend -p minipi-desktop --all-targets --locked --offline -j1 -- --test-threads=1
-cargo test -p minipi-ui-framework --test architecture --test ui_architecture --locked --offline -j1 -- --test-threads=1
+cargo check -p minipi-logging -p minipi-pi -p minipi-backend -p minipi-desktop --all-targets --locked --offline
+cargo clippy -p minipi-logging -p minipi-pi -p minipi-backend -p minipi-desktop --all-targets --all-features --locked --offline -- -D warnings
+cargo test -p minipi-logging -p minipi-pi -p minipi-backend -p minipi-desktop --all-targets --locked --offline -- --test-threads=1
+cargo test -p minipi-ui-framework --test architecture --test ui_architecture --locked --offline -- --test-threads=1
 ```
 
 Add the actual UI/i18n owner checks as P3 changes them; run workspace gates before

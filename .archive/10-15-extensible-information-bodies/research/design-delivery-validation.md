@@ -17,8 +17,8 @@ Scope: approved documents, research artifacts and the **existing browser workspa
 Commands from repository root:
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 python3 docs/plans/10-15-extensible-information-bodies/research/statistics-20261026/test_analyze.py
-PYTHONDONTWRITEBYTECODE=1 python3 docs/plans/10-15-extensible-information-bodies/research/statistics-20261026/analyze.py analyze
+PYTHONDONTWRITEBYTECODE=1 python3 .archive/10-15-extensible-information-bodies/research/statistics-20261026/test_analyze.py
+PYTHONDONTWRITEBYTECODE=1 python3 .archive/10-15-extensible-information-bodies/research/statistics-20261026/analyze.py analyze
 ```
 
 Six tests passed, including independent raw-prefix count reconciliation and all 104 included SHA-256 checks. Recomputed `statistics.json`, `deduplication.json` and `supplementary-structures.json` matched retained values structurally. A deliberately incorrect manifest hash was also rejected under optimized `python3 -O`, proving the integrity gate is not disabled with asserts. Frozen inputs are not overwritten; the recorded replay used `IB_STATS_OUTPUT=/tmp/minipi-information-bodies-recompute`. Default output is now a securely created private temporary directory; the CLI prints its location. Missing private inputs must fail the full replay, not be silently replaced. This does not certify producer schemas or a main-session distribution.

@@ -25,6 +25,7 @@ this API.
 | [events](src/events.rs) | Atomic bootstrap, bounded listener delivery, sticky resync and wake callbacks | [Observer snapshots](../../docs/spec/workspace/workspace-dock-snapshot-contract.md#backend-observer-snapshot-prerequisite) |
 | [snapshots](src/snapshots.rs) | Retained session/opening/settings/queue/editor projections and release progress | [Settings](../../docs/spec/sessions/session-settings-contract.md), [editor observation](../../docs/spec/sessions/extension-reply-contract.md#fire-and-forget-editor-observation-boundary) |
 | [files](src/files.rs) | Contained file results, editable text, fingerprints and save targets | [File admission](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
+| [git](src/git.rs) | Disk/index observations, raw path bytes, refs/worktrees/remotes and explicit local mutations; used by the separate headless controller, not yet Backend command/query variants | [Git controller](../backend/docs/git-controller.md) |
 | [history_preview](src/history_preview.rs) | Scoped immutable saved-history result, recorded selection and source provenance | [Saved-history boundaries](../../docs/spec/sessions/saved-opening-history-contract.md), [subagent observation](../../docs/spec/sessions/subagent-observation-contract.md) |
 | [error](src/error.rs) | Structured service refusal/error vocabulary | Read the operation's specific contract above |
 
@@ -48,13 +49,13 @@ Use the [root README](../../README.md) for command authority. Run from the
 workspace root; package-scoped checks retain the locked/offline flags:
 
 ```sh
-cargo check -p minipi-api --all-targets --locked --offline -j1
-cargo clippy -p minipi-api --all-targets --all-features --locked --offline -j1 -- -D warnings
-cargo test -p minipi-api --all-targets --locked --offline -j1 -- --test-threads=1
+cargo check -p minipi-api --all-targets --locked --offline
+cargo clippy -p minipi-api --all-targets --all-features --locked --offline -- -D warnings
+cargo test -p minipi-api --all-targets --locked --offline -- --test-threads=1
 ```
 
 For a public-semantics edit, the focused route is
-`cargo test -p minipi-api --test service_semantics --locked --offline -j1 -- --test-threads=1`.
+`cargo test -p minipi-api --test service_semantics --locked --offline -- --test-threads=1`.
 Formatting and combined workspace checks remain in the root README.
 
 ## Boundaries and related owners

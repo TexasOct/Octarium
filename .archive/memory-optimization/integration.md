@@ -51,7 +51,7 @@ Do not restore a whole index/worktree from these artifacts over later work.
 
 ## Main-folder checks actually executed
 
-From the main workspace, with `--locked --offline -j1` and one test thread:
+From the main workspace, with `--locked --offline` and one test thread:
 
 | Check | Result |
 | --- | --- |

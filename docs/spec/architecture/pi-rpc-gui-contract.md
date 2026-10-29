@@ -40,6 +40,7 @@ the tab's local or saved active-context selection before flushing that prompt.
 {"id":"gui-N","type":"set_thinking_level","level":"high"}
 {"id":"gui-N","type":"prompt","message":"...","streamingBehavior":"steer|followUp"}
 {"id":"gui-N","type":"set_session_name","name":"..."}
+{"id":"gui-N","type":"compact","customInstructions":"optional instructions"}
 {"id":"gui-N","type":"clear_queue"}
 {"id":"gui-N","type":"abort"}
 {"type":"extension_ui_response","id":"extension-request-id","value":"..."}
@@ -92,6 +93,23 @@ widen nested implementation paths instead of adding a selected facade export.
 - Reject records larger than 16 MiB and resume after the next LF.
 - Report malformed records without stopping later records.
 - Keep stderr separate from stdout.
+
+### Manual compaction
+
+Manual compaction uses the Pi RPC `compact` command, not a `/compact` prompt.
+Build it through typed `PiCommand::Compact` and retain the original admitted
+completion. Backend admission is limited to the exact attached runtime with no
+pending prompt, queued accepted work, settings mutation, queue control or other
+native command. The retained panel may hold one local pending `/compact`
+intent while work is active; it is not sent until runtime and conversation are
+idle, uses the ordinary neutral queued-row presentation, and can be removed.
+Abort/new/clear cancel it. This local intent is not a Pi queue item and is not
+persisted across an application restart. The response must be correlated by its issued request ID and `command:compact`,
+and cannot be accepted as a `prompt` reply. Pi may emit `compaction_start` and
+`compaction_end` events around the response; manual completion settles only
+through the existing owner, generation and deadline fences. `get_commands`
+does not list TUI built-ins such as `/reload` or `/compact`. A queued compact
+intent is never sent as a `prompt`.
 
 ### Command lifecycle
 
@@ -394,9 +412,9 @@ Run:
 
 ```bash
 cargo fmt --all -- --check
-cargo check --workspace --all-targets --locked --offline -j1
-cargo test --workspace --all-targets --locked --offline -j1 -- --test-threads=1
-cargo clippy --workspace --all-targets --all-features --locked --offline -j1 -- -D warnings
+cargo check --workspace --all-targets --locked --offline
+cargo test --workspace --all-targets --locked --offline -- --test-threads=1
+cargo clippy --workspace --all-targets --all-features --locked --offline -- -D warnings
 ```
 
 ## 7. Wrong vs Correct

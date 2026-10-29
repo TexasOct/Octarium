@@ -1,6 +1,14 @@
 # Unified logging: scoped delivery and open acceptance gates
 
-[Logging owner](../../../crates/logging/README.md) · [Current instrumentation matrix](instrumentation.md#12-current-r7-branch-reconciliation--review-pending) · [Decision history](implementation.md)
+[Logging owner](../../crates/logging/README.md) · [Current instrumentation matrix](instrumentation.md#12-current-r7-branch-reconciliation--review-pending) · [Decision history](implementation.md)
+
+Archived at the user's request. Latest task acceptance is the agreed
+[logging-only test scope](daily-output.md#logging-only-acceptance), which passed.
+See [archive scope](archive-note.md); the r7 receipts and broader gates below are historical and unchanged.
+
+Subsequent work based on actual daily INFO output is recorded in
+[daily-output follow-up](daily-output.md). Its local validation does not rewrite
+the reviewed r7 candidate, historical failed receipts or whole-product gates below.
 
 ## Delivery decision
 

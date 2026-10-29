@@ -9,7 +9,10 @@
 | 后端服务与 UI 能力拆分 | 用户验收通过，AC-B1–AC-B5 完成 | [PRD](10-04-extract-backend-capabilities/prd.md)、[实施记录](10-04-extract-backend-capabilities/implement.md) |
 | 共享草稿的 Markdown 与 Mermaid 文件预览 | 本轮 Mermaid 渲染与样式测试后按用户要求归档；P1–P5 未勾选，本地图片/相对链接/模式持久化/native 验收仍开放 | [PRD](10-12-file-preview-rendering/prd.md)、[交付与验证记录](10-12-file-preview-rendering/implementation.md) |
 | 主会话停滞、连续 aborted 与运行中消息可见性 | 用户本轮明确要求行政归档；无新复现、测试或修复验收，原 P1 / open 与五项未勾选保留 | [归档说明](10-17-session-abort-message-visibility/archive-note.md)、[PRD](10-17-session-abort-message-visibility/prd.md)、[诊断](10-17-session-abort-message-visibility/research/diagnosis.md) |
+| 可扩展信息正文与 Pi 协议适配 | 按用户要求归档；阅读／coverage、entry adaptation、Thinking 与独立 compact 已交付，AC1–AC9 及其余适配、通用 command/skill 排队与原生验收保持开放 | [归档说明](10-15-extensible-information-bodies/archive-note.md)、[PRD](10-15-extensible-information-bodies/prd.md)、[compact / Thinking 记录](10-15-extensible-information-bodies/research/compaction-visual-design.md) |
 | Session UI 拆分 | stream crate 提取完成，按用户要求归档；保留三个既有测试失败及原生交互验收限制 | [实施记录](session-ui-split/implementation.md) |
+| 内存优化 | 按用户要求归档；局部热点、共享／图片及回收优化已有范围内证据，原生性能与整项验收仍开放 | [归档说明](memory-optimization/archive-note.md)、[原计划](memory-optimization/plan.md)、[共享与图片记录](memory-optimization/shared-snapshots-and-images.md) |
+| 统一客户端日志 | 按用户要求归档；约定的日志相关测试范围已通过，整产品／发布／原生及原 index 门禁不在该验收内 | [归档说明](unified-client-logging/archive-note.md)、[日志专项验收](unified-client-logging/daily-output.md#logging-only-acceptance)、[历史交付](unified-client-logging/delivery.md) |
 
 本次 Backend 计划的研究过程资料按用户要求排除，不纳入归档或提交。
 计划原文的研究引用和旧 `archive-note.md` 保留历史含义，不代表附件仍随归档提供。

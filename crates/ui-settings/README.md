@@ -67,8 +67,8 @@ Scheduling a preference update is not durable-save acknowledgment.
 Use the [root README](../../README.md) as command authority:
 
 ```sh
-cargo check -p minipi-ui-settings --all-targets --locked --offline -j1
-cargo test -p minipi-ui-settings --lib --locked --offline -j1 -- --test-threads=1
+cargo check -p minipi-ui-settings --all-targets --locked --offline
+cargo test -p minipi-ui-settings --lib --locked --offline -- --test-threads=1
 ```
 
 These are active implemented seams with bounded virtual-window evidence. The

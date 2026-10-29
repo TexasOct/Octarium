@@ -131,6 +131,17 @@ scrolling. Many cards must leave editor, Send and runtime Stop reachable. Send
 appears alongside Stop when a running runtime has a draft; background streaming presentation
 alone grants no Stop authority.
 
+A `/compact` intent requested while work is active is a panel-local pending
+command, not a prompt and not a Pi queue entry. It appears as a neutral queued
+row using the ordinary information typography/surface, without a dedicated
+compact badge or semantic color. Keep at most one; removal cancels it, and
+abort/new/clear cancel it as session ownership changes. Send it through the
+typed Pi RPC `compact` command only after the retained resource becomes idle;
+a refused admission leaves the intent visible for a later resource change or
+removal. Do not infer queued compact from a Pi queue snapshot or send it as
+`prompt`. The intent is in-memory presentation state, not persisted across an
+application restart.
+
 Queue cards use theme surfaces/outline roles, a one-based display ordinal,
 readable single-line captions, an asset Paperclip/count chip for images and a
 separated group of existing priority/edit/delete controls. Ordinals are display

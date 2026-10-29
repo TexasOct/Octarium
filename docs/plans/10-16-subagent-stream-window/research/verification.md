@@ -9,7 +9,7 @@
 
 ## Passing checks
 
-All Cargo invocations use `--locked --offline -j1`; test invocations use `--test-threads=1`.
+All Cargo invocations use `--locked --offline`; test invocations use `--test-threads=1`.
 
 | Command / coverage | Result | Log |
 | --- | --- | --- |

@@ -55,17 +55,17 @@ This ordering agrees with the dependency sequence below. Preview uses the accept
 Run child-specific controls first, then the affected existing suites and the documented workspace gates. Representative existing controls are:
 
 ```sh
-cargo test -p minipi-ui --lib ui::files:: --locked --offline -j1 -- --test-threads=1
-cargo test -p minipi-ui --lib ui::sessions::panel::markdown::tests:: --locked --offline -j1 -- --test-threads=1
-cargo test -p minipi-ui --lib stream_file_opening_ --locked --offline -j1 -- --test-threads=1
-cargo test -p minipi-ui --test native_markdown_width --locked --offline -j1
-cargo test -p minipi-ui --test ui_architecture --locked --offline -j1
-cargo test -p minipi-backend --lib files:: --locked --offline -j1 -- --test-threads=1
-cargo test -p minipi-backend --lib workspaces:: --locked --offline -j1 -- --test-threads=1
+cargo test -p minipi-ui --lib ui::files:: --locked --offline -- --test-threads=1
+cargo test -p minipi-ui --lib ui::sessions::panel::markdown::tests:: --locked --offline -- --test-threads=1
+cargo test -p minipi-ui --lib stream_file_opening_ --locked --offline -- --test-threads=1
+cargo test -p minipi-ui --test native_markdown_width --locked --offline
+cargo test -p minipi-ui --test ui_architecture --locked --offline
+cargo test -p minipi-backend --lib files:: --locked --offline -- --test-threads=1
+cargo test -p minipi-backend --lib workspaces:: --locked --offline -- --test-threads=1
 cargo fmt --all -- --check
-cargo check --workspace --all-targets --locked --offline -j1
-cargo clippy --workspace --all-targets --locked --offline -j1 -- -D warnings
-cargo test --workspace --all-targets --locked --offline -j1 -- --test-threads=1
+cargo check --workspace --all-targets --locked --offline
+cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+cargo test --workspace --all-targets --locked --offline -- --test-threads=1
 ```
 
 Resolve new dependencies in the authorized implementation step before offline gates. An uncached dependency failure is an actual failed/offline prerequisite, not a source/test pass. Recheck package spec Quality Check sections for the final command set and supported target-platform exclusions. Active LSP checks cover changed Rust files when available; an empty cached diagnostic list is not proof.

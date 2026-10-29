@@ -43,11 +43,11 @@ consumer assertions as well as compilation. The [root README](../../README.md)
 is command authority; the package-scoped forms are:
 
 ```sh
-cargo check -p minipi-test-support --all-targets --locked --offline -j1
-cargo check -p minipi-test-support --all-targets --all-features --locked --offline -j1
-cargo clippy -p minipi-test-support --all-targets --all-features --locked --offline -j1 -- -D warnings
-cargo test -p minipi-ui-sessions --lib controller::tests --locked --offline -j1 -- --test-threads=1
-cargo test -p minipi-ui-subagents --lib host::tests --locked --offline -j1 -- --test-threads=1
+cargo check -p minipi-test-support --all-targets --locked --offline
+cargo check -p minipi-test-support --all-targets --all-features --locked --offline
+cargo clippy -p minipi-test-support --all-targets --all-features --locked --offline -- -D warnings
+cargo test -p minipi-ui-sessions --lib controller::tests --locked --offline -- --test-threads=1
+cargo test -p minipi-ui-subagents --lib host::tests --locked --offline -- --test-threads=1
 ```
 
 The first check preserves the headless default; the second compiles optional UI

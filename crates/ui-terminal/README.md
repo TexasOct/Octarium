@@ -80,8 +80,8 @@ identity does not imply persisted scrollback/process restoration.
 Use the [root README](../../README.md) as command authority:
 
 ```sh
-cargo check -p minipi-ui-terminal --all-targets --locked --offline -j1
-cargo test -p minipi-ui-terminal --lib --locked --offline -j1 -- --test-threads=1
+cargo check -p minipi-ui-terminal --all-targets --locked --offline
+cargo test -p minipi-ui-terminal --lib --locked --offline -- --test-threads=1
 ```
 
 These active seams have separate UI, physical-launch and real-PTY evidence

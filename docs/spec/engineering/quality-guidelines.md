@@ -202,7 +202,7 @@ assertions rather than appearance descriptions.
 
 ### Include test builds in Rust warning cleanup and module moves
 
-Run `cargo clippy --workspace --all-targets --all-features --locked --offline -j1
+Run `cargo clippy --workspace --all-targets --all-features --locked --offline
 -- -D warnings` when cleaning warnings across workspace UI crates. A successful
 library-only check does not cover `cfg(test)` helpers, dependent `test-support`
 features, test imports or child-module visibility. After moving helpers, retain
@@ -408,7 +408,7 @@ bindings, manufactured selection, handler calls and assigned list offsets do
 not establish the corresponding production interaction. Narrow helper tests
 remain useful for their own contracts.
 
-Use `--locked --offline -j1` and serialize global-sensitive tests with
+Use `--locked --offline` and serialize global-sensitive tests with
 `--test-threads=1`. Keep one Cargo owner in a shared checkout/target. Save actual
 exit codes, completed test counts and complete logs. Zero tests, a turn limit,
 timeout or a stalled event/frame provide no passing verdict. Work counters can

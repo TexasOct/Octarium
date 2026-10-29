@@ -146,12 +146,12 @@ Consequently:
 
 Source routes:
 
-- [Backend publisher](../../../crates/backend/src/backend/session.rs): `publish_session`.
-- [EventHub](../../../crates/api/src/events.rs): bootstrap/publication/listener clone.
-- [Snapshot payload](../../../crates/api/src/snapshots.rs): owned `conversation`.
-- [Domain projection](../../../crates/domain/src/session/projection.rs): full projection and Clone.
-- [Typed client](../../../crates/ui-sessions/src/controller/typed_client.rs): subscription and filtering.
-- [Controller drain](../../../crates/ui-sessions/src/controller/authority.rs): observation budget.
+- [Backend publisher](../../crates/backend/src/backend/session.rs): `publish_session`.
+- [EventHub](../../crates/api/src/events.rs): bootstrap/publication/listener clone.
+- [Snapshot payload](../../crates/api/src/snapshots.rs): owned `conversation`.
+- [Domain projection](../../crates/domain/src/session/projection.rs): full projection and Clone.
+- [Typed client](../../crates/ui-sessions/src/controller/typed_client.rs): subscription and filtering.
+- [Controller drain](../../crates/ui-sessions/src/controller/authority.rs): observation budget.
 
 ## 5. Behavior baseline and failed gates
 

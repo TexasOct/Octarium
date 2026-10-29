@@ -16,7 +16,7 @@
 
 ## 主工作区合回后的新鲜验证
 
-所有命令在主工作区执行。Cargo 检查使用 `-j1 --locked --offline`，测试使用 `--test-threads=1`，每条 shell 调用有明确的 60 秒上限；未重复整个 workspace 或先前未变更的完整后台套件。
+所有命令在主工作区执行。Cargo 检查使用 `--locked --offline`（并发度由主机决定），测试使用 `--test-threads=1`，每条 shell 调用有明确的 60 秒上限；未重复整个 workspace 或先前未变更的完整后台套件。
 
 | 检查 | 实际结果 |
 | --- | --- |
@@ -36,9 +36,9 @@
 临时执行证据位于 `/tmp/minipi-event-monitoring/`：`parent-merge/applied.json`、`accepted-integration-manifest.json`、`refresh-lifecycle-review.md`，以及 `logs/parent-merged-*.log`。临时目录不作为永久发布产物；源码测试和以下命令可用于复现。
 
 ```sh
-cargo test -p minipi-ui-subagents --all-targets --locked --offline -j1 -- --test-threads=1
-cargo test -p minipi-backend --lib --locked --offline -j1 backend::tests::inspection -- --test-threads=1
-cargo test -p minipi-ui-sessions --lib controller::typed_client::tests --locked --offline -j1 -- --test-threads=1
+cargo test -p minipi-ui-subagents --all-targets --locked --offline -- --test-threads=1
+cargo test -p minipi-backend --lib --locked --offline backend::tests::inspection -- --test-threads=1
+cargo test -p minipi-ui-sessions --lib controller::typed_client::tests --locked --offline -- --test-threads=1
 node --test scripts/patch-pi-subagents-monitoring.test.mjs crates/pi/src/process/subagents_bridge.test.mjs scripts/patch-pi-subagents-full-tree.test.mjs
 ```
 

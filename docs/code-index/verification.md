@@ -12,9 +12,9 @@
 
 ```sh
 cargo fmt --all -- --check
-cargo check -p PACKAGE --all-targets --locked --offline -j1
-cargo clippy -p PACKAGE --all-targets --all-features --locked --offline -j1 -- -D warnings
-cargo test -p PACKAGE --all-targets --locked --offline -j1 -- --test-threads=1
+cargo check -p PACKAGE --all-targets --locked --offline
+cargo clippy -p PACKAGE --all-targets --all-features --locked --offline -- -D warnings
+cargo test -p PACKAGE --all-targets --locked --offline -- --test-threads=1
 ```
 
 离线检查需要锁定依赖已缓存。根目录不带 `--workspace` 的 Cargo 默认只选 Desktop，
@@ -27,7 +27,7 @@ cargo test -p PACKAGE --all-targets --locked --offline -j1 -- --test-threads=1
 
 ```sh
 cargo metadata --no-deps --format-version 1 --locked --offline
-cargo test -p minipi-ui-framework --test architecture --test ui_architecture --locked --offline -j1 -- --test-threads=1
+cargo test -p minipi-ui-framework --test architecture --test ui_architecture --locked --offline -- --test-threads=1
 ```
 
 metadata 不编译也不运行测试；源码扫描的架构测试不等于完整 Cargo 依赖闭包或原生验收。

@@ -27,18 +27,42 @@ The other libraries own the capabilities used by the UI:
 - `minipi-pi`: Pi protocol, subprocess I/O, saved history, and offline SDK discovery.
 - `minipi-backend`: local file services, retained session state, persistence, workspace policy, and service construction.
 - `minipi-i18n`: typed messages and embedded Fluent catalogs.
-- [`minipi-logging`](crates/logging/README.md): standalone safe client logging, paired text/JSONL storage, temporary diagnostics and health; application integration is pending.
+- [`minipi-logging`](crates/logging/README.md): standalone safe client logging, paired text/JSONL storage, temporary diagnostics and health; injected into Desktop/Pi/Backend/UI owners. The [logging task is archived](.archive/unified-client-logging/archive-note.md) with logging-only acceptance and separate whole-product/native limits.
 
 Project contracts and design references are indexed in [docs/README.md](docs/README.md).
 
-Run checks across the workspace explicitly:
+For the edit/compile inner loop, check only the package you touched. Avoid
+`--all-targets` there: it builds every integration-test binary and is the most
+expensive way to get feedback.
+
+```sh
+cargo ck -p <crate>     # cargo check --message-format=short
+cargo ckt -p <crate>    # include that package's test targets
+```
+
+Run scoped tests with nextest (`test-threads = 4` in
+`.config/nextest.toml`; `-j num-cpus` for speed, `-j 1` if a suite shares fixed
+OS resources). Doctests still need `cargo test --doc`:
+
+```sh
+cargo nextest run -p <crate> --lib
+```
+
+Cold builds in fresh worktrees or CI can set `RUSTC_WRAPPER=sccache`; local
+incremental builds do not benefit from it.
+
+Run the full workspace checks before hand-off or publishing:
 
 ```sh
 cargo fmt --all -- --check
-cargo check --workspace --all-targets --locked --offline -j1
-cargo clippy --workspace --all-targets --all-features --locked --offline -j1 -- -D warnings
-cargo test --workspace --all-targets --locked --offline -j1 -- --test-threads=1
+cargo check --workspace --all-targets --locked --offline
+cargo clippy --workspace --all-targets --all-features --locked --offline -- -D warnings
+cargo test --workspace --all-targets --locked --offline -- --test-threads=1
 ```
+
+These commands intentionally omit `-j`: Cargo uses the host's configured job
+count (a host-level `[build] jobs` override, otherwise the available cores).
+Tests stay serial through `--test-threads=1`.
 
 Offline commands require the locked dependencies in the Cargo cache. SDK discovery tests require Node, either on `PATH` or selected with `MINIPI_NODE_PATH`. UI acceptance tests use GPUI virtual windows; native OS interaction requires separate verification.
 
@@ -50,11 +74,24 @@ manual upgrades, signing, artifact CI and outstanding native acceptance. Formal
 macOS arm64 tag builds use a separate protected workflow that creates a draft
 release only; see [release setup and native acceptance](docs/plans/desktop-distribution/macos-release.md).
 
-For the local pi-subagents 0.81.0 desktop full-tree patch, run
-`node scripts/patch-pi-subagents-full-tree.mjs` (optional package directory argument).
-The patch is version/hash guarded, validates original backups even on repeat
-installation, and supports `--restore`. Desktop launch enables full nested
-ingestion before extensions load. Historical bounded registries reject full
-projection because their missing facts cannot be recovered by this patch.
-Existing Pi processes keep cached modules; use a fresh desktop process to adopt
-it. See the [subagent contract](docs/spec/sessions/subagent-observation-contract.md#desktop-full-async-status-compatibility-pi-subagents-0810).
+Keep pi-subagents on the current version; do not downgrade for a desktop patch.
+The observation adapter currently supports stock **0.83.1**. MiniPi's Node launch
+automatically preloads the hash-guarded adapter before configured extensions load.
+It transforms only the process's loaded modules: no global package patch, downgrade
+or settings rewrite is needed. Start a fresh Pi runtime from the rebuilt MiniPi;
+existing processes cannot acquire a preload retroactively.
+
+```sh
+node --test scripts/subagents-startup.test.mjs scripts/patch-pi-subagents-monitoring-current.test.mjs
+```
+
+The optional `scripts/patch-pi-subagents-monitoring-current.mjs` installer remains
+for controlled standalone test copies and supports `--restore`. New releases
+require a reviewed adapter; unknown versions remain executable but observation
+reports unsupported rather than downgrading or guessing. Tests verify actual SDK
+loading and runner propagation while leaving global package bytes unchanged.
+Detached runners receive an explicit preload argv using immutable private assets
+under `~/.cache/minipi/subagent-observer`, not an inherited observer `NODE_OPTIONS`.
+Native inventory keeps its stock caps/omitted counters. See the
+[current producer contract](docs/spec/sessions/subagent-observation-contract.md#current-producer-adoption-0831).
+The older 0.81.0 full-tree/history scripts remain historical compatibility tools.

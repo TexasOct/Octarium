@@ -40,9 +40,9 @@ The desktop is the sole default member. Preserve these commands and entry points
 
 ```sh
 cargo run --locked --bin minipi-ui
-cargo build --bin minipi-ui --locked --offline -j1
-cargo test -p minipi-ui-theme --test native_markdown_width --locked --offline -j1
-cargo test -p minipi-ui-theme --test native_input_width --locked --offline -j1
+cargo build --bin minipi-ui --locked --offline
+cargo test -p minipi-ui-theme --test native_markdown_width --locked --offline
+cargo test -p minipi-ui-theme --test native_input_width --locked --offline
 ```
 
 ```rust
@@ -150,18 +150,18 @@ a UI dev dependency to backend to recover a test helper defeats the extraction.
 ```sh
 cargo metadata --locked --offline --no-deps --format-version 1
 cargo fmt --all -- --check
-cargo check --workspace --all-targets --locked --offline -j1
-cargo clippy --workspace --all-targets --all-features --locked --offline -j1 -- -D warnings
-cargo test --workspace --all-targets --locked --offline -j1 -- --test-threads=1
-cargo check -p minipi-domain -p minipi-pi -p minipi-backend -p minipi-i18n --all-targets --locked --offline -j1
-cargo test -p minipi-domain -p minipi-pi -p minipi-backend -p minipi-i18n --all-targets --locked --offline -j1 -- --test-threads=1
+cargo check --workspace --all-targets --locked --offline
+cargo clippy --workspace --all-targets --all-features --locked --offline -- -D warnings
+cargo test --workspace --all-targets --locked --offline -- --test-threads=1
+cargo check -p minipi-domain -p minipi-pi -p minipi-backend -p minipi-i18n --all-targets --locked --offline
+cargo test -p minipi-domain -p minipi-pi -p minipi-backend -p minipi-i18n --all-targets --locked --offline -- --test-threads=1
 cargo tree -p minipi-domain -e normal,build,dev --locked --offline
 cargo tree -p minipi-pi -e normal,build,dev --locked --offline
 cargo tree -p minipi-backend -e normal,build,dev --locked --offline
 cargo tree -p minipi-i18n -e normal,build,dev --locked --offline
-cargo test -p minipi-ui-framework --test ui_architecture --locked --offline -j1 -- --test-threads=1
-cargo test -p minipi-ui-sessions --lib controller::tests --locked --offline -j1 -- --test-threads=1
-cargo test -p minipi-pi --lib installed_sdk_discovery_regressions --locked --offline -j1 -- --test-threads=1
+cargo test -p minipi-ui-framework --test ui_architecture --locked --offline -- --test-threads=1
+cargo test -p minipi-ui-sessions --lib controller::tests --locked --offline -- --test-threads=1
+cargo test -p minipi-pi --lib installed_sdk_discovery_regressions --locked --offline -- --test-threads=1
 node --test crates/pi/src/offline-settings.test.mjs
 ```
 

@@ -1,11 +1,14 @@
 # MiniPi 内存优化：测量与方案选择计划
 
+归档状态：**按用户要求归档，完整性能验收未完成**。本任务已移出活动实施队列，
+原始待办与历史回执保留；当前边界及新旧记录的优先关系见 [归档说明](archive-note.md)。
+
 状态：**W1 基线与四项局部 UI 热点修复后，用户明确批准继续实施快照共享、图片内存约束和不可变历史载荷共享。后三项已在主目录实现并完成范围内行为／合成分配验证；未提交，原生性能验收仍未完成。**
 
 最新实施范围、测试及限制见 [快照／载荷共享与图片内存记录](shared-snapshots-and-images.md)。
 下文 P0–P3 为最初的测量与选型流程；候选 A 已获后续用户授权实施，B/C/D 不因此自动获得实施授权。
 
-当前在独立 worktree `perf/memory-optimization` 推进，入口为
+早期在独立 worktree `perf/memory-optimization` 推进，随后相关切片合入主目录；历史入口为
 [W1 基线与候选对照](baseline-w1.md)、[独立测量探针](probe/README.md)、
 [第一批 transcript 热点修复记录](transcript-hotpaths.md)、
 [工具输出观察修复记录](tool-output-observation.md)、[pending 收敛记录](pending-convergence.md)及
@@ -61,14 +64,14 @@ Markdown 注册表强环已有真实重绘／卸载回归；新一轮仍需在�
 
 适用契约：
 
-- [Runtime 所有权](../../spec/sessions/retained-runtime-owner-contract.md)
-- [子代理观察](../../spec/sessions/subagent-observation-contract.md)
-- [Observer snapshot prerequisite](../../spec/workspace/workspace-dock-snapshot-contract.md#backend-observer-snapshot-prerequisite)
-- [工作区切换](../../spec/workspace/workspace-switch-contract.md)：历史段落不覆盖当前保留行为及 Runtime 契约。
-- [UI 模块与借用边界](../../spec/ui/ui-module-guidelines.md)
-- [Markdown 渲染](../../spec/ui/markdown-rendering-contract.md)
-- [语法资源绑定](../../spec/ui/syntax-resource-binding-contract.md)
-- [测试组织](../../spec/engineering/testing-guidelines.md)、[质量与验收](../../spec/engineering/quality-guidelines.md)
+- [Runtime 所有权](../../docs/spec/sessions/retained-runtime-owner-contract.md)
+- [子代理观察](../../docs/spec/sessions/subagent-observation-contract.md)
+- [Observer snapshot prerequisite](../../docs/spec/workspace/workspace-dock-snapshot-contract.md#backend-observer-snapshot-prerequisite)
+- [工作区切换](../../docs/spec/workspace/workspace-switch-contract.md)：历史段落不覆盖当前保留行为及 Runtime 契约。
+- [UI 模块与借用边界](../../docs/spec/ui/ui-module-guidelines.md)
+- [Markdown 渲染](../../docs/spec/ui/markdown-rendering-contract.md)
+- [语法资源绑定](../../docs/spec/ui/syntax-resource-binding-contract.md)
+- [测试组织](../../docs/spec/engineering/testing-guidelines.md)、[质量与验收](../../docs/spec/engineering/quality-guidelines.md)
 
 ## 4. 度量方法
 
@@ -141,10 +144,10 @@ pending 收敛不采用机械清空，原生 CPU／内存收益仍待受控测�
 
 | 编号 | 候选 | 归属与最小实验 | 主要风险／否决条件 |
 | --- | --- | --- | --- |
-| A | 共享已生成的不可变会话快照载荷 | [API](../../../crates/api/README.md)、[Backend](../../../crates/backend/README.md)、[Sessions](../../../crates/ui-sessions/README.md)；先测 hub／event／listener 深复制占比，再试共享 conversation；首轮不合并事件 | 旧快照被可变写穿、意图丢失、长寿命共享引用延迟回收；首份投影成本仍在 |
-| B | 只读代码解析检查点回收 | [UI syntax](../../../crates/ui-syntax/README.md)；区分 shared SyntaxSet、显示 scopes 与每叶解析 checkpoints；试稳定／离屏后仅保留显示结果 | 流式更新退化为频繁全量解析、陈旧结果恢复、主题或语言变化错误；不影响可编辑 buffer |
-| C | retired 子代理结算后释放 | [UI app](../../../crates/ui-app/README.md)、[Subagents](../../../crates/ui-subagents/README.md)；先统计 retired 项和未结算控制，再试合法回收 | 丢失原始控制、draft、receipt、迟到结果；未经真实结算证明不得 clear |
-| D | 后台页可重建缓存按需回收 | [UI message](../../../crates/ui-message/README.md)、[UI text](../../../crates/ui-text/README.md)、UI app；分别测 document 请求、排版、高亮、预览，不先增加通用 trim 框架 | 实际只有轻量共享句柄可删、其他 owner 仍持有；或破坏稳定身份、增量投影、滚动／选择 |
+| A | 共享已生成的不可变会话快照载荷 | [API](../../crates/api/README.md)、[Backend](../../crates/backend/README.md)、[Sessions](../../crates/ui-sessions/README.md)；先测 hub／event／listener 深复制占比，再试共享 conversation；首轮不合并事件 | 旧快照被可变写穿、意图丢失、长寿命共享引用延迟回收；首份投影成本仍在 |
+| B | 只读代码解析检查点回收 | [UI syntax](../../crates/ui-syntax/README.md)；区分 shared SyntaxSet、显示 scopes 与每叶解析 checkpoints；试稳定／离屏后仅保留显示结果 | 流式更新退化为频繁全量解析、陈旧结果恢复、主题或语言变化错误；不影响可编辑 buffer |
+| C | retired 子代理结算后释放 | [UI app](../../crates/ui-app/README.md)、[Subagents](../../crates/ui-subagents/README.md)；先统计 retired 项和未结算控制，再试合法回收 | 丢失原始控制、draft、receipt、迟到结果；未经真实结算证明不得 clear |
+| D | 后台页可重建缓存按需回收 | [UI message](../../crates/ui-message/README.md)、[UI text](../../crates/ui-text/README.md)、UI app；分别测 document 请求、排版、高亮、预览，不先增加通用 trim 框架 | 实际只有轻量共享句柄可删、其他 owner 仍持有；或破坏稳定身份、增量投影、滚动／选择 |
 
 A 在最初检查点只获准测量，后续已获用户明确实施授权，结果见最新记录。B/C/D 仍只有在对应场景占比可观且获授权时进入实验。
 不依据“11 份相似大块”直接归因；当前语法库已使用 Arc 共享，这不是已证明的重复加载。
@@ -202,8 +205,8 @@ P0 可调整一次并说明理由；不得看到候选结果后下调标准来�
 7. **优先级**：达到门槛后，优先选择行为不变、修改边界小、可回滚、维护成本低的方案。
    若收益相近，不为少量额外节省引入跨层复杂状态机。
 
-行为检查按[根 README](../../../README.md)及受影响 crate README 执行，使用
-`--locked --offline -j1` 和适用的 `--test-threads=1`，同一 target 仅一个 Cargo owner。
+行为检查按[根 README](../../README.md)及受影响 crate README 执行，使用
+`--locked --offline` 和适用的 `--test-threads=1`，同一 target 仅一个 Cargo owner。
 变更包检查包含 all-target check、严格 Clippy、格式及当前 LSP；跨层候选另跑实际消费者回归。
 原生内存测量与 Rust 行为验收分别给出结论，不能用一项替代另一项。
 
@@ -227,7 +230,8 @@ P0 可调整一次并说明理由；不得看到候选结果后下调标准来�
 
 当前四项 UI 优化涉及 ui-message 及主／子宿主接线；已从独立 worktree 合入主目录，
 合并后检查、Clippy 和受影响专项均通过，范围与限制见合并记录。
-A（共享不可变快照载荷）仍只是后端首选实验对象，尚无该候选生产改动；
-没有原生 CPU／内存节省或完整任务通过结论。
+上述待办保留最初测量／选型口径，不代表后续授权实施尚未发生。
+A（共享不可变快照载荷）及图片／历史载荷共享已在后续实施，见
+[最新记录](shared-snapshots-and-images.md)；仍没有原生 CPU／内存节省或完整任务通过结论。
 W1 的八次更新积压上限在最终测量前确定，以避免不必要的多 GB 诊断压力；
 所有最终结果仅代表该固定实验，不外推为当前用户进程能节省的字节数。

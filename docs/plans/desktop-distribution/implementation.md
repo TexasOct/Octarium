@@ -25,9 +25,9 @@ Commands ran from `/Users/texas/Workspace/minipi-ui` on native macOS arm64. Save
 | Command | Final result | Log suffix |
 | --- | --- | --- |
 | `cargo fmt --all -- --check` | PASS | fmt.log |
-| `cargo check -p minipi-pi --all-targets --locked --offline -j1` | PASS | check.log |
-| `cargo clippy -p minipi-pi --all-targets --all-features --locked --offline -j1 -- -D warnings` | PASS | clippy.log |
-| `cargo test -p minipi-pi --all-targets --locked --offline -j1 -- --test-threads=1` | 129 unit PASS, 3 existing ignored; 28 integration PASS | pi-tests.log |
+| `cargo check -p minipi-pi --all-targets --locked --offline` | PASS | check.log |
+| `cargo clippy -p minipi-pi --all-targets --all-features --locked --offline -- -D warnings` | PASS | clippy.log |
+| `cargo test -p minipi-pi --all-targets --locked --offline -- --test-threads=1` | 129 unit PASS, 3 existing ignored; 28 integration PASS | pi-tests.log |
 | `node --test crates/pi/src/offline-settings.test.mjs` | 43 PASS, 14 installed tests skipped | node.log |
 | Same Node command, `MINIPI_PI_SDK_PATH` selecting host managed coding-agent 1.4.0 | 57 PASS, zero skipped | node-installed.log |
 | `python3 -m unittest discover -s packaging -p 'test_*.py' -v` | 5 PASS; Linux tools mocked | packaging-tests.log |

@@ -57,6 +57,7 @@ only navigation pages. The grouping is not an additional Cargo dependency rule.
 | Conversation | `minipi-ui-subagents` | [Browser, inspection, child history and exact control](../../crates/ui-subagents/README.md) |
 | [Shared UI and work surfaces](surfaces/README.md) | `minipi-ui-theme` | [Theme identity, tokens and fonts](../../crates/ui-theme/README.md) |
 | Surfaces | `minipi-component` | [Shared widgets and selectors](../../crates/ui-component/README.md) |
+| Surfaces | `minipi-ui-composer` | [Shared fields, composer surface, attachments and actions](../../crates/ui-composer/README.md) |
 | Surfaces | `minipi-ui-framework` | [Page registry, Dock and window hosting](../../crates/ui-framework/README.md) |
 | Surfaces | `minipi-ui-files` | [File tree, editor buffers, save and preview](../../crates/ui-files/README.md) |
 | Surfaces | `minipi-ui-settings` | [Appearance, locale, fonts and syntax settings](../../crates/ui-settings/README.md) |
@@ -84,7 +85,7 @@ directory contains package `minipi-component`.
 | Change terminal launch, input or retirement | [Terminal](../../crates/ui-terminal/README.md) | [Desktop adapters](../../apps/minipi-desktop/README.md), [Backend PTY ownership](../../crates/backend/README.md#files-persistence-and-workspaces) |
 | Change localized copy or locale selection | [i18n](../../crates/i18n/README.md) | [Settings](../../crates/ui-settings/README.md), then the owning view |
 | Add shared test helpers or check architectural boundaries | [Test support](../../crates/test-support/README.md) | [Framework architecture tests](../../crates/ui-framework/README.md), [test organization](../spec/engineering/testing-guidelines.md) |
-| Change safe logging, retention, diagnostics or AI log analysis | [Logging](../../crates/logging/README.md) | [Integration plan](../plans/unified-client-logging/implementation.md); application emitters are not migrated yet |
+| Change safe logging, retention, diagnostics or AI log analysis | [Logging](../../crates/logging/README.md) | [Archived integration record](../../.archive/unified-client-logging/implementation.md) and [acceptance scope](../../.archive/unified-client-logging/archive-note.md); application emitters are installed, logging-only acceptance does not certify whole-product/native gates |
 | Package or release the desktop app | [Desktop executable](../../apps/minipi-desktop/README.md) | [Packaging runbook](../plans/desktop-distribution/packaging.md), [macOS release setup](../plans/desktop-distribution/macos-release.md) |
 
 ## Norms to load for a change

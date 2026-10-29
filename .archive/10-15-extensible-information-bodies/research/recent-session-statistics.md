@@ -116,8 +116,8 @@ Across 2,604 U/C file pairs, no exact file/message-sequence hash equality or exa
 From repository root, with original local inputs present:
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 python3 docs/plans/10-15-extensible-information-bodies/research/statistics-20261026/test_analyze.py
-PYTHONDONTWRITEBYTECODE=1 python3 docs/plans/10-15-extensible-information-bodies/research/statistics-20261026/analyze.py analyze
+PYTHONDONTWRITEBYTECODE=1 python3 .archive/10-15-extensible-information-bodies/research/statistics-20261026/test_analyze.py
+PYTHONDONTWRITEBYTECODE=1 python3 .archive/10-15-extensible-information-bodies/research/statistics-20261026/analyze.py analyze
 ```
 
 Output defaults to a newly created private temporary directory (printed by the CLI), never the frozen evidence directory. Set `IB_STATS_OUTPUT` to a chosen separate directory to retain a predictable location. Optional `IB_STATS_TOP`, `IB_STATS_REPO`, `IB_STATS_INPUT`, `IB_STATS_OUTPUT` relocate roots/output; fixed sizes and hashes remain mandatory. The CLI intentionally cannot capture a replacement manifest. Synthetic tests can be selected individually when private source data is unavailable; the full six-test suite requires all original prefixes and must not be reported passing without them.

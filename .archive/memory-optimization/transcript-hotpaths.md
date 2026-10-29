@@ -113,7 +113,7 @@ render count; no N→1 frame-reduction claim is made.
 
 ## 3. Executed validation
 
-Commands use `--locked --offline -j1` and tests use `--test-threads=1` from this
+Commands use `--locked --offline` and tests use `--test-threads=1` from this
 worktree. Raw outputs preserve original failures and subsequent results.
 
 | Scope | Result |

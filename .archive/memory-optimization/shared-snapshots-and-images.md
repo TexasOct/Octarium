@@ -45,7 +45,7 @@ Main owners:
 
 ## Behavior evidence
 
-Commands use `--locked --offline -j1`; tests use `-- --test-threads=1`.
+Commands use `--locked --offline`; tests use `-- --test-threads=1`.
 
 | Check | Result |
 | --- | --- |
@@ -171,6 +171,63 @@ Remaining limits:
 - This bounds withdrawn-capture retention only; an active pending read is bounded
   by its own request window and timeout.
 
+## Follow-up 4: cold panels discard and rebuild
+
+An inactive tab used to keep its whole derived presentation resident: projected
+rows, prepared payloads, reading documents, execution caches and per-disclosure
+scroll handles. That is the largest rebuildable cost of a long session that is
+not currently on screen.
+
+`SessionPanel` now reclaims it after the panel has stayed inactive for a grace
+period (`COLD_RECLAIM_AFTER`, 30 s), so quick tab switching stays warm:
+
+- `TranscriptState::reclaim_derived` captures the reading position, drops the
+  projection and activity groups, clears detail scroll handles and geometry, and
+  empties the virtual list so the next rebuild cannot append a second copy.
+- It also clears the `synchronized_*` markers, so the rebuild is a normal source
+  sync rather than a special path.
+- `is_cold_reclaimed` makes the host skip projection work while the panel is
+  cold; without it the notify that follows a reclaim would immediately rebuild
+  what was just released. A warm inactive panel keeps syncing exactly as before.
+- `Panel::set_active(true)` cancels a pending reclaim, syncs once, then
+  `restore_cold_anchor` returns the reader to the captured offset, or to the tail
+  when they were following it.
+
+Retained across a reclaim: the shared `Arc<SessionSnapshot>`, drafts, disclosure
+state, the session resource and the runtime. Rebuilt on demand: rows, prepared
+images and JSON views, Markdown documents, layout measured by the virtual list,
+and per-row text state.
+
+Evidence at this checkpoint (`--locked --offline`, tests
+`-- --test-threads=1`):
+
+| Check | Result |
+| --- | --- |
+| `cargo test -p minipi-ui-sessions --lib panel::tests::transcript::cold` | 3 passed: warm window within the grace period, cold release with the same reading position and draft, tail-following resumes, and a cancelled reclaim never rebuilds a warm panel |
+| `cargo test -p minipi-ui-sessions --lib` | 541 passed, 28 existing ignored |
+| `cargo test -p minipi-ui-message --lib` | 52 passed |
+| `cargo check --workspace --all-targets` | Passed |
+| `cargo clippy -p minipi-ui-message -p minipi-ui-sessions --all-targets --no-deps -D warnings` | Passed |
+| Focused rustfmt / `git diff --check` | Passed |
+
+An unmodified crate outside this change (`crates/backend/src/sessions/service.rs`,
+`large_enum_variant` under feature unification) fails strict Clippy when backend
+is linted as a dependency of Sessions; it was not modified or suppressed here.
+
+### Why full history windowing is not implemented in this slice
+
+Windowing the *source* history — keeping only a window of the conversation in
+memory and reading older spans back from the Pi JSONL on demand — is the item-1
+lever that ChatGPT gets for free from its server-backed model. In MiniPi the
+retained domain conversation is shared by every reader through
+`Arc<SessionSnapshot>`, so a per-panel window cannot be dropped unilaterally:
+it would need a windowed observation contract (window identity, cursor/anchor,
+on-demand read ordering, and a replacement rule for `Copy`/export that currently
+assumes the whole timeline). That is a protocol-level design change, not a local
+cache. This checkpoint therefore implements the discard/rebuild half that the
+current contract supports, and leaves the windowed-read contract as the next
+design step rather than half-implementing it.
+
 ## Remaining limits
 
 - Independent raw/normalized representations within one source still coexist;
@@ -213,11 +270,11 @@ Implemented after the user requested continuing memory work:
 
 Verification at this follow-up checkpoint:
 
-- `cargo test -p minipi-ui-sessions --lib panel::attachments --locked --offline -j1 -- --test-threads=1`: **24 passed**, including FIFO/wake/cancellation, worker-held permit, completion self-removal, real-panel queued-preview release and panel-drop release.
+- `cargo test -p minipi-ui-sessions --lib panel::attachments --locked --offline -- --test-threads=1`: **24 passed**, including FIFO/wake/cancellation, worker-held permit, completion self-removal, real-panel queued-preview release and panel-drop release.
 - Composer transitions filter: **5 passed**.
-- `cargo clippy -p minipi-ui-sessions --all-targets --locked --offline -j1 -- -D warnings`: passed.
+- `cargo clippy -p minipi-ui-sessions --all-targets --locked --offline -- -D warnings`: passed.
 - Changed attachment paths: active LSP **5 clean**, scoped format and diff whitespace checks passed.
-- Final `cargo check --workspace --all-targets --locked --offline -j1`: passed.
+- Final `cargo check --workspace --all-targets --locked --offline`: passed.
   An intermediate run encountered an unrelated concurrent edit at
   `crates/ui-app/src/app/removal.rs:297`; that blocker was absent on the final
   rerun. No unrelated source was changed by this task to bypass it. One unrelated
@@ -261,7 +318,7 @@ Neither added a new cache, protocol field or retained owner.
    the per-frame O(history) hash. `sync_messages` now takes the precomputed key
    instead of hashing its slice itself.
 
-Evidence at this checkpoint (`--locked --offline -j1`, tests
+Evidence at this checkpoint (`--locked --offline`, tests
 `-- --test-threads=1`):
 
 | Check | Result |

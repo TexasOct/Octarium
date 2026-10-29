@@ -1,6 +1,6 @@
 # Native implementation — first verified slice
 
-Status: **in progress, not whole-plan acceptance**. The user authorized native work with “开始实现” after approving the Quiet preview and its real grouping rules. Earlier document-only restrictions are superseded for this task. Original PRD AC1–AC9 remain open until their complete scope is verified.
+Status: **archived on user request, not whole-plan acceptance**. See [archive disposition](archive-note.md) for the complete delivered-slice map and retained open work. The original first-slice checkpoint below was **in progress**. The user authorized native work with “开始实现” after approving the Quiet preview and its real grouping rules. Earlier document-only restrictions are superseded for this task. Original PRD AC1–AC9 remain open until their complete scope is verified.
 
 ## Subsequent native style refinement
 
@@ -15,6 +15,17 @@ source/display identity and native Copy evidence. It supersedes only the corresp
 open transport/null-context items below; broader custom semantic/control, producer and
 whole-plan acceptance remain open. Its validation applies to the later working tree,
 not the earlier receipts on this page.
+
+## Subsequent Thinking and standalone compact delivery
+
+The later [compact / Thinking implementation record](research/compaction-visual-design.md)
+documents neutral Thinking headers, removal of the redundant second Thinking
+label, typed manual RPC, the bounded panel-local pending intent and a standalone
+compact Stream item. This explicitly supersedes earlier compact action-chain
+membership, not the remaining groups' summary/count/default-collapse policy.
+Its native/package and workspace check receipts are later than those below;
+none close the whole-plan ACs or OS/selected-producer acceptance.
+General command/skill queue work remains a [design with open scope](research/queued-command-skill-design.md).
 
 ## Delivered in this slice
 

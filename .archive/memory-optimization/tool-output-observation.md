@@ -112,7 +112,7 @@ counter or new public API was added.
 
 ## Executed verification
 
-Commands run from the independent worktree using `--locked --offline -j1` and
+Commands run from the independent worktree using `--locked --offline` and
 `--test-threads=1` where applicable:
 
 | Check | Result |

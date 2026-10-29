@@ -1,6 +1,8 @@
 # Extensible information bodies: technical design
 
-Status: native implementation **in progress**, authorized after the documentation/preview stages. Current verified scope and open items are in [native-implementation.md](native-implementation.md). The [2026-10-26 approved decisions](research/2026-10-26-decisions.md) extend this technical design with neutral multi-Agent facts, evidence-based result composition, formatting/highlighting and memory/source guarantees; they supersede conflicting earlier presentation proposals. Native ACs remain open.
+Status: **archived on user request; not whole-plan acceptance**. [Archive disposition](archive-note.md) retains the unfinished scope. The later [Thinking / standalone compact delivery](research/compaction-visual-design.md) supersedes only the older proposal to keep compaction inside action chains; it does not authorize an aggregate outcome header for other groups.
+
+Pre-archive status: native implementation **in progress**, authorized after the documentation/preview stages. Current verified scope and open items are in [native-implementation.md](native-implementation.md). The [2026-10-26 approved decisions](research/2026-10-26-decisions.md) extend this technical design with neutral multi-Agent facts, evidence-based result composition, formatting/highlighting and memory/source guarantees; they supersede conflicting earlier presentation proposals. Native ACs remain open.
 
 ## 1. Architecture decision
 

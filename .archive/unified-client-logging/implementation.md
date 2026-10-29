@@ -1,6 +1,10 @@
 # Confirmed decisions and standalone logging implementation
 
-[Design history](design.md) · [Logging owner](../../../crates/logging/README.md)
+[Design history](design.md) · [Logging owner](../../crates/logging/README.md)
+
+Archived at the user's request. The agreed logging-related test scope passed;
+see [archive scope](archive-note.md) and [latest acceptance](daily-output.md#logging-only-acceptance).
+Historical whole-product/native/index gates below retain their original limits.
 
 ## Current delivery status
 
@@ -125,8 +129,8 @@ OS/installed application, merge, release or original index-gate acceptance is cl
 | Advisory noise controls | Opt-in recurrent WARN coalescing, bounded key count, ten-second summaries, terminal ERROR exclusion |
 | Local storage | Combined rolling budget, per-run OS lease, recognized-file cleanup and Unix private permissions |
 | Shutdown | Total wait capped at 500 ms, incomplete/in-flight snapshots, final manifest and lease release before worker completion |
-| AI interpretation | [Analysis contract](../../../crates/logging/docs/analysis.md) and JSONL schema version 1 |
-| Developer entry | [Runnable headless example](../../../crates/logging/examples/client.rs), crate README and Rustdoc |
+| AI interpretation | [Analysis contract](../../crates/logging/docs/analysis.md) and JSONL schema version 1 |
+| Developer entry | [Runnable headless example](../../crates/logging/examples/client.rs), crate README and Rustdoc |
 
 The evaluated `tracing-appender` documentation establishes bounded line delivery
 and a flushing guard, but not our combined paired-segment policy or bounded
@@ -143,14 +147,14 @@ safe. No global `log` bridge or panic hook is installed by this library.
 
 Executed for this library on the current macOS development host:
 
-- `cargo check -p minipi-logging --all-targets --locked --offline -j1`: passed.
-- `cargo clippy -p minipi-logging --all-targets --all-features --locked --offline -j1 -- -D warnings`: passed.
-- `cargo test -p minipi-logging --all-targets --locked --offline -j1 -- --test-threads=1`:
+- `cargo check -p minipi-logging --all-targets --locked --offline`: passed.
+- `cargo clippy -p minipi-logging --all-targets --all-features --locked --offline -- -D warnings`: passed.
+- `cargo test -p minipi-logging --all-targets --locked --offline -- --test-threads=1`:
   17 owner-unit tests, five public client tests and one global-installation
   subprocess test passed. Example target compiled.
-- `cargo test -p minipi-logging --doc --locked --offline -j1`: one compiled
+- `cargo test -p minipi-logging --doc --locked --offline`: one compiled
   Rustdoc example passed.
-- `cargo test -p minipi-logging --release --all-targets --locked --offline -j1 -- --test-threads=1`:
+- `cargo test -p minipi-logging --release --all-targets --locked --offline -- --test-threads=1`:
   the same 23 tests passed in the optimized build, including temporary TRACE
   and explicit development policy controls.
 - `cargo fmt -p minipi-logging -- --check`: passed.

@@ -66,8 +66,8 @@ See the provenance README for stable filename-based theme IDs and format limits.
 The [root README](../../README.md) owns verification commands and prerequisites:
 
 ```sh
-cargo check -p minipi-ui-syntax --all-targets --locked --offline -j1
-cargo test -p minipi-ui-syntax --lib --locked --offline -j1 -- --test-threads=1
+cargo check -p minipi-ui-syntax --all-targets --locked --offline
+cargo test -p minipi-ui-syntax --lib --locked --offline -- --test-threads=1
 ```
 
 ## Readonly Markdown cache

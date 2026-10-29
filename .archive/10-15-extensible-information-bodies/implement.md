@@ -1,6 +1,8 @@
 # Implementation and design-delivery plan
 
-Status: **documentation + existing unified browser preview authorized** on 2026-10-26 after the full design interview. The follow-up explicitly requires a new Quiet shell and removal (not archiving) of replaced previews; the sole entry remains `docs/previews/index.html`. The user subsequently authorized native execution with “开始实现”; the first slice is delivered in [native-implementation.md](native-implementation.md). PRD AC1–AC9 remain open. See [approved decisions](research/2026-10-26-decisions.md), [design](design.md) and [recent evidence](research/recent-session-statistics.md).
+Status: **archived on user request; remaining S0–S5 work and AC1–AC9 are not closed**. See [archive disposition](archive-note.md). The checklists below retain their original evidence/state; the later [Thinking / standalone compact delivery](research/compaction-visual-design.md) supersedes only conflicting earlier compact grouping/display proposals.
+
+Pre-archive authorization: **documentation + existing unified browser preview authorized** on 2026-10-26 after the full design interview. The follow-up explicitly requires a new Quiet shell and removal (not archiving) of replaced previews; the sole entry remains `docs/previews/index.html`. The user subsequently authorized native execution with “开始实现”; the first slice is delivered in [native-implementation.md](native-implementation.md). PRD AC1–AC9 remain open. See [approved decisions](research/2026-10-26-decisions.md), [design](design.md) and [recent evidence](research/recent-session-statistics.md).
 
 ## Current stage D: documents, evidence and preview
 

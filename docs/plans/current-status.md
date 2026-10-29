@@ -15,6 +15,33 @@
 本轮没有新复现、测试或修复验收；原始 P1 / open、PRD 勾选和历史限制保留，
 归档不代表问题已修复或验收通过。
 
+## 10-15 信息正文与 Pi 适配：按用户要求归档
+
+在 Thinking 去重复及独立 compact Stream item 交付后，用户要求归档相关任务。
+10-15 整目录已移入 [归档](../../.archive/10-15-extensible-information-bodies/archive-note.md)，
+不再列为活动实施任务。原 PRD AC1–AC9 保持未勾选；其余 source-owned 语义迁移、
+结构化适配、通用 command/skill 排队和原生／selected-producer 验收仍开放，不因归档关闭。
+
+[compact / Thinking 交付记录](../../.archive/10-15-extensible-information-bodies/research/compaction-visual-design.md)
+保留前一实施轮的 Backend 862、Sessions 551（28 ignored）、子会话 90＋1＋4 及
+workspace check／Clippy／fmt 通过回执。归档轮只核对文档、文件保留和链接，
+未重跑产品测试；这些计数不认证之后并行变化的工作树。
+本轮不变更其他活动计划，也不新建已归档任务的重复实施队列。
+
+## 内存优化与统一日志：按用户要求归档
+
+两项任务已整目录移入 `.archive/`，移出活动实施队列，不新建重复计划。
+
+- [内存优化归档说明](../../.archive/memory-optimization/archive-note.md)：保留 W1 基线、局部 UI 热点、
+  快照／载荷共享、图片约束及后续回收优化的实施和范围内验证记录；原生内存／CPU／时延、
+  完整 P0–P3 与 W0／W2–W4 验收仍开放，原待办不补勾。
+- [统一日志归档说明](../../.archive/unified-client-logging/archive-note.md)：按最新约定的
+  [日志相关测试全部通过](../../.archive/unified-client-logging/daily-output.md#logging-only-acceptance)
+  范围验收并归档。历史整产品失败、安装后原生／跨平台验收和原 index 门禁保留，
+  不阻塞已约定的日志专项验收，也不据专项通过宣称整产品可合并或发布。
+
+本次只做归档、状态与链接核查，不重跑产品测试，不把历史回执作为当前工作树的新验证。
+
 ## 历史验证检查点
 
 以下「未通过」「开放」为各轮当时结论，已由上方当前任务状态取代；原始失败和凭据不改写。
@@ -110,7 +137,7 @@ App 具体 Backend 依赖、ignored 等价覆盖、原生验收仍开放，**B5 
 | 本地架构与回归 | 后端 B5、UI 宿主框架及其 Window / Panel / 页面接入 / 验收子任务 | B5 已验收完成；框架任务保留独立状态与检查结果，后续改动保持本地行为回归 |
 | 会话与子代理体验 | 简化子代理详情并打开子 Stream；主会话 aborted/消息可见性已按用户要求行政归档 | 10-17 移出活动实施队列，保留原始缺陷与验收限制；子 Stream 随宿主一起验收 |
 | 文件能力扩展 | 文件高亮/预览/Git、Markdown/Mermaid 预览、Git 只读追踪 | 本地架构稳定后分阶段做，保留共享草稿和编辑器所有权 |
-| 内容模型扩展 | 可扩展信息正文与 Pi 协议适配 | 先收敛正文类型与现有流式渲染兼容范围，再实施 |
+| 内容模型扩展 | 可扩展信息正文与 Pi 协议适配已按用户要求归档 | 移出活动实施队列；已交付切片、AC1–AC9 与其余开放范围见 [归档说明](../../.archive/10-15-extensible-information-bodies/archive-note.md)，重新启动前需另行明确范围 |
 | 远程能力 | 远程协议、TCP TLS、QUIC、SSH；父级 roadmap | 按 P2 → P3 → P4 的依赖推进 |
 
 ## 早期梳理的验证范围与证据缺口（历史）

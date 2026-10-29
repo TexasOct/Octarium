@@ -12,9 +12,9 @@ GPUI windows, a model request, a terminal or a filesystem history reader.
 Run inside this directory, with its own Cargo.lock and target directory:
 
 ```sh
-cargo build --release --locked --offline -j1
+cargo build --release --locked --offline
 cargo fmt --package minipi-memory-probe -- --check
-cargo clippy --all-targets --locked --offline -j1 -- -D warnings
+cargo clippy --all-targets --locked --offline -- -D warnings
 
 ./target/release/minipi-memory-probe immediate 1
 ./target/release/minipi-memory-probe backlog 1

@@ -1,6 +1,8 @@
 # Extensible information bodies with source-owned protocol adaptation
 
-Status: **native implementation in progress**, explicitly authorized by the user's subsequent “开始实现”. The [first verified native slice](native-implementation.md) implements source-owned coverage, generic result reading/highlighting and larger group/detail viewports; it does not close AC1–AC9. The [approved decisions](research/2026-10-26-decisions.md) supersede conflicting earlier presentation proposals.
+Status: **archived on user request; whole-plan acceptance remains open**. See [archive disposition](archive-note.md) for delivered slices, remaining scope and evidence limits. Original AC1–AC9 remain unchecked; archiving is not acceptance.
+
+Pre-archive status: **native implementation in progress**, explicitly authorized by the user's subsequent “开始实现”. The [first verified native slice](native-implementation.md) implements source-owned coverage, generic result reading/highlighting and larger group/detail viewports; it does not close AC1–AC9. The [approved decisions](research/2026-10-26-decisions.md) supersede conflicting earlier presentation proposals.
 
 ## Goal
 
@@ -10,10 +12,10 @@ Concrete Pi protocol parsing and adaptation remain confined to `minipi-pi`. Mini
 
 ## Background and evidence
 
-- The original preview cataloged 11 entry types and 11 observed custom types, with source inspection, presentation choices and simulated lifecycle states. The maintained [design reference](../../previews/README.md) now uses fictional samples for that same design coverage; original research counts and browser receipts are not current protocol acceptance.
+- The original preview cataloged 11 entry types and 11 observed custom types, with source inspection, presentation choices and simulated lifecycle states. The maintained [design reference](../../docs/previews/README.md) now uses fictional samples for that same design coverage; original research counts and browser receipts are not current protocol acceptance.
 - The original eight-member/workspace-ui inventory is historical. Current shared Stream ownership is `minipi-ui-message`; main and child hosts are `minipi-ui-sessions` and `minipi-ui-subagents`. API snapshots already carry domain conversation/provenance; use current crate READMEs for live paths.
 - Pi already owns history decoding and live adaptation: `crates/pi/src/history/entry.rs:30`, `crates/pi/src/protocol/event.rs:142`. However, some downstream code still interprets source fields and protocol-specific strings. The bounded inventory is in `research/source-audit.md`.
-- Backend/API extraction has since moved owners; the [current code index](../../code-index/README.md) and crate READMEs replace predecessor `.trellis` paths. This task must not introduce competing session authority.
+- Backend/API extraction has since moved owners; the [current code index](../../docs/code-index/README.md) and crate READMEs replace predecessor `.trellis` paths. This task must not introduce competing session authority.
 - [Recent structural evidence](research/recent-session-statistics.md) covers 62 top-level project session files and 42 crew child files separately. Main-session identity, live streaming and actual producer-schema compatibility are not established by those counts.
 
 ## Requirements
