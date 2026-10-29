@@ -1,6 +1,8 @@
 //! Background-only navigator registration, rename and retained owner acquisition.
 use minipi_domain::workspace::*;
-use minipi_ui_app::client::{ClientPreferencesWriter as _, Navigation, NavigationOperation};
+use minipi_ui_app::client::{
+    ClientPreferencesWriter as _, Navigation, NavigationOperation, NavigationOutcome,
+};
 use minipi_ui_workspace::navigation::NavigationRenameTarget;
 
 use super::*;
@@ -95,10 +97,11 @@ impl NativeStartupResources {
     pub(crate) fn navigate_retained(
         &mut self,
         operation: NavigationOperation,
-    ) -> Result<(), String> {
+    ) -> Result<NavigationOutcome, String> {
         // All validation, registry durability and acquisition run away from GPUI.
         let old_ids: std::collections::HashSet<_> =
             self.0.writer.metadata.workspaces.keys().cloned().collect();
+        let mut added_project = None;
         let selected = match operation {
             NavigationOperation::Select(id) => Some(id),
             NavigationOperation::AddProject(path) => {
@@ -115,39 +118,15 @@ impl NativeStartupResources {
                     |registry| registry.register_project(root, name, description),
                 )?;
                 self.merge_navigation_registry()?;
-                Some(
-                    self.0
-                        .writer
-                        .metadata
-                        .workspace_order
-                        .iter()
-                        .find(|id| {
-                            self.0
-                                .writer
-                                .metadata
-                                .workspaces
-                                .get(*id)
-                                .is_some_and(|w| w.project_id == project.id)
-                        })
-                        .ok_or("registered default workspace unavailable")?
-                        .clone(),
-                )
+                // Registration writes only the project row. Its first workspace
+                // is named and registered by the guided page, so nothing is
+                // selected here and no implicit "Default" row is written.
+                added_project = Some(project.id);
+                None
             }
-            NavigationOperation::NewWorkspace(project) => {
+            NavigationOperation::NewWorkspace { project, name } => {
                 self.merge_navigation_registry()?;
                 let mut candidate = self.0.writer.metadata.clone();
-                let mut index = 1;
-                let name = loop {
-                    let name = format!("Workspace {index}");
-                    if !candidate
-                        .workspaces
-                        .values()
-                        .any(|w| w.project_id == project && w.name.eq_ignore_ascii_case(&name))
-                    {
-                        break name;
-                    }
-                    index += 1;
-                };
                 let id = candidate
                     .create_workspace(&project, name)
                     .map_err(|e| e.to_string())?;
@@ -229,7 +208,7 @@ impl NativeStartupResources {
             })?;
         }
         self.refresh_navigation_view();
-        Ok(())
+        Ok(NavigationOutcome { added_project })
     }
     fn select_retained_workspace(&mut self, id: WorkspaceId) -> Result<(), String> {
         self.select_retained_workspace_inner(id)

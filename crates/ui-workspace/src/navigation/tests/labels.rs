@@ -74,10 +74,12 @@ fn quiet_navigation_shares_edges_and_preserves_hierarchy_at_zoom(
                 assert_eq!(project.size.height, px(rem * 2.5));
                 assert_eq!(workspace.size.height, px(rem * 2.5));
                 assert_eq!(project.top(), scroll.top());
-                assert_eq!(workspace.top() - project.bottom(), px(rem * 0.5));
+                // Rows sit flush: each item's own padding is the only
+                // separation, with no inter-row or inter-group margins.
+                assert_eq!(workspace.top(), project.bottom());
                 assert_eq!(
-                    window.find("spacing-0-1").bounds().top() - workspace.bottom(),
-                    px(rem * 0.25)
+                    window.find("spacing-0-1").bounds().top(),
+                    workspace.bottom()
                 );
                 assert_eq!(project.left(), search.left());
                 assert_eq!(workspace.left(), search.left());
@@ -92,7 +94,7 @@ fn quiet_navigation_shares_edges_and_preserves_hierarchy_at_zoom(
                 let next = window
                     .find(format!("project-group-{}", second.as_str()))
                     .bounds();
-                assert!(next.top() > window.find("spacing-0-2").bounds().bottom());
+                assert_eq!(next.top(), window.find("spacing-0-2").bounds().bottom());
                 assert!(
                     window
                         .try_find(format!("project-workspace-count-{}", first.as_str()))

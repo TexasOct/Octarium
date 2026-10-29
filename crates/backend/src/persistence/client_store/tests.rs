@@ -24,12 +24,15 @@ fn workspace_and_preference_patches_coalesce_in_either_order() {
         let root = std::fs::canonicalize(directory.path()).unwrap();
         let service = crate::files::WorkspaceService::new(&root).unwrap();
         let mut metadata = UiStateV3::default();
+        let project = ProjectMetadata {
+            id: ProjectId::from_persisted_path(&root).unwrap(),
+            display_name: "Fixture".into(),
+            description: None,
+        };
+        let project_id = project.id.clone();
+        metadata.register_project(project).unwrap();
         let id = metadata
-            .register_project(ProjectMetadata {
-                id: ProjectId::from_persisted_path(&root).unwrap(),
-                display_name: "Fixture".into(),
-                description: None,
-            })
+            .create_workspace(&project_id, "Default".into())
             .unwrap();
         let second = metadata
             .create_workspace(

@@ -259,7 +259,7 @@ pub trait NativeWindowResources:
     crate::RootStartupResources + ClientPreferencesWriter + ClientWriteEvents + WorkspaceCaptureWriter
 {
     /// Runs only on the background executor with the original resource bundle.
-    fn navigate(&mut self, _operation: NavigationOperation) -> Result<(), String> {
+    fn navigate(&mut self, _operation: NavigationOperation) -> Result<NavigationOutcome, String> {
         Err("Navigation is unavailable for this resource owner".into())
     }
     fn capture_navigation_removal(&self, _request: &mut NavigationRemoval) -> Result<(), String> {
@@ -361,7 +361,22 @@ pub trait DiscoveryRequest<R>: 'static {
     fn cancel(&mut self) -> Result<minipi_api::Cancellation, String>;
 }
 
+/// Session-free project settings read. The application runs this future on its
+/// background executor; constructing it must not acquire/create a workspace.
+pub type ProjectSettingsRead = std::pin::Pin<
+    Box<
+        dyn std::future::Future<Output = Result<minipi_api::snapshots::SettingsSnapshot, String>>
+            + Send,
+    >,
+>;
+pub type ProjectSettingsReader =
+    std::sync::Arc<dyn Fn(ProjectId) -> ProjectSettingsRead + Send + Sync>;
+
 pub trait SessionDiscovery: Sized + 'static {
+    fn project_settings_reader(&self) -> Option<ProjectSettingsReader> {
+        None
+    }
+
     fn begin_discovery(&self) -> Result<Option<Box<dyn DiscoveryRequest<Self>>>, String>;
 }
 
@@ -399,9 +414,30 @@ pub trait SessionRegistration {
 pub enum NavigationOperation {
     Select(WorkspaceId),
     AddProject(std::path::PathBuf),
-    NewWorkspace(ProjectId),
+    /// Registers the guided draft's workspace under the name the first prompt
+    /// resolved, so creation happens only after the user starts a session.
+    NewWorkspace {
+        project: ProjectId,
+        name: String,
+    },
     Rename {
         target: minipi_ui_workspace::navigation::NavigationRenameTarget,
         name: String,
     },
+}
+
+/// What a completed navigation registered beyond selecting a workspace.
+#[derive(Clone, Debug, Default)]
+pub struct NavigationOutcome {
+    /// A project this operation registered. It owns no workspace yet; the
+    /// guided page names and registers the first one.
+    pub added_project: Option<ProjectId>,
+}
+
+impl NavigationOutcome {
+    pub fn added_project(project: ProjectId) -> Self {
+        Self {
+            added_project: Some(project),
+        }
+    }
 }

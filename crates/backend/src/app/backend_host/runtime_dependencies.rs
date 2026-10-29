@@ -218,6 +218,9 @@ impl RuntimeAdapter for BoxedRuntimeAdapter {
     fn set_logger(&mut self, logger: Option<minipi_logging::Logger>) {
         self.0.set_logger(logger);
     }
+    fn bind_session_identity(&mut self, id: &SessionId, context: minipi_logging::LogContext) {
+        self.0.bind_session_identity(id, context);
+    }
     fn reserve_queue_response_custody(&mut self, id: &SessionId, generation: u64) -> bool {
         self.0.reserve_queue_response_custody(id, generation)
     }

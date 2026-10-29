@@ -179,8 +179,18 @@ fn captured_removal_snapshot_tracks_success_receipt_only() {
         registry
             .register_project(project, "PRIVATE_PROJECT_SENTINEL".into(), None)
             .unwrap();
+        // Registration leaves the project without a workspace; the guided
+        // page's second command seeds the row this removal targets.
+        let workspace = minipi_domain::workspace::WorkspaceId::new();
+        registry
+            .register_workspace(minipi_domain::workspace::WorkspaceDefinition {
+                id: workspace.clone(),
+                project_id: registry.snapshot().projects[0].id.clone(),
+                name: "Default".into(),
+                session_ids: vec![],
+            })
+            .unwrap();
         let authority = registry.capture_release_authority().unwrap();
-        let workspace = registry.snapshot().workspaces[0].id.clone();
         let mut writer = ClientPreferenceCoordinator::new(ClientPreferenceStore::new(
             crate::persistence::paths_for_metadata_store(&metadata),
             "removal",

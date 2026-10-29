@@ -74,6 +74,7 @@ impl EventEmitter<ShellAction> for ShellView {}
 pub struct ShellView {
     slots: ShellSlots,
     labels: ShellLabels,
+    workspace_context_visible: bool,
     chrome_title: SharedString,
     chrome_project: Option<SharedString>,
     subagents: Option<SubagentsLauncher>,
@@ -90,6 +91,15 @@ pub struct ShellView {
     focus: FocusHandle,
 }
 impl ShellView {
+    /// Hide workspace-only chrome and omit the drawer without changing retained
+    /// pane preferences. The host restores this when leaving an unbound page.
+    pub fn set_workspace_context_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if self.workspace_context_visible != visible {
+            self.workspace_context_visible = visible;
+            cx.notify();
+        }
+    }
+
     pub fn set_chrome_title(&mut self, title: SharedString, cx: &mut Context<Self>) {
         if self.chrome_title != title {
             self.chrome_title = title;
@@ -160,6 +170,13 @@ impl ShellView {
     /// a placement request can select the subagents pane explicitly.
     pub fn drawer_pane(&self) -> DrawerPane {
         self.drawer
+    }
+    /// Effective Files presentation, independent of workspace selection authority.
+    pub fn files_visible(&self) -> bool {
+        self.workspace_context_visible
+            && self.panels.workspace_visible
+            && self.drawer == DrawerPane::Files
+            && self.slots.workspace.is_some()
     }
     /// Restore the host's retained workspace choice without issuing a new
     /// placement command. User actions continue through `select_drawer`.
@@ -302,6 +319,7 @@ impl ShellView {
             chrome_title: "MiniPi".into(),
             chrome_project: None,
             drawer: DrawerPane::default(),
+            workspace_context_visible: true,
             panels: ShellPanelPreferences::default(),
             notices: ShellState::default(),
             window_drag_armed: false,
@@ -479,30 +497,39 @@ impl Render for ShellView {
             // The navigation toggle belongs to the content chrome, immediately
             // after the real sidebar boundary, before the breadcrumb.
             .child(toolbar)
-            .when_some(self.chrome_project.clone(), |chrome, project| {
-                chrome
-                    .child(
-                        div()
-                            .id("chrome-project")
-                            .test_support()
-                            .aria_label(project.clone())
-                            .min_w_0()
-                            .max_w(rems(12.))
-                            .truncate()
-                            .text_sm()
-                            .text_color(tokens.on_surface_variant)
-                            .child(project),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .text_color(tokens.on_surface_variant)
-                            .child("/"),
-                    )
+            .when_some(
+                self.chrome_project
+                    .clone()
+                    .filter(|_| self.workspace_context_visible),
+                |chrome, project| {
+                    chrome
+                        .child(
+                            div()
+                                .id("chrome-project")
+                                .test_support()
+                                .aria_label(project.clone())
+                                .min_w_0()
+                                .max_w(rems(12.))
+                                .truncate()
+                                .text_sm()
+                                .text_color(tokens.on_surface_variant)
+                                .child(project),
+                        )
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_color(tokens.on_surface_variant)
+                                .child("/"),
+                        )
+                },
+            )
+            .when(self.workspace_context_visible, |chrome| {
+                chrome.child(workspace_breadcrumb(self.chrome_title.clone(), tokens))
             })
-            .child(workspace_breadcrumb(self.chrome_title.clone(), tokens))
             .child(self.render_window_drag_region(cx))
-            .child(files_toggle)
+            .when(self.workspace_context_visible, |chrome| {
+                chrome.child(files_toggle)
+            })
             .when_some(render_windows_controls(window, tokens, true), |d, c| {
                 d.child(c)
             });
@@ -694,7 +721,7 @@ impl Render for ShellView {
                         ),
                 ),
             )
-            .child(
+            .when(self.workspace_context_visible, |layout| layout.child(
                 resizable_panel()
                     .visible(self.panels.workspace_visible)
                     .size(px(self.panels.workspace_width))
@@ -741,7 +768,7 @@ impl Render for ShellView {
                                 )),
                             ),
                     ),
-            );
+            ));
         div()
             .size_full()
             .v_flex()

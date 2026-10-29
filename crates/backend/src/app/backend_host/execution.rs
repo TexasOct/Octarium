@@ -289,6 +289,12 @@ impl ReservedRuntime {
 }
 
 impl RuntimeAdapter for ReservedRuntime {
+    fn set_logger(&mut self, logger: Option<minipi_logging::Logger>) {
+        self.runtime.set_logger(logger);
+    }
+    fn bind_session_identity(&mut self, id: &SessionId, context: minipi_logging::LogContext) {
+        self.runtime.bind_session_identity(id, context);
+    }
     fn reserve_queue_response_custody(&mut self, session: &SessionId, generation: u64) -> bool {
         self.can_deliver(session)
             && self

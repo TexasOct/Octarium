@@ -120,10 +120,12 @@ impl BackendStateV1 {
         Ok(result)
     }
 
+    /// Register a project root. Workspaces are registered separately through
+    /// the guided creation page, so registration writes no implicit row.
     pub fn register_project(
         &mut self,
         mut project: ProjectMetadata,
-    ) -> Result<WorkspaceId, BackendStateError> {
+    ) -> Result<(), BackendStateError> {
         self.mutate(|candidate| candidate.register_project_inner(&mut project))
     }
 
@@ -265,48 +267,22 @@ impl BackendStateV1 {
     fn register_project_inner(
         &mut self,
         project: &mut ProjectMetadata,
-    ) -> Result<WorkspaceId, BackendStateError> {
-        if let Some(existing) = self.projects.get(&project.id) {
-            let existing_id = existing.id.clone();
-            if let Some(workspace) = self
-                .workspaces
-                .values()
-                .find(|w| w.project_id == existing_id)
-            {
-                return Ok(workspace.id.clone());
-            }
-            let id = self.next_workspace_id();
-            self.workspaces.insert(
-                id.clone(),
-                WorkspaceDefinition {
-                    id: id.clone(),
-                    project_id: existing_id,
-                    name: "Default".into(),
-                    session_ids: Vec::new(),
-                },
-            );
-            return Ok(id);
+    ) -> Result<(), BackendStateError> {
+        if self.projects.contains_key(&project.id) {
+            return Ok(());
         }
         project.display_name = crate::persistence::validation::normalized_name(std::mem::take(
             &mut project.display_name,
         ))
         .map_err(|_| BackendStateError::InvalidProject)?;
-        if self.projects.len() >= MAX_PROJECTS || self.workspaces.len() >= MAX_WORKSPACES {
+        if self.projects.len() >= MAX_PROJECTS {
             return Err(BackendStateError::TooManyWorkspaces);
         }
         if !valid_project_root(project.id.as_path()) {
             return Err(BackendStateError::InvalidProject);
         }
-        let id = self.next_workspace_id();
-        let workspace = WorkspaceDefinition {
-            id: id.clone(),
-            project_id: project.id.clone(),
-            name: "Default".into(),
-            session_ids: Vec::new(),
-        };
         self.projects.insert(project.id.clone(), project.clone());
-        self.workspaces.insert(id.clone(), workspace);
-        Ok(id)
+        Ok(())
     }
 
     fn update_project_inner(
@@ -329,15 +305,6 @@ impl BackendStateV1 {
         project.display_name = display_name;
         project.description = description;
         Ok(())
-    }
-
-    fn next_workspace_id(&self) -> WorkspaceId {
-        loop {
-            let id = WorkspaceId::new();
-            if !self.workspaces.contains_key(&id) {
-                return id;
-            }
-        }
     }
 }
 

@@ -113,6 +113,25 @@ impl LocalBackendOwner {
         })
     }
 
+    /// Captures the configured session-free reader, restricted to registered
+    /// project roots. Invoke off the foreground thread; no workspace slot,
+    /// runtime, session or persistent registration is created by this read.
+    pub fn project_settings_reader(&self) -> crate::pi::offline::OfflineReader {
+        let registry = self.registry.clone();
+        let reader = self.runtime_dependencies.offline_reader();
+        std::sync::Arc::new(move |root| {
+            if !registry
+                .snapshot()
+                .projects
+                .iter()
+                .any(|project| project.id.as_path() == root)
+            {
+                return Err("Project is no longer registered".into());
+            }
+            reader(root)
+        })
+    }
+
     pub fn backend_id(&self) -> &BackendId {
         &self.adopted.backend_id
     }

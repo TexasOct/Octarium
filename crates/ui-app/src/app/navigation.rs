@@ -55,9 +55,12 @@ impl<R: RootStartupResources, T: minipi_ui_terminal::runtime::TerminalRuntime> A
             })
             .collect();
         if let Some(nav) = &self.navigator {
-            nav.update(cx, |nav, cx| {
-                nav.hydrate(rows, view.navigation.active_workspace.clone(), cx)
-            });
+            let active = if self.pending_creation.is_some() {
+                None
+            } else {
+                view.navigation.active_workspace.clone()
+            };
+            nav.update(cx, |nav, cx| nav.hydrate(rows, active, cx));
         }
     }
     pub(super) fn install_navigator(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -78,6 +81,7 @@ impl<R: RootStartupResources, T: minipi_ui_terminal::runtime::TerminalRuntime> A
         self.hydrate_navigator(cx);
         let center = EmptyWorkspace::new(cx);
         self.shell.update(cx, |shell, cx| {
+            shell.set_workspace_context_visible(true, cx);
             shell.hydrate_slots(
                 minipi_ui_shell::ShellSlots {
                     navigator: nav.into(),
@@ -89,7 +93,19 @@ impl<R: RootStartupResources, T: minipi_ui_terminal::runtime::TerminalRuntime> A
         });
     }
     pub(super) fn selected_capture(&self, cx: &gpui_kit::App) -> Option<WorkspaceCapture> {
-        let f = self.selected.as_ref()?;
+        let Some(f) = self.selected.as_ref() else {
+            let previous = self
+                .pending_creation
+                .as_ref()?
+                .previous_workspace
+                .as_ref()?;
+            let resident = self.residents.get(previous)?;
+            return Some(Self::capture_features(
+                &resident.features,
+                resident.panels,
+                cx,
+            ));
+        };
         Some(Self::capture_features(
             f,
             self.shell.read(cx).panel_preferences(),
@@ -201,7 +217,12 @@ where
                 }
                 NavigationOperation::Select(id)
             }
-            NavigationIntent::NewWorkspace(id) => NavigationOperation::NewWorkspace(id),
+            NavigationIntent::NewWorkspace(project) => {
+                // The page stands in for the row; registration waits for the
+                // first prompt that names the workspace.
+                self.begin_workspace_creation(project, window, cx);
+                return;
+            }
             NavigationIntent::SubmitRename { target, name } => {
                 NavigationOperation::Rename { target, name }
             }
@@ -251,6 +272,304 @@ where
         };
         self.run_navigation(operation, window, cx);
     }
+    /// Replaces the center with the guided draft; no registry, service or
+    /// session is created until the page's first prompt is submitted.
+    fn begin_workspace_creation(
+        &mut self,
+        project: minipi_domain::workspace::ProjectId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.navigator.is_none() {
+            return;
+        }
+        let Some(_) = self.navigation_project_name(&project) else {
+            return;
+        };
+        let locale = crate::hosting::preference_locale(
+            self.settings.read(cx).preferences(),
+            self.system_locale.as_ref(),
+        );
+        // Project extensions may change available models. Carry only catalogs
+        // actually observed in each destination project.
+        let projects = creation::CreationProjects {
+            reader: self
+                .startup
+                .as_ref()
+                .and_then(|s| s.resources())
+                .and_then(|s| s.resources.as_ref())
+                .and_then(|resources| resources.project_settings_reader()),
+            selected: project,
+            choices: self
+                .navigator
+                .as_ref()
+                .unwrap()
+                .read(cx)
+                .projects()
+                .iter()
+                .map(|row| {
+                    let catalog =
+                        self.selected
+                            .iter()
+                            .chain(self.residents.values().map(|r| &r.features))
+                            .filter(|features| {
+                                features.sessions.read().typed_client_scope().is_some_and(
+                                    |(key, _)| row.workspaces.iter().any(|w| w.id == key.workspace),
+                                )
+                            })
+                            .find_map(|features| {
+                                features.sessions.known_settings(cx).and_then(|settings| {
+                                    creation::CreationCatalog::from_settings(&settings)
+                                })
+                            });
+                    creation::CreationProject {
+                        id: row.id.clone(),
+                        name: row.display_name.clone().into(),
+                        catalog,
+                    }
+                })
+                .collect(),
+        };
+        let previous_workspace = self.selected_workspace_id().or_else(|| {
+            self.pending_creation
+                .as_ref()
+                .and_then(|p| p.previous_workspace.clone())
+        });
+        self.suspend_selection(window, cx);
+        let weak = cx.weak_entity();
+        let submit_weak = weak.clone();
+        let on_submit: creation::SubmitCommand = std::rc::Rc::new(move |window, cx, payload| {
+            let _ = submit_weak.update(cx, |root, cx| {
+                root.commit_workspace_page(payload, window, cx)
+            });
+        });
+        let on_cancel: creation::PageCommand = std::rc::Rc::new(move |window, cx| {
+            let _ = weak.update(cx, |root, cx| root.cancel_workspace_page(window, cx));
+        });
+        let page =
+            creation::NewWorkspacePage::new(projects, locale, on_submit, on_cancel, window, cx);
+        self.pending_creation = Some(creation::PendingCreation {
+            previous_workspace,
+            page: page.clone(),
+            payload: None,
+            workspace: None,
+        });
+        self.hydrate_center(page.into(), None, cx);
+        self.hydrate_navigator(cx);
+    }
+    /// Abandon the draft and restore its origin. A registered retry destination
+    /// remains registered; cancellation never removes workspace metadata.
+    pub(super) fn cancel_workspace_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.switching || self.pending_creation.is_none() {
+            return;
+        }
+        let previous = self
+            .pending_creation
+            .as_ref()
+            .and_then(|p| p.previous_workspace.clone().or_else(|| p.workspace.clone()));
+        if let Some(previous) = previous {
+            // The binding may already point at a registered retry destination.
+            self.run_navigation(NavigationOperation::Select(previous), window, cx);
+            return;
+        }
+        self.pending_creation = None;
+        self.restore_navigation_center(cx);
+    }
+    /// The first prompt resolves the row name, then the ordinary navigation
+    /// path registers and acquires the workspace.
+    pub(super) fn commit_workspace_page(
+        &mut self,
+        payload: creation::CreationPayload,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.closing || self.switching || self.removal.is_some() {
+            return;
+        }
+        let Some(pending) = self.pending_creation.as_ref() else {
+            return;
+        };
+        if pending.payload.is_some() {
+            return;
+        }
+        let project = payload.project.clone();
+        // A previous attempt already registered the workspace; retry only the
+        // session so the first prompt's failure stays inside session semantics.
+        if let Some(workspace) = pending.workspace.clone() {
+            if let Some(pending) = self.pending_creation.as_mut() {
+                pending.payload = Some(payload);
+            }
+            self.run_navigation(NavigationOperation::Select(workspace), window, cx);
+            return;
+        }
+        let Some(base) = creation::workspace_name_from_prompt(&payload.prompt) else {
+            return;
+        };
+        let existing = self.project_workspace_names(&project);
+        let Some(name) =
+            creation::available_workspace_name(&base, existing.iter().map(String::as_str))
+        else {
+            return;
+        };
+        if let Some(pending) = self.pending_creation.as_mut() {
+            pending.payload = Some(payload);
+        }
+        self.run_navigation(
+            NavigationOperation::NewWorkspace { project, name },
+            window,
+            cx,
+        );
+    }
+    /// Runs only after the created workspace is mounted, so the session and its
+    /// first prompt go through the same typed path as a composer submission.
+    fn finish_workspace_creation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(mut pending) = self.pending_creation.take() else {
+            return;
+        };
+        let Some(payload) = pending.payload.take() else {
+            return;
+        };
+        let Some(target) = self
+            .selected
+            .as_ref()
+            .and_then(|features| features.dock.center_target(cx))
+        else {
+            self.keep_workspace_page(pending, window, cx);
+            self.navigation_error("Workspace creation has no center target".into(), cx);
+            return;
+        };
+        // Record the created workspace before opening the session so a retry
+        // never registers a second row for the same draft.
+        if pending.workspace.is_none() {
+            pending.workspace = self.selected_workspace_id();
+        }
+        let session = match self.create_session_id_at(target, payload.initial, window, cx) {
+            Ok(id) => id,
+            Err(error) => {
+                // There is no session surface yet; the page keeps the draft and
+                // a retry only re-attempts the session.
+                self.keep_workspace_page(pending, window, cx);
+                self.navigation_error(error, cx);
+                return;
+            }
+        };
+        let Some(sessions) = self
+            .selected
+            .as_ref()
+            .map(|features| features.sessions.clone())
+        else {
+            self.keep_workspace_page(pending, window, cx);
+            self.navigation_error("Session creation owner unavailable".into(), cx);
+            return;
+        };
+        // From here on the first prompt is an ordinary composer submission: the
+        // panel owns admission, refusal copy, queueing and draft restoration.
+        let submitted =
+            sessions.submit_first_prompt(&session, payload.prompt, payload.images, window, cx);
+        // The session now owns the first prompt; the page's center slot is
+        // replaced by the dock that hosts it.
+        self.restore_navigation_center(cx);
+        if !submitted {
+            self.navigation_error("Session composer unavailable".into(), cx);
+        }
+    }
+    fn keep_workspace_page(
+        &mut self,
+        mut pending: creation::PendingCreation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        pending.payload = None;
+        let page = pending.page.clone();
+        page.update(cx, |page, cx| {
+            page.set_busy(false, cx);
+            if pending.workspace.is_some() {
+                page.lock_project(cx);
+            }
+        });
+        self.pending_creation = Some(pending);
+        self.suspend_selection(window, cx);
+        self.hydrate_center(page.into(), None, cx);
+        self.hydrate_navigator(cx);
+    }
+    fn selected_workspace_id(&self) -> Option<minipi_domain::workspace::WorkspaceId> {
+        self.selected.as_ref().and_then(|features| {
+            features
+                .sessions
+                .read()
+                .typed_client_scope()
+                .map(|(key, _)| key.workspace.clone())
+        })
+    }
+    fn hydrate_center(
+        &self,
+        center: gpui_kit::AnyView,
+        workspace: Option<gpui_kit::AnyView>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(navigator) = &self.navigator else {
+            return;
+        };
+        self.shell.update(cx, |shell, cx| {
+            shell.set_workspace_context_visible(self.pending_creation.is_none(), cx);
+            shell.hydrate_slots(
+                minipi_ui_shell::ShellSlots {
+                    navigator: navigator.clone().into(),
+                    center,
+                    workspace,
+                },
+                cx,
+            )
+        });
+    }
+    fn restore_navigation_center(&mut self, cx: &mut Context<Self>) {
+        let center: gpui_kit::AnyView = match &self.selected {
+            Some(features) => features.dock.mount_surface(),
+            None => EmptyWorkspace::<R, T>::new(cx).into(),
+        };
+        let workspace = self
+            .selected
+            .as_ref()
+            .map(|features| features.files.mount());
+        self.hydrate_center(center, workspace, cx);
+        self.hydrate_navigator(cx);
+    }
+    fn navigation_project_name(
+        &self,
+        project: &minipi_domain::workspace::ProjectId,
+    ) -> Option<gpui_kit::SharedString> {
+        self.startup
+            .as_ref()
+            .and_then(|startup| startup.resources())
+            .and_then(|owner| owner.resources.as_ref())
+            .and_then(|resources| {
+                resources
+                    .workspaces()
+                    .projects
+                    .iter()
+                    .find(|row| &row.id == project)
+                    .map(|row| row.display_name.clone().into())
+            })
+    }
+    fn project_workspace_names(
+        &self,
+        project: &minipi_domain::workspace::ProjectId,
+    ) -> Vec<String> {
+        self.startup
+            .as_ref()
+            .and_then(|startup| startup.resources())
+            .and_then(|owner| owner.resources.as_ref())
+            .map(|resources| {
+                resources
+                    .workspaces()
+                    .workspaces
+                    .iter()
+                    .filter(|workspace| &workspace.project_id == project)
+                    .map(|workspace| workspace.name.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
     fn log_navigation_disposition(&mut self, disposition: &'static str) {
         let context = self.evidence.operation();
         if let Some(logger) = &self.evidence.logger {
@@ -275,19 +594,35 @@ where
         let kind = match &operation {
             NavigationOperation::Select(_) => "select",
             NavigationOperation::AddProject(_) => "add_project",
-            NavigationOperation::NewWorkspace(_) => "new_workspace",
+            NavigationOperation::NewWorkspace { .. } => "new_workspace",
             NavigationOperation::Rename { .. } => "rename",
         };
+        // A creation completion owns the pending page; ordinary navigation
+        // replaces it, and only a failed creation hands it back for editing.
+        let is_creation = matches!(&operation, NavigationOperation::NewWorkspace { .. })
+            || matches!(&operation, NavigationOperation::Select(id) if
+                self.pending_creation.as_ref().is_some_and(|p|
+                    p.payload.is_some() && p.workspace.as_ref() == Some(id)));
         self.navigation_serial = self.navigation_serial.wrapping_add(1);
         let capture = self.selected_capture(cx);
         let previous = capture.as_ref().map(|c| c.layout.workspace.clone());
-        let from_scope = self.selected.as_ref().and_then(|features| {
-            features
-                .sessions
-                .read()
-                .typed_client_scope()
-                .map(|(workspace, _)| workspace.clone())
-        });
+        let from_scope = self
+            .selected
+            .as_ref()
+            .or_else(|| {
+                self.pending_creation
+                    .as_ref()
+                    .and_then(|p| p.previous_workspace.as_ref())
+                    .and_then(|id| self.residents.get(id))
+                    .map(|r| &r.features)
+            })
+            .and_then(|features| {
+                features
+                    .sessions
+                    .read()
+                    .typed_client_scope()
+                    .map(|(workspace, _)| workspace.clone())
+            });
         let requested_workspace = match &operation {
             NavigationOperation::Select(id) => Some(id.clone()),
             _ => None,
@@ -374,7 +709,10 @@ where
                 let resident_hit = target
                     .as_ref()
                     .is_some_and(|id| root.residents.contains_key(id));
-                let result = result.and_then(|_| root.mount_navigation_selection(window, cx));
+                let result = result.and_then(|outcome| {
+                    root.mount_navigation_selection(window, cx)
+                        .map(|()| outcome)
+                });
                 let current = root.selected.as_ref().and_then(|f| {
                     f.sessions
                         .read()
@@ -475,9 +813,47 @@ where
                         }
                     });
                 }
+                match (result.is_ok(), is_creation) {
+                    (true, true) => {
+                        // The page's prompt named this workspace, so the first
+                        // session continues from it instead of an empty composer.
+                        if root
+                            .pending_creation
+                            .as_ref()
+                            .is_some_and(|pending| pending.payload.is_some())
+                        {
+                            root.finish_workspace_creation(window, cx);
+                        }
+                    }
+                    (true, false) => {
+                        root.pending_creation = None;
+                        let added_project = result
+                            .as_ref()
+                            .ok()
+                            .and_then(|outcome| outcome.added_project.clone());
+                        match added_project {
+                            // A newly registered project owns no workspace yet, so
+                            // the guided page names and registers its first one
+                            // instead of a "Default" row appearing in the sidebar.
+                            Some(project) => root.begin_workspace_creation(project, window, cx),
+                            None => root.restore_navigation_center(cx),
+                        }
+                    }
+                    (false, true) => {
+                        // Registration or acquisition was refused: keep the
+                        // retained page and restore its command surface.
+                        if let Some(pending) = root.pending_creation.as_mut() {
+                            pending.payload = None;
+                            let page = pending.page.clone();
+                            page.update(cx, |page, cx| page.set_busy(false, cx));
+                        }
+                    }
+                    (false, false) => {}
+                }
                 if let Err(error) = result {
                     root.navigation_error(error, cx);
                 }
+                root.hydrate_navigator(cx);
                 if let Some(next) = root.queued_navigation.take() {
                     root.request_navigation(next, window, cx);
                 } else {
@@ -509,9 +885,32 @@ where
                 .typed_client_scope()
                 .is_some_and(|(key, _)| key.workspace == workspace)
         }) {
+            let files = &self.selected.as_ref().unwrap().files;
+            if files
+                .root(cx)
+                .is_some_and(|root| root != binding.workspace_root())
+            {
+                files.set_active(false, window, cx);
+                return Err(
+                    "Workspace project root changed; reopen the workspace before browsing files"
+                        .into(),
+                );
+            }
             return Ok(());
         }
         let mut resident = if let Some(resident) = self.residents.remove(&workspace) {
+            if resident
+                .features
+                .files
+                .root(cx)
+                .is_some_and(|root| root != binding.workspace_root())
+            {
+                self.residents.insert(workspace, resident);
+                return Err(
+                    "Workspace project root changed; reopen the workspace before browsing files"
+                        .into(),
+                );
+            }
             resident
         } else {
             let scope = std::rc::Rc::new(());
@@ -557,8 +956,68 @@ where
                 presentations: None,
             }
         };
+        self.suspend_selection(window, cx);
+        if let Some(presentations) = resident.presentations.take() {
+            resident
+                .features
+                .subagents
+                .resume_presentations(presentations, cx);
+        }
+        let drawer = resident.features.subagents_drawer();
+        let slots = minipi_ui_shell::ShellSlots {
+            navigator: self
+                .navigator
+                .as_ref()
+                .expect("window navigator")
+                .clone()
+                .into(),
+            center: resident.features.dock.mount_surface(),
+            workspace: Some(resident.features.files.mount()),
+        };
+        self.shell.update(cx, |shell, cx| {
+            shell.set_workspace_context_visible(true, cx);
+            shell.set_subagents_drawer(drawer, cx);
+            shell.restore_drawer(resident.drawer, cx);
+            shell.set_subagents_launcher(None, cx);
+            shell.adopt_panel_preferences(resident.panels, cx);
+            shell.hydrate_slots(slots, cx);
+            shell.set_center_tabs(None, cx);
+        });
+        resident.features.set_locale(
+            crate::hosting::preference_locale(
+                self.settings.read(cx).preferences(),
+                self.system_locale.as_ref(),
+            ),
+            window,
+            cx,
+        );
+        self.catalog = resident.catalog;
+        self.unowned_sessions = resident.unowned;
+        self.pending_eligible
+            .push((resident.scope.clone(), resident.eligible));
+        self.selected_scope = Some(resident.scope);
+        resident
+            .features
+            .files
+            .set_visible(self.shell.read(cx).files_visible(), window, cx);
+        resident.features.files.set_active(true, window, cx);
+        self.selected = Some(resident.features);
+        if let Some(focus) = resident.focus {
+            focus.focus(window, cx);
+        }
+        self.terminal_active = Some(workspace);
+        self.restore_terminals(window, cx);
+        self.drain_eligible(window, cx);
+        self.begin_selected_discovery(window, cx);
+        Ok(())
+    }
+
+    /// Keep live workspace resources resident while removing foreground command
+    /// authority. Used by both workspace switching and the unbound draft page.
+    fn suspend_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.discovery = None;
         if let Some(mut features) = self.selected.take() {
+            features.files.set_active(false, window, cx);
             let presentations = features.subagents.suspend_presentations(cx);
             let old = features
                 .sessions
@@ -590,53 +1049,12 @@ where
                 },
             );
         }
-        if let Some(presentations) = resident.presentations.take() {
-            resident
-                .features
-                .subagents
-                .resume_presentations(presentations, cx);
-        }
-        let drawer = resident.features.subagents_drawer();
-        let slots = minipi_ui_shell::ShellSlots {
-            navigator: self
-                .navigator
-                .as_ref()
-                .expect("window navigator")
-                .clone()
-                .into(),
-            center: resident.features.dock.mount_surface(),
-            workspace: Some(resident.features.files.mount()),
-        };
+        self.terminal_active = None;
         self.shell.update(cx, |shell, cx| {
-            shell.set_subagents_drawer(drawer, cx);
-            shell.restore_drawer(resident.drawer, cx);
+            shell.set_subagents_drawer(None, cx);
             shell.set_subagents_launcher(None, cx);
-            shell.adopt_panel_preferences(resident.panels, cx);
-            shell.hydrate_slots(slots, cx);
             shell.set_center_tabs(None, cx);
         });
-        resident.features.set_locale(
-            crate::hosting::preference_locale(
-                self.settings.read(cx).preferences(),
-                self.system_locale.as_ref(),
-            ),
-            window,
-            cx,
-        );
-        self.catalog = resident.catalog;
-        self.unowned_sessions = resident.unowned;
-        self.pending_eligible
-            .push((resident.scope.clone(), resident.eligible));
-        self.selected_scope = Some(resident.scope);
-        self.selected = Some(resident.features);
-        if let Some(focus) = resident.focus {
-            focus.focus(window, cx);
-        }
-        self.terminal_active = Some(workspace);
-        self.restore_terminals(window, cx);
-        self.drain_eligible(window, cx);
-        self.begin_selected_discovery(window, cx);
-        Ok(())
     }
 }
 pub(super) struct EmptyWorkspace<

@@ -38,9 +38,16 @@ fn project_disclosure_and_quiet_menu_remain_keyboard_reachable(cx: &mut TestAppC
     let nav = nav.unwrap();
     let toggle = format!("project-toggle-{}", project.as_str());
     let project_menu = format!("project-menu-{}", project.as_str());
+    let new_workspace = format!("new-workspace-{}", project.as_str());
     let workspace_menu = "workspace-menu-disclosure-child";
     cx.update(|window, cx| {
         window.render_frame(cx);
+        window.hover("navigator-search", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find("add-project").visible() && !window.find(new_workspace.clone()).visible(),
+            "add actions stay quiet until hover or keyboard focus"
+        );
         window.click(toggle.clone(), cx);
         assert_eq!(window.find(toggle.clone()).expanded(), Some(false));
         assert!(window.try_find(workspace.as_str().to_owned()).is_none());
@@ -62,18 +69,36 @@ fn project_disclosure_and_quiet_menu_remain_keyboard_reachable(cx: &mut TestAppC
         window.hover("navigator-heading", cx);
         window.render_frame(cx);
         assert!(
+            window.find("add-project").visible(),
+            "heading hover reveals add project"
+        );
+        assert!(
             !window.find(workspace_menu).visible(),
             "secondary action is quiet at rest"
         );
-        // Project title -> add workspace -> project menu. The quiet menu is a
-        // real retained tab stop, not a hover-only hit target.
+        // Project title -> add workspace -> project menu. The quiet menu and
+        // add action are real retained tab stops, not hover-only hit targets.
         window.press("tab", cx);
+        assert!(
+            window.find(new_workspace.clone()).visible(),
+            "keyboard focus reveals add workspace"
+        );
         window.press("tab", cx);
         assert_eq!(window.find(project_menu.clone()).focused(), Some(true));
         assert!(window.find(project_menu.clone()).visible());
         window.press("enter", cx);
         assert!(window.try_find("popup-menu").is_some());
         window.press("escape", cx);
+        window.hover(format!("project-row-{}", project.as_str()), cx);
+        window.render_frame(cx);
+        assert!(
+            window.find(new_workspace.clone()).visible(),
+            "row hover reveals add workspace"
+        );
+        assert!(
+            !window.find("add-project").visible(),
+            "heading action restores its quiet rest state"
+        );
     });
     cx.run_until_parked();
     cx.update(|window, cx| {

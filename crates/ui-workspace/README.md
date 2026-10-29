@@ -42,7 +42,10 @@ platform hints are defined there, not in the navigator.
 Project headings have no selected fill/count. Workspace rows share the search
 edges, use smaller navigation typography/branch glyphs and retain accent
 selection. Secondary menus reveal on row hover, their keyboard focus or while
-open; adding a project/workspace remains visible. Disclosure survives hydration.
+open; adding a project reveals on heading hover or keyboard focus, and the
+workspace add action only opens the host's guided page. Rows sit flush (no
+inter-row or inter-group margins), so each item's own padding separates it from
+its neighbours. Disclosure survives hydration.
 
 ## Tests and checks
 
@@ -57,8 +60,8 @@ open; adding a project/workspace remains visible. Disclosure survives hydration.
 The [root README](../../README.md) is command authority. Scoped examples:
 
 ```sh
-cargo check -p minipi-ui-workspace --all-targets --locked --offline -j1
-cargo test -p minipi-ui-workspace --all-targets --locked --offline -j1 -- --test-threads=1
+cargo check -p minipi-ui-workspace --all-targets --locked --offline
+cargo test -p minipi-ui-workspace --all-targets --locked --offline -- --test-threads=1
 ```
 
 For actual lifecycle effects use the [application control tests](../ui-app/src/app/tests/selected_controls.rs)

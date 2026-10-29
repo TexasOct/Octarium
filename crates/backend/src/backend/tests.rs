@@ -57,6 +57,7 @@ mod projection_history;
 mod prompt_ownership;
 mod queue_items;
 mod rename;
+mod rename_activity;
 mod request_producer;
 mod runtime_intent;
 mod source_opening;
@@ -7416,7 +7417,7 @@ fn snapshot_and_subscription_share_one_revision_barrier() {
         h.backend.identity(),
         "snapshot cursor is scoped to this service epoch"
     );
-    assert_eq!(bootstrap.snapshot.registry.workspaces.len(), 2);
+    assert_eq!(bootstrap.snapshot.registry.workspaces.len(), 1);
     assert_eq!(bootstrap.snapshot.registry.projects.len(), 1);
 }
 
@@ -7431,7 +7432,7 @@ fn querying_the_registry_reads_the_durable_adapter() {
     let minipi_api::QueryResult::Registry(snapshot) = result.unwrap() else {
         panic!("expected a registry snapshot");
     };
-    assert_eq!(snapshot.workspaces.len(), 2);
+    assert_eq!(snapshot.workspaces.len(), 1);
     assert_eq!(snapshot.projects.len(), 1);
 }
 
@@ -7638,7 +7639,7 @@ fn a_rejected_registry_mutation_leaves_the_snapshot_unchanged() {
     // carries the original registry.
     let after = h.backend.snapshot_subscribe(vec![], None).unwrap().snapshot;
     assert_eq!(after.registry.projects.len(), 1);
-    assert_eq!(after.registry.workspaces.len(), 2);
+    assert_eq!(after.registry.workspaces.len(), 1);
 }
 
 #[test]
@@ -9812,6 +9813,51 @@ fn snapshot_projection_catalog_retry_publishes_loading_error_success_and_explici
     assert!(chosen.settings.confirmed_lease.is_none());
     assert_eq!(h.trace.lock().unwrap().start_calls, 0);
     assert!(h.trace.lock().unwrap().commands.is_empty());
+}
+
+#[test]
+fn snapshot_model_levels_use_exact_capabilities_and_current_runtime_override() {
+    let mut h = harness();
+    h.set_offline_reader(Arc::new(|_| Ok(local_catalog("a"))));
+    let key = h.session_key("per-model-levels");
+    h.worker.open_session(key.clone()).unwrap();
+    h.run_jobs();
+    h.worker.pump();
+    let snapshot = h.settings_snapshot(&key);
+    let levels = |snapshot: &minipi_api::snapshots::SettingsSnapshot, id: &str| {
+        snapshot
+            .models
+            .iter()
+            .find(|m| m.identity.id == id)
+            .unwrap()
+            .levels
+            .iter()
+            .map(|l| l.0.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(levels(&snapshot, "a"), ["low", "high"]);
+    assert_eq!(levels(&snapshot, "b"), ["off"]);
+    let settings = &mut h
+        .worker
+        .state
+        .sessions
+        .get_mut(&key.session)
+        .unwrap()
+        .settings;
+    settings.levels = vec![crate::pi::protocol::ThinkingLevel::Low];
+    let snapshot = h.settings_snapshot(&key);
+    assert_eq!(levels(&snapshot, "a"), ["low"]);
+    assert_eq!(levels(&snapshot, "b"), ["off"]);
+    let settings = &mut h
+        .worker
+        .state
+        .sessions
+        .get_mut(&key.session)
+        .unwrap()
+        .settings;
+    settings.levels_model.as_mut().unwrap().provider = "other-provider".into();
+    let snapshot = h.settings_snapshot(&key);
+    assert_eq!(levels(&snapshot, "a"), ["low", "high"]);
 }
 
 #[test]

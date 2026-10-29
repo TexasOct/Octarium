@@ -28,8 +28,9 @@ running `main`.
 | Background startup, captured dependency/store recovery, selected resource descriptors | [startup.rs](src/composition/startup.rs) | [Runtime dependency composition](../../docs/spec/architecture/runtime-dependency-composition-contract.md), [activated preferences](../../docs/spec/workspace/client-preference-persistence-contract.md) |
 | Original request admission/observation with bounded deadlines | [startup/request_wait.rs](src/composition/startup/request_wait.rs) | [Workspace lifecycle](../../docs/spec/workspace/workspace-switch-contract.md) |
 | Concrete navigator edits and confirmed project/workspace removal | [startup/navigation.rs](src/composition/startup/navigation.rs), [startup/removal.rs](src/composition/startup/removal.rs), [project_validation.rs](src/composition/project_validation.rs) | [Registration after activation](../../docs/spec/workspace/client-preference-persistence-contract.md), [switch/close sequencing](../../docs/spec/workspace/workspace-switch-contract.md) |
+| Session-free creation model discovery via the owner's captured reader; project defaults and exact model capabilities, without workspace acquisition | [discovery.rs](src/composition/discovery.rs), `project_settings_tests` | [Composer settings](../../docs/spec/sessions/session-settings-contract.md) |
 | Discovery receipts, saved/live dock capture and restoration eligibility | [discovery.rs](src/composition/discovery.rs), [capture.rs](src/composition/capture.rs) | [Dock snapshot boundary](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
-| Local editor policy and directory-service adaptation | [files.rs](src/composition/files.rs) | [File admission](../../docs/spec/architecture/pi-rpc-gui-contract.md), [workspace sequencing](../../docs/spec/workspace/workspace-switch-contract.md) |
+| Local editor policy, exact-root directory service and native structure-watch adaptation | [files.rs](src/composition/files.rs) | [File admission](../../docs/spec/architecture/pi-rpc-gui-contract.md), [workspace sequencing](../../docs/spec/workspace/workspace-switch-contract.md) |
 | Original draft captures, persistence receipts and factory-local delivery tickets | [file_drafts.rs](src/composition/file_drafts.rs), [draft_delivery.rs](src/composition/draft_delivery.rs) | [Dock/file restoration](../../docs/spec/workspace/workspace-dock-snapshot-contract.md), [persistence](../../docs/spec/workspace/client-preference-persistence-contract.md) |
 | Original writer/finalizer and workspace-owner port adapters | [persistence.rs](src/composition/persistence.rs), [workspaces.rs](src/composition/workspaces.rs) | [Activated writer lifecycle](../../docs/spec/workspace/client-preference-persistence-contract.md), [workspace lifecycle](../../docs/spec/workspace/workspace-switch-contract.md) |
 | Scoped terminal admission and concrete Backend PTY cleanup | [terminal.rs](src/composition/terminal.rs) | [Terminal tabs and retained PTYs](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
@@ -43,15 +44,15 @@ Start with the integration target matching the concrete boundary:
 | Activation, recovery and original owner/writer admission | [tests/startup.rs](tests/startup.rs), [tests/recovery.rs](tests/recovery.rs) |
 | Real paired writer finalization, deadlines and client events | [tests/writers.rs](tests/writers.rs), [tests/client_events.rs](tests/client_events.rs) |
 | Scoped discovery and persisted geometry capture | [tests/capture.rs](tests/capture.rs), [capture unit tests](src/composition/capture/tests.rs) |
-| Draft restoration, save/discard races, production file input and readonly images | [tests/files.rs](tests/files.rs), [tests/files_surface.rs](tests/files_surface.rs), [tests/file_images.rs](tests/file_images.rs), [delivery tests](src/composition/draft_delivery/tests.rs) |
+| Draft restoration, save/discard races, production file input, readonly images and real project structure monitoring | [tests/files.rs](tests/files.rs), [tests/files_surface.rs](tests/files_surface.rs), [tests/file_images.rs](tests/file_images.rs), [tests/file_tree_watch.rs](tests/file_tree_watch.rs), [delivery tests](src/composition/draft_delivery/tests.rs) |
 | Canonical folder identity, menus and removal | [tests/project_validation.rs](tests/project_validation.rs), [native menu controls](src/composition/startup/navigation/tests/native_menu_controls.rs), [removal tests](src/composition/startup/removal/tests.rs) |
 | Bounded request retries and actual PTY cleanup | [request wait tests](src/composition/startup/request_wait/tests.rs), [terminal tests](src/composition/terminal/tests.rs) |
 
 The [root README](../../README.md) is command authority. Scoped examples:
 
 ```sh
-cargo check -p minipi-desktop --all-targets --locked --offline -j1
-cargo test -p minipi-desktop --all-targets --locked --offline -j1 -- --test-threads=1
+cargo check -p minipi-desktop --all-targets --locked --offline
+cargo test -p minipi-desktop --all-targets --locked --offline -- --test-threads=1
 ```
 
 For interactive launch use the README command `cargo run --locked --bin minipi-ui`.
@@ -84,6 +85,6 @@ phase. No application-level OS quit/kill coverage is claimed.
 `instrumentation.rs` is the Desktop inventory; startup/navigation/removal, saved
 restore, explicit file origin/drafts and terminal factories emit/inject at their
 actual concrete boundaries. No module lazily starts a writer.
-See the [per-event matrix](../../docs/plans/unified-client-logging/instrumentation.md#12-current-r7-branch-reconciliation--review-pending)
+See the [per-event matrix](../../.archive/unified-client-logging/instrumentation.md#12-current-r7-branch-reconciliation--review-pending)
 for still-incomplete identities/fields, rather than treating every installed
 emitter as a fully accepted catalog row.

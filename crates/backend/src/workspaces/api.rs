@@ -577,6 +577,9 @@ impl WorkspaceRegistryAdapter {
         Some((definition, project))
     }
 
+    /// Register a project root. Workspaces arrive through `register_workspace`
+    /// once the guided page's first prompt names one, so this writes no row a
+    /// client did not ask for.
     pub fn register_project(
         &self,
         root: PathBuf,
@@ -590,20 +593,18 @@ impl WorkspaceRegistryAdapter {
             )
         })?;
         self.mutate(|state| {
-            let id = state.register_project(ProjectMetadata {
-                id,
+            state.register_project(ProjectMetadata {
+                id: id.clone(),
                 display_name,
                 description,
             })?;
-            let project = state.projects.values().find(|p| {
-                state
-                    .workspaces
-                    .get(&id)
-                    .is_some_and(|w| w.project_id == p.id)
-            });
-            Ok(CommandResult::ProjectRegistered(
-                project.cloned().expect("registered project"),
-            ))
+            // Registration stores the normalized metadata; publish that copy.
+            let project = state
+                .projects
+                .get(&id)
+                .cloned()
+                .ok_or(BackendStateError::InvalidProject)?;
+            Ok(CommandResult::ProjectRegistered(project))
         })
     }
 

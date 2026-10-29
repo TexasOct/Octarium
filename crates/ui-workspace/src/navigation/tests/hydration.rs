@@ -114,7 +114,11 @@ fn mounted_rows_and_open_menu_capture_ids_across_hydration(cx: &mut TestAppConte
     cx.update(|window, cx| {
         window.render_frame(cx);
         window.click(second.as_str().to_owned(), cx);
+        window.hover("navigator-heading", cx);
+        window.render_frame(cx);
         window.click("add-project", cx);
+        window.hover(format!("project-row-{}", project.as_str()), cx);
+        window.render_frame(cx);
         window.click(format!("new-workspace-{}", project.as_str()), cx);
         window.click(format!("project-menu-{}", project.as_str()), cx);
         window.render_frame(cx);

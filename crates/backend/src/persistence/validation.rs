@@ -33,10 +33,12 @@ impl UiStateV3 {
         Ok(result)
     }
 
+    /// Register a project root. Workspaces are registered separately by the
+    /// guided creation page, so no implicit "Default" row is written here.
     pub fn register_project(
         &mut self,
         project: ProjectMetadata,
-    ) -> Result<WorkspaceId, MetadataValidationError> {
+    ) -> Result<(), MetadataValidationError> {
         self.change(|candidate| candidate.register_project_inner(project))
     }
     pub fn update_project(
@@ -216,19 +218,12 @@ impl UiStateV3 {
     fn register_project_inner(
         &mut self,
         mut project: ProjectMetadata,
-    ) -> Result<WorkspaceId, MetadataValidationError> {
-        if let Some(existing) = self.projects.get(&project.id) {
-            if let Some(id) = self.workspace_order.iter().find(|id| {
-                self.workspaces
-                    .get(*id)
-                    .is_some_and(|w| w.project_id == existing.id)
-            }) {
-                return Ok(id.clone());
-            }
-            return self.create_workspace_inner(&project.id, "Default".into());
+    ) -> Result<(), MetadataValidationError> {
+        if self.projects.contains_key(&project.id) {
+            return Ok(());
         }
         project.display_name = normalized_name(project.display_name)?;
-        if self.projects.len() >= MAX_PROJECTS || self.workspaces.len() >= MAX_WORKSPACES {
+        if self.projects.len() >= MAX_PROJECTS {
             return Err(MetadataValidationError::TooManyWorkspaces);
         }
         if project.description.as_ref().is_some_and(|text| {
@@ -236,20 +231,9 @@ impl UiStateV3 {
         }) {
             return Err(MetadataValidationError::InvalidProject);
         }
-        let id = self.next_workspace_id();
-        let workspace = WorkspaceDefinition {
-            id: id.clone(),
-            project_id: project.id.clone(),
-            name: "Default".into(),
-            session_ids: vec![],
-        };
-        let snapshot = WorkspaceSnapshot::for_workspace(id.clone(), project.id.as_path());
         self.projects.insert(project.id.clone(), project.clone());
         self.project_order.push(project.id);
-        self.workspaces.insert(id.clone(), workspace);
-        self.workspace_order.push(id.clone());
-        self.snapshots.insert(id.clone(), snapshot);
-        Ok(id)
+        Ok(())
     }
 
     fn update_project_inner(

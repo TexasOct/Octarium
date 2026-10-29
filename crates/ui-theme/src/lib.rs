@@ -149,6 +149,11 @@ pub mod typography {
         size: gpui_kit::rems(14. / 16.),
         line_height: gpui_kit::rems(20. / 16.),
     };
+    /// Standalone page heading: 20/28 at the default interface rem.
+    pub const PAGE_TITLE: InterfaceType = InterfaceType {
+        size: gpui_kit::rems(20. / 14.),
+        line_height: gpui_kit::rems(28. / 14.),
+    };
     pub const INTERFACE_CONTROL_HEIGHT: gpui_kit::Rems = gpui_kit::rems(1.75);
     pub const INTERFACE_ICON: gpui_kit::Rems = gpui_kit::rems(1.);
 

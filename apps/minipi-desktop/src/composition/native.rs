@@ -131,7 +131,7 @@ impl SelectedBinding<NativeStartupResources> for NativeSelectedDescriptor {
             None,
         )
         .map_err(|e| e.to_string())?;
-        let files = minipi_ui_files::FilesSurface::new(
+        let files = minipi_ui_files::FilesSurface::new_inactive(
             self.directory_service(resources)?,
             Arc::new(self.file_factory(resources)?),
             self.workspace_root().display().to_string(),
@@ -254,7 +254,7 @@ impl WorkspaceCaptureWriter for NativeStartupResources {
     }
 }
 impl NativeWindowResources for NativeStartupResources {
-    fn navigate(&mut self, operation: NavigationOperation) -> Result<(), String> {
+    fn navigate(&mut self, operation: NavigationOperation) -> Result<NavigationOutcome, String> {
         self.navigate_retained(operation)
     }
     fn capture_navigation_removal(&self, request: &mut NavigationRemoval) -> Result<(), String> {

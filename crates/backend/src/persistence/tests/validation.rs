@@ -142,14 +142,12 @@ fn root_mirror_unavailable_root_alias_dedupe_and_removal_are_safe() {
     let original = state.clone();
     let alias = ProjectId::from_canonical_root(&directory.path().join(".")).unwrap();
     assert_eq!(
-        state
-            .register_project(ProjectMetadata {
-                id: alias,
-                display_name: "ignored".into(),
-                description: None
-            })
-            .unwrap(),
-        first
+        state.register_project(ProjectMetadata {
+            id: alias,
+            display_name: "ignored".into(),
+            description: None
+        }),
+        Ok(())
     );
     assert_eq!(state, original);
     let mut snapshot = state.snapshots[&first].clone();
@@ -224,7 +222,23 @@ fn registry_bounds_order_and_reference_validation_are_transactional() {
         state.create_workspace(&project, "Extra".into()),
         Err(MetadataValidationError::TooManyWorkspaces)
     );
+    assert_eq!(state, at_capacity);
     let other = tempdir().unwrap();
+    // Workspace capacity no longer blocks a project row: the guided page owns
+    // each project's first workspace.
+    for index in 1..MAX_PROJECTS {
+        state
+            .register_project(ProjectMetadata {
+                id: ProjectId::from_persisted_path(std::path::Path::new(&format!(
+                    "/synthetic-project-{index}"
+                )))
+                .unwrap(),
+                display_name: format!("Other {index}"),
+                description: None,
+            })
+            .unwrap();
+    }
+    let at_project_capacity = state.clone();
     assert_eq!(
         state.register_project(ProjectMetadata {
             id: ProjectId::from_canonical_root(other.path()).unwrap(),
@@ -233,7 +247,7 @@ fn registry_bounds_order_and_reference_validation_are_transactional() {
         }),
         Err(MetadataValidationError::TooManyWorkspaces)
     );
-    assert_eq!(state, at_capacity);
+    assert_eq!(state, at_project_capacity);
 
     let mut corrupt = original.clone();
     corrupt.project_order.push(project.clone());
@@ -282,14 +296,12 @@ fn symlink_project_alias_registration_preserves_metadata_and_order() {
     let first = add_workspace(&mut state, &root);
     let old = state.clone();
     assert_eq!(
-        state
-            .register_project(ProjectMetadata {
-                id: ProjectId::from_canonical_root(&alias).unwrap(),
-                display_name: "ignored".into(),
-                description: Some("ignored".into())
-            })
-            .unwrap(),
-        first
+        state.register_project(ProjectMetadata {
+            id: ProjectId::from_canonical_root(&alias).unwrap(),
+            display_name: "ignored".into(),
+            description: Some("ignored".into())
+        }),
+        Ok(())
     );
     assert_eq!(state, old);
     state.remove_workspace(&first).unwrap();

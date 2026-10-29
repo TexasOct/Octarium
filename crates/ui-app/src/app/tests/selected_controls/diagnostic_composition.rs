@@ -240,9 +240,18 @@ fn composition_attempt(cx: &mut TestAppContext, attempt: usize) -> bool {
     else {
         unreachable!()
     };
+    let workspace_id = minipi_domain::workspace::WorkspaceId::new();
+    registry
+        .register_workspace(minipi_domain::workspace::WorkspaceDefinition {
+            id: workspace_id.clone(),
+            project_id: project.id.clone(),
+            name: "Default".into(),
+            session_ids: vec![],
+        })
+        .unwrap();
     let workspace = WorkspaceKey {
         backend: BackendId::parse("composed").unwrap(),
-        workspace: registry.snapshot().workspaces[0].id.clone(),
+        workspace: workspace_id,
     };
     let jobs = Arc::new(Mutex::new(VecDeque::<WorkerJob>::new()));
     let queued = jobs.clone();

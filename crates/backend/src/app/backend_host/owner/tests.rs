@@ -526,3 +526,41 @@ fn shutdown_retains_late_composition_and_does_not_renew_its_shared_deadline() {
     assert_eq!(owner.shutdown.as_ref().unwrap().deadline, deadline);
     assert_eq!(entered.load(Ordering::SeqCst), 1);
 }
+
+#[test]
+fn project_settings_reader_uses_captured_policy_without_acquiring_workspace_or_session() {
+    let (dir, mut owner, _, runtime_count) = fixture(2);
+    let roots = Arc::new(Mutex::new(Vec::new()));
+    let read_roots = roots.clone();
+    owner.runtime_dependencies = RuntimeDependencies::new(
+        || Box::new(DormantRuntime),
+        Arc::new(move |root| {
+            read_roots.lock().unwrap().push(root.to_path_buf());
+            Ok(crate::pi::offline::OfflineSettings {
+                models: vec![],
+                capabilities: vec![],
+                default: crate::pi::offline::OfflineDefault {
+                    model: None,
+                    thinking: None,
+                },
+            })
+        }),
+    );
+    let before = owner.registry.snapshot();
+    let reader = owner.project_settings_reader();
+    let root = dir.path().join("project-1");
+    reader(&root).unwrap();
+    assert_eq!(*roots.lock().unwrap(), vec![root]);
+    assert!(reader(&dir.path().join("unregistered")).is_err());
+    assert_eq!(
+        roots.lock().unwrap().len(),
+        1,
+        "unregistered roots cannot invoke the reader"
+    );
+    assert_eq!(runtime_count.load(Ordering::SeqCst), 0);
+    assert!(owner.workspace_tokens().is_empty());
+    let after = owner.registry.snapshot();
+    assert_eq!(before.projects, after.projects);
+    assert_eq!(before.workspaces, after.workspaces);
+    assert!(!dir.path().join("sessions").exists());
+}

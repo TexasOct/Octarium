@@ -25,6 +25,7 @@ impl Navigator {
         let id = project.id.clone();
         let expanded = !self.collapsed.contains(&id);
         let group = format!("project-row-{}", id.as_str());
+        let hover_group = group.clone();
         div()
             .id(group.clone())
             .test_support()
@@ -103,6 +104,9 @@ impl Navigator {
                             IconName::Plus,
                             self.labels.new_workspace.clone(),
                         )
+                        .opacity(0.)
+                        .group_hover(hover_group, |style| style.opacity(1.))
+                        .focus_visible(|style| style.opacity(1.))
                         .on_click(cx.listener({
                             let id = project.id.clone();
                             move |view, _, _, cx| {
@@ -142,7 +146,6 @@ impl Navigator {
             .group(group.clone())
             .relative()
             .mx_3()
-            .mt_1()
             .min_w_0()
             .child(
                 minipi_component::controls::content_button(workspace.id.as_str().to_owned())

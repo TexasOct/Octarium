@@ -363,3 +363,56 @@ fn subagents_menu_stays_inside_the_drawer_without_a_duplicate_chrome_launcher(
         events.borrow()
     );
 }
+
+#[gpui_kit::test]
+fn unbound_context_omits_the_drawer_without_mutating_title_pane_or_preferences(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = bare_shell(cx);
+    let browser = cx.update(|_, cx| cx.new(|_| Child));
+    view.update(cx, |view, cx| {
+        view.set_chrome_project(Some("Project".into()), cx);
+        view.set_chrome_title("Workspace".into(), cx);
+        view.set_subagents_drawer(Some(browser.into()), cx);
+    });
+    for visible in [true, false] {
+        view.update(cx, |view, cx| {
+            let mut panels = view.panel_preferences();
+            panels.workspace_width = 260.;
+            panels.workspace_visible = visible;
+            view.adopt_panel_preferences(panels, cx);
+            view.set_workspace_context_visible(false, cx);
+        });
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            for id in [
+                "chrome-project",
+                "chrome-title",
+                "drawer-column",
+                "toggle-workspace-files",
+            ] {
+                assert!(
+                    window.try_find(id).is_none(),
+                    "unbound context rendered {id}"
+                );
+            }
+            assert!(window.find("window-brand").visible());
+            assert!(window.find("toggle-sessions").visible());
+        });
+        view.update(cx, |view, cx| {
+            assert_eq!(view.drawer_pane(), DrawerPane::Subagents);
+            assert_eq!(view.panel_preferences().workspace_visible, visible);
+            assert_eq!(view.panel_preferences().workspace_width, 260.);
+            view.set_workspace_context_visible(true, cx);
+        });
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("chrome-project").label(), Some("Project"));
+            assert_eq!(window.find("chrome-title").label(), Some("Workspace"));
+            assert!(window.find("toggle-workspace-files").visible());
+            if visible {
+                assert!(window.find("drawer-column").visible());
+            }
+        });
+    }
+}

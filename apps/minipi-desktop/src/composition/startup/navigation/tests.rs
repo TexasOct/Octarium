@@ -16,6 +16,29 @@ fn empty() -> (tempfile::TempDir, NativeStartupResources) {
     );
     (dir, resources)
 }
+/// Adds a project and then the first workspace its guided page registers, so a
+/// test keeps one project row plus the workspace it navigates.
+fn add_project_with_workspace(resources: &mut NativeStartupResources, root: std::path::PathBuf) {
+    resources
+        .navigate(NavigationOperation::AddProject(root.clone()))
+        .unwrap();
+    let canonical = root.canonicalize().unwrap();
+    let project = resources
+        .0
+        .writer
+        .metadata
+        .projects
+        .keys()
+        .find(|id| id.as_path() == canonical)
+        .cloned()
+        .expect("registered project");
+    resources
+        .navigate(NavigationOperation::NewWorkspace {
+            project,
+            name: "Default".into(),
+        })
+        .unwrap();
+}
 fn flush(resources: &NativeStartupResources) {
     resources
         .0
@@ -54,9 +77,7 @@ fn navigator_native_rename_preserves_new_session_tabs_before_and_after_snapshot_
         let (dir, mut resources) = empty();
         let root = dir.path().join("project");
         std::fs::create_dir(&root).unwrap();
-        resources
-            .navigate(NavigationOperation::AddProject(root.clone()))
-            .unwrap();
+        add_project_with_workspace(&mut resources, root.clone());
         let scope = resources.0.selected.as_ref().unwrap();
         let key = scope.workspace.clone();
         let token = scope.token.clone();
@@ -139,9 +160,7 @@ fn navigator_native_foreign_session_merge_keeps_local_metadata_unchanged() {
     let (dir, mut resources) = empty();
     let root = dir.path().join("project");
     std::fs::create_dir(&root).unwrap();
-    resources
-        .navigate(NavigationOperation::AddProject(root.clone()))
-        .unwrap();
+    add_project_with_workspace(&mut resources, root.clone());
     let first = resources
         .0
         .selected
@@ -154,7 +173,10 @@ fn navigator_native_foreign_session_merge_keeps_local_metadata_unchanged() {
         .project_id
         .clone();
     resources
-        .navigate(NavigationOperation::NewWorkspace(project))
+        .navigate(NavigationOperation::NewWorkspace {
+            project,
+            name: "Workspace 1".into(),
+        })
         .unwrap();
     let key = resources.0.selected.as_ref().unwrap().workspace.clone();
     let summary = resources.register_new_session(&key, &[]).unwrap();
@@ -178,14 +200,12 @@ fn navigator_native_foreign_session_merge_keeps_local_metadata_unchanged() {
     assert_eq!(resources.0.writer.metadata, before);
 }
 #[test]
-fn navigator_native_registers_exact_default_then_second_workspace_and_retains_original_service() {
+fn navigator_native_registers_first_then_second_workspace_and_retains_original_service() {
     let (dir, mut resources) = empty();
     let project_root = dir.path().join("project");
     std::fs::create_dir(&project_root).unwrap();
     std::fs::write(project_root.join("preserved.txt"), "original").unwrap();
-    resources
-        .navigate(NavigationOperation::AddProject(project_root.clone()))
-        .unwrap();
+    add_project_with_workspace(&mut resources, project_root.clone());
     let first = resources
         .0
         .selected
@@ -211,7 +231,10 @@ fn navigator_native_registers_exact_default_then_second_workspace_and_retains_or
         first
     );
     resources
-        .navigate(NavigationOperation::NewWorkspace(project.clone()))
+        .navigate(NavigationOperation::NewWorkspace {
+            project: project.clone(),
+            name: "Workspace 2".into(),
+        })
         .unwrap();
     let second = resources
         .0
@@ -344,9 +367,7 @@ fn logging_acquire_reports_first_ready_before_later_adoption_and_pending_is_sile
     let logger = guard.logger();
     let directory = logger.directory().unwrap().to_path_buf();
     resources.0.metadata.logger = Some(logger.clone());
-    resources
-        .navigate(NavigationOperation::AddProject(project.path().into()))
-        .unwrap();
+    add_project_with_workspace(&mut resources, project.path().into());
     assert!(resources.0.selected.is_some());
     assert_eq!(logger.health().invalid_fields(), 0);
     assert!(guard.shutdown(Duration::from_millis(500)).is_completed());
@@ -376,9 +397,7 @@ fn logging_acquire_reports_first_ready_before_later_adoption_and_pending_is_sile
 fn acquisition_pending_silent_and_ready_record_precedes_real_adoption_failure() {
     let (_dir, mut resources) = empty();
     let project = tempfile::tempdir().unwrap();
-    resources
-        .navigate(NavigationOperation::AddProject(project.path().into()))
-        .unwrap();
+    add_project_with_workspace(&mut resources, project.path().into());
     let selected = resources.0.selected.as_ref().unwrap();
     let binding = selected.binding.clone();
     let handle = selected.handle.clone();

@@ -109,10 +109,10 @@ Use the lib target for ordinary scoped tests; run native targets separately on
 macOS when changing font/containment behavior:
 
 ```sh
-cargo check -p minipi-ui-theme --all-targets --locked --offline -j1
-cargo test -p minipi-ui-theme --lib --locked --offline -j1 -- --test-threads=1
-cargo test -p minipi-ui-theme --test native_markdown_width --locked --offline -j1
-cargo test -p minipi-ui-theme --test native_input_width --locked --offline -j1
+cargo check -p minipi-ui-theme --all-targets --locked --offline
+cargo test -p minipi-ui-theme --lib --locked --offline -- --test-threads=1
+cargo test -p minipi-ui-theme --test native_markdown_width --locked --offline
+cargo test -p minipi-ui-theme --test native_input_width --locked --offline
 ```
 
 The tokens and projection are current implemented owners. Earlier contract/font

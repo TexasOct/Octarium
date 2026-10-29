@@ -39,6 +39,8 @@ pub enum NavigationIntent {
     SelectWorkspace(WorkspaceId),
     AddProject,
     OpenSearch,
+    /// Open the guided new-workspace page. The host registers nothing until
+    /// the page's first prompt names the workspace.
     NewWorkspace(ProjectId),
     RenameProject(ProjectId),
     RemoveProject(ProjectId),
@@ -232,6 +234,7 @@ impl Navigator {
         div()
             .id("navigator-heading")
             .test_support()
+            .group("navigator-heading")
             .h_flex()
             .items_center()
             .justify_between()
@@ -264,7 +267,12 @@ impl Navigator {
                     }),
             )
             .child(
+                // Quiet at rest; heading hover or its own keyboard focus
+                // reveals it, and the empty state keeps a labelled path.
                 icon_action("add-project", IconName::Plus, labels.add_project.clone())
+                    .opacity(0.)
+                    .group_hover("navigator-heading", |style| style.opacity(1.))
+                    .focus_visible(|style| style.opacity(1.))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(NavigationIntent::AddProject))),
             )
     }
@@ -280,7 +288,7 @@ impl Navigator {
             .test_support()
             .flex_shrink_0()
             .px_3()
-            .pb_5()
+            .pb_3()
             .child(
                 minipi_component::controls::content_button("navigator-search")
                     .w_full()
@@ -545,9 +553,8 @@ impl Render for Navigator {
                 .test_support()
                 .v_flex()
                 .min_w_0()
-                .flex_shrink_0()
-                .mb(gpui_kit::rems(1.125));
-            let mut workspaces = div().v_flex().min_w_0().mt_1();
+                .flex_shrink_0();
+            let mut workspaces = div().v_flex().min_w_0();
             let project_header = self.project_row(project, tokens, window, cx);
             group = group.child(
                 if self.rename.as_ref().is_some_and(|edit| {
@@ -582,15 +589,6 @@ impl Render for Navigator {
                     .py(theme::spacing::LG)
                     .text_color(tokens.on_surface_variant)
                     .child(labels.empty_projects.clone()),
-            );
-        }
-        if self.active_workspace.is_none() {
-            projects = projects.child(
-                div()
-                    .px(theme::spacing::MD)
-                    .py(theme::spacing::SM)
-                    .text_color(tokens.on_surface_variant)
-                    .child(labels.no_workspace.clone()),
             );
         }
         list.child(projects)

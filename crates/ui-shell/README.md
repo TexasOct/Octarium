@@ -28,6 +28,14 @@ application/Backend owners.
 | Platform window options, traffic-light clearance, titlebar spacer and native controls | [chrome.rs](src/chrome.rs) | [GPUI window chrome](../../docs/spec/ui/gpui-window-chrome.md) |
 | Ordered notice storage, severity, duplicate suppression and dismissal | [notices.rs](src/notices.rs), [view.rs](src/view.rs) | [Floating notice presentation](../../docs/spec/ui/ui-module-guidelines.md) |
 
+`ShellView::set_workspace_context_visible(false)` omits workspace breadcrumbs,
+the drawer column and its toggle for unbound creation pages, without mutating
+retained titles, drawer selection or pane preferences. Restoring the context
+projects the original workspace chrome and visibility again. `files_visible()`
+projects the effective Files visibility from context, pane preference, drawer choice
+and mounted content. App observes Shell notifications to gate tree listing without
+coupling presentation to selected-project monitoring authority.
+
 The Files/Subagents drawer changes the content mounted into one shell region.
 Host placement and session authority remain in the feature/application branches.
 The current frame also accepts a retained center tab view; tab resource policy
@@ -65,8 +73,8 @@ view test groups. The [root README](../../README.md) is command authority;
 scoped examples are:
 
 ```sh
-cargo check -p minipi-ui-shell --all-targets --locked --offline -j1
-cargo test -p minipi-ui-shell --all-targets --locked --offline -j1 -- --test-threads=1
+cargo check -p minipi-ui-shell --all-targets --locked --offline
+cargo test -p minipi-ui-shell --all-targets --locked --offline -- --test-threads=1
 ```
 
 For platform chrome changes also follow the native checks in the

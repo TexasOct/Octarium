@@ -28,7 +28,8 @@ filesystem, metadata generation and Backend owner adaptation belong in
 | Window launch with platform options and the original close sink | [launch.rs](src/launch.rs) | [Directory/launch contract](../../docs/spec/architecture/directory-structure.md), [window chrome](../../docs/spec/ui/gpui-window-chrome.md) |
 | Typed resource ports, readable startup values, captures and client writer events | [ports.rs](src/ports.rs), [client.rs](src/client.rs) | [Activated preferences](../../docs/spec/workspace/client-preference-persistence-contract.md), [dock snapshots](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
 | Acquisition tokens and resident feature bookkeeping | [lifecycle.rs](src/lifecycle.rs) | [Workspace lifecycle and historical selection policy](../../docs/spec/workspace/workspace-switch-contract.md) |
-| Navigator hydration, foreground selection, retained residents and drawer/focus restoration | [app/navigation.rs](src/app/navigation.rs) | [Workspace switching](../../docs/spec/workspace/workspace-switch-contract.md), [UI callbacks](../../docs/spec/ui/ui-module-guidelines.md) |
+| Navigator hydration, foreground selection, active-only Files watch authority, retained residents and drawer/focus restoration | [app/navigation.rs](src/app/navigation.rs) | [Workspace switching](../../docs/spec/workspace/workspace-switch-contract.md), [UI callbacks](../../docs/spec/ui/ui-module-guidelines.md) |
+| Guided new-workspace page: first prompt names and registers the row, then opens the session with the page's model/thinking choice (shared trigger chrome and picker) and hands the prompt and images to that session's composer, so admission, refusal and draft restoration use ordinary session semantics | [app/creation.rs](src/app/creation.rs) | [Workspace switching](../../docs/spec/workspace/workspace-switch-contract.md), [first prompt delivery](../../docs/spec/sessions/first-prompt-delivery-contract.md) |
 | Cmd/Ctrl+K palette, registered-workspace and mounted session/file-tab filtering, retained target activation | [app/search.rs](src/app/search.rs) | [UI ownership](../../docs/spec/ui/ui-module-guidelines.md), [workspace selection](../../docs/spec/workspace/workspace-switch-contract.md) |
 | Confirmed project/workspace removal and original bundle settlement | [app/removal.rs](src/app/removal.rs) | [Activated registration/removal](../../docs/spec/workspace/client-preference-persistence-contract.md), [close sequencing](../../docs/spec/workspace/workspace-switch-contract.md) |
 | Native-window close, final capture, decisions and paired writer retirement | [app/native.rs](src/app/native.rs), [persistence.rs](src/persistence.rs) | [Persistence close deadline](../../docs/spec/workspace/client-preference-persistence-contract.md), [dock/native close](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
@@ -48,6 +49,38 @@ items supplied to a stock non-searchable Command; it owns no duplicate result
 navigation. Escape closes the palette and restores prior focus;
 Cmd/Ctrl+, opens the same retained Settings surface as the footer.
 
+Selected Files monitoring is independent of drawer visibility. App observes
+Shell's effective `files_visible()` projection and defers directory listing/tree
+projection while Files is hidden or Subagents is selected. The selected project
+keeps its native subscription; resident projects do not. Candidate construction
+starts neither monitoring nor directory listing before selection publication.
+
+The creation page has no foreground workspace: the previous selection becomes a
+resident, its drawer is detached, and the navigator shows no selected row. Cancel
+or ordinary navigation restores retained features through the same mount path.
+Adding a project folder registers only that project row and continues into the
+same page with the project chosen; its first prompt registers the workspace, so
+no implicit default workspace is written when a project is added.
+Submission registers the destination before opening its first session; a failed
+session start retains that destination for retry without registering another row.
+Creation consumes exact per-model thinking capabilities from a session-free project
+catalog, keeps unavailable/loading controls visible but disabled, and uses the same
+Composer settings group and value presentation as the session page. The Shell omits
+workspace breadcrumbs, the complete right drawer and its chrome toggle during
+creation; this presentation gate never changes saved pane visibility/width or the
+resident workspace's drawer choice.
+The project picker lists registered projects without selecting a workspace. Changing
+projects retains the draft/images and starts that project's read through the captured
+`SessionDiscovery::project_settings_reader` capability on the background executor.
+Only the current page/project/request may adopt its result (including A → B → A);
+leaving/replacing the page cancels adoption. Read failures and empty catalogs offer
+Retry; submission waits for an in-flight read but never opens a workspace/session
+for setup. Embedders without this optional reader retain the observed-catalog
+fallback. Submission carries the chosen project ID and initial model/thinking to
+the newly registered workspace's actual `OpenSessionInitialized` command. Once registration succeeds,
+session-start retries lock the destination project. The heading uses the shared
+rem-scaled `PAGE_TITLE` role.
+
 `hosting/close.rs` and `hosting/files.rs` are mounted below `app.rs` by `#[path]`;
 `hosting/subagents.rs` is a child of `hosting.rs`. Follow declarations rather than
 assuming directory nesting is the Rust module boundary.
@@ -58,7 +91,10 @@ assuming directory nesting is the Rust module boundary.
 | --- | --- |
 | Real root launch, stale startup, retained locale/settings and original resource retirement | [launch/tests.rs](src/launch/tests.rs), [startup/tests.rs](src/startup/tests.rs), [app/tests.rs](src/app/tests.rs), [startup_controls.rs](src/app/tests/startup_controls.rs) |
 | Material create/close controls, exact session/terminal registrations and Subagents restoration | [selected_controls.rs](src/app/tests/selected_controls.rs) |
+| Guided workspace creation registers only after the first prompt, including model/attachment pre-session controls, session-start retry without duplicate rows, cancel and stale-startup replacement | [navigation_controls.rs](src/app/tests/selected_controls/navigation_controls.rs) |
+| Creation chrome omission/restoration, held project catalog reads, stale A → B → A results, Retry and page-drop cancellation | [creation_chrome.rs](src/app/tests/selected_controls/navigation_controls/creation_chrome.rs) |
 | Retained navigation, menus, rename/removal, stale selection and drawer round trips | [navigation_controls.rs](src/app/tests/selected_controls/navigation_controls.rs) |
+| Active-only Files watches, creation-page suspension, startup replacement and changed-root cancellation | [file_watch_controls.rs](src/app/tests/selected_controls/navigation_controls/file_watch_controls.rs) |
 | Search trigger/shortcuts, filtering, Escape focus restoration and cross-workspace tab identity | [search_controls.rs](src/app/tests/selected_controls/navigation_controls/search_controls.rs) |
 | Owning-window file links, previews, syntax binding and clear/new-session interactions | [file_controls.rs](src/app/tests/selected_controls/file_controls.rs) |
 | Subagents source labels and stale same-key owner callbacks | [hosting/subagents/tests.rs](src/hosting/subagents/tests.rs) |
@@ -67,8 +103,8 @@ assuming directory nesting is the Rust module boundary.
 The [root README](../../README.md) is command authority. Scoped examples:
 
 ```sh
-cargo check -p minipi-ui-app --all-targets --locked --offline -j1
-cargo test -p minipi-ui-app --all-targets --locked --offline -j1 -- --test-threads=1
+cargo check -p minipi-ui-app --all-targets --locked --offline
+cargo test -p minipi-ui-app --all-targets --locked --offline -- --test-threads=1
 ```
 
 Concrete writer/store/PTY adaptation also needs the relevant
@@ -137,7 +173,7 @@ beside unchanged UI error text; opaque legacy adapters retain explicit unknowns.
 paired writer boundary. Concrete Desktop retirement is covered by `writers` tests.
 These virtual controls do not establish provider or native OS behavior. The r5 B
 wire/PTY/original-request source repairs and C evidence limits are recorded in the
-[current branch reconciliation](../../docs/plans/unified-client-logging/instrumentation.md#12-current-r7-branch-reconciliation--review-pending),
+[current branch reconciliation](../../.archive/unified-client-logging/instrumentation.md#12-current-r7-branch-reconciliation--review-pending),
 not implied complete by these controls.
 
 Logger admission remains nonblocking/best effort: control or delivery contention can

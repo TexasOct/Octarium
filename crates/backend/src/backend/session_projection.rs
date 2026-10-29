@@ -420,7 +420,18 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         return true;
                     }
                 };
-                let settings = &mut self.state.sessions.get_mut(id).expect("retained").settings;
+                let resource = self.state.sessions.get_mut(id).expect("retained");
+                // A runtime started for metadata (e.g. rename) has no AgentEnd
+                // to retire Starting. Only a correlated, current idle snapshot
+                // may settle it; never overwrite a turn that has since begun.
+                if resource.runtime_state() == &RuntimeState::Starting
+                    && selection.is_streaming == Some(false)
+                    && selection.is_compacting == Some(false)
+                    && resource.conversation().phase.is_finished()
+                {
+                    resource.set_runtime_state(RuntimeState::Idle);
+                }
+                let settings = &mut resource.settings;
                 settings.confirmed = Some(selection);
                 settings.runtime_confirmed = true;
                 settings.local_explicit = false;

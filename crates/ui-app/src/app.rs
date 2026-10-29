@@ -16,6 +16,8 @@ mod removal;
 mod search;
 mod syntax;
 mod terminals;
+// Guided new-workspace draft; it registers nothing until the first prompt.
+mod creation;
 
 /// Register application shortcuts before native menus/windows are created.
 /// Embedded hosts are also supported through `AppView::new`.
@@ -100,6 +102,8 @@ pub struct AppView<R: Send + 'static = (), T: minipi_ui_terminal::runtime::Termi
     syntax_resources: Option<Entity<minipi_ui_syntax::SyntaxResources>>,
     workspace_search: Option<(Entity<search::WorkspaceSearch>, Subscription)>,
     pending_search: Option<(minipi_domain::workspace::WorkspaceId, minipi_ui_framework::PanelKey)>,
+    /// Add-workspace page; present only while no row has been registered.
+    pending_creation: Option<creation::PendingCreation>,
 }
 
 impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView<R, T> {
@@ -520,13 +524,23 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
             });
         }
     }
-    /// Adopt the existing retained feature entities without rebuilding focus,
-    /// settings pending state, or Shell's resizable layout.
+    /// Shell notifies for both user and restored visibility transitions.
+    /// Monitoring stays selected-only; only directory reads/projection pause.
+    fn sync_files_visibility(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(features) = &self.selected {
+            features
+                .files
+                .set_visible(self.shell.read(cx).files_visible(), window, cx);
+        }
+    }
+
+    /// Adopt retained feature entities without rebuilding focus, settings
+    /// pending state or Shell's resizable layout.
     pub fn new(
         shell: Entity<ShellView>,
         settings: Entity<SettingsView>,
         system_locale: impl Fn() -> minipi_domain::settings::locale::SupportedLocale + 'static,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         init(cx);
@@ -571,6 +585,9 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
                 _ => {}
             },
         );
+        let files_visibility = cx.observe_in(&shell, window, |view, _, window, cx| {
+            view.sync_files_visibility(window, cx);
+        });
         Self {
             evidence: Default::default(),
             logging_health_notified: false,
@@ -589,7 +606,7 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
             shell,
             settings,
             system_locale: std::rc::Rc::new(system_locale),
-            _subscriptions: vec![subscription],
+            _subscriptions: vec![subscription, files_visibility],
             startup: None,
             switching: false,
             navigation_owner: std::rc::Rc::new(()),
@@ -623,6 +640,7 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
             native_create_at: None,
             workspace_search: None,
             pending_search: None,
+            pending_creation: None,
         }
     }
 
@@ -724,6 +742,7 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
         if self.closing || self.switching {
             return;
         }
+        let mut restore_scope = None;
         let Some(features) = self.selected.as_mut() else {
             return;
         };
@@ -795,9 +814,18 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
             let result = if retained {
                 Ok(minipi_ui_sessions::OpenResult::Focused)
             } else {
-                features
-                    .sessions
-                    .open_retained(seed.summary.clone(), Some(initial), window, cx)
+                if restore_scope.is_none() {
+                    restore_scope = self.evidence.logger.clone().map(|logger| {
+                        minipi_logging::LogScope::new(logger, self.evidence.operation())
+                    });
+                }
+                features.sessions.restore_retained(
+                    seed.summary.clone(),
+                    Some(initial),
+                    restore_scope.clone(),
+                    window,
+                    cx,
+                )
             };
             match result {
                 Ok(result) => {
@@ -859,11 +887,17 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
                 request.key().kind().as_str() == "session" && request.key().id() == seed.id.0
             })
         });
+        let session_restores_pending = pending
+            .iter()
+            .any(|request| request.key().kind().as_str() == "session");
         features
             .restores
             .lock()
             .expect("restore queue")
             .extend(pending);
+        if !session_restores_pending {
+            features.sessions.seal_restore_logging();
+        }
         if !seeds.is_empty()
             && let Some(scope) = self.selected_scope.clone()
         {
@@ -903,6 +937,11 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
             .update(cx, |shell, cx| shell.hydrate_labels(labels, cx));
         if let Some(features) = &mut self.selected {
             features.set_locale(locale, window, cx);
+        }
+        if let Some(pending) = &self.pending_creation {
+            pending
+                .page
+                .update(cx, |page, cx| page.set_locale(locale, window, cx));
         }
         if let Some(nav) = &self.navigator {
             nav.update(cx, |nav, cx| {
@@ -1286,6 +1325,20 @@ where
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
+        self.create_session_id_at(target, None, window, cx)
+            .map(|_| ())
+    }
+    /// Returns the admitted session so the creation page can deliver the
+    /// prompt that named the workspace through the same typed command path a
+    /// composer submission uses. The page's pre-session model/thinking choice
+    /// rides on the initial opening state.
+    fn create_session_id_at(
+        &mut self,
+        target: gpui_kit::component::dock::NodeId,
+        initial: Option<minipi_api::commands::SessionInitialState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<minipi_domain::SessionId, String> {
         let Some(features) = self.selected.as_mut() else {
             return Err("Session creation owner unavailable".into());
         };
@@ -1317,10 +1370,10 @@ where
         self.catalog.insert_new(summary.clone());
         features
             .sessions
-            .open_retained(summary, None, window, cx)
+            .open_retained(summary, initial, window, cx)
             .map_err(|error| format!("Could not open session: {error:?}"))?;
         features.open_session(&id, Some(target), window, cx)?;
-        Ok(())
+        Ok(id)
     }
     pub fn begin_startup<S: crate::ports::StartupPort<Resources = R>>(
         &mut self,
@@ -1342,12 +1395,19 @@ where
         self.navigation_owner = std::rc::Rc::new(());
         self.navigation_subscription = None;
         self.queued_navigation = None;
+        if let Some(features) = &self.selected {
+            features.files.set_active(false, window, cx);
+        }
+        for resident in self.residents.values() {
+            resident.features.files.set_active(false, window, cx);
+        }
         self.residents.clear();
         self.restore_selected_terminals = Some(Self::restore_terminals);
         self.create_selected = Some(Self::create_selected_session);
         self.native_create_at = Some(Self::create_session_at);
         self.selected_scope = None;
         self.discovery = None;
+        self.pending_creation = None;
         self.startup.take();
         self.terminals = Default::default();
         self.terminal_active = None;
@@ -1527,6 +1587,12 @@ where
                                         shell.hydrate_slots(slots, cx);
                                         shell.set_center_tabs(None, cx);
                                     });
+                                    features.files.set_visible(
+                                        view.shell.read(cx).files_visible(),
+                                        window,
+                                        cx,
+                                    );
+                                    features.files.set_active(true, window, cx);
                                     view.selected = Some(features);
                                     view.catalog = minipi_domain::SessionCatalog::default();
                                     view.unowned_sessions.clear();

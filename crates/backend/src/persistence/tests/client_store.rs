@@ -229,13 +229,15 @@ fn captured_client_removal_original_receipt_refuses_real_mutation_without_replay
             let (mut source, a, project) = rich_v3(dir.path());
             let root_b = dir.path().join("unrelated-b");
             fs::create_dir(&root_b).unwrap();
-            let b = source
-                .register_project(crate::domain::workspace::ProjectMetadata {
+            let b = add_project(
+                &mut source,
+                crate::domain::workspace::ProjectMetadata {
                     id: ProjectId::from_persisted_path(&root_b.canonicalize().unwrap()).unwrap(),
                     display_name: "B retained".into(),
                     description: None,
-                })
-                .unwrap();
+                },
+                "Default",
+            );
             source.active_workspace = Some(if selected_target {
                 a.clone()
             } else {
@@ -373,13 +375,15 @@ fn scoped_removal_flush_prunes_only_affected_refs_before_registry_deletion() {
     let (mut source, a, project_a) = rich_v3(dir.path());
     let root_b = dir.path().join("unrelated-b");
     fs::create_dir(&root_b).unwrap();
-    let b = source
-        .register_project(ProjectMetadata {
+    let b = add_project(
+        &mut source,
+        ProjectMetadata {
             id: ProjectId::from_persisted_path(&root_b.canonicalize().unwrap()).unwrap(),
             display_name: "Unrelated B".into(),
             description: None,
-        })
-        .unwrap();
+        },
+        "Default",
+    );
     let metadata = UiMetadataStore::new(dir.path().join("removal.json"));
     metadata.save(&source).unwrap();
     let paths = paths_for_metadata_store(&metadata);
@@ -554,6 +558,17 @@ fn activated(
 
 /// A v3 document with a project, workspace and selection so migration produces
 /// a registry the client store can validate against.
+/// Registers a project and its first workspace, the pair the guided creation
+/// page produces once its first prompt resolves the workspace name.
+fn add_project(
+    state: &mut UiStateV3,
+    project: crate::domain::workspace::ProjectMetadata,
+    name: &str,
+) -> WorkspaceId {
+    let project_id = project.id.clone();
+    state.register_project(project).unwrap();
+    state.create_workspace(&project_id, name.into()).unwrap()
+}
 fn rich_v3(root: &std::path::Path) -> (UiStateV3, WorkspaceId, ProjectId) {
     use crate::{
         domain::{
@@ -683,13 +698,15 @@ fn syntax_file_navigation_snapshot_and_legacy_preferences_coalesce_in_both_order
         let second_root = dir.path().join("other-root");
         fs::create_dir(&second_root).unwrap();
         let (mut source, first, _) = rich_v3(dir.path());
-        let second = source
-            .register_project(ProjectMetadata {
+        let second = add_project(
+            &mut source,
+            ProjectMetadata {
                 id: ProjectId::from_persisted_path(&second_root.canonicalize().unwrap()).unwrap(),
                 display_name: "Other".into(),
                 description: None,
-            })
-            .unwrap();
+            },
+            "Default",
+        );
         let metadata = UiMetadataStore::new(dir.path().join("state.json"));
         metadata.save(&source).unwrap();
         let paths = paths_for_metadata_store(&metadata);

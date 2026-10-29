@@ -1,6 +1,70 @@
 use gpui_kit::{AppContext as _, TestAppContext, test::TestWindowExt as _};
 
 use super::super::*;
+/// Creates a workspace the way the UI does: the add action opens the guided
+/// page, and its first prompt names and registers the row.
+fn create_workspace(cx: &mut gpui_kit::VisualTestContext, project: &ProjectId, prompt: &str) {
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.hover(format!("project-row-{}", project.as_str()), cx);
+        window.render_frame(cx);
+        window.click(format!("new-workspace-{}", project.as_str()), cx);
+    });
+    // Session-free catalog discovery now starts on page entry. Let the
+    // injected background read settle before invoking the first prompt.
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.input(prompt, cx);
+        window.render_frame(cx);
+        window.click("workspace-create-start", cx);
+    });
+}
+
+/// The page starts the workspace's first session, and its registry assignment
+/// is the authority field a later removal compares. The assignment becomes
+/// durable when the workspace is captured, so navigate away and then wait for
+/// the exact workspace row.
+fn session_assigned(state: &UiStateV3, id: &WorkspaceId) -> bool {
+    state
+        .workspaces
+        .get(id)
+        .is_some_and(|workspace| !workspace.session_ids.is_empty())
+}
+
+/// Workspaces created from the page own a session. Removal may therefore need
+/// the session-close decision that removal of empty workspaces never showed,
+/// and it may arrive after the runtime has been prepared for stopping.
+fn confirm_session_close(cx: &mut gpui_kit::VisualTestContext) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut progressed = false;
+    loop {
+        let (ready, confirmed) = cx.update(|window, cx| {
+            window.render_frame(cx);
+            let ready = window.try_find("navigator-ready").is_some();
+            if window.try_find("session-close-confirm").is_some() {
+                window.click("session-close-confirm", cx);
+                (ready, true)
+            } else {
+                (ready, false)
+            }
+        });
+        if confirmed || !ready {
+            progressed = true;
+        }
+        if progressed && ready && !confirmed {
+            return;
+        }
+        if Instant::now() > deadline {
+            return;
+        }
+        cx.run_until_parked();
+        cx.background_executor
+            .advance_clock(Duration::from_millis(4));
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
 #[track_caller]
 fn persisted(
     cx: &mut gpui_kit::VisualTestContext,
@@ -8,7 +72,18 @@ fn persisted(
     drafts: &DraftStore,
     ready: impl Fn(&UiStateV3) -> bool,
 ) -> UiStateV3 {
-    let deadline = Instant::now() + Duration::from_secs(6);
+    persisted_within(cx, store, drafts, Duration::from_secs(6), ready)
+}
+
+#[track_caller]
+fn persisted_within(
+    cx: &mut gpui_kit::VisualTestContext,
+    store: &UiMetadataStore,
+    drafts: &DraftStore,
+    timeout: Duration,
+    ready: impl Fn(&UiStateV3) -> bool,
+) -> UiStateV3 {
+    let deadline = Instant::now() + timeout;
     let mut last_state;
     loop {
         cx.run_until_parked();
@@ -56,10 +131,25 @@ fn navigation_real_native_empty_menu_registers_renames_and_selects_original_acti
     let metadata_path = dir.path().join("metadata.json");
     let store = UiMetadataStore::new(metadata_path.clone());
     let drafts = DraftStore::for_metadata_path(&metadata_path);
-    let services = AppServices::from_config(minipi_backend::app::StartupConfig {
-        metadata_path,
-        session_root_override: Some(dir.path().join("history")),
-    });
+    let services = AppServices::from_config_with_runtime_dependencies(
+        minipi_backend::app::StartupConfig {
+            metadata_path,
+            session_root_override: Some(dir.path().join("history")),
+        },
+        minipi_backend::app::RuntimeDependencies::new(
+            || Box::new(minipi_pi::runtime::RuntimeSupervisor::with_shared_runtime()),
+            std::sync::Arc::new(|_| {
+                Ok(minipi_pi::offline::OfflineSettings {
+                    models: vec![],
+                    capabilities: vec![],
+                    default: minipi_pi::offline::OfflineDefault {
+                        model: None,
+                        thinking: None,
+                    },
+                })
+            }),
+        ),
+    );
     let (_, cx) = cx.add_window_view(move |window, cx| {
         let placeholder = cx.new(|_| minipi_ui_workspace::navigation::Navigator::default());
         let settings = cx.new(|_| minipi_ui_settings::SettingsView::new(|_, _, _| {}));
@@ -98,21 +188,33 @@ fn navigation_real_native_empty_menu_registers_renames_and_selects_original_acti
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.render_frame(cx);
+        window.hover("navigator-heading", cx);
+        window.render_frame(cx);
         window.click("add-project", cx);
     });
     cx.cx.simulate_path_prompt_response(|options| {
         assert!(options.directories && !options.files && !options.multiple);
         Some(vec![project_root.clone()])
     });
+    // Adding a project registers only the project row and continues into the
+    // guided page; the first prompt names and registers its first workspace.
     let state = persisted(cx, &store, &drafts, |state| {
-        state.projects.len() == 1 && state.active_workspace.is_some()
+        state.projects.len() == 1 && state.workspaces.is_empty()
     });
+
     let project = state.project_order[0].clone();
-    let first = state.active_workspace.unwrap();
+    cx.run_until_parked();
     cx.update(|window, cx| {
         window.render_frame(cx);
-        window.click(format!("new-workspace-{}", project.as_str()), cx);
+        window.input("Workspace one", cx);
+        window.render_frame(cx);
+        window.click("workspace-create-start", cx);
     });
+    let state = persisted(cx, &store, &drafts, |state| {
+        state.workspaces.len() == 1 && state.active_workspace.is_some()
+    });
+    let first = state.active_workspace.unwrap();
+    create_workspace(cx, &project, "Workspace two");
     let state = persisted(cx, &store, &drafts, |state| {
         state.workspaces.len() == 2
             && state
@@ -160,10 +262,7 @@ fn navigation_real_native_empty_menu_registers_renames_and_selects_original_acti
     assert_eq!(state.workspace_order, vec![first.clone(), second.clone()]);
     assert_eq!(state.snapshots.len(), 2);
     // Delete an already visited hidden workspace while retaining A's foreground.
-    cx.update(|window, cx| {
-        window.render_frame(cx);
-        window.click(format!("new-workspace-{}", project.as_str()), cx);
-    });
+    create_workspace(cx, &project, "Workspace three");
     let state = persisted(cx, &store, &drafts, |state| {
         state.workspaces.len() == 3
             && state
@@ -177,7 +276,7 @@ fn navigation_real_native_empty_menu_registers_renames_and_selects_original_acti
         window.click(first.as_str().to_owned(), cx);
     });
     persisted(cx, &store, &drafts, |state| {
-        state.active_workspace.as_ref() == Some(&first)
+        state.active_workspace.as_ref() == Some(&first) && session_assigned(state, &hidden)
     });
     cx.update(|window, cx| {
         window.render_frame(cx);
@@ -192,6 +291,7 @@ fn navigation_real_native_empty_menu_registers_renames_and_selects_original_acti
         assert!(window.find("navigation-remove-confirm").visible());
         window.click("navigation-remove-confirm", cx);
     });
+    confirm_session_close(cx);
     let state = persisted(cx, &store, &drafts, |state| {
         !state.workspaces.contains_key(&hidden) && state.active_workspace.as_ref() == Some(&first)
     });
@@ -213,6 +313,7 @@ fn navigation_real_native_empty_menu_registers_renames_and_selects_original_acti
         assert!(window.find("navigation-remove-confirm").visible());
         window.click("navigation-remove-confirm", cx);
     });
+    confirm_session_close(cx);
     persisted(cx, &store, &drafts, |state| {
         !state.workspaces.contains_key(&first) && state.active_workspace.is_none()
     });
@@ -224,16 +325,25 @@ fn navigation_real_native_empty_menu_registers_renames_and_selects_original_acti
         state.active_workspace.as_ref() == Some(&second)
     });
     // Create another resident, then cascade through selected and hidden UI owners.
-    cx.update(|window, cx| {
-        window.render_frame(cx);
-        window.click(format!("new-workspace-{}", project.as_str()), cx);
-    });
-    persisted(cx, &store, &drafts, |state| {
+    create_workspace(cx, &project, "Workspace four");
+    let four = persisted(cx, &store, &drafts, |state| {
         state.workspaces.len() == 2
             && state
                 .active_workspace
                 .as_ref()
                 .is_some_and(|id| id != &second)
+    })
+    .active_workspace
+    .unwrap();
+    // Selecting the other resident captures Workspace four, which is also what
+    // makes the new session id part of the registry authority the removal
+    // captures next.
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click(second.as_str().to_owned(), cx);
+    });
+    persisted(cx, &store, &drafts, |state| {
+        state.active_workspace.as_ref() == Some(&second) && session_assigned(state, &four)
     });
     cx.update(|window, cx| {
         window.render_frame(cx);
@@ -250,10 +360,13 @@ fn navigation_real_native_empty_menu_registers_renames_and_selects_original_acti
         assert!(window.find("navigation-remove-confirm").visible());
         window.click("navigation-remove-confirm", cx);
     });
+    confirm_session_close(cx);
     persisted(cx, &store, &drafts, |state| {
         state.projects.is_empty() && state.workspaces.is_empty()
     });
     cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.hover("navigator-heading", cx);
         window.render_frame(cx);
         window.click("add-project", cx);
     });
@@ -266,7 +379,6 @@ fn navigation_real_native_empty_menu_registers_renames_and_selects_original_acti
 fn concrete_desktop_owner_snapshot_ordinary_capture_nonzero_writer_and_unknown_selection(
     cx: &mut TestAppContext,
 ) {
-    use minipi_ui_app::client::NativeWindowResources as _;
     for selected in [true, false] {
         let (dir, mut resources) = super::empty();
         let logs = tempfile::tempdir().unwrap();
@@ -284,11 +396,7 @@ fn concrete_desktop_owner_snapshot_ordinary_capture_nonzero_writer_and_unknown_s
         if selected {
             let project = dir.path().join("PRIVATE_PROJECT");
             std::fs::create_dir(&project).unwrap();
-            resources
-                .navigate(minipi_ui_app::client::NavigationOperation::AddProject(
-                    project,
-                ))
-                .unwrap();
+            super::add_project_with_workspace(&mut resources, project);
         }
         resources
             .0

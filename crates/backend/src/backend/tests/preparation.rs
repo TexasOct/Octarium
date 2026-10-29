@@ -23,6 +23,18 @@ fn final_captured_registry_removal_after_original_stop_and_client_ack() {
     };
     for mutation in ["unchanged", "replacement", "aba", "deadline"] {
         let mut h = harness();
+        // A sibling row keeps the captured registry non-trivial while the
+        // prepared workspace's release settles.
+        h.worker
+            .state
+            .registry
+            .register_workspace(minipi_domain::workspace::WorkspaceDefinition {
+                id: minipi_domain::workspace::WorkspaceId::new(),
+                project_id: h.worker.state.registry.snapshot().projects[0].id.clone(),
+                name: "Sibling".into(),
+                session_ids: vec![],
+            })
+            .unwrap();
         let live = open_and_attach(&mut h, "late-original-live");
         let preparation = super::exact_preparation(&mut h);
         super::exact_approve(&mut h, &preparation);

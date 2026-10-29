@@ -22,15 +22,12 @@ fn registry_revision_exhaustion_refuses_aba_before_any_durable_mutation() {
     let root = dir.path().join("project");
     fs::create_dir(&root).unwrap();
     let (adapter, paths) = open(dir.path(), "gen-exhaustion");
-    adapter
-        .register_project(root, "Original".into(), None)
-        .unwrap();
+    let mut definition = register_project_with_workspace(&adapter, root, "Original", None);
     let path = paths.backend_state_path("gen-exhaustion");
     let mut document: crate::persistence::BackendStateV1 =
         serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     document.revision = u64::MAX - 1;
     fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
-    let mut definition = adapter.snapshot().workspaces[0].clone();
     let original = definition.clone();
     definition.name = "Last admitted mutation".into();
     adapter.update_workspace(definition.clone()).unwrap();
@@ -42,7 +39,7 @@ fn registry_revision_exhaustion_refuses_aba_before_any_durable_mutation() {
     assert_eq!(error.code, minipi_api::ErrorCode::Rejected);
     assert!(error.detail.contains("RevisionExhausted"));
     assert_eq!(fs::read(&path).unwrap(), before);
-    assert_eq!(adapter.snapshot().workspaces[0], definition);
+    assert!(adapter.snapshot().workspaces.contains(&definition));
 }
 
 fn open(root: &std::path::Path, generation: &str) -> (WorkspaceRegistryAdapter, SplitStorePaths) {
@@ -54,6 +51,30 @@ fn open(root: &std::path::Path, generation: &str) -> (WorkspaceRegistryAdapter, 
             .unwrap();
     let paths = SplitStorePaths::new(root);
     (adapter, paths)
+}
+
+/// Registers a project and its first workspace: the two registry commands the
+/// guided creation page issues once its first prompt names the workspace.
+fn register_project_with_workspace(
+    adapter: &WorkspaceRegistryAdapter,
+    root: std::path::PathBuf,
+    display_name: &str,
+    description: Option<String>,
+) -> WorkspaceDefinition {
+    let minipi_api::commands::CommandResult::ProjectRegistered(project) = adapter
+        .register_project(root, display_name.into(), description)
+        .unwrap()
+    else {
+        panic!("expected a registered project");
+    };
+    let definition = WorkspaceDefinition {
+        id: WorkspaceId::new(),
+        project_id: project.id,
+        name: "Default".into(),
+        session_ids: vec![],
+    };
+    adapter.register_workspace(definition.clone()).unwrap();
+    definition
 }
 
 fn captured_batch(adapter: &WorkspaceRegistryAdapter) -> super::CapturedRegistryRemoval {
@@ -73,10 +94,7 @@ fn captured_registry_batch_second_member_aba_and_new_member_delete_nothing() {
         let root = dir.path().join("project");
         fs::create_dir(&root).unwrap();
         let (adapter, paths) = open(dir.path(), "batch-stale");
-        adapter
-            .register_project(root, "Original".into(), None)
-            .unwrap();
-        let first = adapter.snapshot().workspaces[0].clone();
+        let first = register_project_with_workspace(&adapter, root, "Original", None);
         let second = WorkspaceDefinition {
             id: WorkspaceId::parse("batch-second").unwrap(),
             project_id: first.project_id.clone(),
@@ -137,10 +155,7 @@ fn captured_registry_batch_client_success_one_revision_receipt_and_recreation() 
     let root = dir.path().join("project");
     fs::create_dir(&root).unwrap();
     let (adapter, paths) = open(dir.path(), "batch-success");
-    adapter
-        .register_project(root, "Original".into(), None)
-        .unwrap();
-    let first = adapter.snapshot().workspaces[0].clone();
+    let first = register_project_with_workspace(&adapter, root, "Original", None);
     adapter
         .register_workspace(WorkspaceDefinition {
             id: WorkspaceId::parse("batch-second").unwrap(),
@@ -210,14 +225,12 @@ fn captured_registry_batch_client_success_one_revision_receipt_and_recreation() 
         before
     );
     // A deferred old success cannot authorize deletion of a same-ID recreation.
-    adapter
-        .register_project(
-            std::path::PathBuf::from(first.project_id.as_str()),
-            "Replacement".into(),
-            None,
-        )
-        .unwrap();
-    let default_b = adapter.snapshot().workspaces[0].clone();
+    let default_b = register_project_with_workspace(
+        &adapter,
+        std::path::PathBuf::from(first.project_id.as_str()),
+        "Replacement",
+        None,
+    );
     let replacement = WorkspaceDefinition {
         name: "Same-ID replacement".into(),
         ..first.clone()
@@ -270,9 +283,7 @@ fn captured_registry_real_contention_refuses_before_write_without_queue() {
     let root = dir.path().join("project");
     fs::create_dir(&root).unwrap();
     let (adapter, paths) = open(dir.path(), "batch-busy");
-    adapter
-        .register_project(root, "Original".into(), None)
-        .unwrap();
+    register_project_with_workspace(&adapter, root, "Original", None);
     let batch = captured_batch(&adapter);
     let before = fs::read(paths.backend_state_path("batch-busy")).unwrap();
     let guard = adapter.state.lock().unwrap();
@@ -300,9 +311,7 @@ fn captured_registry_real_write_failure_preserves_attempt_uncertainty() {
     let root = dir.path().join("project");
     fs::create_dir(&root).unwrap();
     let (adapter, paths) = open(dir.path(), "batch-write");
-    adapter
-        .register_project(root, "Original".into(), None)
-        .unwrap();
+    register_project_with_workspace(&adapter, root, "Original", None);
     let batch = captured_batch(&adapter);
     let path = paths.backend_state_path("batch-write");
     let before = fs::read(&path).unwrap();
@@ -323,11 +332,11 @@ fn captured_registry_empty_project_and_original_deadline_are_exact() {
     let root = dir.path().join("project");
     fs::create_dir(&root).unwrap();
     let (adapter, paths) = open(dir.path(), "batch-empty");
+    // Registration alone leaves a project without workspaces, which is exactly
+    // the empty captured batch this test exercises.
     adapter
         .register_project(root, "Empty".into(), None)
         .unwrap();
-    let id = adapter.snapshot().workspaces[0].id.clone();
-    adapter.remove_workspace(&id).unwrap();
     let batch = captured_batch(&adapter);
     let mut expired = batch.clone();
     expired.deadline = std::time::Instant::now();
@@ -354,9 +363,7 @@ fn captured_registry_refuses_client_reference_reintroduced_after_ack() {
     let root = dir.path().join("project");
     fs::create_dir(&root).unwrap();
     let (adapter, paths) = open(dir.path(), "batch-client");
-    adapter
-        .register_project(root, "Original".into(), None)
-        .unwrap();
+    register_project_with_workspace(&adapter, root, "Original", None);
     let batch = captured_batch(&adapter);
     let mut writer =
         ClientPreferenceCoordinator::new(ClientPreferenceStore::new(paths.clone(), "batch-client"));
@@ -431,10 +438,7 @@ fn registry_mutations_and_flush_retain_client_added_session_membership() {
     let root = dir.path().join("project");
     fs::create_dir(&root).unwrap();
     let (adapter, paths) = open(dir.path(), "gen-membership");
-    adapter
-        .register_project(root.clone(), "Project".into(), None)
-        .unwrap();
-    let definition = adapter.snapshot().workspaces[0].clone();
+    let definition = register_project_with_workspace(&adapter, root.clone(), "Project", None);
     let mut snapshot =
         crate::workspaces::dock::WorkspaceSnapshot::for_workspace(definition.id.clone(), &root);
     // Use a real coordinator/store membership patch, while the adapter retains
@@ -478,9 +482,7 @@ fn registry_reload_reads_the_published_generation() {
     let project_root = dir.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
     let (adapter, paths) = open(dir.path(), "gen-one");
-    adapter
-        .register_project(project_root.clone(), "Project".into(), None)
-        .unwrap();
+    register_project_with_workspace(&adapter, project_root.clone(), "Project", None);
 
     // Reopening the published generation reflects the persisted mutation.
     let reopened =
@@ -495,12 +497,10 @@ fn a_rejected_mutation_leaves_the_durable_registry_unchanged() {
     let project_root = dir.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
     let (adapter, paths) = open(dir.path(), "gen-one");
-    adapter
-        .register_project(project_root.clone(), "Project".into(), None)
-        .unwrap();
+    let definition =
+        register_project_with_workspace(&adapter, project_root.clone(), "Project", None);
     let before = fs::read(paths.backend_state_path("gen-one")).unwrap();
 
-    let definition = adapter.snapshot().workspaces[0].clone();
     // Registering a project whose root is not absolute is rejected before any
     // persistence, so the on-disk document is byte-for-byte unchanged.
     let rejected = adapter.register_project(
@@ -641,6 +641,18 @@ fn concurrent_registry_scopes_keep_both_original_mutation_results() {
         project
     });
     assert_ne!(projects[0].id, projects[1].id);
+    // Each thread registered only the project row; the guided page owns the
+    // first workspace, so seed one per project for the durability assertions.
+    for project in &projects {
+        authority
+            .register_workspace(WorkspaceDefinition {
+                id: WorkspaceId::new(),
+                project_id: project.id.clone(),
+                name: "Default".into(),
+                session_ids: vec![],
+            })
+            .unwrap();
+    }
     let snapshot = authority.snapshot();
     assert_eq!(snapshot.projects.len(), 2);
     assert_eq!(snapshot.workspaces.len(), 2);

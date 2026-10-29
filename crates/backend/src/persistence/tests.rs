@@ -16,7 +16,7 @@ use std::{
 use tempfile::tempdir;
 
 use super::{
-    validation::{MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES, MAX_WORKSPACES},
+    validation::{MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES, MAX_PROJECTS, MAX_WORKSPACES},
     *,
 };
 use crate::{
@@ -134,11 +134,14 @@ fn laid_out_state_for(root: &Path) -> UiStateV3 {
 }
 
 fn add_workspace(state: &mut UiStateV3, root: &Path) -> WorkspaceId {
+    let project = ProjectMetadata {
+        id: ProjectId::from_canonical_root(root).unwrap(),
+        display_name: "Project".into(),
+        description: None,
+    };
+    let project_id = project.id.clone();
+    state.register_project(project).unwrap();
     state
-        .register_project(ProjectMetadata {
-            id: ProjectId::from_canonical_root(root).unwrap(),
-            display_name: "Project".into(),
-            description: None,
-        })
+        .create_workspace(&project_id, "Default".into())
         .unwrap()
 }
