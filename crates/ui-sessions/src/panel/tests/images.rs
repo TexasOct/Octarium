@@ -109,7 +109,7 @@ fn wheel(panel: &Entity<super::SessionPanel>, delta: f32, cx: &mut VisualTestCon
     let viewport = panel.read_with(cx, |panel, cx| {
         panel.transcript.scroller.read(cx).viewport_bounds()
     });
-    cx.simulate_event(gpui_kit::ScrollWheelEvent {
+    cx.simulate_event(gpui_kit::ScrollEvent {
         position: viewport.center(),
         delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
             gpui_kit::px(0.),

@@ -90,7 +90,7 @@ pub(super) fn reveal(cx: &mut gpui_kit::VisualTestContext, id: &str) -> usize {
         {
             return step;
         }
-        cx.simulate_event(gpui_kit::ScrollWheelEvent {
+        cx.simulate_event(gpui_kit::ScrollEvent {
             position: point(content.right() - px(8.), content.center().y),
             delta: gpui_kit::ScrollDelta::Pixels(point(
                 px(0.),

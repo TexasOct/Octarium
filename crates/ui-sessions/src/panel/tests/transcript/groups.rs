@@ -663,7 +663,7 @@ fn action_chain_and_tool_detail_have_independent_bounded_scroll_regions(cx: &mut
             .scroll
             .logical_scroll_top()
     });
-    cx.simulate_event(gpui_kit::ScrollWheelEvent {
+    cx.simulate_event(gpui_kit::ScrollEvent {
         position: chain.center(),
         delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
             gpui_kit::px(0.),
@@ -716,7 +716,7 @@ fn action_chain_and_tool_detail_have_independent_bounded_scroll_regions(cx: &mut
         p.transcript.detail_scrolls.borrow()[&p.transcript.presentation.borrow().rows[0].key]
             .offset()
     });
-    cx.simulate_event(gpui_kit::ScrollWheelEvent {
+    cx.simulate_event(gpui_kit::ScrollEvent {
         position: detail.center(),
         delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
             gpui_kit::px(0.),
@@ -1000,7 +1000,7 @@ fn inner_wheel_releases_deferred_pair_without_moving_the_outer_reader(cx: &mut T
             .find(format!("{}-chain-viewport", group.disclosure()))
             .bounds()
     });
-    cx.simulate_event(gpui_kit::ScrollWheelEvent {
+    cx.simulate_event(gpui_kit::ScrollEvent {
         position: bounds.center(),
         delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
             gpui_kit::px(0.),

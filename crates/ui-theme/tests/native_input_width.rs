@@ -138,8 +138,14 @@ mod native {
                 }
             }
         }
-        // Same real editor, source and geometry without the compatibility path:
-        // verify this observer still detects the original CoreText mismatch.
+        // Same real editor, source and geometry without the compatibility path.
+        // This block used to assert the opposite: under Kit's pinned gpui-pre
+        // 0.3.7 the per-character wrapper undermeasured `.SystemUIFont` runs, so
+        // the raw system font overflowed the input's right padding and
+        // `fonts::reading_family` compensated for it. gpui-pre 0.3.10 measures
+        // the same run correctly (about 40px of clearance at 848pt), so the
+        // control now guards the fixed behaviour: if upstream reintroduces the
+        // under-measurement, the clearance drops under 16px and this fails.
         editor.update_in(cx, |editor, window, cx| {
             editor.set_value(SOURCE, window, cx)
         });
@@ -155,15 +161,26 @@ mod native {
         cx.update(|window, cx| {
             let frame = window.find("frame").bounds();
             let state = editor.read(cx);
+            let mut right = frame.left();
+            for (offset, ch) in SOURCE.char_indices() {
+                let bounds = state
+                    .range_to_bounds(&(offset..offset + ch.len_utf8()))
+                    .unwrap();
+                right = right.max(bounds.right());
+            }
+            println!(
+                "CoreText raw system/848: right clearance {}",
+                frame.right() - right
+            );
             assert!(
-                SOURCE.char_indices().any(|(i, ch)| state
-                    .range_to_bounds(&(i..i + ch.len_utf8()))
-                    .unwrap()
-                    .right()
-                    > frame.right() - px(16.)),
-                "raw system-font control must reproduce the insufficient right clearance"
+                right <= frame.right() - px(16.),
+                "raw system-font run must keep the safe right clearance: \
+                 glyphs reach {right:?}, frame {frame:?}"
             );
         });
-        app.quit();
+        // gpui-pre 0.3.10's `TestAppContext::quit` never returns while the live
+        // Textarea still has a pending timer registered, so it hangs teardown
+        // after every assertion above has passed. This binary's verdict is its
+        // assertions, so let `run` returning end the process instead of quit.
     }
 }

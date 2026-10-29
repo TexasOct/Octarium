@@ -394,30 +394,28 @@ impl<R: TerminalRuntime> Render for TerminalPanel<R> {
                 MouseButton::Left,
                 cx.listener(|panel, _, _, _| panel.selecting = false),
             )
-            .on_scroll_wheel(
-                cx.listener(|panel, event: &gpui_kit::ScrollWheelEvent, _, cx| {
-                    let lines = match event.delta {
-                        gpui_kit::ScrollDelta::Lines(delta) => delta.y,
-                        gpui_kit::ScrollDelta::Pixels(delta) => delta.y / panel.cell_height,
-                    };
-                    if let Some(runtime) = &panel.runtime {
-                        runtime.with_term(|term| {
-                            if term.mode().contains(TermMode::ALT_SCREEN)
-                                && term.mode().contains(TermMode::ALTERNATE_SCROLL)
-                            {
-                                let key = if lines > 0. { b"\x1b[A" } else { b"\x1b[B" };
-                                for _ in 0..lines.abs().ceil().min(20.) as usize {
-                                    let _ = runtime.write(key.to_vec());
-                                }
-                            } else {
-                                term.scroll_display(Scroll::Delta(lines.round() as i32));
+            .on_scroll(cx.listener(|panel, event: &gpui_kit::ScrollEvent, _, cx| {
+                let lines = match event.delta {
+                    gpui_kit::ScrollDelta::Lines(delta) => delta.y,
+                    gpui_kit::ScrollDelta::Pixels(delta) => delta.y / panel.cell_height,
+                };
+                if let Some(runtime) = &panel.runtime {
+                    runtime.with_term(|term| {
+                        if term.mode().contains(TermMode::ALT_SCREEN)
+                            && term.mode().contains(TermMode::ALTERNATE_SCROLL)
+                        {
+                            let key = if lines > 0. { b"\x1b[A" } else { b"\x1b[B" };
+                            for _ in 0..lines.abs().ceil().min(20.) as usize {
+                                let _ = runtime.write(key.to_vec());
                             }
-                        });
-                    }
-                    cx.stop_propagation();
-                    cx.notify();
-                }),
-            )
+                        } else {
+                            term.scroll_display(Scroll::Delta(lines.round() as i32));
+                        }
+                    });
+                }
+                cx.stop_propagation();
+                cx.notify();
+            }))
             .child(
                 div()
                     .flex_1()

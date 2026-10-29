@@ -95,7 +95,7 @@ fn expanded_skill_production_request_preserves_remaining_full_document_traversal
         let visits = block_render_visits();
         for _ in 0..20 {
             let viewport = cx.update(|window, _| window.find("skill-traversal-viewport").bounds());
-            cx.simulate_event(gpui_kit::ScrollWheelEvent {
+            cx.simulate_event(gpui_kit::ScrollEvent {
                 position: viewport.center(),
                 delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-24.))),
                 ..Default::default()

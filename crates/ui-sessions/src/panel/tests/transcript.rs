@@ -164,7 +164,7 @@ fn theme(appearance: crate::theme::AppearancePreference, cx: &mut VisualTestCont
 
 fn wheel(panel: &Entity<SessionPanel>, delta: f32, cx: &mut VisualTestContext) {
     let viewport = panel.read_with(cx, |p, cx| p.transcript.scroller.read(cx).viewport_bounds());
-    cx.simulate_event(gpui_kit::ScrollWheelEvent {
+    cx.simulate_event(gpui_kit::ScrollEvent {
         position: viewport.center(),
         delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
             gpui_kit::px(0.),
@@ -310,7 +310,7 @@ fn wheel_motion_keeps_virtualized_work_bounded(cx: &mut TestAppContext) {
     cx.update(|window, cx| {
         for _ in 0..20 {
             window.dispatch_event(
-                gpui_kit::PlatformInput::ScrollWheel(gpui_kit::ScrollWheelEvent {
+                gpui_kit::PlatformInput::Scroll(gpui_kit::ScrollEvent {
                     position: viewport.center(),
                     delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
                         gpui_kit::px(0.),

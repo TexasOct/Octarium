@@ -900,7 +900,7 @@ fn root_read_route_preserves_disclosure_and_wheel_pause_across_theme(cx: &mut Te
     let viewport = panel.read_with(cx, |panel, cx| {
         panel.transcript.scroller.read(cx).viewport_bounds()
     });
-    cx.simulate_event(gpui_kit::ScrollWheelEvent {
+    cx.simulate_event(gpui_kit::ScrollEvent {
         position: viewport.center(),
         delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(800.))),
         ..Default::default()

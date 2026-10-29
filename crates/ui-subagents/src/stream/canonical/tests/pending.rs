@@ -52,7 +52,7 @@ fn child_visible_pending_pair_converges_and_wheel_rearms_pairing(cx: &mut TestAp
         let viewport = owner.read_with(cx, |view, cx| {
             view.transcript.scroller.read(cx).viewport_bounds()
         });
-        cx.simulate_event(gpui_kit::ScrollWheelEvent {
+        cx.simulate_event(gpui_kit::ScrollEvent {
             position: viewport.center(),
             delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(100_000.))),
             ..Default::default()
@@ -124,7 +124,7 @@ fn child_visible_pending_pair_converges_and_wheel_rearms_pairing(cx: &mut TestAp
     let viewport = owner.read_with(cx, |view, cx| {
         view.transcript.scroller.read(cx).viewport_bounds()
     });
-    cx.simulate_event(gpui_kit::ScrollWheelEvent {
+    cx.simulate_event(gpui_kit::ScrollEvent {
         position: viewport.center(),
         delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-1200.))),
         ..Default::default()

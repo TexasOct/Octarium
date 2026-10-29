@@ -54,7 +54,9 @@ struct Definition {
     mac: &'static [&'static str],
     other: &'static [&'static str],
     context: Option<&'static str>,
-    binding: fn(&str, Option<&str>) -> KeyBinding,
+    /// GPUI 0.3.10 requires static keystroke sources; `KeyBinding::load` handles
+    /// dynamic strings, which this policy never needs.
+    binding: fn(&'static str, Option<&str>) -> KeyBinding,
 }
 
 const DEFINITIONS: &[Definition] = &[

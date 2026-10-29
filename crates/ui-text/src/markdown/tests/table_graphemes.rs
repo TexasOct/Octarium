@@ -46,7 +46,7 @@ fn verify_source(
             draw(cx);
             let position = cx.update(|window, _| window.find("document-a").bounds().center());
             cx.simulate_mouse_move(position, None, gpui_kit::Modifiers::default());
-            cx.simulate_event(gpui_kit::ScrollWheelEvent {
+            cx.simulate_event(gpui_kit::ScrollEvent {
                 position,
                 delta: gpui_kit::ScrollDelta::Pixels(point(px(-100_000.), px(0.))),
                 touch_phase: gpui_kit::TouchPhase::Moved,

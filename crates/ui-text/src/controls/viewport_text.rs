@@ -150,7 +150,7 @@ fn setup<'a>(
 }
 fn wheel(cx: &mut VisualTestContext, delta: f32) {
     let clip = bounds(cx, "viewport-text-clip");
-    cx.simulate_event(gpui_kit::ScrollWheelEvent {
+    cx.simulate_event(gpui_kit::ScrollEvent {
         position: clip.center(),
         delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(delta))),
         ..Default::default()

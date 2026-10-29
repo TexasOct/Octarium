@@ -337,7 +337,7 @@ fn stable_wheel_frames_reuse_the_retained_composition(cx: &mut TestAppContext) {
     let viewport = stream_viewport(&panel, cx);
 
     for _ in 0..24 {
-        cx.simulate_event(gpui_kit::ScrollWheelEvent {
+        cx.simulate_event(gpui_kit::ScrollEvent {
             position: viewport.center(),
             delta: ScrollDelta::Pixels(point(px(0.), px(40.))),
             ..Default::default()

@@ -379,7 +379,7 @@ fn task_copies_exact_source_and_retains_state_across_rehosting(cx: &mut TestAppC
         )
     });
     let viewport = cx.update(|window, _| window.find("sa-inspector").bounds());
-    cx.simulate_event(gpui_kit::ScrollWheelEvent {
+    cx.simulate_event(gpui_kit::ScrollEvent {
         position: viewport.center(),
         delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
             gpui_kit::px(0.),

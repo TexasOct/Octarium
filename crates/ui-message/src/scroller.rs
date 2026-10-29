@@ -455,7 +455,7 @@ fn render_view(
                 move |_, hitbox, window, _| {
                     let wheel_state = wheel_state.clone();
                     window.on_mouse_event(
-                        move |event: &gpui_kit::ScrollWheelEvent, phase, window, cx| {
+                        move |event: &gpui_kit::ScrollEvent, phase, window, cx| {
                             if phase.capture()
                                 && hitbox.should_handle_scroll(window)
                                 && event.delta.pixel_delta(window.line_height()).y != px(0.)

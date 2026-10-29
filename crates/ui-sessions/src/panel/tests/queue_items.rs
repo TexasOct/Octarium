@@ -11,7 +11,7 @@ use crate::{
 
 #[gpui_kit::test]
 fn many_cards_scroll_without_displacing_editor_send_or_stop(cx: &mut TestAppContext) {
-    use gpui_kit::{ScrollDelta, ScrollWheelEvent, point, px, size};
+    use gpui_kit::{ScrollDelta, ScrollEvent, point, px, size};
     let (mut presentation_source, resource, panel, cx) = setup_source(cx, 0);
     cx.simulate_resize(size(px(1000.), px(520.)));
     let actions = Rc::new(RefCell::new(Vec::new()));
@@ -82,7 +82,7 @@ fn many_cards_scroll_without_displacing_editor_send_or_stop(cx: &mut TestAppCont
         )
     });
     for _ in 0..8 {
-        cx.simulate_event(ScrollWheelEvent {
+        cx.simulate_event(ScrollEvent {
             position: queue.center(),
             delta: ScrollDelta::Pixels(point(px(0.), px(-180.))),
             ..Default::default()

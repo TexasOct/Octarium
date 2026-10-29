@@ -110,7 +110,7 @@ fn setup_with_source<'a>(
     // Use the actual outer stream's wheel input to bring its beginning into view.
     for _ in 0..4 {
         let viewport = viewport(&panel, cx);
-        cx.simulate_event(gpui_kit::ScrollWheelEvent {
+        cx.simulate_event(gpui_kit::ScrollEvent {
             position: viewport.center(),
             delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(1_000_000.))),
             ..Default::default()
@@ -185,7 +185,7 @@ fn prepared_provider_documents_render_exact_plain_and_skill_sources_through_whee
         });
         for _ in 0..30 {
             let bounds = viewport(&panel, visual);
-            visual.simulate_event(gpui_kit::ScrollWheelEvent {
+            visual.simulate_event(gpui_kit::ScrollEvent {
                 position: bounds.center(),
                 delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-24.))),
                 ..Default::default()
@@ -214,7 +214,7 @@ fn prepared_provider_documents_render_exact_plain_and_skill_sources_through_whee
         assert_eq!(retained.source().as_ref(), body);
         for _ in 0..4 {
             let bounds = viewport(&panel, visual);
-            visual.simulate_event(gpui_kit::ScrollWheelEvent {
+            visual.simulate_event(gpui_kit::ScrollEvent {
                 position: bounds.center(),
                 delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(1_000_000.))),
                 ..Default::default()
@@ -527,7 +527,7 @@ fn desktop_full_selection_survives_outer_scroll_and_reflow_then_returns_to_range
         "resize must reflow complete Output: wide={wide:?}, narrow={narrow:?}"
     );
     let visible = viewport(&panel, cx);
-    cx.simulate_event(gpui_kit::ScrollWheelEvent {
+    cx.simulate_event(gpui_kit::ScrollEvent {
         position: visible.center(),
         delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-120.))),
         ..Default::default()

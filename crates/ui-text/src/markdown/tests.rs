@@ -715,11 +715,12 @@ fn production_resize_keeps_text_contained_and_table_scroll_preserves_source(
             None,
             gpui_kit::Modifiers::default(),
         );
-        cx.simulate_event(gpui_kit::ScrollWheelEvent {
+        cx.simulate_event(gpui_kit::ScrollEvent {
             position: point(px(width / 2.), px(10.)),
             delta: gpui_kit::ScrollDelta::Pixels(point(px(-240.), px(0.))),
             modifiers: gpui_kit::Modifiers::default(),
             touch_phase: gpui_kit::TouchPhase::Moved,
+            source: gpui_kit::ScrollSource::Pointer,
         });
         draw(cx);
         let after = cx.update(|window, _| {
@@ -801,7 +802,7 @@ fn production_table_last_column_is_reachable_by_horizontal_wheel(cx: &mut TestAp
             );
             let position = cx.update(|window, _| window.find("document-a").bounds().center());
             cx.simulate_mouse_move(position, None, gpui_kit::Modifiers::default());
-            cx.simulate_event(gpui_kit::ScrollWheelEvent {
+            cx.simulate_event(gpui_kit::ScrollEvent {
                 position,
                 delta: gpui_kit::ScrollDelta::Pixels(point(px(-100_000.), px(0.))),
                 touch_phase: gpui_kit::TouchPhase::Moved,
@@ -856,7 +857,7 @@ fn production_mixed_table_keeps_its_short_code_column_reachable(cx: &mut TestApp
             draw(cx);
             let position = cx.update(|window, _| window.find("document-a").bounds().center());
             cx.simulate_mouse_move(position, None, gpui_kit::Modifiers::default());
-            cx.simulate_event(gpui_kit::ScrollWheelEvent {
+            cx.simulate_event(gpui_kit::ScrollEvent {
                 position,
                 delta: gpui_kit::ScrollDelta::Pixels(point(px(-100_000.), px(0.))),
                 touch_phase: gpui_kit::TouchPhase::Moved,
