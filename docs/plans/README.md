@@ -69,7 +69,7 @@ AC1–AC9、其余语义适配、通用 command/skill 排队及 OS／selected-pr
 | 可扩展信息正文与 Pi 协议适配 | 进行中；现按用户要求归档，已交付切片与未完成验收分别保留 | — | [归档说明](../../.archive/10-15-extensible-information-bodies/archive-note.md) · [需求](../../.archive/10-15-extensible-information-bodies/prd.md) · [实施记录](../../.archive/10-15-extensible-information-bodies/native-implementation.md) |
 | 简化子代理详情并打开子 Stream | 进行中 | — | [需求](10-16-subagent-stream-window/prd.md) |
 | 主会话停滞、连续 aborted 与运行中消息可见性 | 规划中；现按用户要求行政归档，未判定修复或验收通过 | — | [归档需求](../../.archive/10-17-session-abort-message-visibility/prd.md) |
-
-| Agent 通用流程与适配器抽象 | 集成已实现并完成局部验证；全 workspace 与 lifecycle pull API 清理待最终关口 | — | [需求](10-29-agent-adapter/prd.md) · [设计](10-29-agent-adapter/design.md) · [实施](10-29-agent-adapter/implement.md) |
+| Agent 通用流程与适配器抽象 | 已实现并通过完整工作区验证；真实 provider/native 验收独立保留 | — | [需求](10-29-agent-adapter/prd.md) · [设计](10-29-agent-adapter/design.md) · [实施](10-29-agent-adapter/implement.md) · [验证](10-29-agent-adapter/verification.md) |
+| Subagent attempt 历史隔离与 stream 诊断恢复 | 已适配中性 agent 接口并通过集成验证 | Agent 通用流程 | [修复与集成记录](10-29-subagent-attempt-stream-fix.md) |
 
 主会话 aborted 问题在迁移时只有需求文档，其余任务的文档完整度以各目录为准。

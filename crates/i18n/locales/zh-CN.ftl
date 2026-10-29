@@ -401,6 +401,7 @@ subagents-last-known = 上次状态
 subagents-partial-coverage = 此视图可能缺少部分运行。
 subagents-history-unavailable = 无法保存或恢复运行历史。
 subagents-truncated = 扩展已截断此内容。
+subagents-transcript-loss = 部分实时内容超出显示上限，尚未从已保存的历史中恢复。
 subagents-unavailable = 检查不可用：{ $reason }
 subagents-omitted = 快照有数量限制：省略了 { $runs } 个运行、{ $children } 个子节点。可见节点不能代表总进度。
 subagents-dock = 在 Dock 中打开

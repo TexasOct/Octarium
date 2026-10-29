@@ -147,6 +147,7 @@ fn actual_native_append_atomic_replace_partial_tail_final_commit_and_cleanup() {
         &workspace,
         &path,
         &session,
+        None,
     )
     .unwrap();
     watch.finish_read();
@@ -166,7 +167,8 @@ fn actual_native_append_atomic_replace_partial_tail_final_commit_and_cleanup() {
             dir.path(),
             &workspace,
             &path,
-            &session
+            &session,
+            None,
         )
         .is_err()
     );
@@ -186,6 +188,7 @@ fn actual_native_append_atomic_replace_partial_tail_final_commit_and_cleanup() {
             &workspace,
             &path,
             &session,
+            None,
         )
         .unwrap();
         watch.finish_read();
@@ -211,6 +214,7 @@ fn actual_native_append_atomic_replace_partial_tail_final_commit_and_cleanup() {
         &workspace,
         &path,
         &session,
+        Some("m1"),
     )
     .unwrap();
     watch.finish_read();

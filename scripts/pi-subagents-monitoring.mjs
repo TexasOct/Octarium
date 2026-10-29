@@ -252,18 +252,25 @@ export function monitoringQuery(request, options, readHistory) {
     entries: [], truncated: { earlier: true, oversizedRecords: 0, malformedRecords: 0, partialRecords: 0 },
   };
   if (history && history.sessionId !== capture.sessionId) history = undefined;
+  if (capture.sessionFile && capture.executionLeafId) {
+    history ??= { version: 1, sessionId: capture.sessionId, sessionFile: capture.sessionFile,
+      leafId: null, entries: [], truncated: { earlier: true, oversizedRecords: 0, malformedRecords: 0, partialRecords: 0 } };
+    history.executionLeafId = capture.executionLeafId;
+  }
   const messages = capture.messages.slice(-MAX_MESSAGES).map(({ key: _key, canonicalId: _canonicalId, blockOffset: _blockOffset, messageKey: _messageKey, ...message }) => message);
   const reply = { version: 1, requestId: request.requestId, target: request.params.target, revision: hub.revision,
     kind: 'agent', label: capture.label, status: capture.state, ...(history ? { history } : {}),
+    ...(capture.executionError ? { executionError: capture.executionError } : {}),
     ...(capture.task ? { task: capture.task } : {}), messages,
     stream: { attempt: capture.attempt, sequence: capture.sequence, sessionId: capture.sessionId,
       ...(capture.committedThrough ? { committedThrough: capture.committedThrough } : {}),
       ...(capture.taskEntryId ? { taskEntryId: capture.taskEntryId } : {}),
       ...(capture.taskMessageKey ? { taskMessageKey: capture.taskMessageKey } : {}),
-      ...(capture.metadata ? { metadata: capture.metadata } : {}), messages: capture.messages.slice() },
+      ...(capture.metadata ? { metadata: capture.metadata } : {}),
+      ...(capture.contentLoss ? { contentLoss: capture.contentLoss } : {}), messages: capture.messages.slice() },
     fields: { task: capture.task ? 'available' : 'absent', transcript: 'available', output: 'absent' },
     truncated: { task: false, messages: capture.omitted ?? 0, finalOutput: false, transcript: !!capture.omitted },
-    ...(run.error || hub.error || capture.contentTruncated ? { fieldErrors: { transcript: text(run.error ?? hub.error ?? "Live content exceeded its 128-KiB projection bound; only bounded evidence is available until canonical history commits.", 1900) } } : {}) };
+    ...(run.error || hub.error || (capture.contentTruncated && !capture.contentLoss) ? { fieldErrors: { transcript: text(run.error ?? hub.error ?? "Live content exceeded its 128-KiB projection bound; only bounded evidence is available until canonical history commits.", 1900) } } : {}) };
   const oversized = () => Buffer.byteLength(JSON.stringify(reply)) > MAX_DETAIL;
   // The compatibility list duplicates stream content. Drop it first, not the
   // current live message; canonical history still hydrates from its exact file.
@@ -294,6 +301,11 @@ function validateRemote(value, descriptor, run) {
     if (capture.committedThrough !== undefined && !token(capture.committedThrough)) throw new Error('Invalid commit watermark');
     if (capture.currentTool !== undefined && (typeof capture.currentTool !== 'string' || capture.currentTool.length > 96)) throw new Error('Invalid current tool');
     if (capture.contentTruncated !== undefined && typeof capture.contentTruncated !== 'boolean') throw new Error('Invalid content truncation');
+    if (capture.executionLeafId !== undefined && !token(capture.executionLeafId)) throw new Error('Invalid execution history boundary');
+    if (capture.executionError !== undefined && (typeof capture.executionError !== 'string' || Buffer.byteLength(capture.executionError) > 1900)) throw new Error('Invalid execution error');
+    if (capture.contentLoss !== undefined && (!Array.isArray(capture.contentLoss.canonicalIds) || capture.contentLoss.canonicalIds.length > 200
+        || capture.contentLoss.canonicalIds.some(id => !token(id)) || new Set(capture.contentLoss.canonicalIds).size !== capture.contentLoss.canonicalIds.length
+        || typeof capture.contentLoss.unidentified !== 'boolean')) throw new Error('Invalid content loss evidence');
     if (capture.taskEntryId !== undefined && !token(capture.taskEntryId)) throw new Error('Invalid task entry identity');
     if (capture.taskMessageKey !== undefined && !token(capture.taskMessageKey)) throw new Error('Invalid task message identity');
     if (capture.metadata !== undefined) {
@@ -474,13 +486,25 @@ function createMonitoringCaptureImpl(meta, session) {
   const capture = { attempt, nodeId: `${transport?.descriptor.attempt ?? hub.epoch}:${attempt}`,
     index: meta.index ?? 0,
     sessionId: session.sessionId, ...(session.sessionFile ? { sessionFile: session.sessionFile } : {}),
-    sequence: 0, label: text(meta.label, 160), task: text(meta.task, 2000), state: 'running', startedAt, updatedAt: startedAt, messages: [], omitted: 0 };
+    sequence: 0, label: text(meta.label, 160), task: text(meta.task, 2000), state: 'running', startedAt, updatedAt: startedAt, messages: [], omitted: 0,
+    contentLoss: { canonicalIds: [], unidentified: false } };
   run.captures.set(capture.nodeId, capture);
-  let nextKey = 0, ended = false;
+  let nextKey = 0, ended = false, lastEnd, pendingFinal;
   const messageObjects = new WeakMap(), activeMessages = new Map();
-  const touch = terminal => {
-    if (session.sessionFile) capture.sessionFile = session.sessionFile;
-    const metadata = session.monitorMetadata?.();
+  // A bounded loss ledger survives projection eviction. Only actual commit IDs
+  // let the consumer retire losses against its adopted canonical ancestry.
+  const losses = new Map(); let unknownLoss = false;
+  const loss = (key, truncated, canonicalId) => {
+    if (truncated) {
+      if (losses.size < 200 || losses.has(key)) losses.set(key, canonicalId);
+      else unknownLoss = true;
+    } else losses.delete(key);
+    capture.contentLoss = { canonicalIds: [...new Set([...losses.values()].filter(Boolean))],
+      unidentified: unknownLoss || [...losses.values()].some(id => !id) };
+  };
+  const touch = (terminal, refreshMetadata = true) => {
+    if (refreshMetadata && session.sessionFile) capture.sessionFile = session.sessionFile;
+    const metadata = refreshMetadata ? session.monitorMetadata?.() : undefined;
     if (metadata) capture.metadata = {
       ...(token(metadata.model) ? { model: metadata.model } : {}),
       ...(token(metadata.provider) ? { provider: metadata.provider } : {}),
@@ -502,12 +526,12 @@ function createMonitoringCaptureImpl(meta, session) {
     const role = text(message.role ?? 'assistant', 32), parts = typeof message.content === 'string' ? [{ type: 'text', text: message.content }] : message.content ?? [];
     const envelope = (content, kind, index, toolCallId, name, value) => {
       const contentFits = Buffer.byteLength(JSON.stringify(content)) <= MAX_CONTENT;
-      if (!contentFits || Buffer.byteLength(String(value ?? '')) > MAX_CONTENT) capture.contentTruncated = true;
+      const textFits = Buffer.byteLength(String(value ?? '')) <= MAX_CONTENT;
       // Keep the actual envelope metadata, but only this block's content. The
       // UI rejoins blocks using the explicit messageKey/offset, not text.
       const raw = role === 'toolResult' || typeof message.content === 'string' ? message : { ...message, content };
       const rawFits = Buffer.byteLength(JSON.stringify(raw)) <= MAX_CONTENT;
-      if (!rawFits) capture.contentTruncated = true;
+      loss(`${key}:${index}`, !contentFits || !textFits || !rawFits);
       return { key: `${key}:${index}`, messageKey: key, blockOffset: index, role, kind, text: text(value, MAX_CONTENT),
         ...(rawFits ? { rawMessage: structuredClone(raw) } : {}),
         ...(token(toolCallId) ? { toolCallId } : {}), ...(contentFits ? { content } : {}),
@@ -531,13 +555,23 @@ function createMonitoringCaptureImpl(meta, session) {
           : part.type === 'thinking' ? part.thinking : part.type === 'text' ? part.text : JSON.stringify(part));
     });
   };
-  const commit = (message, projections) => {
+  const commit = (message, projections, slot) => {
     const identity = session.monitorCommit?.(message);
     if (identity?.canonicalId && token(identity.canonicalId)) {
-      for (const projection of projections) projection.canonicalId = identity.canonicalId;
+      for (const projection of projections) {
+        projection.canonicalId = identity.canonicalId;
+        if (losses.has(projection.key)) loss(projection.key, true, identity.canonicalId);
+      }
       capture.committedThrough = identity.committedThrough;
+      slot.canonicalId = identity.canonicalId;
+      // Only the last observed message whose persistence was still pending at
+      // finish can extend that boundary, using its own ID, not today's cursor.
+      // A successor may already have advanced a shared SessionManager by now.
+      if (ended && pendingFinal === slot) capture.executionLeafId = identity.canonicalId;
       if (message.role === 'user' && !capture.taskEntryId) capture.taskEntryId = identity.canonicalId;
-      touch();
+      // A queued identity reconciliation after finish must flush synchronously:
+      // the detached runner can exit before its unref'ed coalescing timer runs.
+      touch(ended, !ended);
     }
   };
   touch();
@@ -545,7 +579,8 @@ function createMonitoringCaptureImpl(meta, session) {
     if (ended) return;
     if (['message_start', 'message_update', 'message_end'].includes(event.type) && event.message) {
       const message = event.message;
-      if (message.role === 'toolResult' && message.toolCallId) capture.messages = capture.messages.filter(part => part.key !== `tool-${message.toolCallId}`);
+      const toolLoss = message.role === 'toolResult' && message.toolCallId ? `tool-${message.toolCallId}` : undefined;
+      if (toolLoss) capture.messages = capture.messages.filter(part => part.key !== toolLoss);
       // Pi may publish a new message snapshot on update. Object identity wins;
       // an active role slot bridges those snapshots without replacing an
       // interleaved assistant when a user steer or tool result starts/ends.
@@ -554,11 +589,21 @@ function createMonitoringCaptureImpl(meta, session) {
       if (slot?.ended) return;
       if (!slot && event.type !== 'message_start') slot = activeMessages.get(activeKey);
       if (!slot) slot = { key: `message-${++nextKey}`, projections: [] };
+      // Preserve omitted original tool-event metadata until its real result
+      // record is committed; a bounded preview alone is not recovery.
+      if (toolLoss && losses.has(toolLoss)) {
+        loss(`${slot.key}:0`, true, losses.get(toolLoss));
+        loss(toolLoss, false);
+        slot.toolLoss = true;
+      }
       messageObjects.set(message, slot);
       if (message.role === 'user' && !capture.taskMessageKey) capture.taskMessageKey = slot.key;
       if (event.type !== 'message_end') activeMessages.set(activeKey, slot);
       const projections = project(message, slot.key, event.type === 'message_end' ? 'complete' : 'streaming');
+      if (slot.toolLoss) loss(`${slot.key}:0`, true);
       const keys = new Set(slot.projections.map(part => part.key));
+      const projectedKeys = new Set(projections.map(part => part.key));
+      for (const key of keys) if (!projectedKeys.has(key)) loss(key, false);
       const position = capture.messages.findIndex(part => keys.has(part.key));
       capture.messages = capture.messages.filter(part => !keys.has(part.key));
       if (position < 0) for (const part of projections) append(part);
@@ -569,14 +614,16 @@ function createMonitoringCaptureImpl(meta, session) {
       slot.projections = projections;
       if (event.type === 'message_end') {
         slot.ended = true;
+        lastEnd = { slot, message };
         if (activeMessages.get(activeKey) === slot) activeMessages.delete(activeKey);
         queueMicrotask(() => {
-          try { commit(message, projections); }
+          try { commit(message, projections, slot); }
           catch (error) { monitoringFailure(meta.ownerSessionUuid, error); }
           finally {
             // SessionManager retains completed message objects. WeakMap values
             // must not retain every evicted projection for that whole lifetime.
             slot.projections = [];
+            if (lastEnd?.slot === slot) lastEnd = undefined;
           }
         });
       }
@@ -588,20 +635,31 @@ function createMonitoringCaptureImpl(meta, session) {
       const result = event.result ?? event.partialResult;
       if (event.type !== 'tool_execution_start') {
         if (Buffer.byteLength(JSON.stringify(event)) <= MAX_CONTENT) part.toolEvent = structuredClone(event);
-        else { delete part.toolEvent; capture.contentTruncated = true; }
+        else delete part.toolEvent;
       }
       if (result?.content) {
         part.text = text(result.content.filter(item => item.type === 'text').map(item => item.text).join('\n'), MAX_CONTENT);
         if (Buffer.byteLength(JSON.stringify(result.content)) <= MAX_CONTENT) part.content = structuredClone(result.content);
-        else { delete part.content; capture.contentTruncated = true; }
+        else delete part.content;
       }
+      if (event.type !== 'tool_execution_start') loss(key, !part.toolEvent || (!!result?.content && !part.content));
       part.phase = event.type === 'tool_execution_end' ? 'complete' : 'streaming';
       if (typeof event.isError === 'boolean') part.isError = event.isError;
       capture.currentTool = part.phase === 'complete' ? undefined : part.name;
       // Keep final tool output until its toolResult message_end replaces it.
       touch();
     }
-  }, finish(state = 'complete') { if (ended) return; ended = true; capture.state = state; touch(true); } };
+  }, finish(state = 'complete', error) {
+    if (ended) return;
+    ended = true; capture.state = state;
+    const leaf = session.monitorLeaf?.();
+    if (token(leaf)) capture.executionLeafId = leaf;
+    if (lastEnd && !lastEnd.slot.canonicalId && !token(session.monitorCommit?.(lastEnd.message)?.canonicalId)) {
+      pendingFinal = lastEnd.slot;
+    }
+    if (state === 'failed' && error) capture.executionError = text(error, 1900);
+    touch(true);
+  } };
 }
 
 // Observation must never change execution settlement, even for malformed events
@@ -625,6 +683,6 @@ export function createMonitoringCapture(meta, session) {
   catch (error) { monitoringFailure(meta.ownerSessionUuid, error); }
   return {
     event(event) { try { capture?.event(event); } catch (error) { monitoringFailure(meta.ownerSessionUuid, error); } },
-    finish(state) { try { capture?.finish(state); } catch (error) { monitoringFailure(meta.ownerSessionUuid, error); } },
+    finish(state, error) { try { capture?.finish(state, error); } catch (failure) { monitoringFailure(meta.ownerSessionUuid, failure); } },
   };
 }

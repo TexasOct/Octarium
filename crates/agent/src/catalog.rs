@@ -151,13 +151,18 @@ pub trait AgentCatalog: Send + Sync {
     }
     /// Decode a complete captured child transcript. Explicit locator and bytes
     /// come from the caller's verified capture; never re-open or migrate it.
+    /// `execution_leaf` selects an exact ancestry boundary, independent of the
+    /// current source tail. None preserves the implementation's default selection.
+    /// Implementations without boundary support must reject Some as Unsupported;
+    /// the boundary never grants source access or execution authority.
     fn read_child_history(
         &self,
         expected: &SessionId,
         native: &NativeSessionRef,
         bytes: &[u8],
+        execution_leaf: Option<&str>,
     ) -> Result<HistoryBatch, AgentCatalogError> {
-        let _ = (expected, native, bytes);
+        let _ = (expected, native, bytes, execution_leaf);
         Err(AgentCatalogError::Unsupported)
     }
     /// Adapt a retained file locator without inspecting it. Validation is deferred

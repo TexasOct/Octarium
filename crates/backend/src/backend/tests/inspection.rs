@@ -1466,6 +1466,258 @@ session_id: key.session.clone(),
 }
 
 #[test]
+fn observed_failed_attempt_does_not_follow_resumed_session_and_final_leaf_can_arrive_late() {
+    use std::io::Write;
+
+    use minipi_domain::session::subagents::observation::{ObservationEvent, ObservationInspection};
+    let mut h = harness();
+    let key = open_and_attach(&mut h, "attempt-history");
+    let target = seed_observation(&mut h, &key, "epoch");
+    let mut resumed_target = target.clone();
+    resumed_target.identity.run_id = "resumed exact run".into();
+    {
+        let snapshot = h
+            .worker
+            .state
+            .sessions
+            .get_mut(&key.session)
+            .unwrap()
+            .conversation_mut()
+            .subagent_observation
+            .snapshot
+            .as_mut()
+            .unwrap();
+        let mut resumed = snapshot.roots[0].clone();
+        resumed.identity = resumed_target.identity.clone();
+        snapshot.roots.push(resumed);
+    }
+    let path = h._dir.path().join("shared-attempts.jsonl");
+    let mut file = std::fs::File::create(&path).unwrap();
+    writeln!(
+        file,
+        "{}",
+        serde_json::json!({"type":"session","version":3,"id":"child","cwd":h.project_root})
+    )
+    .unwrap();
+    let record = |id: &str, parent: Option<&str>| serde_json::json!({"type":"message","id":id,"parentId":parent,"message":{"role":"assistant","content":id}});
+    writeln!(file, "{}", record("start-A", None)).unwrap();
+    let raw = serde_json::json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":"original","target":target,"revision":1,
+        "status":"failed","executionError":"Subagent timed out after 1800000ms.",
+        "fields":{"task":"absent","transcript":"available","output":"absent"},
+        "truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false},
+        "history":{"version":1,"sessionId":"child","sessionFile":path,"entries":[],"leafId":null,"executionLeafId":"final-A",
+            "truncated":{"earlier":true,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}}});
+    let inspection = ObservationInspection {
+        history: None,
+        source: raw.to_string(),
+        reply: serde_json::from_value(raw).unwrap(),
+    };
+    h.worker
+        .state
+        .sessions
+        .get_mut(&key.session)
+        .unwrap()
+        .conversation_mut()
+        .apply(crate::pi::protocol::PiEvent::Subagents(
+            SubagentEvent::Observation(ObservationEvent::Inspection(Some(Box::new(inspection)))),
+        ));
+    register_seeded_readers(&mut h, &key);
+    let refresh = |h: &mut Harness| {
+        let lease = h.worker.state.runtime.lease(&key.session).unwrap();
+        let request_id = h.worker.state.sessions[&key.session]
+            .conversation()
+            .subagent_observation
+            .inspections
+            .back()
+            .unwrap()
+            .reply
+            .request_id
+            .clone();
+        h.worker.withdraw_child_reader(&lease, &request_id);
+        let inspection = h
+            .worker
+            .state
+            .sessions
+            .get_mut(&key.session)
+            .unwrap()
+            .conversation_mut()
+            .subagent_observation
+            .inspections
+            .back_mut()
+            .unwrap();
+        inspection.reply.request_id.push_str("_refresh");
+        let mut source: serde_json::Value = serde_json::from_str(&inspection.source).unwrap();
+        source["requestId"] = serde_json::json!(inspection.reply.request_id);
+        inspection.source = source.to_string();
+        let request = crate::domain::session::subagents::SubagentInspectionRequest::Observation(
+            minipi_domain::session::subagents::observation::ObservationInspectRequest {
+                request_id: inspection.reply.request_id.clone(),
+                target: target.clone(),
+                limit: 100,
+            },
+        );
+        h.worker.register_child_reader(&lease, &request).unwrap();
+    };
+    let reconcile = |h: &mut Harness| {
+        let mut changed = Vec::new();
+        h.worker.tick_child_history(&mut changed);
+        loop {
+            let job = h.jobs.lock().unwrap().pop_front();
+            if let Some(job) = job {
+                job();
+            } else {
+                break;
+            }
+        }
+        h.worker.tick_child_history(&mut changed);
+    };
+    reconcile(&mut h);
+    assert!(
+        h.worker.state.sessions[&key.session]
+            .conversation()
+            .subagent_observation
+            .inspections
+            .back()
+            .unwrap()
+            .history
+            .is_none(),
+        "missing final leaf is not a partial success"
+    );
+    writeln!(file, "{}", record("final-A", Some("start-A"))).unwrap();
+    // A fresh correlated reader retries immediately; the native watcher remains
+    // independently covered by append/watch tests.
+    refresh(&mut h);
+    reconcile(&mut h);
+    let good = h.worker.state.sessions[&key.session]
+        .conversation()
+        .subagent_observation
+        .inspections
+        .back()
+        .unwrap()
+        .history
+        .clone()
+        .unwrap();
+    assert_eq!(good.leaf_id.as_deref(), Some("final-A"));
+    writeln!(file, "{}", record("resume-B", Some("final-A"))).unwrap();
+    refresh(&mut h);
+    reconcile(&mut h);
+    let original = h.worker.state.sessions[&key.session]
+        .conversation()
+        .subagent_observation
+        .inspections
+        .back()
+        .unwrap();
+    assert_eq!(original.history.as_ref(), Some(&good));
+    assert_eq!(
+        original.reply.status,
+        Some(minipi_domain::session::subagents::SubagentState::Failed)
+    );
+    assert!(
+        original
+            .reply
+            .execution_error
+            .as_ref()
+            .unwrap()
+            .contains("1800000ms")
+    );
+    // Both exact targets can observe the same physical file concurrently.
+    // Equal labels and a shared session do not join their attempt boundaries.
+    let mut resumed_raw: serde_json::Value = serde_json::from_str(&original.source).unwrap();
+    resumed_raw["requestId"] = serde_json::json!("resumed");
+    resumed_raw["target"] = serde_json::json!(resumed_target);
+    resumed_raw["status"] =
+        serde_json::json!(minipi_domain::session::subagents::SubagentState::Complete);
+    resumed_raw["executionError"] = serde_json::Value::Null;
+    resumed_raw["history"]["executionLeafId"] = serde_json::json!("resume-B");
+    h.worker
+        .state
+        .sessions
+        .get_mut(&key.session)
+        .unwrap()
+        .conversation_mut()
+        .subagent_observation
+        .inspections
+        .push_front(ObservationInspection {
+            history: None,
+            source: resumed_raw.to_string(),
+            reply: serde_json::from_value(resumed_raw).unwrap(),
+        });
+    register_seeded_readers(&mut h, &key);
+    reconcile(&mut h);
+    let inspections = &h.worker.state.sessions[&key.session]
+        .conversation()
+        .subagent_observation
+        .inspections;
+    let resumed = inspections.front().unwrap();
+    assert_eq!(resumed.reply.target, resumed_target);
+    assert_eq!(
+        resumed.history.as_ref().unwrap().leaf_id.as_deref(),
+        Some("resume-B")
+    );
+    assert_eq!(resumed.history.as_ref().unwrap().entries.len(), 3);
+    assert_eq!(inspections.back().unwrap().history.as_ref(), Some(&good));
+    // Withdraw/replacement may reuse last-good only for the exact boundary.
+    // A replacement requesting the later attempt must not inherit A while its
+    // own declared final commit is still missing.
+    {
+        let inspection = h
+            .worker
+            .state
+            .sessions
+            .get_mut(&key.session)
+            .unwrap()
+            .conversation_mut()
+            .subagent_observation
+            .inspections
+            .back_mut()
+            .unwrap();
+        inspection.history = None;
+        inspection.reply.history.as_mut().unwrap().execution_leaf_id = Some("final-B".into());
+        let mut raw: serde_json::Value = serde_json::from_str(&inspection.source).unwrap();
+        raw["history"]["executionLeafId"] = serde_json::json!("final-B");
+        inspection.source = raw.to_string();
+    }
+    refresh(&mut h);
+    reconcile(&mut h);
+    let waiting = h.worker.state.sessions[&key.session]
+        .conversation()
+        .subagent_observation
+        .inspections
+        .back()
+        .unwrap();
+    assert!(
+        waiting.history.is_none(),
+        "different boundary cannot inherit A's retained batch"
+    );
+    assert!(
+        waiting
+            .reply
+            .history
+            .as_ref()
+            .unwrap()
+            .error
+            .as_ref()
+            .unwrap()
+            .contains("Missing Pi session ancestor")
+    );
+    writeln!(file, "{}", record("final-B", Some("resume-B"))).unwrap();
+    refresh(&mut h);
+    reconcile(&mut h);
+    let resumed = h.worker.state.sessions[&key.session]
+        .conversation()
+        .subagent_observation
+        .inspections
+        .back()
+        .unwrap()
+        .history
+        .as_ref()
+        .unwrap();
+    assert_eq!(resumed.leaf_id.as_deref(), Some("final-B"));
+    assert_eq!(resumed.entries.len(), 4);
+    assert_eq!(good.entries.len(), 2, "A's frozen capture remains isolated");
+}
+
+#[test]
 fn legacy_full_history_refresh_retains_success_and_rejects_foreign_identity() {
     use std::io::Write;
 

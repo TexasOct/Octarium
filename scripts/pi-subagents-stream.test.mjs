@@ -59,6 +59,124 @@ test('automatic CHANGED observations preserve real tool IDs, thinking and commit
   off(); f.monitor.dispose();
 });
 
+test('finished attempts pin their own leaf when a resumed child reuses the session', async () => {
+  const f = fixture(), child = session();
+  child.sessionFile = '/tmp/exact-shared-session.jsonl';
+  let leaf = 'original-final';
+  child.monitorLeaf = () => leaf;
+  const first = api.createMonitoringCapture({ ownerSessionUuid: f.owner, runId: 'original', label: 'same' }, child);
+  first.finish('failed', 'Subagent timed out after 1800000ms.');
+  await delay(0);
+  const firstTarget = f.target(f.observe().roots[0]);
+  const resumed = api.createMonitoringCapture({ ownerSessionUuid: f.owner, runId: 'resumed', label: 'same' }, child);
+  leaf = 'resumed-final';
+  resumed.finish('complete');
+  await delay(0);
+  const original = f.inspect(firstTarget);
+  assert.equal(original.history.executionLeafId, 'original-final');
+  assert.equal(original.executionError, 'Subagent timed out after 1800000ms.');
+  assert.equal(original.status, 'failed');
+  const next = f.inspect(f.target(f.observe().roots.find(n => n.identity.runId === 'resumed')));
+  assert.equal(next.history.executionLeafId, 'resumed-final');
+  assert.equal(next.status, 'complete');
+  assert.equal(next.executionError, undefined);
+  f.monitor.dispose();
+});
+
+test('late identity callback cannot repin a finished attempt to a resumed session cursor', async () => {
+  const f=fixture(),child=session();
+  child.sessionFile='/tmp/shared-race-session.jsonl';
+  let leaf='before',identity,context=100;
+  child.monitorLeaf=()=>leaf;
+  child.monitorCommit=()=>identity;
+  child.monitorMetadata=()=>({contextTokens:context});
+  const capture=api.createMonitoringCapture({ownerSessionUuid:f.owner,runId:'race-A',label:'same'},child);
+  const message={role:'assistant',content:[{type:'text',text:'final A'}]};
+  capture.event({type:'message_end',message});
+  leaf='final-A';identity={canonicalId:'final-A',committedThrough:leaf};
+  capture.finish('failed','timeout');
+  // Resume before the queued object-identity reconciliation runs.
+  leaf='resume-B';context=200;
+  identity={canonicalId:'final-A',committedThrough:leaf};
+  await delay(0);
+  const detail=f.inspect(f.target(f.observe().roots[0]));
+  assert.equal(detail.history.executionLeafId,'final-A');
+  assert.equal(detail.stream.messages[0].canonicalId,'final-A');
+  assert.equal(detail.stream.metadata.contextTokens,100);
+  f.monitor.dispose();
+});
+
+test('late persistence of the last actual message extends only to that record, not a later cursor', async () => {
+  const f=fixture(),child=session();
+  child.sessionFile='/tmp/shared-late-commit-session.jsonl';
+  let identity;
+  child.monitorLeaf=()=> 'before';
+  child.monitorCommit=()=>identity;
+  const capture=api.createMonitoringCapture({ownerSessionUuid:f.owner,runId:'late-A',label:'same'},child);
+  capture.event({type:'message_end',message:{role:'assistant',content:'A'}});
+  capture.finish();
+  identity={canonicalId:'final-A',committedThrough:'later-B'};
+  await delay(0);
+  assert.equal(f.inspect(f.target(f.observe().roots[0])).history.executionLeafId,'final-A');
+  f.monitor.dispose();
+});
+
+test('projection loss carries actual commit identity and repairs do not leave a sticky error', async () => {
+  const f = fixture(), child = session();
+  const capture = api.createMonitoringCapture({ ownerSessionUuid: f.owner, runId: 'loss', label: 'same' }, child);
+  child.subscribe(event => capture.event(event));
+  const read = () => f.inspect(f.target(f.observe().roots[0]));
+  const message = { role: 'assistant', content: [{ type: 'text', text: 'x'.repeat(128 * 1024 + 1) }] };
+  child.emit('message_update', message);
+  assert.equal(read().stream.contentLoss.unidentified, true);
+  child.emit('message_end', message);
+  await delay(0);
+  assert.deepEqual(read().stream.contentLoss, { canonicalIds: ['record-0'], unidentified: false });
+  assert.equal(read().fieldErrors, undefined, 'recoverable loss is not a permanent transcript error');
+  const repaired = { role: 'assistant', content: [{ type: 'text', text: 'x'.repeat(128 * 1024 + 1) }] };
+  child.emit('message_update', repaired);
+  repaired.content[0].text = 'bounded final';
+  child.emit('message_end', repaired);
+  await delay(0);
+  assert.deepEqual(read().stream.contentLoss, { canonicalIds: ['record-0'], unidentified: false });
+  // Retention must not erase an unresolved oversized message's identity.
+  for (let i = 0; i < 40; i++) child.emit('message_end', { role: 'user', content: `later ${i}` });
+  await delay(0);
+  assert.deepEqual(read().stream.contentLoss, { canonicalIds: ['record-0'], unidentified: false });
+  f.monitor.dispose();
+});
+
+test('tool envelope loss survives bounded result preview until actual result commitment', async () => {
+  const f=fixture(),child=session();
+  const capture=api.createMonitoringCapture({ownerSessionUuid:f.owner,runId:'tool-loss',label:'same'},child);
+  child.subscribe(event=>capture.event(event));
+  const read=()=>f.inspect(f.target(f.observe().roots[0])).stream.contentLoss;
+  capture.event({type:'tool_execution_end',toolCallId:'actual',toolName:'read',result:{content:[{type:'text',text:'small'}],details:{large:'x'.repeat(128*1024)}},isError:false});
+  assert.equal(read().unidentified,true);
+  const message={role:'toolResult',toolCallId:'actual',toolName:'read',content:[{type:'text',text:'small'}]};
+  child.emit('message_start',message);
+  assert.equal(read().unidentified,true,'preview does not recover original omitted details');
+  child.emit('message_end',message);
+  capture.finish();
+  await delay(0);
+  assert.deepEqual(read(),{canonicalIds:['record-0'],unidentified:false});
+  f.monitor.dispose();
+});
+
+test('content loss ledger stays bounded and overflow remains explicitly unknown', async () => {
+  const f=fixture(),child=session();
+  const capture=api.createMonitoringCapture({ownerSessionUuid:f.owner,runId:'loss-capacity',label:'same'},child);
+  child.subscribe(event=>capture.event(event));
+  for(let i=0;i<205;i++) {
+    child.emit('message_end',{role:'assistant',content:[{type:'text',text:'x'.repeat(128*1024+1)}]});
+    await delay(0);
+  }
+  const loss=f.inspect(f.target(f.observe().roots[0])).stream.contentLoss;
+  assert.equal(loss.canonicalIds.length,200);
+  assert.equal(loss.unidentified,true);
+  f.monitor.dispose();
+});
+
 test('bounded structured content reports loss and legacy never invents identity', () => {
   const f = fixture(), child = session();
   const capture = api.createMonitoringCapture({ ownerSessionUuid: f.owner, runId: 'bounded', label: 'same', task: 'task' }, child);
@@ -66,7 +184,7 @@ test('bounded structured content reports loss and legacy never invents identity'
   const reply = f.inspect(f.target(f.observe().roots[0]));
   assert.equal(reply.stream.messages[0].toolCallId, undefined);
   assert.equal(reply.stream.messages[0].content, undefined);
-  assert.match(reply.fieldErrors.transcript, /bound/);
+  assert.equal(reply.stream.contentLoss.unidentified, true);
   assert.ok(Buffer.byteLength(reply.stream.messages[0].text) <= 128 * 1024);
   f.monitor.dispose();
 });
@@ -110,7 +228,7 @@ test('mixed blocks and real argument buffer survive, oversized result is explici
   assert.equal(result.toolCallId, undefined);
   assert.equal(result.content, undefined);
   assert.ok(Buffer.byteLength(result.text) <= 128 * 1024);
-  assert.match(reply.fieldErrors.transcript, /bound/);
+  assert.equal(reply.stream.contentLoss.unidentified, true);
   f.monitor.dispose();
 });
 
@@ -173,7 +291,9 @@ test('detached observer publishes long structured content and final commit throu
       message.content[1].text='long text '.repeat(2000)+'latest';
       capture.event({type:'message_end',message});
       commit={canonicalId:'real-record',committedThrough:'real-record'};
-      queueMicrotask(()=>{capture.finish();process.disconnect();});
+      // Finish before commit's microtask: the final canonical IDs must still
+      // reach disk even when the process has no referenced handles afterward.
+      capture.finish();process.disconnect();
     });`;
   const proc = spawn(process.execPath, ['--input-type=module', '-e', script], {
     env: { ...process.env, MINIPI_SUBAGENTS_MONITOR: JSON.stringify(descriptor) }, stdio:['ignore','pipe','pipe','ipc'],

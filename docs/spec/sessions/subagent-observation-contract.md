@@ -48,9 +48,13 @@ child source locators alongside raw envelopes for Source/Copy. Those typed field
 are never deserialized from producer JSON. Backend does not reparse raw source to
 discover paths/capabilities; UI does not decode messages, tools or history records.
 Typed history IDs select active ancestry without consulting `EntryMeta.raw`.
-Complete contained captures use `AgentCatalog::read_child_history`; the existing
-reader registry, commit-boundary checks, native watch, retained cache and late
-result/withdrawal fences remain Backend responsibilities.
+Complete contained captures use `AgentCatalog::read_child_history`, including an
+optional exact ancestry boundary. Unsupported explicit boundaries are refused;
+None keeps the adapter's default selection. Pi validates the original native
+records before hydration and applies the same effective boundary to replay and
+recorded model/thinking selection. The existing reader registry, commit-boundary
+checks, native watch, retained cache and late result/withdrawal fences remain
+Backend responsibilities.
 
 The full read flow is producer → app bridge → Pi decode → backend resource →
 domain projection → existing service snapshot/event cursor → UI resource →
@@ -194,6 +198,22 @@ before the initial read; filter to the registered filename, survive atomic
 replacement and reject symlinks, replaced directories, foreign grants, regressed
 or reused sequences and overbound data. Capacity failure is observable.
 
+Current captures publish optional `stream.contentLoss` instead of a sticky
+transcript field error. Its bounded ledger contains at most 200 actual
+`canonicalIds` and an `unidentified` flag. Loss survives projection eviction;
+a bounded replacement may repair its own message slot, while omitted original
+tool-event metadata remains outstanding until the actual result commit. The UI
+clears identified loss only when the record is in the adopted active ancestry,
+not on terminal state, equal text, an advisory cursor or another branch. Ledger
+capacity overflow remains unidentified. Old producers' transcript field errors
+stay visible; monitoring and native history errors are independent.
+
+Optional `executionError` carries the bounded actual execution failure separately
+from monitoring errors. Current foreground captures settle after final result
+validation, not at the earlier promise resolution; detached captures use their
+final result. A queued canonical-ID callback after finish flushes immediately,
+so a runner exit cannot strand the receipt behind an unref'ed debounce timer.
+
 Actual foreground and detached child subscriptions capture `message_update` and
 tool progress. Diagnostic JSONL is not streaming truth. Event-started 40 ms
 coalescing bounds detached writes; terminal events flush immediately. Only an
@@ -275,10 +295,22 @@ again before adopting results. No runtime is started for history loading.
 The producer authorizes the path against its artifact roots; the native reader
 uses that exact path and never infers a filename from an agent label.
 
+Current observed attempts publish optional `history.executionLeafId`, captured
+from that child's SessionManager when its execution settles, including queued
+message commit reconciliation. This is distinct from the bounded wire tail's
+`leafId`. The native reader selects that declared final ancestry even if resume
+later appends to the same file. A not-yet-persisted declared leaf or incomplete
+ancestry is a read failure; the reader stays registered for the final commit.
+Run state and metadata remain attached to their exact attempt, never inferred
+from the shared filename. A successor has its own exact target and final leaf.
+Without this optional evidence (including historical adapters), retain existing
+follow-current history behavior; do not guess a terminal boundary by time or text.
+Existing runtimes need a fresh launch to adopt producer boundary support.
+
 Validated successful batches survive reader withdrawal in a separate cache,
 bounded to eight entries per owner and 256 globally. Replacement readers inherit
 only evidence matching the current runtime lease, exact typed target (including
-observed epoch), explicit path and child session identity. This preserves the
+observed epoch), explicit path, child session identity and execution leaf. This preserves the
 full conversation and Copy when the old watch is cancelled before a replacement
 reply or native read arrives. Missing, foreign-header or incomplete JSONL reads
 retain that last-good batch; nonempty JSONL must end at a newline commit boundary

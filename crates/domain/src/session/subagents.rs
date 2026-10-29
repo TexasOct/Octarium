@@ -247,6 +247,10 @@ pub struct ChildSessionHistory {
     pub version: u32,
     pub session_id: Option<String>,
     pub leaf_id: Option<String>,
+    /// Execution-owned final leaf. Unlike a bounded tail's leaf, this pins the
+    /// complete replay to this attempt even if a successor reuses the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution_leaf_id: Option<String>,
     /// Exact delegated task entry from a fresh child; not guessed in fork history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_entry_id: Option<String>,

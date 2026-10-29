@@ -1,7 +1,8 @@
 # Implementation: agent-neutral flow
 
-This records the integrated source and scoped verification. Full workspace,
-installed SDK/provider and native UI acceptance are separate final gates.
+This records the integrated source and verification. The combined agent-neutral
+refactor and attempt-stream repair passed the full workspace gate; installed
+provider and native UI acceptance remain separate. See [final verification](verification.md).
 
 | Scope | Status / source |
 | --- | --- |
@@ -16,7 +17,8 @@ installed SDK/provider and native UI acceptance are separate final gates.
 | Experimental pull API cleanup | Removed public next_batch/EventWaiter and readiness-only tests; bounded condition-variable backpressure, synchronized reap notification and enqueue wake remain |
 | Child capture validation rework | Pi validates original native records before lossy hydration; malformed captures retain last-good history; complete 3502-entry ancestry remains supported |
 | Deterministic local test fixtures | Idle/rebind jobs use controlled sequencing; Desktop native-menu keeps real owner/store/watchers with a neutral fake runtime, without external provider inference |
-| Full workspace / native acceptance | Pending parent final gate; no new adapter implemented |
+| Full workspace validation | Format, all-targets check, strict all-features Clippy, 2681 tests and 4 doctests passed; 3 existing native-evidence tests ignored |
+| Native/provider acceptance | No new agent adapter or real-model/compositor acceptance claimed |
 
 The non-Pi fake exercises registration -> actual Owner -> scoped ReservedRuntime,
 saved opaque opening, prompt, shared opaque conflict before adapter start,
@@ -65,3 +67,18 @@ remain.
 The prior P0/P2-only status and unverified future-protocol tables are superseded.
 Stop does not guarantee an Exited event, tool categories do not replace UI
 rendering, and static subagent support does not bypass fresh command discovery.
+
+## Final integration
+
+The [attempt-stream repair](../10-29-subagent-attempt-stream-fix.md) is adapted
+through the same neutral catalog and typed child evidence. Its optional exact
+execution leaf participates in captured reads and cache identity. Pi validates
+original native records before hydration at that leaf; Backend and UI do not
+regain Pi codec dependencies. Bounded-live Source/Copy preserves all normalized
+message blocks, including text after thinking, until canonical history arrives.
+
+The final gate also includes the deterministic publication/recovery fixture,
+real-watcher test scheduler configuration, and the exact syntax resource-table
+exception in the architecture guard. Production Busy semantics and rejection of
+ordinary implementation includes remain covered. Detailed results and manual
+acceptance limits are in [verification.md](verification.md).

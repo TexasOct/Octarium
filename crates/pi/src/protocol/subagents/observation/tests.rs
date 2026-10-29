@@ -62,6 +62,59 @@ fn stream_capture_decodes_exact_ids_and_rejects_unbounded_or_uncommitted_identit
     assert!(!matches!(decode(&legacy), SubagentEvent::Malformed { .. }));
 }
 
+#[test]
+fn execution_boundary_failure_and_recoverable_loss_are_optional_bounded_evidence() {
+    let mut value = json!({"kind":OBSERVATION_INSPECTION_KIND,"version":1,"requestId":"inspect",
+        "target":{"epoch":"epoch","ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"run","nodeId":"node"},
+        "revision":1,"executionError":"Subagent timed out after 1800000ms.",
+        "history":{"version":1,"sessionId":"child","leafId":null,"executionLeafId":"final-A","entries":[],
+            "truncated":{"earlier":true,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}},
+        "fields":{"task":"absent","transcript":"available","output":"absent"},
+        "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false},
+        "stream":{"attempt":"attempt","sequence":1,"sessionId":"child",
+            "contentLoss":{"canonicalIds":["actual-record"],"unidentified":false},"messages":[]}});
+    let decode = |v: &Value| {
+        decode_widget(&json!({"widgetKey":OBSERVATION_INSPECT_WIDGET_KEY,
+        "widgetLines":[format!("{OBSERVATION_INSPECT_WIDGET_PREFIX}{v}")]}))
+        .unwrap()
+    };
+    let SubagentEvent::Observation(ObservationEvent::Inspection(Some(inspection))) = decode(&value)
+    else {
+        panic!("new optional evidence decodes");
+    };
+    assert_eq!(
+        inspection
+            .reply
+            .history
+            .unwrap()
+            .execution_leaf_id
+            .as_deref(),
+        Some("final-A")
+    );
+    assert_eq!(
+        inspection.reply.execution_error.as_deref(),
+        Some("Subagent timed out after 1800000ms.")
+    );
+    value["stream"]["contentLoss"]["canonicalIds"] = json!(["same", "same"]);
+    assert!(matches!(decode(&value), SubagentEvent::Malformed { .. }));
+    value["stream"]["contentLoss"]["canonicalIds"] = json!([]);
+    value["history"]["executionLeafId"] = json!("");
+    assert!(matches!(decode(&value), SubagentEvent::Malformed { .. }));
+    value["history"]
+        .as_object_mut()
+        .unwrap()
+        .remove("executionLeafId");
+    value.as_object_mut().unwrap().remove("executionError");
+    value["stream"]
+        .as_object_mut()
+        .unwrap()
+        .remove("contentLoss");
+    assert!(
+        !matches!(decode(&value), SubagentEvent::Malformed { .. }),
+        "old producer remains readable"
+    );
+}
+
 // A receipt alone is not native provenance. Bind its exact bytes and the audited
 // producer, SDK, bridge and scripted fixture before decoding. The script/trace
 // still need independent review; self-reported consumed/liveness JSON is not

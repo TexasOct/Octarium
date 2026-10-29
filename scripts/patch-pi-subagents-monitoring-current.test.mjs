@@ -101,6 +101,21 @@ for(const path of ['src/runs/foreground/execution.js','bundle/chunk-UUP372DR.js'
     release();const completed=await result;assert.equal(completed.exitCode,0,JSON.stringify(completed));assert.equal(f.observe().roots[0].state,'complete');assert.equal(child.listener,undefined);
   }finally{release?.();f.monitor.dispose();}
  });
+ test(`current foreground publishes finalized failure rather than promise exit code: ${path}`, async () => {
+  const {runSync}=await load(path),f=fixture(),child=session();
+  child.prompt=async()=>child.emit('message_end',{role:'assistant',content:[],stopReason:'stop',usage:{input:0,output:0,cacheRead:0,cacheWrite:0,totalTokens:0,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}}});
+  try {
+    const result=await runSync(temp,[{name:'same',description:'',systemPrompt:'',tools:[]}],'same','task',{
+      runId:randomUUID(),parentSessionId:f.owner,cwd:temp,context:'fresh',artifactConfig:{enabled:false},
+      acceptance:{level:'none',reason:'scripted observer test'},childSessionFactory:{create:async()=>child},
+    });
+    assert.equal(result.exitCode,1,JSON.stringify(result));
+    const node=f.observe().roots[0],detail=f.inspect(f.target(node));
+    assert.equal(node.state,'failed');
+    assert.equal(detail.executionError,result.error);
+    assert.ok(detail.executionError.length>0);
+  } finally { f.monitor.dispose(); }
+ });
 }
 
 for(const path of ['src/runs/shared/child-session.js','bundle/chunk-F5DBXJ2G.js']){
@@ -113,6 +128,7 @@ for(const path of ['src/runs/shared/child-session.js','bundle/chunk-F5DBXJ2G.js'
   assert.deepEqual(wrapper.monitorMetadata(),{model:'actual-model',provider:'actual-provider',thinking:'xhigh',contextTokens:1234,contextWindow:100000});
   const monitorCommit=wrapper.monitorCommit;
   assert.equal(monitorCommit(message),undefined);const id=manager.appendMessage(message);assert.deepEqual(monitorCommit(message),{canonicalId:id,committedThrough:id});assert.equal(monitorCommit({...message}),undefined);
+  assert.equal(wrapper.monitorLeaf(),id);
  });
 }
 
@@ -157,6 +173,8 @@ test('current background runChildSession transports updates and final commit wit
   const {registerHostSdk}=await import(${JSON.stringify(support)});const sdk=registerHostSdk();
   const {runChildSession}=await import(${JSON.stringify(pathToFileURL(join(root,'src/runs/background/run-child-session.js')).href)});
   const child=(${session.toString()})();
+  child.sessionFile=${JSON.stringify(join(temp,'background-session.jsonl'))};
+  child.monitorLeaf=()=>child.messages.length ? 'record-0' : null;
   child.prompt=async()=>{const message={role:'assistant',content:[{type:'text',text:'current background '.repeat(1000)}],stopReason:'stop'};
    child.emit('message_start',message);child.emit('message_update',message);process.send('stream');
    await new Promise(resolve=>process.once('message',resolve));child.emit('message_end',message);};
@@ -170,6 +188,7 @@ test('current background runChildSession transports updates and final commit wit
   await new Promise((resolve,reject)=>proc.send('finish',error=>error?reject(error):resolve()));
   await wait(()=>phase?.done);assert.equal(phase.code,0,JSON.stringify(phase)+stderr);
   await wait(()=>f.observe().roots[0].state==='complete');assert.equal(f.inspect(target).stream.messages[0].canonicalId,'record-0');
+  assert.equal(f.inspect(target).history.executionLeafId,'record-0');
  }finally{if(proc.exitCode===null)proc.kill();f.monitor.dispose();}
 });
 

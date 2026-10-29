@@ -174,6 +174,52 @@ fn bounded_child_real_user_message_uses_session_geometry_at_narrow_zoom(cx: &mut
 }
 
 #[gpui_kit::test]
+fn public_stream_recovers_loss_without_hiding_execution_or_history_errors(cx: &mut TestAppContext) {
+    init(cx);
+    let mut data = inspection(json!([]));
+    data.reply.execution_error = Some("Subagent timed out after 1800000ms.".into());
+    data.reply.stream = Some(serde_json::from_value(json!({"attempt":"a","sequence":1,"sessionId":"child",
+        "contentLoss":{"canonicalIds":["committed"],"unidentified":false},
+        "messages":[{"key":"one","role":"assistant","kind":"text","text":"prefix","phase":"complete","canonicalId":"committed"}]})).unwrap());
+    data.reply.history = Some(serde_json::from_value(json!({"version":1,"sessionId":"child","entries":[],"leafId":null,
+        "error":"History watcher failed","truncated":{"earlier":true,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}})).unwrap());
+    minipi_pi::agent::child::normalize_observation_reply(&mut data.reply);
+    let holder = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let saved = holder.clone();
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        let view = cx.new(|_| StreamFixture { inspection: data });
+        *saved.borrow_mut() = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    draw(cx);
+    cx.update(|window, _| {
+        assert!(window.find("child-one-content-loss").visible());
+        assert_eq!(
+            window.find("child-one-execution-error").label(),
+            Some("Subagent timed out after 1800000ms.")
+        );
+        assert!(window.find("child-one-history-error").visible());
+    });
+    assert_eq!(copy_markdown("session-message-prose", cx), "prefix");
+    holder.borrow().as_ref().unwrap().update(cx, |view, cx| {
+        view.inspection.history = Some(minipi_pi::history::entry::decode_history_batch(json!({"leafId":"committed","entries":[
+            {"type":"message","id":"committed","parentId":null,"message":{"role":"assistant","content":"complete answer"}},
+            {"type":"message","id":"successor-B","parentId":"committed","message":{"role":"assistant","content":"resumed attempt B must stay hidden"}}]})));
+        cx.notify();
+    });
+    draw(cx);
+    cx.update(|window, _| {
+        assert!(window.try_find("child-one-content-loss").is_none());
+        assert!(window.find("child-one-execution-error").visible());
+        assert!(window.find("child-one-history-error").visible());
+    });
+    assert_eq!(
+        copy_markdown("session-message-prose", cx),
+        "complete answer"
+    );
+}
+
+#[gpui_kit::test]
 fn task_output_fallback_discloses_original_task_without_hiding_output(cx: &mut TestAppContext) {
     init(cx);
     let task = " exact Task 中文\n".repeat(100);

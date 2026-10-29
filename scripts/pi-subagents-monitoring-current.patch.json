@@ -1,6 +1,6 @@
 {
   "version": "0.83.1",
-  "moduleSha256": "94f99c097ef16d43a7fdbcba71ff9f5eef7fea4a7729bf2d2e4d8deaa9c7cc9d",
+  "moduleSha256": "241d0285aacd8fa64b91cd2fb2bf1f620f5c6639514a2b6f98a7edaf57c93a5f",
   "files": [
     {
       "path": "src/extension/rpc.js",
@@ -10,7 +10,7 @@
     {
       "path": "src/runs/foreground/execution.js",
       "sha256": "8df32fe40f1c8a129348dad260333dd186849817a087939619a617c2115a212e",
-      "patchedSha256": "d23a5432c95645cfd5361dd327f976248c79dbb4524fc25a8edf2530deda6bbb"
+      "patchedSha256": "bdde2fbf1911737ea8cc59ddff03392441cce09e72c26f69ec8f1391b6021862"
     },
     {
       "path": "src/runs/background/async-execution.js",
@@ -20,12 +20,12 @@
     {
       "path": "src/runs/background/run-child-session.js",
       "sha256": "a0ec60600e92ccd6c04a0681f8e16644a48b1b7d82c566d2e927dc999a7d3d5c",
-      "patchedSha256": "a1e313ae037aaf7b127ab9009621603b9cbffb4fdb1561a93503084bda2cafba"
+      "patchedSha256": "cc7a0a7d9781041aea93b76c94aa6690ca681428eafe6921ee57652e8540b349"
     },
     {
       "path": "src/runs/shared/child-session.js",
       "sha256": "440d0135f201f2f7bc94e33ec1aec4b10a425f743f6b0ca73dacd8d5aaabc682",
-      "patchedSha256": "acd190f768b6104a48935569242ccd0c8f3ae63b8b8dac884b4deb386a9f1b98"
+      "patchedSha256": "f6a9d5ff9912e8770b50483358c0470acf429820bc2956d28a69b7a4cdc7db30"
     },
     {
       "path": "src/runs/shared/async-status-projection.js",
@@ -45,12 +45,12 @@
     {
       "path": "bundle/chunk-UUP372DR.js",
       "sha256": "beabca545e6365bca8ee869fc7380cb7b76f31c954e366e2b25d70bf00b3ec12",
-      "patchedSha256": "bdcc7830f3025441175f83c3f33a4085d4668b28eb724d8d24db7a9681e663db"
+      "patchedSha256": "757ccf4984f85fb9c02f5a14bc1945b842a69de1bf2e1cec4ebe85510e2c809d"
     },
     {
       "path": "bundle/chunk-F5DBXJ2G.js",
       "sha256": "4fd0b4bc26e7ebdd6643cbb416c62462555ed5b071a618d5ac9434ef1dab96e5",
-      "patchedSha256": "cd647c18e4a4bb1924a9d88d1774e9a4bb8a22beaa655fedc2c924f6f65d2d0d"
+      "patchedSha256": "4bf1c02c21d6ca1a3dfe229e1c8a0e85d18edf1b745e091367a2132f6eb08df2"
     },
     {
       "path": "bundle/chunk-UYK5MZWE.js",

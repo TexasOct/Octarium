@@ -121,6 +121,9 @@ A future adapter must establish its own documented/versioned behavior first.
   unchanged through discovery, hydration and launch. Explicit pathless opening
   overrides discovered handles. Captured history validates identity/workspace
   against supplied bytes; Backend keeps containment, fingerprints and read budgets.
+  Child-history decoding accepts an optional exact ancestry boundary. None keeps
+  default selection; unsupported explicit boundaries must return Unsupported,
+  never silently follow a later source tail. The boundary grants no read authority.
 - No async variant of the live-session port exists. Production uses enqueue wake
   and one-shot nonwaiting drain; it never awaits readiness under the writer lock.
 

@@ -55,12 +55,25 @@ export function patchContent(path, input) {
   if (child || path === 'src/runs/foreground/execution.js' || path === bundled.execution) {
     source = `import { createMonitoringCapture } from ${JSON.stringify(module)};\n` + source;
     const name = child ? 'raw' : 'evt';
-    source = once(source, `const processEvent = (${name}) => {`, `let minipiCapture;\n        const processEvent = (${name}) => {\n            minipiCapture?.event(${name});`);
+    // Foreground result validation continues after the promise resolves. Keep
+    // the observer outside that promise and settle only at finalized returns.
+    if (!child) source = once(source, 'const exitCode = await new Promise(', 'let minipiCapture;\n    const exitCode = await new Promise(');
+    source = once(source, `const processEvent = (${name}) => {`, `${child ? 'let minipiCapture;\n        ' : ''}const processEvent = (${name}) => {\n            minipiCapture?.event(${name});`);
     source = once(source, 'session = created;', `session = created;\n        minipiCapture = createMonitoringCapture(${child
       ? '{ detached: true, runId: input.childEventContext?.runId, index: input.childEventContext?.stepIndex ?? 0, label: input.childEventContext?.agent, task: input.prompt }'
       : '{ ownerSessionUuid: options.parentSessionId, runId: options.runId, index: options.index ?? 0, label: agent.name, task }'}, created);`);
-    const finish = child ? 'resolve(result);' : bundle ? 'resolve9(code);' : 'resolve(code);';
-    source = once(source, finish, `minipiCapture?.finish(${child ? 'result.exitCode' : 'code'} === 0 ? "complete" : "failed");\n                ${finish}`);
+    if (child) {
+      source = once(source, 'resolve(result);', 'minipiCapture?.finish(result.exitCode === 0 ? "complete" : "failed", result.error);\n                resolve(result);');
+    } else {
+      const result = bundle ? 'result2' : 'result';
+      const start = source.indexOf('let minipiCapture;'), end = source.indexOf(bundle ? '\nfunction writeStructuredOutputArtifacts(' : '\n/** Keep the structured output artifact', start);
+      if (start < 0 || end < 0) throw new Error('Missing finalized foreground result boundary');
+      let body = source.slice(start, end);
+      const anchor = `return ${result};`;
+      if (body.split(anchor).length !== 3) throw new Error('Expected two finalized foreground returns');
+      body = body.replaceAll(anchor, `minipiCapture?.finish(${result}.exitCode === 0 ? "complete" : "failed", ${result}.error);\n    ${anchor}`);
+      source = source.slice(0, start) + body + source.slice(end);
+    }
   }
   if (path === 'src/runs/background/async-execution.js' || path === bundled.execution) {
     source = `import { registerDetachedMonitoring } from ${JSON.stringify(module)};\n` + source;
@@ -72,6 +85,7 @@ export function patchContent(path, input) {
           const entry = session.sessionManager.getBranch().find(entry => entry.type === "message" && entry.message === message);
           return entry ? { canonicalId: entry.id, committedThrough: session.sessionManager.getLeafId() } : undefined;
         },
+        monitorLeaf: () => session.sessionManager.getLeafId(),
         monitorMetadata: () => ({
           model: session.model?.id, provider: session.model?.provider, thinking: session.thinkingLevel,
           contextTokens: session.getContextUsage?.()?.tokens ?? undefined,

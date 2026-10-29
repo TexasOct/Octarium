@@ -533,10 +533,7 @@ impl SubagentsSurface {
 
     #[cfg(test)]
     pub(crate) fn render_agent_toolbar(&mut self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
-        let source = self
-            .source(DetailTab::Transcript)
-            .or_else(|| self.source(DetailTab::Output))
-            .or_else(|| self.source(DetailTab::Task));
+        let source = self.agent_source();
         div()
             .id("agent-toolbar")
             .test_support()
@@ -687,13 +684,25 @@ impl SubagentsSurface {
                     .as_ref()
                     .map(|error| error.message.clone())
             });
+        let execution_error = self
+            .observed_reply
+            .as_ref()
+            .and_then(|reply| reply.reply.execution_error.clone());
+        let content_loss = self
+            .child_evidence
+            .unrecovered_content_loss
+            .then(|| self.i18n.tr(MessageId::SubagentsTranscriptLoss, &[]));
         let history_error = self
             .observed_reply
             .as_ref()
             .and_then(|r| r.reply.history.as_ref())
             .or_else(|| self.reply.as_ref().and_then(|r| r.reply.history.as_ref()))
             .and_then(|history| history.error.clone());
-        let chrome = (error.is_some() || history_error.is_some()).then(|| {
+        let chrome = (error.is_some()
+            || history_error.is_some()
+            || execution_error.is_some()
+            || content_loss.is_some())
+        .then(|| {
             div()
                 .id("agent-chrome")
                 .test_support()
@@ -704,6 +713,22 @@ impl SubagentsSurface {
                 .gap(theme::spacing::SM)
                 .text_sm()
                 .text_color(tokens.error)
+                .children(execution_error.map(|error| {
+                    div()
+                        .id("agent-execution-error")
+                        .min_w_0()
+                        .test_support()
+                        .aria_label(error.clone())
+                        .child(error)
+                }))
+                .children(content_loss.map(|notice| {
+                    div()
+                        .id("agent-content-loss")
+                        .min_w_0()
+                        .test_support()
+                        .aria_label(notice.clone())
+                        .child(notice)
+                }))
                 .children(error.map(|error| {
                     div()
                         .id("agent-error")
@@ -745,7 +770,7 @@ impl SubagentsSurface {
         } else if let Some(inspection) = &self.observed_reply {
             // A view-specific document namespace keeps selection/Markdown state
             // independent even for same-name siblings in separate Dock groups.
-            content = content.child(crate::render_subagent_stream(
+            content = content.child(crate::stream::render_observed_body(
                 &format!("agent-{}", cx.entity_id()),
                 inspection,
                 self.i18n.locale(),

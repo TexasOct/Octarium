@@ -94,6 +94,42 @@ fn observation_copy_prefers_messages_and_preserves_literal_fallback() {
 }
 
 #[test]
+fn bounded_copy_without_typed_evidence_preserves_legacy_text_and_literal_fallback() {
+    let raw = serde_json::json!({
+        "kind":"minipi.subagents.inspect-reply", "version":1, "requestId":"legacy-copy",
+        "target":{"ownerSessionUuid":"owner", "providerId":"provider", "runId":"run", "nodeId":"child", "epoch":"epoch"},
+        "revision":1, "messages":[], "transcript":"  literal fallback 😀\n",
+        "fields":{"task":"absent", "transcript":"available", "output":"absent"},
+        "truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false},
+        "stream":{"attempt":"legacy", "sequence":1, "sessionId":"child", "messages":[
+            {"key":"one", "role":"assistant", "kind":"text", "phase":"complete", "text":"  legacy preview 😀\n",
+             "rawMessage":{"content":"unadapted wire must not become UI evidence"}}
+        ]}
+    });
+    let mut inspection = ObservationInspection {
+        history: None,
+        source: raw.to_string(),
+        reply: serde_json::from_value(raw).unwrap(),
+    };
+    assert!(
+        inspection.reply.stream.as_ref().unwrap().messages[0]
+            .normalized
+            .is_none()
+    );
+    assert_eq!(
+        observation_source(&inspection, DetailTab::Transcript).as_deref(),
+        Some("  legacy preview 😀\n")
+    );
+    inspection.reply.stream.as_mut().unwrap().messages.clear();
+    assert_eq!(
+        observation_source(&inspection, DetailTab::Transcript).as_deref(),
+        Some("  literal fallback 😀\n")
+    );
+    inspection.reply.transcript = None;
+    assert_eq!(observation_source(&inspection, DetailTab::Transcript), None);
+}
+
+#[test]
 fn child_identity_is_scoped_and_single_step_fold_does_not_duplicate_nodes() {
     let fixture: SubagentSnapshot = serde_json::from_value(serde_json::json!({
         "kind":"pi-subagents.async-status-snapshot", "version":1, "generatedAt":1,

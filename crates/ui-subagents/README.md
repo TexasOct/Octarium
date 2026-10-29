@@ -36,7 +36,7 @@ typed inspection sink. Dispatch/cancellation enters
 [ui-sessions inspection](../ui-sessions/src/controller/inspection.rs)
 and [authority](../ui-sessions/src/controller/authority.rs), then
 [Backend](../backend/README.md). Protocol validation, complete session-file capture
-and worker scheduling do not belong in this view; continue in [Pi](../pi/README.md)
+and worker scheduling do not belong in this view; continue in the captured [AgentCatalog](../agent/src/catalog.rs) adapter
 and [Backend child history](../backend/src/backend/child_history.rs).
 
 Canonical history and bounded inspection evidence are distinct rendering paths.
@@ -65,12 +65,19 @@ retain their existing evidence semantics. Optional original message/tool-event
 envelopes are normalized by Pi before snapshot adoption. The UI consumes typed
 message/execution facts and never decodes those envelopes; real result metadata
 and duration survive while legacy synthesized routing fields do not create extra
-Source sections. Running output updates the actual invocation activity, not a
+Source sections. Bounded Agent Copy exports the complete adapter-normalized
+message source envelopes, including all rejoined blocks; evidence without typed
+normalization keeps the literal preview fallback. Canonical Copy exports only
+records on the selected ancestry. Running output updates the actual invocation activity, not a
 second result message. Current child runtime metadata supplements validated
 history before hydration; it never inherits the parent's model. The child stream
 preserves all visible user messages, including the initial delegated task,
 inherited turns and later steering. Prompt omission applies only to the fixed
-facts inspector, never to the conversation stream.
+facts inspector, never to the conversation stream. Finished current-producer
+attempts replay through their execution-owned final leaf; a resumed attempt may
+reuse the session file without extending the original attempt's conversation.
+Projection-loss notices use adopted active-ancestry IDs and disappear after
+recovery, independently of execution failures and native history errors.
 
 The browser receives `ConversationSource` values from
 [app hosting/subagents.rs](../ui-app/src/hosting/subagents.rs), whose

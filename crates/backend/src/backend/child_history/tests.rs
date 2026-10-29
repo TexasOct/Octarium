@@ -4,6 +4,79 @@ use serde_json::json;
 
 use super::*;
 
+// Most fixtures exercise legacy follow-current semantics; explicit attempt tests
+// call the production reader with a pinned execution leaf below.
+fn read_child(
+    catalog: &dyn minipi_agent::AgentCatalog,
+    root: &Path,
+    workspace: &minipi_domain::workspace::WorkspaceId,
+    path: &Path,
+    session: &SessionId,
+) -> Result<HistoryBatch, String> {
+    super::read_child(catalog, root, workspace, path, session, None)
+}
+
+#[test]
+fn failed_attempt_history_stays_pinned_after_resume_and_waits_for_final_commit() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("shared.jsonl");
+    let workspace = minipi_domain::workspace::WorkspaceId::new();
+    let session = SessionId("child".into());
+    let mut file = std::fs::File::create(&path).unwrap();
+    writeln!(
+        file,
+        "{}",
+        json!({"type":"session","version":3,"id":"child","cwd":dir.path()})
+    )
+    .unwrap();
+    writeln!(file, "{}", record(0)).unwrap();
+    assert!(
+        super::read_child(
+            &crate::pi::agent::catalog::PiCatalog::default(),
+            dir.path(),
+            &workspace,
+            &path,
+            &session,
+            Some("m1")
+        )
+        .is_err(),
+        "final receipt may precede the disk commit"
+    );
+    writeln!(file, "{}", record(1)).unwrap();
+    let original = super::read_child(
+        &crate::pi::agent::catalog::PiCatalog::default(),
+        dir.path(),
+        &workspace,
+        &path,
+        &session,
+        Some("m1"),
+    )
+    .unwrap();
+    writeln!(file, "{}", record(2)).unwrap();
+    let after_resume = super::read_child(
+        &crate::pi::agent::catalog::PiCatalog::default(),
+        dir.path(),
+        &workspace,
+        &path,
+        &session,
+        Some("m1"),
+    )
+    .unwrap();
+    assert_eq!(after_resume, original);
+    assert_eq!(after_resume.leaf_id.as_deref(), Some("m1"));
+    let resumed = super::read_child(
+        &crate::pi::agent::catalog::PiCatalog::default(),
+        dir.path(),
+        &workspace,
+        &path,
+        &session,
+        Some("m2"),
+    )
+    .unwrap();
+    assert_eq!(resumed.entries.len(), 3);
+    assert_eq!(resumed.leaf_id.as_deref(), Some("m2"));
+}
+
 fn record(index: usize) -> serde_json::Value {
     json!({"type":"message","id":format!("m{index}"),"parentId": index.checked_sub(1).map(|n|format!("m{n}")),"message":{"role":"user","content":[{"type":"text","text":"x".repeat(2048)}]}})
 }
@@ -130,6 +203,7 @@ fn pending(path: PathBuf) -> Pending {
                 .unwrap(),
         ),
         session: SessionId("child".into()),
+        execution_leaf: None,
         watch: HistoryWatch::new(&path),
         path,
         batch: None,
@@ -289,6 +363,7 @@ fn retained_batch(id: &str, text_len: usize) -> RetainedBatch {
         target: fixture.request.target(),
         path: fixture.path,
         session: fixture.session,
+        execution_leaf: None,
         batch,
         bytes,
     }
@@ -356,4 +431,182 @@ fn retained_batches_still_apply_the_per_session_count_limit() {
         );
     }
     assert_eq!(retained.len(), 8);
+}
+
+/// A neutral adapter records the exact verified capture and explicitly refuses
+/// boundaries it cannot implement. It never invokes the Pi decoder.
+type BoundaryCapture = (
+    SessionId,
+    minipi_agent::NativeSessionRef,
+    Vec<u8>,
+    Option<String>,
+);
+#[derive(Default)]
+struct BoundaryRefusingCatalog {
+    captured: std::sync::Mutex<Option<BoundaryCapture>>,
+}
+impl minipi_agent::AgentCatalog for BoundaryRefusingCatalog {
+    fn storage_root(&self, _: &Path) -> Result<PathBuf, minipi_agent::AgentCatalogError> {
+        Err(minipi_agent::AgentCatalogError::Unsupported)
+    }
+    fn saved_sessions(
+        &self,
+        _: &Path,
+        _: &Path,
+    ) -> Result<Vec<minipi_agent::SavedSession>, minipi_agent::AgentCatalogError> {
+        Err(minipi_agent::AgentCatalogError::Unsupported)
+    }
+    fn open_saved(
+        &self,
+        _: &Path,
+        _: &SessionId,
+        _: &minipi_agent::NativeSessionRef,
+    ) -> Result<minipi_agent::SavedOpening, minipi_agent::AgentCatalogError> {
+        Err(minipi_agent::AgentCatalogError::Unsupported)
+    }
+    fn model_catalog(
+        &self,
+        _: &Path,
+    ) -> Result<minipi_agent::ModelCatalog, minipi_agent::AgentCatalogError> {
+        Err(minipi_agent::AgentCatalogError::Unsupported)
+    }
+    fn read_captured(
+        &self,
+        _: &Path,
+        _: &SessionId,
+        _: &minipi_agent::NativeSessionRef,
+        _: &[u8],
+    ) -> Result<minipi_agent::CapturedHistory, minipi_agent::AgentCatalogError> {
+        Err(minipi_agent::AgentCatalogError::Unsupported)
+    }
+    fn native_ref(&self, _: &Path, path: &Path) -> Option<minipi_agent::NativeSessionRef> {
+        Some(minipi_agent::NativeSessionRef::file(path))
+    }
+    fn read_child_history(
+        &self,
+        expected: &SessionId,
+        native: &minipi_agent::NativeSessionRef,
+        bytes: &[u8],
+        leaf: Option<&str>,
+    ) -> Result<HistoryBatch, minipi_agent::AgentCatalogError> {
+        *self.captured.lock().unwrap() = Some((
+            expected.clone(),
+            native.clone(),
+            bytes.to_vec(),
+            leaf.map(str::to_owned),
+        ));
+        if leaf.is_some() {
+            return Err(minipi_agent::AgentCatalogError::Unsupported);
+        }
+        Ok(HistoryBatch {
+            entries: vec![],
+            leaf_id: None,
+        })
+    }
+}
+
+#[test]
+fn captured_catalog_receives_exact_boundary_and_unsupported_is_not_silently_follow_current() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("neutral.capture");
+    let bytes = b"opaque adapter source\n";
+    std::fs::write(&path, bytes).unwrap();
+    let catalog = BoundaryRefusingCatalog::default();
+    let workspace = minipi_domain::workspace::WorkspaceId::new();
+    let session = SessionId::new("neutral child");
+    for leaf in [None, Some("exact attempt A"), Some("exact attempt B")] {
+        let result = super::read_child(&catalog, dir.path(), &workspace, &path, &session, leaf);
+        assert_eq!(result.is_ok(), leaf.is_none());
+        let captured = catalog.captured.lock().unwrap().take().unwrap();
+        assert_eq!(captured.0, session);
+        assert_eq!(
+            captured.1.as_file(),
+            Some(std::fs::canonicalize(&path).unwrap().as_path())
+        );
+        assert_eq!(captured.2, bytes);
+        assert_eq!(captured.3.as_deref(), leaf);
+    }
+}
+
+#[test]
+fn pinned_capture_malformed_ancestry_keeps_last_good_and_independent_producer_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pinned.jsonl");
+    let header = format!(
+        "{}\n",
+        json!({"type":"session","version":3,"id":"child","cwd":dir.path()})
+    );
+    let good_records = format!("{}\n{}\n", record(0), record(1));
+    std::fs::write(&path, format!("{header}{good_records}")).unwrap();
+    let mut p = pending(path.clone());
+    p.execution_leaf = Some("m1".into());
+    let catalog = crate::pi::agent::catalog::PiCatalog::default();
+    let read = || {
+        super::read_child(
+            &catalog,
+            dir.path(),
+            &p.lease.session.workspace.workspace,
+            &path,
+            &p.session,
+            p.execution_leaf.as_deref(),
+        )
+    };
+    let good = read().unwrap();
+    // Pin the retained reader too; failed native reads must never clear producer diagnostics.
+    let mut evidence = Some(serde_json::from_value::<ChildSessionHistory>(json!({"version":1,"entries":[],"truncated":{"earlier":true,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}})).unwrap());
+    let mut projected = None;
+    p.complete(Ok(good.clone()));
+    p.project(&mut projected, &mut evidence);
+    for records in [
+        format!("{}\n", record(0)),
+        format!(
+            "{}\n{}\n",
+            record(0),
+            json!({"type":"message","id":"m1","parentId":123})
+        ),
+        format!("{good_records}{}\n", record(1)),
+        format!(
+            "{}\n",
+            json!({"type":"message","id":"m1","parentId":"missing"})
+        ),
+        format!("{}\n", json!({"type":"message","id":"m1","parentId":"m1"})),
+        format!(
+            "{good_records}{}\n",
+            json!({"type":"message","id":"abandoned","parentId":123})
+        ),
+    ] {
+        std::fs::write(&path, format!("{header}{records}")).unwrap();
+        p.complete(super::read_child(
+            &catalog,
+            dir.path(),
+            &p.lease.session.workspace.workspace,
+            &path,
+            &p.session,
+            p.execution_leaf.as_deref(),
+        ));
+        p.project(&mut projected, &mut evidence);
+        assert_eq!(projected.as_ref(), Some(&good));
+        let error = evidence.as_ref().unwrap().error.as_ref().unwrap();
+        assert!(error.contains("producer evidence"));
+        assert!(error.contains("Child history read failed"));
+    }
+    std::fs::write(&path, format!("{header}{good_records}{}\n", record(2))).unwrap();
+    p.complete(super::read_child(
+        &catalog,
+        dir.path(),
+        &p.lease.session.workspace.workspace,
+        &path,
+        &p.session,
+        p.execution_leaf.as_deref(),
+    ));
+    p.project(&mut projected, &mut evidence);
+    assert_eq!(
+        projected.as_ref(),
+        Some(&good),
+        "successor cannot extend attempt"
+    );
+    assert_eq!(
+        evidence.unwrap().error.as_deref(),
+        Some("producer evidence")
+    );
 }

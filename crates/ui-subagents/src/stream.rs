@@ -2,7 +2,7 @@
 pub(crate) mod canonical;
 use gpui_kit::{
     AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    Styled as _, TestSupportExt as _,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
     base::SelectableText,
     component::{ActiveTheme as _, StyledExt as _},
     div,
@@ -75,6 +75,7 @@ pub(crate) struct ChildEvidenceCache {
     pub(crate) messages_key: String,
     /// Revision key for the reply's own message list (no live stream).
     pub(crate) reply_messages_key: String,
+    pub(crate) unrecovered_content_loss: bool,
 }
 
 impl ChildEvidenceCache {
@@ -107,6 +108,7 @@ impl ChildEvidenceCache {
                     .and_then(|history| history.task_entry_id.clone())
             });
         Self {
+            unrecovered_content_loss: observed.is_some_and(has_unrecovered_content_loss),
             task_entry_id: task_entry_id.clone(),
             canonical_key: batch
                 .map(|batch| evidence_key(&(batch, &task_entry_id)))
@@ -134,6 +136,72 @@ use crate::{
 /// implementation. The caller owns scrolling, freshness, refresh and exact steering.
 /// Plain transcript fallbacks stay literal; they are never inferred message JSON.
 pub fn render_subagent_stream(
+    id: &str,
+    inspection: &ObservationInspection,
+    locale: SupportedLocale,
+    cx: &App,
+) -> AnyElement {
+    let mut i18n = I18n::new(locale);
+    let errors = [
+        ("execution-error", inspection.reply.execution_error.clone()),
+        (
+            "content-loss",
+            has_unrecovered_content_loss(inspection)
+                .then(|| i18n.tr(MessageId::SubagentsTranscriptLoss, &[])),
+        ),
+        (
+            "inspection-error",
+            inspection.reply.error.as_ref().map(|e| e.message.clone()),
+        ),
+        (
+            "transcript-error",
+            inspection
+                .reply
+                .field_errors
+                .as_ref()
+                .and_then(|e| e.transcript.clone()),
+        ),
+        (
+            "output-error",
+            inspection
+                .reply
+                .field_errors
+                .as_ref()
+                .and_then(|e| e.output.clone()),
+        ),
+        (
+            "history-error",
+            inspection
+                .reply
+                .history
+                .as_ref()
+                .and_then(|h| h.error.clone()),
+        ),
+    ];
+    div()
+        .v_flex()
+        .flex_1()
+        .min_h_0()
+        .min_w_0()
+        .children(errors.into_iter().filter_map(|(kind, error)| {
+            error.map(|error| {
+                div()
+                    .id(format!("{id}-{kind}"))
+                    .test_support()
+                    .min_w_0()
+                    .flex_shrink_0()
+                    .text_sm()
+                    .text_color(theme::MaterialTokens::current(cx).error)
+                    .aria_label(error.clone())
+                    .child(error)
+            })
+        }))
+        .child(render_observed_body(id, inspection, locale, cx))
+        .into_any_element()
+}
+
+/// Retained agent windows own their error chrome separately.
+pub(crate) fn render_observed_body(
     id: &str,
     inspection: &ObservationInspection,
     locale: SupportedLocale,
@@ -276,17 +344,20 @@ pub(crate) fn coherent_inspection(
         .iter()
         .filter_map(|m| m.canonical_id.as_deref())
         .collect();
-    let adopted: std::collections::HashSet<_> = previous
-        .and_then(|p| p.history.as_ref())
-        .into_iter()
-        .flat_map(|batch| batch.entries.iter())
-        .filter_map(|entry| entry.meta.id.as_deref())
-        .collect();
+    let adopted = active_history_ids(previous.and_then(|p| p.history.as_ref()));
+    let incoming_ids = active_history_ids(incoming.history.as_ref());
     let unidentified_new_record = incoming
         .history
         .as_ref()
         .into_iter()
         .flat_map(|batch| batch.entries.iter())
+        .filter(|entry| {
+            entry
+                .meta
+                .id
+                .as_deref()
+                .is_some_and(|id| incoming_ids.contains(id))
+        })
         .filter(|entry| entry.meta.raw["type"] == "message")
         .filter_map(|entry| entry.meta.id.as_deref())
         .any(|id| !adopted.contains(id) && !known.contains(id));
@@ -294,6 +365,50 @@ pub(crate) fn coherent_inspection(
         result.history = previous.and_then(|p| p.history.clone());
     }
     result
+}
+
+/// Loss is a property of unrepresented evidence, not a historical sticky flag.
+/// Only the adopted batch's real IDs (never the advisory cursor) recover it.
+pub(crate) fn has_unrecovered_content_loss(inspection: &ObservationInspection) -> bool {
+    let Some(loss) = inspection
+        .reply
+        .stream
+        .as_ref()
+        .and_then(|s| s.content_loss.as_ref())
+    else {
+        return false;
+    };
+    if loss.unidentified {
+        return true;
+    }
+    let adopted = active_history_ids(inspection.history.as_ref());
+    loss.canonical_ids
+        .iter()
+        .any(|id| !adopted.contains(id.as_str()))
+}
+
+fn active_history_ids(
+    batch: Option<&minipi_domain::session::history::HistoryBatch>,
+) -> std::collections::HashSet<&str> {
+    let mut adopted = std::collections::HashSet::new();
+    if let Some(batch) = batch {
+        let by_id: std::collections::HashMap<_, _> = batch
+            .entries
+            .iter()
+            .filter_map(|entry| entry.meta.id.as_deref().map(|id| (id, entry)))
+            .collect();
+        let mut next = batch.leaf_id.as_deref();
+        while let Some(id) = next {
+            let Some(entry) = by_id.get(id) else {
+                break;
+            };
+            if !adopted.insert(id) {
+                break;
+            }
+            next = entry.meta.parent_id.as_deref();
+        }
+    }
+    adopted
 }
 
 struct StreamEvidence<'a> {
@@ -605,6 +720,69 @@ mod live_revision_tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn pinned_attempt_ignores_successor_records_during_live_handoff() {
+        let inspection = ObservationInspection {
+            reply: serde_json::from_value(json!({
+                "kind":"minipi.subagents.inspect-reply","version":1,"requestId":"request","revision":1,
+                "target":{"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"run","nodeId":"node","epoch":"epoch"},
+                "fields":{"task":"absent","transcript":"available","output":"absent"},
+                "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false},
+                "history":{"version":1,"sessionId":"child","executionLeafId":"A","entries":[],"leafId":null,
+                    "truncated":{"earlier":true,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}},
+                "stream":{"attempt":"attempt","sequence":1,"sessionId":"child","messages":[
+                    {"key":"one","role":"assistant","kind":"text","text":"A","phase":"complete","canonicalId":"A"},
+                    {"key":"two","role":"toolResult","kind":"toolResult","text":"progress","phase":"streaming"}]}
+            })).unwrap(),
+            history: Some(minipi_pi::history::entry::decode_history_batch(json!({"leafId":"A","entries":[
+                {"type":"message","id":"A","parentId":null,"message":{"role":"assistant","content":"A"}},
+                {"type":"message","id":"B","parentId":"A","message":{"role":"user","content":"resume"}}
+            ]}))), source: String::new(),
+        };
+        assert!(coherent_inspection(None, &inspection).history.is_some());
+    }
+
+    #[test]
+    fn content_loss_recovers_only_from_adopted_active_ancestry() {
+        let mut inspection = ObservationInspection {
+            reply: serde_json::from_value(json!({
+                "kind":"minipi.subagents.inspect-reply","version":1,"requestId":"request","revision":1,
+                "target":{"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"run","nodeId":"node","epoch":"epoch"},
+                "fields":{"task":"absent","transcript":"available","output":"absent"},
+                "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false},
+                "stream":{"attempt":"attempt","sequence":1,"sessionId":"child","committedThrough":"lost",
+                    "contentLoss":{"canonicalIds":["lost"],"unidentified":false},"messages":[]}
+            })).unwrap(), history: None, source: String::new(),
+        };
+        assert!(ChildEvidenceCache::derive(Some(&inspection), None).unrecovered_content_loss);
+        let entries = json!([
+            {"type":"message","id":"lost","parentId":null,"message":{"role":"assistant","content":"same"}},
+            {"type":"message","id":"other","parentId":null,"message":{"role":"assistant","content":"same"}}
+        ]);
+        inspection.history = Some(minipi_pi::history::entry::decode_history_batch(
+            json!({"entries":entries,"leafId":"other"}),
+        ));
+        assert!(
+            has_unrecovered_content_loss(&inspection),
+            "equal text and abandoned branches do not recover loss"
+        );
+        inspection.history.as_mut().unwrap().leaf_id = Some("lost".into());
+        assert!(!ChildEvidenceCache::derive(Some(&inspection), None).unrecovered_content_loss);
+        inspection
+            .reply
+            .stream
+            .as_mut()
+            .unwrap()
+            .content_loss
+            .as_mut()
+            .unwrap()
+            .unidentified = true;
+        assert!(
+            has_unrecovered_content_loss(&inspection),
+            "unknown loss cannot be cleared by a cursor or terminal state"
+        );
+    }
 
     #[test]
     fn live_only_revision_includes_message_identity_and_commit_receipts() {

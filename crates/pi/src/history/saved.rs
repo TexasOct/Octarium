@@ -42,7 +42,7 @@ pub fn read_saved_history(path: &Path, expected: &SessionId) -> Result<SavedHist
         entries =
             crate::pi::offline::normalize_saved(path, &expected.0).map_err(anyhow::Error::msg)?;
     }
-    hydrate_records(path, expected, entries)
+    hydrate_records(path, expected, entries, None)
 }
 
 /// Decodes a captured current-format session file. The bounded saved-observer
@@ -57,6 +57,7 @@ pub fn read_saved_history_snapshot(
         path,
         expected,
         read_saved_snapshot_records(expected, bytes)?,
+        None,
     )
 }
 
@@ -109,11 +110,10 @@ pub(crate) fn hydrate_records(
     path: &Path,
     expected: &SessionId,
     entries: Vec<Value>,
+    leaf: Option<&str>,
 ) -> Result<SavedHistory> {
-    let leaf = entries
-        .iter()
-        .rev()
-        .find_map(|e| e["id"].as_str())
+    let leaf = leaf
+        .or_else(|| entries.iter().rev().find_map(|e| e["id"].as_str()))
         .map(str::to_owned);
     let batch = decode_history_wire(HistoryBatchWire {
         entries,

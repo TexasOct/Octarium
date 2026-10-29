@@ -1076,6 +1076,232 @@ fn monitoring_dirty_in_flight_drains_once_and_idle_close_reconnect_are_event_dri
 }
 
 #[gpui_kit::test]
+fn execution_failure_remains_visible_when_canonical_history_recovers_projection_loss(
+    cx: &mut TestAppContext,
+) {
+    let ((surface, mut source, _), cx) = setup(cx);
+    let SubagentInspectionRequest::Observation(request) =
+        surface.read_with(cx, |s, _| s.request.clone().unwrap())
+    else {
+        panic!("observation");
+    };
+    source.backend.next();
+    let raw = json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":1,
+        "status":"failed","executionError":"Subagent timed out after 1800000ms.",
+        "fields":{"task":"absent","transcript":"available","output":"absent"},
+        "truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false},
+        "history":{"version":1,"sessionId":"child","entries":[],"leafId":null,"executionLeafId":"canonical",
+            "error":"Native monitoring failed; Refresh to retry","truncated":{"earlier":true,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}},
+        "stream":{"attempt":"a","sequence":2,"sessionId":"child","contentLoss":{"canonicalIds":["canonical"],"unidentified":false},"messages":[
+            {"key":"one","role":"assistant","kind":"text","text":"bounded prefix","canonicalId":"canonical","phase":"complete"}]}});
+    let mut inspection = ObservationInspection {
+        history: None,
+        source: raw.to_string(),
+        reply: normalized_reply(raw),
+    };
+    source.update(cx, |r| {
+        r.conversation_mut()
+            .apply(PiEvent::Subagents(SubagentEvent::Observation(
+                ObservationEvent::Inspection(Some(Box::new(inspection.clone()))),
+            )))
+    });
+    draw(cx);
+    cx.update(|window, _| {
+        assert!(window.find("agent-content-loss").visible());
+        assert!(window.find("agent-execution-error").visible());
+        assert!(window.find("agent-history-error").visible());
+    });
+    cx.update(|window, cx| {
+        assert!(window.find("session-message-prose").visible());
+        window.click("sa-copy", cx);
+        let copied = cx.read_from_clipboard().unwrap().text().unwrap();
+        assert!(copied.contains("bounded prefix"));
+        assert!(!copied.contains("resumed attempt B"));
+    });
+    inspection.history = Some(crate::pi::history::entry::decode_history_batch(
+        json!({"leafId":"canonical","entries":[
+        {"type":"message","id":"canonical","parentId":null,"message":{"role":"assistant","content":"complete committed answer"}},
+        {"type":"message","id":"successor-B","parentId":"canonical","message":{"role":"assistant","content":"resumed attempt B"}}]}),
+    ));
+    source.update(cx, |r| {
+        r.conversation_mut()
+            .apply(PiEvent::Subagents(SubagentEvent::Observation(
+                ObservationEvent::Inspection(Some(Box::new(inspection))),
+            )))
+    });
+    draw(cx);
+    cx.update(|window, _| {
+        assert!(window.try_find("agent-content-loss").is_none());
+        assert!(window.find("agent-execution-error").visible());
+        assert!(window.find("agent-history-error").visible());
+    });
+    cx.update(|window, cx| {
+        assert!(window.find("session-message-prose").visible());
+        window.click("sa-copy", cx);
+        let copied = cx.read_from_clipboard().unwrap().text().unwrap();
+        assert!(copied.contains("complete committed answer"));
+        assert!(!copied.contains("bounded prefix"));
+        assert!(!copied.contains("resumed attempt B"));
+    });
+    assert_eq!(
+        surface
+            .read_with(cx, |s, _| s
+                .observed_reply
+                .as_ref()
+                .unwrap()
+                .reply
+                .execution_error
+                .clone())
+            .as_deref(),
+        Some("Subagent timed out after 1800000ms.")
+    );
+}
+
+#[gpui_kit::test]
+fn bounded_copy_keeps_two_text_blocks_through_canonical_handoff(cx: &mut TestAppContext) {
+    assert_multiblock_copy_handoff(cx, false);
+}
+
+#[gpui_kit::test]
+fn bounded_copy_keeps_answer_after_thinking_through_canonical_handoff(cx: &mut TestAppContext) {
+    assert_multiblock_copy_handoff(cx, true);
+}
+
+fn assert_multiblock_copy_handoff(cx: &mut TestAppContext, thinking: bool) {
+    let ((surface, mut source, _), cx) = setup(cx);
+    let SubagentInspectionRequest::Observation(request) =
+        surface.read_with(cx, |s, _| s.request.clone().unwrap())
+    else {
+        panic!("observation");
+    };
+    source.backend.next();
+    let first_text = "first block **exact** 中文\n";
+    let answer = "final answer tail *must survive* 🦀\n";
+    let first = if thinking {
+        json!({"type":"thinking","thinking":first_text})
+    } else {
+        json!({"type":"text","text":first_text})
+    };
+    let last = json!({"type":"text","text":answer});
+    let original = json!({"role":"assistant","content":[first,last],"provider":"child-provider","model":"child-model","durationMs":42});
+    // Match the real producer's per-block envelopes, then cross the Pi adapter.
+    // Adjacent messageKey/blockOffset projections merge into one typed message;
+    // the first projection's preview remains only first_text.
+    let projections: Vec<_> = [first.clone(), last.clone()]
+        .into_iter()
+        .enumerate()
+        .map(|(offset, block)| {
+            let mut envelope = original.clone();
+            envelope["content"] = json!([block]);
+            json!({"key":format!("one:{offset}"),"messageKey":"one","blockOffset":offset,
+            "role":"assistant","kind":"text","text":if offset == 0 {first_text} else {answer},
+            "rawMessage":envelope,"content":[block],"canonicalId":"canonical","phase":"complete"})
+        })
+        .collect();
+    let raw = json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":1,
+        "status":"failed","executionError":"Attempt A execution failed",
+        "fields":{"task":"absent","transcript":"available","output":"absent"},
+        "truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false},
+        "history":{"version":1,"sessionId":"child","entries":[],"leafId":null,"executionLeafId":"canonical",
+            "error":"Native history unavailable; Refresh to retry","truncated":{"earlier":true,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}},
+        "stream":{"attempt":"a","sequence":2,"sessionId":"child","contentLoss":{"canonicalIds":["canonical"],"unidentified":false},"messages":projections}});
+    let mut inspection = ObservationInspection {
+        history: None,
+        source: raw.to_string(),
+        reply: normalized_reply(raw),
+    };
+    let stream = inspection.reply.stream.as_ref().unwrap();
+    assert_eq!(stream.messages.len(), 1, "actual adapter rejoins blocks");
+    assert_eq!(
+        stream.messages[0].text, first_text,
+        "preview does not represent the merged message"
+    );
+    assert_eq!(
+        stream.messages[0]
+            .normalized
+            .as_ref()
+            .unwrap()
+            .message
+            .blocks
+            .len(),
+        2
+    );
+    source.update(cx, |r| {
+        r.conversation_mut()
+            .apply(PiEvent::Subagents(SubagentEvent::Observation(
+                ObservationEvent::Inspection(Some(Box::new(inspection.clone()))),
+            )))
+    });
+    draw(cx);
+    let live_source = surface.read_with(cx, |s, _| s.agent_source().unwrap());
+    cx.update(|window, cx| {
+        assert!(
+            window
+                .within("session-reading-column-1")
+                .find("session-message-prose")
+                .visible()
+        );
+        assert!(window.find("agent-content-loss").visible());
+        assert!(window.find("agent-execution-error").visible());
+        assert!(window.find("agent-history-error").visible());
+        window.click("sa-copy", cx);
+        let copied = cx.read_from_clipboard().unwrap().text().unwrap();
+        assert!(
+            copied.contains("final answer tail"),
+            "complete answer must survive merged preview: {copied}"
+        );
+        assert_eq!(
+            copied, live_source,
+            "toolbar and production Agent menu share agent_source"
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&copied).unwrap(),
+            original,
+            "Copy retains all blocks and original metadata"
+        );
+    });
+    inspection.history = Some(crate::pi::history::entry::decode_history_batch(
+        json!({"leafId":"canonical","entries":[
+            {"type":"message","id":"canonical","parentId":null,"message":original},
+            {"type":"message","id":"successor-B","parentId":"canonical","message":{"role":"assistant","content":"resumed attempt B must stay hidden"}}
+        ]}),
+    ));
+    source.update(cx, |r| {
+        r.conversation_mut()
+            .apply(PiEvent::Subagents(SubagentEvent::Observation(
+                ObservationEvent::Inspection(Some(Box::new(inspection))),
+            )))
+    });
+    draw(cx);
+    let canonical_source = surface.read_with(cx, |s, _| s.agent_source().unwrap());
+    cx.update(|window, cx| {
+        assert!(
+            window
+                .within("session-reading-column-1")
+                .find("session-message-prose")
+                .visible()
+        );
+        assert!(window.try_find("agent-content-loss").is_none());
+        assert!(window.find("agent-execution-error").visible());
+        assert!(window.find("agent-history-error").visible());
+        window.click("sa-copy", cx);
+        let copied = cx.read_from_clipboard().unwrap().text().unwrap();
+        assert_eq!(copied, canonical_source);
+        assert!(copied.contains("final answer tail"));
+        assert!(!copied.contains("successor-B"));
+        assert!(!copied.contains("resumed attempt B"));
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&copied).unwrap()["message"],
+            original
+        );
+    });
+    assert!(
+        source.backend.try_next().is_none(),
+        "Copy/hydration never submits or refreshes"
+    );
+}
+
+#[gpui_kit::test]
 fn monitoring_canonical_id_merge_and_history_failure_keep_good_batch(cx: &mut TestAppContext) {
     let ((surface, mut source, _), cx) = setup(cx);
     let SubagentInspectionRequest::Observation(request) =

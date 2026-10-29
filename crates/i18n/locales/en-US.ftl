@@ -428,6 +428,7 @@ subagents-last-known = Last known
 subagents-partial-coverage = Some runs may be missing from this view.
 subagents-history-unavailable = Run history could not be saved or restored.
 subagents-truncated = The extension truncated this content.
+subagents-transcript-loss = Some live content exceeded the display limit and has not yet been recovered from saved history.
 subagents-unavailable = Inspection unavailable: { $reason }
 subagents-omitted = Snapshot is bounded: { $runs } omitted run(s), { $children } omitted child node(s). Visible nodes do not establish total progress.
 subagents-dock = Open in Dock

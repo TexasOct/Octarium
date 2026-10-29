@@ -267,6 +267,7 @@ fn reply(value: &ObservationInspectReply) -> Result<(), String> {
     revision(value.truncated.messages)?;
     optional(&value.label, 160)?;
     optional(&value.task, 2000)?;
+    optional(&value.execution_error, 2000)?;
     if value
         .final_output
         .as_ref()
@@ -325,6 +326,18 @@ fn reply(value: &ObservationInspectReply) -> Result<(), String> {
             .flatten()
         {
             token(id)?;
+        }
+        if let Some(loss) = &stream.content_loss {
+            if loss.canonical_ids.len() > 200 {
+                return Err("observation content loss exceeds bound".into());
+            }
+            let mut ids = HashSet::new();
+            for id in &loss.canonical_ids {
+                token(id)?;
+                if !ids.insert(id) {
+                    return Err("duplicate observation content loss identity".into());
+                }
+            }
         }
         if let Some(metadata) = &stream.metadata {
             optional(&metadata.model, 256)?;

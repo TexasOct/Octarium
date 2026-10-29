@@ -388,6 +388,14 @@ fn select_child_history(
     }
     optional(&history.session_id, 256)?;
     optional(&history.leaf_id, 256)?;
+    optional(&history.execution_leaf_id, 256)?;
+    if history
+        .execution_leaf_id
+        .as_ref()
+        .is_some_and(|id| id.is_empty())
+    {
+        return Err("empty execution history boundary".into());
+    }
     optional(&history.task_entry_id, 256)?;
     optional(&history.error, 1024)?;
     if [

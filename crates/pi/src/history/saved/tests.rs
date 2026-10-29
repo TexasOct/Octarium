@@ -163,3 +163,28 @@ fn saved_snapshot_rejects_legacy_without_opening_the_history_source() {
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 }
+
+#[test]
+fn pinned_hydration_uses_the_same_ancestry_for_history_and_recorded_selection() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("captured.jsonl");
+    let records = vec![
+        json!({"type":"model_change","id":"model-A","parentId":null,"provider":"p","modelId":"A"}),
+        json!({"type":"thinking_level_change","id":"thinking-A","parentId":"model-A","thinkingLevel":"high"}),
+        json!({"type":"message","id":"A","parentId":"thinking-A","message":{"role":"assistant","provider":"p","model":"physical-A","api":"physical","content":"attempt A"}}),
+        json!({"type":"model_change","id":"model-B","parentId":"A","provider":"p","modelId":"B"}),
+        json!({"type":"thinking_level_change","id":"B","parentId":"model-B","thinkingLevel":"low"}),
+    ];
+    let id = SessionId::new("child");
+    let original = super::hydrate_records(&path, &id, records.clone(), Some("A")).unwrap();
+    assert_eq!(original.batch.leaf_id.as_deref(), Some("A"));
+    assert_eq!(original.selection.model.unwrap().id, "physical-A");
+    assert_eq!(original.selection.preceding_model_change.unwrap().id, "A");
+    assert_eq!(original.selection.thinking.unwrap().as_str(), "high");
+    let resumed = super::hydrate_records(&path, &id, records.clone(), None).unwrap();
+    assert_eq!(resumed.batch.leaf_id.as_deref(), Some("B"));
+    assert_eq!(resumed.selection.model.unwrap().id, "B");
+    assert_eq!(resumed.selection.thinking.unwrap().as_str(), "low");
+    assert!(super::hydrate_records(&path, &id, records, Some("missing")).is_err());
+    assert!(!path.exists(), "hydration uses captured records only");
+}

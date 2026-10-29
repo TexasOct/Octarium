@@ -96,6 +96,10 @@ impl SubagentsSurface {
                 .as_ref()
                 .and_then(|r| r.reply.error.as_ref().map(|e| e.message.clone()))
         });
+        let execution_error = self
+            .observed_reply
+            .as_ref()
+            .and_then(|reply| reply.reply.execution_error.clone());
         // A refresh retains child facts while only the button shows progress.
         let loading = self.loading && self.reply.is_none() && self.observed_reply.is_none();
         let stale = self.stale
@@ -154,6 +158,19 @@ impl SubagentsSurface {
                         MessageId::SubagentsUnavailable,
                         &[("reason", UiValue::Text(error))],
                     )),
+            );
+        }
+        if let Some(error) = execution_error {
+            body = body.child(
+                div()
+                    .id("sa-execution-error")
+                    .test_support()
+                    .aria_label(error.clone())
+                    .min_w_0()
+                    .text_size(theme::typography::INTERFACE_PRIMARY.size)
+                    .line_height(theme::typography::INTERFACE_PRIMARY.line_height)
+                    .text_color(tokens.error)
+                    .child(error),
             );
         }
         if loading {

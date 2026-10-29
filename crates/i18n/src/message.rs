@@ -503,6 +503,7 @@ messages! {
     SubagentsPartialCoverage,
     SubagentsHistoryUnavailable,
     SubagentsTruncated,
+    SubagentsTranscriptLoss,
     SubagentsUnavailable,
     SubagentsOmitted,
     SubagentsDock,

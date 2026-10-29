@@ -53,6 +53,7 @@ fn retain_child_batch(
             || r.target != batch.target
             || r.path != batch.path
             || r.session != batch.session
+            || r.execution_leaf != batch.execution_leaf
     });
     while retained
         .iter()
@@ -92,6 +93,7 @@ struct RetainedBatch {
     target: minipi_domain::session::subagents::SubagentInspectionTarget,
     path: PathBuf,
     session: SessionId,
+    execution_leaf: Option<String>,
     batch: HistoryBatch,
     /// Estimated heap bytes, computed once when the capture is retained.
     bytes: usize,
@@ -110,6 +112,7 @@ struct Pending {
     request: SubagentInspectionRequest,
     path: PathBuf,
     session: SessionId,
+    execution_leaf: Option<String>,
     batch: Option<HistoryBatch>,
     watch: HistoryWatch,
     read_error: Option<String>,
@@ -189,6 +192,7 @@ struct Candidate {
     path: PathBuf,
     session: SessionId,
     producer_error: Option<String>,
+    execution_leaf: Option<String>,
 }
 impl Candidate {
     fn matches(&self, pending: &Pending) -> bool {
@@ -198,6 +202,7 @@ impl Candidate {
             && self.source == pending.source
             && self.path == pending.path
             && self.session == pending.session
+            && self.execution_leaf == pending.execution_leaf
     }
 }
 fn read_child(
@@ -206,6 +211,7 @@ fn read_child(
     workspace: &minipi_domain::workspace::WorkspaceId,
     path: &Path,
     session: &SessionId,
+    execution_leaf: Option<&str>,
 ) -> Result<HistoryBatch, String> {
     let relative = path
         .strip_prefix(root)
@@ -223,7 +229,7 @@ fn read_child(
         .native_ref(root, &path)
         .ok_or("child history locator unsupported")?;
     catalog
-        .read_child_history(session, &native, &bytes)
+        .read_child_history(session, &native, &bytes, execution_leaf)
         .map_err(|error| error.to_string())
 }
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
@@ -284,6 +290,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         target,
                         path: pending.path,
                         session: pending.session,
+                        execution_leaf: pending.execution_leaf,
                         batch,
                         bytes,
                     },
@@ -388,6 +395,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     lease: lease.clone(),
                     request: SubagentInspectionRequest::Legacy(request),
                     source: inspection.source.clone(),
+                    execution_leaf: inspection
+                        .reply
+                        .history
+                        .as_ref()
+                        .and_then(|h| h.execution_leaf_id.clone()),
                     path: source.path.clone(),
                     session: source.session.clone(),
                     producer_error: inspection
@@ -417,6 +429,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     lease: lease.clone(),
                     request: SubagentInspectionRequest::Observation(request),
                     source: inspection.source.clone(),
+                    execution_leaf: inspection
+                        .reply
+                        .history
+                        .as_ref()
+                        .and_then(|h| h.execution_leaf_id.clone()),
                     path: source.path.clone(),
                     session: source.session.clone(),
                     producer_error: inspection
@@ -450,6 +467,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         && p.lease == c.lease
                         && p.path == c.path
                         && p.session == c.session
+                        && p.execution_leaf == c.execution_leaf
                         && p.request.target() == c.request.target()
                 })
                 .and_then(|p| p.batch.clone())
@@ -464,6 +482,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                 && r.target == c.request.target()
                                 && r.path == c.path
                                 && r.session == c.session
+                                && r.execution_leaf == c.execution_leaf
                         })
                         .map(|r| r.batch.clone())
                 });
@@ -476,6 +495,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 request: c.request.clone(),
                 path: c.path.clone(),
                 session: c.session.clone(),
+                execution_leaf: c.execution_leaf.clone(),
                 batch,
                 watch: HistoryWatch::new(&c.path),
                 read_error: None,
@@ -531,13 +551,21 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             };
             let (path, session, serial) = (p.path.clone(), p.session.clone(), p.serial);
             let workspace = p.lease.session.workspace.workspace.clone();
+            let execution_leaf = p.execution_leaf.clone();
             let tx = self.state.child_history.tx.clone();
             let catalog = self.state.runtime.agent_catalog();
             self.state
                 .runtime
                 .opening_workers()
                 .spawn(Box::new(move || {
-                    let result = read_child(catalog.as_ref(), &root, &workspace, &path, &session);
+                    let result = read_child(
+                        catalog.as_ref(),
+                        &root,
+                        &workspace,
+                        &path,
+                        &session,
+                        execution_leaf.as_deref(),
+                    );
                     let _ = tx.send(Loaded { serial, result });
                 }));
         }

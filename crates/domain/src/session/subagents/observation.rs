@@ -164,7 +164,17 @@ pub struct ObservationStream {
     pub task_message_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<ObservationMetadata>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_loss: Option<ObservationContentLoss>,
     pub messages: Vec<ObservationStreamMessage>,
+}
+/// Projection loss, recovered only by adopted canonical record identities.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct ObservationContentLoss {
+    pub canonical_ids: Vec<String>,
+    pub unidentified: bool,
 }
 /// Current child runtime facts, never inherited from the parent session.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -229,6 +239,9 @@ pub struct ObservationInspectReply {
     pub node_kind: Option<ObservationNodeKind>,
     pub label: Option<String>,
     pub status: Option<SubagentState>,
+    /// Execution failure, independent of observation and transcript errors.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution_error: Option<String>,
     pub host_step: Option<SubagentHostStep>,
     pub task: Option<String>,
     #[serde(default)]

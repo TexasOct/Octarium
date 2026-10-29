@@ -282,13 +282,19 @@ impl AgentCatalog for PiCatalog {
         expected: &SessionId,
         native: &NativeSessionRef,
         bytes: &[u8],
+        execution_leaf: Option<&str>,
     ) -> Result<minipi_domain::session::history::HistoryBatch, AgentCatalogError> {
         let path = native.as_file().ok_or(AgentCatalogError::Unsupported)?;
         let records =
             crate::history::saved::read_saved_snapshot_records(expected, bytes).map_err(io)?;
-        let leaf = records.iter().rev().find_map(|entry| entry["id"].as_str());
-        crate::history::entry::validate_child_history_records(&records, leaf).map_err(corrupt)?;
-        let saved = crate::history::saved::hydrate_records(path, expected, records).map_err(io)?;
+        let leaf = execution_leaf
+            .or_else(|| records.iter().rev().find_map(|entry| entry["id"].as_str()))
+            .map(str::to_owned);
+        crate::history::entry::validate_child_history_records(&records, leaf.as_deref())
+            .map_err(corrupt)?;
+        let saved =
+            crate::history::saved::hydrate_records(path, expected, records, leaf.as_deref())
+                .map_err(io)?;
         saved
             .batch
             .child_ancestry()

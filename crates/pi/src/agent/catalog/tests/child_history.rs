@@ -74,7 +74,12 @@ fn captured_child_native_records_are_validated_before_lossy_hydration() {
     // A later valid leaf cannot hide corrupt records on an abandoned branch.
     let tail = json!({"type":"message","id":"tail","parentId":"root","message":{"role":"user","content":"active branch"}});
     for (entry, expected) in cases {
-        for active in [true, false] {
+        for (active, boundary) in [
+            (true, None),
+            (false, None),
+            (true, Some("root")),
+            (false, Some("root")),
+        ] {
             let mut records = vec![root.clone(), entry.clone()];
             if !active {
                 records.push(tail.clone());
@@ -86,6 +91,7 @@ fn captured_child_native_records_are_validated_before_lossy_hydration() {
             // The former validator checked the inferred leaf bound before its
             // per-record identity checks; preserve that error precedence too.
             let expected = if active
+                && boundary.is_none()
                 && entry["id"]
                     .as_str()
                     .is_some_and(|id| id.encode_utf16().count() > 256)
@@ -95,11 +101,11 @@ fn captured_child_native_records_are_validated_before_lossy_hydration() {
                 expected
             };
             assert_eq!(
-                catalog.read_child_history(&id, &native, &captured),
+                catalog.read_child_history(&id, &native, &captured, boundary),
                 Err(AgentCatalogError::Corrupt {
                     detail: expected.into()
                 }),
-                "invalid native entry must fail before generic coercion (active={active}): {entry}"
+                "invalid native entry must fail before generic coercion (active={active}, boundary={boundary:?}): {entry}"
             );
             assert_eq!(
                 std::fs::read(&path).unwrap(),
@@ -132,6 +138,7 @@ fn captured_child_accepts_complete_large_history_and_selects_exact_active_ancest
             &SessionId::new("child"),
             &NativeSessionRef::file(&path),
             &captured,
+            None,
         )
         .unwrap();
     assert_eq!(
@@ -168,7 +175,7 @@ fn captured_child_keeps_existing_source_errors_and_identity_boundary_acceptance(
         json!({"type":"f".repeat(256),"id":tail_id,"parentId":root_id}),
     ];
     let batch = catalog
-        .read_child_history(&id, &native, &child_bytes(dir.path(), &records))
+        .read_child_history(&id, &native, &child_bytes(dir.path(), &records), None)
         .unwrap();
     assert_eq!(batch.entries.len(), 2);
     assert_eq!(
@@ -178,7 +185,7 @@ fn captured_child_keeps_existing_source_errors_and_identity_boundary_acceptance(
     assert_eq!(batch.leaf_id.as_deref(), Some(tail_id.as_str()));
     assert!(
         catalog
-            .read_child_history(&id, &native, &child_bytes(dir.path(), &[]))
+            .read_child_history(&id, &native, &child_bytes(dir.path(), &[]), None)
             .unwrap()
             .entries
             .is_empty()
@@ -224,7 +231,7 @@ fn captured_child_keeps_existing_source_errors_and_identity_boundary_acceptance(
         ),
     ] {
         assert!(
-            matches!(catalog.read_child_history(&id, &native, &bytes), Err(AgentCatalogError::Io { detail }) if detail.contains(reason)),
+            matches!(catalog.read_child_history(&id, &native, &bytes, None), Err(AgentCatalogError::Io { detail }) if detail.contains(reason)),
             "existing source error classification: {reason}"
         );
     }
@@ -232,7 +239,8 @@ fn captured_child_keeps_existing_source_errors_and_identity_boundary_acceptance(
         catalog.read_child_history(
             &id,
             &NativeSessionRef::opaque("foreign", "child"),
-            &child_bytes(dir.path(), &[])
+            &child_bytes(dir.path(), &[]),
+            None,
         ),
         Err(AgentCatalogError::Unsupported)
     );
@@ -241,9 +249,73 @@ fn captured_child_keeps_existing_source_errors_and_identity_boundary_acceptance(
         &[json!({"type":"session","id":"x".repeat(257)})],
     );
     assert_eq!(
-        catalog.read_child_history(&id, &native, &oversized_leaf),
+        catalog.read_child_history(&id, &native, &oversized_leaf, None),
         Err(AgentCatalogError::Corrupt {
             detail: "string exceeds protocol bound".into()
         })
+    );
+}
+
+#[test]
+fn captured_child_exact_boundary_is_independent_of_tail_and_rejects_broken_pinned_ancestry() {
+    let dir = tempfile::tempdir().unwrap();
+    let native = NativeSessionRef::file(dir.path().join("never-reopened.jsonl"));
+    let id = SessionId::new("child");
+    let catalog = PiCatalog::default();
+    let root = json!({"type":"message","id":"root","parentId":null,"message":{"role":"user","content":"task"}});
+    let a = json!({"type":"message","id":"A","parentId":"root","message":{"role":"assistant","provider":"p","model":"A","content":"failed attempt A"}});
+    let b = json!({"type":"message","id":"B","parentId":"A","message":{"role":"assistant","provider":"p","model":"B","content":"resumed attempt B"}});
+    let bytes = child_bytes(dir.path(), &[root.clone(), a.clone(), b]);
+    let read = |leaf| {
+        catalog
+            .read_child_history(&id, &native, &bytes, leaf)
+            .unwrap()
+    };
+    let original = read(Some("A"));
+    assert_eq!(original.leaf_id.as_deref(), Some("A"));
+    assert_eq!(original.entries.len(), 2);
+    assert_eq!(original.entries[1].meta.raw, a);
+    assert_eq!(read(Some("B")).entries.len(), 3);
+    assert_eq!(read(None), read(Some("B")), "default follows current tail");
+    assert!(
+        matches!(catalog.read_child_history(&id, &native, &bytes, Some("missing")), Err(AgentCatalogError::Io { detail }) if detail.contains("Missing Pi session ancestor"))
+    );
+    for (entry, detail) in [
+        (
+            json!({"type":"message","id":"pinned","parentId":123}),
+            "invalid child parent ID",
+        ),
+        (
+            json!({"type":"message","id":"root","parentId":null}),
+            "duplicate child entry ID",
+        ),
+        (
+            json!({"type":"message","id":"pinned","parentId":"missing"}),
+            "Missing Pi session ancestor",
+        ),
+        (
+            json!({"type":"message","id":"pinned","parentId":"pinned"}),
+            "Cyclic Pi session ancestry",
+        ),
+    ] {
+        let leaf = entry["id"].as_str().unwrap();
+        let error = catalog
+            .read_child_history(
+                &id,
+                &native,
+                &child_bytes(dir.path(), &[root.clone(), entry.clone()]),
+                Some(leaf),
+            )
+            .unwrap_err();
+        assert!(error.to_string().contains(detail), "{entry}: {error}");
+    }
+    assert_eq!(
+        catalog.read_child_history(
+            &id,
+            &NativeSessionRef::opaque("foreign", "child"),
+            &bytes,
+            Some("A")
+        ),
+        Err(AgentCatalogError::Unsupported)
     );
 }

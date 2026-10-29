@@ -365,6 +365,7 @@ pub(super) fn saved_inspection(
         reply: ObservationInspectReply {
             stream: None,
             history: None,
+            execution_error: None,
             kind: "minipi.subagents.saved-detail".into(),
             version: 1,
             request_id: "saved-detail".into(),
@@ -407,6 +408,33 @@ pub(super) fn observation_source(
     inspection: &ObservationInspection,
     tab: DetailTab,
 ) -> Option<String> {
+    if tab == DetailTab::Transcript
+        && inspection.history.is_none()
+        && inspection.reply.stream.is_some()
+    {
+        let messages = crate::stream::live_messages(inspection);
+        return (!messages.is_empty())
+            .then(|| {
+                messages
+                    .iter()
+                    .map(|message| {
+                        // Adjacent producer blocks merge into this normalized
+                        // source, while preview text may still be the first block.
+                        // Export the complete envelope like canonical Source/Copy;
+                        // legacy evidence without normalization stays literal.
+                        message.normalized.as_ref().map_or_else(
+                            || message.text.clone(),
+                            |evidence| {
+                                serde_json::to_string(&evidence.message.raw)
+                                    .expect("normalized child source")
+                            },
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n\n")
+            })
+            .or_else(|| inspection.reply.transcript.clone());
+    }
     if tab == DetailTab::Transcript
         && inspection.history.is_none()
         && inspection.reply.messages.is_empty()
