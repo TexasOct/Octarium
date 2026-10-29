@@ -10,10 +10,8 @@ use gpui_kit::{
     AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
     Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
     Window,
-    base::Button,
-    black,
     component::{Icon, IconName, Sizable as _, StyledExt as _},
-    div, px, rems, white,
+    div, rems,
 };
 use minipi_ui_theme::{MaterialTokens, shape, spacing};
 
@@ -158,23 +156,13 @@ impl AttachmentRail {
                     }
                 }
             }
-            let remove = Button::new(item.remove_id)
-                .cursor_default()
-                .rounded(shape::CONTROL)
-                .accessibility_label(item.remove_label)
-                .absolute()
-                .top(px(2.))
-                .right(px(2.))
-                .w(px(24.))
-                .h(px(24.))
-                .rounded(shape::BADGE)
-                .bg(black().alpha(0.65))
-                .text_color(white())
-                .on_click(move |_, window, cx| {
-                    cx.stop_propagation();
-                    (item.on_remove)(window, cx);
-                })
-                .child(Icon::new(IconName::Close).small());
+            let remove =
+                minipi_component::controls::overlay_icon_action(item.remove_id, item.remove_label)
+                    .on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        (item.on_remove)(window, cx);
+                    })
+                    .child(Icon::new(IconName::Close).small());
             rail = rail.child(tile.child(remove));
         }
         rail

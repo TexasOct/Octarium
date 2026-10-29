@@ -1081,9 +1081,11 @@ fn shared_panel_codec_has_no_host_dependency_and_serves_feature_panels() {
         }
     }
     // Check actual mounted callers. Files exposes FilesSurface, not a Dock
-    // panel; its former original_panel.rs preservation source is absent.
+    // panel; its former original_panel.rs preservation source is absent. The
+    // session dock adapter owns its Panel impl in panel/dock.rs, not the
+    // panel.rs module facade.
     for (owner, panel) in [
-        ("minipi-ui-sessions", "panel.rs"),
+        ("minipi-ui-sessions", "panel/dock.rs"),
         ("minipi-ui-subagents", "panel.rs"),
         ("minipi-ui-terminal", "panel.rs"),
     ] {

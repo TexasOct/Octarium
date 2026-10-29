@@ -1,9 +1,10 @@
 use gpui_kit::{
-    App, ElementId, ParentElement as _, SharedString, Styled as _,
+    App, ElementId, IntoElement, ParentElement as _, SharedString, Styled as _,
     component::{
-        Icon, Selectable as _, Sizable as _,
+        Disableable as _, Icon, Selectable as _, Sizable as _,
         button::{Button, ButtonCustomVariant, ButtonVariants as _},
     },
+    rems,
 };
 use minipi_ui_theme::{MaterialTokens, shape, spacing};
 
@@ -139,6 +140,59 @@ pub fn chrome_icon_action(
         .child(icon.size(minipi_ui_theme::typography::CHROME_ICON))
         .tooltip(label.clone())
         .accessibility_label(label)
+}
+
+/// Trigger chrome for a searchable picker. Selection and availability are
+/// controlled by the host; the caller supplies the current value node.
+#[allow(clippy::too_many_arguments)]
+pub fn setting_trigger(
+    id: impl Into<ElementId>,
+    tokens: &MaterialTokens,
+    cx: &App,
+    open: bool,
+    accessibility_label: impl Into<SharedString>,
+    detail: impl Into<SharedString>,
+    disabled: bool,
+    value: impl IntoElement,
+) -> Button {
+    Button::new(id)
+        .rounded(shape::CONTROL)
+        .shadow_none()
+        .small()
+        .ghost()
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .foreground(tokens.on_surface)
+                .hover(tokens.hover)
+                .active(MaterialTokens::raised(cx)),
+        )
+        .h(rems(2.))
+        .open(open)
+        .dropdown_caret(true)
+        .disabled(disabled)
+        .tooltip(detail.into())
+        .accessibility_label(accessibility_label.into())
+        .child(value)
+}
+
+/// Translucent badge for an icon action overlaid on arbitrary media. Callers
+/// own identity, accessible name, activation and glyph.
+#[inline]
+pub fn overlay_icon_action(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+) -> gpui_kit::base::Button {
+    gpui_kit::base::Button::new(id)
+        .cursor_default()
+        .absolute()
+        .top(gpui_kit::px(2.))
+        .right(gpui_kit::px(2.))
+        .w(gpui_kit::px(24.))
+        .h(gpui_kit::px(24.))
+        .rounded(shape::BADGE)
+        .bg(gpui_kit::black().alpha(0.65))
+        .text_color(gpui_kit::white())
+        .accessibility_label(label.into())
 }
 
 #[cfg(test)]

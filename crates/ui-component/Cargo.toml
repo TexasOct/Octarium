@@ -4,9 +4,8 @@ name              = "minipi-component"
 version.workspace = true
 
 [dependencies]
-gpui-kit.workspace           = true
-minipi-ui-composer.workspace = true
-minipi-ui-theme.workspace    = true
+gpui-kit.workspace        = true
+minipi-ui-theme.workspace = true
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }

@@ -19,10 +19,10 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px,
 };
-use minipi_ui_composer::composer::setting_trigger;
 use minipi_ui_theme::{MaterialTokens, shape, spacing, typography};
 
 use crate::{
+    controls::setting_trigger,
     overlay::framed_popover,
     search::{PopupSearch, PopupSearchEvent},
 };

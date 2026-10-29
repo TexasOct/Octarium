@@ -4341,7 +4341,6 @@ name = "minipi-component"
 version = "0.1.0"
 dependencies = [
  "gpui-kit",
- "minipi-ui-composer",
  "minipi-ui-theme",
 ]
 
@@ -4471,6 +4470,7 @@ name = "minipi-ui-composer"
 version = "0.1.0"
 dependencies = [
  "gpui-kit",
+ "minipi-component",
  "minipi-ui-theme",
 ]
 

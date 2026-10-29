@@ -4,5 +4,6 @@ name              = "minipi-ui-composer"
 version.workspace = true
 
 [dependencies]
-gpui-kit.workspace        = true
-minipi-ui-theme.workspace = true
+gpui-kit.workspace         = true
+minipi-component.workspace = true
+minipi-ui-theme.workspace  = true

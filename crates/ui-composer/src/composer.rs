@@ -12,8 +12,8 @@ use gpui_kit::{
     ParentElement as _, Pixels, Rems, SharedString, StatefulInteractiveElement as _, Styled as _,
     TestSupportExt as _, Window,
     component::{
-        Disableable as _, Icon, Selectable as _, Sizable as _, Size, StyledExt as _,
-        button::{Button, ButtonCustomVariant, ButtonVariants as _},
+        Icon, Sizable as _, Size, StyledExt as _,
+        button::{Button, ButtonVariants as _},
         input::{Textarea, TextareaState},
     },
     div, px, rems,
@@ -301,9 +301,7 @@ pub fn round_action(
 ) -> Button {
     let label = accessibility_label.into();
     let tooltip = tooltip.into();
-    let button = Button::new(id)
-        .rounded(shape::CONTROL)
-        .shadow_none()
+    let button = minipi_component::controls::button(id)
         .small()
         .size(ACTION_SIZE)
         .p_0()
@@ -384,36 +382,8 @@ pub fn setting_value_with_icon(
 }
 
 /// Trigger chrome; selection and availability are controlled by the host.
-#[allow(clippy::too_many_arguments)]
-pub fn setting_trigger(
-    id: impl Into<ElementId>,
-    tokens: &MaterialTokens,
-    cx: &App,
-    open: bool,
-    accessibility_label: impl Into<SharedString>,
-    detail: impl Into<SharedString>,
-    disabled: bool,
-    value: impl IntoElement,
-) -> Button {
-    Button::new(id)
-        .rounded(shape::CONTROL)
-        .shadow_none()
-        .small()
-        .ghost()
-        .custom(
-            ButtonCustomVariant::new(cx)
-                .foreground(tokens.on_surface)
-                .hover(tokens.hover)
-                .active(MaterialTokens::raised(cx)),
-        )
-        .h(ACTION_SIZE)
-        .open(open)
-        .dropdown_caret(true)
-        .disabled(disabled)
-        .tooltip(detail.into())
-        .accessibility_label(accessibility_label.into())
-        .child(value)
-}
+/// The shared recipe lives in `minipi_component` with the other control skins.
+pub use minipi_component::controls::setting_trigger;
 
 /// The toolbar row under [`textarea`]. Callers add their own id, controls and
 /// actions; spacing and boundaries stay shared with the session composer.
