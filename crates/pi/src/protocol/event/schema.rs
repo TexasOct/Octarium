@@ -120,6 +120,12 @@ pub enum KnownEventWire {
         result: Value,
         #[serde(rename = "isError", default, deserialize_with = "codec::bool_false")]
         is_error: bool,
+        #[serde(
+            rename = "durationMs",
+            default,
+            deserialize_with = "codec::optional_u64"
+        )]
+        duration_ms: Option<u64>,
     },
     #[serde(rename = "queue_update")]
     QueueUpdate {
@@ -255,11 +261,13 @@ impl EventWire {
                 tool_name,
                 result,
                 is_error,
+                duration_ms,
             } => PiEvent::ToolEnd {
                 tool_call_id: tool_call_id.unwrap_or_default(),
                 tool_name: tool_name.unwrap_or_else(|| "unknown tool".into()),
                 result,
                 is_error,
+                execution_duration: duration_ms.map(std::time::Duration::from_millis),
             },
             KnownEventWire::QueueUpdate {
                 steering,

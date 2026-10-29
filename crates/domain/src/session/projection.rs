@@ -25,6 +25,7 @@ use super::{
 };
 
 mod appended;
+mod compaction;
 mod read;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -86,6 +87,7 @@ pub struct ConversationState {
     applied_history_entry_ids: HashSet<String>,
     /// Observations not yet covered by a correlated, ordered history response.
     pending_appended_entries: Vec<SessionEntry>,
+    next_compaction: u64,
 }
 
 /// Authoritative projection for observers, excluding unsubmitted client drafts.
@@ -222,6 +224,14 @@ impl ConversationState {
             .iter()
             .filter_map(|entry| entry.id.clone())
             .collect();
+        let next_compaction = timeline
+            .iter()
+            .filter_map(|item| match item {
+                TimelineItem::Compaction(item) => Some(item.id),
+                _ => None,
+            })
+            .max()
+            .unwrap_or(0);
         *self = Self {
             timeline,
             work_started_at,
@@ -255,6 +265,7 @@ impl ConversationState {
             hidden_live_messages,
             applied_history_entry_ids,
             pending_appended_entries,
+            next_compaction,
         };
     }
 
@@ -363,6 +374,7 @@ impl ConversationState {
                 .into_iter()
                 .filter(|item| {
                     !item.is_history_derived() || appended::belongs_to_pending(item, &pending)
+                        || matches!(item, TimelineItem::Compaction(c) if c.summary.as_ref().and_then(|m| m.source_entry_id.as_ref()).is_some_and(|id| batch.entries.iter().any(|e| e.meta.id.as_ref() == Some(id))))
                 })
                 .collect::<Vec<_>>();
             self.reset_history_projection();
@@ -402,7 +414,7 @@ impl ConversationState {
                 self.last_entry_id = Some(id.clone());
             }
             self.history_entries.push(entry.meta.clone());
-            self.apply_history_entry(entry, &mut effects);
+            self.apply_history_entry(entry, &mut effects, false);
         }
 
         self.leaf_id = batch.leaf_id;
@@ -442,6 +454,9 @@ impl ConversationState {
     }
 
     fn same_record(a: &TimelineItem, b: &TimelineItem) -> bool {
+        if let (TimelineItem::Compaction(a), TimelineItem::Compaction(b)) = (a, b) {
+            return a.id == b.id;
+        }
         a == b || a.replaces_live_projection(b) || b.replaces_live_projection(a)
     }
 
@@ -521,7 +536,12 @@ impl ConversationState {
         )
     }
 
-    fn apply_history_entry(&mut self, entry: SessionEntry, effects: &mut Vec<HistoryEffect>) {
+    fn apply_history_entry(
+        &mut self,
+        entry: SessionEntry,
+        effects: &mut Vec<HistoryEffect>,
+        appended: bool,
+    ) {
         let marker_id = entry
             .meta
             .id
@@ -534,13 +554,15 @@ impl ConversationState {
         match entry.kind {
             SessionEntryKind::Message(mut message)
             | SessionEntryKind::CustomMessage(mut message)
-            | SessionEntryKind::BranchSummary(mut message)
-            | SessionEntryKind::Compaction(mut message) => {
+            | SessionEntryKind::BranchSummary(mut message) => {
                 if message.source_entry_id != entry.meta.id {
                     message.source_entry_id = entry.meta.id.clone();
                 }
                 self.reconcile_hidden_live_message(&message);
                 self.project_message(message, ProjectionSource::History, &marker_id);
+            }
+            SessionEntryKind::Compaction(message) => {
+                self.project_compaction_summary(message, appended);
             }
             SessionEntryKind::ModelChange { provider, model_id } => {
                 self.current_provider = provider.clone();
@@ -600,6 +622,14 @@ impl ConversationState {
             self.context_tokens = Some(tokens);
         }
         let visible = message.visibility == MessageVisibility::Visible;
+        if message.role == MessageRole::CompactionSummary && visible {
+            let start = self.timeline.len();
+            self.project_compaction_summary(message, false);
+            if source == ProjectionSource::Live {
+                self.reconcile_history_tail(start, false);
+            }
+            return;
+        }
 
         if message.role == MessageRole::ToolResult {
             // An ID without matching tool identity is insufficient to transfer a
@@ -819,6 +849,7 @@ impl ConversationState {
             }
             SessionEvent::AgentStart => self.phase = ConversationPhase::Streaming,
             SessionEvent::AgentSettled => {
+                self.interrupt_compaction();
                 if self.phase != ConversationPhase::Failed {
                     self.phase = ConversationPhase::Settled;
                 }
@@ -939,17 +970,26 @@ impl ConversationState {
             }
             SessionEvent::ToolEnd {
                 tool_call_id,
+                tool_name,
                 result,
                 is_error,
+                execution_duration,
                 projection,
-                ..
-            } => self.apply_tool_result(
-                &result,
-                Some(&tool_call_id),
-                is_error,
-                ProjectionSource::Live,
-                projection,
-            ),
+            } => {
+                self.apply_tool_result(
+                    &result,
+                    Some(&tool_call_id),
+                    is_error,
+                    ProjectionSource::Live,
+                    projection,
+                );
+                if let Some(activity) = self.activities.get_mut(&tool_call_id)
+                    && activity.kind == ActivityKind::Tool
+                    && activity.label == tool_name
+                {
+                    activity.execution_duration = execution_duration;
+                }
+            }
             SessionEvent::QueueUpdate {
                 steering,
                 follow_up,
@@ -984,6 +1024,7 @@ impl ConversationState {
                 }
             }
             SessionEvent::CompactionStart { raw } => {
+                self.start_compaction();
                 self.phase = ConversationPhase::Compacting;
                 self.activities.insert(
                     "compaction".into(),
@@ -1003,6 +1044,15 @@ impl ConversationState {
                 error_message,
                 raw,
             } => {
+                let applied = self.finish_compaction(
+                    result.clone(),
+                    aborted,
+                    will_retry,
+                    error_message.clone(),
+                );
+                if !applied {
+                    return;
+                }
                 let failure = error_message
                     .as_deref()
                     .filter(|message| !message.trim().is_empty())
@@ -1026,12 +1076,8 @@ impl ConversationState {
                 } else {
                     ConversationPhase::Streaming
                 };
-                if let Some(message) = failure {
-                    self.timeline.push(TimelineItem::Diagnostic {
-                        message: message.to_owned(),
-                        origin: DiagnosticOrigin::Unspecified,
-                    });
-                }
+                // The operation row owns the original failure reason; do not
+                // append a second diagnostic with the same source text.
             }
             SessionEvent::ExtensionRequest(request) => {
                 self.phase = ConversationPhase::WaitingForInput;

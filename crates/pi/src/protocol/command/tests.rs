@@ -51,6 +51,18 @@ fn commands_match_existing_wire_shapes() {
             },
             json!({"type":"set_session_name","name":"name"}),
         ),
+        (
+            PiCommand::Compact {
+                custom_instructions: None,
+            },
+            json!({"type":"compact"}),
+        ),
+        (
+            PiCommand::Compact {
+                custom_instructions: Some("Keep API 🦀".into()),
+            },
+            json!({"type":"compact","customInstructions":"Keep API 🦀"}),
+        ),
         (PiCommand::ClearQueue, json!({"type":"clear_queue"})),
         (PiCommand::Abort, json!({"type":"abort"})),
         (

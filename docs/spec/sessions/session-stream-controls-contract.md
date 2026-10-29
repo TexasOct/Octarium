@@ -209,10 +209,30 @@ measurements live with the retained session, are not written to Pi JSONL, and ar
 not reconstructed after restarting the application. Old saved history supplies
 no invented durations.
 
+### Independent context-compaction item
+
+Actual compaction start creates a standalone neutral Stream information item,
+not a five-second notice and not an action-chain child. End updates that same
+operation to its real outcome; success does not settle the whole agent turn.
+Committed compaction history supplies a completed item without inventing a
+running process. Saved entry IDs and adapter-proved boundary correspondence
+reconcile live/append/history, preserve disclosure identity and keep different
+known entry IDs distinct even with equal summary text. Unidentified custom
+producer events cannot be globally deduplicated by prose.
+
+Use the ordinary information geometry, status/typography and disclosure/Copy.
+No summary means no empty disclosure. Preserve complete summary/error source;
+terminal failure belongs to this item, not a second duplicate diagnostic.
+Cancelled/retrying/interrupted work must not become completed. Keep compact
+outside the action-chain count and use it as a boundary between surrounding
+chains; all other continuous-information grouping remains unchanged. A queued
+compact intent is not a running operation. The original RPC lease/owner,
+request deadline and once-terminal outcome remain independent.
+
 ### Secondary action-chain disclosure
 
 Keep user messages and assistant prose visible. Consecutive visible information
-rows between prose boundaries form an action chain, including leading/trailing
+rows between prose boundaries form an action chain (except the standalone context-compaction item), including leading/trailing
 chains during streaming. A hidden original record remains a grouping boundary.
 Each chain starts collapsed and shows its latest action while active using the existing tool
 typography and hover surface. Group headers show no outcome indicator or
@@ -227,6 +247,11 @@ descending frequency after settlement, alongside the separate factual count. Use
 localized punctuation between activity types. Show up to three types; with three or more types, append the localized
 “等操作” suffix. Count paired calls/results once for ranking. This summary
 uses operation identities and typed activity states, not a generated narrative.
+An active Thinking summary already names its action: do not append another
+Thinking label or an empty separator. Localize the group's activity summary
+(e.g. 正在思考), but keep the child record's `Thinking` label in English in every
+UI locale. Preserve real detail/preview values and original child content
+instead of deduplicating translated strings.
 The expanded chain uses one opaque inset surface and one hairline between child
 rows, rather than a stack of filled payload cards. Individual tool states remain
 visible in the leading slot even on hover. Preserve original payload disclosure,
@@ -365,12 +390,13 @@ for that envelope are historical and no longer produce lifecycle captures.
 Already-running executables retain their compiled behavior until restarted with
 a rebuilt executable. This does not silence other libraries' direct stderr.
 
-The independent [logging library](../../../crates/logging/README.md) is available,
-but Desktop initialization and the [new instrumentation catalog](../../plans/unified-client-logging/instrumentation.md)
-are not wired into application runtime paths yet. There is an explicit lifecycle-
-logging gap until that integration is completed; enabling logging environment
-options alone does not install those future emit sites. No replacement capture
-location or native acceptance is implied by retiring the old channel.
+The independent [logging library](../../../crates/logging/README.md), Desktop
+initialization and the replacement [instrumentation catalog](../../../.archive/unified-client-logging/instrumentation.md)
+have since been integrated. The [archived task](../../../.archive/unified-client-logging/archive-note.md)
+records logging-only acceptance and the separate native/whole-product limits.
+Capture configuration and local storage instructions live in the logging owner's
+README; old-envelope selectors are not compatible with JSONL v1. Retiring the old
+channel or passing logging tests does not establish installed-app/native acceptance.
 
 Child process `RuntimeEventKind::Stderr` and malformed-record diagnostics still
 route to the owning conversation. They are a product information channel, not

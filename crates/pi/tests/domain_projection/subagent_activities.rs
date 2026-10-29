@@ -102,6 +102,7 @@ fn failed_launch_with_structured_details_keeps_generic_tool_failure() {
     state.apply(PiEvent::ToolEnd {
         tool_call_id: "failed-launch".into(),
         tool_name: "bg_run".into(),
+        execution_duration: None,
         result: json!({"details":{"task":{"id":"task-1","name":"Build","status":"running"}}}),
         is_error: true,
     });
@@ -125,12 +126,14 @@ fn older_detached_snapshots_do_not_reopen_terminal_work() {
     state.apply(PiEvent::ToolEnd {
         tool_call_id: "launch".into(),
         tool_name: "bg_run".into(),
+        execution_duration: None,
         result: json!({"details":{"task":{"id":"task-1","name":"Build","status":"running"}}}),
         is_error: false,
     });
     state.apply(PiEvent::ToolEnd {
         tool_call_id: "status".into(),
         tool_name: "bg_status".into(),
+        execution_duration: None,
         result: json!({"details":{"tasks":[{"id":"task-1","name":"Build","status":"running"}]}}),
         is_error: false,
     });
@@ -149,6 +152,7 @@ fn older_detached_snapshots_do_not_reopen_terminal_work() {
     state.apply(PiEvent::ToolEnd {
             tool_call_id: "agent-launch".into(),
             tool_name: "Agent".into(),
+            execution_duration: None,
             result: json!({"details":{"status":"background","agentId":"agent-1","description":"Review"}}),
             is_error: false,
         });
@@ -169,6 +173,7 @@ fn background_launch_and_status_updates_keep_one_detached_activity_running() {
     state.apply(PiEvent::ToolEnd {
         tool_call_id: "call-launch".into(),
         tool_name: "bg_run".into(),
+        execution_duration: None,
         result: json!({"details":{"task":{"id":"task-1","name":"Tests","status":"running"}}}),
         is_error: false,
     });
@@ -188,6 +193,7 @@ fn background_launch_and_status_updates_keep_one_detached_activity_running() {
         state.apply(PiEvent::ToolEnd {
                 tool_call_id: "call-status".into(),
                 tool_name: "bg_status".into(),
+                execution_duration: None,
                 result: json!({"details":{"tasks":[{"id":"task-1","name":"Tests","status":"running"}]}}),
                 is_error: false,
             });
@@ -201,6 +207,7 @@ fn background_launch_and_status_updates_keep_one_detached_activity_running() {
     state.apply(PiEvent::ToolEnd {
             tool_call_id: "call-inspect".into(),
             tool_name: "bg_logs".into(),
+            execution_duration: None,
             result: json!({"details":{"task":{"id":"task-1","name":"Tests","status":"running"},"path":"/tmp/task-1.log"}}),
             is_error: false,
         });
@@ -235,6 +242,7 @@ fn individual_and_grouped_subagent_notifications_update_by_agent_id() {
     state.apply(PiEvent::ToolEnd {
             tool_call_id: "call-agent".into(),
             tool_name: "Agent".into(),
+            execution_duration: None,
             result: json!({"details":{"status":"background","agentId":"agent-1","description":"Review code"}}),
             is_error: false,
         });

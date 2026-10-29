@@ -243,7 +243,7 @@ fn transcript_timer_sync_preserves_pause_resume_completion_and_removal(cx: &mut 
     cx.run_until_parked();
     assert_eq!(timer.read_with(cx, |timer, _| timer.ticks), 1);
     cx.update(|window, _| {
-        assert_eq!(window.find("session-tool-elapsed").label(), Some("6s"));
+        assert_eq!(window.find("session-tool-elapsed").label(), Some("6.0s"));
     });
 
     // No source/timing change: the active transition must bypass the stable
@@ -265,7 +265,7 @@ fn transcript_timer_sync_preserves_pause_resume_completion_and_removal(cx: &mut 
     cx.update(|window, cx| window.render_frame(cx));
     assert_eq!(timer.read_with(cx, |timer, _| timer.ticks), paused + 1);
     cx.update(|window, _| {
-        assert_eq!(window.find("session-tool-elapsed").label(), Some("10s"));
+        assert_eq!(window.find("session-tool-elapsed").label(), Some("10.0s"));
     });
 
     // Completion may arrive while the pane is inactive, without a source bump.
@@ -284,7 +284,7 @@ fn transcript_timer_sync_preserves_pause_resume_completion_and_removal(cx: &mut 
     cx.update(|window, cx| window.render_frame(cx));
     assert_eq!(timer.read_with(cx, |timer, _| timer.ticks), completed);
     cx.update(|window, _| {
-        assert_eq!(window.find("session-tool-elapsed").label(), Some("7s"));
+        assert_eq!(window.find("session-tool-elapsed").label(), Some("7.0s"));
     });
 
     sync(&mut transcript, &timeline, &timings, 1, false, cx);
@@ -313,4 +313,30 @@ fn transcript_timer_sync_preserves_pause_resume_completion_and_removal(cx: &mut 
         timers(&transcript, cx).is_empty(),
         "removed rows must retire their timers"
     );
+}
+
+#[gpui_kit::test]
+fn sub_second_tool_duration_renders_milliseconds_instead_of_a_flat_zero(cx: &mut TestAppContext) {
+    minipi_test_support::app::init_sessions_app(cx);
+    let mut transcript = state(cx);
+    let timeline = fixture(1);
+    let timings = BTreeMap::from([(
+        "tool-0".into(),
+        ObservedToolTiming {
+            tool_name: "read".into(),
+            timing: ActivityTiming::Reported {
+                elapsed: Duration::from_millis(4),
+            },
+        },
+    )]);
+    sync(&mut transcript, &timeline, &timings, 1, true, cx);
+    let timer = timers(&transcript, cx).pop().unwrap();
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        let host = cx.new(|_| TimerHost(timer));
+        Root::new(host, window, cx)
+    });
+    cx.update(|window, cx| window.render_frame(cx));
+    cx.update(|window, _| {
+        assert_eq!(window.find("session-tool-elapsed").label(), Some("4ms"));
+    });
 }

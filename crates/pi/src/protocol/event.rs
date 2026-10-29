@@ -59,6 +59,7 @@ pub enum PiEvent {
         tool_name: String,
         result: Value,
         is_error: bool,
+        execution_duration: Option<std::time::Duration>,
     },
     QueueUpdate {
         steering: Vec<String>,
@@ -192,6 +193,7 @@ pub(super) fn into_session_event(event: PiEvent) -> SessionEvent {
             tool_name,
             result,
             is_error,
+            execution_duration,
         } => {
             let projection = (!is_error)
                 .then(|| adapt_tool_result(&result, Some(&tool_call_id)))
@@ -201,6 +203,7 @@ pub(super) fn into_session_event(event: PiEvent) -> SessionEvent {
                 tool_name,
                 result,
                 is_error,
+                execution_duration,
                 projection,
             }
         }
@@ -221,7 +224,7 @@ pub(super) fn into_session_event(event: PiEvent) -> SessionEvent {
             error_message,
             raw,
         } => SessionEvent::CompactionEnd {
-            result,
+            result: result.and_then(super::normalize_compaction_result),
             aborted,
             will_retry,
             error_message,

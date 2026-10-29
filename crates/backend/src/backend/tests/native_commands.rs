@@ -232,6 +232,26 @@ fn native_manual_compaction_events_settle_without_agent_settled() {
         assert_eq!(resource.runtime_state(), &crate::domain::RuntimeState::Idle);
         assert!(resource.conversation().is_idle());
         assert!(!resource.uses_queue_drafts());
+        let rows = resource
+            .conversation()
+            .timeline
+            .iter()
+            .filter_map(|item| match item {
+                crate::domain::TimelineItem::Compaction(item) => Some(item),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0].state,
+            if success {
+                crate::domain::ActivityState::Succeeded
+            } else if outcome == "abort" {
+                crate::domain::ActivityState::Cancelled
+            } else {
+                crate::domain::ActivityState::Failed
+            }
+        );
         if success {
             h.settle_attached_settings(&key);
         }

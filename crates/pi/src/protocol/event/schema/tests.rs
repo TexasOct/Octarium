@@ -80,7 +80,7 @@ fn event_wire_malformed_fields_keep_semantic_defaults() {
             PiEvent::RetryEnd { success: true, .. }
         ));
         assert!(
-            matches!(event(json!({"type":"tool_execution_end","toolCallId":42,"toolName":42,"isError":bad})), PiEvent::ToolEnd { tool_call_id, tool_name, result: Value::Null, is_error: false } if tool_call_id.is_empty() && tool_name == "unknown tool")
+            matches!(event(json!({"type":"tool_execution_end","toolCallId":42,"toolName":42,"isError":bad})), PiEvent::ToolEnd { tool_call_id, tool_name, result: Value::Null, is_error: false, execution_duration: None } if tool_call_id.is_empty() && tool_name == "unknown tool")
         );
         let raw = json!({"type":"compaction_end","result":bad,"aborted":bad,"willRetry":bad,"errorMessage":42});
         assert!(

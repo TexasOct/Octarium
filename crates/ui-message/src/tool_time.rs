@@ -78,7 +78,9 @@ impl Render for ToolTimer {
                 .background_executor()
                 .now()
                 .saturating_duration_since(started_at),
-            Some(ActivityTiming::Completed { elapsed }) => elapsed,
+            Some(ActivityTiming::Completed { elapsed } | ActivityTiming::Reported { elapsed }) => {
+                elapsed
+            }
             None => return div().into_any_element(),
         };
         let weak = cx.entity().downgrade();

@@ -65,6 +65,9 @@ pub struct TranscriptState {
     pub synchronized_phase: Option<(ConversationPhase, bool, Option<std::time::Instant>)>,
     pub(crate) synchronized_timer_active: Option<bool>,
     pub restore_request: Option<super::RestoreRequest>,
+    /// Reading position captured when rebuildable caches were discarded, applied
+    /// once the projection has been rebuilt (`reclaim_derived`).
+    cold_anchor: Option<(gpui_kit::ListOffset, bool)>,
     pub verified_anchor: Option<(presentation::DisplayKey, gpui_kit::ListOffset)>,
     pub row_render_observer: Rc<RefCell<Option<RowRenderObserver>>>,
     #[cfg(any(test, feature = "test-support"))]
@@ -74,6 +77,73 @@ pub struct TranscriptState {
 }
 
 impl TranscriptState {
+    /// Discard every presentation cache that can be rebuilt from the retained
+    /// snapshot, keeping only the reading position for the next rebuild.
+    ///
+    /// Inactive panels use this so a long history stops holding projected rows,
+    /// prepared payloads, reading documents and per-disclosure scroll handles.
+    /// Disclosure state, drafts and the shared snapshot are untouched: expansion
+    /// lives with the session resource and rows are recomputed deterministically
+    /// from the same source revision.
+    pub fn reclaim_derived(&mut self, cx: &mut gpui_kit::App) -> bool {
+        let scroller = self.scroller.read(cx);
+        let anchor = (scroller.logical_scroll_top(), scroller.is_following_tail());
+        let released = !self.presentation.borrow().rows.is_empty()
+            || !self.activity_groups.borrow().rows.is_empty();
+        *self.presentation.borrow_mut() = presentation::Presentation::default();
+        *self.activity_groups.borrow_mut() = groups::ActivityGroups::default();
+        self.detail_scrolls.borrow_mut().clear();
+        self.geometry.borrow_mut().clear();
+        // The virtual list must forget rows with their projection, otherwise the
+        // next splice would append a second copy of the same history.
+        self.scroller.update(cx, |state, cx| {
+            let count = state.item_count();
+            if count > 0 {
+                state.splice(0..count, 0, cx);
+            }
+        });
+        self.synchronized_sources = None;
+        self.synchronized_stream = None;
+        self.synchronized_phase = None;
+        self.synchronized_timer_active = None;
+        self.checked_pairing_layout = None;
+        self.pairing_layout_pending = false;
+        self.restore_request = None;
+        self.verified_anchor = None;
+        if released {
+            self.cold_anchor = Some(anchor);
+        }
+        released
+    }
+
+    /// True while a reclaimed panel is waiting to rebuild on reactivation.
+    /// Hosts skip projection work for such a panel instead of immediately
+    /// rebuilding the caches the reclaim just released.
+    pub fn is_cold_reclaimed(&self) -> bool {
+        self.cold_anchor.is_some()
+    }
+
+    /// Re-apply the position captured by `reclaim_derived`, once rows exist.
+    /// Returns whether a stored position was consumed.
+    pub fn restore_cold_anchor(&mut self, cx: &mut gpui_kit::App) -> bool {
+        if self.activity_groups.borrow().rows.is_empty() {
+            return false;
+        }
+        let Some((offset, following)) = self.cold_anchor.take() else {
+            return false;
+        };
+        self.scroller.update(cx, |state, cx| {
+            if following {
+                state.scroll_to_end(cx);
+            } else {
+                let mut offset = offset;
+                offset.item_ix = offset.item_ix.min(state.item_count().saturating_sub(1));
+                state.scroll_to(offset, cx);
+            }
+        });
+        true
+    }
+
     /// Invalidate only layout-dependent pairing eligibility, never the candidates.
     pub fn invalidate_pairing_layout(&mut self) {
         self.pairing_invalidation = self.pairing_invalidation.wrapping_add(1);
@@ -190,6 +260,7 @@ impl TranscriptState {
             synchronized_phase: None,
             synchronized_timer_active: None,
             restore_request: None,
+            cold_anchor: None,
             verified_anchor: None,
             row_render_observer: Rc::default(),
             #[cfg(any(test, feature = "test-support"))]

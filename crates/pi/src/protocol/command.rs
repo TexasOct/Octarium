@@ -30,6 +30,12 @@ pub enum PiCommand {
     SetSessionName {
         name: String,
     },
+    /// Pi RPC manual compaction. This is distinct from the TUI-only `/compact`
+    /// slash command, which is never sent through `prompt` by MiniPi.
+    Compact {
+        #[serde(rename = "customInstructions", skip_serializing_if = "Option::is_none")]
+        custom_instructions: Option<String>,
+    },
     ClearQueue,
     Abort,
     Bash {
@@ -48,6 +54,7 @@ impl PiCommand {
             Self::SetThinkingLevel { .. } => CommandKind::SetThinkingLevel,
             Self::Prompt { .. } => CommandKind::Prompt,
             Self::SetSessionName { .. } => CommandKind::SetSessionName,
+            Self::Compact { .. } => CommandKind::Compact,
             Self::ClearQueue => CommandKind::ClearQueue,
             Self::Abort => CommandKind::Abort,
             Self::Bash { .. } => CommandKind::Bash,

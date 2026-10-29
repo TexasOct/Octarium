@@ -144,6 +144,22 @@ pub enum ContentBlock {
     Unknown(Value),
 }
 
+/// Producer-reported monotonic elapsed time for one operation, never an
+/// interval inferred from message timestamps or a whole-turn duration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MessageDuration {
+    ToolExecution(std::time::Duration),
+    Response(std::time::Duration),
+}
+
+/// Source-validated boundary of the context being compacted. Equal summary
+/// prose alone cannot identify an operation across live/history observations.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompactionBoundary {
+    pub first_kept_entry_id: String,
+    pub tokens_before: u64,
+}
+
 /// An immutable message version shared by history, snapshots and presentation.
 /// Mutating a cloned message isolates that version through copy-on-write.
 #[derive(Clone, Debug, PartialEq)]
@@ -154,6 +170,8 @@ pub struct NormalizedMessage(Arc<MessageData>);
 pub struct MessageData {
     /// Stable committed source entry identity, assigned by the source adapter.
     pub source_entry_id: Option<String>,
+    pub reported_duration: Option<MessageDuration>,
+    pub compaction_boundary: Option<CompactionBoundary>,
     pub role: MessageRole,
     pub visibility: MessageVisibility,
     pub blocks: Vec<ContentBlock>,
@@ -193,6 +211,8 @@ impl NormalizedMessage {
     pub fn new(role: MessageRole, blocks: Vec<ContentBlock>, raw: Value) -> Self {
         Self(Arc::new(MessageData {
             source_entry_id: None,
+            reported_duration: None,
+            compaction_boundary: None,
             role,
             visibility: MessageVisibility::Visible,
             blocks,

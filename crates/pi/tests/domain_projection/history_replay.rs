@@ -116,6 +116,7 @@ fn rpc_get_entries_fixture_replays_identically_from_full_or_cursor_batches() {
             .iter()
             .filter_map(|item| match item {
                 TimelineItem::HistoryMessage(message) => Some(message.plain_text()),
+                TimelineItem::Compaction(item) => item.summary.as_ref().map(|m| m.plain_text()),
                 _ => None,
             })
             .collect::<Vec<_>>(),
@@ -181,6 +182,11 @@ fn history_projection_applies_visibility_metadata_order_and_unknown_fallback() {
         .iter()
         .map(|item| match item {
             TimelineItem::HistoryMessage(message) => message.plain_text(),
+            TimelineItem::Compaction(item) => item
+                .summary
+                .as_ref()
+                .map(|m| m.plain_text())
+                .unwrap_or_default(),
             TimelineItem::Marker(marker) => marker.title.clone(),
             TimelineItem::Unknown(item) => item.label.clone(),
             TimelineItem::Message(_)
@@ -449,6 +455,11 @@ fn incremental_reconciliation_preserves_history_item_order() {
                 message.plain_text()
             }
             TimelineItem::Marker(marker) => marker.title.clone(),
+            TimelineItem::Compaction(item) => item
+                .summary
+                .as_ref()
+                .map(|m| m.plain_text())
+                .unwrap_or_default(),
             TimelineItem::Notification { message, .. } => message.clone(),
             TimelineItem::Diagnostic { message, .. } => message.clone(),
             TimelineItem::Unknown(item) => item.label.clone(),
@@ -510,6 +521,7 @@ fn full_replay_keeps_terminal_history_over_stale_live_activity() {
     state.apply(PiEvent::ToolEnd {
         tool_call_id: "call-live".into(),
         tool_name: "bg_run".into(),
+        execution_duration: None,
         result: json!({"details":{"task":{"id":"task-1","name":"Build","status":"running"}}}),
         is_error: false,
     });

@@ -49,6 +49,7 @@ pub enum SessionEvent {
         tool_name: String,
         result: Value,
         is_error: bool,
+        execution_duration: Option<std::time::Duration>,
         projection: Option<super::activity::ToolActivityProjection>,
     },
     QueueUpdate {
@@ -66,7 +67,7 @@ pub enum SessionEvent {
         raw: Value,
     },
     CompactionEnd {
-        result: Option<Value>,
+        result: Option<NormalizedMessage>,
         aborted: bool,
         will_retry: bool,
         error_message: Option<String>,

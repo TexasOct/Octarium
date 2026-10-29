@@ -13,6 +13,10 @@ use crate::{
     theme,
 };
 
+/// Formats elapsed time in the largest unit that keeps the value factual:
+/// milliseconds below one second, tenths of a second up to one minute, then
+/// whole minutes and hours. Reference data reports `durationMs`, so a fast tool
+/// keeps its millisecond value instead of reading as a flat `0s`.
 pub fn duration_text(elapsed: Duration) -> String {
     let seconds = elapsed.as_secs();
     if seconds >= 3600 {
@@ -24,8 +28,11 @@ pub fn duration_text(elapsed: Duration) -> String {
         )
     } else if seconds >= 60 {
         format!("{}m {}s", seconds / 60, seconds % 60)
+    } else if seconds >= 1 {
+        // Tenths are for durations under a minute; a minute and up reads whole.
+        format!("{seconds}.{}s", elapsed.subsec_millis() / 100)
     } else {
-        format!("{seconds}s")
+        format!("{}ms", elapsed.as_millis())
     }
 }
 

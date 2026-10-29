@@ -51,9 +51,32 @@ pub fn normalize_message(raw: Value) -> NormalizedMessage {
     let detached_custom = adapt_custom_message(wire.custom_type.as_deref(), wire.details.as_ref());
     let coverage = super::coverage::prepare(&raw, wire.details.as_ref(), &blocks, &role);
     let mut message = NormalizedMessage::new(role, blocks, raw);
+    if message.role == MessageRole::CompactionSummary {
+        message.compaction_boundary = message
+            .raw
+            .get("firstKeptEntryId")
+            .and_then(Value::as_str)
+            .filter(|id| !id.trim().is_empty())
+            .zip(message.raw.get("tokensBefore").and_then(Value::as_u64))
+            .map(
+                |(id, tokens_before)| crate::domain::session::message::CompactionBoundary {
+                    first_kept_entry_id: id.into(),
+                    tokens_before,
+                },
+            );
+    }
     message.coverage = coverage;
     message.detached_custom = detached_custom;
     message.visibility = visibility;
+    message.reported_duration = wire.duration_ms.and_then(|milliseconds| {
+        use crate::domain::session::message::MessageDuration;
+        let elapsed = std::time::Duration::from_millis(milliseconds);
+        match message.role {
+            MessageRole::ToolResult => Some(MessageDuration::ToolExecution(elapsed)),
+            MessageRole::Assistant => Some(MessageDuration::Response(elapsed)),
+            _ => None,
+        }
+    });
     message.tool_call_id = wire.tool_call_id;
     message.tool_name = wire.tool_name;
     message.is_error = wire.is_error;
@@ -65,6 +88,15 @@ pub fn normalize_message(raw: Value) -> NormalizedMessage {
         message.detached_tool = adapt_tool_result(&message.raw, message.tool_call_id.as_deref());
     }
     message
+}
+
+/// A validated compact result becomes ordinary readable summary content. The
+/// source result remains exact apart from the adapter-owned role wrapper.
+pub fn normalize_compaction_result(mut raw: Value) -> Option<NormalizedMessage> {
+    raw.get("summary").and_then(Value::as_str)?;
+    raw.as_object_mut()?
+        .insert("role".into(), Value::String("compactionSummary".into()));
+    Some(normalize_message(raw))
 }
 
 fn normalize_block(raw: Value) -> ContentBlock {

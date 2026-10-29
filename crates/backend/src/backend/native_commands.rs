@@ -1,4 +1,5 @@
-//! Manual compaction retains the exact lease and original completion until Pi replies.
+//! Manual compaction uses the typed Pi RPC `compact` command and retains the exact
+//! lease and original completion until Pi replies.
 use std::time::{Duration, Instant};
 
 use minipi_api::identity::RuntimeLease;
@@ -11,6 +12,7 @@ pub(super) struct PendingCompact {
     owner: crate::sessions::resource::RetainedOwner,
     // New native work invalidates settlement authority even on the same lease.
     owns_work: bool,
+    stream_item: Option<u64>,
     // None retains only post-terminal refresh custody, never an observer deadline.
     pub(super) observer: Option<CompactObserver>,
 }
@@ -46,10 +48,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     "Stop current work with /abort before compacting",
                 ));
             }
-            let mut command = serde_json::json!({"type":"compact"});
-            if let Some(text) = instructions {
-                command["customInstructions"] = text.into();
-            }
+            let command = crate::pi::protocol::PiCommand::Compact {
+                custom_instructions: instructions,
+            };
+            let command =
+                serde_json::to_value(command).expect("typed compaction command must serialize");
             self.state
                 .runtime
                 .try_send_inspection_command(&lease, command, deadline)
@@ -68,6 +71,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         owner: self.state.sessions[&lease.session.session].retained_owner(),
                         lease,
                         owns_work: true,
+                        stream_item: None,
                         observer: Some(CompactObserver {
                             receipt,
                             deadline,
@@ -96,6 +100,21 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let Some(owner) = self.state.sessions.get(id).map(|r| r.retained_owner()) else {
             return;
         };
+        let stream_item = self.state.sessions.get(id).and_then(|resource| {
+            resource
+                .conversation()
+                .timeline
+                .iter()
+                .rev()
+                .find_map(|item| match item {
+                    crate::domain::TimelineItem::Compaction(item)
+                        if item.state == crate::domain::ActivityState::Running =>
+                    {
+                        Some(item.id)
+                    }
+                    _ => None,
+                })
+        });
         let Some(pending) = self
             .state
             .native_commands
@@ -105,6 +124,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             return;
         };
         match event {
+            PiEvent::CompactionStart { .. } => pending.stream_item = stream_item,
             PiEvent::AgentStart | PiEvent::TurnStart | PiEvent::RetryStart { .. } => {
                 pending.owns_work = false
             }
@@ -198,6 +218,19 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         });
         let owns_current_work = pending.owns_work && self.validate_compact_owner(&pending).is_ok();
         if owns_current_work {
+            // The matched producer response can end the observed operation even
+            // after our request deadline. It never rewrites the original receipt.
+            let summary = response
+                .data
+                .clone()
+                .and_then(crate::pi::protocol::normalize_compaction_result);
+            let resource = self.state.sessions.get_mut(id).expect("validated owner");
+            resource.conversation_mut().confirm_compaction_response(
+                pending.stream_item,
+                summary,
+                response.success,
+                response.error.clone().filter(|_| !response.success),
+            );
             self.settle_manual_compact(&pending.lease);
         }
         if let Some(completion) = observer.completion.take() {

@@ -83,6 +83,7 @@ fn idle_state_requires_no_active_or_queued_work() {
         tool_name: "bash".into(),
         result: json!({"content":"done"}),
         is_error: false,
+        execution_duration: None,
     });
     assert!(state.is_idle());
 

@@ -16,5 +16,11 @@ mod entry_appended;
 #[path = "domain_projection/subagent_activities.rs"]
 mod subagent_activities;
 
+#[path = "domain_projection/source_duration.rs"]
+mod source_duration;
+
+#[path = "domain_projection/compaction_stream.rs"]
+mod compaction_stream;
+
 #[path = "domain_projection/diagnostics.rs"]
 mod diagnostics;

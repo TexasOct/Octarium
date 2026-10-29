@@ -22,7 +22,7 @@ Use these source links when following an import through those aliases.
 | Concern | Current source and responsibility | Normative routing |
 | --- | --- | --- |
 | Borrowed transcript and revision identity | [input.rs](src/input.rs): canonical snapshots, saved previews and child evidence have distinct revision forms | [Borrowed reader](../../docs/spec/ui/ui-module-guidelines.md#accepted-borrowed-transcript-reader) |
-| Retained view state and event seam | [owner.rs](src/owner.rs), [render.rs](src/render.rs): scroller/projection/geometry owners, borrowed render input and host event callbacks | [UI ownership](../../docs/spec/ui/ui-module-guidelines.md#session-stream-presentation) |
+| Retained view state and event seam | [owner.rs](src/owner.rs), [render.rs](src/render.rs): scroller/projection/geometry owners, borrowed render input, host event callbacks, and `reclaim_derived`/`restore_cold_anchor` for cold panels that discard rebuildable caches | [UI ownership](../../docs/spec/ui/ui-module-guidelines.md#session-stream-presentation) |
 | Source-to-display projection | [projection.rs](src/projection.rs): stable source/display identities, cached rows, streaming handoff, tool pairing and deferred updates | [Executable projection](../../docs/spec/ui/ui-module-guidelines.md#executable-projection-contract) |
 | Evidence-backed execution display | [execution.rs](src/execution.rs), a child of `presentation`: identifies execution fences from neighboring invocation evidence | [Stream presentation](../../docs/spec/ui/ui-module-guidelines.md#session-stream-presentation) |
 | Prepared payloads and documents | [content.rs](src/content.rs), [JSON formatter](src/content/json.rs), [reading view](src/content/view.rs), [document.rs](src/document.rs): source-preserving classification, reversible JSON/wrap controls, prepared images and retained documents; protocol correspondence is supplied by Pi | [Expanded bodies](../../docs/spec/sessions/session-stream-controls-contract.md#expanded-information-bodies), [Markdown](../../docs/spec/ui/markdown-rendering-contract.md) |
@@ -43,6 +43,22 @@ For large-file work, distinguish `projection.rs` (what rows exist),
 `information.rs` (how information rows render) and `lib.rs` (synchronization,
 virtual-list changes and anchor restoration). Protocol adaptation belongs in
 [Pi](../pi/README.md); replayable semantic state belongs in [domain](../domain/README.md).
+
+The private [tagged-thinking projection](src/projection/thinking.rs) also routes
+assistant text containing `<thinking>…</thinking>` or `<think>…</think>` through
+the existing Thinking body. It parses assembled text (including split stream
+tags), keeps prose in source order, and preserves raw blocks and sparse source
+indexes. Markdown code, escaped tags, authored JSON and other message roles stay
+literal. Derived rows have independent keys retained through verified completion
+and producer-record handoff; token updates never reformat committed history.
+Controls are covered by the [main-panel regression](../ui-sessions/src/panel/tests/transcript/tagged_thinking.rs),
+and parsing/identity cases by [projection tests](src/projection/tests/thinking.rs).
+
+Context compaction is a standalone ordinary information row, outside action
+chains, with one retained key across running/completed/history confirmation.
+Its original summary/error uses existing disclosure, reading and Copy controls;
+no compact-specific card or timer is invented. Active Thinking group summaries
+omit the redundant second Thinking label. See [archived compaction UI evidence](../../.archive/10-15-extensible-information-bodies/research/compaction-visual-design.md).
 
 ## Image memory policy
 
@@ -71,6 +87,13 @@ frame scheduling and precise Copy at the session host. The
 [canonical child owner](../ui-subagents/src/stream/canonical.rs)
 supplies child revisions and local disclosure state to the same presentation.
 Neither consumer turns shared transcript events into backend execution ownership.
+Observed children borrow an absolute producer-keyed `LiveMessage` tail via
+`TranscriptRead::with_live_messages`; native sessions retain their single-message
+stream input. Both use the same row projection and renderer. Independent history
+and live revisions keep token updates out of the committed-source cache. Only
+actual record IDs and producer block offsets authorize observed live-to-history
+key handoff; equal text is not identity. Regression coverage is in
+[projection/tests/live.rs](src/projection/tests/live.rs).
 
 The [reader acceptance record](../../docs/spec/engineering/quality-guidelines.md#accepted-reader-and-virtual-tab-verification)
 describes its frozen source, including then-legacy production callers. Current
@@ -78,9 +101,10 @@ session code uses typed client presentation; that older receipt is not proof of
 the later owning integration. See [current task disposition](../../docs/plans/current-status.md)
 for the accepted backend split and its preserved historical checkpoints.
 
-The [information-body plan](../../docs/plans/10-15-extensible-information-bodies/prd.md)
-and [implementation plan](../../docs/plans/10-15-extensible-information-bodies/implement.md)
-are in native execution. The [first verified slice](../../docs/plans/10-15-extensible-information-bodies/native-implementation.md) adds source-owned coverage, direct syntax/JSON reading, result-first settled sections and larger viewports. This is not complete Pi-only adaptation or extension acceptance. The
+The [information-body plan](../../.archive/10-15-extensible-information-bodies/prd.md)
+and [implementation plan](../../.archive/10-15-extensible-information-bodies/implement.md)
+are [archived on user request](../../.archive/10-15-extensible-information-bodies/archive-note.md),
+not accepted as a whole. The [first verified slice](../../.archive/10-15-extensible-information-bodies/native-implementation.md) adds source-owned coverage, direct syntax/JSON reading, result-first settled sections and larger viewports. Original ACs and remaining adaptation/extension acceptance stay open. The
 [session UI extraction record](../../.archive/session-ui-split/implementation.md)
 is historical and uses earlier crate names; follow current facade links above.
 
@@ -101,8 +125,8 @@ The [root README](../../README.md) is command authority. Its serial locked/offli
 test command can be scoped to this package, then the affected host tests:
 
 ```sh
-cargo test -p minipi-ui-message --all-targets --locked --offline -j1 -- --test-threads=1
-cargo test -p minipi-ui-sessions --lib panel::tests::stream_projection --locked --offline -j1 -- --test-threads=1
+cargo test -p minipi-ui-message --all-targets --locked --offline -- --test-threads=1
+cargo test -p minipi-ui-sessions --lib panel::tests::stream_projection --locked --offline -- --test-threads=1
 ```
 
 Use the [ui-sessions](../ui-sessions/README.md) and [ui-subagents](../ui-subagents/README.md) pages to

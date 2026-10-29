@@ -207,6 +207,25 @@ fn semantic(
     tokens: &MaterialTokens,
     locale: &SessionLocale,
 ) -> (IconName, gpui_kit::Hsla, String) {
+    let (icon, color, label) = semantic_kind(info, tokens, locale);
+    if info.error && !info.kind.is_tool() {
+        (
+            IconName::CircleX,
+            tokens.error,
+            format!("{}: {label}", locale.text(MessageId::SessionMessageError)),
+        )
+    } else {
+        (icon, color, label)
+    }
+}
+
+/// The latest action's label is independent of a group-wide failure. Ordinary
+/// child rows add their own error treatment through `semantic` above.
+fn semantic_kind(
+    info: &InformationModel,
+    tokens: &MaterialTokens,
+    locale: &SessionLocale,
+) -> (IconName, gpui_kit::Hsla, String) {
     let (icon, color, label) = match &info.kind {
         InformationKind::ExecutionCode | InformationKind::CodePreview => (
             IconName::Code,
@@ -237,10 +256,20 @@ fn semantic(
             tokens.on_surface_variant,
             locale.text(MessageId::SessionRoleBash),
         ),
+        InformationKind::Compaction => (
+            IconName::Info,
+            tokens.on_surface_variant,
+            locale.text(if info.state == Some(super::ActivityState::Running) {
+                MessageId::SessionCompactionRunning
+            } else {
+                MessageId::SessionCompactionTitle
+            }),
+        ),
+        // Keep the record kind verbatim; only the group's activity summary is localized.
         InformationKind::Thinking => (
             IconName::Brain,
             tokens.on_surface_variant,
-            locale.text(MessageId::SessionThinking),
+            "Thinking".to_owned(),
         ),
         InformationKind::Notice(level) => match level {
             super::ExtensionNotificationLevel::Info => (
@@ -314,15 +343,7 @@ fn semantic(
             .map(|state| state_color(state, tokens))
             .unwrap_or(color)
     };
-    if info.error && !info.kind.is_tool() {
-        (
-            IconName::CircleX,
-            tokens.error,
-            format!("{}: {label}", locale.text(MessageId::SessionMessageError)),
-        )
-    } else {
-        (icon, color, label)
-    }
+    (icon, color, label)
 }
 
 /// Semantic color for an activity state. The leading icon and the trailing
@@ -412,13 +433,15 @@ pub(crate) fn render_group(
     let DisplayBody::Information(info) = &row.body else {
         unreachable!()
     };
-    let (_, _, semantic) = semantic(info, tokens, locale);
-    let action = info
-        .label
-        .as_deref()
-        .filter(|s| !s.is_empty())
-        .unwrap_or(&semantic);
-    let show_detail = group.summary.is_active();
+    let (_, _, semantic) = semantic_kind(info, tokens, locale);
+    let action = if matches!(info.kind, InformationKind::Thinking) {
+        ""
+    } else {
+        info.label
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&semantic)
+    };
     let detail = [
         action,
         info.summary.target.as_deref().unwrap_or_default(),
@@ -428,6 +451,7 @@ pub(crate) fn render_group(
     .filter(|s| !s.is_empty())
     .collect::<Vec<_>>()
     .join(" · ");
+    let show_detail = group.summary.is_active() && !detail.is_empty();
     let code = group.children.iter().find_map(|row| match &row.body {
         DisplayBody::Information(info) if info.kind.is_code() => Some(info),
         _ => None,
@@ -607,6 +631,7 @@ pub(crate) fn render_with_file_host(
         Some(label) => label,
         None => match info.kind {
             InformationKind::Thinking
+            | InformationKind::Compaction
             | InformationKind::Raw
             | InformationKind::ExecutionCode
             | InformationKind::CodePreview
@@ -696,16 +721,23 @@ pub(crate) fn render_with_file_host(
                                 .id("session-row-semantic-glyph")
                                 .test_support()
                                 .size(SEMANTIC_ICON_SIZE)
-                                .child(if info.kind.is_tool() {
-                                    if let Some((state, text)) = info.state.zip(state_text.clone())
+                                .child(
+                                    if info.kind.is_tool()
+                                        || info.kind == InformationKind::Compaction
                                     {
-                                        tool_status(state, text, tokens)
+                                        if let Some((state, text)) =
+                                            info.state.zip(state_text.clone())
+                                        {
+                                            tool_status(state, text, tokens)
+                                        } else {
+                                            Icon::new(icon)
+                                                .size(SEMANTIC_ICON_SIZE)
+                                                .into_any_element()
+                                        }
                                     } else {
                                         Icon::new(icon).size(SEMANTIC_ICON_SIZE).into_any_element()
-                                    }
-                                } else {
-                                    Icon::new(icon).size(SEMANTIC_ICON_SIZE).into_any_element()
-                                }),
+                                    },
+                                ),
                         ),
                 )
                 .when(tool_disclosure, |slot| {
@@ -820,7 +852,19 @@ pub(crate) fn render_with_file_host(
         })
         .when(!info.kind.is_tool(), |line| {
             line.when_some(info.state.zip(state_text), |line, (state, text)| {
-                line.child(tool_status(state, text, tokens))
+                if info.kind == InformationKind::Compaction {
+                    line.child(
+                        div()
+                            .id("session-compaction-state")
+                            .test_support()
+                            .aria_label(text.clone())
+                            .text_size(theme::typography::LABEL_SMALL.size)
+                            .text_color(tokens.on_surface_variant)
+                            .child(text),
+                    )
+                } else {
+                    line.child(tool_status(state, text, tokens))
+                }
             })
         });
     let mut body = div()
@@ -949,6 +993,7 @@ fn observed_kind(kind: &InformationKind) -> &'static str {
             "session-code-detail-content"
         }
         InformationKind::Thinking => "session-thinking-detail-content",
+        InformationKind::Compaction => "session-compaction-content",
         InformationKind::Raw => "session-raw-detail-content",
         InformationKind::Tool | InformationKind::Terminal => "session-tool-detail-content",
         InformationKind::Notice(_) => "session-notification-content",

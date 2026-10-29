@@ -54,6 +54,13 @@ normalized messages/unknown items; context-only metadata never deletes transcrip
 history. The public Pi-to-domain [append regressions](../pi/tests/domain_projection/entry_appended.rs)
 cover this boundary without introducing a Pi dependency into domain.
 
+[Compaction projection](src/session/projection/compaction.rs) owns one neutral
+`TimelineItem::Compaction` from real start through outcome and committed summary.
+Saved source identity/boundary proof links history without textual-similarity
+merging. A matched manual RPC can confirm only its observed operation; parent
+phase and once-terminal request custody remain separate. Exit/stop interrupts
+unfinished items rather than manufacturing success.
+
 ## Tests and check entrypoints
 
 | Entry | Coverage route |
@@ -70,13 +77,13 @@ The [root README](../../README.md) defines check commands; these forms select
 this package explicitly:
 
 ```sh
-cargo check -p minipi-domain --all-targets --locked --offline -j1
-cargo clippy -p minipi-domain --all-targets --all-features --locked --offline -j1 -- -D warnings
-cargo test -p minipi-domain --all-targets --locked --offline -j1 -- --test-threads=1
+cargo check -p minipi-domain --all-targets --locked --offline
+cargo clippy -p minipi-domain --all-targets --all-features --locked --offline -- -D warnings
+cargo test -p minipi-domain --all-targets --locked --offline -- --test-threads=1
 ```
 
 For protocol changes also run the Pi-owned integration route:
-`cargo test -p minipi-pi --test domain_projection --locked --offline -j1 -- --test-threads=1`.
+`cargo test -p minipi-pi --test domain_projection --locked --offline -- --test-threads=1`.
 Formatting and combined workspace gates stay in the root README.
 
 ## Related owners and status

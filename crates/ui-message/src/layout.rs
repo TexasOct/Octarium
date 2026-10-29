@@ -16,50 +16,13 @@
 //! origin, unless the name says otherwise. `pane_width` is the width the pane
 //! hands to the stream/composer region *before* the region applies [`GUTTER`].
 
-use gpui_kit::{Div, Pixels, px};
+use gpui_kit::{Pixels, px};
+pub use minipi_ui_composer::composer::{
+    COMPOSER_BORDER, COMPOSER_MAX_HEIGHT, COMPOSER_MAX_ROWS, COMPOSER_SIZE, COMPOSER_WRAP_RESERVE,
+    GUTTER, MAX_COLUMN_WIDTH, TEXT_INSET, column, composer_input_padding, composer_toolbar_padding,
+};
 
 use crate::theme;
-
-/// Outer gutter each region applies to its pane content on both sides: the
-/// scroller's row wrapper and the composer's spacing wrapper each own this
-/// inset for their own region. Logical pixels.
-pub const GUTTER: Pixels = theme::sizing::CONTENT_GUTTER;
-
-/// Inset from the column edge to the text area on each side. Logical pixels.
-pub const TEXT_INSET: Pixels = theme::sizing::STREAM_CONTENT_INSET;
-
-/// Hard cap for the full column width. Logical pixels.
-///
-/// Consumed by the transcript and row layers once they compose against this
-/// foundation; the focused tests pin it against the rendered column.
-#[allow(dead_code)]
-pub const MAX_COLUMN_WIDTH: Pixels = theme::sizing::SESSION_CONTENT_MAX_WIDTH;
-
-/// The composer's single outline border, on each side. Logical pixels.
-pub const COMPOSER_BORDER: Pixels = px(1.0);
-
-/// The control size whose editor padding the composer resolves.
-pub const COMPOSER_SIZE: gpui_kit::component::Size = gpui_kit::component::Size::Medium;
-
-/// Kit 0.7 reserves ten pixels at the end of every soft-wrapped row.
-/// Balance that reserve across the two sides without changing source text.
-pub const COMPOSER_WRAP_RESERVE: Pixels = px(10.);
-/// Eleven 20px rows plus Medium's vertical padding fit below the 240px cap.
-pub const COMPOSER_MAX_ROWS: usize = 11;
-pub const COMPOSER_MAX_HEIGHT: Pixels = px(240.);
-
-/// Horizontal padding the composer's input frame needs so the draft text starts
-/// at [`TEXT_INSET`]. The frame border and the Kit editor padding already cover
-/// part of the inset, so only the remainder is added here.
-pub fn composer_input_padding() -> Pixels {
-    (TEXT_INSET - COMPOSER_BORDER - COMPOSER_SIZE.input_px()).max(px(0.))
-}
-
-/// Horizontal padding the composer's toolbar row needs so its controls stop at
-/// [`TEXT_INSET`] from the frame edge, sharing the body text boundary.
-pub fn composer_toolbar_padding() -> Pixels {
-    (TEXT_INSET - COMPOSER_BORDER).max(px(0.))
-}
 
 /// One reading column resolved against an actual parent width, plus the
 /// accessors the transcript, row and test layers share.
@@ -145,12 +108,4 @@ impl ReadingColumn {
     pub fn padded_surface_right(self, padding: Pixels) -> Pixels {
         self.text_right() + padding
     }
-}
-
-/// The shared column element, composed by the transcript row and the composer
-/// frame. Delegates to the theme recipe so the `w_full().max_w(..).mx_auto()`
-/// shape and the 880 px cap live in one place instead of a second expression
-/// that drifts.
-pub fn column() -> Div {
-    theme::sizing::session_content_box()
 }

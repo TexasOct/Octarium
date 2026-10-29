@@ -88,6 +88,8 @@ pub struct MessageWire {
     pub tool_call_id: Option<String>,
     #[serde(default, deserialize_with = "codec::optional_string")]
     pub tool_name: Option<String>,
+    #[serde(default, deserialize_with = "codec::optional_u64")]
+    pub duration_ms: Option<u64>,
     #[serde(default, deserialize_with = "codec::bool_false")]
     pub is_error: bool,
     #[serde(default, deserialize_with = "codec::optional_string")]

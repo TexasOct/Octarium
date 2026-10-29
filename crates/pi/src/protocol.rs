@@ -15,7 +15,7 @@ pub mod subagents;
 pub use command::{PiCommand, PiRequest, StreamingBehavior};
 pub use content::ContentBlockWire;
 pub(crate) use content::normalize_block;
-pub use decode::{decode_record, normalize_message};
+pub use decode::{decode_record, normalize_compaction_result, normalize_message};
 pub use delta::MessageDeltaWire;
 pub use event::{EventWire, KnownEventWire, PiEvent};
 pub use extension::{

@@ -17,6 +17,7 @@ fn known_command_kinds_roundtrip_with_exact_wire_names() {
         ),
         (CommandKind::SetThinkingLevel, "set_thinking_level"),
         (CommandKind::SetSessionName, "set_session_name"),
+        (CommandKind::Compact, "compact"),
         (CommandKind::ClearQueue, "clear_queue"),
         (CommandKind::Abort, "abort"),
         (CommandKind::ExtensionUiResponse, "extension_ui_response"),

@@ -1,5 +1,5 @@
 use gpui_kit::{
-    ClipboardItem, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels,
+    InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
     component::{Icon, IconName, StyledExt as _},
     div,
@@ -261,28 +261,13 @@ pub(super) fn render(
             .aria_label(copy_label.clone())
             .flex_shrink_0()
             .child(
-                minipi_component::controls::content_button(copy_control_id)
-                    .accessibility_label(copy_label.clone())
-                    .w(PAYLOAD_COPY_CONTROL)
-                    .h(PAYLOAD_COPY_CONTROL)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(theme::shape::BADGE)
-                    .cursor_default()
-                    .border_1()
-                    .border_color(tokens.focus.alpha(0.))
-                    .text_color(tokens.on_surface_variant)
-                    .hover(|style| style.bg(tokens.hover))
-                    .active(|style| style.bg(tokens.hover))
-                    .focus_visible(|style| style.border_color(tokens.focus))
-                    .on_click({
-                        let source = content.text.clone();
-                        move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(source.to_string()))
-                        }
-                    })
-                    .child(Icon::new(IconName::Copy).size(super::STATUS_ICON_SIZE)),
+                minipi_component::clipboard::CopyButton::new(
+                    copy_control_id,
+                    Some(content.text.clone()),
+                    copy_label,
+                )
+                .size(PAYLOAD_COPY_CONTROL)
+                .icon_size(super::STATUS_ICON_SIZE),
             );
         if headed {
             body = body.child(

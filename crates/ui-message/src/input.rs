@@ -9,6 +9,7 @@ use minipi_api::{
 use crate::domain::{
     ActivityItem, ConversationPhase, TimelineItem,
     session::{
+        message::NormalizedMessage,
         projection::StreamingMessage,
         provenance::{CompletionHandoff, StreamEpoch},
     },
@@ -82,10 +83,46 @@ impl TranscriptRevision<'_> {
     }
 }
 
+/// One producer-keyed, temporary message. It never becomes a canonical record.
+/// Only an actual commit ID authorizes a handoff to session history.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LiveMessage {
+    pub(crate) key: String,
+    pub(crate) message: NormalizedMessage,
+    pub(crate) canonical_id: Option<String>,
+    pub(crate) streaming: bool,
+    pub(crate) block_offset: Option<usize>,
+}
+
+impl LiveMessage {
+    pub fn new(key: impl Into<String>, message: NormalizedMessage) -> Self {
+        Self {
+            key: key.into(),
+            message,
+            canonical_id: None,
+            streaming: false,
+            block_offset: None,
+        }
+    }
+    pub fn with_canonical_id(mut self, id: Option<String>) -> Self {
+        self.canonical_id = id;
+        self
+    }
+    pub fn with_block_offset(mut self, offset: Option<usize>) -> Self {
+        self.block_offset = offset;
+        self
+    }
+    pub fn with_streaming(mut self, streaming: bool) -> Self {
+        self.streaming = streaming;
+        self
+    }
+}
+
 #[derive(Clone, Copy)]
 #[non_exhaustive]
 pub struct TranscriptRead<'a> {
     pub timeline: &'a [TimelineItem],
+    pub live_messages: &'a [LiveMessage],
     pub streaming: Option<&'a StreamingMessage>,
     pub streaming_hidden: bool,
     pub phase: &'a ConversationPhase,
@@ -106,6 +143,7 @@ impl<'a> TranscriptRead<'a> {
         let revision = &snapshot.transcript;
         Self {
             timeline: &conversation.timeline,
+            live_messages: &[],
             streaming: conversation.streaming.as_ref(),
             streaming_hidden: conversation.streaming_hidden,
             phase: &conversation.phase,
@@ -124,6 +162,7 @@ impl<'a> TranscriptRead<'a> {
         let conversation = &preview.conversation;
         Self {
             timeline: &conversation.timeline,
+            live_messages: &[],
             streaming: None,
             streaming_hidden: false,
             phase: &conversation.phase,
@@ -143,6 +182,13 @@ impl<'a> TranscriptRead<'a> {
 }
 
 impl<'a> TranscriptRead<'a> {
+    /// Borrow an absolute live tail instead of the native single-message stream.
+    /// Keys must remain stable within this transcript's retained identity.
+    pub fn with_live_messages(mut self, messages: &'a [LiveMessage]) -> Self {
+        self.live_messages = messages;
+        self
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         timeline: &'a [TimelineItem],
@@ -159,6 +205,7 @@ impl<'a> TranscriptRead<'a> {
     ) -> Self {
         Self {
             timeline,
+            live_messages: &[],
             streaming,
             streaming_hidden,
             phase,

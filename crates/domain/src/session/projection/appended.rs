@@ -15,6 +15,18 @@ pub(super) fn same_projection(history: &TimelineItem, candidate: &TimelineItem) 
             left.source_entry_id.as_deref(),
             right.source_entry_id.as_deref(),
         ),
+        (TimelineItem::Compaction(left), TimelineItem::Compaction(right)) => {
+            left.id == right.id
+                || same_id(
+                    left.summary
+                        .as_ref()
+                        .and_then(|m| m.source_entry_id.as_deref()),
+                    right
+                        .summary
+                        .as_ref()
+                        .and_then(|m| m.source_entry_id.as_deref()),
+                )
+        }
         (TimelineItem::Unknown(left), TimelineItem::Unknown(right)) => same_id(
             left.source_entry_id.as_deref(),
             right.source_entry_id.as_deref(),
@@ -37,6 +49,12 @@ pub(super) fn belongs_to_pending(item: &TimelineItem, pending: &[SessionEntry]) 
         match item {
             TimelineItem::HistoryMessage(message) => message.source_entry_id.as_ref() == Some(id),
             TimelineItem::Unknown(item) => item.source_entry_id.as_ref() == Some(id),
+            TimelineItem::Compaction(item) => {
+                item.summary
+                    .as_ref()
+                    .and_then(|m| m.source_entry_id.as_ref())
+                    == Some(id)
+            }
             TimelineItem::Marker(marker) if marker.source == TimelineSource::History => {
                 match &entry.kind {
                     SessionEntryKind::ModelChange { .. } => marker.id == format!("{id}:model"),
@@ -87,7 +105,7 @@ impl ConversationState {
         }
         self.history_entries.push(entry.meta.clone());
         self.pending_appended_entries.push(entry.clone());
-        self.apply_history_entry(entry, effects);
+        self.apply_history_entry(entry, effects, true);
     }
 
     /// Remove provisional metadata, keeping timeline positions as reconciliation

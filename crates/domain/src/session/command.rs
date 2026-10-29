@@ -58,6 +58,7 @@ command_kinds! {
     GetAvailableThinkingLevels => "get_available_thinking_levels",
     SetThinkingLevel => "set_thinking_level",
     SetSessionName => "set_session_name",
+    Compact => "compact",
     ClearQueue => "clear_queue",
     Abort => "abort",
     ExtensionUiResponse => "extension_ui_response",

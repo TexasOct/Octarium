@@ -75,7 +75,11 @@ impl ActivityGroups {
         let surviving_keys = canonical.iter().map(|row| row.key).collect::<HashSet<_>>();
         self.hidden.clear();
         self.locations = vec![Vec::new(); canonical.len()];
-        let eligible = |row: &DisplayRow| matches!(&row.body, DisplayBody::Information(_));
+        let eligible = |row: &DisplayRow| {
+            matches!(&row.body, DisplayBody::Information(info)
+            if !matches!(info.kind, super::presentation::InformationKind::Compaction
+                | super::presentation::InformationKind::Message(crate::domain::session::message::MessageRole::CompactionSummary)))
+        };
         let mut index = 0;
         while index < canonical.len() {
             if !eligible(&canonical[index]) {

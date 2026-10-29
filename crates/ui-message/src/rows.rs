@@ -173,7 +173,21 @@ pub(crate) fn prose_row_with_images(
             // separate prose blocks independent within that retained row. The
             // text arrives shared, so each repaint clones a refcount rather than
             // copying the payload.
-            let prose = if block.literal_json {
+            let prose = if user {
+                div()
+                    .id(document.key().to_owned())
+                    .test_support()
+                    .w_full()
+                    .min_w_0()
+                    .text_size(gpui_kit::rems(1.))
+                    .line_height(gpui_kit::rems(20. / 14.))
+                    .text_color(tokens.on_surface)
+                    .child(minipi_ui_text::render_plain(
+                        "user-message-text".into(),
+                        document.source().clone(),
+                    ))
+                    .into_any_element()
+            } else if block.literal_json {
                 minipi_ui_text::markdown::render_literal_shared(
                     document.key(),
                     document.source().clone(),

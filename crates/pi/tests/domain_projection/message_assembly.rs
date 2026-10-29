@@ -122,6 +122,8 @@ fn compaction_end_distinguishes_retry_abort_and_success() {
         ActivityState::Cancelled
     );
 
+    // A cancelled operation is terminal. Success belongs to a new start.
+    state.apply(PiEvent::CompactionStart { raw: json!({}) });
     state.apply(PiEvent::CompactionEnd {
         result: Some(json!({"summary":"done"})),
         aborted: false,

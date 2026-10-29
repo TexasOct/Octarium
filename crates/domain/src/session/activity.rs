@@ -111,6 +111,9 @@ pub struct ActivityData {
     pub source_tool_call_id: Option<String>,
     pub latest: Option<Value>,
     pub history_derived: bool,
+    /// Producer-reported tool execution only; not the local observation interval
+    /// or the lifetime of any detached task launched by this invocation.
+    pub execution_duration: Option<std::time::Duration>,
 }
 
 impl ActivityItem {
@@ -130,6 +133,7 @@ impl ActivityItem {
             external_id: None,
             source_tool_call_id: None,
             history_derived: false,
+            execution_duration: None,
         }))
     }
 }
@@ -145,12 +149,21 @@ impl DerefMut for ActivityItem {
     }
 }
 
-/// Backend-local monotonic observation interval, not remote execution time.
-/// Never reconstructed from saved history or serialized to the Pi wire.
+/// Timing provenance is explicit: local observations and producer-reported
+/// tool execution intervals must not be conflated. No timestamp subtraction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActivityTiming {
-    Running { started_at: std::time::Instant },
-    Completed { elapsed: std::time::Duration },
+    Running {
+        started_at: std::time::Instant,
+    },
+    /// Completed Backend-local start/end reception interval.
+    Completed {
+        elapsed: std::time::Duration,
+    },
+    /// Completed producer-reported tool execution interval, including saved data.
+    Reported {
+        elapsed: std::time::Duration,
+    },
 }
 
 /// A tool-call timing sidecar. Detached activity lifetimes are independent.

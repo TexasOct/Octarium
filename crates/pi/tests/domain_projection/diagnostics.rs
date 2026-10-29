@@ -1,5 +1,5 @@
 use minipi_domain::session::{
-    conversation::{ConversationPhase, DiagnosticOrigin, HistoryApplyMode, TimelineItem},
+    conversation::{ConversationPhase, HistoryApplyMode, TimelineItem},
     projection::*,
 };
 use minipi_pi::{
@@ -73,17 +73,17 @@ fn terminal_compaction_error_is_visible_but_retry_and_abort_are_not_failures() {
         });
         if !aborted && !will_retry {
             assert_eq!(state.phase, ConversationPhase::Failed);
-            assert_eq!(
-                state.timeline,
-                vec![TimelineItem::Diagnostic {
-                    message: "\tcompaction failed\n".into(),
-                    origin: DiagnosticOrigin::Unspecified,
-                }]
+            assert!(
+                matches!(&state.timeline[..], [TimelineItem::Compaction(item)]
+                if item.state == minipi_domain::ActivityState::Failed && item.error.as_deref() == Some("\tcompaction failed\n"))
             );
             state.apply(PiEvent::AgentSettled);
             assert_eq!(state.phase, ConversationPhase::Failed);
         } else {
-            assert!(state.timeline.is_empty());
+            assert!(
+                matches!(&state.timeline[..], [TimelineItem::Compaction(item)]
+                if item.state == if aborted { minipi_domain::ActivityState::Cancelled } else { minipi_domain::ActivityState::Queued })
+            );
             assert_ne!(state.phase, ConversationPhase::Failed);
         }
     }

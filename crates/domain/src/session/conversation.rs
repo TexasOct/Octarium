@@ -35,6 +35,7 @@ pub enum TimelineItem {
     WorkDuration(std::time::Duration),
     Message(NormalizedMessage),
     HistoryMessage(NormalizedMessage),
+    Compaction(CompactionItem),
     Marker(TimelineMarker),
     Notification {
         message: String,
@@ -47,10 +48,23 @@ pub enum TimelineItem {
     Unknown(UnknownTimelineItem),
 }
 
+/// One context-compaction operation. Local ID is presentation correspondence,
+/// never an execution capability or a producer entry ID.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct CompactionItem {
+    pub id: u64,
+    pub state: ActivityState,
+    pub summary: Option<NormalizedMessage>,
+    pub error: Option<String>,
+    pub source: TimelineSource,
+}
+
 impl TimelineItem {
     pub(super) fn is_history_derived(&self) -> bool {
         match self {
             Self::HistoryMessage(_) => true,
+            Self::Compaction(item) => item.source == TimelineSource::History,
             Self::Marker(marker) => marker.source == TimelineSource::History,
             Self::Unknown(item) => item.source == TimelineSource::History,
             Self::Message(_)
@@ -83,6 +97,7 @@ impl TimelineItem {
                     && history.error_message == live.error_message
                     && history.custom_type == live.custom_type
                     && history.details == live.details
+                    && history.reported_duration == live.reported_duration
             }
             (Self::Marker(history), Self::Marker(live)) => {
                 history.source == TimelineSource::History

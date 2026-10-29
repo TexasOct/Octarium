@@ -908,6 +908,7 @@ fn actual_pending_dialog_even_expired_and_live_activity_block_and_do_not_quietly
                     tool_name: "bash".into(),
                     result: serde_json::json!({}),
                     is_error: false,
+                    execution_duration: None,
                 },
                 base + Duration::from_secs(11),
             );

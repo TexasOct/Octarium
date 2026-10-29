@@ -393,3 +393,58 @@ fn tool_outputs_deferred_stream_result_remains_authoritative_over_activity_lates
     assert!(p.observed_tool_outputs.is_empty());
     assert_eq!(output(&p), "stream result");
 }
+#[test]
+fn tool_outputs_live_tool_timing_is_stable_across_an_identical_stream_pass() {
+    use std::time::Instant;
+
+    use minipi_domain::session::activity::{ActivityTiming, ObservedToolTiming};
+
+    let timeline = vec![];
+    let activities = BTreeMap::from([(
+        "live".into(),
+        activity("live", ActivityState::Running, Some("streamed partial")),
+    )]);
+    let timings = BTreeMap::from([(
+        "live".into(),
+        ObservedToolTiming {
+            tool_name: "read".into(),
+            timing: ActivityTiming::Running {
+                started_at: Instant::now(),
+            },
+        },
+    )]);
+    let mut stream = StreamingMessage::default();
+    stream.blocks.insert(
+        0,
+        ContentBlock::ToolCall {
+            id: "live".into(),
+            name: "read".into(),
+            arguments: json!({"path":"synthetic.rs"}),
+            argument_buffer: String::new(),
+        },
+    );
+    let mut p = Presentation::default();
+    let mut input = stream_read(&timeline, &activities, &stream, 1);
+    input.tool_timings = Some(&timings);
+    assert!(p.update_read(input, |_, _| true));
+    assert!(
+        matches!(&p.rows[0].body, DisplayBody::Information(info) if info.timing.is_some()),
+        "the live tool row adopts the local observation timing"
+    );
+    let rows = p.rows.clone();
+    let revision = p.revision;
+    let refreshes = p.tool_state_refreshes;
+    // A scroller observer pass repeats this exact input. Reporting a change
+    // re-notifies the scroller that observed the pass, which re-enters the
+    // same pass inside one effect flush and starves the frame which would
+    // settle the deferred pairing.
+    let mut input = stream_read(&timeline, &activities, &stream, 1);
+    input.tool_timings = Some(&timings);
+    assert!(
+        !p.update_read(input, |_, _| true),
+        "an identical stream pass must not report a change"
+    );
+    assert_eq!(p.rows, rows);
+    assert_eq!(p.revision, revision);
+    assert_eq!(p.tool_state_refreshes, refreshes);
+}
