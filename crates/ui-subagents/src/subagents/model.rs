@@ -143,9 +143,12 @@ pub(super) fn inventory_rows_with_tree(
     collapsed: &HashSet<String>,
     full_tree: bool,
 ) -> Vec<Row> {
-    let companion = observed
-        .is_some_and(|s| s.inventory_mode.as_deref() == Some("full-tree-companion"))
-        || inventory.is_some_and(|s| s.observation_companion.is_some());
+    let companion = observed.is_some_and(|s| {
+        matches!(
+            s.inventory_mode.as_deref(),
+            Some("full-tree-companion" | "native-tree-companion")
+        )
+    }) || inventory.is_some_and(|s| s.observation_companion.is_some());
     if !companion {
         return observed
             .map(|s| observation_rows(s, collapsed, full_tree))
@@ -421,17 +424,6 @@ pub(super) enum DetailTab {
     Output,
 }
 
-/// A deterministic Unicode-scalar preview; Copy always reads the unmodified source.
-pub(super) fn task_snippet(source: &str) -> (String, bool) {
-    let characters_end = source.char_indices().nth(160).map(|(offset, _)| offset);
-    let lines_end = source.match_indices('\n').nth(3).map(|(offset, _)| offset);
-    let end = characters_end.into_iter().chain(lines_end).min();
-    match end {
-        Some(end) => (format!("{}…", &source[..end]), true),
-        None => (source.to_owned(), false),
-    }
-}
-
 /// Count executions with no nested execution in the complete inventory. Host
 /// evidence below an agent does not turn that agent into a structural wrapper.
 /// Workflow/run containers and host evidence are not additional task entries.
@@ -598,18 +590,6 @@ pub(super) fn source(inspection: &SubagentInspection, tab: DetailTab) -> Option<
                 .join("\n\n")
         }),
     }
-}
-
-pub(super) fn truncated(inspection: &SubagentInspection, tab: DetailTab) -> bool {
-    inspection
-        .reply
-        .truncated
-        .as_ref()
-        .is_some_and(|value| match tab {
-            DetailTab::Task => value.task,
-            DetailTab::Transcript => value.messages > 0,
-            DetailTab::Output => value.final_output,
-        })
 }
 
 #[cfg(test)]

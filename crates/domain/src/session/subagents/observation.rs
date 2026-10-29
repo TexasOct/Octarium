@@ -158,7 +158,23 @@ pub struct ObservationStream {
     pub sequence: u64,
     pub session_id: String,
     pub committed_through: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_entry_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_message_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<ObservationMetadata>,
     pub messages: Vec<ObservationStreamMessage>,
+}
+/// Current child runtime facts, never inherited from the parent session.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ObservationMetadata {
+    pub model: Option<String>,
+    pub provider: Option<String>,
+    pub thinking: Option<String>,
+    pub context_tokens: Option<u64>,
+    pub context_window: Option<u64>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -169,6 +185,18 @@ pub enum ObservationStreamPhase {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ObservationStreamMessage {
+    /// Original bounded message envelope; unlike text fallback, preserves metadata.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_message: Option<serde_json::Value>,
+    /// Original tool execution event for parity with the main event adapter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_event: Option<serde_json::Value>,
+    /// Actual message slot assigned by the capture, not parsed from a display key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_key: Option<String>,
+    /// Original position in the child message, supplied by the capture owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block_offset: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_call_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

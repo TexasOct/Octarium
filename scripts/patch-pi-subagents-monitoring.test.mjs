@@ -233,7 +233,7 @@ test('registered native watcher rejects foreign identity/truncation/symlink and 
   write({ ...value, ownerSessionUuid: 'foreign', sequence: 21 }); await wait(() => f.observe().historyError);
   assert.equal(f.observe().roots[0].freshness, 'disconnected'); assert.equal(f.inspect(target).stream.sequence, 20);
   fs.writeFileSync(descriptor.file, '{partial'); await delay(50); assert.ok(f.observe().historyError);
-  fs.writeFileSync(descriptor.file, 'x'.repeat(48 * 1024 + 1)); await delay(50); assert.ok(f.observe().historyError);
+  fs.writeFileSync(descriptor.file, 'x'.repeat(2 * 1024 * 1024 + 1)); await delay(50); assert.ok(f.observe().historyError);
   fs.unlinkSync(descriptor.file); fs.symlinkSync(join(dir, 'not-authorized'), descriptor.file); await delay(50); assert.ok(f.observe().historyError);
   fs.unlinkSync(descriptor.file);
   write({ ...value, sequence: 22, captures: [{ ...capture, sequence: 22, state: 'complete' }] }); await wait(() => !f.observe().historyError);
@@ -286,7 +286,7 @@ test('stream projection backpressure remains bounded; distinct same-name attempt
   for (let index = 0; index < 100; index++) first.event({ type: 'message_end', message: { role: 'assistant', content: [{ type: 'text', text: '😀'.repeat(1000) }] } });
   const second = api.createMonitoringCapture({ ownerSessionUuid: f.owner, runId: 'b', label: 'same', task: 'task' }, session());
   const roots = f.observe().roots; assert.equal(roots.length, 2); assert.notDeepEqual(roots[0].identity, roots[1].identity);
-  for (const root of roots) { const detail = f.inspect(f.target(root)); assert.ok(detail.stream.messages.length <= 32); assert.ok(detail.stream.messages.every(message => Buffer.byteLength(message.text) <= 1000)); assert.ok(Buffer.byteLength(JSON.stringify(detail)) <= 60 * 1024); }
+  for (const root of roots) { const detail = f.inspect(f.target(root)); assert.ok(detail.stream.messages.length <= 32); assert.ok(detail.stream.messages.every(message => Buffer.byteLength(message.text) <= 128 * 1024)); assert.ok(Buffer.byteLength(JSON.stringify(detail)) <= 1000 * 1024); }
   first.finish(); second.finish(); f.monitor.dispose();
 });
 

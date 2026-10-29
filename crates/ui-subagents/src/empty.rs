@@ -1,6 +1,7 @@
-//! Shared quiet state for an empty conversation or workspace browser.
+//! Shared quiet placeholder for empty and loading conversation/browser states.
 use gpui_kit::{
-    Div, ParentElement as _, SharedString, Styled as _, component::StyledExt as _, div, px,
+    Div, InteractiveElement as _, ParentElement as _, SharedString, Styled as _,
+    TestSupportExt as _, component::StyledExt as _, div, px,
 };
 
 use crate::theme;
@@ -24,6 +25,8 @@ pub(crate) fn render(message: impl Into<SharedString>, tokens: &theme::MaterialT
                 .min_w_0()
                 .child(
                     div()
+                        .id("sa-placeholder-message")
+                        .test_support()
                         .text_center()
                         .text_size(theme::typography::BODY_SMALL.size)
                         .line_height(theme::typography::BODY_SMALL.line_height)

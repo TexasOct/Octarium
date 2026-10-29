@@ -184,10 +184,26 @@ fn copy_uses_validated_batch_active_branch_and_original_unknown_records() {
 }
 
 #[test]
-fn task_snippet_uses_unicode_boundaries_without_modifying_source() {
-    let source = format!("{}尾", "任😀".repeat(100));
-    let (preview, shortened) = super::task_snippet(&source);
-    assert!(shortened);
-    assert_eq!(preview, format!("{}…", "任😀".repeat(80)));
-    assert_eq!(super::task_snippet("  原文\n"), ("  原文\n".into(), false));
+fn native_companion_preserves_stock_inventory_even_without_optional_marker() {
+    let inventory: SubagentSnapshot = serde_json::from_value(serde_json::json!({
+        "kind":"pi-subagents.async-status-snapshot","version":1,"generatedAt":1,
+        "caps":{"maxRuns":20,"maxChildrenPerNode":8,"maxDepth":3,"maxStringLength":160,"maxSerializedBytes":32768},
+        "omitted":{"runs":5,"children":3,"byteLimitExceeded":false},
+        "runs":[{"id":"stock-workflow","kind":"workflow","label":"native","state":"running","children":[{"id":"uncaptured","kind":"step","label":"same","state":"complete"}]}]
+    })).unwrap();
+    let observed: ObservationSnapshot = serde_json::from_value(serde_json::json!({
+        "kind":"minipi.subagents.snapshot","version":1,"ownerSessionUuid":"owner","epoch":"epoch","revision":1,
+        "inventoryMode":"native-tree-companion","coverage":{"complete":false,"modes":[],"limitations":[]},"activeExecutions":0,
+        "omitted":{"roots":0,"nodes":0,"history":0},"roots":[]
+    })).unwrap();
+    let rows = inventory_rows(Some(&inventory), Some(&observed), &HashSet::new());
+    assert_eq!(
+        rows.len(),
+        2,
+        "native rows must not disappear behind an empty observation companion"
+    );
+    assert!(
+        rows.iter()
+            .any(|row| row.child.as_deref() == Some("uncaptured"))
+    );
 }

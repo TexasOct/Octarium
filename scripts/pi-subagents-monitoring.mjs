@@ -1,10 +1,35 @@
 // Installed by the exact-version monitoring patch. No dependency on diagnostic logs.
 import * as fs from 'node:fs';
-import { dirname, join, isAbsolute } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { dirname, join, isAbsolute, resolve, relative, sep } from 'node:path';
+import { randomUUID, createHash } from 'node:crypto';
 
 const hubs = new Map();
-const MAX_RUNS = 50, MAX_CHILDREN = 128, MAX_MESSAGES = 32, MAX_FILE = 48 * 1024;
+// Pi-subagents uses the parent file path as execution ownership in some modes;
+// MiniPi targets use the UUID. Only the live SessionManager may establish this join.
+const owners = new Map(), ownerContexts = new Set();
+function registerOwner(ctx) {
+  const owner = ctx?.sessionManager.getSessionId();
+  if (!token(owner)) throw new Error('Monitoring session identity is unavailable');
+  const file = ctx.sessionManager.getSessionFile?.();
+  if (file && owners.has(file) && owners.get(file) !== owner) throw new Error('Monitoring owner path was rebound');
+  owners.set(owner, owner);
+  if (file) owners.set(file, owner);
+  return owner;
+}
+const canonicalOwner = value => {
+  if (owners.has(value)) return owners.get(value);
+  // File-backed sessions can acquire their path after session_start, on their
+  // first prompt. Refresh only from currently attached SessionManagers.
+  if (isAbsolute(String(value ?? ''))) {
+    for (const getContext of ownerContexts) { const ctx=getContext(); if(ctx)registerOwner(ctx); }
+    if (owners.has(value)) return owners.get(value);
+  }
+  if (isAbsolute(String(value ?? ''))) throw new Error('Monitoring owner path is not registered');
+  return value;
+};
+const MAX_RUNS = 50, MAX_CHILDREN = 128, MAX_MESSAGES = 32;
+// Inventory remains small; only the exact selected child's detail gets this budget.
+const MAX_CONTENT = 128 * 1024, MAX_DETAIL = 1000 * 1024, MAX_FILE = 2 * 1024 * 1024;
 const text = (value, max = 1000) => {
   const bytes = Buffer.from(String(value ?? '').replace(/[\u2028\u2029]/g, '\n'));
   return bytes.subarray(0, max).toString('utf8').replace(/\ufffd$/u, '');
@@ -13,7 +38,19 @@ const token = value => typeof value === 'string' && value.length > 0 && value.le
 const count = value => Number.isSafeInteger(value) && value >= 0;
 const identityFields = ['ownerSessionUuid', 'epoch', 'runId', 'attempt', 'capability'];
 const active = capture => capture.state === 'running';
+const messageBytes = capture => Buffer.byteLength(JSON.stringify(capture.messages));
+function retainBudget(captures, max) {
+  let bytes = captures.reduce((sum, capture) => sum + (capture.bytes ??= messageBytes(capture)), 0);
+  for (const capture of [...captures].sort((a, b) => a.updatedAt - b.updatedAt)) {
+    while (bytes > max && capture.messages.length) {
+      const before = capture.bytes;
+      capture.messages.shift(); capture.omitted++;
+      capture.bytes = messageBytes(capture); bytes -= before - capture.bytes;
+    }
+  }
+}
 const hubFor = owner => {
+  owner = canonicalOwner(owner);
   if (!token(owner)) throw new Error('Monitoring requires an exact owner');
   let hub = hubs.get(owner);
   if (!hub) {
@@ -23,6 +60,7 @@ const hubFor = owner => {
       if (!key) throw new Error('Monitoring owner capacity reached');
       for (const run of hubs.get(key).runs.values()) run.close?.();
       hubs.delete(key);
+      for (const [alias, owner] of owners) if (owner === key) owners.delete(alias);
     }
     hub = { owner, epoch: randomUUID(), revision: 0, runs: new Map(), listeners: new Set() };
     hubs.set(owner, hub);
@@ -30,6 +68,7 @@ const hubFor = owner => {
   return hub;
 };
 function changed(hub) {
+  retainBudget([...hub.runs.values()].flatMap(run => [...run.captures.values()]), 8 * 1024 * 1024);
   hub.revision++;
   for (const listener of hub.listeners) listener({ version: 1, ownerSessionUuid: hub.owner, epoch: hub.epoch, sequence: hub.revision });
 }
@@ -49,21 +88,26 @@ const captureIdentity = (hub, run, capture) => ({ ownerSessionUuid: hub.owner, p
 // Called at projection sites with execution-owned run/step facts, never public
 // labels or parsed widget IDs. The latest registered attempt owns the link.
 export function linkInventoryNode(node, job, index = 0) {
-  const hub = hubs.get(job?.sessionId), run = hub?.runs.get(job?.asyncId);
+  let owner;
+  try { owner=canonicalOwner(job?.sessionId); } catch { return node; }
+  const hub = hubs.get(owner), run = hub?.runs.get(job?.asyncId);
   const capture = run && [...run.captures.values()].reverse().find(capture => capture.index === index);
   if (capture) node.observationTarget = { ...captureIdentity(hub, run, capture), epoch: hub.epoch };
   return node;
 }
 export function inventoryChanged(state) {
-  if (token(state?.currentSessionId)) changed(hubFor(state.currentSessionId));
+  try { if (token(canonicalOwner(state?.currentSessionId))) changed(hubFor(state.currentSessionId)); }
+  catch { /* Foreign/unregistered inventory never gains observation identity. */ }
 }
 export function withInventoryCompanion(snapshot, owner) {
-  const hub = hubFor(owner);
-  const result = { ...snapshot, observationCompanion: { version: 1, ownerSessionUuid: owner, epoch: hub.epoch } };
-  fitInventoryLinks(result, 4 * 1024 * 1024);
+  let hub;
+  try { hub=hubFor(owner); } catch { return snapshot; }
+  const limit = hub.inventory === 'native-tree' ? snapshot.caps?.maxSerializedBytes ?? 32 * 1024 : 4 * 1024 * 1024;
+  const result = { ...snapshot, observationCompanion: { version: 1, ownerSessionUuid: hub.owner, epoch: hub.epoch } };
+  fitInventoryLinks(result, limit);
   // Optional metadata must never crowd out inventory at the original byte cap.
   // The small observation feed also advertises inventoryMode for this edge case.
-  return Buffer.byteLength(JSON.stringify(result)) <= 4 * 1024 * 1024 ? result : snapshot;
+  return Buffer.byteLength(JSON.stringify(result)) <= limit ? result : snapshot;
 }
 export function fitInventoryLinks(snapshot, limit) {
   if (Buffer.byteLength(JSON.stringify(snapshot)) <= limit) return;
@@ -71,8 +115,9 @@ export function fitInventoryLinks(snapshot, limit) {
   while (nodes.length) { const node = nodes.pop(); delete node.observationTarget; nodes.push(...node.children ?? []); }
 }
 export function inventoryMonitoringError(state) {
-  if (!token(state?.currentSessionId)) return;
-  const hub = hubFor(state.currentSessionId), error = 'Native inventory monitoring unavailable; retained inventory needs manual Refresh';
+  let hub;
+  try { if (!token(canonicalOwner(state?.currentSessionId))) return; hub=hubFor(state.currentSessionId); } catch { return; }
+  const error = 'Native inventory monitoring unavailable; retained inventory needs manual Refresh';
   if (hub.inventoryError !== error) { hub.inventoryError = error; changed(hub); }
 }
 function inspectTarget(hub, target) {
@@ -97,7 +142,7 @@ function snapshot(hub) {
   const omitted = Math.max(0, roots.length - 50);
   // Retain the most recently updated nodes in the bounded public projection.
   roots.sort((a, b) => b.updatedAt - a.updatedAt);
-  const result = { version: 1, ownerSessionUuid: hub.owner, epoch: hub.epoch, revision: hub.revision, inventoryMode: 'full-tree-companion',
+  const result = { version: 1, ownerSessionUuid: hub.owner, epoch: hub.epoch, revision: hub.revision, inventoryMode: hub.inventory === 'native-tree' ? 'native-tree-companion' : 'full-tree-companion',
     coverage: { complete: false, modes: ['foreground', 'async'], limitations: ['Only executions registered by this patched runtime; 50 roots, 50 runs, 128 children/run, 32 live message projections/child. Existing full-tree status remains a separate protocol.'] },
     roots: roots.slice(0, 50), activeExecutions: executions, omitted: { roots: omitted, nodes: omitted, history: 0 } };
   const errors = [hub.error, hub.inventoryError, ...[...hub.runs.values()].map(run => run.error)].filter(Boolean);
@@ -105,19 +150,22 @@ function snapshot(hub) {
   return result;
 }
 
-export function monitoringCapabilities(ctx) {
-  const owner = ctx?.sessionManager.getSessionId();
-  if (!token(owner)) return {};
+export function monitoringCapabilities(ctx, inventory = 'full-tree') {
+  if (!ctx) return {};
+  const owner = registerOwner(ctx);
   const hub = hubFor(owner);
-  return { runObservation: { version: 1 }, eventMonitoring: { version: 1, stream: 1, toolIdentity: 1, inventory: 'full-tree', transport: 'registered-atomic-snapshot', epoch: hub.epoch } };
+  hub.inventory = inventory;
+  return { runObservation: { version: 1 }, eventMonitoring: { version: 1, stream: 1, toolIdentity: 1, contentBytes: MAX_CONTENT, detailBytes: 1024 * 1024, inventory, transport: 'registered-atomic-snapshot', epoch: hub.epoch } };
 }
 export function attachMonitoring(options) {
-  let attached, offTerminal;
+  let attached, offTerminal, offJobs;
   const restorers = [];
   const notify = hint => options.events.emit('subagents:observer:v1:changed', hint);
   const attach = () => {
-    const owner = options.getContext()?.sessionManager.getSessionId();
-    if (!token(owner)) return;
+    const ctx = options.getContext();
+    if (!ctx) return;
+    const owner = registerOwner(ctx);
+    ownerContexts.add(options.getContext);
     const hub = hubFor(owner);
     if (!restorers.length) for (const map of [options.state?.asyncJobs, options.state?.fleetJobs]) {
       if (!(map instanceof Map)) continue;
@@ -133,6 +181,7 @@ export function attachMonitoring(options) {
         restorers.push(() => { if (map[method] === wrapped) { if (own) Object.defineProperty(map, method, own); else delete map[method]; } });
       }
     }
+    if (!offJobs) offJobs = options.events.on('subagent:jobs-changed', () => inventoryChanged(options.state));
     if (!offTerminal) offTerminal = options.events.on('subagent:process-terminal', proof => {
       const run = attached?.runs.get(proof?.runId);
       if (proof?.version === 1 && run?.descriptor?.attempt === proof.runnerProcessInstanceId && ['observed', 'unknown', 'not-started'].includes(proof.state)) run.terminal?.(proof);
@@ -146,15 +195,49 @@ export function attachMonitoring(options) {
     return hub;
   };
   return { attach, dispose() {
+    ownerContexts.delete(options.getContext);
     for (const restore of restorers.splice(0)) restore();
     offTerminal?.(); offTerminal = undefined;
+    offJobs?.(); offJobs = undefined;
     attached?.listeners.delete(notify);
     if (attached && !attached.listeners.size) for (const run of attached.runs.values()) run.close?.();
     attached = undefined;
   } };
 }
+// On-demand compatibility bridge for existing executions. It publishes only an
+// execution-owned exact path plus the header identity; Backend owns full replay.
+export function readMonitoringHistoryReference(file, roots, trustedRoot, fresh = false) {
+  let fd;
+  try {
+    if (!isAbsolute(file) || file.length > 16384) return undefined;
+    const path = resolve(file), within = (root, path) => { const r = relative(root, path); return r === '' || (!isAbsolute(r) && r !== '..' && !r.startsWith(`..${sep}`)); };
+    const allowed = [...roots, ...(trustedRoot ? [trustedRoot] : [])].filter(root => isAbsolute(root)).flatMap(root => { try { return [fs.realpathSync(root)]; } catch { return []; } });
+    const canonical = fs.realpathSync(path);
+    if (fs.lstatSync(path).isSymbolicLink() || !allowed.some(root => within(root, canonical))) return undefined;
+    fd = fs.openSync(path, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile()) return undefined;
+    const actual = fs.statSync(canonical);
+    if (fs.realpathSync(path) !== canonical || actual.dev !== stat.dev || actual.ino !== stat.ino) return undefined;
+    const bytes = Buffer.alloc(64 * 1024), length = fs.readSync(fd, bytes, 0, bytes.length, 0);
+    const source = bytes.subarray(0,length).toString('utf8'), end = source.indexOf('\n');
+    if (end < 0) return undefined;
+    const header = JSON.parse(source.slice(0,end));
+    if (header.type !== 'session' || !token(header.id) || header.version < 3 || typeof header.cwd !== 'string') return undefined;
+    // The file may still be empty apart from its header. A delegated task is
+    // attributed only in an explicitly fresh child, never inferred from a fork.
+    let taskEntryId;
+    if (fresh) for (const line of source.slice(end+1).split('\n').slice(0,-1)) {
+      const entry = JSON.parse(line);
+      if (entry.type === 'message' && entry.message?.role === 'user' && token(entry.id)) { taskEntryId=entry.id; break; }
+    }
+    return { version:1, sessionId:header.id, sessionFile:canonical, ...(taskEntryId ? {taskEntryId}:{}), entries:[],
+      truncated:{earlier:true,oversizedRecords:0,malformedRecords:0,partialRecords:0} };
+  } catch { return undefined; }
+  finally { if(fd !== undefined)fs.closeSync(fd); }
+}
 export function monitoringQuery(request, options, readHistory) {
-  const hub = hubFor(options.getContext()?.sessionManager.getSessionId());
+  const hub = hubFor(registerOwner(options.getContext()));
   if (request.method === 'observe') return snapshot(hub);
   const { run, capture } = inspectTarget(hub, request.params?.target);
   if (run.rearm && !run.watcher && !run.transportClosed) run.rearm();
@@ -164,24 +247,34 @@ export function monitoringQuery(request, options, readHistory) {
   // Only paths published by an actual child capture are registered. The file reader
   // performs its own no-follow/header validation; this hint confers no native lease.
   let history;
-  if (capture.sessionFile) history = readHistory(capture.sessionFile, limit, [dirname(capture.sessionFile)], [capture.sessionFile]);
+  if (capture.sessionFile) history = readHistory ? readHistory(capture.sessionFile, limit, [dirname(capture.sessionFile)], [capture.sessionFile]) : {
+    version: 1, sessionId: capture.sessionId, sessionFile: capture.sessionFile, leafId: null,
+    entries: [], truncated: { earlier: true, oversizedRecords: 0, malformedRecords: 0, partialRecords: 0 },
+  };
   if (history && history.sessionId !== capture.sessionId) history = undefined;
-  const messages = capture.messages.slice(-MAX_MESSAGES).map(({ key, canonicalId, ...message }) => message);
+  const messages = capture.messages.slice(-MAX_MESSAGES).map(({ key: _key, canonicalId: _canonicalId, blockOffset: _blockOffset, messageKey: _messageKey, ...message }) => message);
   const reply = { version: 1, requestId: request.requestId, target: request.params.target, revision: hub.revision,
     kind: 'agent', label: capture.label, status: capture.state, ...(history ? { history } : {}),
     ...(capture.task ? { task: capture.task } : {}), messages,
     stream: { attempt: capture.attempt, sequence: capture.sequence, sessionId: capture.sessionId,
-      ...(capture.committedThrough ? { committedThrough: capture.committedThrough } : {}), messages: capture.messages },
+      ...(capture.committedThrough ? { committedThrough: capture.committedThrough } : {}),
+      ...(capture.taskEntryId ? { taskEntryId: capture.taskEntryId } : {}),
+      ...(capture.taskMessageKey ? { taskMessageKey: capture.taskMessageKey } : {}),
+      ...(capture.metadata ? { metadata: capture.metadata } : {}), messages: capture.messages.slice() },
     fields: { task: capture.task ? 'available' : 'absent', transcript: 'available', output: 'absent' },
     truncated: { task: false, messages: capture.omitted ?? 0, finalOutput: false, transcript: !!capture.omitted },
-    ...(run.error || hub.error || capture.contentTruncated ? { fieldErrors: { transcript: text(run.error ?? hub.error ?? "Structured live content exceeded its 1,000-byte bound; only bounded evidence is available until canonical history commits.", 1900) } } : {}) };
-  while (Buffer.byteLength(JSON.stringify(reply)) > 60 * 1024 && reply.messages.length) {
-    reply.messages.shift(); reply.truncated.messages++;
-  }
-  while (Buffer.byteLength(JSON.stringify(reply)) > 60 * 1024 && reply.history?.entries?.length) {
+    ...(run.error || hub.error || capture.contentTruncated ? { fieldErrors: { transcript: text(run.error ?? hub.error ?? "Live content exceeded its 128-KiB projection bound; only bounded evidence is available until canonical history commits.", 1900) } } : {}) };
+  const oversized = () => Buffer.byteLength(JSON.stringify(reply)) > MAX_DETAIL;
+  // The compatibility list duplicates stream content. Drop it first, not the
+  // current live message; canonical history still hydrates from its exact file.
+  if (oversized()) reply.messages = [];
+  while (oversized() && reply.history?.entries?.length) {
     reply.history.entries.shift(); reply.history.truncated.earlier = true;
   }
-  if (Buffer.byteLength(JSON.stringify(reply)) > 60 * 1024) throw new Error('Monitoring inspection exceeds the transport bound');
+  while (oversized() && reply.stream.messages.length) {
+    reply.stream.messages.shift(); reply.truncated.messages++; reply.truncated.transcript = true;
+  }
+  if (oversized()) throw new Error('Monitoring inspection exceeds the transport bound');
   return reply;
 }
 
@@ -192,22 +285,50 @@ function validateRemote(value, descriptor, run) {
   const captures = new Map();
   for (const capture of value.captures) {
     if (!token(capture.attempt) || capture.nodeId !== `${descriptor.attempt}:${capture.attempt}` || !token(capture.sessionId) || !count(capture.index ?? 0)
-        || !count(capture.sequence) || !['running', 'complete', 'failed', 'stopped'].includes(capture.state)
+        || !count(capture.sequence) || !count(capture.omitted ?? 0) || !['running', 'complete', 'failed', 'stopped'].includes(capture.state)
         || !Number.isSafeInteger(capture.updatedAt) || !Number.isSafeInteger(capture.startedAt)
         || typeof capture.label !== 'string' || capture.label.length > 160 || (capture.task && Buffer.byteLength(capture.task) > 2000)
         || (capture.sessionFile && (!isAbsolute(capture.sessionFile) || capture.sessionFile.length > 4096))
         || !Array.isArray(capture.messages) || capture.messages.length > MAX_MESSAGES) throw new Error('Invalid monitoring capture');
     if (captures.has(capture.nodeId)) throw new Error('Duplicate monitoring capture');
+    if (capture.committedThrough !== undefined && !token(capture.committedThrough)) throw new Error('Invalid commit watermark');
+    if (capture.currentTool !== undefined && (typeof capture.currentTool !== 'string' || capture.currentTool.length > 96)) throw new Error('Invalid current tool');
+    if (capture.contentTruncated !== undefined && typeof capture.contentTruncated !== 'boolean') throw new Error('Invalid content truncation');
+    if (capture.taskEntryId !== undefined && !token(capture.taskEntryId)) throw new Error('Invalid task entry identity');
+    if (capture.taskMessageKey !== undefined && !token(capture.taskMessageKey)) throw new Error('Invalid task message identity');
+    if (capture.metadata !== undefined) {
+      if (!capture.metadata || typeof capture.metadata !== 'object' || Array.isArray(capture.metadata)
+          || ['model','provider','thinking'].some(key => capture.metadata[key] !== undefined && !token(capture.metadata[key]))
+          || ['contextTokens','contextWindow'].some(key => capture.metadata[key] !== undefined && !count(capture.metadata[key]))) throw new Error('Invalid child runtime metadata');
+    }
+    const keys = new Set(), slots = new Set();
     for (const message of capture.messages) {
       if (!token(message.key) || !['streaming', 'complete'].includes(message.phase) || !['text', 'toolCall', 'toolResult'].includes(message.kind)
-          || typeof message.role !== 'string' || message.role.length > 32 || typeof message.text !== 'string' || Buffer.byteLength(message.text) > 1000
+          || typeof message.role !== 'string' || message.role.length > 32 || typeof message.text !== 'string' || Buffer.byteLength(message.text) > MAX_CONTENT
           || (message.name !== undefined && (typeof message.name !== 'string' || message.name.length > 96))
+          || (message.isError !== undefined && typeof message.isError !== 'boolean')
           || (message.toolCallId !== undefined && !token(message.toolCallId))
-          || (message.content !== undefined && (!Array.isArray(message.content) || Buffer.byteLength(JSON.stringify(message.content)) > 1000))
-          || (message.canonicalId !== undefined && !token(message.canonicalId))) throw new Error('Invalid monitoring message');
+          || (message.content !== undefined && (!Array.isArray(message.content) || Buffer.byteLength(JSON.stringify(message.content)) > MAX_CONTENT))
+          || (message.rawMessage !== undefined && (!message.rawMessage || typeof message.rawMessage !== 'object' || Array.isArray(message.rawMessage) || Buffer.byteLength(JSON.stringify(message.rawMessage)) > MAX_CONTENT || message.rawMessage.role !== message.role || (message.role === 'toolResult' && message.rawMessage.toolCallId !== message.toolCallId)))
+          || (message.rawMessage !== undefined && message.toolEvent !== undefined)
+          || (message.toolEvent !== undefined && (!message.toolEvent || message.role !== 'toolResult' || message.kind !== 'toolResult' || !['tool_execution_update','tool_execution_end'].includes(message.toolEvent.type) || message.toolEvent.toolCallId !== message.toolCallId || message.phase !== (message.toolEvent.type === 'tool_execution_update' ? 'streaming' : 'complete') || Buffer.byteLength(JSON.stringify(message.toolEvent)) > MAX_CONTENT))
+          || (message.messageKey !== undefined && (!token(message.messageKey) || !count(message.blockOffset)))
+          || (message.blockOffset !== undefined && (!count(message.blockOffset) || message.blockOffset > 1_000_000))
+          || (message.canonicalId !== undefined && (!token(message.canonicalId) || message.phase !== 'complete'))) throw new Error('Invalid monitoring message');
+      const originalContent = message.rawMessage?.content ?? message.toolEvent?.partialResult?.content ?? message.toolEvent?.result?.content;
+      const originalTool = message.toolEvent ?? (message.role === 'toolResult' ? message.rawMessage : undefined);
+      const normalizedContent = typeof originalContent === 'string' ? [{ type: 'text', text: originalContent }] : originalContent;
+      if ((normalizedContent !== undefined && message.content !== undefined && JSON.stringify(normalizedContent) !== JSON.stringify(message.content))
+          || (originalTool?.isError !== undefined && message.isError !== undefined && originalTool.isError !== message.isError)
+          || (originalTool?.toolName !== undefined && message.name !== undefined && originalTool.toolName !== message.name)) throw new Error('Contradictory monitoring evidence');
+      const slot = message.messageKey === undefined ? undefined : JSON.stringify([message.messageKey, message.blockOffset]);
+      if (keys.has(message.key) || (slot !== undefined && slots.has(slot))) throw new Error('Duplicate monitoring message identity');
+      keys.add(message.key); if (slot !== undefined) slots.add(slot);
     }
     const prior = run.captures.get(capture.nodeId);
     if (prior && capture.sequence < prior.sequence) throw new Error('Monitoring capture sequence regressed');
+    capture.omitted ??= 0;
+    capture.bytes = messageBytes(capture);
     captures.set(capture.nodeId, capture);
   }
   return captures;
@@ -226,7 +347,7 @@ function readRegistered(run) {
   } finally { fs.closeSync(fd); }
 }
 function registerDetachedMonitoringImpl(cfg, runnerAttempt) {
-  if (!token(cfg.sessionId) || !token(cfg.id) || !cfg.asyncDir || !isAbsolute(cfg.asyncDir)) return undefined;
+  if (!token(canonicalOwner(cfg.sessionId)) || !token(cfg.id) || !cfg.asyncDir || !isAbsolute(cfg.asyncDir)) return undefined;
   const hub = hubFor(cfg.sessionId), capability = randomUUID();
   const descriptor = { version: 1, ownerSessionUuid: hub.owner, epoch: hub.epoch, runId: cfg.id,
     attempt: runnerAttempt, capability, file: join(fs.realpathSync(cfg.asyncDir), `.minipi-monitor-${capability}.json`) };
@@ -247,7 +368,7 @@ function registerDetachedMonitoringImpl(cfg, runnerAttempt) {
       const value = readRegistered(run);
       const captures = validateRemote(value, descriptor, run);
       if (value.sequence < run.sequence) throw new Error('Monitoring file sequence regressed');
-      const source = JSON.stringify(value);
+      const source = createHash('sha256').update(JSON.stringify(value)).digest('hex');
       if (value.sequence === run.sequence && run.source !== source) throw new Error('Monitoring sequence was reused with changed data');
       if (value.sequence !== run.sequence || run.readError) {
         run.captures = captures; run.sequence = value.sequence; run.source = source; run.readError = undefined; updateError(); changed(hub);
@@ -297,12 +418,14 @@ function remoteTransport() {
   if (remote) return remote;
   const raw = process.env.MINIPI_SUBAGENTS_MONITOR;
   if (!raw) return undefined;
-  const descriptor = JSON.parse(raw);
+  let descriptor;
+  try { descriptor = JSON.parse(raw); }
+  catch { throw new Error('Invalid monitoring launch grant JSON'); }
   if (descriptor.version !== 1 || !identityFields.every(key => token(descriptor[key])) || !isAbsolute(descriptor.file)) throw new Error('Invalid monitoring launch grant');
   const captures = new Map(); let timer, sequence = 0, failure, problem;
   const flush = () => {
     clearTimeout(timer); timer = undefined;
-    const value = { ...descriptor, sequence: ++sequence, captures: [...captures.values()], ...(problem ? { error: problem } : {}) };
+    const value = { ...descriptor, sequence: ++sequence, captures: [...captures.values()].map(capture => ({ ...capture, messages: capture.messages.slice() })), ...(problem ? { error: problem } : {}) };
     // Strict absolute snapshot bound. Trim oldest projected messages, never raw deltas.
     while (Buffer.byteLength(JSON.stringify(value)) > MAX_FILE) {
       const capture = value.captures.find(capture => capture.messages.length);
@@ -353,9 +476,23 @@ function createMonitoringCaptureImpl(meta, session) {
     sessionId: session.sessionId, ...(session.sessionFile ? { sessionFile: session.sessionFile } : {}),
     sequence: 0, label: text(meta.label, 160), task: text(meta.task, 2000), state: 'running', startedAt, updatedAt: startedAt, messages: [], omitted: 0 };
   run.captures.set(capture.nodeId, capture);
-  let nextKey = 0, current, ended = false;
-  const messageObjects = new WeakMap();
-  const touch = terminal => { capture.sequence++; capture.updatedAt = Date.now(); if (hub) changed(hub); else transport.changed(terminal); };
+  let nextKey = 0, ended = false;
+  const messageObjects = new WeakMap(), activeMessages = new Map();
+  const touch = terminal => {
+    if (session.sessionFile) capture.sessionFile = session.sessionFile;
+    const metadata = session.monitorMetadata?.();
+    if (metadata) capture.metadata = {
+      ...(token(metadata.model) ? { model: metadata.model } : {}),
+      ...(token(metadata.provider) ? { provider: metadata.provider } : {}),
+      ...(token(metadata.thinking) ? { thinking: metadata.thinking } : {}),
+      ...(count(metadata.contextTokens) ? { contextTokens: metadata.contextTokens } : {}),
+      ...(count(metadata.contextWindow) ? { contextWindow: metadata.contextWindow } : {}),
+    };
+    capture.sequence++; capture.updatedAt = Date.now(); capture.bytes = messageBytes(capture);
+    retainBudget([capture], 768 * 1024);
+    if (hub) changed(hub);
+    else { retainBudget([...transport.captures.values()], MAX_FILE - 64 * 1024); transport.changed(terminal); }
+  };
   const append = value => {
     capture.messages.push(value);
     while (capture.messages.length > MAX_MESSAGES) { capture.messages.shift(); capture.omitted++; }
@@ -364,9 +501,15 @@ function createMonitoringCaptureImpl(meta, session) {
   const project = (message, key, phase) => {
     const role = text(message.role ?? 'assistant', 32), parts = typeof message.content === 'string' ? [{ type: 'text', text: message.content }] : message.content ?? [];
     const envelope = (content, kind, index, toolCallId, name, value) => {
-      const contentFits = Buffer.byteLength(JSON.stringify(content)) <= 1000;
-      if (!contentFits || Buffer.byteLength(String(value ?? '')) > 1000) capture.contentTruncated = true;
-      return { key: `${key}:${index}`, role, kind, text: text(value),
+      const contentFits = Buffer.byteLength(JSON.stringify(content)) <= MAX_CONTENT;
+      if (!contentFits || Buffer.byteLength(String(value ?? '')) > MAX_CONTENT) capture.contentTruncated = true;
+      // Keep the actual envelope metadata, but only this block's content. The
+      // UI rejoins blocks using the explicit messageKey/offset, not text.
+      const raw = role === 'toolResult' || typeof message.content === 'string' ? message : { ...message, content };
+      const rawFits = Buffer.byteLength(JSON.stringify(raw)) <= MAX_CONTENT;
+      if (!rawFits) capture.contentTruncated = true;
+      return { key: `${key}:${index}`, messageKey: key, blockOffset: index, role, kind, text: text(value, MAX_CONTENT),
+        ...(rawFits ? { rawMessage: structuredClone(raw) } : {}),
         ...(token(toolCallId) ? { toolCallId } : {}), ...(contentFits ? { content } : {}),
         ...(name ? { name: text(name, 96) } : {}),
         ...(typeof message.isError === 'boolean' ? { isError: message.isError } : {}), phase };
@@ -393,6 +536,7 @@ function createMonitoringCaptureImpl(meta, session) {
     if (identity?.canonicalId && token(identity.canonicalId)) {
       for (const projection of projections) projection.canonicalId = identity.canonicalId;
       capture.committedThrough = identity.committedThrough;
+      if (message.role === 'user' && !capture.taskEntryId) capture.taskEntryId = identity.canonicalId;
       touch();
     }
   };
@@ -402,10 +546,17 @@ function createMonitoringCaptureImpl(meta, session) {
     if (['message_start', 'message_update', 'message_end'].includes(event.type) && event.message) {
       const message = event.message;
       if (message.role === 'toolResult' && message.toolCallId) capture.messages = capture.messages.filter(part => part.key !== `tool-${message.toolCallId}`);
-      if (event.type === 'message_end' && messageObjects.has(message)) return;
-      if (event.type === 'message_start' || !current) current = { key: `message-${++nextKey}`, role: message.role, projections: [] };
-      // A consumed user steer/tool result may finish while the assistant streams.
-      const slot = current.role === message.role ? current : { key: `message-${++nextKey}`, projections: [] };
+      // Pi may publish a new message snapshot on update. Object identity wins;
+      // an active role slot bridges those snapshots without replacing an
+      // interleaved assistant when a user steer or tool result starts/ends.
+      const activeKey = JSON.stringify([message.role, message.role === 'toolResult' ? message.toolCallId : null]);
+      let slot = messageObjects.get(message);
+      if (slot?.ended) return;
+      if (!slot && event.type !== 'message_start') slot = activeMessages.get(activeKey);
+      if (!slot) slot = { key: `message-${++nextKey}`, projections: [] };
+      messageObjects.set(message, slot);
+      if (message.role === 'user' && !capture.taskMessageKey) capture.taskMessageKey = slot.key;
+      if (event.type !== 'message_end') activeMessages.set(activeKey, slot);
       const projections = project(message, slot.key, event.type === 'message_end' ? 'complete' : 'streaming');
       const keys = new Set(slot.projections.map(part => part.key));
       const position = capture.messages.findIndex(part => keys.has(part.key));
@@ -416,20 +567,36 @@ function createMonitoringCaptureImpl(meta, session) {
         while (capture.messages.length > MAX_MESSAGES) { capture.messages.shift(); capture.omitted++; }
       }
       slot.projections = projections;
-      if (event.type === 'message_end') { messageObjects.set(message, projections); if (slot === current) current = undefined; queueMicrotask(() => commit(message, projections)); }
+      if (event.type === 'message_end') {
+        slot.ended = true;
+        if (activeMessages.get(activeKey) === slot) activeMessages.delete(activeKey);
+        queueMicrotask(() => {
+          try { commit(message, projections); }
+          catch (error) { monitoringFailure(meta.ownerSessionUuid, error); }
+          finally {
+            // SessionManager retains completed message objects. WeakMap values
+            // must not retain every evicted projection for that whole lifetime.
+            slot.projections = [];
+          }
+        });
+      }
       touch();
     } else if (event.type.startsWith('tool_execution_') && token(event.toolCallId)) {
       const key = `tool-${event.toolCallId}`;
       let part = capture.messages.find(part => part.key === key);
       if (!part) part = append({ key, toolCallId: event.toolCallId, role: 'toolResult', kind: 'toolResult', text: '', name: text(event.toolName, 96), phase: 'streaming' });
       const result = event.result ?? event.partialResult;
+      if (event.type !== 'tool_execution_start') {
+        if (Buffer.byteLength(JSON.stringify(event)) <= MAX_CONTENT) part.toolEvent = structuredClone(event);
+        else { delete part.toolEvent; capture.contentTruncated = true; }
+      }
       if (result?.content) {
-        part.text = text(result.content.filter(item => item.type === 'text').map(item => item.text).join('\n'));
-        if (Buffer.byteLength(JSON.stringify(result.content)) <= 1000) part.content = result.content;
+        part.text = text(result.content.filter(item => item.type === 'text').map(item => item.text).join('\n'), MAX_CONTENT);
+        if (Buffer.byteLength(JSON.stringify(result.content)) <= MAX_CONTENT) part.content = structuredClone(result.content);
         else { delete part.content; capture.contentTruncated = true; }
       }
       part.phase = event.type === 'tool_execution_end' ? 'complete' : 'streaming';
-      if (event.isError) part.isError = true;
+      if (typeof event.isError === 'boolean') part.isError = event.isError;
       capture.currentTool = part.phase === 'complete' ? undefined : part.name;
       // Keep final tool output until its toolResult message_end replaces it.
       touch();

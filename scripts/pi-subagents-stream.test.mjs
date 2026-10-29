@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
+import * as fs from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { spawn } from 'node:child_process';
 import * as api from './pi-subagents-monitoring.mjs';
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 function fixture(owner = randomUUID()) {
@@ -58,12 +62,12 @@ test('automatic CHANGED observations preserve real tool IDs, thinking and commit
 test('bounded structured content reports loss and legacy never invents identity', () => {
   const f = fixture(), child = session();
   const capture = api.createMonitoringCapture({ ownerSessionUuid: f.owner, runId: 'bounded', label: 'same', task: 'task' }, child);
-  capture.event({ type: 'message_update', message: { role: 'assistant', content: [{ type: 'toolCall', name: 'bash', arguments: { command: 'x'.repeat(1100) } }] } });
+  capture.event({ type: 'message_update', message: { role: 'assistant', content: [{ type: 'toolCall', name: 'bash', arguments: { command: 'x'.repeat(128 * 1024 + 1) } }] } });
   const reply = f.inspect(f.target(f.observe().roots[0]));
   assert.equal(reply.stream.messages[0].toolCallId, undefined);
   assert.equal(reply.stream.messages[0].content, undefined);
   assert.match(reply.fieldErrors.transcript, /bound/);
-  assert.ok(Buffer.byteLength(reply.stream.messages[0].text) <= 1000);
+  assert.ok(Buffer.byteLength(reply.stream.messages[0].text) <= 128 * 1024);
   f.monitor.dispose();
 });
 
@@ -101,11 +105,240 @@ test('mixed blocks and real argument buffer survive, oversized result is explici
   assert.deepEqual(parts[2].content, [{ type: 'future', payload: 7 }]);
   assert.equal(parts[3].text, '{"path":"actual');
   assert.equal(parts[3].content[0].arguments, '{"path":"actual');
-  capture.event({ type: 'message_end', message: { role: 'toolResult', content: [{ type: 'text', text: '文'.repeat(600) }, { type: 'future', payload: 8 }] } });
+  capture.event({ type: 'message_end', message: { role: 'toolResult', content: [{ type: 'text', text: '文'.repeat(50_000) }, { type: 'future', payload: 8 }] } });
   const reply = read(), result = reply.stream.messages.at(-1);
   assert.equal(result.toolCallId, undefined);
   assert.equal(result.content, undefined);
-  assert.ok(Buffer.byteLength(result.text) <= 1000);
+  assert.ok(Buffer.byteLength(result.text) <= 128 * 1024);
   assert.match(reply.fieldErrors.transcript, /bound/);
   f.monitor.dispose();
+});
+
+
+test('long text thinking arguments and tool output keep updating before commit', async () => {
+  const f = fixture(), child = session();
+  const capture = api.createMonitoringCapture({ ownerSessionUuid: f.owner, runId: 'long', label: 'same' }, child);
+  child.subscribe(event => capture.event(event));
+  const inspect = () => f.inspect(f.target(f.observe().roots[0]));
+  for (const suffix of ['first', 'latest']) {
+    const value = '文'.repeat(5000) + suffix;
+    child.emit('message_update', { role: 'assistant', content: [
+      { type: 'thinking', thinking: value }, { type: 'text', text: value },
+      { type: 'toolCall', id: 'long-call', name: 'read', arguments: { path: value } }
+    ] });
+    child.emit('tool_execution_update', undefined, { toolCallId: 'long-call', toolName: 'read', partialResult: { content: [{ type: 'text', text: value }] } });
+    const reply = inspect();
+    assert.equal(reply.stream.messages[0].content[0].thinking, value);
+    assert.equal(reply.stream.messages[1].content[0].text, value);
+    assert.equal(reply.stream.messages[2].content[0].arguments.path, value);
+    assert.equal(reply.stream.messages[3].content[0].text, value);
+    assert.equal(reply.stream.messages[1].blockOffset, 1);
+    assert.equal(reply.fieldErrors, undefined);
+    assert.ok(reply.stream.messages.every(message => !message.canonicalId), 'visible before persistence');
+    assert.ok(Buffer.byteLength(JSON.stringify(reply)) > 64 * 1024);
+  }
+  f.monitor.dispose();
+});
+
+test('large exact detail drops duplicate compatibility content then bounds live history without mutating capture', () => {
+  const f = fixture(), child = session();
+  const capture = api.createMonitoringCapture({ ownerSessionUuid: f.owner, runId: 'budget', label: 'same' }, child);
+  const message = { role: 'assistant', content: Array.from({ length: 5 }, (_, index) => ({ type: 'text', text: `${index}:` + '"'.repeat(120 * 1024) })) };
+  capture.event({ type: 'message_update', message });
+  const target = f.target(f.observe().roots[0]);
+  const first = f.inspect(target), second = f.inspect(target);
+  assert.ok(Buffer.byteLength(JSON.stringify(first)) <= 1000 * 1024);
+  assert.equal(first.messages.length, 0, 'compatibility duplicate yields to live evidence');
+  assert.equal(first.truncated.transcript, true);
+  assert.ok(first.truncated.messages > 0);
+  assert.equal(first.stream.messages.at(-1).text, message.content.at(-1).text, 'latest content survives');
+  assert.deepEqual(second, first, 'read-time budgeting must not mutate capture or accumulate omissions');
+  f.monitor.dispose();
+});
+
+
+test('detached observer publishes long structured content and final commit through registered native watch', async () => {
+  const f = fixture(), directory = fs.mkdtempSync(join(tmpdir(), 'minipi-live-content-'));
+  const descriptor = api.registerDetachedMonitoring({ sessionId: f.owner, id: 'detached-content', asyncDir: directory }, randomUUID());
+  const url = new URL('./pi-subagents-monitoring.mjs', import.meta.url).href;
+  const script = `
+    const api = await import(${JSON.stringify(url)});
+    let commit;
+    const session = { sessionId:'exact-child', monitorCommit:()=>commit };
+    const capture = api.createMonitoringCapture({detached:true,runId:'detached-content',label:'same'}, session);
+    const message = {role:'assistant',content:[{type:'thinking',thinking:'long reason '.repeat(2000)},{type:'text',text:'long text '.repeat(2000)+'first'}]};
+    capture.event({type:'message_update',message});
+    process.send('stream');
+    process.on('message', () => {
+      message.content[1].text='long text '.repeat(2000)+'latest';
+      capture.event({type:'message_end',message});
+      commit={canonicalId:'real-record',committedThrough:'real-record'};
+      queueMicrotask(()=>{capture.finish();process.disconnect();});
+    });`;
+  const proc = spawn(process.execPath, ['--input-type=module', '-e', script], {
+    env: { ...process.env, MINIPI_SUBAGENTS_MONITOR: JSON.stringify(descriptor) }, stdio:['ignore','pipe','pipe','ipc'],
+  });
+  let stderr='', phase, processError;
+  proc.on('error', error => { processError = error; });
+  proc.stderr.on('data', bytes => { stderr += bytes; });
+  proc.on('message', value => { phase = value; });
+  const wait = async predicate => {
+    const deadline = Date.now()+5000;
+    while (!predicate()) {
+      if (processError) throw processError;
+      assert.ok(Date.now()<deadline, stderr || 'detached observer timed out'); await delay(5);
+    }
+  };
+  try {
+    await wait(()=>phase === 'stream');
+    await wait(()=>f.observe().roots.length > 0);
+    const target = f.target(f.observe().roots[0]);
+    const first = f.inspect(target);
+    assert.ok(first.stream.messages[1].text.endsWith('first'));
+    assert.ok(first.stream.messages[0].content[0].thinking.length > 1000);
+    await new Promise((resolve, reject) => proc.send('finish', error => error ? reject(error) : resolve()));
+    await wait(()=>f.observe().roots[0].state === 'complete');
+    const last = f.inspect(target);
+    assert.ok(last.stream.messages[1].text.endsWith('latest'));
+    assert.equal(last.stream.messages[1].canonicalId, 'real-record');
+    assert.equal(last.stream.messages[1].blockOffset, 1);
+    const sequence = last.stream.sequence;
+    const foreign = JSON.parse(fs.readFileSync(descriptor.file));
+    foreign.capability = 'foreign'; foreign.sequence++;
+    fs.writeFileSync(descriptor.file, JSON.stringify(foreign));
+    await wait(()=>f.observe().historyError);
+    assert.equal(f.inspect(target).stream.sequence, sequence, 'foreign grant must not replace good evidence');
+    assert.equal(f.observe().roots[0].state, 'complete');
+  } finally {
+    if (proc.exitCode === null) proc.kill();
+    f.monitor.dispose(); fs.rmSync(directory,{recursive:true,force:true});
+  }
+});
+
+
+test('interleaved started user and tool messages never replace an active assistant slot', async () => {
+  const f = fixture(), child = session();
+  const capture = api.createMonitoringCapture({ownerSessionUuid:f.owner, runId:'interleaved', label:'same'},child);
+  child.subscribe(event=>capture.event(event));
+  const assistant = {role:'assistant',content:[{type:'text',text:'first'}]};
+  child.emit('message_start',assistant);
+  const target=f.target(f.observe().roots[0]);
+  const key=f.inspect(target).stream.messages[0].key;
+  for (const message of [{role:'user',content:'steer'}, {role:'toolResult',toolCallId:'real',toolName:'read',content:[{type:'text',text:'result'}]}]) {
+    child.emit('message_start',message); child.emit('message_end',message);
+  }
+  const final={role:'assistant',content:[{type:'text',text:'latest'}]};
+  child.emit('message_update',final); child.emit('message_end',final);
+  await delay(0);
+  const messages=f.inspect(target).stream.messages.filter(message=>message.role==='assistant');
+  assert.equal(messages.length,1);
+  assert.equal(messages[0].key,key);
+  assert.equal(messages[0].text,'latest');
+  assert.equal(messages[0].canonicalId,'record-2');
+  f.monitor.dispose();
+});
+
+
+test('guarded patch manifest pins the exact observer module bytes', () => {
+  const module = fs.readFileSync(new URL('./pi-subagents-monitoring.mjs', import.meta.url));
+  const manifest = JSON.parse(fs.readFileSync(new URL('./pi-subagents-monitoring.patch.json', import.meta.url)));
+  assert.equal(createHash('sha256').update(module).digest('hex'), manifest.moduleSha256);
+});
+
+
+test('parallel tool result snapshots keep their execution-owned slots', async () => {
+  const f=fixture(),child=session();
+  const capture=api.createMonitoringCapture({ownerSessionUuid:f.owner,runId:'parallel-results',label:'same'},child);
+  child.subscribe(event=>capture.event(event));
+  for (const id of ['first','second']) child.emit('message_start',{role:'toolResult',toolCallId:id,toolName:'read',content:[{type:'text',text:id+' partial'}]});
+  for (const id of ['first','second']) child.emit('message_end',{role:'toolResult',toolCallId:id,toolName:'read',content:[{type:'text',text:id+' final'}]});
+  await delay(0);
+  const messages=f.inspect(f.target(f.observe().roots[0])).stream.messages;
+  assert.equal(messages.length,2);
+  assert.deepEqual(messages.map(message=>[message.toolCallId,message.text,message.canonicalId]),[
+    ['first','first final','record-0'],['second','second final','record-1']
+  ]);
+  assert.notEqual(messages[0].messageKey,messages[1].messageKey);
+  f.monitor.dispose();
+});
+
+
+test('original tool envelopes and execution metadata survive observation without synthesis', async () => {
+  const f=fixture(),child=session();
+  const capture=api.createMonitoringCapture({ownerSessionUuid:f.owner,runId:'original-envelopes',label:'same'},child);
+  child.subscribe(event=>capture.event(event));
+  const call={role:'assistant',model:'child-model',provider:'child-provider',content:[{type:'thinking',thinking:'reason'},{type:'toolCall',id:'actual',name:'read',arguments:{path:'src/file.rs'}}],future:{preserve:true}};
+  child.emit('message_update',call);
+  const target=f.target(f.observe().roots[0]);
+  const parts=f.inspect(target).stream.messages;
+  assert.equal(parts[0].rawMessage.model,'child-model');
+  assert.deepEqual(parts[1].rawMessage.content,[call.content[1]]);
+  assert.equal('toolCallId' in parts[1].rawMessage,false,'do not manufacture message-level routing fields on assistant');
+  const partial={content:[{type:'text',text:'partial'}],details:{lines:3},futureMeta:{exact:true}};
+  child.emit('tool_execution_update',undefined,{toolCallId:'actual',toolName:'read',partialResult:partial});
+  let tool=f.inspect(target).stream.messages.at(-1);
+  assert.deepEqual(tool.toolEvent.partialResult,partial);
+  assert.equal(tool.toolEvent.type,'tool_execution_update');
+  const result={...partial,content:[{type:'text',text:'final'}],details:{lines:7}};
+  child.emit('tool_execution_end',undefined,{toolCallId:'actual',toolName:'read',result,isError:false,durationMs:1240});
+  tool=f.inspect(target).stream.messages.at(-1);
+  assert.deepEqual(tool.toolEvent.result,result);assert.equal(tool.toolEvent.durationMs,1240);
+  const message={role:'toolResult',toolCallId:'actual',toolName:'read',...result,isError:false,durationMs:1240,other:{keep:'original'}};
+  child.emit('message_end',message);await delay(0);
+  tool=f.inspect(target).stream.messages.at(-1);
+  assert.deepEqual(tool.rawMessage,message);
+  assert.equal(tool.toolEvent,undefined,'committed message replaces temporary tool event evidence');
+  assert.equal(tool.canonicalId,'record-0');
+  assert.equal(f.inspect(target).messages.at(-1).rawMessage.details.lines,7,'bounded compatibility path retains original too');
+  f.monitor.dispose();
+});
+
+
+test('file-backed producer ownership maps exactly to the parent UUID for background capture and inventory links', () => {
+  const owner=randomUUID(),file='/parent/session-directory/'+ 'long-directory/'.repeat(30)+'parent.jsonl';
+  const f=fixture(owner);
+  const ctx={sessionManager:{getSessionId:()=>owner,getSessionFile:()=>file}};
+  f.options.getContext=()=>ctx;
+  api.monitoringCapabilities(ctx,'native-tree');
+  const directory=fs.mkdtempSync(join(tmpdir(),'minipi-owner-path-'));
+  try {
+    const descriptor=api.registerDetachedMonitoring({sessionId:file,id:'detached-path',asyncDir:directory},'runner-attempt');
+    assert.equal(descriptor.ownerSessionUuid,owner,'execution path is not a separate owner UUID');
+    const child=session();child.monitorMetadata=()=>({model:'child-model',provider:'child-provider',thinking:'xhigh',contextTokens:1234,contextWindow:100000});
+    const capture=api.createMonitoringCapture({ownerSessionUuid:owner,runId:'foreground-path',label:'same'},child);
+    const node=api.linkInventoryNode({id:'display-only'},{sessionId:file,asyncId:'foreground-path'},0);
+    assert.equal(node.observationTarget.ownerSessionUuid,owner);
+    assert.equal(api.withInventoryCompanion({runs:[],caps:{maxSerializedBytes:32768}},file).observationCompanion.ownerSessionUuid,owner);
+    const detail=f.inspect(f.target(f.observe().roots[0]));assert.deepEqual(detail.stream.metadata,{model:'child-model',provider:'child-provider',thinking:'xhigh',contextTokens:1234,contextWindow:100000});
+    capture.finish();
+  } finally {f.monitor.dispose();fs.rmSync(directory,{recursive:true,force:true});}
+});
+
+test('delegated task identity is captured from the first new user event, never inherited history', async () => {
+  const f=fixture(),child=session();
+  child.messages.push({role:'user',content:'inherited parent turn'});
+  const capture=api.createMonitoringCapture({ownerSessionUuid:f.owner,runId:'task-entry',label:'same'},child);
+  child.subscribe(event=>capture.event(event));
+  child.emit('message_end',{role:'user',content:'Task: exact new delegated task'});
+  await delay(0);
+  const target=f.target(f.observe().roots[0]),first=f.inspect(target);
+  assert.equal(first.stream.taskEntryId,'record-0');
+  assert.equal(first.stream.taskMessageKey,first.stream.messages[0].messageKey);
+  child.emit('message_end',{role:'user',content:'later steering stays visible'});await delay(0);
+  assert.equal(f.inspect(target).stream.taskEntryId,'record-0');
+  f.monitor.dispose();
+});
+
+test('legacy history reference requires exact contained file and actual header identity', () => {
+  const directory=fs.mkdtempSync(join(tmpdir(),'minipi-history-reference-')),file=join(directory,'actual.jsonl');
+  const content=[{type:'session',version:3,id:'real-child',cwd:directory},{type:'message',id:'task',parentId:null,message:{role:'user',content:'actual delegated task'}}].map(value=>JSON.stringify(value)).join('\n')+'\n';
+  fs.writeFileSync(file,content);
+  try {
+    const history=api.readMonitoringHistoryReference(file,[directory],undefined,true);
+    assert.equal(history.sessionId,'real-child');assert.equal(history.sessionFile,fs.realpathSync(file));assert.equal(history.taskEntryId,'task');
+    assert.equal(api.readMonitoringHistoryReference(file,[join(directory,'elsewhere')]),undefined);
+    assert.equal(api.readMonitoringHistoryReference(file,[directory],undefined,false).taskEntryId,undefined,'fork history is never guessed as delegated task');
+    const link=join(directory,'link.jsonl');fs.symlinkSync(file,link);
+    assert.equal(api.readMonitoringHistoryReference(link,[directory]),undefined);
+  }finally{fs.rmSync(directory,{recursive:true,force:true});}
 });

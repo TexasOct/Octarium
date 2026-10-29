@@ -1,0 +1,61 @@
+{
+  "version": "0.83.1",
+  "moduleSha256": "94f99c097ef16d43a7fdbcba71ff9f5eef7fea4a7729bf2d2e4d8deaa9c7cc9d",
+  "files": [
+    {
+      "path": "src/extension/rpc.js",
+      "sha256": "f07679c7d361d00f426c894a9027f6a629b5c14bc4f953f02d80eb14acfc7b8a",
+      "patchedSha256": "eb4a14c80b3b2852a2f354952d0e9a622b95e55567b82a6ab1f36dcb6b268175"
+    },
+    {
+      "path": "src/runs/foreground/execution.js",
+      "sha256": "8df32fe40f1c8a129348dad260333dd186849817a087939619a617c2115a212e",
+      "patchedSha256": "d23a5432c95645cfd5361dd327f976248c79dbb4524fc25a8edf2530deda6bbb"
+    },
+    {
+      "path": "src/runs/background/async-execution.js",
+      "sha256": "ab54f2ca84cc1ee47deaaa5396c39f62e451846fa9c8be33f22588074f07adba",
+      "patchedSha256": "f3a9d68b412930d66a33c428fc11aab041bf379a48db97ee447be80a4544fc02"
+    },
+    {
+      "path": "src/runs/background/run-child-session.js",
+      "sha256": "a0ec60600e92ccd6c04a0681f8e16644a48b1b7d82c566d2e927dc999a7d3d5c",
+      "patchedSha256": "a1e313ae037aaf7b127ab9009621603b9cbffb4fdb1561a93503084bda2cafba"
+    },
+    {
+      "path": "src/runs/shared/child-session.js",
+      "sha256": "440d0135f201f2f7bc94e33ec1aec4b10a425f743f6b0ca73dacd8d5aaabc682",
+      "patchedSha256": "acd190f768b6104a48935569242ccd0c8f3ae63b8b8dac884b4deb386a9f1b98"
+    },
+    {
+      "path": "src/runs/shared/async-status-projection.js",
+      "sha256": "f49da69dcfc25617c363b4a6003a8f6191e8ad03fce840657866b8da9c394772",
+      "patchedSha256": "23aa29dc69fae6dcfa6b96348310c11ee71572c44e68bed3e714660ac7921d2d"
+    },
+    {
+      "path": "src/runs/background/inspect-rpc.js",
+      "sha256": "66e1842f62dadbb20df5485b30ecd95c76618082f66e3e5f1a79abab51e3b141",
+      "patchedSha256": "6b9843cf4112b8cdf2541aac1706a6cfc02c4a3d35290b9ebb26ee6238e52513"
+    },
+    {
+      "path": "bundle/chunk-5YIITCPD.js",
+      "sha256": "fbab7cb66b30f35c002c282829e22e5c3377fadf083079f240373355121c7f53",
+      "patchedSha256": "e3e525e59ece3327faa850fd09136f7bd5db05b14d07da8502efedf3375e67a6"
+    },
+    {
+      "path": "bundle/chunk-UUP372DR.js",
+      "sha256": "beabca545e6365bca8ee869fc7380cb7b76f31c954e366e2b25d70bf00b3ec12",
+      "patchedSha256": "bdcc7830f3025441175f83c3f33a4085d4668b28eb724d8d24db7a9681e663db"
+    },
+    {
+      "path": "bundle/chunk-F5DBXJ2G.js",
+      "sha256": "4fd0b4bc26e7ebdd6643cbb416c62462555ed5b071a618d5ac9434ef1dab96e5",
+      "patchedSha256": "cd647c18e4a4bb1924a9d88d1774e9a4bb8a22beaa655fedc2c924f6f65d2d0d"
+    },
+    {
+      "path": "bundle/chunk-UYK5MZWE.js",
+      "sha256": "3c352bbb2cdff1f9cfd1da8908c3d9c74c67c5db7b3e97489a877bdb9c22ceb5",
+      "patchedSha256": "0efa1385e4c1b0c47e7deb9572c7e91f5bdec059b136100d2e0b4da61bedfaec"
+    }
+  ]
+}

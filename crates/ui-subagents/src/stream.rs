@@ -65,10 +65,13 @@ pub(crate) struct ChildEvidenceCache {
     /// Revision key for the canonical history plus those live projections; empty
     /// when neither source supplies a history batch.
     pub(crate) history_key: String,
+    /// Canonical-only revision; token updates must not replay history.
+    pub(crate) canonical_key: String,
+    pub(crate) task_entry_id: Option<String>,
     /// The same live projections as bounded producer messages, used when the
     /// conversation renders without canonical history.
     pub(crate) messages: Vec<InspectionMessage>,
-    /// Revision key for `messages` (live stream present).
+    /// Revision key includes the full live identities and commit receipts.
     pub(crate) messages_key: String,
     /// Revision key for the reply's own message list (no live stream).
     pub(crate) reply_messages_key: String,
@@ -90,11 +93,28 @@ impl ChildEvidenceCache {
                 legacy.and_then(|reply| reply.history.as_ref().zip(reply.reply.history.as_ref()))
             })
             .map(|(batch, _)| batch);
+        let task_entry_id = observed
+            .and_then(|reply| reply.reply.stream.as_ref())
+            .and_then(|stream| stream.task_entry_id.clone())
+            .or_else(|| {
+                observed
+                    .and_then(|reply| reply.reply.history.as_ref())
+                    .and_then(|history| history.task_entry_id.clone())
+            })
+            .or_else(|| {
+                legacy
+                    .and_then(|reply| reply.reply.history.as_ref())
+                    .and_then(|history| history.task_entry_id.clone())
+            });
         Self {
+            task_entry_id: task_entry_id.clone(),
+            canonical_key: batch
+                .map(|batch| evidence_key(&(batch, &task_entry_id)))
+                .unwrap_or_default(),
             history_key: batch
                 .map(|batch| history_evidence(batch, &live))
                 .unwrap_or_default(),
-            messages_key: messages_evidence(&messages),
+            messages_key: evidence_key(&live),
             reply_messages_key: observed
                 .map(|reply| messages_evidence(&reply.reply.messages))
                 .unwrap_or_default(),
@@ -125,6 +145,40 @@ pub fn render_subagent_stream(
             id: format!("{id}:{:?}", inspection.reply.target),
             batch: batch.clone(),
             evidence: history_evidence(batch, &live),
+            history_key: evidence_key(&(
+                batch,
+                inspection
+                    .reply
+                    .stream
+                    .as_ref()
+                    .and_then(|stream| stream.task_entry_id.as_ref()),
+            )),
+            task_entry_id: inspection
+                .reply
+                .stream
+                .as_ref()
+                .and_then(|stream| stream.task_entry_id.clone()),
+            live,
+            locale,
+        }
+        .into_any_element();
+    }
+    if inspection.reply.stream.is_some() {
+        let batch = minipi_domain::session::history::HistoryBatch {
+            entries: vec![],
+            leaf_id: None,
+        };
+        let live = live_projections(inspection);
+        return canonical::ChildEvidence {
+            id: format!("{id}:{:?}", inspection.reply.target),
+            evidence: history_evidence(&batch, &live),
+            history_key: history_evidence(&batch, &[]),
+            task_entry_id: inspection
+                .reply
+                .stream
+                .as_ref()
+                .and_then(|stream| stream.task_entry_id.clone()),
+            batch,
             live,
             locale,
         }
@@ -153,7 +207,19 @@ pub fn render_subagent_stream(
 pub(crate) fn live_messages(inspection: &ObservationInspection) -> Vec<InspectionMessage> {
     live_projections(inspection)
         .iter()
+        .filter(|message| {
+            message.canonical_id.as_deref().is_none_or(|id| {
+                !inspection.history.as_ref().is_some_and(|batch| {
+                    batch
+                        .entries
+                        .iter()
+                        .any(|entry| entry.meta.id.as_deref() == Some(id))
+                })
+            })
+        })
         .map(|message| InspectionMessage {
+            raw_message: message.raw_message.clone(),
+            tool_event: message.tool_event.clone(),
             tool_call_id: message.tool_call_id.clone(),
             content: message.content.clone(),
             phase: Some(message.phase),
@@ -172,24 +238,11 @@ pub(crate) fn live_projections(
     let Some(stream) = &inspection.reply.stream else {
         return vec![];
     };
-    let ids: std::collections::HashSet<_> = inspection
-        .history
-        .as_ref()
-        .into_iter()
-        .flat_map(|batch| batch.entries.iter())
-        .filter_map(|entry| entry.meta.id.as_deref())
-        .collect();
-    stream
-        .messages
-        .iter()
-        .filter(|message| {
-            message
-                .canonical_id
-                .as_deref()
-                .is_none_or(|id| !ids.contains(id))
-        })
-        .cloned()
-        .collect()
+    // Keep commit receipts through adoption so the shared renderer can preserve
+    // disclosure identity. It suppresses rows whose actual record is in history.
+    // Delegated tasks are real user messages too. Keep them in the stream;
+    // inspector prompt visibility is a separate presentation policy.
+    stream.messages.clone()
 }
 
 /// A native history read can win the race with the producer's commit adapter.
@@ -341,6 +394,19 @@ pub(crate) fn render_legacy_stream(
             ),
             batch: batch.clone(),
             evidence: history_evidence(batch, &[]),
+            history_key: evidence_key(&(
+                batch,
+                inspection
+                    .reply
+                    .history
+                    .as_ref()
+                    .and_then(|history| history.task_entry_id.as_ref()),
+            )),
+            task_entry_id: inspection
+                .reply
+                .history
+                .as_ref()
+                .and_then(|history| history.task_entry_id.clone()),
             live: Vec::new(),
             locale,
         }
@@ -399,15 +465,12 @@ impl gpui_kit::RenderOnce for TaskEvidence {
                             }),
                     )
                     .child(
-                        minipi_component::controls::quiet_action("child-task-copy")
-                            .icon(gpui_kit::component::IconName::Copy)
-                            .label(i18n.tr(MessageId::SubagentsCopy, &[]))
-                            .compact()
-                            .on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
-                                    copy.clone(),
-                                ))
-                            }),
+                        minipi_component::clipboard::CopyButton::new(
+                            "child-task-copy",
+                            Some(copy.into()),
+                            i18n.tr(MessageId::SubagentsCopy, &[]),
+                        )
+                        .caption(i18n.tr(MessageId::SubagentsCopy, &[])),
                     ),
             )
             .when(*expanded.read(cx), |body| {
@@ -442,6 +505,8 @@ mod evidence_tests {
 
     fn message(text: &str) -> InspectionMessage {
         InspectionMessage {
+            raw_message: None,
+            tool_event: None,
             tool_call_id: None,
             content: None,
             phase: None,
@@ -530,5 +595,43 @@ mod evidence_tests {
             messages_evidence(&[message("partial")]),
             messages_evidence(&[message("partial again")])
         );
+    }
+}
+
+#[cfg(test)]
+mod live_revision_tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn live_only_revision_includes_message_identity_and_commit_receipts() {
+        let mut reply: minipi_domain::session::subagents::observation::ObservationInspectReply = serde_json::from_value(json!({
+            "kind":"minipi.subagents.inspect-reply","version":1,"requestId":"request","revision":1,
+            "target":{"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"run","nodeId":"node","epoch":"epoch"},
+            "fields":{"task":"absent","transcript":"available","output":"absent"},
+            "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false},
+            "stream":{"attempt":"attempt","sequence":1,"sessionId":"child","messages":[
+                {"key":"first","role":"assistant","kind":"text","text":"same","phase":"complete"}
+            ]}
+        })).unwrap();
+        let key =
+            |reply: &minipi_domain::session::subagents::observation::ObservationInspectReply| {
+                ChildEvidenceCache::derive(
+                    Some(&ObservationInspection {
+                        history: None,
+                        source: String::new(),
+                        reply: reply.clone(),
+                    }),
+                    None,
+                )
+                .messages_key
+            };
+        let first = key(&reply);
+        reply.stream.as_mut().unwrap().messages[0].key = "second".into();
+        let second = key(&reply);
+        assert_ne!(first, second);
+        reply.stream.as_mut().unwrap().messages[0].canonical_id = Some("record".into());
+        assert_ne!(second, key(&reply));
     }
 }

@@ -1944,8 +1944,8 @@ fn mounted_stream_resource_updates_render_partial_output_without_refresh(cx: &mu
     };
     let mut raw = json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":1,
         "messages":[],"fields":{"task":"absent","transcript":"available","output":"absent"},"truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false},
-        "stream":{"attempt":"mounted","sequence":1,"sessionId":"child","messages":[
-            {"key":"task","role":"user","kind":"text","text":"long original task ".repeat(60),"phase":"complete"},
+        "stream":{"attempt":"mounted","sequence":1,"sessionId":"child","taskMessageKey":"delegated-task","messages":[
+            {"key":"task","messageKey":"delegated-task","blockOffset":0,"role":"user","kind":"text","text":"long original task ".repeat(60),"phase":"complete"},
             {"key":"call","role":"assistant","kind":"toolCall","name":"bash","text":"{}","toolCallId":"mounted-call","content":[{"type":"toolCall","id":"mounted-call","name":"bash","arguments":{"command":"printf partial"}}],"phase":"complete"},
             {"key":"result","role":"toolResult","kind":"toolResult","name":"bash","text":"first partial","toolCallId":"mounted-call","content":[{"type":"text","text":"first partial"}],"phase":"streaming"}]}});
     let publish =
@@ -2033,6 +2033,7 @@ fn mounted_stream_resource_updates_render_partial_output_without_refresh(cx: &mu
         assert_eq!(info.state, Some(minipi_domain::ActivityState::Succeeded));
     });
     raw["stream"]["sequence"] = json!(4);
+    raw["stream"]["taskEntryId"] = json!("task-record");
     raw["stream"]["messages"][0]["canonicalId"] = json!("task-record");
     raw["stream"]["messages"][1]["canonicalId"] = json!("call-record");
     raw["stream"]["messages"][2]["canonicalId"] = json!("result-record");
@@ -2055,6 +2056,10 @@ fn mounted_stream_resource_updates_render_partial_output_without_refresh(cx: &mu
             2,
             "canonical handoff must not duplicate live records"
         );
+        assert!(matches!(&presentation.rows[0].body,
+            DisplayBody::Prose { role: minipi_domain::session::message::MessageRole::User, blocks }
+                if blocks.iter().any(|block| block.text.as_deref() == Some("long original task ".repeat(60).as_str()))
+        ), "marked delegated user remains visible after canonical commit");
         let DisplayBody::Information(info) = &presentation.rows[1].body else {
             panic!("tool")
         };

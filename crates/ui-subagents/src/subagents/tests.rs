@@ -105,8 +105,8 @@ fn selection_and_refresh_ignore_predecessor_and_host_monitor_never_uses_rpc(
     assert_eq!(requests.borrow().len(), 3);
     cx.update(|window, cx| {
         assert!(
-            window.find("sa-detail-source").visible(),
-            "keep retained task during refresh"
+            window.find("sa-detail-subagents-detail-model").visible(),
+            "keep fixed child facts during refresh"
         );
         window.click("sa-refresh", cx);
     });
@@ -372,22 +372,12 @@ fn task_copies_exact_source_and_retains_state_across_rehosting(cx: &mut TestAppC
         cx.read(|cx| cx.read_from_clipboard().unwrap().text().unwrap()),
         task
     );
-    // Normal mouse selection, then keyboard Copy: independent of the full-source button.
-    let bounds = cx.update(|window, _| window.find("sa-detail-source").bounds());
-    let start = gpui_kit::point(
-        bounds.left() + gpui_kit::px(8.),
-        bounds.top() + gpui_kit::px(8.),
-    );
-    let end = gpui_kit::point(start.x + gpui_kit::px(180.), start.y);
-    cx.simulate_mouse_down(start, gpui_kit::MouseButton::Left, Default::default());
-    cx.simulate_mouse_move(end, Some(gpui_kit::MouseButton::Left), Default::default());
-    cx.simulate_mouse_up(end, gpui_kit::MouseButton::Left, Default::default());
-    draw(cx);
-    cx.simulate_keystrokes("cmd-c");
-    let selection = cx.update(|_, cx| cx.read_from_clipboard().unwrap().text().unwrap());
-    assert!(!selection.is_empty());
-    assert_ne!(selection, task);
-    assert!(task.contains(&selection));
+    cx.update(|window, _| {
+        assert!(
+            window.try_find("sa-detail-source").is_none(),
+            "the original prompt is no longer part of the inspector"
+        )
+    });
     let viewport = cx.update(|window, _| window.find("sa-inspector").bounds());
     cx.simulate_event(gpui_kit::ScrollWheelEvent {
         position: viewport.center(),
@@ -401,9 +391,10 @@ fn task_copies_exact_source_and_retains_state_across_rehosting(cx: &mut TestAppC
     let identity = surface.entity_id();
     let retained = surface.clone();
     let scroll = surface.read_with(cx, |view, _| view.detail_scroll.offset());
-    assert!(
-        scroll.y < gpui_kit::px(0.),
-        "normal wheel must scroll actual long Task content"
+    assert_eq!(
+        scroll.y,
+        gpui_kit::px(0.),
+        "long prompt must not create inspector scroll content"
     );
     let rehost = surface.clone();
     cx.update(|window, cx| {
@@ -423,10 +414,10 @@ fn task_copies_exact_source_and_retains_state_across_rehosting(cx: &mut TestAppC
     retained.read_with(cx, |view, _| {
         assert_eq!(view.detail_scroll.offset(), scroll);
     });
-    cx.simulate_keystrokes("cmd-c");
+    cx.update(|window, cx| window.click("sa-copy", cx));
     assert_eq!(
         cx.update(|_, cx| cx.read_from_clipboard().unwrap().text().unwrap()),
-        selection
+        task
     );
 }
 
@@ -512,7 +503,7 @@ fn legacy_child_open_action_and_long_details_preserve_canvas(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
-fn grouped_details_grow_from_content_below_reserved_tree(cx: &mut TestAppContext) {
+fn grouped_details_keep_fixed_height_when_prompt_length_changes(cx: &mut TestAppContext) {
     let (surface, mut source, requests, cx) = setup(cx);
     cx.simulate_resize(gpui_kit::size(gpui_kit::px(300.), gpui_kit::px(900.)));
     surface.update(cx, |surface, cx| surface.set_browser_group(true, cx));
@@ -532,8 +523,8 @@ fn grouped_details_grow_from_content_below_reserved_tree(cx: &mut TestAppContext
         let long = window.find("sa-inspector").bounds();
         assert_eq!(window.find("sa-tree-scroll").bounds(), tree);
         assert!(
-            long.size.height > short.size.height,
-            "details must size from their content"
+            long.size.height == short.size.height,
+            "prompt length must not change fixed child facts"
         );
         assert!(long.top() >= tree.bottom());
         assert!(long.size.height <= window.rem_size() * 20.);
@@ -654,25 +645,22 @@ fn quiet_task_list_and_detail_fit_narrow_cjk_at_both_rem_sizes(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
-fn task_preview_expands_unicode_copies_full_source_and_retains_on_refresh(cx: &mut TestAppContext) {
+fn task_prompt_stays_out_of_inspector_but_copy_retains_source_on_refresh(cx: &mut TestAppContext) {
     let (surface, mut source, requests, cx) = setup(cx);
     cx.update(|window, cx| window.click("sa-node-/3:one", cx));
     draw(cx);
     let task = format!("  {}\n完整结尾🦀", "任务说明😀".repeat(60));
     let request = requests.borrow()[0].clone();
     emit(&mut source, reply(&request, &task), cx);
-    assert!(!surface.read_with(cx, |surface, _| surface.task_expanded));
     cx.update(|window, cx| {
-        assert!(window.find("sa-task-disclosure").visible());
+        assert!(window.try_find("sa-task-disclosure").is_none());
+        assert!(window.try_find("sa-detail-source").is_none());
         window.click("sa-copy", cx);
         assert_eq!(cx.read_from_clipboard().unwrap().text().unwrap(), task);
-        window.click("sa-task-disclosure", cx);
     });
-    draw(cx);
-    assert!(surface.read_with(cx, |surface, _| surface.task_expanded));
     cx.update(|window, cx| window.click("sa-refresh", cx));
     draw(cx);
-    assert!(surface.read_with(cx, |surface, _| surface.task_expanded && surface.loading));
+    assert!(surface.read_with(cx, |surface, _| surface.loading));
     emit(&mut source, reply(&request, "old reply"), cx);
     assert_eq!(
         surface.read_with(cx, |surface, _| surface.source(super::DetailTab::Task)),
@@ -680,11 +668,11 @@ fn task_preview_expands_unicode_copies_full_source_and_retains_on_refresh(cx: &m
     );
     let refresh = requests.borrow().last().unwrap().clone();
     emit(&mut source, reply(&refresh, &task), cx);
-    assert!(surface.read_with(cx, |surface, _| surface.task_expanded));
+    cx.update(|window, _| assert!(window.try_find("sa-detail-source").is_none()));
     cx.update(|window, cx| window.click("sa-inspector-close", cx));
     draw(cx);
     cx.update(|window, cx| assert!(surface.read(cx).focus.is_focused(window)));
     cx.update(|window, cx| window.click("sa-node-/3:two/6:step:0", cx));
     draw(cx);
-    assert!(!surface.read_with(cx, |surface, _| surface.task_expanded));
+    cx.update(|window, _| assert!(window.try_find("sa-task-disclosure").is_none()));
 }

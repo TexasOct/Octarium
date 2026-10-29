@@ -69,16 +69,6 @@ fn independent_host_evidence_or_different_execution_state_keeps_wrapper_reachabl
 }
 
 #[test]
-fn short_multiline_task_preview_is_also_bounded_without_changing_source() {
-    let source = "one\ntwo\nthree\nfour\nfive\nsix";
-    assert_eq!(
-        task_snippet(source),
-        ("one\ntwo\nthree\nfour…".into(), true)
-    );
-    assert_eq!(source, "one\ntwo\nthree\nfour\nfive\nsix");
-}
-
-#[test]
 fn flat_task_cards_preserve_targets_while_full_tree_keeps_containers() {
     let snapshot = observations();
     let full = inventory_rows_with_tree(None, Some(&snapshot), &HashSet::new(), true);

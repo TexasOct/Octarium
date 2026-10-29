@@ -190,7 +190,7 @@ impl Panel for SubagentDockPanel {
     fn dropdown_menu(
         &mut self,
         menu: gpui_kit::component::menu::PopupMenu,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui_kit::component::menu::PopupMenu {
         if self.agent.is_none() {
@@ -201,6 +201,12 @@ impl Panel for SubagentDockPanel {
         let bounded = self.surface.read(cx).agent_is_bounded();
         let refreshing = self.surface.read(cx).agent_refreshing();
         let has_source = self.surface.read(cx).agent_source().is_some();
+        let feedback = minipi_component::clipboard::CopyFeedback::new(
+            ("agent-source-copy", cx.entity_id()),
+            window,
+            cx,
+        );
+        let copy_icon = feedback.icon(cx);
         menu.when(bounded, |menu| {
             menu.item(
                 gpui_kit::component::menu::PopupMenuItem::new(copy(
@@ -221,10 +227,10 @@ impl Panel for SubagentDockPanel {
         .item(
             gpui_kit::component::menu::PopupMenuItem::new(copy(MessageId::SubagentsCopy))
                 .disabled(!has_source)
-                .icon(IconName::Copy)
+                .icon(copy_icon)
                 .on_click(move |_, _, cx| {
                     if let Some(source) = copy_source.read(cx).agent_source() {
-                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(source));
+                        feedback.copy(&source, cx);
                     }
                 }),
         )

@@ -22,16 +22,47 @@ fn normalize_evidence(
     message: &minipi_domain::session::subagents::InspectionMessage,
 ) -> minipi_domain::session::message::NormalizedMessage {
     use minipi_domain::session::subagents::InspectionMessageKind;
+    if let Some(raw) = &message.raw_message {
+        return minipi_pi::protocol::normalize_message(raw.clone());
+    }
+    if let Some(event) = &message.tool_event {
+        let field = if event["type"] == "tool_execution_update" {
+            "partialResult"
+        } else {
+            "result"
+        };
+        let mut raw = event[field].as_object().cloned().unwrap_or_default();
+        raw.insert("role".into(), serde_json::json!("toolResult"));
+        // Event duration is authoritative; never inherit a nested result duration.
+        raw.remove("durationMs");
+        if let Some(duration) = event.get("durationMs") {
+            raw.insert("durationMs".into(), duration.clone());
+        }
+        raw.insert("toolCallId".into(), event["toolCallId"].clone());
+        raw.insert("toolName".into(), event["toolName"].clone());
+        if let Some(error) = event.get("isError") {
+            raw.insert("isError".into(), error.clone());
+        }
+        return minipi_pi::protocol::normalize_message(serde_json::Value::Object(raw));
+    }
     let content = message.content.clone().unwrap_or_else(|| {
         if message.kind == InspectionMessageKind::ToolCall {
             vec![serde_json::json!({"type":"toolCall","id":message.tool_call_id.as_deref().unwrap_or(""),"name":message.name,"arguments":serde_json::from_str::<serde_json::Value>(&message.text).unwrap_or_else(|_|serde_json::Value::String(message.text.clone()))})]
         } else { vec![serde_json::json!({"type":"text","text":message.text})] }
     });
-    minipi_pi::protocol::normalize_message(serde_json::json!({
+    // Legacy bounded evidence has no original envelope. Preserve block metadata,
+    // but don't invent a Source section for adapter-synthesized routing fields.
+    let mut normalized = minipi_pi::protocol::normalize_message(serde_json::json!({
         "role":if message.role == "tool" { "toolResult" } else { &message.role },
-        "content":content,"toolCallId":message.tool_call_id,"toolName":message.name,
-        "isError":message.is_error.unwrap_or(false)
-    }))
+        "content":content,
+    }));
+    normalized.tool_call_id.clone_from(&message.tool_call_id);
+    normalized.tool_name.clone_from(&message.name);
+    normalized.is_error = message.is_error.unwrap_or(false);
+    normalized.raw["toolCallId"] = serde_json::json!(message.tool_call_id);
+    normalized.raw["toolName"] = serde_json::json!(message.name);
+    normalized.raw["isError"] = serde_json::json!(message.is_error.unwrap_or(false));
+    normalized
 }
 
 /// Replay execution facts only for actual IDs; bounded legacy evidence is unpaired.
@@ -39,12 +70,74 @@ fn apply_evidence(
     conversation: &mut ConversationState,
     evidence: &minipi_domain::session::subagents::InspectionMessage,
 ) {
+    let message = normalize_evidence(evidence);
+    if apply_execution(conversation, evidence, &message) {
+        conversation
+            .timeline
+            .push(minipi_domain::session::conversation::TimelineItem::Message(
+                message,
+            ));
+    }
+}
+
+/// Update tool facts without inserting temporary messages into canonical history.
+fn apply_execution(
+    conversation: &mut ConversationState,
+    evidence: &minipi_domain::session::subagents::InspectionMessage,
+    message: &minipi_domain::session::message::NormalizedMessage,
+) -> bool {
     use minipi_domain::session::{
         event::SessionEvent,
         message::ContentBlock,
         subagents::{InspectionMessageKind, observation::ObservationStreamPhase},
     };
-    let message = normalize_evidence(evidence);
+    if evidence.kind == InspectionMessageKind::ToolResult
+        && evidence.tool_event.is_some()
+        && let Some(id) = evidence.tool_call_id.as_ref().filter(|id| !id.is_empty())
+        && !conversation.activities.contains_key(id)
+    {
+        // History may already own the invocation while only its output is live.
+        // Reuse its exact ID/arguments, never a tool name or neighbouring row.
+        let call = conversation.timeline.iter().find_map(|item| {
+            let (minipi_domain::TimelineItem::Message(message)
+            | minipi_domain::TimelineItem::HistoryMessage(message)) = item
+            else {
+                return None;
+            };
+            message.blocks.iter().find_map(|block| match block {
+                ContentBlock::ToolCall {
+                    id: actual,
+                    name,
+                    arguments,
+                    ..
+                } if actual == id => Some((name.clone(), arguments.clone())),
+                _ => None,
+            })
+        });
+        if let Some((name, args)) = call {
+            conversation.apply(SessionEvent::ToolStart {
+                tool_call_id: id.clone(),
+                tool_name: name,
+                args,
+            });
+        }
+    }
+    if let Some(raw) = &evidence.tool_event
+        && let minipi_pi::protocol::DecodedRecord::Event(event) =
+            minipi_pi::protocol::decode_record(raw.clone())
+    {
+        let event = minipi_domain::session::event::SessionEvent::from(*event);
+        if matches!(
+            event,
+            SessionEvent::ToolStart { .. }
+                | SessionEvent::ToolUpdate { .. }
+                | SessionEvent::ToolEnd { .. }
+        ) {
+            let complete = matches!(event, SessionEvent::ToolEnd { .. });
+            conversation.apply(event);
+            return complete;
+        }
+    }
     if evidence.kind == InspectionMessageKind::ToolResult
         && evidence.phase == Some(ObservationStreamPhase::Streaming)
         && let Some(id) = evidence.tool_call_id.as_ref().filter(|id| !id.is_empty())
@@ -79,9 +172,13 @@ fn apply_evidence(
         conversation.apply(SessionEvent::ToolUpdate {
             tool_call_id: id.clone(),
             tool_name: evidence.name.clone().unwrap_or_default(),
-            partial_result: serde_json::json!({"content": message.raw["content"]}),
+            partial_result: if evidence.raw_message.is_some() {
+                message.raw.clone()
+            } else {
+                serde_json::json!({"content": message.raw["content"]})
+            },
         });
-        return;
+        return false;
     }
     for block in &message.blocks {
         if let ContentBlock::ToolCall {
@@ -107,14 +204,16 @@ fn apply_evidence(
             tool_name: evidence.name.clone().unwrap_or_default(),
             result: message.raw.clone(),
             is_error: message.is_error,
+            execution_duration: match message.reported_duration {
+                Some(minipi_domain::session::message::MessageDuration::ToolExecution(elapsed)) => {
+                    Some(elapsed)
+                }
+                _ => None,
+            },
             projection: None,
         });
     }
-    conversation
-        .timeline
-        .push(minipi_domain::session::conversation::TimelineItem::Message(
-            message,
-        ));
+    true
 }
 
 pub(crate) struct ChildTranscript {
@@ -122,8 +221,16 @@ pub(crate) struct ChildTranscript {
     conversation: ConversationState,
     identity: String,
     evidence: String,
+    history_key: String,
+    canonical_activities: std::collections::BTreeMap<String, minipi_domain::ActivityItem>,
+    canonical_ids: HashSet<String>,
+    canonical_timeline_ids: HashSet<String>,
+    live: Vec<messages::transcript_input::LiveMessage>,
+    #[cfg(test)]
+    history_replays: usize,
     expanded: HashSet<String>,
     focus: FocusHandle,
+    selection_scope: Option<minipi_component::selection::PaneSelection>,
     locale: messages::locale::SessionLocale,
     viewer: Option<messages::image_viewer::ViewerImage>,
 }
@@ -138,8 +245,16 @@ impl ChildTranscript {
             conversation: ConversationState::default(),
             identity: String::new(),
             evidence: String::new(),
+            history_key: String::new(),
+            canonical_activities: Default::default(),
+            canonical_ids: HashSet::new(),
+            canonical_timeline_ids: HashSet::new(),
+            live: Vec::new(),
+            #[cfg(test)]
+            history_replays: 0,
             expanded: HashSet::new(),
             focus: cx.focus_handle(),
+            selection_scope: None,
             locale: messages::locale::SessionLocale::new(SupportedLocale::EnUs),
             viewer: None,
         }
@@ -156,6 +271,7 @@ impl ChildTranscript {
         self.sync_with_live(identity, evidence, batch, &[], locale, cx);
     }
 
+    #[cfg(test)]
     pub(crate) fn sync_with_live(
         &mut self,
         identity: String,
@@ -165,29 +281,136 @@ impl ChildTranscript {
         locale: SupportedLocale,
         cx: &mut Context<Self>,
     ) {
+        let history_key = crate::stream::history_evidence(batch, &[]);
+        self.sync_observation(
+            identity,
+            evidence,
+            &history_key,
+            batch,
+            live,
+            None,
+            locale,
+            cx,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn sync_observation(
+        &mut self,
+        identity: String,
+        evidence: String,
+        history_key: &str,
+        batch: &HistoryBatch,
+        live: &[minipi_domain::session::subagents::observation::ObservationStreamMessage],
+        _task_entry_id: Option<&str>,
+        locale: SupportedLocale,
+        cx: &mut Context<Self>,
+    ) {
         self.locale.set_locale(locale);
-        if self.identity == identity && self.evidence == evidence {
+        if self.identity == identity && self.evidence == evidence && self.history_key == history_key
+        {
             return;
         }
-        let Ok(selected) = minipi_pi::protocol::subagents::validate_child_history_batch(batch)
-        else {
-            return;
-        };
-        if self.identity != identity {
-            self.expanded.clear();
-            self.viewer = None;
+        if self.identity != identity || self.history_key != history_key {
+            let Ok(selected) = minipi_pi::protocol::subagents::validate_child_history_batch(batch)
+            else {
+                return;
+            };
+            if self.identity != identity {
+                self.expanded.clear();
+                self.viewer = None;
+            }
+            // Replay only committed changes, never token-only updates or effects.
+            self.conversation = ConversationState::default();
+            let _ = self
+                .conversation
+                .apply_history_batch(selected, HistoryApplyMode::Full);
+            self.canonical_activities
+                .clone_from(&self.conversation.activities);
+            self.canonical_ids = self
+                .conversation
+                .history_entries
+                .iter()
+                .filter_map(|entry| entry.id.clone())
+                .collect();
+            self.canonical_timeline_ids = self
+                .conversation
+                .timeline
+                .iter()
+                .filter_map(|item| match item {
+                    minipi_domain::TimelineItem::Message(message)
+                    | minipi_domain::TimelineItem::HistoryMessage(message) => {
+                        message.source_entry_id.clone()
+                    }
+                    minipi_domain::TimelineItem::Compaction(item) => item
+                        .summary
+                        .as_ref()
+                        .and_then(|message| message.source_entry_id.clone()),
+                    _ => None,
+                })
+                .collect();
+            self.history_key = history_key.to_owned();
+            #[cfg(test)]
+            {
+                self.history_replays += 1;
+            }
         }
         self.identity = identity;
         self.evidence = evidence;
-        // Never execute HistoryEffect commands or acquire a runtime from replay.
-        self.conversation = ConversationState::default();
-        let _ = self
-            .conversation
-            .apply_history_batch(selected, HistoryApplyMode::Full);
-        // Temporary producer projections belong to presentation only. They are
-        // never added to canonical history_entries or assigned session record IDs.
+        self.conversation
+            .activities
+            .clone_from(&self.canonical_activities);
+        self.live.clear();
+        // Reassemble only producer-declared adjacent blocks. Old producers keep
+        // their bounded per-projection fallback; never parse their display keys.
+        let mut grouped: Vec<
+            minipi_domain::session::subagents::observation::ObservationStreamMessage,
+        > = Vec::new();
         for projection in live {
+            if let Some(previous) = grouped.last_mut()
+                && projection.message_key.is_some()
+                && previous.message_key == projection.message_key
+                && previous.role == projection.role
+                && previous.canonical_id == projection.canonical_id
+                && previous.phase == projection.phase
+                && previous.raw_message.is_some() == projection.raw_message.is_some()
+                && previous
+                    .block_offset
+                    .zip(projection.block_offset)
+                    .is_some_and(|(start, next)| {
+                        previous
+                            .content
+                            .as_ref()
+                            .is_some_and(|content| start.saturating_add(content.len()) == next)
+                    })
+                && let Some(content) = &projection.content
+            {
+                previous
+                    .content
+                    .as_mut()
+                    .expect("checked content")
+                    .extend(content.iter().cloned());
+                match (&mut previous.raw_message, &projection.raw_message) {
+                    (Some(previous_raw), Some(raw)) => {
+                        if let (Some(previous_content), Some(content)) = (
+                            previous_raw["content"].as_array_mut(),
+                            raw["content"].as_array(),
+                        ) {
+                            previous_content.extend(content.iter().cloned());
+                        } else {
+                            previous.raw_message = None;
+                        }
+                    }
+                    _ => previous.raw_message = None,
+                }
+                continue;
+            }
+            grouped.push(projection.clone());
+        }
+        for projection in &grouped {
             let evidence = minipi_domain::session::subagents::InspectionMessage {
+                raw_message: projection.raw_message.clone(),
+                tool_event: projection.tool_event.clone(),
                 role: projection.role.clone(),
                 kind: projection.kind,
                 text: projection.text.clone(),
@@ -197,7 +420,37 @@ impl ChildTranscript {
                 content: projection.content.clone(),
                 phase: Some(projection.phase),
             };
-            apply_evidence(&mut self.conversation, &evidence);
+            let committed = projection
+                .canonical_id
+                .as_ref()
+                .is_some_and(|id| self.canonical_ids.contains(id));
+            if committed
+                && projection
+                    .canonical_id
+                    .as_ref()
+                    .is_some_and(|id| !self.canonical_timeline_ids.contains(id))
+            {
+                // A hidden/context-only committed entry must not reappear via
+                // the observer's compatibility projection.
+                continue;
+            }
+            let message = normalize_evidence(&evidence);
+            if !committed {
+                apply_execution(&mut self.conversation, &evidence, &message);
+                if evidence.phase == Some(minipi_domain::session::subagents::observation::ObservationStreamPhase::Streaming)
+                    && evidence.kind == minipi_domain::session::subagents::InspectionMessageKind::ToolResult
+                    && evidence.tool_call_id.as_ref().is_some_and(|id| self.conversation.activities.contains_key(id))
+                {
+                    // Match main-session ToolUpdate: output belongs to the actual
+                    // invocation activity, not a second synthetic result message.
+                    continue;
+                }
+            }
+            self.live.push(messages::transcript_input::LiveMessage::new(
+                serde_json::to_string(&(&self.identity, projection.message_key.as_ref().unwrap_or(&projection.key), projection.block_offset)).expect("string identity"), message,
+            ).with_canonical_id(projection.canonical_id.clone())
+             .with_block_offset(projection.block_offset)
+             .with_streaming(projection.phase == minipi_domain::session::subagents::observation::ObservationStreamPhase::Streaming));
         }
         self.sync_rows(false, cx);
         cx.notify();
@@ -222,6 +475,8 @@ impl ChildTranscript {
         self.identity = identity;
         self.evidence = revision;
         self.conversation = ConversationState::default();
+        self.history_key.clear();
+        self.live.clear();
         for message in evidence {
             apply_evidence(&mut self.conversation, message);
         }
@@ -247,14 +502,22 @@ impl ChildTranscript {
             &self.conversation.activities,
             TranscriptRevision::Child {
                 identity: &self.identity,
+                evidence: if self.history_key.is_empty() {
+                    evidence
+                } else {
+                    &self.history_key
+                },
+            },
+            TranscriptRevision::Child {
+                identity: &self.identity,
                 evidence,
             },
-            TranscriptRevision::NoStream,
             None,
             None,
             &[],
             None,
         );
+        let read = read.with_live_messages(&self.live);
         messages::TranscriptSync::new(&mut self.transcript, read, &mut self.expanded, true)
             .sync_rows_with_geometry(after_layout, cx);
     }
@@ -311,9 +574,16 @@ impl Render for ChildTranscript {
                             &this.conversation.activities,
                             TranscriptRevision::Child {
                                 identity: &this.identity,
+                                evidence: if this.history_key.is_empty() {
+                                    evidence
+                                } else {
+                                    &this.history_key
+                                },
+                            },
+                            TranscriptRevision::Child {
+                                identity: &this.identity,
                                 evidence,
                             },
-                            TranscriptRevision::NoStream,
                             None,
                             None,
                             &[],
@@ -321,7 +591,7 @@ impl Render for ChildTranscript {
                         );
                         messages::TranscriptSync::new(
                             &mut this.transcript,
-                            read,
+                            read.with_live_messages(&this.live),
                             &mut this.expanded,
                             true,
                         )
@@ -400,7 +670,10 @@ impl Render for ChildTranscript {
                 })),
             ));
         }
-        root.into_any_element()
+        self.selection_scope
+            .get_or_insert_with(|| minipi_component::selection::PaneSelection::new(window, cx))
+            .wrap(root)
+            .into_any_element()
     }
 }
 
@@ -410,6 +683,8 @@ pub(crate) struct ChildEvidence {
     pub id: String,
     pub batch: HistoryBatch,
     pub evidence: String,
+    pub history_key: String,
+    pub task_entry_id: Option<String>,
     pub live: Vec<minipi_domain::session::subagents::observation::ObservationStreamMessage>,
     pub locale: SupportedLocale,
 }
@@ -417,11 +692,13 @@ impl gpui_kit::RenderOnce for ChildEvidence {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let owner = window.use_keyed_state(self.id.clone(), cx, |_, cx| ChildTranscript::new(cx));
         owner.update(cx, |view, cx| {
-            view.sync_with_live(
+            view.sync_observation(
                 self.id,
                 self.evidence,
+                &self.history_key,
                 &self.batch,
                 &self.live,
+                self.task_entry_id.as_deref(),
                 self.locale,
                 cx,
             )

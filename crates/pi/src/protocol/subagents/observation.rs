@@ -12,6 +12,8 @@ pub const OBSERVATION_INSPECT_WIDGET_PREFIX: &str = "MINIPI_SUBAGENTS_INSPECT_JS
 pub const OBSERVATION_CONTROL_WIDGET_KEY: &str = "minipi-subagents-control";
 pub const OBSERVATION_CONTROL_WIDGET_PREFIX: &str = "MINIPI_SUBAGENTS_CONTROL_JSON:";
 const MAX_REVISION: u64 = 9_007_199_254_740_991;
+const MAX_CONTENT_BYTES: usize = 128 * 1024;
+const MAX_DETAIL_BYTES: usize = 1024 * 1024;
 
 pub(super) fn token(text: &str) -> Result<(), String> {
     if text.is_empty() || text.encode_utf16().count() > 256 || text.chars().any(char::is_control) {
@@ -119,7 +121,7 @@ pub(crate) fn snapshot(value: &ObservationSnapshot) -> Result<(), String> {
     if value
         .inventory_mode
         .as_deref()
-        .is_some_and(|mode| mode != "full-tree-companion")
+        .is_some_and(|mode| !matches!(mode, "full-tree-companion" | "native-tree-companion"))
     {
         return Err("unsupported observation inventory mode".into());
     }
@@ -161,9 +163,93 @@ fn structured_evidence(id: Option<&str>, content: Option<&Vec<Value>>) -> Result
         && serde_json::to_vec(content)
             .map_err(|e| e.to_string())?
             .len()
-            > 1000
+            > MAX_CONTENT_BYTES
     {
         return Err("observation structured content exceeds byte bound".into());
+    }
+    Ok(())
+}
+pub(super) fn original_evidence(
+    raw: Option<&Value>,
+    event: Option<&Value>,
+    role: &str,
+    tool_id: Option<&str>,
+    kind: minipi_domain::session::subagents::InspectionMessageKind,
+    phase: Option<ObservationStreamPhase>,
+) -> Result<(), String> {
+    if raw.is_some() && event.is_some() {
+        return Err("ambiguous original observation evidence".into());
+    }
+    for value in [raw, event].into_iter().flatten() {
+        if !value.is_object()
+            || serde_json::to_vec(value).map_err(|e| e.to_string())?.len() > MAX_CONTENT_BYTES
+        {
+            return Err("original observation envelope exceeds bound or is not an object".into());
+        }
+    }
+    if raw.is_some_and(|raw| {
+        raw["role"].as_str() != Some(role)
+            || (role == "toolResult" && raw["toolCallId"].as_str() != tool_id)
+    }) {
+        return Err("original observation message identity does not match".into());
+    }
+    if let Some(event) = event
+        && (!matches!(
+            event["type"].as_str(),
+            Some("tool_execution_update" | "tool_execution_end")
+        ) || role != "toolResult"
+            || kind != minipi_domain::session::subagents::InspectionMessageKind::ToolResult
+            || tool_id.is_none()
+            || event["toolCallId"].as_str() != tool_id
+            || phase
+                != Some(if event["type"] == "tool_execution_update" {
+                    ObservationStreamPhase::Streaming
+                } else {
+                    ObservationStreamPhase::Complete
+                }))
+    {
+        return Err("original tool observation identity does not match".into());
+    }
+    Ok(())
+}
+pub(super) fn evidence_correspondence(
+    raw: Option<&Value>,
+    event: Option<&Value>,
+    content: Option<&Vec<Value>>,
+    name: Option<&str>,
+    is_error: Option<bool>,
+) -> Result<(), String> {
+    let original = raw.or_else(|| {
+        event.map(|event| {
+            if event["type"] == "tool_execution_update" {
+                &event["partialResult"]
+            } else {
+                &event["result"]
+            }
+        })
+    });
+    if let (Some(original), Some(content)) = (original, content)
+        && original.get("content").is_some_and(|value| match value {
+            Value::String(text) => !matches!(content.as_slice(), [block] if block["type"] == "text" && block["text"].as_str() == Some(text.as_str())),
+            Value::Array(values) => values != content,
+            _ => true,
+        })
+    {
+        return Err("original observation content does not match".into());
+    }
+    if let Some(original) = raw.filter(|raw| raw["role"] == "toolResult").or(event)
+        && (name.is_some()
+            && original
+                .get("toolName")
+                .and_then(Value::as_str)
+                .is_some_and(|original| Some(original) != name)
+            || is_error.is_some()
+                && original
+                    .get("isError")
+                    .and_then(Value::as_bool)
+                    .is_some_and(|original| Some(original) != is_error))
+    {
+        return Err("original tool observation state does not match".into());
     }
     Ok(())
 }
@@ -201,9 +287,24 @@ fn reply(value: &ObservationInspectReply) -> Result<(), String> {
     }
     for message in &value.messages {
         structured_evidence(message.tool_call_id.as_deref(), message.content.as_ref())?;
+        original_evidence(
+            message.raw_message.as_ref(),
+            message.tool_event.as_ref(),
+            &message.role,
+            message.tool_call_id.as_deref(),
+            message.kind,
+            message.phase,
+        )?;
+        evidence_correspondence(
+            message.raw_message.as_ref(),
+            message.tool_event.as_ref(),
+            message.content.as_ref(),
+            message.name.as_deref(),
+            message.is_error,
+        )?;
         text(&message.role, 32)?;
         optional(&message.name, 96)?;
-        if message.text.len() > 1000 {
+        if message.text.len() > MAX_CONTENT_BYTES {
             return Err("observation message exceeds byte bound".into());
         }
     }
@@ -219,6 +320,23 @@ fn reply(value: &ObservationInspectReply) -> Result<(), String> {
             return Err("observation stream and history sessions differ".into());
         }
         revision(stream.sequence)?;
+        for id in [&stream.task_entry_id, &stream.task_message_key]
+            .into_iter()
+            .flatten()
+        {
+            token(id)?;
+        }
+        if let Some(metadata) = &stream.metadata {
+            optional(&metadata.model, 256)?;
+            optional(&metadata.provider, 256)?;
+            optional(&metadata.thinking, 256)?;
+            for count in [metadata.context_tokens, metadata.context_window]
+                .into_iter()
+                .flatten()
+            {
+                revision(count)?;
+            }
+        }
         if let Some(id) = &stream.committed_through {
             token(id)?;
         }
@@ -226,16 +344,47 @@ fn reply(value: &ObservationInspectReply) -> Result<(), String> {
             return Err("observation stream exceeds message bound".into());
         }
         let mut keys = HashSet::new();
+        let mut slots = HashSet::new();
         for message in &stream.messages {
             structured_evidence(message.tool_call_id.as_deref(), message.content.as_ref())?;
+            original_evidence(
+                message.raw_message.as_ref(),
+                message.tool_event.as_ref(),
+                &message.role,
+                message.tool_call_id.as_deref(),
+                message.kind,
+                Some(message.phase),
+            )?;
+            evidence_correspondence(
+                message.raw_message.as_ref(),
+                message.tool_event.as_ref(),
+                message.content.as_ref(),
+                message.name.as_deref(),
+                Some(message.is_error),
+            )?;
             token(&message.key)?;
             if !keys.insert(&message.key) {
                 return Err("duplicate observation stream key".into());
             }
             text(&message.role, 32)?;
             optional(&message.name, 96)?;
-            if message.text.len() > 1000 {
+            if message.text.len() > MAX_CONTENT_BYTES {
                 return Err("observation stream text exceeds byte bound".into());
+            }
+            if let Some(key) = &message.message_key {
+                token(key)?;
+                let offset = message
+                    .block_offset
+                    .ok_or("message slot is missing its block offset")?;
+                if !slots.insert((key, offset)) {
+                    return Err("duplicate observation message slot".into());
+                }
+            }
+            if message
+                .block_offset
+                .is_some_and(|offset| offset > 1_000_000)
+            {
+                return Err("observation block offset exceeds bound".into());
             }
             if let Some(id) = &message.canonical_id {
                 token(id)?;
@@ -301,35 +450,50 @@ pub(super) fn decode_widget(raw: &Value) -> Option<SubagentEvent> {
             ObservationEvent::Inspection(None)
         }));
     };
-    let decode = || -> Result<SubagentEvent, String> {
-        let lines = lines.as_array().ok_or("widgetLines must be an array")?;
-        if lines.len() != 1 {
-            return Err("expected one observation line".into());
-        }
-        let source = lines[0]
-            .as_str()
-            .and_then(|line| line.strip_prefix(prefix))
-            .ok_or("missing observation prefix")?;
-        if source.len() > MAX_INSPECTION_BYTES {
-            return Err("observation frame exceeds 64KB".into());
-        }
-        if is_snapshot {
-            let value: ObservationSnapshot = super::parse(source, OBSERVATION_KIND)?;
-            snapshot(&value)?;
-            Ok(event(ObservationEvent::Snapshot(Some(Box::new(value)))))
-        } else {
-            let mut value: ObservationInspectReply =
-                super::parse(source, OBSERVATION_INSPECTION_KIND)?;
-            reply(&value)?;
-            Ok(event(ObservationEvent::Inspection(Some(Box::new(
-                ObservationInspection {
-                    history: super::decode_child_history(value.history.as_mut())?,
-                    reply: value,
-                    source: source.to_owned(),
-                },
-            )))))
-        }
-    };
+    let decode =
+        || -> Result<SubagentEvent, String> {
+            let lines = lines.as_array().ok_or("widgetLines must be an array")?;
+            if lines.len() != 1 {
+                return Err("expected one observation line".into());
+            }
+            let source = lines[0]
+                .as_str()
+                .and_then(|line| line.strip_prefix(prefix))
+                .ok_or("missing observation prefix")?;
+            let max_bytes = if is_snapshot {
+                MAX_INSPECTION_BYTES
+            } else {
+                MAX_DETAIL_BYTES
+            };
+            if source.len() > max_bytes {
+                return Err("observation frame exceeds byte bound".into());
+            }
+            if is_snapshot {
+                let value: ObservationSnapshot = super::parse(source, OBSERVATION_KIND)?;
+                snapshot(&value)?;
+                Ok(event(ObservationEvent::Snapshot(Some(Box::new(value)))))
+            } else {
+                let mut value: ObservationInspectReply =
+                    super::parse(source, OBSERVATION_INSPECTION_KIND)?;
+                reply(&value)?;
+                Ok(event(ObservationEvent::Inspection(Some(Box::new(
+                    ObservationInspection {
+                        history: {
+                            if value.history.as_ref().is_some_and(|history| {
+                                history.entries.len() > MAX_INSPECTION_MESSAGES
+                            }) {
+                                return Err("child history exceeds entry bound".into());
+                            }
+                            // The complete observation frame has its own bounded
+                            // budget. Legacy detail retains its original 64-KiB cap.
+                            super::select_child_history(value.history.as_mut(), false)?
+                        },
+                        reply: value,
+                        source: source.to_owned(),
+                    },
+                )))))
+            }
+        };
     Some(decode().unwrap_or_else(|message| SubagentEvent::Malformed {
         widget_key: key.to_owned(),
         message,

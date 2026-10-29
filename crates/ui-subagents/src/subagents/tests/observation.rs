@@ -253,3 +253,45 @@ fn dormant_saved_details_copy_task_and_retain_output_without_any_query(cx: &mut 
             .final_output
     }));
 }
+
+#[gpui_kit::test]
+fn child_runtime_metadata_is_available_before_history_hydration(cx: &mut TestAppContext) {
+    let (surface, _, _, cx) = setup(cx);
+    let reply=ObservationInspection { history:None, source:String::new(), reply:serde_json::from_value(json!({
+        "kind":"minipi.subagents.inspect-reply","version":1,"requestId":"metadata","revision":1,
+        "target":{"ownerSessionUuid":"surface-owner","providerId":"pi-subagents","runId":"run","nodeId":"node","epoch":"epoch"},
+        "messages":[],"fields":{"task":"absent","transcript":"available","output":"absent"},
+        "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false},
+        "stream":{"attempt":"attempt","sequence":1,"sessionId":"child","messages":[],"metadata":{"model":"child-model","provider":"child-provider","thinking":"xhigh","contextTokens":1234}}
+    })).unwrap() };
+    let adapted = super::super::model::adapt_inspection(&reply);
+    surface.update(cx, |surface, _| {
+        surface.set_observed_reply(Some(reply));
+        // Production intake adopts the normalized compatibility reply after the
+        // observed one; this must not erase the just-received runtime metadata.
+        surface.replace_reply(Some(adapted));
+    });
+    surface.read_with(cx, |surface, _| {
+        assert_eq!(
+            surface.child_observables.model.as_deref(),
+            Some("child-model")
+        );
+        assert_eq!(
+            surface.child_observables.provider.as_deref(),
+            Some("child-provider")
+        );
+        assert_eq!(surface.child_observables.thinking.as_deref(), Some("xhigh"));
+        assert_eq!(surface.child_observables.context_tokens, Some(1234));
+    });
+    surface.update(cx, |surface, _| {
+        surface.replace_reply(None);
+        surface.set_observed_reply(None);
+    });
+    surface.read_with(cx, |surface, _| {
+        assert_eq!(
+            surface.child_observables,
+            super::super::model::ChildObservables::default(),
+            "metadata cannot leak to the next child"
+        )
+    });
+}

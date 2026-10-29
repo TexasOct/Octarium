@@ -8,6 +8,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
+mod daily_identity;
 
 use super::{
     EventSender, ExitReport, FORCED_STOP_TIMEOUT, ProcessControl, RuntimeCommandError,
@@ -27,8 +28,10 @@ fn channel_runtime(generation: u64, capacity: usize) -> (RuntimeHandle, Receiver
     let (command_tx, command_rx) = mpsc::sync_channel(capacity);
     let (control_tx, _control_rx) = mpsc::channel::<ProcessControl>();
     let (_done_tx, done_rx) = mpsc::channel::<ExitReport>();
+    let events = RuntimeSupervisor::new("pi").event_tx.clone();
     let handle = RuntimeHandle {
         generation,
+        events,
         command_capacity: capacity,
         command_tx,
         control_tx,
@@ -2359,9 +2362,17 @@ fn raw_frames_fresh_suite(attempt: usize) -> bool {
             });
             supervisor.event_tx.emission_receipts = Some(receipts.clone());
             if let Some((node, pi)) = versions {
+                let launcher = directory.path().join("PRIVATE_NODE");
+                std::fs::write(
+                    &launcher,
+                    "#!/bin/sh\nif [ \"$1\" = --import ]; then shift 2; fi\nexec /bin/sh \"$@\"\n",
+                )
+                .unwrap();
+                std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755))
+                    .unwrap();
                 supervisor.shared_runtime = true;
                 supervisor.resolved_runtime = Some(crate::runtime_resolution::ResolvedRuntime {
-                    node: "/bin/sh".into(),
+                    node: launcher,
                     package: directory.path().into(),
                     entrypoint: script.clone(),
                     node_version: node.into(),
@@ -2460,4 +2471,50 @@ fn raw_frames_fresh_suite(attempt: usize) -> bool {
     let tail = stdout_exit_events(false, true, true);
     assert_stdout_truncation(&tail, 2);
     true
+}
+
+#[cfg(unix)]
+#[test]
+fn shared_node_launch_injects_observer_before_sdk_entrypoint_without_touching_global_settings() {
+    use std::{os::unix::fs::PermissionsExt as _, path::Path};
+    let directory = tempfile::tempdir().unwrap();
+    let node = directory.path().join("node with spaces");
+    let entry = directory.path().join("sdk entry.js");
+    std::fs::write(
+        &node,
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > launch-argv\ncat > /dev/null\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut supervisor = RuntimeSupervisor::new(&node);
+    supervisor.shared_runtime = true;
+    supervisor.resolved_runtime = Some(crate::runtime_resolution::ResolvedRuntime {
+        node: node.clone(),
+        package: directory.path().into(),
+        entrypoint: entry.clone(),
+        node_version: "v24.18.0".into(),
+        pi_version: "1.4.0".into(),
+        pi_ai_version: "1.4.0".into(),
+    });
+    let id = SessionId::new("observer-argv");
+    fake_process::start(&mut supervisor, directory.path(), &id);
+    let path = directory.path().join("launch-argv");
+    assert!(fake_process::wait_for_marker_path(
+        &path,
+        Duration::from_secs(5)
+    ));
+    let argv = std::fs::read_to_string(path).unwrap();
+    let args: Vec<_> = argv.lines().collect();
+    assert_eq!(args[0], "--import");
+    assert_eq!(
+        Path::new(args[1]),
+        supervisor.liveness_bridge.as_ref().unwrap().preload()
+    );
+    assert_eq!(Path::new(args[2]), entry);
+    assert!(args.windows(2).any(|pair| pair == ["--mode", "rpc"]));
+    assert!(args.contains(&"--extension"));
+    assert!(matches!(
+        supervisor.stop(&id, Duration::from_secs(5)),
+        RuntimeStopOutcome::Stopped { .. }
+    ));
 }

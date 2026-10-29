@@ -56,6 +56,122 @@ fn sidebar_split_cards_stack_in_one_column_with_the_pane_gutter(cx: &mut TestApp
     });
 }
 #[gpui_kit::test]
+fn loading_matches_empty_placeholder_geometry_across_hosts_and_zoom(cx: &mut TestAppContext) {
+    use minipi_domain::{SessionId, settings::locale::SupportedLocale};
+
+    use crate::ConversationSource;
+
+    crate::test_support::app::init_themed_app(cx);
+    let saved = Rc::new(std::cell::RefCell::new(None));
+    let capture = saved.clone();
+    let scope = SessionId::new("loading-source");
+    let selected = scope.clone();
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        let browser = cx.new(|cx| {
+            SubagentsBrowser::new(
+                selected.clone(),
+                WorkspaceBrowserActions {
+                    hydrate: Rc::new(|_, _, _| {}),
+                    place: Rc::new(|_, _, _| {}),
+                    close: Rc::new(|_, _| {}),
+                },
+                vec![ConversationSource {
+                    id: selected,
+                    title: "subagent 适配".into(),
+                    surface: None,
+                    loading: true,
+                }],
+                window,
+                cx,
+            )
+        });
+        *capture.borrow_mut() = Some(browser.clone());
+        gpui_kit::component::Root::new(cx.new(|_| Host(browser)), window, cx)
+    });
+    let browser = saved.borrow_mut().take().unwrap();
+    for split in [false, true] {
+        browser.update(cx, |browser, cx| {
+            browser.split_cards = split;
+            cx.notify();
+        });
+        for locale in [SupportedLocale::ZhCn, SupportedLocale::EnUs] {
+            for mode in [
+                gpui_kit::component::ThemeMode::Light,
+                gpui_kit::component::ThemeMode::Dark,
+            ] {
+                for rem in [16., 20.] {
+                    for width in [180., 420.] {
+                        cx.simulate_resize(gpui_kit::size(px(width), px(700.)));
+                        cx.update(|window, cx| {
+                            gpui_kit::component::Theme::change(mode, Some(window), cx);
+                            gpui_kit::component::Theme::update(cx, |theme| {
+                                theme.font_size = px(rem)
+                            });
+                            browser.update(cx, |browser, cx| {
+                                browser.set_locale(locale, window, cx);
+                                browser.select_scope(Some(scope.clone()), cx);
+                            });
+                        });
+                        cx.run_until_parked();
+                        let (body, toolbar, loading_message) = cx.update(|window, cx| {
+                            window.render_frame(cx);
+                            let body = window.find("sa-conversations").bounds();
+                            let loading = window.find("sa-browser-loading");
+                            assert!(loading.visible());
+                            assert_eq!(loading.bounds(), body);
+                            let expected = browser.update(cx, |browser, _| {
+                                browser
+                                    .i18n
+                                    .tr(minipi_i18n::message::MessageId::SubagentsLoading, &[])
+                            });
+                            assert_eq!(loading.label(), Some(expected.as_str()));
+                            let message = window.find("sa-placeholder-message").bounds();
+                            assert!(message.size.width > px(0.));
+                            assert!(
+                                message.left() >= body.left() && message.right() <= body.right()
+                            );
+                            assert!(
+                                message.top() >= body.top() && message.bottom() <= body.bottom()
+                            );
+                            assert!(
+                                (message.left() + message.right() - body.left() - body.right())
+                                    .abs()
+                                    <= px(1.)
+                            );
+                            assert!(
+                                (message.top() + message.bottom() - body.top() - body.bottom())
+                                    .abs()
+                                    <= px(1.)
+                            );
+                            (body, window.find("sa-browser-toolbar").bounds(), message)
+                        });
+                        browser.update(cx, |browser, cx| browser.select_scope(None, cx));
+                        cx.run_until_parked();
+                        cx.update(|window, cx| {
+                            window.render_frame(cx);
+                            assert!(window.try_find("sa-browser-loading").is_none());
+                            assert_eq!(window.find("sa-conversations").bounds(), body);
+                            assert_eq!(window.find("sa-browser-toolbar").bounds(), toolbar);
+                            let empty_message = window.find("sa-placeholder-message").bounds();
+                            assert_eq!(
+                                loading_message.left() + loading_message.right(),
+                                empty_message.left() + empty_message.right(),
+                                "loading and empty text share the horizontal center"
+                            );
+                            assert_eq!(
+                                loading_message.top() + loading_message.bottom(),
+                                empty_message.top() + empty_message.bottom(),
+                                "loading and empty text share the vertical center"
+                            );
+                        });
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[gpui_kit::test]
 fn workspace_browser_keeps_source_and_scroll_when_placement_and_sources_change(
     cx: &mut TestAppContext,
 ) {

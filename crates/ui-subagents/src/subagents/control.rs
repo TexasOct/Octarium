@@ -554,18 +554,12 @@ impl SubagentsSurface {
                     .on_click(cx.listener(|surface, _, _, cx| surface.manual_refresh_agent(cx))),
             )
             .child(
-                minipi_component::controls::quiet_action("sa-copy")
-                    .icon(IconName::Copy)
-                    .label(self.text(MessageId::SubagentsCopy))
-                    .compact()
-                    .disabled(source.is_none())
-                    .on_click(move |_, _, cx| {
-                        if let Some(source) = &source {
-                            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
-                                source.clone(),
-                            ));
-                        }
-                    }),
+                minipi_component::clipboard::CopyButton::new(
+                    "sa-copy",
+                    source.map(Into::into),
+                    self.text(MessageId::SubagentsCopy),
+                )
+                .caption(self.text(MessageId::SubagentsCopy)),
             )
             .into_any_element()
     }
@@ -597,7 +591,16 @@ impl SubagentsSurface {
             let evidence = self.child_evidence.history_key.clone();
             let live = &self.child_evidence.live;
             self.child_transcript.update(cx, |view, cx| {
-                view.sync_with_live(identity, evidence, batch, live, self.i18n.locale(), cx)
+                view.sync_observation(
+                    identity,
+                    evidence,
+                    &self.child_evidence.canonical_key,
+                    batch,
+                    live,
+                    self.child_evidence.task_entry_id.as_deref(),
+                    self.i18n.locale(),
+                    cx,
+                )
             });
         }
         if canonical.is_none()
@@ -616,7 +619,7 @@ impl SubagentsSurface {
                     &self.child_evidence.reply_messages_key,
                 )
             };
-            if !evidence.is_empty() {
+            if inspection.reply.stream.is_some() || !evidence.is_empty() {
                 let identity = format!(
                     "{:?}:{:?}:{}",
                     self.agent.as_ref().map(|agent| &agent.identity),
@@ -630,7 +633,24 @@ impl SubagentsSurface {
                 );
                 let key = key.clone();
                 self.child_transcript.update(cx, |view, cx| {
-                    view.sync_messages(identity, evidence, &key, self.i18n.locale(), cx)
+                    if inspection.reply.stream.is_some() {
+                        let batch = minipi_domain::session::history::HistoryBatch {
+                            entries: vec![],
+                            leaf_id: None,
+                        };
+                        view.sync_observation(
+                            identity,
+                            key,
+                            "empty-history",
+                            &batch,
+                            &self.child_evidence.live,
+                            self.child_evidence.task_entry_id.as_deref(),
+                            self.i18n.locale(),
+                            cx,
+                        );
+                    } else {
+                        view.sync_messages(identity, evidence, &key, self.i18n.locale(), cx);
+                    }
                 });
             }
         }

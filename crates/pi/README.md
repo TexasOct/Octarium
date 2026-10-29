@@ -19,7 +19,7 @@ domain and user-facing policy in Backend/UI.
 | --- | --- | --- |
 | [protocol facade](src/protocol.rs), [codec](src/protocol/codec.rs) | Selected wire/decoder exports and crate-internal decoding helpers | [RPC boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [rpc](src/protocol/rpc.rs), [decode](src/protocol/decode.rs), [coverage](src/protocol/coverage.rs) | Bounded streaming JSONL frames, malformed/unknown records, normalized dispatch and source-envelope correspondence proof | [JSONL ownership](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
-| [command](src/protocol/command.rs), [response](src/protocol/response.rs) | Command envelopes, correlated replies and clear-queue decoding | [RPC vocabulary](../../docs/spec/architecture/pi-rpc-gui-contract.md), [queue control](../../docs/spec/sessions/queue-control-contract.md) |
+| [command](src/protocol/command.rs), [response](src/protocol/response.rs) | Typed command envelopes including RPC `compact`, correlated replies and clear-queue decoding | [RPC vocabulary](../../docs/spec/architecture/pi-rpc-gui-contract.md), [manual compaction](../../docs/spec/architecture/pi-rpc-gui-contract.md#manual-compaction), [queue control](../../docs/spec/sessions/queue-control-contract.md) |
 | [event facade](src/protocol/event.rs), [event schema](src/protocol/event/schema.rs), [message](src/protocol/message.rs), [content](src/protocol/content.rs), [delta](src/protocol/delta.rs) | Wire enums and conversion to domain events/content/deltas | [Replay/projection boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md), [session titles](../../docs/spec/sessions/session-stream-controls-contract.md) |
 | [settings](src/protocol/settings.rs) | Typed model/selection/level payloads preserving future metadata | [Composer settings](../../docs/spec/sessions/session-settings-contract.md) |
 | [extension](src/protocol/extension.rs) | Extension dialog/UI wire decoding and dedicated reply encoding | [Extension replies](../../docs/spec/sessions/extension-reply-contract.md) |
@@ -27,7 +27,7 @@ domain and user-facing policy in Backend/UI.
 | [activity](src/activity.rs), [activity/wire](src/activity/wire.rs) | Tool/custom-message adaptation into detached activity facts | [Activity boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md), [subagents](../../docs/spec/sessions/subagent-observation-contract.md) |
 | [process facade](src/process.rs), [supervisor](src/process/supervisor.rs) | Per-session process ownership, bounded queues, generation events and command/stop coordination | [Process lifecycle](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [lifecycle](src/process/lifecycle.rs), [transport](src/process/transport.rs) | Runtime status/outcomes and subprocess I/O; unconditional `minipi.runtime` application logging is retired | [Process boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md), [diagnostic status](../../docs/spec/sessions/session-stream-controls-contract.md#capturing-streamabort-lifecycle-diagnostics) |
-| [liveness_bridge](src/process/liveness_bridge.rs), [liveness.ts](src/process/liveness.ts), [subagents_bridge.ts](src/process/subagents_bridge.ts) | Process-owned bridge lease and embedded Pi extension modules | [Observation bridge](../../docs/spec/sessions/subagent-observation-contract.md) |
+| [liveness_bridge](src/process/liveness_bridge.rs), [liveness.ts](src/process/liveness.ts), [subagents_bridge.ts](src/process/subagents_bridge.ts), [subagents_preload.mjs](src/process/subagents_preload.mjs) | Process-owned bridge lease, automatic hash-guarded observation preload (no global plugin writes), durable detached-runner assets and embedded Pi extension modules | [Observation bridge](../../docs/spec/sessions/subagent-observation-contract.md) |
 | [runtime](src/runtime.rs) | Compatibility re-export of the process facade | Use the process owner above; this is not another process driver |
 | [history facade](src/history.rs), [wire](src/history/wire.rs), [entry](src/history/entry.rs) | Saved/get_entries wire records and conversion to neutral history entries | [History boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md), [saved opening](../../docs/spec/sessions/saved-opening-history-contract.md) |
 | [history/index](src/history/index.rs), [saved](src/history/saved.rs), [saved/observation](src/history/saved/observation.rs) | Session discovery, read-only hydration, append/ancestry distinction and bounded saved observer index | [Saved opening](../../docs/spec/sessions/saved-opening-history-contract.md), [dormant observations](../../docs/spec/sessions/subagent-observation-contract.md) |
@@ -56,22 +56,28 @@ entry through the history owner, preserving unknown entries and malformed event
 fallbacks. Recent custom notification types retain full generic content/details
 and their source display flag; they are not aliases for the older detached-activity
 schema. Explicit null `context_edit` records are context-only hidden metadata,
-not transcript deletion. See the [bounded adaptation record](../../docs/plans/10-15-extensible-information-bodies/research/entry-appended-adaptation.md)
+not transcript deletion. See the [archived bounded adaptation record](../../.archive/10-15-extensible-information-bodies/research/entry-appended-adaptation.md)
 for pinned producer inspection, regression evidence and remaining limits.
+
+`normalize_compaction_result` prepares a readable neutral summary and typed
+boundary correspondence from validated compact results. The same message
+normalizer handles saved compaction records; UI does not interpret raw result
+keys. [Compaction integration controls](tests/domain_projection/compaction_stream.rs)
+cover live outcomes and exact saved-entry reconciliation.
 
 ## Scoped check routes
 
 The [root README](../../README.md) is command authority. From the workspace:
 
 ```sh
-cargo check -p minipi-pi --all-targets --locked --offline -j1
-cargo clippy -p minipi-pi --all-targets --all-features --locked --offline -j1 -- -D warnings
-cargo test -p minipi-pi --all-targets --locked --offline -j1 -- --test-threads=1
-cargo test -p minipi-pi --test domain_projection --locked --offline -j1 -- --test-threads=1
+cargo check -p minipi-pi --all-targets --locked --offline
+cargo clippy -p minipi-pi --all-targets --all-features --locked --offline -- -D warnings
+cargo test -p minipi-pi --all-targets --locked --offline -- --test-threads=1
+cargo test -p minipi-pi --test domain_projection --locked --offline -- --test-threads=1
 ```
 
 The [ownership contract](../../docs/spec/architecture/directory-structure.md) also routes
-`cargo test -p minipi-pi --lib installed_sdk_discovery_regressions --locked --offline -j1 -- --test-threads=1`
+`cargo test -p minipi-pi --lib installed_sdk_discovery_regressions --locked --offline -- --test-threads=1`
 and `node --test crates/pi/src/offline-settings.test.mjs`.
 Node must be on `PATH` or selected by `MINIPI_NODE_PATH` for the Rust discovery
 driver. Offline Cargo checks require cached dependencies; they do not make SDK
@@ -103,6 +109,15 @@ facts are separate. No argv/path/raw error/protocol content reaches safe records
 child transcript diagnostics remain unchanged. Desktop injects the optional logger;
 there is no legacy sink or module-local writer initialization. Catalog coverage
 and remaining detail gaps are listed in the application instrumentation matrix.
+
+Backend supplies canonical service/workspace/session logging identity immediately
+before a process start. Each runtime/stopping handle retains its bound sender;
+observations share an immutable identity value rather than consulting a mutable
+session map on delivery. Old events therefore keep their original identity after
+rebinding/restart. Producer owner/sequence and generation stay separate; unbound
+standalone supervisors retain owner-scoped session aliases. Failed start attempts
+consume their one-shot binding. The [daily-output controls](../../.archive/unified-client-logging/daily-output.md)
+exercise concurrent runtimes, failure, restart and an original Backend prompt.
 
 The JSONL decoder retains `FrameResult::Malformed::raw_bytes` before lossy UTF8
 conversion, excluding LF and the existing stripped CR terminator. Runtime child

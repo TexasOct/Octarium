@@ -329,6 +329,7 @@ impl RuntimeWorker {
 #[derive(Debug)]
 struct RuntimeHandle {
     generation: u64,
+    events: EventSender,
     command_tx: SyncSender<Value>,
     command_capacity: usize,
     control_tx: Sender<ProcessControl>,
@@ -338,6 +339,7 @@ struct RuntimeHandle {
 #[derive(Debug)]
 struct StoppingRuntime {
     generation: u64,
+    events: EventSender,
     /// True only when a naturally exited generation still owes Exited delivery.
     deliver_exit: bool,
     control_tx: Sender<ProcessControl>,
@@ -348,6 +350,7 @@ impl From<RuntimeHandle> for StoppingRuntime {
     fn from(handle: RuntimeHandle) -> Self {
         let RuntimeHandle {
             generation,
+            events,
             command_tx,
             control_tx,
             worker,
@@ -358,6 +361,7 @@ impl From<RuntimeHandle> for StoppingRuntime {
         drop(command_tx);
         Self {
             generation,
+            events,
             deliver_exit: false,
             control_tx,
             worker,
@@ -391,6 +395,8 @@ pub struct RuntimeSupervisor {
     /// Reserved before destructive effects. A true barrier is written only by
     /// poll after actual reader/writer join and draining their shared receiver.
     queue_response_custody: HashMap<(SessionId, u64), bool>,
+    /// One-shot binding consumed by the next start, including failure paths.
+    next_session_identity: Option<(SessionId, minipi_logging::LogContext)>,
 }
 
 impl RuntimeSupervisor {
@@ -420,6 +426,7 @@ impl RuntimeSupervisor {
             event_rx,
             completions: HashMap::new(),
             queue_response_custody: HashMap::new(),
+            next_session_identity: None,
         }
     }
 
@@ -432,6 +439,23 @@ impl RuntimeSupervisor {
 
     pub fn set_logger(&mut self, logger: Option<minipi_logging::Logger>) {
         self.event_tx.logger = logger;
+    }
+
+    /// Logging-only canonical identity for the next matching start; no authority.
+    pub fn bind_session_identity(
+        &mut self,
+        session: &SessionId,
+        context: minipi_logging::LogContext,
+    ) {
+        self.next_session_identity = Some((session.clone(), context.session_identity()));
+    }
+
+    fn session_events(&self, id: &SessionId) -> &EventSender {
+        self.runtimes
+            .get(id)
+            .map(|h| &h.events)
+            .or_else(|| self.stopping.get(id).map(|h| &h.events))
+            .unwrap_or(&self.event_tx)
     }
 
     pub fn default_pi_path() -> PathBuf {
@@ -501,6 +525,11 @@ impl RuntimeSupervisor {
         session_file: Option<&Path>,
         selection: &crate::pi::history::saved::RecordedSelection,
     ) -> Result<u64> {
+        let identity = self
+            .next_session_identity
+            .take()
+            .filter(|(id, _)| id == &session_id)
+            .map(|(_, context)| context);
         self.retire_exited(&session_id);
         self.reap_stopping();
         if let Some(handle) = self.stopping.get(&session_id) {
@@ -548,6 +577,10 @@ impl RuntimeSupervisor {
 
         let generation = self.generations.get(&session_id).copied().unwrap_or(0) + 1;
         self.generations.insert(session_id.clone(), generation);
+        let mut events = self.event_tx.clone();
+        if let Some(identity) = identity {
+            events.producer = events.producer.with_session_identity(&identity);
+        }
 
         if self.liveness_bridge.is_none() {
             self.liveness_bridge = Some(Arc::new(
@@ -578,7 +611,14 @@ impl RuntimeSupervisor {
                 minipi_logging::is_valid_version(&resolved.pi_version)
                     .then_some(resolved.pi_version.clone()),
             ));
-            resolved.launch().command()
+            // Install the guarded observer before Pi loads configured extensions.
+            // Transform only this process; the user-managed package stays stock.
+            let mut command = Command::new(&resolved.node);
+            command
+                .arg("--import")
+                .arg(liveness_bridge.preload())
+                .arg(&resolved.entrypoint);
+            command
         } else {
             Command::new(&self.pi_path)
         };
@@ -620,11 +660,8 @@ impl RuntimeSupervisor {
             .map_err(|error| {
                 super::lifecycle::RuntimeStartPhaseError::wrap(error, "spawn", "io")
             })?;
-        if let Some(logger) = &self.event_tx.logger {
-            let context = self
-                .event_tx
-                .producer
-                .context(logger, &session_id.0, generation);
+        if let Some(logger) = &events.logger {
+            let context = events.producer.context(logger, &session_id.0, generation);
             let outcome = logger.emit(&crate::instrumentation::PROCESS_SPAWNED, &context, |f| {
                 f.unsigned("child_pid", child.id() as u64);
                 f.label(
@@ -645,8 +682,7 @@ impl RuntimeSupervisor {
                 }
             });
             #[cfg(test)]
-            self.event_tx
-                .observe_emission("runtime.process.spawned", context, outcome);
+            events.observe_emission("runtime.process.spawned", context, outcome);
             #[cfg(not(test))]
             let _ = outcome;
         }
@@ -686,12 +722,10 @@ impl RuntimeSupervisor {
             let (done_tx, done_rx) = mpsc::channel();
             let reaped = Arc::new(AtomicBool::new(false));
             let worker_reaped = Arc::clone(&reaped);
-            let process_logger = self.event_tx.logger.clone();
-            let process_context = process_logger.as_ref().map(|logger| {
-                self.event_tx
-                    .producer
-                    .context(logger, &session_id.0, generation)
-            });
+            let process_logger = events.logger.clone();
+            let process_context = process_logger
+                .as_ref()
+                .map(|logger| events.producer.context(logger, &session_id.0, generation));
             let worker = thread::spawn(move || {
                 let _liveness_bridge = liveness_bridge;
                 let report = run_process_worker(&mut child, &control_rx);
@@ -713,6 +747,7 @@ impl RuntimeSupervisor {
                 session_id,
                 StoppingRuntime {
                     generation,
+                    events: events.clone(),
                     deliver_exit: false,
                     control_tx,
                     worker: RuntimeWorker {
@@ -743,7 +778,7 @@ impl RuntimeSupervisor {
         let dropped_output = Arc::new(AtomicUsize::new(0));
         let writer_reaped = Arc::clone(&reader_reaped);
         let writer_session = session_id.clone();
-        let writer_events = self.event_tx.clone();
+        let writer_events = events.clone();
         let writer = thread::spawn(move || {
             let mut stdin = stdin;
             loop {
@@ -840,7 +875,7 @@ impl RuntimeSupervisor {
 
         let stdout_reaped = Arc::clone(&reader_reaped);
         let stdout_session = session_id.clone();
-        let stdout_events = self.event_tx.clone();
+        let stdout_events = events.clone();
         let stdout_dropped = Arc::clone(&dropped_output);
         let stdout_reader = thread::spawn(move || {
             let mut stdout = stdout;
@@ -1020,7 +1055,7 @@ impl RuntimeSupervisor {
 
         let stderr_reaped = Arc::clone(&reader_reaped);
         let stderr_session = session_id.clone();
-        let stderr_events = self.event_tx.clone();
+        let stderr_events = events.clone();
         let stderr_dropped = Arc::clone(&dropped_output);
         let stderr_reader = thread::spawn(move || {
             let mut stderr = stderr;
@@ -1115,12 +1150,10 @@ impl RuntimeSupervisor {
         let reaped = Arc::new(AtomicBool::new(false));
         let worker_reaped = Arc::clone(&reaped);
         let worker_reader_reaped = Arc::clone(&reader_reaped);
-        let process_logger = self.event_tx.logger.clone();
-        let process_context = process_logger.as_ref().map(|logger| {
-            self.event_tx
-                .producer
-                .context(logger, &session_id.0, generation)
-        });
+        let process_logger = events.logger.clone();
+        let process_context = process_logger
+            .as_ref()
+            .map(|logger| events.producer.context(logger, &session_id.0, generation));
         let worker = thread::spawn(move || {
             let _liveness_bridge = liveness_bridge;
             let report = run_process_worker(&mut child, &control_rx);
@@ -1145,6 +1178,7 @@ impl RuntimeSupervisor {
             session_id,
             RuntimeHandle {
                 generation,
+                events,
                 command_tx,
                 command_capacity: CHANNEL_CAPACITY,
                 control_tx,
@@ -1198,10 +1232,19 @@ impl RuntimeSupervisor {
         let id = format!("gui-{}", self.next_request_id);
         self.next_request_id += 1;
         let Some(object) = command.as_object_mut() else {
-            if let Some(logger) = &self.event_tx.logger {
+            let events = self.session_events(session_id);
+            if let Some(logger) = &events.logger {
                 logger.emit(
                     &crate::instrumentation::COMMAND_REJECTED,
-                    &self.event_tx.producer.context(logger, &session_id.0, 0),
+                    &events.producer.context(
+                        logger,
+                        &session_id.0,
+                        match self.status(session_id) {
+                            RuntimeStatus::Running { generation }
+                            | RuntimeStatus::Stopping { generation } => generation,
+                            RuntimeStatus::NotRunning => 0,
+                        },
+                    ),
                     |f| {
                         f.label("kind", "unknown");
                         f.label("reason", "invalid");
@@ -1220,21 +1263,20 @@ impl RuntimeSupervisor {
             .to_owned();
 
         let admission = self.deliver(session_id, command);
-        if let Some(logger) = &self.event_tx.logger {
-            let generation = self
-                .runtimes
-                .get(session_id)
-                .map(|h| h.generation)
-                .unwrap_or(0);
-            let mut context = self
-                .event_tx
-                .producer
-                .context(logger, &session_id.0, generation);
+        let events = self.session_events(session_id);
+        if let Some(logger) = &events.logger {
+            let generation = match self.status(session_id) {
+                RuntimeStatus::Running { generation } | RuntimeStatus::Stopping { generation } => {
+                    generation
+                }
+                RuntimeStatus::NotRunning => 0,
+            };
+            let mut context = events.producer.context(logger, &session_id.0, generation);
             let parent = logger
                 .reference(
                     minipi_logging::IdentityKind::RuntimeOwner,
                     None,
-                    &self.event_tx.producer.owner_key(),
+                    &events.producer.owner_key(),
                 )
                 .expect("bounded owner");
             if let Some(id) = logger.reference(
@@ -1359,11 +1401,11 @@ impl RuntimeSupervisor {
             handle.deliver_exit = false;
         }
         if let Some(handle) = self.runtimes.remove(session_id) {
-            if let Some(logger) = &self.event_tx.logger {
+            if let Some(logger) = &handle.events.logger {
                 logger.emit(
                     &crate::instrumentation::STOP_REQUESTED,
-                    &self
-                        .event_tx
+                    &handle
+                        .events
                         .producer
                         .context(logger, &session_id.0, handle.generation),
                     |f| {
@@ -1395,10 +1437,10 @@ impl RuntimeSupervisor {
                 handle.worker.join();
                 let dropped = handle.worker.dropped_output.load(Ordering::Acquire);
                 if dropped > 0
-                    && let Some(logger) = &self.event_tx.logger { logger.emit(&crate::instrumentation::OUTPUT_TRUNCATED, &self.event_tx.producer.context(logger, &session_id.0, handle.generation), |f| { f.unsigned("dropped_count", dropped as u64); f.label("phase", "reap"); }); }
+                    && let Some(logger) = &handle.events.logger { logger.emit(&crate::instrumentation::OUTPUT_TRUNCATED, &handle.events.producer.context(logger, &session_id.0, handle.generation), |f| { f.unsigned("dropped_count", dropped as u64); f.label("phase", "reap"); }); }
                 if dropped > 0 && handle.deliver_exit {
                     completed.push(RuntimeEvent {
-                        observation: self.event_tx.producer.observe(crate::instrumentation::ObservationSource::Supervisor),
+                        observation: handle.events.producer.observe(crate::instrumentation::ObservationSource::Supervisor),
 session_id: session_id.clone(),
                         generation: handle.generation,
                         kind: RuntimeEventKind::Stderr(format!(
@@ -1410,7 +1452,7 @@ session_id: session_id.clone(),
                     && let Some(report) = report
                 {
                     completed.push(RuntimeEvent {
-                        observation: self.event_tx.producer.observe(crate::instrumentation::ObservationSource::Supervisor),
+                        observation: handle.events.producer.observe(crate::instrumentation::ObservationSource::Supervisor),
 session_id: session_id.clone(),
                         generation: handle.generation,
                         kind: RuntimeEventKind::Exited {
@@ -1463,11 +1505,11 @@ session_id: session_id.clone(),
             handle.deliver_exit = false;
         }
         if let Some(handle) = self.runtimes.remove(session_id) {
-            if let Some(logger) = &self.event_tx.logger {
+            if let Some(logger) = &handle.events.logger {
                 logger.emit(
                     &crate::instrumentation::STOP_REQUESTED,
-                    &self
-                        .event_tx
+                    &handle
+                        .events
                         .producer
                         .context(logger, &session_id.0, handle.generation),
                     |f| {

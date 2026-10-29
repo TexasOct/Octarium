@@ -275,7 +275,14 @@ impl Render for SubagentsBrowser {
                         .as_ref()
                         .is_none_or(|surface| !surface.read(cx).available())
                 {
-                    body = body.child(self.i18n.tr(MessageId::SubagentsLoading, &[]));
+                    let loading = self.i18n.tr(MessageId::SubagentsLoading, &[]);
+                    body = body.child(
+                        crate::empty::render(loading.clone(), &tokens)
+                            .id("sa-browser-loading")
+                            .test_support()
+                            .role(gpui_kit::Role::Status)
+                            .aria_label(loading),
+                    );
                 } else if let Some(surface) = &source.surface {
                     body = body.child(surface.clone());
                 } else {
@@ -402,7 +409,9 @@ impl Render for SubagentsBrowser {
                 .size_full()
                 .min_h_0()
                 .min_w_0()
-                .bg(tokens.surface_container_high)
+                // One pane fill from toolbar to empty body, so the dock card,
+                // drawer and browser cannot expose a band seam of their own.
+                .bg(tokens.surface)
                 .child(toolbar)
                 .child(body);
         }

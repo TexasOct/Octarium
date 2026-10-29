@@ -6,7 +6,6 @@ impl SubagentsSurface {
         let tokens = theme::MaterialTokens::current(cx);
         let copy = self.text(MessageId::SubagentsCopy);
         let source = self.source(DetailTab::Task);
-        let copy_source = source.clone();
         let refresh = self.text(MessageId::SubagentsRefresh);
         let close = self.text(MessageId::SubagentsClose);
         let open_agent = self.text(MessageId::SubagentsOpenAgent);
@@ -40,18 +39,13 @@ impl SubagentsSurface {
                 })),
             )
             .child(
-                icon_action(
+                minipi_component::clipboard::CopyButton::new(
                     "sa-copy",
-                    Icon::new(IconName::Copy).size(gpui_kit::rems(0.875)),
+                    source.clone().map(Into::into),
                     copy,
                 )
                 .size(theme::typography::INTERFACE_CONTROL_HEIGHT)
-                .disabled(source.is_none())
-                .on_click(move |_, _, cx| {
-                    if let Some(source) = &copy_source {
-                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(source.clone()));
-                    }
-                }),
+                .icon_size(theme::typography::BODY_MEDIUM.size),
             )
             .when(self.agent.is_none(), |controls| {
                 controls.child(
@@ -102,13 +96,8 @@ impl SubagentsSurface {
                 .as_ref()
                 .and_then(|r| r.reply.error.as_ref().map(|e| e.message.clone()))
         });
-        // Background refresh is not initial loading: keep both the authored
-        // task and a settled empty state in place while the button shows progress.
+        // A refresh retains child facts while only the button shows progress.
         let loading = self.loading && self.reply.is_none() && self.observed_reply.is_none();
-        let truncated = self
-            .reply
-            .as_ref()
-            .is_some_and(|r| model::truncated(r, DetailTab::Task));
         let stale = self.stale
             || (self
                 .selected
@@ -146,19 +135,14 @@ impl SubagentsSurface {
                 )
                 .child(controls),
         );
-        for (shown, message) in [
-            (stale, MessageId::SubagentsStale),
-            (truncated, MessageId::SubagentsTruncated),
-        ] {
-            if shown {
-                body = body.child(
-                    div()
-                        .text_size(theme::typography::INTERFACE_SECONDARY.size)
-                        .line_height(theme::typography::INTERFACE_SECONDARY.line_height)
-                        .text_color(tokens.on_surface_variant)
-                        .child(self.text(message)),
-                );
-            }
+        if stale {
+            body = body.child(
+                div()
+                    .text_size(theme::typography::INTERFACE_SECONDARY.size)
+                    .line_height(theme::typography::INTERFACE_SECONDARY.line_height)
+                    .text_color(tokens.on_surface_variant)
+                    .child(self.text(MessageId::SubagentsStale)),
+            );
         }
         if let Some(error) = error {
             body = body.child(
@@ -181,41 +165,6 @@ impl SubagentsSurface {
                     .child(self.text(MessageId::SubagentsLoading)),
             );
         }
-        if let Some(source) = source {
-            let (snippet, shortened) = model::task_snippet(&source);
-            let displayed = if self.task_expanded { source } else { snippet };
-            if shortened {
-                body = body.child(
-                    minipi_component::controls::quiet_action("sa-task-disclosure")
-                        .label(self.text(if self.task_expanded {
-                            MessageId::SubagentsCollapseTask
-                        } else {
-                            MessageId::SubagentsExpandTask
-                        }))
-                        .on_click(cx.listener(|surface, _, _, cx| {
-                            surface.task_expanded = !surface.task_expanded;
-                            cx.notify();
-                        })),
-                );
-            }
-            body = body.child(
-                div()
-                    .id("sa-detail-source")
-                    .test_support()
-                    .min_w_0()
-                    .text_size(theme::typography::INTERFACE_PRIMARY.size)
-                    .line_height(theme::typography::INTERFACE_PRIMARY.line_height)
-                    .text_color(tokens.on_surface_variant)
-                    .child(SelectableText::new("sa-selectable-source", displayed)),
-            );
-        } else if !loading {
-            body = body.child(
-                div()
-                    .id("sa-detail-empty")
-                    .test_support()
-                    .child(self.text(MessageId::SubagentsAbsent)),
-            );
-        }
         let role = self
             .selected
             .as_ref()
@@ -227,22 +176,41 @@ impl SubagentsSurface {
                 &[("count", UiValue::Unsigned(count))],
             )
         });
+        let unavailable = self.text(MessageId::CoreUnavailable);
         for (key, value) in [
             (MessageId::SubagentsDetailRole, role),
             (MessageId::SubagentsDetailSource, self.origin_title.clone()),
             (
                 MessageId::SubagentsDetailModel,
-                self.child_observables.model.clone(),
+                Some(
+                    self.child_observables
+                        .model
+                        .clone()
+                        .unwrap_or_else(|| unavailable.to_string()),
+                ),
             ),
             (
                 MessageId::SubagentsDetailProvider,
-                self.child_observables.provider.clone(),
+                Some(
+                    self.child_observables
+                        .provider
+                        .clone()
+                        .unwrap_or_else(|| unavailable.to_string()),
+                ),
             ),
             (
                 MessageId::SubagentsDetailThinking,
-                self.child_observables.thinking.clone(),
+                Some(
+                    self.child_observables
+                        .thinking
+                        .clone()
+                        .unwrap_or_else(|| unavailable.to_string()),
+                ),
             ),
-            (MessageId::SubagentsDetailContext, context),
+            (
+                MessageId::SubagentsDetailContext,
+                Some(context.unwrap_or_else(|| unavailable.to_string())),
+            ),
         ] {
             if let Some(value) = value {
                 body = body.child(
@@ -263,6 +231,7 @@ impl SubagentsSurface {
                             div()
                                 .id(format!("sa-detail-value-{}", key.key()))
                                 .test_support()
+                                .aria_label(value.clone())
                                 .flex_1()
                                 .min_w_0()
                                 .text_right()

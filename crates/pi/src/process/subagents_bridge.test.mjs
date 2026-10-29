@@ -398,3 +398,54 @@ test('initial companion full reply wins over a renderer write while the snapshot
   assert.equal(JSON.parse(f.widgets.at(-1).lines[0].slice('PI_SUBAGENT_ASYNC_JSON:'.length)).runs[0].id, 'all-history');
  } finally { producer(); f.stop(); }
 });
+
+
+test("exact child detail has an independent budget; inventory is still bounded", async () => {
+  const f = fixture();
+  let huge = false;
+  const producer = f.events.on(requestEvent, request => {
+    if (request.method === "ping") f.reply(request, { capabilities: { runObservation: { version: 1 } } });
+    if (request.method === "observe") f.reply(request, snapshot);
+    if (request.method === "inspect") f.reply(request, {
+      version: 1, requestId: request.requestId, target, revision: 1,
+      stream: { attempt: "attempt", sequence: 1, sessionId: "child", messages: [
+        { key: "one", role: "assistant", kind: "text", text: "x".repeat(huge ? 1024 * 1024 : 100 * 1024), phase: "streaming" }
+      ] }, messages: []
+    });
+  });
+  try {
+    f.handlers.get("session_start")({}, f.ctx);
+    await wait(() => f.widgets.length > 0);
+    const encoded = Buffer.from(JSON.stringify({ requestId: "long", target })).toString("base64url");
+    await f.commands.get("minipi-subagents-inspect").handler(encoded, f.ctx);
+    const detail = f.widgets.find(widget => widget.key === "minipi-subagents-inspect" && widget.lines);
+    assert.ok(Buffer.byteLength(detail.lines[0]) > 64 * 1024);
+    huge = true;
+    await assert.rejects(f.commands.get("minipi-subagents-inspect").handler(encoded, f.ctx), /bound/);
+  } finally { producer(); f.stop(); }
+  assert.equal(f.listeners.size, 0);
+});
+
+
+test('current native inventory keeps stock omission semantics and never requests old full projection', async () => {
+  const f=fixture();
+  const native={kind:'pi-subagents.async-status-snapshot',version:1,generatedAt:1,
+    caps:{maxRuns:20,maxChildrenPerNode:8,maxDepth:3,maxStringLength:160,maxSerializedBytes:32768},
+    omitted:{runs:5,children:3,byteLimitExceeded:false},runs:[{id:'native-workflow',kind:'workflow',label:'native',state:'running'}],
+    observationCompanion:{version:1,ownerSessionUuid:'owner',epoch:'epoch-a'}};
+  const producer=f.events.on(requestEvent,request=>{
+    if(request.method==='ping')f.reply(request,{capabilities:{runObservation:{version:1},asyncStatusSnapshot:{version:1},eventMonitoring:{version:1,inventory:'native-tree',epoch:'epoch-a'}}});
+    if(request.method==='observe')f.reply(request,{...snapshot,inventoryMode:'native-tree-companion'});
+    if(request.method==='status'){assert.equal(request.params,undefined);f.reply(request,{asyncSnapshot:native});}
+  });
+  try{
+    f.handlers.get('session_start')({},f.ctx);
+    await wait(()=>f.widgets.some(widget=>widget.key==='subagent-async'));
+    const inventory=f.widgets.find(widget=>widget.key==='subagent-async');
+    assert.deepEqual(JSON.parse(inventory.lines[0].slice('PI_SUBAGENT_ASYNC_JSON:'.length)),native);
+    const count=f.calls.length;await new Promise(resolve=>setTimeout(resolve,180));assert.equal(f.calls.length,count,'no idle sampler');
+    native.runs[0].state='complete';f.events.emit(changedEvent,{version:1,ownerSessionUuid:'owner',epoch:'epoch-a',sequence:1});
+    await wait(()=>f.widgets.filter(widget=>widget.key==='subagent-async').length===2);
+  }finally{producer();f.stop();}
+  assert.equal(f.listeners.size,0);
+});

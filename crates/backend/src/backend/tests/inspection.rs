@@ -1819,3 +1819,97 @@ fn logged_deferred_inspection_error_and_expiry_preserve_original_terminal_metada
         assert!(own[0]["fields"]["duration_ms"].as_u64().unwrap() >= 12);
     }
 }
+
+#[test]
+fn legacy_exact_reference_hydrates_child_metadata_and_original_tool_messages() {
+    use std::io::Write;
+
+    use crate::domain::session::subagents::SubagentInspection;
+    let mut h = harness();
+    let key = open_and_attach(&mut h, "original-child-schema");
+    seed(&mut h, &key);
+    let path = h._dir.path().join("original-child.jsonl");
+    let mut file = std::fs::File::create(&path).unwrap();
+    let records = serde_json::json!([
+        {"type":"session","version":3,"id":"real-child","cwd":h.project_root},
+        {"type":"model_change","id":"model","parentId":null,"provider":"child-provider","modelId":"child-model"},
+        {"type":"thinking_level_change","id":"thinking","parentId":"model","thinkingLevel":"xhigh"},
+        {"type":"message","id":"task","parentId":"thinking","message":{"role":"user","content":"delegated task"}},
+        {"type":"message","id":"call","parentId":"task","message":{"role":"assistant","provider":"child-provider","model":"child-model","content":[{"type":"toolCall","id":"actual-call","name":"read","arguments":{"path":"src/file.rs"}}],"usage":{"input":1200,"cacheRead":300,"cacheWrite":100,"output":20}}},
+        {"type":"message","id":"result","parentId":"call","message":{"role":"toolResult","toolCallId":"actual-call","toolName":"read","content":[{"type":"text","text":"first block"},{"type":"text","text":"second block"}],"isError":false,"durationMs":1240,"details":{"original":true}}}
+    ]);
+    for record in records.as_array().unwrap() {
+        writeln!(file, "{record}").unwrap();
+    }
+    drop(file);
+    let source = serde_json::json!({"kind":"pi-subagents.inspect-reply","version":1,"requestId":"original-schema","asyncId":"run","childId":"step:0","messages":[],"history":{"version":1,"sessionId":"real-child","sessionFile":path,"taskEntryId":"task","entries":[],"truncated":{"earlier":true,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}}});
+    h.worker
+        .state
+        .sessions
+        .get_mut(&key.session)
+        .unwrap()
+        .conversation_mut()
+        .subagent_inspections
+        .push_back(SubagentInspection {
+            reply: serde_json::from_value(source.clone()).unwrap(),
+            source: source.to_string(),
+            history: None,
+        });
+    register_seeded_readers(&mut h, &key);
+    let mut changed = Vec::new();
+    h.worker.tick_child_history(&mut changed);
+    while let Some(job) = h.jobs.lock().unwrap().pop_front() {
+        job();
+    }
+    h.worker.tick_child_history(&mut changed);
+    let inspection = h.worker.state.sessions[&key.session]
+        .conversation()
+        .subagent_inspections
+        .back()
+        .unwrap();
+    let batch = inspection
+        .history
+        .clone()
+        .expect("native child history must be hydrated, not text-only fallback");
+    assert_eq!(
+        inspection
+            .reply
+            .history
+            .as_ref()
+            .unwrap()
+            .task_entry_id
+            .as_deref(),
+        Some("task")
+    );
+    let mut conversation = crate::domain::ConversationState::default();
+    let _ = conversation.apply_history_batch(batch, crate::domain::HistoryApplyMode::Full);
+    assert_eq!(
+        conversation.current_provider.as_deref(),
+        Some("child-provider")
+    );
+    assert_eq!(conversation.current_model.as_deref(), Some("child-model"));
+    assert_eq!(
+        conversation.current_thinking_level.as_deref(),
+        Some("xhigh")
+    );
+    assert_eq!(conversation.context_tokens, Some(1600));
+    let result = conversation
+        .timeline
+        .iter()
+        .find_map(|item| match item {
+            crate::domain::TimelineItem::HistoryMessage(message)
+                if message.tool_call_id.as_deref() == Some("actual-call") =>
+            {
+                Some(message)
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        result.blocks.len(),
+        2,
+        "one multi-block tool result, not two textual result rows"
+    );
+    assert_eq!(result.raw["details"]["original"], true);
+    assert_eq!(result.raw["durationMs"], 1240);
+}

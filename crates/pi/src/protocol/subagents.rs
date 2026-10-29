@@ -240,6 +240,21 @@ fn validate_reply(reply: &SubagentInspectReply) -> Result<(), String> {
         bounded(&error.message, 1024)?;
     }
     for message in &reply.messages {
+        observation::original_evidence(
+            message.raw_message.as_ref(),
+            message.tool_event.as_ref(),
+            &message.role,
+            message.tool_call_id.as_deref(),
+            message.kind,
+            message.phase,
+        )?;
+        observation::evidence_correspondence(
+            message.raw_message.as_ref(),
+            message.tool_event.as_ref(),
+            message.content.as_ref(),
+            message.name.as_deref(),
+            message.is_error,
+        )?;
         bounded(&message.role, 32)?;
         bounded(&message.text, 1000)?;
         optional(&message.name, 96)?;
@@ -371,6 +386,7 @@ fn select_child_history(
     }
     optional(&history.session_id, 256)?;
     optional(&history.leaf_id, 256)?;
+    optional(&history.task_entry_id, 256)?;
     optional(&history.error, 1024)?;
     if [
         history.truncated.oversized_records,
@@ -446,6 +462,7 @@ pub fn validate_child_history_batch(
         version: 1,
         session_id: None,
         leaf_id: batch.leaf_id.clone(),
+        task_entry_id: None,
         entries: batch
             .entries
             .iter()

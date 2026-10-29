@@ -32,7 +32,7 @@ fn stream_capture_decodes_exact_ids_and_rejects_unbounded_or_uncommitted_identit
     bad["stream"]["messages"][0]["phase"] = json!("streaming");
     assert!(matches!(decode(&bad), SubagentEvent::Malformed { .. }));
     bad = value.clone();
-    bad["stream"]["messages"][0]["text"] = json!("😀".repeat(251));
+    bad["stream"]["messages"][0]["text"] = json!("😀".repeat(MAX_CONTENT_BYTES / 4 + 1));
     assert!(matches!(decode(&bad), SubagentEvent::Malformed { .. }));
     bad = value.clone();
     bad["stream"]["messages"] = json!(vec![value["stream"]["messages"][0].clone(); 33]);
@@ -40,6 +40,23 @@ fn stream_capture_decodes_exact_ids_and_rejects_unbounded_or_uncommitted_identit
     bad = value.clone();
     bad["stream"]["sequence"] = json!(9_007_199_254_740_992_u64);
     assert!(matches!(decode(&bad), SubagentEvent::Malformed { .. }));
+    bad = value.clone();
+    bad["stream"]["messages"][0]["messageKey"] = json!("message");
+    assert!(
+        matches!(decode(&bad), SubagentEvent::Malformed { .. }),
+        "grouping needs an original offset"
+    );
+    bad["stream"]["messages"][0]["blockOffset"] = json!(0);
+    let mut duplicate = bad["stream"]["messages"][0].clone();
+    duplicate["key"] = json!("different-display-key");
+    bad["stream"]["messages"]
+        .as_array_mut()
+        .unwrap()
+        .push(duplicate);
+    assert!(
+        matches!(decode(&bad), SubagentEvent::Malformed { .. }),
+        "display keys cannot conceal duplicate message slots"
+    );
     let mut legacy = value;
     legacy.as_object_mut().unwrap().remove("stream");
     assert!(!matches!(decode(&legacy), SubagentEvent::Malformed { .. }));
@@ -513,7 +530,8 @@ fn structured_tool_identity_content_and_legacy_decode_with_bounded_evidence() {
     bad["stream"]["messages"][0]["toolCallId"] = json!("");
     assert!(matches!(decode(&bad), SubagentEvent::Malformed { .. }));
     bad = value.clone();
-    bad["stream"]["messages"][0]["content"] = json!([{"type":"text","text":"x".repeat(1001)}]);
+    bad["stream"]["messages"][0]["content"] =
+        json!([{"type":"text","text":"x".repeat(MAX_CONTENT_BYTES)}]);
     assert!(matches!(decode(&bad), SubagentEvent::Malformed { .. }));
     value["stream"]["messages"][0]
         .as_object_mut()
@@ -524,4 +542,125 @@ fn structured_tool_identity_content_and_legacy_decode_with_bounded_evidence() {
         .unwrap()
         .remove("content");
     assert!(!matches!(decode(&value), SubagentEvent::Malformed { .. }));
+}
+
+#[test]
+fn long_detail_keeps_structured_content_and_does_not_expand_inventory_budget() {
+    let value = json!({"kind": OBSERVATION_INSPECTION_KIND, "version":1,"requestId":"inspect",
+        "target":{"epoch":"epoch","ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"run","nodeId":"node"},
+        "revision":1,"messages":[],"fields":{"task":"absent","transcript":"available","output":"absent"},
+        "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false},
+        "stream":{"attempt":"attempt","sequence":1,"sessionId":"child","messages":[
+          {"key":"message:1","blockOffset":1,"role":"assistant","kind":"text","text":"文".repeat(24000),"phase":"streaming",
+           "content":[{"type":"thinking","thinking":"文".repeat(24000)}]}]}});
+    let source = value.to_string();
+    assert!(source.len() > MAX_INSPECTION_BYTES);
+    let SubagentEvent::Observation(ObservationEvent::Inspection(Some(inspection))) = decode_widget(&json!({
+        "widgetKey":OBSERVATION_INSPECT_WIDGET_KEY,"widgetLines":[format!("{OBSERVATION_INSPECT_WIDGET_PREFIX}{source}")]
+    })).unwrap() else { panic!("long structured observation must decode"); };
+    assert_eq!(
+        inspection.reply.stream.as_ref().unwrap().messages[0].block_offset,
+        Some(1)
+    );
+    assert_eq!(inspection.source, source);
+    assert!(matches!(
+        decode_widget(&json!({"widgetKey":OBSERVATION_WIDGET_KEY,
+        "widgetLines":[format!("{OBSERVATION_WIDGET_PREFIX}{source}")]})),
+        Some(SubagentEvent::Malformed { .. })
+    ));
+}
+
+#[test]
+fn native_companion_mode_is_explicitly_supported_without_claiming_full_inventory() {
+    let mut value = fixture();
+    value["inventoryMode"] = json!("native-tree-companion");
+    let SubagentEvent::Observation(ObservationEvent::Snapshot(Some(snapshot))) = frame(&value)
+    else {
+        panic!("native companion must decode");
+    };
+    assert!(!snapshot.coverage.complete);
+    assert_eq!(
+        snapshot.inventory_mode.as_deref(),
+        Some("native-tree-companion")
+    );
+    value["inventoryMode"] = json!("guess-a-tree");
+    assert!(matches!(frame(&value), SubagentEvent::Malformed { .. }));
+}
+
+#[test]
+fn original_child_envelopes_are_bounded_correlated_and_backward_compatible() {
+    let mut value = json!({"kind":OBSERVATION_INSPECTION_KIND,"version":1,"requestId":"inspect",
+    "target":{"epoch":"epoch","ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"run","nodeId":"node"},
+    "revision":1,"messages":[],"fields":{"task":"absent","transcript":"available","output":"absent"},
+    "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false},
+    "stream":{"attempt":"attempt","sequence":1,"sessionId":"child","messages":[
+        {"key":"tool","role":"toolResult","kind":"toolResult","toolCallId":"actual","name":"read","text":"output","phase":"complete",
+         "rawMessage":{"role":"toolResult","toolCallId":"actual","toolName":"read","content":[{"type":"text","text":"output"}],"details":{"keep":true},"durationMs":1200}}
+    ]}});
+    let decode = |value: &Value| {
+        decode_widget(&json!({"widgetKey":OBSERVATION_INSPECT_WIDGET_KEY,"widgetLines":[format!("{OBSERVATION_INSPECT_WIDGET_PREFIX}{value}")]})).unwrap()
+    };
+    let SubagentEvent::Observation(ObservationEvent::Inspection(Some(detail))) = decode(&value)
+    else {
+        panic!("original envelope")
+    };
+    assert_eq!(
+        detail.reply.stream.as_ref().unwrap().messages[0]
+            .raw_message
+            .as_ref()
+            .unwrap()["details"]["keep"],
+        true
+    );
+    value["stream"]["messages"][0]["rawMessage"]["role"] = json!("assistant");
+    assert!(matches!(decode(&value), SubagentEvent::Malformed { .. }));
+    value["stream"]["messages"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("rawMessage");
+    value["stream"]["messages"][0]["toolEvent"] = json!({"type":"tool_execution_update","toolCallId":"actual","toolName":"read","partialResult":{"content":[{"type":"text","text":"partial"}],"details":{"keep":true}}});
+    assert!(
+        matches!(decode(&value), SubagentEvent::Malformed { .. }),
+        "progress event cannot claim completion"
+    );
+    value["stream"]["messages"][0]["phase"] = json!("streaming");
+    assert!(!matches!(decode(&value), SubagentEvent::Malformed { .. }));
+    value["stream"]["messages"][0]["rawMessage"] =
+        json!({"role":"toolResult","toolCallId":"actual","content":[]});
+    assert!(
+        matches!(decode(&value), SubagentEvent::Malformed { .. }),
+        "one projection cannot carry two contradictory originals"
+    );
+    value["stream"]["messages"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("rawMessage");
+    value["stream"]["messages"][0]["toolEvent"]["toolCallId"] = json!("foreign");
+    assert!(matches!(decode(&value), SubagentEvent::Malformed { .. }));
+    value["stream"]["messages"][0]["toolEvent"]["toolCallId"] = json!("actual");
+    value["stream"]["messages"][0]["toolEvent"]["isError"] = json!(true);
+    assert!(
+        matches!(decode(&value), SubagentEvent::Malformed { .. }),
+        "outer success cannot contradict original failure"
+    );
+    value["stream"]["messages"][0]["isError"] = json!(true);
+    value["stream"]["messages"][0]["content"] = json!([{"type":"text","text":"wrong payload"}]);
+    assert!(
+        matches!(decode(&value), SubagentEvent::Malformed { .. }),
+        "outer content cannot contradict original output"
+    );
+    value["stream"]["messages"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("content");
+    value["stream"]["messages"][0]["toolEvent"]["partialResult"]["huge"] =
+        json!("x".repeat(MAX_CONTENT_BYTES));
+    assert!(matches!(decode(&value), SubagentEvent::Malformed { .. }));
+    value["stream"]["messages"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("toolEvent");
+    assert!(
+        !matches!(decode(&value), SubagentEvent::Malformed { .. }),
+        "older bounded producers still decode"
+    );
 }

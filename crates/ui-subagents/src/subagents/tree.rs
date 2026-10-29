@@ -170,7 +170,10 @@ impl SubagentsSurface {
         }
         let target = row.clone();
         let elapsed = row.elapsed.map(|duration| {
-            if duration.as_secs() < 3600 {
+            if duration < std::time::Duration::from_secs(1) {
+                // Sub-second runs keep their milliseconds instead of reading `0:00`.
+                minipi_ui_message::work_time::duration_text(duration)
+            } else if duration.as_secs() < 3600 {
                 format!("{}:{:02}", duration.as_secs() / 60, duration.as_secs() % 60)
             } else {
                 minipi_ui_message::work_time::duration_text(duration)

@@ -5,10 +5,12 @@
 This records the locally implemented all-run observation boundary. Full runner,
 adverse lifecycle and native desktop acceptance remain open in
 [10-12-all-subagent-tracking](../../evidence/archive/2026-10/10-12-all-subagent-tracking/research/implementation-progress.md).
-The current event-monitoring implementation targets the repository's guarded
-`pi-subagents 0.81.0` full-tree/history patch plus monitoring patch. The earlier
-`0.77.0-minipi-observer.2` fork is historical evidence, not the current adoption
-target. Neither an unchanged published package nor an already-running Pi process
+The current adoption target is stock `pi-subagents 0.83.1` plus the guarded
+observation-only adapter `scripts/patch-pi-subagents-monitoring-current.mjs`.
+Keep the current producer version: do not downgrade to apply the historical
+`0.81.0` full-tree/history patch. The old `0.81.0` adapter and
+`0.77.0-minipi-observer.2` fork remain compatibility evidence, not current adoption
+targets. Neither an unchanged published package nor an already-running Pi process
 has the new monitoring capability merely because MiniPi was rebuilt.
 
 ## Owners and data flow
@@ -136,8 +138,11 @@ registered liveness controls process retention, including hidden work.
 
 ## Bounds and field evidence
 
-Producer display caps are 50 roots, 1,024 nodes, depth 16 and 60 KiB JSON. Native
-frames are capped at 64 KiB; identity/epoch fields and counters are validated.
+Producer inventory caps are 50 roots, 1,024 nodes, depth 16 and 60 KiB JSON.
+Inventory/control widgets retain their 64 KiB native cap. Only exact observation
+inspection widgets have a 1 MiB cap (producer budget 1,000 KiB, leaving bridge
+metadata headroom); legacy inspection bounds are unchanged. Identity/epoch fields
+and counters are validated.
 Counter values stay in the JavaScript safe-integer range; presentation additions
 use saturation rather than trusting incoming omission sums.
 Optional timestamps are nonnegative safe-integer milliseconds. Filesystem
@@ -153,10 +158,19 @@ to be a delegated task. Raw live Copy uses the exact received widget JSON.
 The monitoring companion retains at most 50 runs, 128 captures per run and 32
 live message projections per capture. Each projection has a producer key, role,
 text/toolCall/toolResult kind and streaming/complete phase; text is a bounded
-1,000-byte UTF-8 prefix. `stream` carries the exact attempt, sessionId and
-monotonic sequence, optional advisory `committedThrough`, and absolute messages.
-Detached transport is an explicitly registered capability-bearing file, capped
-at 48 KiB; detail JSON stays within 60 KiB. Register its native directory watcher
+128 KiB UTF-8 prefix. Structured content has the same per-projection serialized
+budget. `stream` carries the exact attempt, sessionId and monotonic sequence,
+optional advisory `committedThrough`, and absolute messages. An optional
+`blockOffset` is the original block position assigned by the producer, never
+inferred from the display key. Optional `messageKey` identifies the actual
+producer message slot, allowing adjacent structured blocks to rejoin one message
+(including a user text/image bubble). Old producers remain per-projection; the
+consumer never recovers grouping by parsing key strings. Detached transport is an explicitly registered
+capability-bearing file, capped at 2 MiB. Live capture retention is additionally
+bounded to 768 KiB per child and 8 MiB per owner; oldest projections yield to
+recent content with explicit omission counts. Detached runners share a file-sized
+retention budget. Detail budgeting drops duplicate compatibility messages first,
+then history entries, then oldest live projections without mutating the capture. Register its native directory watcher
 before the initial read; filter to the registered filename, survive atomic
 replacement and reject symlinks, replaced directories, foreign grants, regressed
 or reused sequences and overbound data. Capacity failure is observable.
@@ -179,6 +193,21 @@ messages could duplicate unidentified live projections, retain the previous
 coherent canonical batch until actual commit IDs reconcile them. Live evidence
 and manual Refresh remain readable; a broken commit adapter can delay canonical
 adoption. Temporary rows never become canonical history records.
+
+Main and child conversations use the same borrowed `TranscriptRead` and row
+renderer. Observed messages enter its producer-keyed `LiveMessage` tail rather
+than being inserted into the canonical timeline. Canonical and live revisions
+are separate: token-only changes neither validate/replay history nor invalidate
+committed source formatting. A confirmed record ID plus an original block offset
+may transfer a live disclosure key to its committed row. Equal text, tool names
+or advisory cursors never authorize that transfer. Old producers without block
+offsets still render, but do not gain guessed disclosure handoffs.
+
+This is event-driven absolute observation using the existing inspect reader,
+not a new push subscription protocol or hot-installed Panel plugin. Closing a
+Panel continues to withdraw only its reader. Native history capture may still
+read/validate the complete file on invalidation; eliminating that Backend I/O is
+separate from the token-only UI replay optimization.
 
 Canonical child execution receipts may arrive after a composite workflow receipt.
 Preserve identity and prefer execution-owned references; retain at most two
@@ -407,10 +436,11 @@ parent queues remain controlled by their original owner.
 
 ### 1. Scope / trigger
 
-The selected tree row's lower inspector shows Task only. Transcript, Output and
-Raw data are no longer tabs. Its supporting metadata may show the exact child's
-recorded model/provider, thinking level and latest request context tokens when
-validated active-ancestry history supplies them. Missing evidence stays omitted;
+The selected tree row's lower inspector shows a fixed child-facts block, not the
+delegated task prompt or a prompt expansion control. Transcript, Output and Raw
+remain without tabs. Model, provider, recorded thinking level and latest request
+context tokens keep stable labelled rows; validated active-ancestry history
+supplies their values. Missing values display the localized unavailable state;
 parent settings never supply child defaults. Context uses the main session's
 usage projection (prompt input plus cache reads/writes, total-token fallback),
 not a measurement of the currently assembled prompt. Compute these facts when
@@ -440,8 +470,10 @@ task/output separately; never fabricate messages from final output or delivery
 receipts. Field errors remain visible; ordinary history-limit and truncation
 notices are omitted from the child window. During a correlated refresh, retain
 the last reply until the new reply arrives, including unrelated resource
-notifications between the two. The inspector keeps both its task and settled
-empty state in place; only first loading inserts loading text. Descendant running
+notifications between the two. The inspector retains its facts during refresh;
+only first loading inserts loading text. Prompt length does not alter inspector
+height. Explicit Copy still returns the authored task evidence without inserting
+that text into the inspector. Descendant running
 steps use the same stable, freshness-gated animation as tree rows and honor
 reduced motion; disconnected/last-known facts do not animate.
 
@@ -466,8 +498,9 @@ SessionPanel or start a replacement runtime to make a child view look active.
 
 `ui-subagents/tests/subagent_stream.rs` uses normal-library production
 rendering under stock Root: pointer/keyboard source Copy, tool attribution and
-history-to-message refresh. Subagents surface tests cover Task-only inspectors,
-source Copy, real text selection, scroll and rehosting. The model regression
+history-to-message refresh. Subagents surface tests cover fixed child-facts
+inspectors without prompt/disclosure, localized unavailable values, original task
+Copy, narrow/zoom geometry, refresh and retained rehosting. The model regression
 checks structured-message Copy precedence and literal fallback. App UI
 `rework_agent_real_open_event_keeps_label_and_updates_same_surface` covers the
 labelled Open conversation button and exact Dock reuse. Existing close/steering
@@ -541,9 +574,83 @@ bridge changes. Applying this patch does not restart or terminate user sessions.
 Verification imports the shipped projection and renderer exports, resolving SDK
 peers from the installed coding-agent package when plain Node cannot find them.
 
-## Event-monitoring adoption and acceptance limits
+## Current producer adoption (0.83.1)
 
-Apply the reviewed layers to an explicitly selected compatible package directory:
+Keep the installed current producer. The shared Node launch passes the app-owned
+`subagents_preload.mjs` through `node --import` before the SDK discovers configured
+extensions. Its synchronous module hook validates the stock version, eleven
+source/bundle hashes and observer bytes, then applies the same observation adapter
+in memory. It preserves original module URLs and all unrelated extensions;
+installed producer bytes, package version and settings remain unchanged. Unknown
+releases or modified files are not transformed and report unsupported monitoring.
+
+The optional standalone installer is for controlled copies, not a production
+startup prerequisite:
+
+```sh
+node scripts/patch-pi-subagents-monitoring-current.mjs <pi-subagents-0.83.1-package-directory>
+```
+
+It never installs a package or rewrites its version. It validates the stock files
+and backups before writes; unknown releases or modified files refuse. Restore with the same script
+and `--restore`. An already patched module must be restored with its matching
+script/manifest before adopting a changed observer version. New package releases
+need their own compatibility review, not a relaxed version/hash guard.
+
+The adapter retains the current producer's launch/control/lifecycle/required-child
+extension features. Its native inventory remains bounded by stock caps (20 runs,
+8 children, depth 3, 32 KiB by default), with original omitted counters. It does
+not claim the old full-tree patch's unbounded inventory. Negotiation advertises
+`eventMonitoring.inventory="native-tree"` and
+`inventoryMode="native-tree-companion"`; the bridge requests ordinary status,
+not the historical full projection. Exact optional observation links yield to
+native inventory's byte budget; the companion never replaces uncaptured rows.
+
+The public required-child-extensions seam can inject a child extension, but does
+not provide execution-owned run/node/attempt identity. The current adapter adds
+capture at the actual child creation/subscription sites and exact message commit
+identity rather than joining sessions by labels or guessed paths. The live parent
+SessionManager registers its exact file-path-to-UUID mapping: producer ownership
+may be a session file path, whereas MiniPi observation targets always use the UUID.
+All capture, detached grants, inventory links and query ownership use that exact
+mapping; path basenames are never parsed. Inspector history contains an exact SDK
+session ID/file reference; Backend's existing verified reader hydrates the complete
+canonical file. Legacy inspections also publish a no-follow, trusted-root/header
+validated reference, preserving original tool blocks/model/usage for old runs.
+
+Capture publishes current child model/provider/thinking/context usage independently
+of history hydration. Its first *new* user event identifies the delegated task
+slot and, after commit, its actual entry ID. Those markers identify provenance,
+not visibility: the child conversation stream retains the initial delegated user
+message, inherited fork turns and later steering exactly like the main stream.
+Only the selected-task inspector omits the prompt in favour of fixed child facts.
+Fresh legacy history may mark its first user entry; unknown/fork context does not
+guess. Canonical handoff deduplicates messages by actual record ID, not by text.
+
+Detached runner argv explicitly loads the observer before its own peer preloader.
+Content-addressed private observer assets are retained under
+`~/.cache/minipi/subagent-observer` (or the explicit asset-root override), because
+runners can outlive the Desktop bridge lease. They are published atomically and
+validated before reuse; they are never deleted on parent close. Observation is
+not injected into unrelated Node tools through `NODE_OPTIONS`. Native jobs-changed drives
+inventory invalidation without adding a monitoring sampler or replacing the
+producer's own lifecycle maintenance.
+
+`node --test scripts/patch-pi-subagents-monitoring-current.test.mjs` tests a copy of
+the current installed package (override `PI_SUBAGENTS_CURRENT_ROOT` if needed),
+including source/bundle RPC, foreground capture, actual SDK commit identity,
+background child capture, native inventory preservation and guarded restore. It
+asserts the original package files and version remain unchanged. These scripted
+fixtures are not real-model desktop acceptance. `scripts/subagents-startup.test.mjs`
+additionally exercises the real SDK resource/extension loader against an unchanged
+stock package, plus actual runner argv/env construction, durable observer assets
+and exact owner mapping. Start a fresh Pi runtime from the rebuilt MiniPi;
+existing processes cannot be hot-upgraded.
+
+## Historical 0.81.0 adoption and acceptance limits
+
+The following commands are for historical compatible test copies only, not a
+reason to downgrade the current installed producer:
 
 ```sh
 node scripts/patch-pi-subagents-full-tree.mjs <pi-subagents-package-directory>
@@ -577,14 +684,35 @@ execution-owned liveness maintenance remains separate and does not provide a
 monitoring polling fallback. Independent final review, original-root merge and
 real runtime/desktop adoption acceptance remain separate gates.
 
+### Original child message and tool-event parity
+
+Optional `rawMessage` carries a bounded original Pi message envelope (or its
+producer-declared block slice). Optional `toolEvent` instead carries the actual
+`tool_execution_update` or `tool_execution_end` envelope. They are mutually
+exclusive, remain within the per-projection byte budget, and must agree with
+outer role/tool ID/phase/content/error evidence. Contradictory or overbound
+envelopes fail admission; absent originals preserve old bounded compatibility.
+
+The child adapter normalizes actual messages with the same Pi normalizer as main
+sessions and applies actual tool events through `decode_record` / `From<PiEvent>`.
+Tool progress belongs to the invocation's activity rather than a synthetic result
+row. End/result metadata, details, errors, unknown fields and top-level execution
+duration survive; canonical message commits replace temporary tool evidence.
+Legacy synthesized routing fields are not independent source metadata. Real
+unrepresented metadata remains inspectable: global Source hiding is forbidden.
+Adjacent block grouping never discards available originals because a neighbouring
+bounded block lacks one. Updating this capture module requires explicit guarded
+adoption and a fresh Pi runtime, not just rebuilding the UI.
+
 ### Structured live tool evidence compatibility
 
 The monitoring companion's optional `eventMonitoring.toolIdentity: 1` capability
 adds `toolCallId` and `content` to live projections and compatibility messages.
 IDs are copied only from the original tool-call block or tool-result event;
 projection keys and canonical record IDs are not tool identities. `content`
-retains Pi block semantics (including thinking), with a 1,000-byte serialized
-bound per projection. Oversized structured content is omitted with a visible
+retains Pi block semantics (including thinking), with a 128 KiB serialized
+bound per projection. Optional `contentBytes` and `detailBytes` capability fields
+advertise the expanded limits; older bounded producers remain readable. Oversized structured content is omitted with a visible
 transcript field error; bounded text and canonical file history remain separate
 sources. Optional `phase` on compatibility messages preserves streaming progress
 without treating partial tool output as successful completion. Legacy producers

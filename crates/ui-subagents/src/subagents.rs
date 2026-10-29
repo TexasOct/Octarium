@@ -5,11 +5,9 @@ use gpui_kit::{
     Animation, AnimationExt as _, App, AppContext as _, Bounds, Context, Entity, FocusHandle,
     Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle,
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
-    TestSupportExt as _, Transformation, Window,
-    base::SelectableText,
-    canvas,
+    TestSupportExt as _, Transformation, Window, canvas,
     component::{
-        Disableable as _, Icon, IconName, StyledExt as _,
+        Icon, IconName, StyledExt as _,
         button::{ButtonCustomVariant, ButtonVariants as _},
     },
     div, fill, linear, percentage, point,
@@ -79,7 +77,6 @@ pub struct SubagentsSurface {
     focus: FocusHandle,
     scroll: ScrollHandle,
     detail_scroll: ScrollHandle,
-    task_expanded: bool,
     pub(crate) full_tree: bool,
     child_transcript: Entity<crate::stream::canonical::ChildTranscript>,
     i18n: I18n,
@@ -209,7 +206,6 @@ impl SubagentsSurface {
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             detail_scroll: ScrollHandle::new(),
-            task_expanded: false,
             full_tree: false,
             child_transcript: cx.new(crate::stream::canonical::ChildTranscript::new),
             i18n: I18n::new(locale),
@@ -549,10 +545,35 @@ impl SubagentsSurface {
     /// current inspections. Both depend only on adopted observations, so the
     /// child conversation no longer rebuilds them on every rendered frame.
     fn refresh_child_evidence(&mut self) {
+        if self.reply.is_none() && self.observed_reply.is_none() {
+            self.child_observables = model::ChildObservables::default();
+        }
         self.child_evidence = crate::stream::ChildEvidenceCache::derive(
             self.observed_reply.as_ref(),
             self.reply.as_ref(),
         );
+        if let Some(metadata) = self
+            .observed_reply
+            .as_ref()
+            .and_then(|reply| reply.reply.stream.as_ref())
+            .and_then(|stream| stream.metadata.as_ref())
+        {
+            self.child_observables.model = metadata
+                .model
+                .clone()
+                .or(self.child_observables.model.take());
+            self.child_observables.provider = metadata
+                .provider
+                .clone()
+                .or(self.child_observables.provider.take());
+            self.child_observables.thinking = metadata
+                .thinking
+                .clone()
+                .or(self.child_observables.thinking.take());
+            self.child_observables.context_tokens = metadata
+                .context_tokens
+                .or(self.child_observables.context_tokens);
+        }
     }
 
     fn inspect(&mut self, row: Row, cx: &mut Context<Self>) {
@@ -575,7 +596,6 @@ impl SubagentsSurface {
         });
         self.selected = Some(row.clone());
         if !preserve {
-            self.task_expanded = false;
             self.replace_reply(None);
             self.set_observed_reply(None);
         }

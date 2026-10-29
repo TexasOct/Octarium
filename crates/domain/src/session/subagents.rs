@@ -179,6 +179,12 @@ pub enum InspectionMessageKind {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InspectionMessage {
+    /// Original bounded message envelope, when supplied by the capture owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_message: Option<serde_json::Value>,
+    /// Original tool progress/end event; never a committed message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_event: Option<serde_json::Value>,
     /// Actual producer tool identity, never a presentation key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_call_id: Option<String>,
@@ -222,6 +228,9 @@ pub struct ChildSessionHistory {
     pub version: u32,
     pub session_id: Option<String>,
     pub leaf_id: Option<String>,
+    /// Exact delegated task entry from a fresh child; not guessed in fork history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_entry_id: Option<String>,
     pub entries: Vec<serde_json::Value>,
     pub truncated: ChildHistoryTruncated,
     pub error: Option<String>,

@@ -10,6 +10,14 @@ fn bridge_source_is_private_and_owned_until_the_last_process_lease() {
     assert!(extension.is_file());
     assert!(directory.join("liveness.ts").is_file());
     assert!(directory.join("subagents_bridge.ts").is_file());
+    assert!(bridge.preload().is_file());
+    assert!(directory.join("pi-subagents-monitoring.mjs").is_file());
+    assert!(
+        directory
+            .join("pi-subagents-monitoring-current.patch.json")
+            .is_file()
+    );
+    let preload = bridge.preload();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
@@ -25,7 +33,9 @@ fn bridge_source_is_private_and_owned_until_the_last_process_lease() {
     let process_lease = Arc::clone(&bridge);
     drop(bridge);
     assert!(extension.is_file());
+    assert!(preload.is_file());
     drop(process_lease);
     assert!(!extension.exists());
+    assert!(!preload.exists());
     assert!(!directory.exists());
 }

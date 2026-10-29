@@ -20,7 +20,7 @@ module for generic panel registration.
 | --- | --- | --- |
 | Retained per-session surface | [subagents.rs](src/subagents.rs): observes the session resource, correlates selected inspection/reply, retains child transcript and exposes exact open-agent callbacks | [Observation ownership and admission](../../docs/spec/sessions/subagent-observation-contract.md#owners-and-data-flow) |
 | Tree and display model | [subagents/tree.rs](src/subagents/tree.rs), [subagents/model.rs](src/subagents/model.rs): legacy/observed rows, nesting, labels, identity projection and source Copy choices | [Wire identity](../../docs/spec/sessions/subagent-observation-contract.md#wire-identity-and-compatibility), [retained rows](../../docs/spec/ui/ui-module-guidelines.md#retained-subagents-rows-and-material-3-preview) |
-| Task inspector | [subagents/details.rs](src/subagents/details.rs): retained Task/empty state during refresh, freshness-gated step motion, recorded child model/provider/thinking/context metadata, Refresh/Copy and exact Open conversation action | [Simplified inspector](../../docs/spec/sessions/subagent-observation-contract.md#scenario-simplified-inspector-and-child-conversation) |
+| Task inspector | [subagents/details.rs](src/subagents/details.rs): fixed child model/provider/thinking/context rows with unavailable values, no prompt preview/expansion, retained refresh facts, freshness-gated step motion, Refresh/original-task Copy and exact Open conversation action | [Simplified inspector](../../docs/spec/sessions/subagent-observation-contract.md#scenario-simplified-inspector-and-child-conversation) |
 | Child control and view lifetime | [subagents/control.rs](src/subagents/control.rs): independent editor, exact steering request, producer receipt/uncertainty, read polling, activation and child body/toolbar | [Exact Agent Dock control](../../docs/spec/sessions/subagent-observation-contract.md#scenario-workspace-browser-and-exact-agent-dock-control) |
 | Workspace browser | [browser.rs](src/browser.rs): retained selector/scope/scroll, source observations, aggregate groups and a toolbar shared across placements | [Browser scenario](../../docs/spec/sessions/subagent-observation-contract.md#scenario-workspace-browser-and-exact-agent-dock-control) |
 | Dock presentation | [panel.rs](src/panel.rs): `SubagentDockPanel` and `WorkspaceBrowserPanel`, card composition, active/read withdrawal and retained-surface payload validation | [Dock controls](../../docs/spec/sessions/session-stream-controls-contract.md#dock-closure), [Dock snapshot](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
@@ -55,6 +55,22 @@ projection, the bounded producer messages and all revision keys once when an
 inspection is adopted (`set_observed_reply`/`replace_reply`), so rendering a
 frame no longer re-clones live messages or re-hashes the history.
 
+Canonical and live revisions are separate. `ChildTranscript` replays history only
+when the canonical revision changes; observed messages enter the shared
+`TranscriptRead::with_live_messages` tail instead of canonical timeline entries.
+Producer keys retain live disclosure identity; actual commit IDs plus original
+block offsets authorize handoff to committed rows. No text/name matching or
+runtime ownership is introduced. Legacy bounded messages and literal fallback
+retain their existing evidence semantics. Optional original message/tool-event
+envelopes use the main Pi normalizer and tool-event adapter; real result metadata
+and duration survive while legacy synthesized routing fields do not create extra
+Source sections. Running output updates the actual invocation activity, not a
+second result message. Current child runtime metadata supplements validated
+history before hydration; it never inherits the parent's model. The child stream
+preserves all visible user messages, including the initial delegated task,
+inherited turns and later steering. Prompt omission applies only to the fixed
+facts inspector, never to the conversation stream.
+
 The browser receives `ConversationSource` values from
 [app hosting/subagents.rs](../ui-app/src/hosting/subagents.rs), whose
 `sources()` currently combines eligible captures and retained open session IDs.
@@ -80,16 +96,16 @@ main-session owner and [domain](../domain/README.md) for neutral agent/tab ident
 Scope the [root README](../../README.md) commands to the changed branch:
 
 ```sh
-cargo check -p minipi-ui-subagents --all-targets --locked --offline -j1
-cargo test -p minipi-ui-subagents --all-targets --locked --offline -j1 -- --test-threads=1
-cargo test -p minipi-ui-subagents --test subagent_stream --locked --offline -j1 -- --test-threads=1
+cargo check -p minipi-ui-subagents --all-targets --locked --offline
+cargo test -p minipi-ui-subagents --all-targets --locked --offline -- --test-threads=1
+cargo test -p minipi-ui-subagents --test subagent_stream --locked --offline -- --test-threads=1
 ```
 
 Application integration, backend admission and producer fixtures need their own
 scoped checks. The [subagent contract](../../docs/spec/sessions/subagent-observation-contract.md#verification-boundaries)
 keeps runner, adverse-lifecycle and native desktop acceptance separate from
 virtual-window results. Producer patch compatibility is routed through its
-[0.81.0 section](../../docs/spec/sessions/subagent-observation-contract.md#desktop-full-async-status-compatibility-pi-subagents-0810);
+[current 0.83.1 section](../../docs/spec/sessions/subagent-observation-contract.md#current-producer-adoption-0831);
 a patch on disk does not update an already-running Pi process.
 
 The [child Stream plan](../../docs/plans/10-16-subagent-stream-window/prd.md) is active.

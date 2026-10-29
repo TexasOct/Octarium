@@ -89,7 +89,7 @@ fn complete_tree_toggle_preserves_leaf_count_and_returns_to_task_view(cx: &mut T
 }
 
 #[gpui_kit::test]
-fn inspector_refresh_keeps_task_and_empty_state_geometry(cx: &mut TestAppContext) {
+fn inspector_refresh_keeps_fixed_facts_geometry(cx: &mut TestAppContext) {
     let (surface, mut source, requests, cx) = setup(cx);
     surface.update(cx, |surface, cx| {
         surface.set_origin_title("UI 重构".into(), cx)
@@ -116,12 +116,9 @@ fn inspector_refresh_keeps_task_and_empty_state_geometry(cx: &mut TestAppContext
                 window.try_find("sa-detail-loading").is_none(),
                 "retained detail must not re-enter initial loading"
             );
-            if task.is_none() {
-                assert!(
-                    window.find("sa-detail-empty").visible(),
-                    "settled empty text must remain visible"
-                );
-            }
+            assert!(window.try_find("sa-detail-source").is_none());
+            assert!(window.try_find("sa-detail-empty").is_none());
+            assert!(window.find("sa-detail-subagents-detail-model").visible());
             assert_eq!(
                 window
                     .find("sa-detail-subagents-detail-source")
@@ -373,12 +370,56 @@ fn preview_task_cards_show_real_duration_origin_and_child_model_without_fake_rol
     draw(cx);
     cx.update(|window, _| {
         for id in ["model", "provider", "thinking", "context"] {
-            assert!(
+            assert_eq!(
                 window
-                    .try_find(format!("sa-detail-subagents-detail-{id}"))
-                    .is_none(),
+                    .find(format!("sa-detail-value-subagents-detail-{id}"))
+                    .label(),
+                Some("不可用"),
                 "another child's facts must not leak"
             );
         }
     });
+}
+
+#[gpui_kit::test]
+fn selected_task_shows_fixed_facts_instead_of_the_prompt(cx: &mut TestAppContext) {
+    let (surface, mut source, requests, cx) = setup(cx);
+    cx.update(|window, cx| window.click("sa-node-/3:one", cx));
+    draw(cx);
+    let request = requests.borrow()[0].clone();
+    emit(
+        &mut source,
+        reply(&request, &"very long delegated prompt ".repeat(100)),
+        cx,
+    );
+    cx.update(|window, _| {
+        assert!(
+            window.try_find("sa-detail-source").is_none(),
+            "selected task must not display its prompt"
+        );
+        assert!(
+            window.try_find("sa-task-disclosure").is_none(),
+            "prompt expansion is no longer an inspector action"
+        );
+        for field in ["model", "provider", "thinking", "context"] {
+            assert!(
+                window
+                    .find(format!("sa-detail-subagents-detail-{field}"))
+                    .visible(),
+                "fixed fact {field} is always present"
+            );
+            assert_eq!(
+                window
+                    .find(format!("sa-detail-value-subagents-detail-{field}"))
+                    .label(),
+                Some("Unavailable")
+            );
+        }
+    });
+    assert!(
+        surface.read_with(cx, |surface, _| surface
+            .source(super::super::DetailTab::Task)
+            .is_some()),
+        "raw evidence remains available for explicit Copy"
+    );
 }
