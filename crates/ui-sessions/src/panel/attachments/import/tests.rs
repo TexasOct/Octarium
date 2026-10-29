@@ -1,5 +1,8 @@
 use std::{
-    sync::{Barrier, atomic::AtomicUsize},
+    sync::{
+        Barrier,
+        atomic::{AtomicUsize, Ordering},
+    },
     task::{Context as TaskContext, Wake},
 };
 
@@ -88,7 +91,7 @@ fn cancelling_a_running_import_does_not_release_its_worker_permit_early() {
         assert!(cancellation.is_cancelled());
     });
     entered.wait();
-    signal.0.store(true, Ordering::Release);
+    signal.cancel();
     let mut next = pool.acquire();
     assert!(
         poll(&mut next).is_pending(),

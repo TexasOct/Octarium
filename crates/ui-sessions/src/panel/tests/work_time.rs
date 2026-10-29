@@ -71,7 +71,7 @@ fn work_footer_is_a_stream_item_and_completed_time_precedes_the_next_user(cx: &m
     cx.update(|window, _| {
         let stream = window.within("session-conversation-list-viewport");
         let completed = stream.find("session-work-duration");
-        assert_eq!(completed.label(), Some("Worked for 17s"));
+        assert_eq!(completed.label(), Some("Worked for 17.0s"));
         assert!(completed.bounds().bottom() <= stream.find("session-user-bubble").bounds().top());
         assert!(window.try_find("session-working-time").is_none());
     });
@@ -114,7 +114,7 @@ fn settled_work_time_does_not_restart_for_late_notifications(cx: &mut TestAppCon
             assert!(window.try_find("session-working-time").is_none());
             assert_eq!(
                 window.find("session-work-duration").label(),
-                Some("Worked for 23s")
+                Some("Worked for 23.0s")
             );
         });
         assert_eq!(
@@ -193,7 +193,7 @@ fn work_time_pause_keeps_tool_pairing_and_its_record_outside_the_action_chain(
     cx.update(|window, _| {
         assert_eq!(
             window.find("session-work-duration").label(),
-            Some("Worked for 2s")
+            Some("Worked for 2.0s")
         )
     });
 }
@@ -205,19 +205,22 @@ fn draw(panel: &Entity<SessionPanel>, cx: &mut VisualTestContext) {
 }
 
 #[test]
-fn compact_work_time_keeps_seconds_and_expands_to_minutes_and_hours() {
-    for (seconds, text) in [
-        (0, "0s"),
-        (59, "59s"),
-        (60, "1m 0s"),
-        (1742, "29m 2s"),
-        (3600, "1h 0m 0s"),
-        (3661, "1h 1m 1s"),
+fn compact_work_time_keeps_millis_tenths_and_expands_to_whole_minutes_and_hours() {
+    for (elapsed, text) in [
+        (Duration::ZERO, "0ms"),
+        (Duration::from_micros(400), "0ms"),
+        (Duration::from_millis(4), "4ms"),
+        (Duration::from_millis(999), "999ms"),
+        (Duration::from_secs(1), "1.0s"),
+        (Duration::from_millis(1900), "1.9s"),
+        (Duration::from_millis(59_999), "59.9s"),
+        (Duration::from_secs(60), "1m 0s"),
+        (Duration::from_secs(61), "1m 1s"),
+        (Duration::from_secs(1742), "29m 2s"),
+        (Duration::from_secs(3600), "1h 0m 0s"),
+        (Duration::from_secs(3661), "1h 1m 1s"),
     ] {
-        assert_eq!(
-            crate::panel::work_time::duration_text(Duration::from_secs(seconds)),
-            text
-        );
+        assert_eq!(crate::panel::work_time::duration_text(elapsed), text);
     }
 }
 
@@ -243,7 +246,7 @@ fn work_time_start_replaces_legacy_placeholder_without_a_content_revision(cx: &m
         assert!(window.try_find("session-thinking-placeholder").is_none());
         assert_eq!(
             window.find("session-working-time").label(),
-            Some("Working for 0s")
+            Some("Working for 0ms")
         );
     });
 }
@@ -262,7 +265,7 @@ fn work_time_is_continuous_through_content_ticks_without_reformatting_and_reopen
     cx.update(|window, _| {
         assert_eq!(
             window.find("session-working-time").label(),
-            Some("Working for 0s")
+            Some("Working for 0ms")
         )
     });
     for blocks in [
@@ -287,7 +290,7 @@ fn work_time_is_continuous_through_content_ticks_without_reformatting_and_reopen
         cx.update(|window, _| {
             assert_eq!(
                 window.find("session-working-time").label(),
-                Some("Working for 0s")
+                Some("Working for 0ms")
             );
             assert!(window.try_find("session-thinking-placeholder").is_none());
             let footer = window.find("session-working-time").bounds();
@@ -321,7 +324,7 @@ fn work_time_is_continuous_through_content_ticks_without_reformatting_and_reopen
     cx.update(|window, _| {
         assert_eq!(
             window.find("session-working-time").label(),
-            Some("Working for 2s")
+            Some("Working for 2.0s")
         )
     });
     assert_eq!(
@@ -383,7 +386,7 @@ fn work_time_is_continuous_through_content_ticks_without_reformatting_and_reopen
     cx.update(|window, _| {
         assert_eq!(
             window.find("session-working-time").label(),
-            Some("正在工作 0s")
+            Some("正在工作 0ms")
         );
         assert_eq!(
             window.find("session-work-duration").label(),
@@ -459,7 +462,7 @@ fn stopped_partial_stream_keeps_its_duration_after_the_unfinished_content(cx: &m
     cx.update(|window, _| {
         assert_eq!(
             window.find("session-work-duration").label(),
-            Some("Worked for 7s")
+            Some("Worked for 7.0s")
         )
     });
 }
@@ -530,7 +533,7 @@ fn tool_row_observed_time_keeps_reserved_trailing_lane(cx: &mut TestAppContext) 
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
     cx.update(|window, _| {
-        assert_eq!(window.find("session-tool-elapsed").label(), Some("4s"));
+        assert_eq!(window.find("session-tool-elapsed").label(), Some("4.0s"));
         let lane = window.find("session-tool-time-lane").bounds();
         let header = window.find("session-detail-summary").bounds();
         let text = window.find("session-detail-text-column").bounds();
@@ -558,7 +561,7 @@ fn tool_row_observed_time_keeps_reserved_trailing_lane(cx: &mut TestAppContext) 
     cx.executor().advance_clock(Duration::from_secs(10));
     cx.run_until_parked();
     draw(&panel, cx);
-    cx.update(|window, _| assert_eq!(window.find("session-tool-elapsed").label(), Some("4s")));
+    cx.update(|window, _| assert_eq!(window.find("session-tool-elapsed").label(), Some("4.0s")));
     let tool = panel.read_with(cx, |p, _| {
         p.transcript.presentation.borrow().rows[0].key.disclosure()
     });

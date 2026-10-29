@@ -44,13 +44,13 @@ message content and runtime selection policy.
 The [root README](../../README.md) is command authority. Package-scoped forms:
 
 ```sh
-cargo check -p minipi-i18n --all-targets --locked --offline -j1
-cargo clippy -p minipi-i18n --all-targets --all-features --locked --offline -j1 -- -D warnings
-cargo test -p minipi-i18n --all-targets --locked --offline -j1 -- --test-threads=1
+cargo check -p minipi-i18n --all-targets --locked --offline
+cargo clippy -p minipi-i18n --all-targets --all-features --locked --offline -- -D warnings
+cargo test -p minipi-i18n --all-targets --locked --offline -- --test-threads=1
 ```
 
 The key contract's focused route is
-`cargo test -p minipi-i18n --lib catalog --locked --offline -j1 -- --test-threads=1`.
+`cargo test -p minipi-i18n --lib catalog --locked --offline -- --test-threads=1`.
 Use the root README for formatting and combined gates; offline checks need the
 locked dependency cache and require no GUI startup for this crate.
 

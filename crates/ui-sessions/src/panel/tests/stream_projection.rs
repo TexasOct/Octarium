@@ -78,6 +78,101 @@ fn recovered(p: &Presentation) -> String {
 }
 
 #[test]
+fn tagged_thinking_survives_real_wire_stream_end_and_saved_history() {
+    use crate::{
+        domain::{ConversationPhase, HistoryApplyMode},
+        pi::{
+            history::entry::decode_history_batch,
+            protocol::{DecodedRecord, decode_record},
+        },
+    };
+    let mut r = resource(vec![]);
+    let mut p = Presentation::default();
+    let apply_wire = |r: &mut SessionResource, raw| {
+        let DecodedRecord::Event(event) = decode_record(raw) else {
+            panic!("expected event")
+        };
+        r.apply_pi_event(*event);
+    };
+    apply_wire(
+        &mut r,
+        json!({"type":"message_start","message":{"role":"assistant","content":[]}}),
+    );
+    let mut text = String::new();
+    let mut thought_key = None;
+    for delta in ["<thi", "nking>**plan**\n\t详情", "</thin", "king>answer"] {
+        text.push_str(delta);
+        apply_wire(
+            &mut r,
+            json!({"type":"message_update","assistantMessageEvent":{
+            "type":"text_delta","contentIndex":0,"delta":delta}}),
+        );
+        p.update(&r, |_, _| true);
+        assert!(!recovered(&p).contains('<'));
+        if let Some(row) = p.rows.iter().find(|row| {
+            matches!(&row.body, DisplayBody::Information(info)
+            if info.kind == projection::InformationKind::Thinking)
+        }) {
+            assert_eq!(*thought_key.get_or_insert(row.key), row.key);
+        }
+    }
+    let raw =
+        json!({"role":"assistant","content":[{"type":"text","text":text}],"stopReason":"stop"});
+    apply_wire(&mut r, json!({"type":"message_end","message":raw}));
+    apply_wire(&mut r, json!({"type":"agent_settled"}));
+    p.update(&r, |_, _| true);
+    assert_eq!(r.conversation().phase, ConversationPhase::Settled);
+    assert_eq!(
+        p.rows
+            .iter()
+            .filter(|row| matches!(
+                &row.body,
+                DisplayBody::Prose { .. } | DisplayBody::Information(_)
+            ))
+            .count(),
+        2
+    );
+    assert_eq!(p.rows[0].key, thought_key.unwrap());
+    assert_eq!(recovered(&p), "**plan**\n\t详情\nanswer");
+    let keys: Vec<_> = p
+        .rows
+        .iter()
+        .filter(|row| {
+            matches!(
+                &row.body,
+                DisplayBody::Prose { .. } | DisplayBody::Information(_)
+            )
+        })
+        .map(|row| row.key)
+        .collect();
+    r.conversation_mut().apply_history_batch(
+        decode_history_batch(json!({"entries":[{
+        "type":"message","id":"tagged","message":raw}],"leafId":"tagged"})),
+        HistoryApplyMode::Full,
+    );
+    p.update(&r, |_, _| true);
+    assert_eq!(
+        p.rows
+            .iter()
+            .filter(|row| matches!(
+                &row.body,
+                DisplayBody::Prose { .. } | DisplayBody::Information(_)
+            ))
+            .map(|row| row.key)
+            .collect::<Vec<_>>(),
+        keys
+    );
+    let mut reopened = Presentation::default();
+    reopened.update(&r, |_, _| true);
+    assert_eq!(recovered(&reopened), recovered(&p));
+    let TimelineItem::HistoryMessage(message) = &r.conversation().timeline[0] else {
+        panic!("history")
+    };
+    assert_eq!(message.raw, raw);
+    assert_eq!(message.blocks, vec![ContentBlock::Text(text)]);
+}
+
+#[test]
 fn provider_error_is_visible_after_empty_thinking_and_history_reconciliation() {
     use crate::{
         domain::{ConversationPhase, HistoryApplyMode},
@@ -220,6 +315,7 @@ fn tool_activity_updates_headers_without_reformatting_history() {
         tool_name: "read".into(),
         result: json!({"content":[{"type":"text","text":"missing file"}]}),
         is_error: true,
+        execution_duration: None,
     });
     assert!(p.update(&r, |_, _| true));
     assert_eq!(state(&p), Some(ActivityState::Failed));

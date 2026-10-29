@@ -120,7 +120,7 @@ To add a message:
 3. Define typed fixtures for new variable names and semantic assertions for
    new formatting behavior.
 4. Use the enum variant at call sites.
-5. Run `cargo test -p minipi-i18n --lib catalog --locked --offline -j1 -- --test-threads=1`, then the full workspace gates in [Directory Structure](../architecture/directory-structure.md).
+5. Run `cargo test -p minipi-i18n --lib catalog --locked --offline -- --test-threads=1`, then the full workspace gates in [Directory Structure](../architecture/directory-structure.md).
 
 Removal deletes the declaration and both locale entries together. Rust checks
 remaining variant references; catalog tests check stale translation entries.

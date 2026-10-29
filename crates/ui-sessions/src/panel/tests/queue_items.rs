@@ -4,7 +4,10 @@ use super::{
     Cell, ConversationPhase, Rc, RefCell, RuntimeState, TestAppContext, activate, focus_composer,
     paint, setup, setup_source, visible_draft,
 };
-use crate::controller::{QueueAction, QueueCard, QueueTarget};
+use crate::{
+    controller::{QueueAction, QueueCard, QueueTarget},
+    panel::QueuedCompact,
+};
 
 #[gpui_kit::test]
 fn many_cards_scroll_without_displacing_editor_send_or_stop(cx: &mut TestAppContext) {
@@ -103,6 +106,31 @@ fn many_cards_scroll_without_displacing_editor_send_or_stop(cx: &mut TestAppCont
     paint(&panel, cx);
     cx.update(|window, cx| window.click("session-stop", cx));
     assert!(stopped.get());
+}
+
+#[gpui_kit::test]
+fn queued_compact_uses_a_regular_queue_row_and_delete_clears_the_intent(cx: &mut TestAppContext) {
+    let (_, panel, cx) = setup(cx, 0);
+    panel.update(cx, |panel, cx| {
+        panel.composer_state.queued_compact = Some(QueuedCompact {
+            display: "/compact focus on the API".into(),
+            instructions: Some("focus on the API".into()),
+        });
+        cx.notify();
+    });
+    activate(&panel, true, cx);
+    paint(&panel, cx);
+    cx.update(|window, cx| {
+        let row = window.find("session-queued-compact");
+        assert!(row.visible());
+        assert_eq!(row.label(), Some("/compact focus on the API"));
+        window.click(("session-queued-compact-delete", 0usize), cx);
+    });
+    paint(&panel, cx);
+    assert!(
+        panel.read_with(cx, |panel, _| panel.composer_state.queued_compact.is_none()),
+        "removing the waiting command must not dispatch or retain it"
+    );
 }
 
 #[gpui_kit::test]

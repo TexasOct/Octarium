@@ -122,7 +122,7 @@ fn pointer_search_keyboard_confirm_escape_preserve_draft(cx: &mut TestAppContext
             window.find("session-model-option-4-beta-same").label(),
             Some("beta / Renamed shared model (same)")
         );
-        assert!(panel.read(cx).model_open);
+        assert!(panel.read(cx).model_picker.read(cx).open());
     });
     cx.simulate_keystrokes("down enter");
     cx.run_until_parked();
@@ -148,7 +148,7 @@ fn pointer_search_keyboard_confirm_escape_preserve_draft(cx: &mut TestAppContext
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     paint(&panel, cx);
-    assert!(!panel.read_with(cx, |p, _| p.model_open));
+    assert!(!panel.read_with(cx, |p, cx| p.model_picker.read(cx).open()));
     assert_eq!(
         intents
             .borrow()
@@ -157,12 +157,12 @@ fn pointer_search_keyboard_confirm_escape_preserve_draft(cx: &mut TestAppContext
             .count(),
         1
     );
-    let trigger = panel.read_with(cx, |p, _| p.model_trigger_focus.clone());
+    let trigger = panel.read_with(cx, |p, cx| p.model_picker.read(cx).trigger_focus());
     cx.update(|w, _| assert!(trigger.is_focused(w), "Escape must focus model trigger"));
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     paint(&panel, cx);
-    assert!(panel.read_with(cx, |p, _| p.model_open));
+    assert!(panel.read_with(cx, |p, cx| p.model_picker.read(cx).open()));
     assert_eq!(
         submissions.get(),
         0,
@@ -226,7 +226,7 @@ fn pointer_confirmation_rechecks_settings_operation_and_targets_originating_pane
     );
     assert_eq!(visible_draft(&pa, cx), "A draft");
     assert_eq!(visible_draft(&pb, cx), "B draft");
-    if pa.read_with(cx, |p, _| p.model_open) {
+    if pa.read_with(cx, |p, cx| p.model_picker.read(cx).open()) {
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
     }
@@ -301,7 +301,7 @@ fn active_work_allows_model_and_thinking_pointer_and_keyboard_changes(cx: &mut T
                 id: "b".into()
             }))
         );
-        assert!(!panel.read_with(cx, |p, _| p.model_open));
+        assert!(!panel.read_with(cx, |p, cx| p.model_picker.read(cx).open()));
         assert_eq!(visible_draft(&panel, cx), "steer");
         cx.update(|w, cx| {
             assert!(
@@ -337,7 +337,7 @@ fn active_work_allows_model_and_thinking_pointer_and_keyboard_changes(cx: &mut T
         cx.update(|w, cx| w.click("session-thinking-level", cx));
         cx.run_until_parked();
         paint(&panel, cx);
-        cx.update(|w, cx| w.within("popup-menu").click(2usize, cx));
+        cx.update(|w, cx| w.click("session-thinking-option-max", cx));
         cx.run_until_parked();
         assert_eq!(
             intents.borrow().last(),
@@ -354,7 +354,7 @@ fn active_work_allows_model_and_thinking_pointer_and_keyboard_changes(cx: &mut T
             intents.borrow().last(),
             Some(SettingsIntent::Thinking(_))
         ));
-        assert!(!panel.read_with(cx, |p, _| p.thinking_open));
+        assert!(!panel.read_with(cx, |p, cx| p.thinking_picker.read(cx).open()));
         assert_eq!(visible_draft(&panel, cx), "steer");
         resource.read_with(cx, |r, _| {
             assert_eq!(r.drafts().prompt, "prompt");
@@ -403,8 +403,23 @@ fn checked_thinking_menu_pointer_and_keyboard_keep_input_focus(cx: &mut TestAppC
     cx.run_until_parked();
     paint(&panel, cx);
     cx.update(|w, cx| {
-        assert!(panel.read(cx).thinking_open);
-        w.within("popup-menu").click(2usize, cx);
+        assert!(panel.read(cx).thinking_picker.read(cx).open());
+        let popup = w.find("session-thinking-menu").bounds();
+        assert!(
+            popup.size.width <= gpui_kit::rems(11.).to_pixels(w.rem_size()),
+            "short level menu keeps its compact width: {popup:?}"
+        );
+        assert!(
+            popup.size.height < gpui_kit::rems(8.5).to_pixels(w.rem_size()),
+            "short level menu fits its three rows: {popup:?}"
+        );
+        let model = w.find("session-model-context").bounds();
+        let thinking = w.find("session-thinking-level").bounds();
+        assert!(
+            thinking.left() - model.right() <= gpui_kit::rems(1.5).to_pixels(w.rem_size()),
+            "model and thinking triggers stay adjacent: {model:?} {thinking:?}"
+        );
+        w.click("session-thinking-option-max", cx);
     });
     cx.run_until_parked();
     paint(&panel, cx);
@@ -426,13 +441,20 @@ fn checked_thinking_menu_pointer_and_keyboard_keep_input_focus(cx: &mut TestAppC
     assert_eq!(intents.borrow().len(), 1);
     assert!(visible_draft(&panel, cx).contains("retained"));
     cx.update(|window, cx| {
-        assert!(panel.read(cx).thinking_trigger_focus.is_focused(window));
-        assert!(!panel.read(cx).thinking_open);
+        assert!(
+            panel
+                .read(cx)
+                .thinking_picker
+                .read(cx)
+                .trigger_focus()
+                .is_focused(window)
+        );
+        assert!(!panel.read(cx).thinking_picker.read(cx).open());
     });
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     paint(&panel, cx);
-    assert!(panel.read_with(cx, |p, _| p.thinking_open));
+    assert!(panel.read_with(cx, |p, cx| p.thinking_picker.read(cx).open()));
     cx.simulate_keystrokes("down enter");
     cx.run_until_parked();
     paint(&panel, cx);
@@ -443,12 +465,12 @@ fn checked_thinking_menu_pointer_and_keyboard_keep_input_focus(cx: &mut TestAppC
     cx.update(|w, cx| w.click("session-thinking-level", cx));
     cx.run_until_parked();
     paint(&panel, cx);
-    assert!(panel.read_with(cx, |p, _| p.thinking_open));
+    assert!(panel.read_with(cx, |p, cx| p.thinking_picker.read(cx).open()));
     activate(&panel, false, cx);
     cx.run_until_parked();
     activate(&panel, true, cx);
     paint(&panel, cx);
-    assert!(!panel.read_with(cx, |p, _| p.thinking_open));
+    assert!(!panel.read_with(cx, |p, cx| p.thinking_picker.read(cx).open()));
     cx.update(|w, cx| w.click("session-thinking-level", cx));
     cx.run_until_parked();
     paint(&panel, cx);
@@ -461,7 +483,7 @@ fn checked_thinking_menu_pointer_and_keyboard_keep_input_focus(cx: &mut TestAppC
     });
     cx.run_until_parked();
     paint(&panel, cx);
-    assert!(!panel.read_with(cx, |p, _| p.thinking_open));
+    assert!(!panel.read_with(cx, |p, cx| p.thinking_picker.read(cx).open()));
     assert!(visible_draft(&panel, cx).contains("retained"));
     cx.update(|window, _| {
         assert_eq!(window.find("session-thinking-icon").label(), Some("思考中"));
@@ -519,7 +541,7 @@ fn outside_click_preserves_destination_focus_and_locale_keeps_list_and_draft(
     focus_composer(&pb, cx);
     cx.update(|w, cx| w.input("B", cx));
     paint(&pa, cx);
-    let list_id = pa.read_with(cx, |p, _| p.model_list.entity_id());
+    let list_id = pa.read_with(cx, |p, cx| p.model_picker.read(cx).list_entity_id());
     cx.update(|w, cx| w.within("ab-pane-a").click("session-model-context", cx));
     cx.run_until_parked();
     paint(&pa, cx);
@@ -532,7 +554,10 @@ fn outside_click_preserves_destination_focus_and_locale_keeps_list_and_draft(
     });
     cx.run_until_parked();
     paint(&pa, cx);
-    assert_eq!(list_id, pa.read_with(cx, |p, _| p.model_list.entity_id()));
+    assert_eq!(
+        list_id,
+        pa.read_with(cx, |p, cx| p.model_picker.read(cx).list_entity_id())
+    );
     assert_eq!(visible_draft(&pa, cx), "A");
     let click = cx.update(|w, _| {
         let bounds = w
@@ -547,7 +572,7 @@ fn outside_click_preserves_destination_focus_and_locale_keeps_list_and_draft(
     cx.simulate_click(click, Default::default());
     cx.run_until_parked();
     paint(&pa, cx);
-    assert!(!pa.read_with(cx, |p, _| p.model_open));
+    assert!(!pa.read_with(cx, |p, cx| p.model_picker.read(cx).open()));
     cx.update(|w, cx| w.input("!", cx));
     assert!(visible_draft(&pb, cx).contains('!'));
     assert_eq!(visible_draft(&pa, cx), "A");

@@ -19,9 +19,12 @@ locale-selection interaction must change consistently across consumers.
 
 | Group / source | Responsibility | Contract route |
 | --- | --- | --- |
+| [clipboard.rs](src/clipboard.rs) | Original-source Copy controls with independent one-second Check feedback and repeat-activation reset | [Markdown/Copy contract](../../docs/spec/ui/markdown-rendering-contract.md) |
+| [selection/pane.rs](src/selection/pane.rs) | Window-local reading-pane selection isolation, preserving stock modal scopes and first-press activation | [Markdown/Copy contract](../../docs/spec/ui/markdown-rendering-contract.md) |
 | [controls.rs](src/controls.rs) | Base buttons, default/quiet toolbar actions, selection tiles, compact outline and accessible icon actions | [Style system](../../docs/spec/ui/ui-style-system.md) |
 | [search.rs](src/search.rs) | Retained inset popup search field shared by workspace search and model selection; forwards input actions to stock results | [Search composition](../../docs/spec/ui/ui-style-system.md#component-recipes) |
-| [input.rs](src/input.rs) | Input/Textarea presentation with caller-owned state | [Style system](../../docs/spec/ui/ui-style-system.md) |
+| [picker.rs](src/picker.rs) | Retained searchable/plain picker with grouped choices, checked/disabled rows, trigger focus wrapper, loading/error footer slot and open/confirm callbacks; catalog and command admission stay with the feature | [Style system](../../docs/spec/ui/ui-style-system.md), [component foundations](../../docs/spec/ui/ui-component-foundations-contract.md) |
+| [input.rs](src/input.rs) | Compatibility facade over the shared `minipi-ui-composer` recipes; callers keep their own state | [Style system](../../docs/spec/ui/ui-style-system.md) |
 | [overlay.rs](src/overlay.rs) | Tooltip, HoverCard and Popover surface entry points | [Style system](../../docs/spec/ui/ui-style-system.md) |
 | [menu.rs](src/menu.rs) | Bounded menu defaults and stateless dropdown/context adapters | [Style system](../../docs/spec/ui/ui-style-system.md) |
 | [pane_tabs.rs](src/pane_tabs.rs) | Adopted Dock tab/strip presentation; sidebar recipes remain registered without production consumers | [Inventory](../../docs/spec/ui/ui-component-inventory.md) |
@@ -143,11 +146,11 @@ commands and dismissal; no global key bindings are added.
 Use the [root README](../../README.md) for check policy. Scoped examples:
 
 ```sh
-cargo check -p minipi-component --all-targets --locked --offline -j1
-cargo test -p minipi-component --lib --locked --offline -j1 -- --test-threads=1
+cargo check -p minipi-component --all-targets --locked --offline
+cargo test -p minipi-component --lib --locked --offline -- --test-threads=1
 # Native CoreText check, macOS only; main-thread setup, no desktop window:
-cargo test -p minipi-component --test native_single_line_input --locked --offline -j1
-cargo test -p minipi-ui-framework --test ui_architecture --locked --offline -j1 -- --test-threads=1
+cargo test -p minipi-component --test native_single_line_input --locked --offline
+cargo test -p minipi-ui-framework --test ui_architecture --locked --offline -- --test-threads=1
 ```
 
 The active foundations contract separates foundation fixtures, confirmed

@@ -7,6 +7,15 @@ Read this page for composer behavior, observation adoption, original command
 receipts, close presentation, session Dock adapters or inspection dispatch.
 Backend owns execution, runtime startup/stop, history workers and release.
 
+Automatic Dock restoration uses `SessionsHandle::restore_retained` with an explicit
+logging scope; ordinary opens remain separate. The logging-only
+[restoration tracker](src/controller/restoration.rs) retains origin through Busy /
+backpressure retries and counts original correlated Backend-open receipts, never
+panel creation or history readiness. App seals membership after its session
+restore queue drains. The INFO summary covers attempted opens only; owner removal
+records unobserved outcomes as abandoned, not cancelled or successful. See
+[daily-output behavior and limits](../../.archive/unified-client-logging/daily-output.md).
+
 Entry points: [Cargo manifest](Cargo.toml) and
 [public facade](src/lib.rs). Consumers use
 `SessionsHandle`, its selected reads/operations and `SessionPanel`; the internal
@@ -23,7 +32,7 @@ historical controller/reader evidence may describe predecessor runtime owners.
 
 | Concern | Current source and responsibility | Normative routing |
 | --- | --- | --- |
-| Public selected operations | [handle.rs](src/handle.rs), [handle/operations.rs](src/handle/operations.rs): one shared controller owner, mounting, weak callbacks and typed mutations | [UI ownership](../../docs/spec/ui/ui-module-guidelines.md), [runtime composition](../../docs/spec/architecture/runtime-dependency-composition-contract.md) |
+| Public selected operations | [handle.rs](src/handle.rs), [handle/operations.rs](src/handle/operations.rs): one shared controller owner, mounting, weak callbacks, typed mutations, a first-prompt handoff that seeds the retained composer and the last observed settings for pre-session pickers | [UI ownership](../../docs/spec/ui/ui-module-guidelines.md), [runtime composition](../../docs/spec/architecture/runtime-dependency-composition-contract.md) |
 | Borrowed reads and resource observation | [handle/read.rs](src/handle/read.rs): selected read lease, immutable `SessionObservation`, weak lifetime and compound checks | [Borrowed reader](../../docs/spec/ui/ui-module-guidelines.md#accepted-borrowed-transcript-reader) |
 | Retained controller orchestration | [controller.rs](src/controller.rs), [controller/opening.rs](src/controller/opening.rs), [controller/runtime.rs](src/controller/runtime.rs): session/panel registry, retained opening and bounded observation intake | [Saved opening](../../docs/spec/sessions/saved-opening-history-contract.md), [runtime composition](../../docs/spec/architecture/runtime-dependency-composition-contract.md) |
 | Typed observation transport | [controller/typed_client.rs](src/controller/typed_client.rs): workspace/service identity, atomic bootstrap, cursor filtering, catalog query and resynchronization | [Observer snapshots](../../docs/spec/workspace/workspace-dock-snapshot-contract.md#backend-observer-snapshot-prerequisite) |
@@ -33,6 +42,7 @@ historical controller/reader evidence may describe predecessor runtime owners.
 | Thin intent adapters | [controller/commands.rs](src/controller/commands.rs), [controller/queue.rs](src/controller/queue.rs), [controller/settings.rs](src/controller/settings.rs), [controller/projection.rs](src/controller/projection.rs): prompt/settings requests, exact queue targets, returned drafts and admission notices | [Queue items](../../docs/spec/sessions/queue-control-contract.md#typed-queue-item-ownership), [settings](../../docs/spec/sessions/session-settings-contract.md) |
 | Subagent inspection | [controller/inspection.rs](src/controller/inspection.rs): per-session/request read dispatch, result correlation and withdrawal | [Subagent observation](../../docs/spec/sessions/subagent-observation-contract.md) |
 | Retained presentation and adoption | [resource.rs](src/resource.rs), [resource/client.rs](src/resource/client.rs), [resource/observation.rs](src/resource/observation.rs): client state, snapshot fences and selected lease/opening/extension metadata | [Saved opening](../../docs/spec/sessions/saved-opening-history-contract.md), [composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md) |
+| Draft-image validation | [draft_image.rs](src/draft_image.rs): byte/dimension limits, clipboard source expansion and decoded previews shared by the composer and pre-session drafts | [Composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md#pending-images) |
 
 For command bugs, follow handle → thin adapter → `authority.rs` →
 `typed_client/commands.rs`, then the [API](../api/README.md) and
@@ -44,21 +54,22 @@ implementation in `controller/authority/close.rs`.
 
 | Concern | Current source and responsibility | Normative routing |
 | --- | --- | --- |
-| Docked view and subscriptions | [panel.rs](src/panel.rs): retained transcript/composer entities, focus, active state, render composition and sink bindings | [Stream controls](../../docs/spec/sessions/session-stream-controls-contract.md), [UI modules](../../docs/spec/ui/ui-module-guidelines.md) |
+| Docked view and subscriptions | [panel.rs](src/panel.rs): retained state and subscriptions; [panel/dock.rs](src/panel/dock.rs): activation, title/menu and rename; [panel/view.rs](src/panel/view.rs): frame composition; [panel/notices.rs](src/panel/notices.rs): expiring feedback | [Stream controls](../../docs/spec/sessions/session-stream-controls-contract.md), [UI modules](../../docs/spec/ui/ui-module-guidelines.md) |
 | Main transcript host adapter | [panel/transcript.rs](src/panel/transcript.rs), [panel/view_state.rs](src/panel/view_state.rs): shared-message events, frame scheduling, disclosure/scroll probes and exact Copy | [Borrowed reader](../../docs/spec/ui/ui-module-guidelines.md#accepted-borrowed-transcript-reader), [Markdown](../../docs/spec/ui/markdown-rendering-contract.md) |
-| Composer and draft binding | [panel/composer.rs](src/panel/composer.rs), [panel/composer/draft_binding.rs](src/panel/composer/draft_binding.rs): textarea rendering, draft-slot transitions and exact editor synchronization | [Composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md) |
+| Composer and draft binding | [panel/composer.rs](src/panel/composer.rs), [panel/composer/view.rs](src/panel/composer/view.rs), [panel/composer/draft_binding.rs](src/panel/composer/draft_binding.rs): draft submission and exact editor synchronization, then the shared `minipi_ui_composer` region, attachment rail, round actions, trigger chrome and model/thinking `Picker` | [Composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md) |
 | Image input | [panel/attachments.rs](src/panel/attachments.rs), [panel/image_viewer.rs](src/panel/image_viewer.rs): import jobs, previews and re-export of the shared viewer; resource retains draft payloads | [Pending images](../../docs/spec/sessions/session-composer-transitions-contract.md#pending-images) |
 | Completion and local commands | [panel/completion.rs](src/panel/completion.rs), [panel/native_commands.rs](src/panel/native_commands.rs): backend completion reads, draft insertion and native actions | [Pi GUI boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md), [composer contract](../../docs/spec/sessions/session-composer-transitions-contract.md) |
 | Extension widgets | [panel/extensions.rs](src/panel/extensions.rs), [panel/extensions/binding.rs](src/panel/extensions/binding.rs): retained answers and request-scoped cleanup | [Typed extension replies](../../docs/spec/sessions/extension-reply-contract.md) |
-| Model/thinking popup | [panel/settings.rs](src/panel/settings.rs), [panel/settings/model_list.rs](src/panel/settings/model_list.rs), [panel/setting_trigger.rs](src/panel/setting_trigger.rs): retained controls, grouped models and keyboard focus | [Session settings](../../docs/spec/sessions/session-settings-contract.md), [component foundations](../../docs/spec/ui/ui-component-foundations-contract.md) |
+| Model/thinking popup | [panel/settings.rs](src/panel/settings.rs): eligibility and admission; [panel/settings/picker.rs](src/panel/settings/picker.rs): retained picker construction; [model.rs](src/panel/settings/model.rs), [thinking.rs](src/panel/settings/thinking.rs), [context_usage.rs](src/panel/settings/context_usage.rs): trigger values and context ring | [Session settings](../../docs/spec/sessions/session-settings-contract.md), [component foundations](../../docs/spec/ui/ui-component-foundations-contract.md) |
 | Queue/status presentation | [panel/queue.rs](src/panel/queue.rs), [panel/activity.rs](src/panel/activity.rs): queue cards and session status; exact actions return through controller sinks | [Queue control](../../docs/spec/sessions/queue-control-contract.md), [Dock status](../../docs/spec/sessions/session-stream-controls-contract.md#session-status-in-dock-tabs) |
 | Generic host registration | [host.rs](src/host.rs): session PanelKey, codec and retained panel registration | [Dock snapshot](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
 
-The model popup composes the shared `minipi_component::search::PopupSearch`
-with a non-searchable stock List. The panel retains query/list entities, filters
-through its delegate and preserves the query on locale/catalog refresh. The
-search field uses an inset rounded frame rather than List's fixed bottom-divider
-input. Its 24rem popup width clamps to the viewport and scales with the interface.
+The model and thinking triggers use the shared retained
+`minipi_component::picker::Picker`: grouped, searchable models and a compact
+non-searchable level list. The picker owns the popup, search and list entities,
+preserves its query on locale/catalog refresh and restores trigger focus on close.
+Its popup width clamps to the viewport and scales with the interface; a short
+level list fits its rows instead of reserving the full catalog height.
 [Search-field tests](src/panel/tests/settings/search_field.rs) cover adoption and
 retained-query geometry; the other settings tests keep original commit/focus rules.
 
@@ -71,6 +82,15 @@ transfers and selection-order commits retain the composer contract. Import slots
 are separate from Message's display-decoder budget; queued clipboard bytes and
 already accepted draft payloads are not a global byte-bounded cache. Coverage:
 `panel/attachments/import/tests.rs` and `panel/attachments/tests.rs`.
+
+An inactive panel keeps its projection warm for a grace period
+(`COLD_RECLAIM_AFTER`, 30 s), then releases everything it can rebuild from the
+retained snapshot: projected rows, prepared payloads, reading documents, detail
+scroll handles and list measurements. The shared snapshot, drafts, disclosure
+state and runtime survive. Reactivation syncs once and returns to the captured
+reading offset, or to the tail when the reader was following it. While cold, the
+host skips projection work so the reclaim is not undone by the next render.
+Coverage: `panel/tests/transcript/cold.rs`.
 
 Session feedback banners stay local to the retained `SessionPanel` and disappear
 after five seconds. Every new notice, including a repeated message, restarts the
@@ -91,15 +111,16 @@ message crate as `stream`, rather than declaring a second local stream tree.
 | Private typed-client and read fences | [controller/typed_client/tests.rs](src/controller/typed_client/tests.rs), [handle/read/tests.rs](src/handle/read/tests.rs), [resource/observation/tests.rs](src/resource/observation/tests.rs) |
 | Painted main-session behavior | [panel/tests.rs](src/panel/tests.rs): composer, extensions, images, locale, reading/row/scroll geometry, transcript and lifecycle branches |
 | Typed owning presentation and queue UI | [panel/tests/typed_read.rs](src/panel/tests/typed_read.rs), [client_presentation.rs](src/panel/tests/typed_read/client_presentation.rs), [typed_queue.rs](src/panel/tests/typed_read/typed_queue.rs) |
+| Queued compact intent | [queue item tests](src/panel/tests/queue_items.rs): ordinary queue-row presentation and removal; automatic RPC dispatch occurs only after the retained resource is idle |
 | Public normal-library composition | [tests/retained_sessions.rs](tests/retained_sessions.rs), with [boundary](tests/retained_sessions/boundary.rs), [open](tests/retained_sessions/open.rs) and [owner fixture](tests/retained_sessions/owner.rs) children |
 | Host codec | [host/tests.rs](src/host/tests.rs) |
 
 Use the [root README](../../README.md) check shapes, scoped to this package:
 
 ```sh
-cargo check -p minipi-ui-sessions --all-targets --locked --offline -j1
-cargo test -p minipi-ui-sessions --all-targets --locked --offline -j1 -- --test-threads=1
-cargo test -p minipi-ui-sessions --test retained_sessions --features test-support --locked --offline -j1 -- --test-threads=1
+cargo check -p minipi-ui-sessions --all-targets --locked --offline
+cargo test -p minipi-ui-sessions --all-targets --locked --offline -- --test-threads=1
+cargo test -p minipi-ui-sessions --test retained_sessions --features test-support --locked --offline -- --test-threads=1
 ```
 
 The `test-support` feature forwards message probes for dependent feature tests;

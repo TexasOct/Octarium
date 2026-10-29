@@ -6,7 +6,7 @@ use gpui_kit::{
 
 use super::{
     AnyElement, Context, ExtensionMethod, IconName, Instant, IntoElement, MaterialTokens,
-    SessionNotice, SessionPanel, Value, Window, div, json, theme,
+    SessionPanel, Value, Window, div, json, notices::SessionNotice, theme,
 };
 use crate::i18n::message::{MessageId, UiText, UiValue};
 

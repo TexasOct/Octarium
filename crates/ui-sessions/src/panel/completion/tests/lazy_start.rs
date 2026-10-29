@@ -531,6 +531,9 @@ fn native_submission_uses_typed_compact_and_preserves_failed_draft(
 ) {
     let (mut source, resource, panel, cx) = crate::panel::tests::setup_source(cx, 0);
     source.resource.attach_runtime(7).unwrap();
+    source
+        .resource
+        .set_runtime_state(crate::domain::RuntimeState::Idle);
     source.publish(&resource, cx);
     let backend = DiscoveryBackend::new();
     panel.update_in(cx, |p, window, cx| {
@@ -543,6 +546,12 @@ fn native_submission_uses_typed_compact_and_preserves_failed_draft(
         matches!(&command.payload, Command::CompactSession { lease, custom_instructions: Some(text) } if lease.generation == 7 && text == "keep APIs")
     );
     assert!(backend.command_rx.lock().unwrap().try_recv().is_err());
+    panel.read_with(cx, |panel, _| {
+        assert!(
+            panel.notice.is_none(),
+            "compact admission must not create a transient running banner"
+        )
+    });
     command.completion.begin_execution().unwrap();
     command
         .completion
@@ -576,6 +585,65 @@ fn native_submission_uses_typed_compact_and_preserves_failed_draft(
     panel.update(cx, |p, cx| {
         assert!(p.composer_state.composer.read(cx).value().is_empty())
     });
+}
+
+#[gpui_kit::test]
+fn compact_queues_until_idle_then_sends_typed_rpc(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::test::TestWindowExt as _;
+
+    use crate::panel::tests::{activate, paint};
+
+    let (mut source, resource, panel, cx) = crate::panel::tests::setup_source(cx, 0);
+    source.resource.attach_runtime(7).unwrap();
+    source
+        .resource
+        .set_runtime_state(crate::domain::RuntimeState::Running);
+    source.publish(&resource, cx);
+    let backend = DiscoveryBackend::new();
+    activate(&panel, true, cx);
+    panel.update_in(cx, |p, window, cx| {
+        p.completion_backend = Some((backend.clone(), backend.key()));
+        p.set_composer_value("/compact keep APIs".into(), window, cx);
+        p.submit_draft(window, cx);
+    });
+    assert!(backend.command_rx.lock().unwrap().try_recv().is_err());
+    panel.update(cx, |p, _| {
+        assert_eq!(
+            p.composer_state
+                .queued_compact
+                .as_ref()
+                .map(|q| q.display.as_str()),
+            Some("/compact keep APIs")
+        );
+    });
+    paint(&panel, cx);
+    cx.update(|window, _| assert!(window.find("session-queued-compact").visible()));
+    source
+        .resource
+        .set_runtime_state(crate::domain::RuntimeState::Idle);
+    source.publish(&resource, cx);
+    cx.run_until_parked();
+    let command = backend.command_rx.lock().unwrap().try_recv().unwrap();
+    assert!(matches!(
+        &command.payload,
+        Command::CompactSession {
+            lease,
+            custom_instructions: Some(text),
+        } if lease.generation == 7 && text == "keep APIs"
+    ));
+    panel.update(cx, |p, _| {
+        assert!(p.composer_state.queued_compact.is_none())
+    });
+    command.completion.begin_execution().unwrap();
+    command
+        .completion
+        .complete(Ok(CommandResult::Applied { revision: 0 }))
+        .unwrap();
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(60));
+    cx.run_until_parked();
+    panel.update(cx, |p, _| assert!(!p.composer_state.native_pending));
 }
 
 #[gpui_kit::test]

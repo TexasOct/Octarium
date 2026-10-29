@@ -90,6 +90,10 @@ fn draw(panel: &Entity<SessionPanel>, cx: &mut VisualTestContext) {
     }
 }
 
+#[path = "transcript/cold.rs"]
+mod cold;
+#[path = "transcript/compaction.rs"]
+mod compaction;
 #[path = "transcript/entry_appended.rs"]
 mod entry_appended;
 #[path = "transcript/groups.rs"]
@@ -98,6 +102,10 @@ mod groups;
 mod payloads;
 #[path = "transcript/pending.rs"]
 mod pending;
+#[path = "transcript/source_duration.rs"]
+mod source_duration;
+#[path = "transcript/tagged_thinking.rs"]
+mod tagged_thinking;
 fn call(id: &str, arguments: serde_json::Value) -> TimelineItem {
     TimelineItem::Message(NormalizedMessage::new(
         MessageRole::Assistant,
@@ -1685,6 +1693,7 @@ fn real_tool_events_repaint_status_without_body_changes_or_disclosure_loss(
             PiEvent::ToolEnd {
                 tool_call_id: "events".into(),
                 tool_name: "read".into(),
+                execution_duration: None,
                 result: json!({"content":[{"type":"text","text":"missing file"}]}),
                 is_error: true,
             },

@@ -127,6 +127,13 @@ fn long_model_and_factual_context_keep_toolbar_lanes_inside_both_appearances(
                     assert!(control.top() >= toolbar.top(), "{id} top");
                     assert!(control.bottom() <= toolbar.bottom(), "{id} bottom");
                 }
+                let model = window.find("session-model-context").bounds();
+                let thinking = window.find("session-thinking-level").bounds();
+                assert!(
+                    thinking.left() - model.right()
+                        <= gpui_kit::rems(1.5).to_pixels(window.rem_size()),
+                    "model and thinking stay one control group: {model:?} {thinking:?}"
+                );
                 let context = window.find("session-context-usage").bounds();
                 let send = window.find("session-composer-send").bounds();
                 assert!(context.right() <= send.left());
@@ -354,8 +361,9 @@ fn preview_blank_and_single_line_have_readable_writing_and_toolbar_bounds(cx: &m
                 let attach = window.find("session-attach-images").bounds();
                 assert_eq!(send.size.height, px(rem * 2.));
                 assert_eq!(send.size.width, px(rem * 2.));
+                // Attach shares the square 2rem action tier with send/stop.
                 assert_eq!(attach.size.height, send.size.height);
-                assert_eq!(attach.size.width, px(rem * 1.75));
+                assert_eq!(attach.size.width, px(rem * 2.));
                 assert_eq!(
                     window
                         .find("session-composer-send-icon")

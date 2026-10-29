@@ -630,9 +630,9 @@ For structural-only changes, preserve rendered output, event ordering, persisten
 
 ```bash
 cargo fmt --all -- --check
-cargo check --workspace --all-targets --locked --offline -j1
-cargo clippy --workspace --all-targets --all-features --locked --offline -j1 -- -D warnings
-cargo test --workspace --all-targets --locked --offline -j1 -- --test-threads=1
+cargo check --workspace --all-targets --locked --offline
+cargo clippy --workspace --all-targets --all-features --locked --offline -- -D warnings
+cargo test --workspace --all-targets --locked --offline -- --test-threads=1
 ```
 
 Platform chrome changes also require the OS-specific checks in `gpui-window-chrome.md`. Record unavailable platform checks rather than treating another platform's build as proof.

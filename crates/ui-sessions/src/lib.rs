@@ -4,6 +4,7 @@ use minipi_domain as domain;
 use minipi_i18n as i18n;
 use minipi_ui_theme as theme;
 mod controller;
+pub mod draft_image;
 pub use controller::{
     CloseDecisionStatus, CloseIntentKey, CommandFeedback, DrainResult, InspectionDispatchState,
     OpenResult, SubagentInspectionSink, TypedCatalogOutcome,

@@ -182,13 +182,13 @@ test pass.
 Run serial locked/offline Cargo checks with one target owner:
 
 ```sh
-cargo +stable check --workspace --all-targets --locked --offline -j1
-cargo +stable test -p minipi-component --lib --locked --offline -j1 -- --test-threads=1
-cargo +stable test -p minipi-component --lib controls --locked --offline -j1 -- --test-threads=1
-cargo +stable test -p minipi-component --lib pane_tabs --locked --offline -j1 -- --test-threads=1
-cargo +stable test -p minipi-ui-sessions --lib panel::tests --locked --offline -j1 -- --test-threads=1
-cargo +stable test -p minipi-ui-framework --test ui_architecture --locked --offline -j1 -- --test-threads=1
-cargo +stable clippy --workspace --all-targets --all-features --locked --offline -j1 -- -D warnings
+cargo +stable check --workspace --all-targets --locked --offline
+cargo +stable test -p minipi-component --lib --locked --offline -- --test-threads=1
+cargo +stable test -p minipi-component --lib controls --locked --offline -- --test-threads=1
+cargo +stable test -p minipi-component --lib pane_tabs --locked --offline -- --test-threads=1
+cargo +stable test -p minipi-ui-sessions --lib panel::tests --locked --offline -- --test-threads=1
+cargo +stable test -p minipi-ui-framework --test ui_architecture --locked --offline -- --test-threads=1
+cargo +stable clippy --workspace --all-targets --all-features --locked --offline -- -D warnings
 ```
 
 For value selector changes, also run each adopter's serial `--lib` tests:

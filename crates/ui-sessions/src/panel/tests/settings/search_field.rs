@@ -20,8 +20,11 @@ fn model_search_has_inset_frame_and_retains_query_across_locale_and_zoom(cx: &mu
     cx.update(|window, cx| window.click("session-model-context", cx));
     cx.run_until_parked();
     paint(&panel, cx);
-    let (input_id, list_id) = panel.read_with(cx, |panel, _| {
-        (panel.model_search.entity_id(), panel.model_list.entity_id())
+    let (input_id, list_id) = panel.read_with(cx, |panel, cx| {
+        (
+            panel.model_picker.read(cx).search_entity_id(),
+            panel.model_picker.read(cx).list_entity_id(),
+        )
     });
     cx.update(|window, cx| {
         assert!(window.find("popup-search-input").focused() == Some(true));
@@ -50,15 +53,15 @@ fn model_search_has_inset_frame_and_retains_query_across_locale_and_zoom(cx: &mu
             assert!(window.try_find("session-model-option-3-jev-auto").is_none());
         });
         panel.read_with(cx, |panel, cx| {
-            assert_eq!(panel.model_search.entity_id(), input_id);
-            assert_eq!(panel.model_list.entity_id(), list_id);
-            assert_eq!(panel.model_search.read(cx).query(cx), "deepseek");
+            assert_eq!(panel.model_picker.read(cx).search_entity_id(), input_id);
+            assert_eq!(panel.model_picker.read(cx).list_entity_id(), list_id);
+            assert_eq!(panel.model_picker.read(cx).query(cx), "deepseek");
         });
     }
     cx.update(|window, cx| window.press("escape", cx));
     cx.run_until_parked();
     paint(&panel, cx);
-    assert!(!panel.read_with(cx, |panel, _| panel.model_open));
+    assert!(!panel.read_with(cx, |panel, cx| panel.model_picker.read(cx).open()));
     assert_eq!(visible_draft(&panel, cx), "draft");
 
     // Discovery states omit the List entirely. Escape still closes from the
@@ -71,14 +74,14 @@ fn model_search_has_inset_frame_and_retains_query_across_locale_and_zoom(cx: &mu
         cx.update(|window, cx| window.click("session-model-context", cx));
         cx.run_until_parked();
         paint(&panel, cx);
-        assert!(panel.read_with(cx, |panel, _| panel.model_open));
+        assert!(panel.read_with(cx, |panel, cx| panel.model_picker.read(cx).open()));
         cx.update(|window, cx| {
             assert!(window.find("popup-search-input").focused() == Some(true));
             window.press("escape", cx);
         });
         cx.run_until_parked();
         paint(&panel, cx);
-        assert!(!panel.read_with(cx, |panel, _| panel.model_open));
+        assert!(!panel.read_with(cx, |panel, cx| panel.model_picker.read(cx).open()));
         assert_eq!(visible_draft(&panel, cx), "draft");
     }
 }

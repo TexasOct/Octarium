@@ -23,29 +23,21 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, canvas,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
+    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Task, Window,
     component::{
         IconName, StyledExt as _,
-        dock::{BasePanel, Panel, PanelEvent, PanelState},
         input::{InputState, TextareaState},
     },
-    div,
-    prelude::FluentBuilder as _,
-    px,
+    div, px,
 };
 use minipi_domain::session::message::ExtensionMethod;
-use minipi_ui_framework::encode_panel_state;
 use serde_json::{Value, json};
 
 use crate::{
-    domain::{
-        ConversationPhase, RuntimeState, SessionId,
-        settings::locale::SupportedLocale,
-        workspace::{SESSION_PANEL_NAME, WorkspacePanelPayload},
-    },
-    i18n::message::{MessageId, UiText},
+    domain::{ConversationPhase, RuntimeState, SessionId, settings::locale::SupportedLocale},
+    i18n::message::MessageId,
     resource::{ComposerMode, SessionResource},
     theme::{self, MaterialTokens},
 };
@@ -87,51 +79,17 @@ pub(crate) type QueueSink = Rc<
 >;
 pub(crate) type SettingsSink =
     Rc<dyn Fn(&SessionId, minipi_api::commands::SettingsIntent, &mut App)>;
-
-const SESSION_NOTICE_DURATION: Duration = Duration::from_secs(5);
-
-/// Severity of a session-scoped notice shown above the conversation.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum NoticeLevel {
-    Warning,
-    Error,
-}
-
 pub(crate) type RenameSink = Rc<dyn Fn(&SessionId, String, &mut App) -> bool>;
 
-/// One session-scoped notice: a refused command, a refused extension reply, or
-/// a crashed runtime. Kept on the panel so it never leaks into another tab.
-#[derive(Clone, Debug, PartialEq)]
-struct SessionNotice {
-    level: NoticeLevel,
-    message: UiText,
-}
-
-impl SessionNotice {
-    fn warning(message: UiText) -> Self {
-        Self {
-            level: NoticeLevel::Warning,
-            message,
-        }
-    }
-
-    fn error(message: UiText) -> Self {
-        Self {
-            level: NoticeLevel::Error,
-            message,
-        }
-    }
-}
-
-/// A dock adapter for one open session; the resource owns the model.
-struct FallbackTitle {
-    source: std::sync::Arc<str>,
-    plain: SharedString,
-    marked: SharedString,
-}
+/// An inactive panel keeps its reading position but, after this grace period,
+/// releases the projection and reading documents it can rebuild from the
+/// retained snapshot. Switching tabs quickly therefore stays warm.
+const COLD_RECLAIM_AFTER: Duration = Duration::from_secs(30);
 
 pub use composer::ComposerSnapshot;
 use composer::DraftSlot;
+use dock::FallbackTitle;
+use notices::SessionNotice;
 use stream::stream_owner;
 pub use stream_owner::RowRenderObserver;
 use stream_owner::TranscriptState;
@@ -146,11 +104,20 @@ pub struct StreamScrollSnapshot {
     pub following_tail: bool,
 }
 
+/// One deferred `/compact` intent. It owns no transport request until the
+/// runtime is genuinely idle; the presentation is a normal queued row.
+#[derive(Clone, Debug, PartialEq)]
+struct QueuedCompact {
+    display: String,
+    instructions: Option<String>,
+}
+
 /// Retained editor and local input jobs; draft payloads stay on the resource.
 struct ComposerState {
     composer: Entity<TextareaState>,
     completion: completion::Completion,
     native_pending: bool,
+    queued_compact: Option<QueuedCompact>,
     attachments: attachments::Attachments,
     /// Exact editor-to-slot synchronization; resource payloads remain authoritative.
     draft_binding: draft_binding::DraftBinding,
@@ -166,15 +133,8 @@ pub struct SessionPanel {
     fallback_title: std::cell::RefCell<Option<FallbackTitle>>,
     new_session_sink: Option<NewSessionSink>,
     pub(crate) completion_backend: Option<(minipi_api::BackendHandle, minipi_api::SessionKey)>,
-    model_list: Entity<settings::ModelList>,
-    model_search: Entity<minipi_component::search::PopupSearch>,
-    _model_query_events: Subscription,
-    thinking_menu: Option<Entity<gpui_kit::component::menu::PopupMenu>>,
-    thinking_subscription: Option<Subscription>,
-    model_open: bool,
-    thinking_open: bool,
-    model_trigger_focus: FocusHandle,
-    thinking_trigger_focus: FocusHandle,
+    model_picker: Entity<minipi_component::picker::Picker<minipi_api::commands::ModelChoice>>,
+    thinking_picker: Entity<minipi_component::picker::Picker<minipi_api::commands::ThinkingChoice>>,
     settings_sink: Option<SettingsSink>,
     pub(crate) rename_sink: Option<RenameSink>,
     file_open_sink: Option<FileOpenSink>,
@@ -193,6 +153,7 @@ pub struct SessionPanel {
     /// Request identity and independent unsent answers for the retained widgets.
     extension_binding: extension_binding::ExtensionBinding,
     focus_handle: FocusHandle,
+    selection_scope: minipi_component::selection::PaneSelection,
     active: bool,
     work_timer: Entity<work_time::WorkTimer>,
     submit_sink: Option<SubmitSink>,
@@ -206,6 +167,8 @@ pub struct SessionPanel {
     notice: Option<SessionNotice>,
     /// Replacing or clearing a notice cancels its previous dismissal timer.
     notice_dismissal: Option<Task<()>>,
+    /// Pending cold-cache reclaim for an inactive panel; cancelled on reactivation.
+    cold_reclaim: Option<Task<()>>,
     _resource_observer: Subscription,
     _composer_observer: Subscription,
     _composer_submit: Subscription,
@@ -218,6 +181,9 @@ mod activity;
 mod attachments;
 mod completion;
 mod composer;
+mod dock;
+mod notices;
+mod view;
 use stream::{content, groups, layout, locale, presentation, scroller, stream_render, work_time};
 #[cfg(test)]
 use stream::{information, rows};
@@ -231,7 +197,6 @@ mod native_commands;
 use minipi_ui_text::markdown;
 mod queue;
 pub use markdown::{FileOpenSink, FileTarget};
-mod setting_trigger;
 mod settings;
 use minipi_ui_message as stream;
 mod transcript;
@@ -239,6 +204,26 @@ mod view_state;
 pub use view_state::StreamPresentationSnapshot;
 
 impl SessionPanel {
+    /// Release derived presentation state once an inactive panel has stayed
+    /// cold. The session resource, drafts, disclosures and scroll anchor are
+    /// untouched, so reactivation rebuilds the same rows at the same position.
+    pub(super) fn schedule_cold_reclaim(&mut self, cx: &mut Context<Self>) {
+        self.cold_reclaim = None;
+        let timer = cx.background_executor().timer(COLD_RECLAIM_AFTER);
+        self.cold_reclaim = Some(cx.spawn(async move |panel, cx| {
+            timer.await;
+            let _ = panel.update(cx, |panel, cx| {
+                panel.cold_reclaim = None;
+                if panel.active {
+                    return;
+                }
+                if panel.transcript.reclaim_derived(cx) {
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
     pub fn scroller_identity(&self) -> gpui_kit::EntityId {
         self.transcript.scroller.entity_id()
     }
@@ -347,7 +332,6 @@ impl SessionPanel {
         let resource_observer = cx.observe_in(&resource, window, |panel, resource, window, cx| {
             panel.transcript.render_inputs_dirty = true;
             panel.sync_completion_runtime(cx);
-            panel.sync_model_choices(window, cx);
             panel.sync_rows(cx);
             panel.sync_work_timer(cx);
             panel.observed_resource_change(&resource, window, cx);
@@ -390,39 +374,15 @@ impl SessionPanel {
         let render_observer = cx.observe(&cx.entity(), |panel, _, _| {
             panel.transcript.render_inputs_dirty = true;
         });
-        let model_list = settings::new_model_list(cx.weak_entity(), window, cx);
-        let target = model_list.clone();
-        let model_search = cx.new(|cx| {
-            minipi_component::search::PopupSearch::new(
-                locale.text(MessageId::SessionModelSearch),
-                move |cx| target.read(cx).focus_handle(cx),
-                window,
-                cx,
-            )
-        });
-        let model_query_events = cx.subscribe_in(
-            &model_search,
-            window,
-            |panel, _, event, window, cx| match event {
-                minipi_component::search::PopupSearchEvent::Query(query) => {
-                    panel
-                        .model_list
-                        .update(cx, |list, cx| list.set_query(query, window, cx));
-                }
-                minipi_component::search::PopupSearchEvent::Cancel => {
-                    panel.model_open = false;
-                    panel.clear_model_search_later(window, cx);
-                    panel.model_trigger_focus.focus(window, cx);
-                    cx.notify();
-                }
-            },
-        );
+        let thinking_picker = settings::create_thinking_picker(window, cx);
+        let model_picker = settings::create_model_picker(&locale, window, cx);
         Self {
             transcript: TranscriptState::new(scroller, presentation, activity_groups),
             composer_state: ComposerState {
                 composer,
                 completion: Default::default(),
                 native_pending: false,
+                queued_compact: None,
                 attachments: attachments::Attachments::default(),
                 draft_binding: draft_binding::DraftBinding::new(initial_draft_slot, initial_draft),
             },
@@ -432,15 +392,8 @@ impl SessionPanel {
             fallback_title: Default::default(),
             new_session_sink: None,
             completion_backend: None,
-            model_list,
-            model_search,
-            _model_query_events: model_query_events,
-            thinking_menu: None,
-            thinking_subscription: None,
-            model_open: false,
-            thinking_open: false,
-            model_trigger_focus: cx.focus_handle(),
-            thinking_trigger_focus: cx.focus_handle(),
+            model_picker,
+            thinking_picker,
             settings_sink: None,
             rename_sink: None,
             file_open_sink: None,
@@ -450,6 +403,7 @@ impl SessionPanel {
             extension_editor,
             extension_binding,
             focus_handle: cx.focus_handle(),
+            selection_scope: minipi_component::selection::PaneSelection::new(window, cx),
             active: false,
             work_timer,
             submit_sink: None,
@@ -461,6 +415,7 @@ impl SessionPanel {
             queue_busy: false,
             notice: None,
             notice_dismissal: None,
+            cold_reclaim: None,
             _resource_observer: resource_observer,
             _composer_observer: composer_observer,
             _composer_submit: composer_submit,
@@ -480,10 +435,9 @@ impl SessionPanel {
         self.locale.set_locale(locale);
         self.work_timer.update(cx, |_, cx| cx.notify());
         self.close_thinking_popup(window, cx);
-        self.sync_model_choices(window, cx);
         let search = self.text(MessageId::SessionModelSearch);
-        self.model_search
-            .update(cx, |field, cx| field.set_placeholder(search, window, cx));
+        self.model_picker
+            .update(cx, |picker, cx| picker.set_placeholder(search, window, cx));
         let placeholder = self.text(MessageId::SessionComposerPlaceholder);
         self.composer_state.composer.update(cx, |composer, cx| {
             composer.set_placeholder(placeholder, window, cx);
@@ -610,138 +564,6 @@ impl SessionPanel {
             cx,
         );
     }
-
-    fn set_notice(&mut self, notice: Option<SessionNotice>, cx: &mut Context<Self>) {
-        self.notice_dismissal = None;
-        self.notice = notice;
-        if self.notice.is_some() {
-            let timer = cx.background_executor().timer(SESSION_NOTICE_DURATION);
-            self.notice_dismissal = Some(cx.spawn(async move |panel, cx| {
-                timer.await;
-                let _ = panel.update(cx, |panel, cx| {
-                    panel.notice = None;
-                    panel.notice_dismissal = None;
-                    cx.notify();
-                });
-            }));
-        }
-        cx.notify();
-    }
-
-    /// Admission failures belong to the retained pane, independently of the
-    /// Backend conversation and its transcript provenance.
-    pub fn show_command_failure(&mut self, detail: String, cx: &mut Context<Self>) {
-        self.set_notice(Some(SessionNotice::error(UiText::verbatim(detail))), cx);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn command_notice_text(&self) -> Option<String> {
-        self.notice
-            .as_ref()
-            .map(|notice| self.locale.render(&notice.message).to_string())
-    }
-
-    fn request_stop(&mut self, cx: &mut Context<Self>) {
-        if let Some(sink) = self.stop_sink.clone() {
-            sink(&self.session_id, cx);
-            self.set_notice(None, cx);
-        } else {
-            self.set_notice(
-                Some(SessionNotice::warning(UiText::message(
-                    MessageId::SessionStopDisconnected,
-                ))),
-                cx,
-            );
-        }
-    }
-
-    /// Records the panel's actual bounds during prepaint and coalesces one
-    /// follow-up frame when they no longer match the retained composition.
-    ///
-    /// The probe is an absolutely positioned canvas, so it adds no layout of its
-    /// own. It shares [`PaneGeometry`] with the render pass rather than reaching
-    /// back into the panel, and the follow-up asks for a redraw with
-    /// `App::notify` instead of re-entering the entity while a frame is drawn.
-    /// The refresh is requested only while the measurement disagrees with the
-    /// last composition, so stable frames never schedule another one.
-    fn pane_geometry_probe(&self, cx: &Context<Self>) -> impl IntoElement {
-        let geometry = self.transcript.pane_geometry.clone();
-        let entity_id = cx.entity_id();
-        canvas(
-            move |bounds, window, _cx| {
-                let size = bounds.size;
-                geometry.measured.set(Some(size));
-                if geometry.composed.get() != Some(size)
-                    && !geometry.refresh_scheduled.replace(true)
-                {
-                    let geometry = geometry.clone();
-                    window.on_next_frame(move |_, cx| {
-                        geometry.refresh_scheduled.set(false);
-                        if geometry.composed.get() != geometry.measured.get() {
-                            cx.notify(entity_id);
-                        }
-                    });
-                }
-            },
-            |_, (), _, _| {},
-        )
-        .absolute()
-        .size_full()
-    }
-}
-
-impl EventEmitter<PanelEvent> for SessionPanel {}
-
-impl Focusable for SessionPanel {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus_handle.clone()
-    }
-}
-
-impl BasePanel for SessionPanel {
-    fn panel_name(&self) -> &'static str {
-        SESSION_PANEL_NAME
-    }
-
-    /// The product tab renderer owns session close, so the stock dock close is
-    /// never allowed to remove a running tab behind the user's back.
-    fn closable(&self, _: &App) -> bool {
-        false
-    }
-
-    fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.active == active {
-            return;
-        }
-        self.active = active;
-        self.sync_work_timer(cx);
-        if !active {
-            self.model_open = false;
-            self.clear_model_search_later(window, cx);
-            self.close_thinking_popup(window, cx);
-        }
-        self.transcript.mount_revision += 1;
-        self.transcript.geometry.borrow_mut().clear();
-        self.resource.update(cx, |resource, cx| {
-            resource.set_active(active);
-            cx.notify();
-        });
-        if active {
-            self.load_draft(window, cx);
-        }
-        cx.notify();
-    }
-
-    /// Notification only. Releasing a runtime, its subscriptions, or the
-    /// resource itself belongs to the shell's close coordinator, which asks the
-    /// resource for its close directive first.
-    fn on_removed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.set_active(false, window, cx);
-    }
-
-    fn dump(&self, _: &App) -> PanelState {
-        encode_panel_state(&WorkspacePanelPayload::Session(self.session_id.clone()))
-    }
 }
 
 impl SessionPanel {
@@ -761,266 +583,6 @@ impl SessionPanel {
             meta,
             aspect,
         });
-    }
-
-    fn session_title(&self, summary: &crate::domain::SessionSummary, unread: bool) -> SharedString {
-        if let Some(first) = summary.name_display.as_ref().or_else(|| {
-            summary
-                .name
-                .is_none()
-                .then_some(summary.first_message.as_ref())
-                .flatten()
-        }) {
-            let mut cached = self.fallback_title.borrow_mut();
-            if cached
-                .as_ref()
-                .is_none_or(|title| !std::sync::Arc::ptr_eq(&title.source, first))
-            {
-                *cached = Some(FallbackTitle {
-                    source: first.clone(),
-                    plain: SharedString::from(first.clone()),
-                    marked: SharedString::from(format!("{first} •")),
-                });
-            }
-            let title = cached.as_ref().expect("fallback cached");
-            return if unread {
-                title.marked.clone()
-            } else {
-                title.plain.clone()
-            };
-        }
-        let empty = self.locale.text(MessageId::AppNewSessionName);
-        let name = summary.display_name_or(&empty);
-        if unread {
-            format!("{name} •").into()
-        } else {
-            name.to_owned().into()
-        }
-    }
-}
-
-impl Panel for SessionPanel {
-    fn dropdown_menu(
-        &mut self,
-        menu: gpui_kit::component::menu::PopupMenu,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui_kit::component::menu::PopupMenu {
-        let weak = cx.weak_entity();
-        menu.item(
-            gpui_kit::component::menu::PopupMenuItem::new(self.text(MessageId::SessionRename))
-                .icon(gpui_kit::assets::IconName::Pencil)
-                .on_click(move |_, window, cx| {
-                    let _ = weak.update(cx, |panel, cx| panel.open_rename(window, cx));
-                }),
-        )
-    }
-
-    fn tab_name(&self, cx: &App) -> Option<SharedString> {
-        let summary = self.resource.read(cx).summary();
-        Some(self.session_title(summary, summary.unread_activity))
-    }
-
-    fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let resource = self.resource.read(cx);
-        let summary = resource.summary();
-        div()
-            .id(("session-tab-title", self.resource.entity_id()))
-            .h_flex()
-            .min_w_0()
-            .items_center()
-            .gap(theme::spacing::SM)
-            .when_some(
-                resource
-                    .conversation()
-                    .and_then(|conversation| conversation.extension_title.clone()),
-                |title, text| {
-                    title.tooltip(move |window, cx| {
-                        minipi_component::overlay::tooltip(text.clone()).build(window, cx)
-                    })
-                },
-            )
-            .when_some(self.tab_status(cx), |title, status| title.child(status))
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .child(self.session_title(summary, summary.unread_activity)),
-            )
-    }
-
-    fn inner_padding(&self, _: &App) -> bool {
-        false
-    }
-
-    fn title_bar(&self, _: &App) -> bool {
-        false
-    }
-}
-
-impl Render for SessionPanel {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        use gpui_kit::TestSupportExt as _;
-
-        #[cfg(test)]
-        let performance = self.resource.read(cx).performance();
-        #[cfg(test)]
-        let _sample = crate::resource::RenderSample::new(performance.clone());
-        if self.active {
-            self.resource.read(cx).record_active_render();
-        }
-        #[cfg(test)]
-        if !self.active {
-            performance
-                .inactive_renders
-                .set(performance.inactive_renders.get() + 1);
-        }
-        let tokens = MaterialTokens::current(cx);
-        self.transcript.note_layout_metrics(window, cx);
-        self.sync_work_timer(cx);
-        self.sync_model_choices(window, cx);
-        self.sync_attachment_previews(cx);
-        // Descendant list/motion invalidation reaches this shell in GPUI. Only
-        // explicit panel/resource changes or geometry changes refresh the
-        // retained transcript renderer and its composition inputs. The window
-        // viewport stays fixed when the dock resizes this pane, so the retained
-        // composition keys off the panel's own measured bounds; the viewport
-        // only stands in until the first prepaint measurement arrives.
-        let geometry_input = self
-            .transcript
-            .pane_geometry
-            .measured
-            .get()
-            .unwrap_or_else(|| window.viewport_size());
-        let geometry_changed = self.transcript.pane_geometry.composed.get() != Some(geometry_input);
-        if geometry_changed {
-            self.transcript.invalidate_pairing_layout();
-        }
-        let wheel_only = !self.transcript.render_inputs_dirty
-            && !geometry_changed
-            && !self.transcript.pairing_needs_sync(cx)
-            && self.transcript.restore_request.is_none();
-        self.transcript
-            .pane_geometry
-            .composed
-            .set(Some(geometry_input));
-        self.transcript.render_inputs_dirty = false;
-        if !wheel_only {
-            self.sync_rows(cx);
-        }
-        self.schedule_frame(window, cx);
-        #[cfg(test)]
-        if !wheel_only {
-            self.transcript
-                .layout_renders
-                .set(self.transcript.layout_renders.get() + 1);
-        }
-
-        let resource = self.resource.clone();
-        let mounts = resource.read(cx).mounts_conversation();
-
-        let body = stream::render_conversation(
-            {
-                #[allow(unused_mut)]
-                let mut value = stream::ConversationRender::new(
-                    {
-                        #[allow(unused_mut)]
-                        let mut value = stream_render::TranscriptInput::new(
-                            &self.transcript.scroller,
-                            &self.transcript.activity_groups,
-                            &self.transcript.geometry,
-                            self.transcript.mount_revision,
-                            &self.transcript.detail_scrolls,
-                            &self.transcript.row_render_observer,
-                        )
-                        .with_work_timer(self.work_timer.clone())
-                        .with_reading_geometry(&self.transcript.pane_geometry);
-                        #[cfg(any(test, feature = "test-support"))]
-                        {
-                            value.rendered_rows = self.transcript.rendered_rows.clone();
-                        }
-                        value
-                    },
-                    &self.locale,
-                    &self.focus_handle,
-                    self.file_open_sink.as_ref(),
-                    Self::transcript_events(cx),
-                    self.transcript_disclosures(),
-                    resource
-                        .read(cx)
-                        .settings()
-                        .is_some_and(|settings| settings.operation.is_none()),
-                    mounts,
-                    !wheel_only,
-                    &tokens,
-                );
-                value.file_images = self.file_images.as_ref();
-                #[cfg(test)]
-                {
-                    value.performance =
-                        transcript::stream_performance_observer(performance.clone());
-                }
-                value
-            },
-            window,
-            cx,
-        );
-        let mut panel = div()
-            .size_full()
-            .min_w_0()
-            .v_flex()
-            // The panel is the positioning context for the image-viewer overlay,
-            // which mounts above the transcript and composer.
-            .relative()
-            .child(self.pane_geometry_probe(cx))
-            // This panel paints the dock card's bottom strip, so it owns the
-            // card's bottom corners. GPUI clips with a rectangle only, so a
-            // rounded ancestor background cannot round a child that paints over
-            // it.
-            .rounded_b(theme::shape::PANEL)
-            .track_focus(&self.focus_handle)
-            .on_action(cx.listener(Self::copy_details))
-            .bg(tokens.surface)
-            .text_color(tokens.on_surface)
-            .when_some(self.notice.clone(), |panel, notice| {
-                let (foreground, background) = match notice.level {
-                    NoticeLevel::Warning => (tokens.warning, tokens.warning_container),
-                    NoticeLevel::Error => (tokens.error, tokens.error_container),
-                };
-                panel.child(
-                    div()
-                        .id("session-notice")
-                        .test_support()
-                        .role(gpui_kit::Role::Status)
-                        .aria_label(self.locale.render(&notice.message))
-                        .flex_shrink_0()
-                        .px(theme::spacing::MD)
-                        .py(theme::spacing::XS)
-                        .bg(background)
-                        .text_color(foreground)
-                        .text_size(theme::typography::LABEL_SMALL.size)
-                        .line_height(theme::typography::LABEL_SMALL.line_height)
-                        .child(self.locale.render(&notice.message)),
-                )
-            })
-            .child(body)
-            .when_some(
-                self.render_extension_dialog(&tokens, cx),
-                |panel, dialog| panel.child(dialog),
-            )
-            .when_some(
-                self.render_extension_widgets(&tokens, cx),
-                |panel, widgets| panel.child(widgets),
-            )
-            .child(self.render_composer(&tokens, window, cx));
-        if let Some(viewer) = self.image_viewer.clone() {
-            let close: image_viewer::ViewerClose = Rc::new(cx.listener(|panel, _, _, cx| {
-                panel.image_viewer = None;
-                cx.notify();
-            }));
-            panel = panel.child(image_viewer::render(&viewer, &tokens, &self.locale, close));
-        }
-        panel
     }
 }
 

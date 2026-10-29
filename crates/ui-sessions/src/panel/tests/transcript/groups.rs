@@ -35,6 +35,156 @@ fn click_group(panel: &Entity<SessionPanel>, cx: &mut VisualTestContext) {
 }
 
 #[gpui_kit::test]
+fn streaming_thinking_header_does_not_inherit_an_earlier_tool_failure(cx: &mut TestAppContext) {
+    let (mut source, resource, panel, cx) = setup_source(cx, 0);
+    let mut failed = result("failed", "actual failed output");
+    let TimelineItem::Message(message) = &mut failed else {
+        unreachable!()
+    };
+    message.is_error = true;
+    install_source(
+        &mut source,
+        &resource,
+        vec![call("failed", json!({})), failed],
+        cx,
+    );
+    activate(&panel, true, cx);
+    source.resource.apply_pi_event(PiEvent::MessageStart {
+        message: NormalizedMessage::new(MessageRole::Assistant, vec![], json!({})),
+    });
+    source.resource.apply_pi_event(PiEvent::MessageUpdate {
+        delta: crate::domain::session::message::MessageDelta::Thinking {
+            index: 0,
+            delta: "Still evaluating the next step".into(),
+        },
+    });
+    source.publish(&resource, cx);
+    draw(&panel, cx);
+    for (locale, summary) in [
+        (
+            crate::domain::settings::locale::SupportedLocale::ZhCn,
+            "正在思考",
+        ),
+        (
+            crate::domain::settings::locale::SupportedLocale::EnUs,
+            "Thinking",
+        ),
+    ] {
+        panel.update_in(cx, |panel, window, cx| panel.set_locale(locale, window, cx));
+        draw(&panel, cx);
+        cx.update(|window, _| {
+            assert_eq!(
+                window.find("session-activity-summary").label(),
+                Some(summary)
+            );
+            assert!(
+                window.try_find("session-activity-target").is_none(),
+                "Thinking action is already named by the group summary"
+            );
+            assert!(
+                !window
+                    .find("session-activity-group")
+                    .label()
+                    .unwrap()
+                    .contains("Error:")
+            );
+        });
+        click_group(&panel, cx);
+        cx.update(|window, _| {
+            let thought = window.within("session-thinking-detail-content");
+            assert_eq!(
+                thought.find("session-detail-action-label").label(),
+                Some("Thinking"),
+                "child Thinking labels stay verbatim in every UI locale"
+            );
+            assert_eq!(
+                thought.find("session-detail-preview").label(),
+                Some("Still evaluating the next step")
+            );
+        });
+        click_group(&panel, cx);
+    }
+    // Token refresh must keep the same normal Thinking label as a full rebuild.
+    source.resource.apply_pi_event(PiEvent::MessageUpdate {
+        delta: crate::domain::session::message::MessageDelta::Thinking {
+            index: 0,
+            delta: " while streaming".into(),
+        },
+    });
+    source.publish(&resource, cx);
+    draw(&panel, cx);
+    cx.update(|window, _| assert!(window.try_find("session-activity-target").is_none()));
+    panel.read_with(cx, |panel, _| {
+        let groups = panel.transcript.activity_groups.borrow();
+        let children = &groups.headers.values().next().unwrap().children;
+        let crate::panel::presentation::DisplayBody::Information(tool) = &children[0].body else {
+            panic!("tool")
+        };
+        assert!(tool.error);
+        assert_eq!(tool.state, Some(crate::domain::ActivityState::Failed));
+        let crate::panel::presentation::DisplayBody::Information(thought) = &children[1].body
+        else {
+            panic!("thinking")
+        };
+        assert!(!thought.error);
+    });
+    click_group(&panel, cx);
+    let tool = key(&panel, 0, 0, cx);
+    cx.update(|window, _| {
+        assert_eq!(
+            window.within(tool).find("session-detail-state").label(),
+            Some("failed")
+        )
+    });
+}
+
+#[gpui_kit::test]
+fn thinking_header_stays_neutral_when_a_previous_tool_fails_during_state_refresh(
+    cx: &mut TestAppContext,
+) {
+    let (mut source, resource, panel, cx) = setup_source(cx, 0);
+    install_source(&mut source, &resource, vec![call("live", json!({}))], cx);
+    activate(&panel, true, cx);
+    source.resource.apply_pi_event(PiEvent::ToolStart {
+        tool_call_id: "live".into(),
+        tool_name: "read".into(),
+        args: json!({}),
+    });
+    source.resource.apply_pi_event(PiEvent::MessageStart {
+        message: NormalizedMessage::new(MessageRole::Assistant, vec![], json!({})),
+    });
+    source.resource.apply_pi_event(PiEvent::MessageUpdate {
+        delta: crate::domain::session::message::MessageDelta::Thinking {
+            index: 0,
+            delta: "Thinking continues".into(),
+        },
+    });
+    source.publish(&resource, cx);
+    draw(&panel, cx);
+    let group = group_key(&panel, cx);
+    source.resource.apply_pi_event(PiEvent::ToolEnd {
+        tool_call_id: "live".into(),
+        tool_name: "read".into(),
+        result: json!({"content":[{"type":"text","text":"actual failure"}]}),
+        is_error: true,
+        execution_duration: None,
+    });
+    source.publish(&resource, cx);
+    draw(&panel, cx);
+    assert_eq!(group_key(&panel, cx), group);
+    cx.update(|window, _| assert!(window.try_find("session-activity-target").is_none()));
+    panel.read_with(cx, |panel, _| {
+        let groups = panel.transcript.activity_groups.borrow();
+        let crate::panel::presentation::DisplayBody::Information(tool) =
+            &groups.headers[&group].children[0].body
+        else {
+            panic!("tool")
+        };
+        assert_eq!(tool.state, Some(crate::domain::ActivityState::Failed));
+    });
+}
+
+#[gpui_kit::test]
 fn action_chain_defaults_closed_updates_latest_and_retains_child_disclosure(
     cx: &mut TestAppContext,
 ) {
@@ -198,6 +348,7 @@ fn action_header_tracks_live_tool_state_without_reformatting_history(cx: &mut Te
                 tool_name: "read".into(),
                 result: json!({"content":[]}),
                 is_error: true,
+                execution_duration: None,
             },
             "failed",
         ),

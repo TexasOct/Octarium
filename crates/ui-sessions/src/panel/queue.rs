@@ -56,7 +56,7 @@ impl SessionPanel {
             cx.notify();
         } else {
             self.set_notice(
-                Some(super::SessionNotice::warning(UiText::message(
+                Some(super::notices::SessionNotice::warning(UiText::message(
                     MessageId::SessionCommandRefused,
                 ))),
                 cx,
@@ -76,6 +76,9 @@ impl SessionPanel {
             .get()
             .map(|size| size.height)
             .unwrap_or(gpui_kit::px(520.));
+        let queued_compact = self.composer_state.queued_compact.clone();
+        let queued_label = self.text(MessageId::SessionPhaseQueued);
+        let delete_label = self.text(MessageId::SessionQueueDelete);
         layout::column()
             .id("session-pending-queue")
             .test_support()
@@ -84,6 +87,46 @@ impl SessionPanel {
             .max_h((pane_height * 0.25).min(gpui_kit::px(160.)))
             .overflow_y_scroll()
             .gap(theme::spacing::SM)
+            .when_some(queued_compact, |column, compact| {
+                column.child(
+                    div()
+                        .id("session-queued-compact")
+                        .test_support()
+                        .aria_label(compact.display.clone())
+                        .h_flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .w_full()
+                        .min_w_0()
+                        .gap(theme::spacing::SM)
+                        .px(theme::spacing::MD)
+                        .py(theme::spacing::XS)
+                        .text_size(theme::typography::BODY_SMALL.size)
+                        .line_height(theme::typography::BODY_SMALL.line_height)
+                        .text_color(tokens.on_surface)
+                        .child(div().flex_1().min_w_0().truncate().child(compact.display))
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_color(tokens.on_surface_variant)
+                                .child(queued_label),
+                        )
+                        .child(
+                            icon_action(
+                                ("session-queued-compact-delete", 0usize),
+                                IconName::Trash,
+                                delete_label,
+                            )
+                            .small()
+                            .on_click(cx.listener(
+                                |panel, _, _, cx| {
+                                    panel.composer_state.queued_compact = None;
+                                    cx.notify();
+                                },
+                            )),
+                        ),
+                )
+            })
             .children(self.queue_cards.iter().enumerate().map(|(index, card)| {
                 let disabled = self.queue_busy || self.queue_sink.is_none() || !card.mutable;
                 let priority = card.target.clone();

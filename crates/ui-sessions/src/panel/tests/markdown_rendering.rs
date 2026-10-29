@@ -6,6 +6,46 @@ use super::{
 };
 
 #[gpui_kit::test]
+fn user_markdown_is_literal_while_assistant_markdown_still_renders(cx: &mut TestAppContext) {
+    let source = "# **原文** [link](https://example.com)\n\n- item\n`code`";
+    let (mut presentation_source, resource, panel, cx) = setup_source(cx, 0);
+    activate(&panel, true, cx);
+    for role in [MessageRole::User, MessageRole::Assistant] {
+        presentation_source.resource.conversation_mut().timeline =
+            vec![TimelineItem::Message(NormalizedMessage::new(
+                role.clone(),
+                vec![ContentBlock::Text(source.into())],
+                json!({}),
+            ))];
+        presentation_source.publish(&resource, cx);
+        for _ in 0..4 {
+            paint(&panel, cx);
+        }
+        let bounds = cx.update(|window, _| {
+            let row = window.within("session-row-0");
+            assert_eq!(
+                row.try_find("session-message-prose-markdown-0").is_some(),
+                role == MessageRole::Assistant
+            );
+            row.find("session-message-prose").bounds()
+        });
+        cx.simulate_click(
+            bounds.origin + point(px(5.), px(8.)),
+            gpui_kit::Modifiers::default(),
+        );
+        cx.simulate_keystrokes("cmd-a");
+        for _ in 0..3 {
+            paint(&panel, cx);
+        }
+        cx.simulate_keystrokes("cmd-c");
+        assert_eq!(
+            cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text())),
+            Some(source.to_owned())
+        );
+    }
+}
+
+#[gpui_kit::test]
 fn authored_json_prose_remains_literal_and_selectable(cx: &mut TestAppContext) {
     let source = r#"{"pattern":"**literal**","code":"`raw`","label":"中文"}"#;
     let (mut presentation_source, resource, panel, cx) = setup_source(cx, 0);

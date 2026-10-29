@@ -11,6 +11,9 @@ use gpui_kit::{
     div,
 };
 
+mod pane;
+pub use pane::PaneSelection;
+
 pub type Activation = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type Dismiss = Rc<dyn Fn(&mut Window, &mut App)>;
 

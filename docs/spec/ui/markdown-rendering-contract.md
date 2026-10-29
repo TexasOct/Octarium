@@ -4,7 +4,7 @@
 
 ## Scope and entry points
 
-Apply this contract to the retained Markdown adapter in `crates/ui-text/src/markdown.rs` and its `crates/ui-text/src/markdown/` children, plus conversational text routing. `crates/ui-message/src/rows.rs::message_row` renders ordinary user/assistant prose through the Markdown adapter. Strictly valid authored JSON uses literal selectable text. `crates/ui-message/src/information/sections.rs` admits only `ContentKind::Text` with Markdown syntax; JSON, incomplete JSON, terminal, source code and actual Thinking keep their literal selection paths.
+Apply this contract to the retained Markdown adapter in `crates/ui-text/src/markdown.rs` and its `crates/ui-text/src/markdown/` children, plus conversational text routing. `crates/ui-message/src/rows.rs::prose_row_with_images` renders assistant prose through the Markdown adapter. User messages render literal, selectable text (including Markdown punctuation and original line breaks), retaining their existing bubble and image gallery. Strictly valid assistant-authored JSON also uses literal selectable text. `crates/ui-message/src/information/sections.rs` admits only `ContentKind::Text` with Markdown syntax; JSON, incomplete JSON, terminal, source code and actual Thinking keep their literal selection paths.
 
 The presentation, provenance, source navigation and scroller owners retain their existing contracts. Markdown does not decode protocol records or mutate normalized source data.
 
@@ -28,7 +28,15 @@ The registry-only diagnosis through 2026-10-07 retained three failing regression
 
 Keep the original UTF-8 source authoritative. Source selection must preserve escapes, tabs, code indentation, Unicode, link destinations and incomplete fragments. A new cumulative value and a newly mounted settled/history value must display the same content.
 
+Partial selections wholly inside a rendered table copy only the selected visible text, without synthesized pipes, alignment rows or padding for unselected cells. Cover both pointer drags and double-click word selection: the latter's Plain-text override is already the selected word, not a table envelope. Document SelectAll and explicit payload/source Copy still return the original Markdown bytes. Selection backgrounds must paint above opaque inline-code backgrounds and below glyphs.
+
+Independent main/child reading panes must not participate in a sibling's drag selection. The shared `minipi_component::selection::PaneSelection` recipe isolates registered participants while respecting stock Root's dialog/sheet scopes and preserving first-press activation.
+
+Explicit Copy controls use the shared `minipi_component::clipboard::CopyButton`: after submitting source to GPUI's synchronous clipboard API, show a success-colored Check in the same icon slot for one second. Repeated activation restarts that second; missing sources remain disabled. The API has no OS write-success result, so this feedback does not claim independent system-clipboard verification.
+
 Scope rich-text identities beneath the retained `DisplayKey` row and a distinct prose-block identity. Nested list/code/selectable elements must have distinct ancestor scopes. Numeric source indexes remain navigation locations rather than disclosure owners. Token updates do not reformat committed presentation payloads.
+
+A source interval selected across surrounding paragraphs must also highlight fully enclosed list text. Application-owned list fragments inherit that coverage as paint-only range highlights, without contributing duplicate Copy participants. Document SelectAll supplies the same coverage to mounted chunk fragments. Clearing selection, changing the source and switching pane scopes must retire inherited highlights.
 
 Reference definitions belong to the whole Markdown document. Any fragment adapter for a heading or list item must retain definition resolution and original selection bytes. Accessible labels and outer bounds alone do not prove that the correct glyphs were rendered or copied.
 
@@ -151,8 +159,8 @@ verification does not apply.
 Run both controls:
 
 ```sh
-cargo test -p minipi-ui-theme --test native_markdown_width --locked --offline -j1
-cargo test -p minipi-ui-text --lib original_screenshot_paragraph_reflows_and_copies_without_source_changes --locked --offline -j1 -- --test-threads=1
+cargo test -p minipi-ui-theme --test native_markdown_width --locked --offline
+cargo test -p minipi-ui-text --lib original_screenshot_paragraph_reflows_and_copies_without_source_changes --locked --offline -- --test-threads=1
 ```
 
 The private adapter regression checks resolved font/size/width, painted ordinary
@@ -227,7 +235,7 @@ Good: compare stock and configured managed TextView controls, record callback ta
 
 ### 6. Required executed checks
 
-Use `cargo test -p minipi-ui-text --lib markdown::tests:: --locked --offline -j1 -- --test-threads=1` as the original regression loop. Keep all17 original tests and exact failures intact. Minimal controls may isolate stock/configured/plugin behavior, but their pass count must remain separate. Verify actual `TextViewState::push_str`, cumulative replacement, complete/unfinished literal inputs, callback targets, current painted bounds and Source/Plain Copy. Remove temporary probes after retaining their source and raw results.
+Use `cargo test -p minipi-ui-text --lib markdown::tests:: --locked --offline -- --test-threads=1` as the original regression loop. Keep all17 original tests and exact failures intact. Minimal controls may isolate stock/configured/plugin behavior, but their pass count must remain separate. Verify actual `TextViewState::push_str`, cumulative replacement, complete/unfinished literal inputs, callback targets, current painted bounds and Source/Plain Copy. Remove temporary probes after retaining their source and raw results.
 
 Verify host-filtered metadata separately from all-platform offline metadata. An uncached dependency failure remains a raw failed metadata command. Preserve dependency source fingerprints and shared staging. If raw index stat-cache bytes change while logical/staged entries remain equal, record both snapshots and the exact field exception; do not claim byte-identical preservation or infer its writer.
 
@@ -254,7 +262,7 @@ An unclosed candidate is also local. A missing closing bracket must not terminat
 | Paired HTML beside a reference | Literal delimiters retained and shared reference definitions resolved |
 | Full or partial selection after updates | Original source bytes and semantic Plain text remain distinct and exact |
 
-Run `cargo test -p minipi-ui-text --lib reference_label_ast_boundaries --locked --offline -j1 -- --test-threads=1` for these six ordinary/mixed controls. They draw the public Markdown path with stock Root, click painted text, drag specific characters, and assert target plus range/document Source/Plain Copy. The full Markdown loop must also retain all17 original tests, direct append and cumulative-update controls, widths/themes and selection leases. Changing product source requires final-source gate receipts; pre-repair passing receipts retain their earlier scope.
+Run `cargo test -p minipi-ui-text --lib reference_label_ast_boundaries --locked --offline -- --test-threads=1` for these six ordinary/mixed controls. They draw the public Markdown path with stock Root, click painted text, drag specific characters, and assert target plus range/document Source/Plain Copy. The full Markdown loop must also retain all17 original tests, direct append and cumulative-update controls, widths/themes and selection leases. Changing product source requires final-source gate receipts; pre-repair passing receipts retain their earlier scope.
 
 Wrong: count raw brackets through code spans, recover an outer reference around an existing link, or reject an outer candidate by skipping its whole label. Correct: use maintained AST intervals and emitted reference bounds, reject invalid outer links and continue scanning for eligible inner references.
 
@@ -290,7 +298,7 @@ Positive `:line` and `:line:column` suffixes identify the file and do not positi
 
 ### 6. Required executed checks
 
-Run `cargo test -p minipi-ui-app --lib file_controls --locked --offline -j1 -- --test-threads=1` and `cargo test -p minipi-ui-sessions --lib retained_markdown_file_link --locked --offline -j1 -- --test-threads=1`. Use actual stock Root links/buttons and observe FilesSurface/dock, editor identity, dirty text, Copy and immediate keyboard input. Include saved-slot explicit selection, passive restore, mixed reference, relative/absolute/location targets, external-file information notices, distinct same-name files, stale/closed owners and invalid paths. Backend `explicit_external_file_opens_saves_and_restores_without_widening_the_tree` verifies external load/save/conflict, foreign-owner refusal, recreation and dock restoration; `external_editor_language_patch_roundtrips_in_its_owning_workspace` verifies persisted language keys. Final-source original17, Markdown, related panel/selection and all-target gates remain required.
+Run `cargo test -p minipi-ui-app --lib file_controls --locked --offline -- --test-threads=1` and `cargo test -p minipi-ui-sessions --lib retained_markdown_file_link --locked --offline -- --test-threads=1`. Use actual stock Root links/buttons and observe FilesSurface/dock, editor identity, dirty text, Copy and immediate keyboard input. Include saved-slot explicit selection, passive restore, mixed reference, relative/absolute/location targets, external-file information notices, distinct same-name files, stale/closed owners and invalid paths. Backend `explicit_external_file_opens_saves_and_restores_without_widening_the_tree` verifies external load/save/conflict, foreign-owner refusal, recreation and dock restoration; `external_editor_language_patch_roundtrips_in_its_owning_workspace` verifies persisted language keys. Final-source original17, Markdown, related panel/selection and all-target gates remain required.
 
 ### 7. Wrong versus correct
 

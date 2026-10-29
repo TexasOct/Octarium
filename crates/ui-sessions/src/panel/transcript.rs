@@ -6,7 +6,8 @@ use gpui_kit::{ListOffset, px};
 #[cfg(test)]
 use super::presentation::SectionKind;
 use super::{
-    RuntimeState, SessionNotice, SessionPanel, SessionResource,
+    RuntimeState, SessionPanel, SessionResource,
+    notices::SessionNotice,
     presentation::DisplayKey,
     stream::TranscriptSync,
     stream_render::{DisclosureRead, TranscriptEvent, TranscriptEvents},
@@ -87,6 +88,12 @@ impl SessionPanel {
     }
 
     fn sync_rows_with_geometry(&mut self, after_layout: bool, cx: &mut Context<Self>) {
+        // A reclaimed panel owns no projection until it becomes visible again.
+        // Without this guard the notify that follows a reclaim would render and
+        // immediately rebuild the caches it just released.
+        if !self.active && self.transcript.is_cold_reclaimed() {
+            return;
+        }
         let resource = self.resource.clone();
         resource.update(cx, |resource, cx| {
             #[cfg(test)]
@@ -234,6 +241,7 @@ impl SessionPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.maybe_dispatch_queued_compact(window, cx);
         let slot = Self::draft_slot(self.resource.read(cx));
         let composer_focus = self
             .composer_state

@@ -5,10 +5,7 @@ use std::{
     collections::VecDeque,
     future::Future,
     pin::Pin,
-    sync::{
-        Arc, Mutex, OnceLock,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex, OnceLock},
     task::{Poll, Waker},
 };
 
@@ -150,13 +147,7 @@ impl Drop for Permit {
     }
 }
 
-#[derive(Clone, Default)]
-pub(super) struct Cancellation(Arc<AtomicBool>);
-impl Cancellation {
-    pub(super) fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::Acquire)
-    }
-}
+pub(super) use crate::draft_image::Cancellation;
 
 pub(super) struct Work {
     cancellation: Cancellation,
@@ -196,7 +187,7 @@ impl Work {
 }
 impl Drop for Work {
     fn drop(&mut self) {
-        self.cancellation.0.store(true, Ordering::Release);
+        self.cancellation.cancel();
     }
 }
 
