@@ -15,6 +15,13 @@
 本轮没有新复现、测试或修复验收；原始 P1 / open、PRD 勾选和历史限制保留，
 归档不代表问题已修复或验收通过。
 
+subagent-stream 相关两项随后也按用户要求归档：简化子代理详情并打开子 Stream 见
+[child Stream 归档说明](../../.archive/10-16-subagent-stream-window/archive-note.md)，
+subagent attempt 历史隔离与 stream 诊断恢复见
+[attempt stream 归档说明](../../.archive/10-29-subagent-attempt-stream-fix/archive-note.md)。
+已交付能力以两份说明为准；real-model／原生 compositor 验收和全新 runtime 采用要求
+仍开放，归档不补勾验收项。
+
 ## 10-15 信息正文与 Pi 适配：按用户要求归档
 
 在 Thinking 去重复及独立 compact Stream item 交付后，用户要求归档相关任务。
@@ -135,7 +142,7 @@ App 具体 Backend 依赖、ignored 等价覆盖、原生验收仍开放，**B5 
 | 交付组 | 包含现有任务 | 建议安排 |
 | --- | --- | --- |
 | 本地架构与回归 | 后端 B5、UI 宿主框架及其 Window / Panel / 页面接入 / 验收子任务 | B5 已验收完成；框架任务保留独立状态与检查结果，后续改动保持本地行为回归 |
-| 会话与子代理体验 | 简化子代理详情并打开子 Stream；主会话 aborted/消息可见性已按用户要求行政归档 | 10-17 移出活动实施队列，保留原始缺陷与验收限制；子 Stream 随宿主一起验收 |
+| 会话与子代理体验 | 简化子代理详情并打开子 Stream 与主会话 aborted/消息可见性均已按用户要求归档 | 两项移出活动实施队列；child Stream 保留 real-model／原生验收与 runtime 采用要求，aborted 问题保留原始缺陷与验收限制 |
 | 文件能力扩展 | 文件高亮/预览/Git、Markdown/Mermaid 预览、Git 只读追踪 | 本地架构稳定后分阶段做，保留共享草稿和编辑器所有权 |
 | 内容模型扩展 | 可扩展信息正文与 Pi 协议适配已按用户要求归档 | 移出活动实施队列；已交付切片、AC1–AC9 与其余开放范围见 [归档说明](../../.archive/10-15-extensible-information-bodies/archive-note.md)，重新启动前需另行明确范围 |
 | 远程能力 | 远程协议、TCP TLS、QUIC、SSH；父级 roadmap | 按 P2 → P3 → P4 的依赖推进 |

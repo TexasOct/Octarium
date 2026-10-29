@@ -116,10 +116,11 @@ virtual-window results. Producer patch compatibility is routed through its
 [current 0.83.1 section](../../docs/spec/sessions/subagent-observation-contract.md#current-producer-adoption-0831);
 a patch on disk does not update an already-running Pi process.
 
-The [child Stream plan](../../docs/plans/10-16-subagent-stream-window/prd.md) is active.
-Its [verification record](../../docs/plans/10-16-subagent-stream-window/research/verification.md)
+The [child Stream plan](../../.archive/10-16-subagent-stream-window/prd.md) is archived at the
+user's request. Its [verification record](../../.archive/10-16-subagent-stream-window/research/verification.md)
 retains earlier package paths and blocked test-target evidence; current source
-and tests must be checked afresh. [Current task status](../../docs/plans/current-status.md)
+and tests must be checked afresh. Real-model and native compositor acceptance
+remain open there. [Current task status](../../docs/plans/current-status.md)
 is the task-disposition entry point. GPUI implementation requires the
 [Kit skill](../../.agents/skills/gpui-kit/SKILL.md); layout/interaction changes also
 require the [design guides skill](../../.agents/skills/gpui-kit-design-guides/SKILL.md).

@@ -13,6 +13,8 @@
 | Session UI 拆分 | stream crate 提取完成，按用户要求归档；保留三个既有测试失败及原生交互验收限制 | [实施记录](session-ui-split/implementation.md) |
 | 内存优化 | 按用户要求归档；局部热点、共享／图片及回收优化已有范围内证据，原生性能与整项验收仍开放 | [归档说明](memory-optimization/archive-note.md)、[原计划](memory-optimization/plan.md)、[共享与图片记录](memory-optimization/shared-snapshots-and-images.md) |
 | 统一客户端日志 | 按用户要求归档；约定的日志相关测试范围已通过，整产品／发布／原生及原 index 门禁不在该验收内 | [归档说明](unified-client-logging/archive-note.md)、[日志专项验收](unified-client-logging/daily-output.md#logging-only-acceptance)、[历史交付](unified-client-logging/delivery.md) |
+| 简化子代理详情并打开子 Stream | 按用户要求归档；Open conversation、child Dock 身份复用、canonical 回放与独立 steer 已交付，real-model／原生 compositor 验收与 runtime 采用仍开放 | [归档说明](10-16-subagent-stream-window/archive-note.md)、[PRD](10-16-subagent-stream-window/prd.md)、[验证记录](10-16-subagent-stream-window/research/verification.md) |
+| Subagent attempt 历史隔离与 stream 诊断恢复 | 按用户要求归档；修复已随 `32903ba` 进入主工作区并适配中性 agent 接口，真实运行时采用与原生验收仍开放 | [归档说明](10-29-subagent-attempt-stream-fix/archive-note.md)、[修复与集成记录](10-29-subagent-attempt-stream-fix/fix.md) |
 
 本次 Backend 计划的研究过程资料按用户要求排除，不纳入归档或提交。
 计划原文的研究引用和旧 `archive-note.md` 保留历史含义，不代表附件仍随归档提供。

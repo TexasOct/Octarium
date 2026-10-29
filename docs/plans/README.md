@@ -1,7 +1,7 @@
 # 规划任务索引
 
 清理时曾记录 17 项未完成任务（14 项规划中、3 项进行中）；该数字是历史统计，
-不是当前活动任务数。下表保留迁移时状态，已归档任务以当前归档说明为准。
+不是当前活动任务数，其中子 Stream 与 attempt stream 两项已随后归档。下表保留迁移时状态，已归档任务以当前归档说明为准。
 
 按目录日期整理的 [10-12 起需求总览](requirements-since-10-12.md) 汇总四项活动需求与两项按用户要求归档的需求的关系、
 文档进度、待验收项与建议顺序，并单列缺失证据；不代表源码完成度审计。
@@ -43,6 +43,13 @@ P1–P5 仍未勾选；本地图片、相对链接、模式持久化及 native �
 [归档说明](../../.archive/10-17-session-abort-message-visibility/archive-note.md)。
 本轮无新复现、测试或修复验收，原始 PRD 勾选、诊断及未完成项保留。
 
+简化子代理详情并打开子 Stream 与 Subagent attempt 历史隔离修复均已按用户要求归档，
+见 [child Stream 归档说明](../../.archive/10-16-subagent-stream-window/archive-note.md)
+和 [attempt stream 归档说明](../../.archive/10-29-subagent-attempt-stream-fix/archive-note.md)。
+两项任务移出活动实施队列；Open conversation、canonical 回放、独立 steer 和 final-leaf
+历史隔离的交付记录随档保留，real-model／原生 compositor 验收与全新 runtime 采用仍开放。
+父计划 [Agent 通用流程与适配器抽象](10-29-agent-adapter/prd.md) 保持活动。
+
 10-15 可扩展信息正文与 Pi 协议适配已在 Thinking 去重复和独立 compact Stream item
 交付后，按用户要求整组归档，见
 [归档说明](../../.archive/10-15-extensible-information-bodies/archive-note.md)。
@@ -67,9 +74,7 @@ AC1–AC9、其余语义适配、通用 command/skill 排队及 OS／selected-pr
 | 共享草稿的 Markdown 与 Mermaid 文件预览 | 规划中；现按用户要求归档，剩余验收开放 | 文件预览与 Git | [归档需求](../../.archive/10-12-file-preview-rendering/prd.md) |
 | Git 只读追踪与修改范围展示 | 规划中 | 文件预览与 Git | [需求](10-12-git-readonly-tracking/prd.md) |
 | 可扩展信息正文与 Pi 协议适配 | 进行中；现按用户要求归档，已交付切片与未完成验收分别保留 | — | [归档说明](../../.archive/10-15-extensible-information-bodies/archive-note.md) · [需求](../../.archive/10-15-extensible-information-bodies/prd.md) · [实施记录](../../.archive/10-15-extensible-information-bodies/native-implementation.md) |
-| 简化子代理详情并打开子 Stream | 进行中 | — | [需求](10-16-subagent-stream-window/prd.md) |
 | 主会话停滞、连续 aborted 与运行中消息可见性 | 规划中；现按用户要求行政归档，未判定修复或验收通过 | — | [归档需求](../../.archive/10-17-session-abort-message-visibility/prd.md) |
 | Agent 通用流程与适配器抽象 | 已实现并通过完整工作区验证；真实 provider/native 验收独立保留 | — | [需求](10-29-agent-adapter/prd.md) · [设计](10-29-agent-adapter/design.md) · [实施](10-29-agent-adapter/implement.md) · [验证](10-29-agent-adapter/verification.md) |
-| Subagent attempt 历史隔离与 stream 诊断恢复 | 已适配中性 agent 接口并通过集成验证 | Agent 通用流程 | [修复与集成记录](10-29-subagent-attempt-stream-fix.md) |
 
 主会话 aborted 问题在迁移时只有需求文档，其余任务的文档完整度以各目录为准。

@@ -70,7 +70,7 @@ rendering, and static subagent support does not bypass fresh command discovery.
 
 ## Final integration
 
-The [attempt-stream repair](../10-29-subagent-attempt-stream-fix.md) is adapted
+The [attempt-stream repair](../../.archive/10-29-subagent-attempt-stream-fix/fix.md) is adapted
 through the same neutral catalog and typed child evidence. Its optional exact
 execution leaf participates in captured reads and cache identity. Pi validates
 original native records before hydration at that leaf; Backend and UI do not

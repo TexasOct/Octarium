@@ -12,7 +12,7 @@
 - 临时流内容与已提交历史按真实记录 ID 对账，避免重复。刷新及读取失败保留完整成功历史和 Copy 原文；关闭视图撤销对应 reader/watch，拒绝迟到结果，不取消子代理执行。
 - 断连后的显式 Refresh 使用原有运行 lease 和注册桥接命令重新发现能力。子窗口保留相关请求的 receipt，显示忙碌、阻止重复点击，并显示拒绝或超时。快照先到与回执先到均有覆盖；没有空闲重试循环。
 
-生产契约见[子代理观察契约](../../../spec/sessions/subagent-observation-contract.md)，该文件沿用了并行文档迁移后的路径。
+生产契约见[子代理观察契约](../../../docs/spec/sessions/subagent-observation-contract.md)，该文件沿用了并行文档迁移后的路径。
 
 ## 主工作区合回后的新鲜验证
 

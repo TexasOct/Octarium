@@ -14,13 +14,13 @@
 
 | 位置 | 当前行为 | 去掉后的缺口 |
 | --- | --- | --- |
-| [UI set_agent_active](../../../../crates/ui-subagents/src/subagents/control.rs#L85) | 激活时订阅 resource；同时每两秒调用 refresh_agent/inspect | resource 通知本身不保证产生新的 inspection，task/output/wire tail 可能停留在旧回复 |
-| [Pi bridge](../../../../crates/pi/src/process/subagents_bridge.ts#L128) | changed hint 合并后 observe；session_start 另建每秒 sampler，执行 observe/fullStatus/discover | 现有 producer 能力差异、正文变化和恢复语义不能靠直接删 sampler 解决 |
-| [Backend child_history](../../../../crates/backend/src/backend/child_history.rs#L95) | 每个 retained inspection 读取可信 sessionFile；读取结束约一秒后再次读取完整文件 | canonical 会话追加消息不会仅因停止 UI inspect 而停止读取，底层依旧有轮询 |
+| [UI set_agent_active](../../../crates/ui-subagents/src/subagents/control.rs#L85) | 激活时订阅 resource；同时每两秒调用 refresh_agent/inspect | resource 通知本身不保证产生新的 inspection，task/output/wire tail 可能停留在旧回复 |
+| [Pi bridge](../../../crates/pi/src/process/subagents_bridge.ts#L128) | changed hint 合并后 observe；session_start 另建每秒 sampler，执行 observe/fullStatus/discover | 现有 producer 能力差异、正文变化和恢复语义不能靠直接删 sampler 解决 |
+| [Backend child_history](../../../crates/backend/src/backend/child_history.rs#L95) | 每个 retained inspection 读取可信 sessionFile；读取结束约一秒后再次读取完整文件 | canonical 会话追加消息不会仅因停止 UI inspect 而停止读取，底层依旧有轮询 |
 
-UI 的 sync 更新已有树快照与请求匹配的 inspection，见 [subagents.rs](../../../../crates/ui-subagents/src/subagents.rs#L269)。桥接层 inspect 依然通过显式命令请求 producer，再发布 detail widget，见 [subagents_bridge.ts](../../../../crates/pi/src/process/subagents_bridge.ts#L180)。
+UI 的 sync 更新已有树快照与请求匹配的 inspection，见 [subagents.rs](../../../crates/ui-subagents/src/subagents.rs#L269)。桥接层 inspect 依然通过显式命令请求 producer，再发布 detail widget，见 [subagents_bridge.ts](../../../crates/pi/src/process/subagents_bridge.ts#L180)。
 
-已有贯通通道为 producer → Pi bridge/widget → Rust decoder → backend resource → service snapshot/event cursor → UI resource；没有必要为了 UI 更新单独建立一个窗口级网络服务。身份、epoch、lease 和晚到结果隔离必须沿用[当前 observation 契约](../../../spec/sessions/subagent-observation-contract.md#owners-and-data-flow)。
+已有贯通通道为 producer → Pi bridge/widget → Rust decoder → backend resource → service snapshot/event cursor → UI resource；没有必要为了 UI 更新单独建立一个窗口级网络服务。身份、epoch、lease 和晚到结果隔离必须沿用[当前 observation 契约](../../../docs/spec/sessions/subagent-observation-contract.md#owners-and-data-flow)。
 
 ## 运行时事件与文件分别能提供什么
 
@@ -28,15 +28,15 @@ UI 的 sync 更新已有树快照与请求匹配的 inspection，见 [subagents.
 
 本地 Pi 1.4.0 的 SDK 文档展示 `session.subscribe()` 与文本增量；订阅针对具体 session。父 session 的 RPC 不会自动汇总另一个 child session 的原始事件。
 
-- [本地 SDK 文档](/Users/texas/.pi/agent/install/releases/1.4.0/node_modules/@earendil-works/pi-coding-agent/docs/sdk.md:74)
-- [AgentSession 自身事件转发与监听](/Users/texas/.pi/agent/install/releases/1.4.0/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.js:649)
-- [RPC 对当前 session 的订阅](/Users/texas/.pi/agent/install/releases/1.4.0/node_modules/@earendil-works/pi-coding-agent/dist/modes/rpc/rpc-mode.js:265)
+- [本地 SDK 文档](../../../../../.pi/agent/install/releases/1.4.0/node_modules/@earendil-works/pi-coding-agent/docs/sdk.md:74)
+- [AgentSession 自身事件转发与监听](../../../../../.pi/agent/install/releases/1.4.0/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.js:649)
+- [RPC 对当前 session 的订阅](../../../../../.pi/agent/install/releases/1.4.0/node_modules/@earendil-works/pi-coding-agent/dist/modes/rpc/rpc-mode.js:265)
 
 pi-subagents 前台 child 在父进程内，后台 child 则由 detached runner 拥有。后台已有 `created.subscribe(processEvent)`，所以事件产生端存在；但其 `onChildEvent` 当前用于 runner 内部状态投影，不能当作已经向父 Pi 发布完整事件流。
 
-- [后台 child 订阅](/Users/texas/.pi/agent/npm/node_modules/pi-subagents/src/runs/background/run-child-session.js:591)
-- [runner 内部 onChildEvent](/Users/texas/.pi/agent/npm/node_modules/pi-subagents/src/runs/background/subagent-runner.js:3601)
-- [detached runner 的 stdio 路由](/Users/texas/.pi/agent/npm/node_modules/pi-subagents/src/runs/background/async-execution.js:518)：日志文件或 ignore，而非现成的父子原始事件管道。
+- [后台 child 订阅](../../../../../.pi/agent/npm/node_modules/pi-subagents/src/runs/background/run-child-session.js:591)
+- [runner 内部 onChildEvent](../../../../../.pi/agent/npm/node_modules/pi-subagents/src/runs/background/subagent-runner.js:3601)
+- [detached runner 的 stdio 路由](../../../../../.pi/agent/npm/node_modules/pi-subagents/src/runs/background/async-execution.js:518)：日志文件或 ignore，而非现成的父子原始事件管道。
 
 ### Session JSONL 不是 token 流
 
@@ -44,8 +44,8 @@ Pi 在 `message_end` 持久化普通消息，调用 `appendMessage`。监听该�
 
 源码还显示公开事件先发出，随后才执行会话持久化。因此不能假设收到 `message_end` 时文件必然已包含新消息；持久化内容需要“提交完成后的失效通知”或文件变更事件来触发同步。
 
-- [持久化时序](/Users/texas/.pi/agent/install/releases/1.4.0/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.js:751)
-- [消息类型与 pending 文档](/Users/texas/.pi/agent/install/releases/1.4.0/node_modules/@earendil-works/pi-coding-agent/docs/message-types.md:145)
+- [持久化时序](../../../../../.pi/agent/install/releases/1.4.0/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.js:751)
+- [消息类型与 pending 文档](../../../../../.pi/agent/install/releases/1.4.0/node_modules/@earendil-works/pi-coding-agent/docs/message-types.md:145)
 
 ### 现有诊断日志也不等于稳定的监控协议
 
@@ -53,10 +53,10 @@ Pi 在 `message_end` 持久化普通消息，调用 `appendMessage`。监听该�
 
 后台明确通过 `shouldPersistChildEvent` 排除 `message_update`。所以监听现有后台 events.jsonl 能提供部分活动/工具信息，不能直接得到完整文本流。
 
-- [前台事件镜像](/Users/texas/.pi/agent/npm/node_modules/pi-subagents/src/runs/foreground/execution.js:914)
-- [后台过滤器](/Users/texas/.pi/agent/npm/node_modules/pi-subagents/src/runs/background/run-child-session.js:17)
-- [后台事件附加身份字段](/Users/texas/.pi/agent/npm/node_modules/pi-subagents/src/runs/background/run-child-session.js:149)：runId、stepIndex、agent；尚不足以直接替代完整 attempt/epoch 身份。
-- [前台 best-effort JSONL writer](/Users/texas/.pi/agent/npm/node_modules/pi-subagents/src/shared/jsonl-writer.js:2)：默认 50 MiB 预算，超限可不再写入，异步流存在背压与关闭语义。
+- [前台事件镜像](../../../../../.pi/agent/npm/node_modules/pi-subagents/src/runs/foreground/execution.js:914)
+- [后台过滤器](../../../../../.pi/agent/npm/node_modules/pi-subagents/src/runs/background/run-child-session.js:17)
+- [后台事件附加身份字段](../../../../../.pi/agent/npm/node_modules/pi-subagents/src/runs/background/run-child-session.js:149)：runId、stepIndex、agent；尚不足以直接替代完整 attempt/epoch 身份。
+- [前台 best-effort JSONL writer](../../../../../.pi/agent/npm/node_modules/pi-subagents/src/shared/jsonl-writer.js:2)：默认 50 MiB 预算，超限可不再写入，异步流存在背压与关闭语义。
 
 本机 pi-subagents 安装包版本为 0.81.0。对该包 JS/TS/JSON 的精确 `rg` 搜索未命中 `subagents:observer:v1:changed` 或 `runObservation`。仓库 contract 描述的 maintained observer fork 能力，不能直接归为当前磁盘安装包的现成功能；也不能据此判断已运行进程加载了什么。
 
