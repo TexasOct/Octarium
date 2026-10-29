@@ -17,6 +17,7 @@ minipi-logging      = { path = "crates/logging" }
 minipi-pi           = { path = "crates/pi" }
 minipi-test-support = { path = "crates/test-support" }
 minipi-ui-app       = { path = "crates/ui-app" }
+minipi-ui-composer  = { path = "crates/ui-composer" }
 minipi-ui-files     = { path = "crates/ui-files" }
 minipi-ui-framework = { path = "crates/ui-framework" }
 minipi-ui-message   = { path = "crates/ui-message" }

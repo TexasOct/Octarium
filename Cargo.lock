@@ -4341,6 +4341,7 @@ name = "minipi-component"
 version = "0.1.0"
 dependencies = [
  "gpui-kit",
+ "minipi-ui-composer",
  "minipi-ui-theme",
 ]
 
@@ -4450,6 +4451,7 @@ dependencies = [
  "minipi-i18n",
  "minipi-logging",
  "minipi-pi",
+ "minipi-ui-composer",
  "minipi-ui-files",
  "minipi-ui-framework",
  "minipi-ui-sessions",
@@ -4462,6 +4464,14 @@ dependencies = [
  "minipi-ui-workspace",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "minipi-ui-composer"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "minipi-ui-theme",
 ]
 
 [[package]]
@@ -4510,6 +4520,7 @@ dependencies = [
  "minipi-domain",
  "minipi-i18n",
  "minipi-test-support",
+ "minipi-ui-composer",
  "minipi-ui-text",
  "minipi-ui-theme",
  "serde_json",
@@ -4528,8 +4539,10 @@ dependencies = [
  "minipi-component",
  "minipi-domain",
  "minipi-i18n",
+ "minipi-logging",
  "minipi-pi",
  "minipi-test-support",
+ "minipi-ui-composer",
  "minipi-ui-framework",
  "minipi-ui-message",
  "minipi-ui-text",

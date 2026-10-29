@@ -22,6 +22,7 @@ minipi-api.workspace = true
 minipi-component.workspace = true
 minipi-domain.workspace = true
 minipi-i18n.workspace = true
+minipi-ui-composer.workspace = true
 minipi-ui-text.workspace = true
 minipi-ui-theme.workspace = true
 serde_json.workspace = true
