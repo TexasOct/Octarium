@@ -126,7 +126,7 @@ fn resolve_checked(options: &RuntimeOptions) -> Result<ResolvedRuntime, Resoluti
         .args([
             "--input-type=module",
             "--eval",
-            include_str!("offline-settings.mjs"),
+            crate::assets::OFFLINE_SETTINGS,
             "--",
             "--runtime",
         ])

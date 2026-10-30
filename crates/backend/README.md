@@ -45,7 +45,7 @@ These children are private to that implementation.
 | [inspection](src/backend/inspection.rs), [child_history](src/backend/child_history.rs), [watch](src/backend/child_history/watch.rs) | Hidden subagent inspection, read-only child history and native change invalidation. Withdrawn captures are retained under identity de-duplication, 8-per-parent/256-global count limits and a 64 MiB estimated-byte budget that evicts oldest-first | [Subagent observation](../../docs/spec/sessions/subagent-observation-contract.md) |
 | [preparation_admission](src/backend/preparation_admission.rs), [release](src/backend/release.rs) | Bounded preparation admission, exact captured authority and retained release progress | [Exact release](../../docs/spec/workspace/workspace-switch-contract.md) |
 | [retirement](src/backend/retirement.rs), [idle](src/backend/idle.rs) | Admission fencing, terminal handoff and injected idle-retirement seam | [Current continuation/lifetime scope](../../docs/spec/sessions/legacy-session-continuation-contract.md) |
-| [native_commands](src/backend/native_commands.rs) | Typed Pi RPC manual compact on the exact lease, with original completion and deadline custody | [Manual compaction](../../docs/spec/architecture/pi-rpc-gui-contract.md#manual-compaction) |
+| [native_commands](src/backend/native_commands.rs) | Agent compaction intent on the exact lease, with original completion and deadline custody; native encoding stays in the adapter | [Manual compaction](../../docs/spec/architecture/pi-rpc-gui-contract.md#manual-compaction) |
 
 ## Retained session state and runtime
 
@@ -114,7 +114,7 @@ capabilities, safe mutations and error handling. It is not yet wired into
 | [backend tests root](src/backend/tests.rs) | Composed typed API behaviors; mounted children group opening, initialization, projection, requests, queues and inspection |
 | [prompt ownership](src/backend/tests/prompt_ownership.rs), [runtime intent](src/backend/tests/runtime_intent.rs) | Original request and retained-owner lifecycle controls |
 | [inspection tests](src/backend/tests/inspection.rs), [watch tests](src/backend/child_history/watch/tests.rs), [retention tests](src/backend/child_history/tests.rs) | Composed observation routes, watcher invalidation/failure controls and retained-capture eviction |
-| [runtime service tests](src/sessions/service/tests.rs), [resource tests](src/sessions/resource/tests.rs) | Scheduling/adapter controls and pure retained-state trees |
+| [runtime service tests](src/sessions/service/tests.rs), [capability admission](src/sessions/service/tests/capabilities.rs), [resource tests](src/sessions/resource/tests.rs) | Scheduling/adapter controls, optional-feature refusal before effects and pure retained-state trees |
 | [host tests](src/app/backend_host/tests.rs), [binding](src/app/backend_host/binding/tests.rs), [owner](src/app/backend_host/owner/tests.rs), [services](src/app/services/tests.rs) | Actual construction, replacement, ownership and captured dependency policy |
 | [file service tests](src/files/service/tests.rs), [resource tests](src/files/resource/tests.rs), [file API tests](src/files/api/tests.rs), [watch tests](src/files/watch/tests.rs) | Filesystem safety, retained policy, typed adaptation, real create/delete/rename/deep events, bounded errors and worker retirement |
 | [persistence tests](src/persistence/tests.rs), [client writer](src/persistence/client_store/tests.rs), [coordinator](src/persistence/coordinator/tests.rs) | Split migration, durable writes, validation and shared coordination |
@@ -217,7 +217,36 @@ Production depends on [minipi-agent](../agent/README.md); Pi is an explicit dev
 fixture dependency only. Desktop supplies `RuntimeDependencies::from_registration`
 with matching profile/catalog/factory. `AppServices`, direct Host constructors
 and `RuntimeService::with_catalog_runtime` require captured dependencies; none
-selects Pi or probes Node. Private unit fixtures compose Pi deliberately.
+selects Pi or probes Node. Private unit fixtures compose Pi deliberately; test
+and integration dependencies on a concrete adapter are allowed and are not a
+production coupling to remove.
+
+The dependency graph is `Backend -> minipi-agent <- concrete adapter`. Desktop
+selects and injects the registration; `minipi-agent` never selects or depends on
+Pi (or another concrete implementation). Backend owns policy, adapters own native
+commands, decoding, process model and storage layout.
+
+`RuntimeService::validate_intent` checks declared optional capabilities before
+transport, including ordinary sends, manual compaction, destructive queue phases,
+queue replay and deferred prompt flush. Product rename/setter/queued-prompt paths
+also preflight before startup or payload mutation. Typed `Unsupported` remains
+Unsupported through the API, not an invented startup failure. Dedicated extension
+replies check `ExtensionUi` after lifecycle/generation and before expiry/transport;
+refusal creates no ordinary receipt and does not consume a pending dialog.
+
+Registered agents without `ThinkingLevels` skip reasoning reads and satisfy the
+optional levels synchronization obligation without inventing `off`. Model
+confirmation remains required when ModelSwitch or ThinkingLevels is declared;
+a fixed/model-less minimal agent may omit both. Dormant model choice only needs
+an available catalog model, not the capability to switch a running session.
+Legacy direct hosts with no profile retain adapter-owned command refusal and
+mandatory model/thinking bootstrap; missing profile is not advertised support.
+
+Prompt delivery trims outer text whitespace as product policy at every transport
+entrance; original drafts/recovery payloads retain their bytes. Accepted-payload
+matching reads only normalized User/Text/Image blocks, never native `raw` JSON;
+incomplete or unknown blocks do not prove consumption. The established equal
+payload order (prompt, steer, follow-up) remains unchanged.
 
 Native source interpretation belongs to the captured catalog. Production shared
 reservations accept catalog-owned opaque conflict keys, retain exact claims and
@@ -227,7 +256,11 @@ selection/prefix interpretation to the catalog. Unsupported SavedFile locators
 are refused before opening/start; explicit Pathless remains fresh.
 
 Only normalized `AgentEnvelope` and local `SessionEvent` enter resource routing;
-public Pi compatibility entrances have been removed. Typed selection projects
+public Pi compatibility entrances have been removed. Retry instrumentation consumes
+`RetryInfo`, never native `attempt`/`maxAttempts`/`delayMs` keys. Unknown event
+origins are forwarded as supplied metadata, not recovered from raw JSON. Title,
+context occupancy, streaming slot and history-reconciliation facts are owned by
+the source adapter before Domain projection; raw is retained inspection evidence. Typed selection projects
 name/file as well as model/thinking; supplemental metadata still independently
 fences foreign identity on malformed responses. A confirmed absent name clears
 the title, while absent file retains the known file.

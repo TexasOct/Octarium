@@ -144,6 +144,33 @@ intent is never sent as a `prompt`.
 
 Follow [Composer Model and Thinking](../sessions/session-settings-contract.md) for typed selection payloads, per-session single-flight mutations, acknowledgement-before-read synchronization, model-bound thinking levels, and read-only recovery. Runtime confirmation and recorded history markers have separate owners. Accepted setters are never replayed after an uncertain outcome. Settings-only history advances the real append cursor without adding messages; a settings deadline must not discard an outstanding history receipt.
 
+### Normalized projection facts
+
+Native schema interpretation stays in the source adapter. Message normalization
+supplies `title_eligible` (real User content rather than summary fallback),
+`context_tokens`, and explicit history-reconciliation permission. Typed User
+constructors default to eligible actual content; Pi normalization opts out when
+its content channel is absent or malformed. Preserve first-turn whitespace and
+display-empty behavior; never skip to a later prettier title.
+
+Ordinary messages default to `HistoryReconciliation::ExactSource`. Pi's saved
+custom-message, branch-summary and compaction wrappers explicitly opt into
+`NormalizedContent`; a native-looking `type` in an ordinary message is not proof.
+Raw equality may still be used as opaque exact correspondence. Raw content is
+never reparsed by Domain to recover eligibility, usage, wrapper class or identity.
+
+Pi usage conversion keeps the positive unsigned input/cache sum, otherwise the
+unsigned total fallback. Invalid/missing parts contribute zero; checked-add
+overflow falls back to total or None instead of panic/wrap. This relocation does
+not introduce role/visibility filtering or fabricate usage for unknown records.
+
+Retry scheduling carries `RetryInfo` with optional unsigned attempt/maximum/delay;
+missing/malformed/negative/fractional/string values remain absent and raw remains
+unchanged. Unknown streaming deltas carry an optional checked slot index; generic
+projection appends when absent, retaining unplaceable evidence on slot exhaustion.
+Direct-command IDs and unknown event/extension-error type labels are supplied by
+the adapter; generic fallback labels no longer hard-code Pi.
+
 ### Message projection
 
 - Assemble `message_update` by `contentIndex`.
@@ -214,7 +241,7 @@ Follow [Composer Model and Thinking](../sessions/session-settings-contract.md) f
 - Apply full and cursor-based incremental responses through the same reducer. Choose Full/Incremental from the original request's cursor receipt, not a later current cursor. Deduplicate by stable entry ID and always replace `leafId` with the response value.
 - Hide persisted system messages, `usage`, extension `custom` state, labels, and `custom_message` values with `display: false` from the normal transcript. The validated `context_edit` shape with a nonblank target and explicit `replacement:null` becomes neutral hidden ContextMetadata: it affects future model context, never deletes raw transcript history. Other replacement shapes remain lossless Unknown until supported.
 - Render `model_change` and `thinking_level_change` as typed markers while updating current session state.
-- A full history replay may replace matching live projections, but ordinary messages match only when their complete persisted message payload is equal. Semantic matching is limited to top-level entries that Pi wraps during normalization, such as `custom_message`, `branch_summary`, and `compaction`.
+- A full history replay may replace matching live projections, but ordinary messages match only when their complete persisted message payload is equal. Semantic matching is limited to top-level entries explicitly authorized by the Pi history adapter as wrappers during normalization, such as `custom_message`, `branch_summary`, and `compaction`; Domain does not inspect raw entry tags.
 - Unknown entries retain their raw value in a collapsed fallback and never block later entries.
 - `entry_appended.entry` uses the same source entry decoder after validating a nonblank string ID and type. Malformed envelopes stay Unknown with their complete event value. A committed observation is not MessageEnd, AgentSettled or a correlated history response: keep streaming, parent phase/work clocks and settings receipts intact, and never advance `last_entry_id` or invent `leafId` from it.
 - Retain unconfirmed appended entries with the existing conversation projection and snapshots. The next ordered history response confirms IDs and restores append order, including ordinary predecessors that never emitted this event. A stale response cannot drop newer observations; repeated hidden messages and metadata do not accumulate. Reconcile by source IDs, not textual similarity, while preserving existing history-to-live correspondence rules. An independent later MessageEnd without source correspondence is not assumed to be an echo.

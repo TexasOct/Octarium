@@ -40,6 +40,10 @@ pub fn normalize_message(raw: Value) -> NormalizedMessage {
     } else {
         MessageVisibility::Visible
     };
+    let title_eligible = matches!(
+        &wire.content,
+        Some(super::MessageContentWire::Text(_) | super::MessageContentWire::Blocks(_))
+    );
     let blocks = match wire.content {
         Some(super::MessageContentWire::Text(text)) => vec![ContentBlock::Text(text)],
         Some(super::MessageContentWire::Blocks(values)) => {
@@ -60,7 +64,10 @@ pub fn normalize_message(raw: Value) -> NormalizedMessage {
             Some((model.to_owned(), provider))
         })
         .flatten();
+    let context_tokens = context_tokens_from_usage(&raw);
     let mut message = NormalizedMessage::new(role, blocks, raw);
+    message.context_tokens = context_tokens;
+    message.title_eligible &= title_eligible;
     message.model_identity = model_identity;
     if message.role == MessageRole::CompactionSummary {
         message.compaction_boundary = message
@@ -99,6 +106,20 @@ pub fn normalize_message(raw: Value) -> NormalizedMessage {
         message.detached_tool = adapt_tool_result(&message.raw, message.tool_call_id.as_deref());
     }
     message
+}
+
+/// Preserve Pi's positive split-usage preference and total fallback, without
+/// letting malformed overlarge split counts panic or wrap in release builds.
+fn context_tokens_from_usage(raw: &Value) -> Option<u64> {
+    let usage = raw.get("usage")?;
+    let part = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
+    let prompt = part("input")
+        .checked_add(part("cacheRead"))
+        .and_then(|sum| sum.checked_add(part("cacheWrite")));
+    match prompt {
+        Some(prompt) if prompt > 0 => Some(prompt),
+        _ => usage.get("totalTokens").and_then(Value::as_u64),
+    }
 }
 
 /// A validated compact result becomes ordinary readable summary content. The

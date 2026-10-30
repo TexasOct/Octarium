@@ -1,9 +1,7 @@
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
-use super::super::{
-    ExtensionUiRequestWire, MessageDelta, MessageDeltaWire, PiEvent, codec, normalize_message,
-};
+use super::super::{ExtensionUiRequestWire, MessageDeltaWire, PiEvent, codec, normalize_message};
 
 /// Open Pi events preserve unknown discriminators and malformed records.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -214,9 +212,9 @@ impl EventWire {
                 let delta = if delta.get("type").and_then(Value::as_str).is_some() {
                     serde_json::from_value::<MessageDeltaWire>(delta.clone())
                         .map(MessageDeltaWire::into_delta)
-                        .unwrap_or(MessageDelta::Unknown(delta))
+                        .unwrap_or_else(|_| super::super::delta::unknown_delta(delta))
                 } else {
-                    MessageDelta::Unknown(delta)
+                    super::super::delta::unknown_delta(delta)
                 };
                 PiEvent::MessageUpdate { delta }
             }

@@ -257,7 +257,7 @@ mod tests {
         while commands.len() < 5 {
             for event in AgentRuntimeHost::poll(&mut host) {
                 if let minipi_agent::AgentEvent::Session(
-                    minipi_domain::session::event::SessionEvent::Unknown(raw),
+                    minipi_domain::session::event::SessionEvent::Unknown { raw, .. },
                 ) = event.kind
                 {
                     commands.push(raw);

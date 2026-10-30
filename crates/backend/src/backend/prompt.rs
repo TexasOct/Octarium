@@ -130,7 +130,19 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     "Refresh or retry settings before submitting",
                 ))
             } else {
-                Ok(())
+                let delivery = match mode {
+                    PromptMode::Prompt => minipi_agent::PromptDelivery::Now,
+                    PromptMode::Steer => minipi_agent::PromptDelivery::Steer,
+                    PromptMode::FollowUp => minipi_agent::PromptDelivery::FollowUp,
+                };
+                self.state
+                    .runtime
+                    .validate_intent(&minipi_agent::SessionIntent::Prompt {
+                        text: String::new(),
+                        images: Vec::new(),
+                        delivery,
+                    })
+                    .map_err(|error| feedback_error(&key, error.into()))
             }
         });
         if let Err(error) = validation {
@@ -412,7 +424,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         PromptFailure::DeadlineExceeded => session_error(
                             &key,
                             ErrorCode::DeadlineExceeded,
-                            "Pi session startup timed out",
+                            "Agent session startup timed out",
                         ),
                     })
                     .unwrap_or_else(|| {

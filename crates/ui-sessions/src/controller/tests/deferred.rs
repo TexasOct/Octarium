@@ -1031,7 +1031,10 @@ fn real_image_replacement_and_identical_image_dedup_preserve_a_later_draft_versi
         .collect();
     assert_eq!(prompts.len(), 1);
     assert_eq!(prompts[0]["message"], "same");
-    assert_eq!(prompts[0]["images"][0], latest_image.wire_value());
+    assert_eq!(
+        prompts[0]["images"][0],
+        serde_json::json!({"type":"image","data":&*latest_image.data,"mimeType":latest_image.mime_type})
+    );
 }
 
 #[gpui_kit::test]

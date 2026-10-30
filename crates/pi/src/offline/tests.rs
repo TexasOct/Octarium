@@ -14,7 +14,7 @@ fn installed_sdk_discovery_regressions() {
             .arg("--test")
             .arg(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/src/offline-settings.test.mjs"
+                "/tests/node/offline-settings.test.mjs"
             ))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

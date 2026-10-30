@@ -4,6 +4,15 @@ use super::message::{
     ExtensionNotificationLevel, ExtensionRequest, MessageDelta, NormalizedMessage,
 };
 
+/// Adapter-normalized retry scheduling facts. Unknown or malformed source
+/// values stay absent; the retained raw event remains inspection evidence only.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RetryInfo {
+    pub attempt: Option<u64>,
+    pub max_attempts: Option<u64>,
+    pub delay_ms: Option<u64>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum SessionEvent {
     SessionInfoChanged {
@@ -57,6 +66,7 @@ pub enum SessionEvent {
         follow_up: Vec<String>,
     },
     RetryStart {
+        retry: RetryInfo,
         raw: Value,
     },
     RetryEnd {
@@ -102,14 +112,19 @@ pub enum SessionEvent {
     },
     ExtensionError {
         message: String,
+        event_type: Option<String>,
         raw: Value,
     },
     BashUpdate {
+        activity_id: String,
         raw: Value,
     },
     Diagnostic {
         message: String,
         origin: super::conversation::DiagnosticOrigin,
     },
-    Unknown(Value),
+    Unknown {
+        event_type: Option<String>,
+        raw: Value,
+    },
 }

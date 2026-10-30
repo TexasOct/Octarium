@@ -248,7 +248,10 @@ fn image_only_queued_payload_survives_empty_queue_update_and_correlated_clear() 
         .2
         .clone();
     assert_eq!(wire["message"], "");
-    assert_eq!(wire["images"][0], image.wire_value());
+    assert_eq!(
+        wire["images"][0],
+        serde_json::json!({"type":"image","data":&*image.data,"mimeType":image.mime_type})
+    );
     assert_eq!(wire["streamingBehavior"], "steer");
     h.reply(
         &key,
@@ -311,7 +314,7 @@ fn consumed_image_only_queue_is_not_restored_from_pi_stale_empty_text() {
     ));
     let request = h.issued("prompt");
     h.trace.lock().unwrap().events.push(RuntimeEvent { observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
-session_id: key.session.clone(), generation: lease.generation, kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"message_start","message":{"role":"user","content":[{"type":"text","text":""}, image.wire_value()]}}))) });
+session_id: key.session.clone(), generation: lease.generation, kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"message_start","message":{"role":"user","content":[{"type":"text","text":""}, {"type":"image","data":&*image.data,"mimeType":image.mime_type}]}}))) });
     h.drain_runtime();
     h.reply(
         &key,
@@ -5238,6 +5241,22 @@ fn harness_with_catalog_policy(
     preview: Option<crate::sessions::service::HistoryPreviewPolicy>,
     catalog: Option<Arc<dyn minipi_agent::AgentCatalog>>,
 ) -> Harness {
+    harness_with_agent_policy(
+        opening,
+        discovery,
+        preview,
+        catalog,
+        Arc::new(minipi_pi::agent::PiAgent),
+    )
+}
+
+fn harness_with_agent_policy(
+    opening: Option<WorkerSpawner>,
+    discovery: Option<WorkerSpawner>,
+    preview: Option<crate::sessions::service::HistoryPreviewPolicy>,
+    catalog: Option<Arc<dyn minipi_agent::AgentCatalog>>,
+    profile: Arc<dyn minipi_agent::AgentProfile>,
+) -> Harness {
     let dir = tempdir().unwrap();
     let project_root = dir.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
@@ -5306,7 +5325,8 @@ fn harness_with_catalog_policy(
     let runtime = match catalog.clone() {
         Some(catalog) => runtime.with_agent_catalog(catalog),
         None => runtime,
-    };
+    }
+    .with_agent_profile(Some(profile));
     let files = FileServiceAdapter::new(
         WorkspaceService::for_workspace(project.id.as_path(), workspace.workspace.clone())
             .expect("workspace service"),
@@ -5493,7 +5513,7 @@ fn discovery_executor_two_saved_sessions_own_four_opening_jobs_without_effects()
             }),
             TimelineItem::Unknown(UnknownTimelineItem {
                 source_entry_id: Some("future".into()),
-                label: "Unknown Pi entry: future-kind".into(),
+                label: "Unknown entry: future-kind".into(),
                 raw: raw[7].clone(),
                 source: TimelineSource::History,
             }),

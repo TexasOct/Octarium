@@ -10,8 +10,23 @@ domain and user-facing policy in Backend/UI.
 | Entry | Purpose |
 | --- | --- |
 | [Cargo.toml](Cargo.toml) | `minipi-pi`; domain and headless protocol/process dependencies |
-| [src/lib.rs](src/lib.rs) | activity/history/offline/process/protocol/runtime/runtime_resolution branches |
+| [src/lib.rs](src/lib.rs) | agent/activity/history/offline/process/protocol/runtime/runtime_resolution branches |
 | [Pi RPC GUI contract](../../docs/spec/architecture/pi-rpc-gui-contract.md) | Primary transport, session-history and ownership contract |
+
+## Ownership for adding another agent
+
+- Shared command intent, operation identity, capability and receipt contracts live
+  in [minipi-agent](../agent/README.md). Backend owns product admission/scheduling;
+  Domain retains neutral drafts, images and projections. None encodes Pi JSON.
+- This crate owns Pi protocol names, intent adaptation, native receipt correlation,
+  subprocess semantics, saved formats and SDK/plugin compatibility.
+- Production JavaScript uses ESM `.mjs` and lives in [assets](assets/README.md), embedded through
+  [one inventory](src/assets.rs). Root scripts are development/test entrypoints,
+  not embedded runtime dependencies. Rust `src/` contains no executable JS/TS.
+  Node controls live in `tests/node/`, helper modules in `tests/support/`, and
+  reviewed native capture tooling in `tools/native-fixtures/`.
+- A new agent implements the existing ports in its own crate and is registered by
+  Desktop; do not reuse Pi's protocol or extensions through neutral crates.
 
 ## Module routes
 
@@ -19,23 +34,24 @@ domain and user-facing policy in Backend/UI.
 | --- | --- | --- |
 | [protocol facade](src/protocol.rs), [codec](src/protocol/codec.rs) | Selected wire/decoder exports and crate-internal decoding helpers | [RPC boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [rpc](src/protocol/rpc.rs), [decode](src/protocol/decode.rs), [coverage](src/protocol/coverage.rs) | Bounded streaming JSONL frames, malformed/unknown records, normalized dispatch and source-envelope correspondence proof | [JSONL ownership](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
-| [command](src/protocol/command.rs), [response](src/protocol/response.rs) | Typed command envelopes including RPC `compact`, correlated replies and clear-queue decoding | [RPC vocabulary](../../docs/spec/architecture/pi-rpc-gui-contract.md), [manual compaction](../../docs/spec/architecture/pi-rpc-gui-contract.md#manual-compaction), [queue control](../../docs/spec/sessions/queue-control-contract.md) |
+| [command](src/protocol/command.rs), [command kind](src/protocol/command/kind.rs), [response](src/protocol/response.rs) | Pi-only command names and typed envelopes, prompt/image encoding, correlated replies and clear-queue decoding | [RPC vocabulary](../../docs/spec/architecture/pi-rpc-gui-contract.md), [manual compaction](../../docs/spec/architecture/pi-rpc-gui-contract.md#manual-compaction), [queue control](../../docs/spec/sessions/queue-control-contract.md) |
 | [event facade](src/protocol/event.rs), [event schema](src/protocol/event/schema.rs), [message](src/protocol/message.rs), [content](src/protocol/content.rs), [delta](src/protocol/delta.rs) | Wire enums and conversion to domain events/content/deltas | [Replay/projection boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md), [session titles](../../docs/spec/sessions/session-stream-controls-contract.md) |
 | [settings](src/protocol/settings.rs) | Typed model/selection/level payloads preserving future metadata | [Composer settings](../../docs/spec/sessions/session-settings-contract.md) |
 | [extension](src/protocol/extension.rs) | Extension dialog/UI wire decoding and dedicated reply encoding | [Extension replies](../../docs/spec/sessions/extension-reply-contract.md) |
 | [liveness](src/protocol/liveness.rs), [subagents](src/protocol/subagents.rs), [observation](src/protocol/subagents/observation.rs) | Dedicated widgets, observation validation and command encoding | [Subagent observation](../../docs/spec/sessions/subagent-observation-contract.md) |
 | [activity](src/activity.rs), [activity/wire](src/activity/wire.rs) | Tool/custom-message adaptation into detached activity facts | [Activity boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md), [subagents](../../docs/spec/sessions/subagent-observation-contract.md) |
 | [agent catalog](src/agent/catalog.rs) | `AgentCatalog`: storage defaults, discovery, workspace-validated saved hydration, captured-source decoding and complete semantic SDK catalog | [Saved opening](../../docs/spec/sessions/saved-opening-history-contract.md), [settings](../../docs/spec/sessions/session-settings-contract.md) |
-| [agent runtime](src/agent/runtime.rs), [value adaptation](src/agent/values.rs) | `AgentRuntimeHost`: typed intent encoding, correlated response normalization, identity validation before domain conversion | [Settings](../../docs/spec/sessions/session-settings-contract.md), [queue control](../../docs/spec/sessions/queue-control-contract.md) |
+| [agent commands](src/agent/commands.rs) | Shared intents/operations ↔ Pi typed wire commands; compatibility fixture ingress, no process state | [Agent contract](../agent/README.md), [RPC vocabulary](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
+| [agent runtime](src/agent/runtime.rs), [value adaptation](src/agent/values.rs) | `AgentRuntimeHost`: native receipt correlation, response normalization, identity validation before domain conversion | [Settings](../../docs/spec/sessions/session-settings-contract.md), [queue control](../../docs/spec/sessions/queue-control-contract.md) |
 | [active subagents](src/agent/subagents.rs), [child evidence](src/agent/child.rs) | Optional `SubagentObserver`: exact legacy/observed requests, fresh typed capabilities, refresh and steering/probes; bounded message/tool/slot normalization before product adoption | [Subagent observation](../../docs/spec/sessions/subagent-observation-contract.md) |
 | [process facade](src/process.rs), [supervisor](src/process/supervisor.rs) | Per-session process ownership, bounded queues, generation events and command/stop coordination | [Process lifecycle](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [event_queue](src/process/event_queue.rs) | Bounded condition-variable backpressure; production consumers receive enqueue wake and drain without waiting; reaping releases producers | [JSONL ownership](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [lifecycle](src/process/lifecycle.rs), [transport](src/process/transport.rs) | Runtime status/outcomes and subprocess I/O; unconditional `minipi.runtime` application logging is retired | [Process boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md), [diagnostic status](../../docs/spec/sessions/session-stream-controls-contract.md#capturing-streamabort-lifecycle-diagnostics) |
-| [liveness_bridge](src/process/liveness_bridge.rs), [liveness.ts](src/process/liveness.ts), [subagents_bridge.ts](src/process/subagents_bridge.ts), [subagents_preload.mjs](src/process/subagents_preload.mjs) | Process-owned bridge lease, automatic hash-guarded observation preload (no global plugin writes), durable detached-runner assets and embedded Pi extension modules | [Observation bridge](../../docs/spec/sessions/subagent-observation-contract.md) |
+| [liveness_bridge](src/process/liveness_bridge.rs), [embedded inventory](src/assets.rs), [Pi assets](assets/README.md) | Process-owned bridge lease, automatic hash-guarded observation preload (no global plugin writes), durable detached-runner assets and embedded Pi extension modules | [Observation bridge](../../docs/spec/sessions/subagent-observation-contract.md) |
 | [runtime](src/runtime.rs) | Compatibility re-export of the process facade | Use the process owner above; this is not another process driver |
 | [history facade](src/history.rs), [wire](src/history/wire.rs), [entry](src/history/entry.rs) | Saved/get_entries wire records and conversion to neutral history entries | [History boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md), [saved opening](../../docs/spec/sessions/saved-opening-history-contract.md) |
 | [history/index](src/history/index.rs), [saved](src/history/saved.rs), [saved/observation](src/history/saved/observation.rs) | Session discovery, read-only hydration, append/ancestry distinction and bounded saved observer index | [Saved opening](../../docs/spec/sessions/saved-opening-history-contract.md), [dormant observations](../../docs/spec/sessions/subagent-observation-contract.md) |
-| [offline](src/offline.rs), [offline-settings.mjs](src/offline-settings.mjs) | Session-free SDK catalog reader, model capabilities and recorded/default selection | [Read-only SDK settings](../../docs/spec/sessions/session-settings-contract.md#session-free-sdk-read-only-storage-contract) |
+| [offline](src/offline.rs), [offline-settings.mjs](assets/offline-settings.mjs) | Session-free SDK catalog reader, model capabilities and recorded/default selection | [Read-only SDK settings](../../docs/spec/sessions/session-settings-contract.md#session-free-sdk-read-only-storage-contract) |
 | [runtime_resolution](src/runtime_resolution.rs) | Lazy shared Node/Pi identity and launch/helper commands | [Packaging prerequisites](../../docs/plans/desktop-distribution/packaging.md), [settings](../../docs/spec/sessions/session-settings-contract.md) |
 
 ## Tests and non-Rust resources
@@ -46,10 +62,11 @@ domain and user-facing policy in Backend/UI.
 | [protocol tests](src/protocol/tests.rs), [RPC tests](src/protocol/rpc/tests.rs), [subagent tests](src/protocol/subagents/tests.rs) | Wire/framing/normalization; additional decoder children are declared by their source owners |
 | [saved history tests](src/history/saved/tests.rs), [saved observer tests](src/history/saved/observation/tests.rs), [index tests](src/history/index/tests.rs) | Ancestry, selection, saved observation hydration and discovery |
 | [process supervisor tests](src/process/supervisor/tests.rs), [stderr retirement controls](src/process/supervisor/tests/stderr.rs), [bridge tests](src/process/liveness_bridge/tests.rs) | Rust process/generation/transport controls, no legacy app-stderr output, blocked-stderr lifecycle, and bridge lease behavior |
-| [offline tests](src/offline/tests.rs), [offline-settings.test.mjs](src/offline-settings.test.mjs), [runtime resolution tests](src/runtime_resolution/tests.rs) | Rust-launched Node discovery regressions, selection and runtime resolution |
-| [liveness.test.mjs](src/process/liveness.test.mjs), [subagents_bridge.test.mjs](src/process/subagents_bridge.test.mjs) | Direct Node controls for embedded extension boundaries |
-| [get_entries fixture](tests/fixtures/pi_get_entries.json), [title fixture](tests/fixtures/pi-session-titles.json), [title oracle](tests/fixtures/pi-session-titles-oracle.mjs) | Integration inputs and retained title-comparison helper |
-| [native fixture guide](src/process/native-fixtures/README.md), [native_evidence](src/process/native_evidence.mjs), [runner tests](src/process/native_evidence.test.mjs), [fixture helper tests](src/process/native-fixtures/helpers.test.mjs) | Candidate capture tooling and its unit controls; native scenario execution has separate review/acceptance gates |
+| [offline tests](src/offline/tests.rs), [offline-settings.test.mjs](tests/node/offline-settings.test.mjs), [runtime resolution tests](src/runtime_resolution/tests.rs) | Rust-launched Node discovery regressions, selection and runtime resolution |
+| [liveness.test.mjs](tests/node/liveness.test.mjs), [subagents_bridge.test.mjs](tests/node/subagents_bridge.test.mjs) | Direct Node controls for embedded extension boundaries |
+| [get_entries fixture](tests/fixtures/pi_get_entries.json), [title fixture](tests/fixtures/pi-session-titles.json), [title oracle](tests/support/pi-session-titles-oracle.mjs) | Integration inputs and retained title-comparison helper |
+| [source layout controls](tests/node/source-layout.test.mjs), [installed controls](tests/node/installed/), [legacy controls](tests/node/legacy/) | ESM/ownership/hash guards; explicit installed SDK/producer requirements, historical versions excluded from the default suite |
+| [native fixture guide](tools/native-fixtures/README.md), [native evidence](tools/native-fixtures/native-evidence.mjs), [runner tests](tests/node/native/native-evidence.test.mjs), [fixture helper tests](tests/node/native/helpers.test.mjs) | Candidate capture tooling and its unit controls; native scenario execution has separate review/acceptance gates |
 
 The native-fixture guide records an unexecuted repair candidate and preserved
 failed evidence. Read it before using capture tooling. The presence of runner
@@ -69,6 +86,23 @@ normalizer handles saved compaction records; UI does not interpret raw result
 keys. [Compaction integration controls](tests/domain_projection/compaction_stream.rs)
 cover live outcomes and exact saved-entry reconciliation.
 
+## Normalized fact ownership
+
+Pi alone interprets native content shape, saved wrapper tags, usage keys,
+retry scheduling numbers, unknown `contentIndex`, direct Bash IDs and unknown
+event discriminators. The generic Domain/Backend consumers receive typed facts
+and retain raw only as evidence. Native malformed/missing numbers stay absent;
+unknown records remain lossless rather than becoming synthetic known messages.
+
+`protocol::normalize_message` supplies title eligibility and context occupancy.
+Positive unsigned input/cache usage sums retain priority over `totalTokens`;
+zero/malformed split values keep the existing total fallback. Checked-add overflow
+also falls back to a valid unsigned total, or None, never panic/wrap. Saved
+custom/branch/compaction wrappers explicitly authorize normalized reconciliation;
+ordinary message payloads cannot gain that permission by carrying a wrapper tag.
+[Decoder controls](src/protocol/decode/tests.rs), [entry controls](src/history/entry/tests.rs)
+and the projection integration suite cover these conversions.
+
 ## Scoped check routes
 
 The [root README](../../README.md) is command authority. From the workspace:
@@ -82,7 +116,7 @@ cargo test -p minipi-pi --test domain_projection --locked --offline -- --test-th
 
 The [ownership contract](../../docs/spec/architecture/directory-structure.md) also routes
 `cargo test -p minipi-pi --lib installed_sdk_discovery_regressions --locked --offline -- --test-threads=1`
-and `node --test crates/pi/src/offline-settings.test.mjs`.
+and `node --test crates/pi/tests/node/*.test.mjs`.
 Node must be on `PATH` or selected by `MINIPI_NODE_PATH` for the Rust discovery
 driver. Offline Cargo checks require cached dependencies; they do not make SDK
 discovery independent of its Node/SDK prerequisites. Use the root README for

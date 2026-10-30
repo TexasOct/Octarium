@@ -732,7 +732,7 @@ fn runtime_intent_public_timeout_preserves_failure_before_late_success() {
         panic!("original timeout")
     };
     assert_eq!(error.code, ErrorCode::WorkerFailed);
-    assert_eq!(error.detail, "Pi session startup timed out");
+    assert_eq!(error.detail, "Agent session startup timed out");
     let minipi_api::requests::RetainedOutcome::Command(Err(retained)) =
         prompt_outcome(&mut h, &original_id)
     else {

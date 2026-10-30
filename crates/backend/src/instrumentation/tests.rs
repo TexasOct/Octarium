@@ -630,7 +630,13 @@ fn retry_numeric_and_compaction_flags_are_safe_and_do_not_imply_settlement() {
     let mut resource =
         SessionResource::new(summary("PRIVATE_SESSION_SENTINEL")).with_logger(Some(logger.clone()));
     resource.attach_runtime(1).unwrap();
-    resource.apply_session_event((PiEvent::RetryStart { raw: serde_json::json!({"attempt":2,"maxAttempts":4,"delayMs":75,"reason":"PRIVATE_ERROR_SENTINEL"}) }).into());
+    resource.apply_session_event(minipi_domain::session::event::SessionEvent::RetryStart {
+        retry: minipi_domain::session::event::RetryInfo {
+            attempt: Some(2), max_attempts: Some(4), delay_ms: Some(75),
+        },
+        // Contradictory native-looking evidence must not select log facts.
+        raw: serde_json::json!({"attempt":999,"maxAttempts":999,"delayMs":999,"reason":"PRIVATE_ERROR_SENTINEL"}),
+    });
     resource.apply_session_event(
         (PiEvent::CompactionEnd {
             result: None,

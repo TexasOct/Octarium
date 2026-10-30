@@ -121,8 +121,8 @@ fn execution_boundary_failure_and_recoverable_loss_are_optional_bounded_evidence
 // proof of native execution.
 fn native_evidence(variable: &str, scenario: &str) -> Value {
     let file = std::env::var_os(variable).expect("source-bound native capture receipt");
-    let verifier =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/process/native_evidence.mjs");
+    let verifier = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tools/native-fixtures/native-evidence.mjs");
     let result = std::process::Command::new(
         std::env::var_os("MINIPI_NODE_PATH").unwrap_or_else(|| "node".into()),
     )

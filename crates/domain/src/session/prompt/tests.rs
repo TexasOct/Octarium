@@ -1,4 +1,4 @@
-use super::{DraftMode, PromptImage, prompt_command};
+use super::{DraftMode, PromptImage};
 use crate::ConversationDrafts;
 
 #[test]
@@ -44,18 +44,12 @@ fn returning_the_same_caption_merges_images_without_duplicate_text() {
 }
 
 #[test]
-fn image_only_wire_payload_and_draft_identity_preserve_bytes() {
+fn image_only_draft_identity_preserves_bytes() {
     let image = PromptImage {
         mime_type: "image/png".into(),
         data: "YWJj".into(),
         display_name: Some("photo.png".into()),
     };
-    let value = prompt_command("", std::slice::from_ref(&image));
-    assert_eq!(
-        value,
-        serde_json::json!({"type":"prompt", "message":"", "images":[{"type":"image", "data":"YWJj", "mimeType":"image/png"}]})
-    );
-    assert!(prompt_command(" text ", &[]).get("images").is_none());
     let mut drafts = ConversationDrafts::default();
     drafts.set_draft_images(DraftMode::Prompt, vec![image.clone()]);
     drafts.set_draft(DraftMode::Prompt, "edited".into());

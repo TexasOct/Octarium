@@ -82,7 +82,7 @@ fn malformed_and_future_records_keep_their_diagnostics_and_generation() {
     let future = AgentEnvelope::from(event(RuntimeEventKind::Record(decode_record(raw.clone()))));
     assert_eq!(
         future.kind,
-        AgentEvent::Session(minipi_domain::session::event::SessionEvent::Unknown(raw))
+        AgentEvent::Session(crate::protocol::unknown_session_event(raw))
     );
     let malformed = AgentEnvelope::from(event(RuntimeEventKind::MalformedRecord {
         line: "broken source".into(),

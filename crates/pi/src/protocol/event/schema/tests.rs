@@ -1,7 +1,7 @@
 use serde_json::json;
 
 use super::*;
-use crate::protocol::{DecodedRecord, MessageVisibility, decode_record};
+use crate::protocol::{DecodedRecord, MessageDelta, MessageVisibility, decode_record};
 
 fn event(raw: Value) -> PiEvent {
     let DecodedRecord::Event(event) = decode_record(raw) else {
@@ -158,7 +158,7 @@ fn event_wire_unknowns_and_nested_entrances_preserve_payloads() {
     }
     let delta = json!({"type":"future","extra":1});
     assert!(
-        matches!(event(json!({"type":"message_update","assistantMessageEvent":delta})), PiEvent::MessageUpdate { delta: MessageDelta::Unknown(original) } if original == delta)
+        matches!(event(json!({"type":"message_update","assistantMessageEvent":delta})), PiEvent::MessageUpdate { delta: MessageDelta::Unknown { raw: original, .. } } if original == delta)
     );
     let raw = json!({"type":"extension_ui_request","method":"notify","message":"ok","extra":1});
     assert!(

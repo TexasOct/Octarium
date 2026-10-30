@@ -83,7 +83,7 @@ or settings rewrite is needed. Start a fresh Pi runtime from the rebuilt MiniPi;
 existing processes cannot acquire a preload retroactively.
 
 ```sh
-node --test scripts/subagents-startup.test.mjs scripts/patch-pi-subagents-monitoring-current.test.mjs
+node --test crates/pi/tests/node/installed/*.test.mjs
 ```
 
 The optional `scripts/patch-pi-subagents-monitoring-current.mjs` installer remains
@@ -95,4 +95,8 @@ Detached runners receive an explicit preload argv using immutable private assets
 under `~/.cache/minipi/subagent-observer`, not an inherited observer `NODE_OPTIONS`.
 Native inventory keeps its stock caps/omitted counters. See the
 [current producer contract](docs/spec/sessions/subagent-observation-contract.md#current-producer-adoption-0831).
-The older 0.81.0 full-tree/history scripts remain historical compatibility tools.
+The older 0.81.0 full-tree/history scripts remain historical compatibility tools;
+their version-specific controls are under `crates/pi/tests/node/legacy/`.
+All project-owned JavaScript uses ESM `.mjs`. Pi runtime assets live in
+`crates/pi/assets/`, Node controls/support in `crates/pi/tests/`, and native
+capture tools in `crates/pi/tools/`; the Rust source tree contains no scripts.

@@ -32,7 +32,7 @@ jobs:
           node-version: '24'
       - name: Runtime regression tests (fixture SDK; no user installation)
         run: |
-          node --test crates/pi/src/offline-settings.test.mjs
+          node --test crates/pi/tests/node/*.test.mjs
           cargo test -p minipi-pi --all-targets --locked -- --test-threads=1
       - name: Packaging tests
         run: python3 -m unittest discover -s packaging -p 'test_*.py' -v

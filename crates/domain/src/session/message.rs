@@ -85,7 +85,12 @@ pub enum MessageDelta {
         index: usize,
         block: ContentBlock,
     },
-    Unknown(Value),
+    Unknown {
+        /// Source-assigned slot, if validated by the adapter. Otherwise append
+        /// after the current highest slot without inspecting opaque evidence.
+        index: Option<usize>,
+        raw: Value,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -160,6 +165,18 @@ pub struct CompactionBoundary {
     pub tokens_before: u64,
 }
 
+/// How a saved message may replace a live projection. Native record tags are
+/// interpreted by the source adapter, never by the generic conversation reducer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HistoryReconciliation {
+    /// Ordinary messages require complete original-source equality.
+    #[default]
+    ExactSource,
+    /// The adapter proved that a saved wrapper changes the original envelope;
+    /// the reducer may compare the existing normalized semantic fields instead.
+    NormalizedContent,
+}
+
 /// An immutable message version shared by history, snapshots and presentation.
 /// Mutating a cloned message isolates that version through copy-on-write.
 #[derive(Clone, Debug, PartialEq)]
@@ -172,8 +189,14 @@ pub struct MessageData {
     pub source_entry_id: Option<String>,
     pub model_identity: Option<(String, Option<String>)>,
     pub reported_duration: Option<MessageDuration>,
+    /// Adapter-normalized prompt context occupancy from this message's usage.
+    pub context_tokens: Option<u64>,
     pub compaction_boundary: Option<CompactionBoundary>,
     pub role: MessageRole,
+    /// Whether normalized text represents real user content eligible for a
+    /// first-turn title, rather than an adapter's summary/fallback projection.
+    pub title_eligible: bool,
+    pub history_reconciliation: HistoryReconciliation,
     pub visibility: MessageVisibility,
     pub blocks: Vec<ContentBlock>,
     pub tool_call_id: Option<String>,
@@ -214,7 +237,12 @@ impl NormalizedMessage {
             source_entry_id: None,
             model_identity: None,
             reported_duration: None,
+            context_tokens: None,
             compaction_boundary: None,
+            // Typed callers supply actual content; adapters opt out for fallback
+            // text that did not originate in the source's user-content channel.
+            title_eligible: role == MessageRole::User,
+            history_reconciliation: HistoryReconciliation::ExactSource,
             role,
             visibility: MessageVisibility::Visible,
             blocks,

@@ -1,6 +1,5 @@
 pub mod activity;
 pub mod catalog;
-pub mod command;
 pub mod conversation;
 pub mod event;
 pub mod history;

@@ -58,6 +58,7 @@ pub(super) fn feedback_error(session: &SessionKey, feedback: ExecutionFeedback) 
         ExecutionFeedback::Backpressure => ErrorCode::Backpressure,
         ExecutionFeedback::Disconnected => ErrorCode::NotRunning,
         ExecutionFeedback::StartFailed(_) => ErrorCode::WorkerFailed,
+        ExecutionFeedback::Unsupported { .. } => ErrorCode::Unsupported,
     };
     let mut error = BackendError::new(code, format!("{feedback:?}"));
     error.resource = Some(Box::new(minipi_api::identity::ResourceKey::Session(
@@ -415,6 +416,17 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 "session name is empty",
             ));
         }
+        let command = minipi_agent::SessionIntent::RenameSession {
+            name: Some(name.trim().to_owned()),
+        };
+        self.state
+            .runtime
+            .runtime_intent_guard(&session.session)
+            .map_err(|feedback| feedback_error(&session, feedback))?;
+        self.state
+            .runtime
+            .validate_intent(&command)
+            .map_err(|error| feedback_error(&session, error.into()))?;
         let readiness = self
             .state
             .runtime
@@ -428,12 +440,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
         self.state
             .runtime
-            .send_command(
-                &session.session,
-                minipi_agent::SessionIntent::RenameSession {
-                    name: Some(name.trim().to_owned()),
-                },
-            )
+            .send_command(&session.session, command)
             .map_err(|feedback| feedback_error(&session, feedback))?;
         if let Some(resource) = self.state.sessions.get_mut(&session.session) {
             resource.set_name(Some(name.trim().to_owned()));
@@ -651,6 +658,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         session: &SessionKey,
         intent: SettingsIntent,
     ) -> Result<CommandResult, BackendError> {
+        let thinking_supported = self.inner.profile.as_ref().is_none_or(|profile| {
+            profile
+                .capabilities()
+                .supports(minipi_agent::Capability::ThinkingLevels)
+        });
         let prompt_waits_for_reads = self.prompt_waits_for_reads(&session.session);
         let resource = self
             .state
@@ -679,6 +691,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 "Wait until the session settles",
             ));
         }
+        if matches!(intent, SettingsIntent::Thinking(_)) && !thinking_supported {
+            return Err(feedback_error(
+                session,
+                ExecutionFeedback::Unsupported {
+                    capability: minipi_agent::Capability::ThinkingLevels,
+                },
+            ));
+        }
         let settings = &mut resource.settings;
         let result = match intent {
             SettingsIntent::Model(choice) => {
@@ -696,6 +716,17 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     .iter()
                     .find(|c| c.model == identity);
                 match (model, capability) {
+                    (Some(model), _) if !thinking_supported => {
+                        settings.local = Some(minipi_agent::SessionSelection {
+                            session_id: session.session.0.clone(),
+                            model: Some(model),
+                            thinking_level: None,
+                            ..Default::default()
+                        });
+                        settings.levels.clear();
+                        settings.levels_model = None;
+                        Ok(())
+                    }
                     (Some(model), Some(capability))
                         if capability.default_thinking.is_known()
                             && capability.levels.contains(&capability.default_thinking) =>
@@ -775,6 +806,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         command: minipi_agent::SessionIntent,
         refusal: &str,
     ) -> Result<CommandResult, BackendError> {
+        self.state
+            .runtime
+            .runtime_intent_guard(&session.session)
+            .map_err(|feedback| feedback_error(session, feedback))?;
+        self.state
+            .runtime
+            .validate_intent(&command)
+            .map_err(|error| feedback_error(session, error.into()))?;
         let readiness = self
             .state
             .runtime

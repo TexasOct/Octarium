@@ -108,13 +108,7 @@ pub fn explicit_name(name: Option<&str>) -> Option<String> {
 
 pub fn first_user_text(message: &super::message::NormalizedMessage) -> Option<String> {
     use super::message::{ContentBlock, MessageRole};
-    if message.role != MessageRole::User {
-        return None;
-    }
-    if !matches!(
-        message.raw.get("content"),
-        Some(serde_json::Value::String(_) | serde_json::Value::Array(_))
-    ) {
+    if message.role != MessageRole::User || !message.title_eligible {
         return None;
     }
     let text = message

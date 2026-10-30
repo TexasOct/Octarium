@@ -122,6 +122,17 @@ pub(crate) fn decode_session_entry(raw: Value) -> SessionEntry {
         }
     };
 
+    // Only these native saved wrappers may reconcile semantically with their
+    // differently enveloped live message. Ordinary `message` entries remain
+    // exact-source-only even if their payload has a convincing native type tag.
+    if let SessionEntryKind::CustomMessage(message)
+    | SessionEntryKind::BranchSummary(message)
+    | SessionEntryKind::Compaction(message) = &mut kind
+    {
+        message.history_reconciliation =
+            crate::domain::session::message::HistoryReconciliation::NormalizedContent;
+    }
+
     // Assign stable correspondence before sharing this immutable message into
     // snapshots/provisional entries; projection should not clone its JSON tree.
     if let SessionEntryKind::Message(message)

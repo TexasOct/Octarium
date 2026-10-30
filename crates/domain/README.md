@@ -23,7 +23,7 @@ with their adapters.
 | [message](src/session/message.rs), [coverage](src/session/message/coverage.rs), [event](src/session/event.rs), [history](src/session/history.rs) | Normalized content/events, adapter-proved source coverage and history entries independent of RPC envelopes | [Pi/domain boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [conversation](src/session/conversation.rs), [projection](src/session/projection.rs), [projection/read](src/session/projection/read.rs) | Timeline, phase, draft state, reducer/snapshots and shared immutable predicates | [Replay and stream](../../docs/spec/architecture/pi-rpc-gui-contract.md), [composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md) |
 | [activity](src/session/activity.rs), [subagents](src/session/subagents.rs), [observation](src/session/subagents/observation.rs) | Detached activity and producer-assigned subagent facts/identities without execution authority | [Subagent observation](../../docs/spec/sessions/subagent-observation-contract.md) |
-| [command](src/session/command.rs), [prompt](src/session/prompt.rs) | Command classification, prompt images and draft-slot values | [Composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md), [first-prompt delivery](../../docs/spec/sessions/first-prompt-delivery-contract.md) |
+| [prompt](src/session/prompt.rs) | Neutral prompt images and draft-slot values; no native command or image encoding | [Composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md), [first-prompt delivery](../../docs/spec/sessions/first-prompt-delivery-contract.md) |
 | [presentation](src/session/presentation.rs), [provenance](src/session/provenance.rs) | Neutral composer/close values and transient transcript/stream correspondence | [Retained resource boundary](../../docs/spec/ui/ui-module-guidelines.md), [retained ownership](../../docs/spec/sessions/retained-runtime-owner-contract.md) |
 | [display](src/display.rs) | Display-only extraction of generated leading skill invocations | [Verbatim/display boundary](../../docs/spec/sessions/session-stream-controls-contract.md) |
 | [files](src/files.rs) | Neutral disk fingerprint and line-ending values used by service and draft owners | [File policy](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
@@ -44,6 +44,22 @@ observations do not change. Reducer semantics, raw payloads and saved wire data
 remain intact. This avoids cross-version copies, not content deduplication of
 independently decoded equivalent records. The sharing/isolation regression lives
 in `src/session/projection/tests/sharing.rs`.
+
+Message semantics never come from native JSON keys. `title_eligible` separates
+real user content from adapter fallback summaries; typed User constructors are
+eligible by default, while native decoders explicitly exclude fallback content.
+`HistoryReconciliation::ExactSource` is the default; only adapter-authorized saved
+wrappers opt into `NormalizedContent`. Original raw equality remains an opaque
+correspondence proof, not a schema decoder. `context_tokens` is normalized by the
+adapter, including its provider usage policy; the reducer only adopts Some.
+
+`RetryInfo`, unknown-delta indices, direct-command activity IDs and unknown event
+type labels also arrive as normalized facts. Raw events remain exact inspection
+evidence. Missing delta indices append after the current largest slot (starting
+at 1); slot exhaustion retains the unplaced source in an Unknown timeline row
+instead of overwriting the previous slot. Unknown event/entry labels are generic,
+not Pi-specific. [Normalized-fact controls](src/session/projection/tests/normalized.rs)
+use contradictory or foreign raw schemas to verify these ownership rules.
 
 Child observations retain adapter-normalized `ChildMessageEvidence` and explicit
 `ChildHistorySource` facts beside raw Source/Copy envelopes. These typed fields
@@ -74,7 +90,7 @@ unfinished items rather than manufacturing success.
 | --- | --- |
 | [projection tests](src/session/projection/tests.rs) | Pure reducer behavior, including phase preservation and context-token projection |
 | [catalog tests](src/session/catalog/tests.rs), [display tests](src/display/tests.rs) | Display-title and generated-skill presentation rules |
-| [identity](src/session/identity/tests.rs), [command](src/session/command/tests.rs), [prompt](src/session/prompt/tests.rs) | Session identity, classification and payload values |
+| [identity](src/session/identity/tests.rs), [prompt](src/session/prompt/tests.rs) | Session identity, draft restoration and retained image values |
 | [subagent tests](src/session/subagents/tests.rs) | Neutral subagent/observation facts and retention controls |
 | [dock tests](src/workspace/dock/tests.rs), [payload](src/workspace/dock/tests/payload.rs), [agent](src/workspace/dock/tests/agent.rs) | Payload compatibility, panel identity and agent restoration values |
 | [appearance](src/settings/appearance/tests.rs), [fonts](src/settings/fonts/tests.rs), [locale](src/settings/locale/tests.rs), [syntax](src/settings/syntax/tests.rs) | Neutral preference serialization, defaults and validation |
@@ -95,7 +111,9 @@ Formatting and combined workspace gates stay in the root README.
 
 ## Related owners and status
 
-[Pi](../pi/README.md) decodes wire records and saved history before domain projection.
+[Agent](../agent/README.md) owns shared session intents/operations and capabilities.
+[Pi](../pi/README.md) owns native command classification and prompt/image wire
+encoding, and decodes wire records and saved history before domain projection.
 [Backend](../backend/README.md) applies runtime ownership checks and owns real effects;
 [API](../api/README.md) carries typed observations. [i18n](../i18n/README.md) renders application copy
 from the locale identities here. Restore ports do not perform live filesystem

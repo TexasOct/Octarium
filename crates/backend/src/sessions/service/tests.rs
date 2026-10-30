@@ -29,6 +29,7 @@ use crate::{
 
 type JobQueue = Arc<Mutex<VecDeque<WorkerJob>>>;
 
+mod capabilities;
 mod controller_polling;
 mod controller_wake;
 mod intake_budget;
@@ -924,6 +925,7 @@ struct FakeRuntime {
     extension_status_delay: Duration,
     distinct_command_ids: bool,
     ordinary_commands: Vec<serde_json::Value>,
+    semantic_prompt_texts: Vec<String>,
     custody_unavailable: bool,
     custody_refused: bool,
     custody_releases: Vec<(SessionId, u64)>,
@@ -1022,6 +1024,9 @@ impl super::RuntimeAdapter for FakeRuntime {
         _session_id: &SessionId,
         command: minipi_agent::SessionIntent,
     ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
+        if let minipi_agent::SessionIntent::Prompt { text, .. } = &command {
+            self.semantic_prompt_texts.push(text.clone());
+        }
         let command = crate::pi::agent::runtime::encode_intent(command)?;
 
         if let Some(error) = self.send_error.clone() {
@@ -1352,7 +1357,7 @@ fn expired_start_retires_reservation_and_stops_late_success() {
     assert_eq!(
         harness.service.last_feedback(&id),
         Some(&ExecutionFeedback::StartFailed(
-            "Pi session startup timed out".to_owned()
+            "Agent session startup timed out".to_owned()
         ))
     );
 }

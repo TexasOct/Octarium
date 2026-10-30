@@ -51,8 +51,8 @@ pub struct PromptReceipt {
     pub request_id: Option<String>,
 }
 
-/// Pi's supervisor supplies process generations. This host only reserves and
-/// checks them; it cannot spawn, poll, or stop a process.
+/// The agent host supplies runtime generations. This owner only reserves and
+/// checks them; it cannot spawn, poll, or stop a runtime.
 pub struct SessionRuntimeHost<F> {
     pub settings_context: u64,
     pub pending_settings: Option<crate::sessions::resource::settings::SettingsIntent>,
@@ -165,33 +165,36 @@ impl<F> SessionRuntimeHost<F> {
         &self,
         message: &minipi_domain::session::message::NormalizedMessage,
     ) -> Option<String> {
-        let content = message
-            .raw
-            .get("content")
-            .and_then(serde_json::Value::as_array)?;
-        if message.raw.get("role").and_then(serde_json::Value::as_str) != Some("user") {
+        use minipi_domain::session::message::{ContentBlock, MessageRole};
+        if message.role != MessageRole::User {
             return None;
         }
-        let text = content
-            .iter()
-            .filter_map(|b| b.get("text").and_then(serde_json::Value::as_str))
-            .collect::<Vec<_>>()
-            .join("");
-        let images: Vec<_> = content
-            .iter()
-            .filter(|b| b.get("type").and_then(serde_json::Value::as_str) == Some("image"))
-            .collect();
+        let mut text = String::new();
+        let mut images = Vec::new();
+        for block in &message.blocks {
+            match block {
+                ContentBlock::Text(part) => text.push_str(part),
+                ContentBlock::Image {
+                    mime_type: Some(mime),
+                    data: Some(data),
+                } => {
+                    images.push((mime.as_str(), data.as_str()));
+                }
+                // Incomplete images and unrecognized content cannot prove that
+                // an exact accepted payload was consumed. Raw is evidence only.
+                _ => return None,
+            }
+        }
         self.accepted_prompts
             .iter()
             .filter(|p| {
                 p.text.trim() == text
                     && p.images.len() == images.len()
-                    && p.images.iter().zip(&images).all(|(a, b)| {
-                        b.get("data").and_then(serde_json::Value::as_str) == Some(&*a.data)
-                            && b.get("mimeType").and_then(serde_json::Value::as_str)
-                                == Some(a.mime_type.as_str())
+                    && p.images.iter().zip(&images).all(|(image, (mime, data))| {
+                        &*image.data == *data && image.mime_type == *mime
                     })
-                // Pi checks steering before follow-up when retiring an equal user payload.
+                // Retain the established product ordering for equal queued
+                // payloads; no native message schema participates in custody.
             })
             .min_by_key(|p| match p.slot {
                 DraftMode::Prompt => 0,

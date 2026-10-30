@@ -8,9 +8,12 @@
 use minipi_domain::session::PromptImage;
 
 use crate::{
-    Capability,
+    Capability, SessionOperation,
     model::{ModelIdentity, ThinkingLevel},
 };
+
+#[cfg(test)]
+mod tests;
 
 /// How a prompt enters the agent's turn.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -68,6 +71,9 @@ impl Receipt {
 #[derive(Clone, Debug, PartialEq)]
 pub enum SessionIntent {
     Prompt {
+        /// Canonical delivered text: Backend trims outer whitespace before
+        /// transport, while retaining the original draft for refusal/recovery.
+        /// Adapters preserve this text in normalized user-message blocks.
         text: String,
         images: Vec<PromptImage>,
         delivery: PromptDelivery,
@@ -113,7 +119,7 @@ impl SessionIntent {
                 PromptDelivery::FollowUp => Some(Capability::QueueFollowUp),
             },
             Self::SetModel { .. } => Some(Capability::ModelSwitch),
-            Self::SetThinking { .. } => Some(Capability::ThinkingLevels),
+            Self::SetThinking { .. } | Self::ReadThinkingLevels => Some(Capability::ThinkingLevels),
             Self::RenameSession { .. } => Some(Capability::SessionRename),
             Self::Compact { .. } => Some(Capability::Compaction),
             Self::ClearQueue => Some(Capability::QueueControl),
@@ -121,28 +127,32 @@ impl SessionIntent {
             | Self::ReadHistory { .. }
             | Self::ReadSelection
             | Self::ReadModels
-            | Self::ReadThinkingLevels
             | Self::DiscoverCommands => None,
             Self::RunBash { .. } => Some(Capability::Bash),
         }
     }
 
+    /// Shared operation identity, independent of the adapter's native verb.
+    pub fn operation(&self) -> SessionOperation {
+        match self {
+            Self::Prompt { .. } => SessionOperation::Prompt,
+            Self::SetModel { .. } => SessionOperation::SetModel,
+            Self::SetThinking { .. } => SessionOperation::SetThinking,
+            Self::RenameSession { .. } => SessionOperation::RenameSession,
+            Self::Compact { .. } => SessionOperation::Compact,
+            Self::ClearQueue => SessionOperation::ClearQueue,
+            Self::Abort => SessionOperation::Abort,
+            Self::ReadHistory { .. } => SessionOperation::ReadHistory,
+            Self::ReadSelection => SessionOperation::ReadSelection,
+            Self::ReadModels => SessionOperation::ReadModels,
+            Self::ReadThinkingLevels => SessionOperation::ReadThinkingLevels,
+            Self::DiscoverCommands => SessionOperation::DiscoverCommands,
+            Self::RunBash { .. } => SessionOperation::RunBash,
+        }
+    }
+
     /// Short stable name for logs and diagnostics. Not a wire command.
     pub fn name(&self) -> &'static str {
-        match self {
-            Self::Prompt { .. } => "prompt",
-            Self::SetModel { .. } => "set_model",
-            Self::SetThinking { .. } => "set_thinking_level",
-            Self::RenameSession { .. } => "set_session_name",
-            Self::Compact { .. } => "compact",
-            Self::ClearQueue => "clear_queue",
-            Self::Abort => "abort",
-            Self::ReadHistory { .. } => "get_entries",
-            Self::ReadSelection => "get_state",
-            Self::ReadModels => "get_available_models",
-            Self::ReadThinkingLevels => "get_available_thinking_levels",
-            Self::DiscoverCommands => "get_commands",
-            Self::RunBash { .. } => "bash",
-        }
+        self.operation().name()
     }
 }

@@ -94,7 +94,8 @@ pub enum SessionOperation {
     Other(String),
 }
 impl SessionOperation {
-    pub fn as_str(&self) -> &str {
+    /// Compatibility label for diagnostics, never an adapter's wire encoder.
+    pub fn name(&self) -> &'static str {
         match self {
             Self::Prompt => "prompt",
             Self::RunBash => "bash",
@@ -109,7 +110,14 @@ impl SessionOperation {
             Self::ClearQueue => "clear_queue",
             Self::Abort => "abort",
             Self::DiscoverCommands => "get_commands",
+            Self::Other(_) => "other",
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        match self {
             Self::Other(value) => value,
+            _ => self.name(),
         }
     }
 }

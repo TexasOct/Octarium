@@ -170,21 +170,6 @@ enum ProjectionSource {
     Live,
 }
 
-/// Prompt size of the latest response, read from the message's usage block.
-///
-/// `input + cacheRead + cacheWrite` is what the provider actually read as
-/// context. `totalTokens` already includes the new output, so it serves only as
-/// a fallback when the split fields are absent.
-fn context_tokens_from_usage(raw: &Value) -> Option<u64> {
-    let usage = raw.get("usage")?;
-    let part = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
-    let prompt = part("input") + part("cacheRead") + part("cacheWrite");
-    if prompt > 0 {
-        return Some(prompt);
-    }
-    usage.get("totalTokens").and_then(Value::as_u64)
-}
-
 impl ConversationState {
     /// Replace observed facts while preserving drafts owned by this client.
     pub fn replace_observation(&mut self, snapshot: ConversationSnapshot) {
@@ -618,7 +603,7 @@ impl ConversationState {
         source: ProjectionSource,
         marker_id: &str,
     ) {
-        if let Some(tokens) = context_tokens_from_usage(&message.raw) {
+        if let Some(tokens) = message.context_tokens {
             self.context_tokens = Some(tokens);
         }
         let visible = message.visibility == MessageVisibility::Visible;
@@ -914,21 +899,24 @@ impl ConversationState {
                     MessageDelta::ToolEnd { index, block } => {
                         draft.blocks.insert(index, block);
                     }
-                    MessageDelta::Unknown(raw) => {
-                        let index = raw
-                            .get("contentIndex")
-                            .and_then(Value::as_u64)
-                            .and_then(|value| usize::try_from(value).ok())
-                            .unwrap_or_else(|| {
-                                draft
-                                    .blocks
-                                    .keys()
-                                    .next_back()
-                                    .copied()
-                                    .unwrap_or_default()
-                                    .saturating_add(1)
-                            });
-                        draft.blocks.insert(index, ContentBlock::Unknown(raw));
+                    MessageDelta::Unknown { index, raw } => {
+                        let index = index.or_else(|| {
+                            draft
+                                .blocks
+                                .keys()
+                                .next_back()
+                                .copied()
+                                .unwrap_or_default()
+                                .checked_add(1)
+                        });
+                        if let Some(index) = index {
+                            draft.blocks.insert(index, ContentBlock::Unknown(raw));
+                        } else {
+                            // Slot exhaustion must not replace the last block
+                            // or lose evidence that has no representable slot.
+                            self.timeline
+                                .push(TimelineItem::Unknown(UnknownTimelineItem::live(None, raw)));
+                        }
                     }
                 }
             }
@@ -1000,7 +988,7 @@ impl ConversationState {
                     self.phase = ConversationPhase::Queued;
                 }
             }
-            SessionEvent::RetryStart { raw } => {
+            SessionEvent::RetryStart { raw, .. } => {
                 self.phase = ConversationPhase::Retrying;
                 self.activities.insert(
                     "retry".into(),
@@ -1146,27 +1134,34 @@ impl ConversationState {
             }
             SessionEvent::ExtensionTitle { title, .. } => self.extension_title = Some(title),
             SessionEvent::ExtensionEditorText { text, .. } => self.drafts.prompt = text,
-            SessionEvent::ExtensionError { message, raw } => {
+            SessionEvent::ExtensionError {
+                message,
+                event_type,
+                raw,
+            } => {
                 self.phase = ConversationPhase::Failed;
                 self.timeline.push(TimelineItem::Diagnostic {
                     message,
                     origin: DiagnosticOrigin::Unspecified,
                 });
                 self.timeline
-                    .push(TimelineItem::Unknown(UnknownTimelineItem::live(raw)));
+                    .push(TimelineItem::Unknown(UnknownTimelineItem::live(
+                        event_type, raw,
+                    )));
             }
             SessionEvent::Diagnostic { message, origin } => self
                 .timeline
                 .push(TimelineItem::Diagnostic { message, origin }),
-            SessionEvent::Unknown(raw) => self
-                .timeline
-                .push(TimelineItem::Unknown(UnknownTimelineItem::live(raw))),
-            SessionEvent::BashUpdate { raw } => {
-                let id = raw
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .unwrap_or("direct-bash")
-                    .to_owned();
+            SessionEvent::Unknown { event_type, raw } => {
+                self.timeline
+                    .push(TimelineItem::Unknown(UnknownTimelineItem::live(
+                        event_type, raw,
+                    )))
+            }
+            SessionEvent::BashUpdate {
+                activity_id: id,
+                raw,
+            } => {
                 self.activities.insert(
                     id.clone(),
                     ActivityItem::new(

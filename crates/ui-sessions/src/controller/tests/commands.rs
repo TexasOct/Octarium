@@ -404,7 +404,10 @@ fn image_only_startup_retains_bytes_and_sends_once(cx: &mut TestAppContext) {
         .collect();
     assert_eq!(prompts.len(), 1);
     assert_eq!(prompts[0]["message"], "");
-    assert_eq!(prompts[0]["images"][0], image.wire_value());
+    assert_eq!(
+        prompts[0]["images"][0],
+        serde_json::json!({"type":"image","data":&*image.data,"mimeType":image.mime_type})
+    );
 }
 
 #[gpui_kit::test]
@@ -452,7 +455,10 @@ fn image_backpressure_retries_without_erasing_replacement_attachments(cx: &mut T
         .filter(|c| c["type"] == "prompt")
         .collect();
     assert_eq!(prompts.len(), 1);
-    assert_eq!(prompts[0]["images"][0], image.wire_value());
+    assert_eq!(
+        prompts[0]["images"][0],
+        serde_json::json!({"type":"image","data":&*image.data,"mimeType":image.mime_type})
+    );
 }
 
 #[gpui_kit::test]

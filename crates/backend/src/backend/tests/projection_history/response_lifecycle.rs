@@ -91,7 +91,7 @@ fn bash_after_refresh(success: bool) {
     if !success {
         assert!(after.conversation.timeline.iter().any(|item| matches!(item,
             crate::domain::TimelineItem::Diagnostic { message, .. }
-                if message == "Pi command bash failed: bash denied")));
+                if message == "Agent command bash failed: bash denied")));
     }
     deliver(
         &mut h,
@@ -158,8 +158,8 @@ fn accepted_rename_failure_publishes_receipt_verb_and_fallback_once() {
         );
         let after = projection_equivalence(&mut h, &key, &observation.subscription);
         let expected = format!(
-            "Pi command set_session_name failed: {}",
-            error.unwrap_or("Pi rejected the request")
+            "Agent command set_session_name failed: {}",
+            error.unwrap_or("Agent rejected the request")
         );
         assert!(after.conversation.timeline.iter().any(|item| matches!(item,
             crate::domain::TimelineItem::Diagnostic { message, .. } if message == &expected)));
@@ -460,7 +460,7 @@ fn foreign_stale_and_quarantined_replies_never_complete_another_owned_activity()
             .iter()
             .filter(|item| {
                 matches!(item, crate::domain::TimelineItem::Diagnostic { message, .. }
-                if message == "Pi returned a different session identity")
+                if message == "Agent returned a different session identity")
             })
             .count()
     };
@@ -480,7 +480,7 @@ fn foreign_stale_and_quarantined_replies_never_complete_another_owned_activity()
     assert!(stopped.generation.is_none());
     assert!(
         matches!(&stopped.runtime, crate::domain::RuntimeState::Crashed { reason }
-        if reason == "Pi returned a different session identity")
+        if reason == "Agent returned a different session identity")
     );
     assert_eq!(identity_diagnostics(&stopped), 1);
 }

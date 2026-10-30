@@ -158,5 +158,15 @@ impl MessageDeltaWire {
     }
 }
 
+pub(super) fn unknown_delta(raw: Value) -> MessageDelta {
+    MessageDelta::Unknown {
+        index: raw
+            .get("contentIndex")
+            .and_then(Value::as_u64)
+            .and_then(|index| usize::try_from(index).ok()),
+        raw,
+    }
+}
+
 #[cfg(test)]
 mod tests;

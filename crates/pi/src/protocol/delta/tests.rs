@@ -16,6 +16,37 @@ fn decode(raw: Value) -> MessageDelta {
 }
 
 #[test]
+fn unknown_delta_indices_are_checked_without_losing_source() {
+    for (value, expected) in [
+        (json!(0), Some(0)),
+        (json!(7), Some(7)),
+        (json!(-1), None),
+        (json!(1.0), None),
+        (json!("4"), None),
+        (json!(null), None),
+        (json!({}), None),
+    ] {
+        let raw = json!({"type":"future_delta","contentIndex":value,"payload":[1,2]});
+        assert_eq!(
+            decode(raw.clone()),
+            MessageDelta::Unknown {
+                index: expected,
+                raw
+            }
+        );
+    }
+    // An invalid discriminator still retains a validated source index.
+    let raw = json!({"type":false,"contentIndex":3});
+    assert_eq!(
+        decode(raw.clone()),
+        MessageDelta::Unknown {
+            index: Some(3),
+            raw
+        }
+    );
+}
+
+#[test]
 fn delta_wire_interleaved_forms_keep_indices_and_tags() {
     for (kind, index, expected) in [
         (
@@ -174,6 +205,9 @@ fn delta_wire_malformed_fields_and_future_payloads() {
         json!({"type":0}),
         json!({"type":"future","delta":"keep","extra":[1]}),
     ] {
-        assert_eq!(decode(raw.clone()), MessageDelta::Unknown(raw));
+        assert_eq!(
+            decode(raw.clone()),
+            MessageDelta::Unknown { index: None, raw }
+        );
     }
 }

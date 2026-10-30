@@ -6,7 +6,8 @@ This records the locally implemented all-run observation boundary. Full runner,
 adverse lifecycle and native desktop acceptance remain open in
 [10-12-all-subagent-tracking](../../evidence/archive/2026-10/10-12-all-subagent-tracking/research/implementation-progress.md).
 The current adoption target is stock `pi-subagents 0.83.1` plus the guarded
-observation-only adapter `scripts/patch-pi-subagents-monitoring-current.mjs`.
+observation-only adapter `crates/pi/assets/patch-pi-subagents-monitoring-current.mjs`
+(the root `scripts/` installer is a CLI forwarding entrypoint).
 Keep the current producer version: do not downgrade to apply the historical
 `0.81.0` full-tree/history patch. The old `0.81.0` adapter and
 `0.77.0-minipi-observer.2` fork remain compatibility evidence, not current adoption
@@ -18,7 +19,7 @@ has the new monitoring capability merely because MiniPi was rebuilt.
 - The maintained producer owns execution facts, exact identities, routes and
   canonical artifacts. Public `observe`/`inspect` and invalidation do not enter
   execution, controls, model turns or registry reconciliation.
-- `pi/src/process/subagents_bridge.ts` transports the public contract.
+- `crates/pi/assets/subagents_bridge.mjs` transports the public contract.
   The existing process lease owns a private app entry and both liveness and
   observation modules; the supervisor retains the complete lease for each worker.
 - `pi/src/protocol/subagents/observation.rs` validates incoming widgets
@@ -710,12 +711,12 @@ not injected into unrelated Node tools through `NODE_OPTIONS`. Native jobs-chang
 inventory invalidation without adding a monitoring sampler or replacing the
 producer's own lifecycle maintenance.
 
-`node --test scripts/patch-pi-subagents-monitoring-current.test.mjs` tests a copy of
+`node --test crates/pi/tests/node/installed/patch-pi-subagents-monitoring-current.test.mjs` tests a copy of
 the current installed package (override `PI_SUBAGENTS_CURRENT_ROOT` if needed),
 including source/bundle RPC, foreground capture, actual SDK commit identity,
 background child capture, native inventory preservation and guarded restore. It
 asserts the original package files and version remain unchanged. These scripted
-fixtures are not real-model desktop acceptance. `scripts/subagents-startup.test.mjs`
+fixtures are not real-model desktop acceptance. `crates/pi/tests/node/installed/subagents-startup.test.mjs`
 additionally exercises the real SDK resource/extension loader against an unchanged
 stock package, plus actual runner argv/env construction, durable observer assets
 and exact owner mapping. Start a fresh Pi runtime from the rebuilt MiniPi;

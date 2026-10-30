@@ -46,7 +46,7 @@ saved opening 走 [Backend opening](../../crates/backend/src/backend/opening.rs)
 
 ## 子代理观察与子会话
 
-[Pi bridge](../../crates/pi/src/process/subagents_bridge.ts) →
+[Pi bridge](../../crates/pi/assets/subagents_bridge.mjs) →
 [wire observation](../../crates/pi/src/protocol/subagents/observation.rs) →
 [Domain observation](../../crates/domain/src/session/subagents/observation.rs) → Backend/Sessions 的 retained observation。
 [App source assembly](../../crates/ui-app/src/hosting/subagents.rs) 组合来源供
@@ -63,7 +63,7 @@ saved opening 走 [Backend opening](../../crates/backend/src/backend/opening.rs)
 规范：[subagent observation](../spec/sessions/subagent-observation-contract.md)。
 验证：[Subagents tests](../../crates/ui-subagents/README.md#tests-and-scoped-verification)、
 [Backend inspection tests](../../crates/backend/src/backend/tests/inspection.rs)、
-[Pi bridge tests](../../crates/pi/src/process/subagents_bridge.test.mjs)。
+[Pi bridge tests](../../crates/pi/tests/node/subagents_bridge.test.mjs)。
 
 ## 工作区选择与显式关闭
 

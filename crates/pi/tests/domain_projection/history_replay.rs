@@ -90,7 +90,7 @@ fn rpc_get_entries_fixture_replays_identically_from_full_or_cursor_batches() {
     );
     assert!(full.timeline.iter().all(|item| match item {
         TimelineItem::HistoryMessage(message) => !message.plain_text().contains("Private"),
-        TimelineItem::Unknown(item) => item.label == "Unknown Pi entry: future_entry",
+        TimelineItem::Unknown(item) => item.label == "Unknown entry: future_entry",
         _ => true,
     }));
     assert_eq!(
@@ -205,7 +205,7 @@ fn history_projection_applies_visibility_metadata_order_and_unknown_fallback() {
             "visible custom",
             "branch summary",
             "compact summary",
-            "Unknown Pi entry: future_entry",
+            "Unknown entry: future_entry",
             "after unknown",
         ]
     );
@@ -507,6 +507,39 @@ fn ordinary_persisted_custom_messages_require_an_exact_payload_match() {
             .filter(|item| matches!(item, TimelineItem::Message(_)))
             .count(),
         1
+    );
+}
+
+#[test]
+fn ordinary_message_with_spoofed_wrapper_tag_cannot_gain_semantic_reconciliation() {
+    let mut state = ConversationState::default();
+    let live = json!({"role":"custom","customType":"notice","display":true,"content":"same content","timestamp":1});
+    state.apply(PiEvent::MessageEnd {
+        message: normalize_message(live),
+    });
+    let saved_payload = json!({"type":"custom_message","role":"custom","customType":"notice","display":true,"content":"same content","timestamp":2});
+    state.apply_history_batch(decode_history_batch(json!({
+        "leafId":"ordinary","entries":[{"type":"message","id":"ordinary","message":saved_payload}]
+    })), HistoryApplyMode::Incremental);
+    assert_eq!(
+        state
+            .timeline
+            .iter()
+            .filter(|row| matches!(row, TimelineItem::Message(_)))
+            .count(),
+        1
+    );
+    assert_eq!(
+        state
+            .timeline
+            .iter()
+            .filter(|row| matches!(row, TimelineItem::HistoryMessage(_)))
+            .count(),
+        1
+    );
+    assert!(
+        matches!(state.timeline.iter().find(|row| matches!(row, TimelineItem::HistoryMessage(_))).unwrap(),
+        TimelineItem::HistoryMessage(message) if message.raw == saved_payload)
     );
 }
 

@@ -118,6 +118,10 @@ pub enum ExecutionFeedback {
     Backpressure,
     /// The runtime's process worker is gone.
     Disconnected,
+    /// The captured implementation does not support this operation.
+    Unsupported {
+        capability: minipi_agent::Capability,
+    },
     /// The process could not be started.
     StartFailed(String),
 }
@@ -129,9 +133,8 @@ impl From<RuntimeCommandError> for ExecutionFeedback {
             RuntimeCommandError::Stopping { .. } => Self::Stopping,
             RuntimeCommandError::Backpressure { .. } => Self::Backpressure,
             RuntimeCommandError::Disconnected { .. } => Self::Disconnected,
-            RuntimeCommandError::InvalidCommand
-            | RuntimeCommandError::Unsupported { .. }
-            | RuntimeCommandError::Rejected { .. } => {
+            RuntimeCommandError::Unsupported { capability } => Self::Unsupported { capability },
+            RuntimeCommandError::InvalidCommand | RuntimeCommandError::Rejected { .. } => {
                 Self::StartFailed(String::from("invalid runtime command"))
             }
         }
@@ -1322,6 +1325,31 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         }
     }
 
+    /// Check static implementation support before startup, custody changes or
+    /// transport. Direct hosts without a profile retain adapter-owned refusal;
+    /// absence is not advertised as support to clients.
+    pub(crate) fn validate_intent(
+        &self,
+        intent: &SessionIntent,
+    ) -> Result<(), RuntimeCommandError> {
+        match intent.required_capability() {
+            Some(capability) => self.validate_capability(capability),
+            None => Ok(()),
+        }
+    }
+
+    fn validate_capability(
+        &self,
+        capability: minipi_agent::Capability,
+    ) -> Result<(), RuntimeCommandError> {
+        if let Some(profile) = &self.agent_profile
+            && !profile.capabilities().supports(capability)
+        {
+            return Err(RuntimeCommandError::Unsupported { capability });
+        }
+        Ok(())
+    }
+
     /// Delivers one command through the bounded runtime seam and registers its
     /// receipt only after the runtime accepted it.
     ///
@@ -1357,6 +1385,12 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         );
         if !self.sessions.contains_key(id) {
             return Err(ExecutionFeedback::NotOpen);
+        }
+        self.validate_intent(&command)
+            .map_err(ExecutionFeedback::from)?;
+        let mut command = command;
+        if let SessionIntent::Prompt { text, .. } = &mut command {
+            *text = text.trim().to_owned();
         }
         let result = match self.runtime.try_lock() {
             Ok(mut runtime) => runtime
@@ -1513,6 +1547,10 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             return Err(BackendError::new(ErrorCode::Busy, "mutation owns the session").into());
         }
         let command = command.into();
+        if let InspectionTransport::Session(intent) = &command {
+            self.validate_intent(intent)
+                .map_err(|error| BackendError::new(ErrorCode::Unsupported, error.to_string()))?;
+        }
         let kind = match &command {
             InspectionTransport::Session(intent) => intent.name(),
             InspectionTransport::DiscoverSubagents => "get_commands",
@@ -1703,6 +1741,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 ));
             }
         }
+        self.validate_capability(minipi_agent::Capability::ExtensionUi)
+            .map_err(|error| BackendError::new(ErrorCode::Unsupported, error.to_string()))?;
         if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             return Err(BackendError::new(
                 ErrorCode::DeadlineExceeded,
@@ -1717,9 +1757,10 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                     | RuntimeCommandError::Disconnected { .. } => ErrorCode::NotRunning,
                     RuntimeCommandError::Stopping { .. } => ErrorCode::Stopping,
                     RuntimeCommandError::Backpressure { .. } => ErrorCode::Backpressure,
-                    RuntimeCommandError::InvalidCommand
-                    | RuntimeCommandError::Unsupported { .. }
-                    | RuntimeCommandError::Rejected { .. } => ErrorCode::InvalidInput,
+                    RuntimeCommandError::Unsupported { .. } => ErrorCode::Unsupported,
+                    RuntimeCommandError::InvalidCommand | RuntimeCommandError::Rejected { .. } => {
+                        ErrorCode::InvalidInput
+                    }
                 };
                 BackendError::new(code, format!("{error:?}"))
             })
@@ -1807,7 +1848,14 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 "queue or settings operation is pending",
             ));
         }
-        let kind = if abort { "abort" } else { "clear_queue" };
+        let command = if abort {
+            SessionIntent::Abort
+        } else {
+            SessionIntent::ClearQueue
+        };
+        self.validate_intent(&command)
+            .map_err(|error| BackendError::new(ErrorCode::Unsupported, error.to_string()))?;
+        let kind = command.name();
         let request = {
             let mut runtime = match self.runtime.try_lock() {
                 Ok(runtime) => runtime,
@@ -1870,14 +1918,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 self.queue_pinned_owners.push((owner, lease.clone()));
             }
             runtime
-                .send(
-                    id,
-                    if abort {
-                        SessionIntent::Abort
-                    } else {
-                        SessionIntent::ClearQueue
-                    },
-                )
+                .send(id, command)
                 .map(|receipt| receipt.0)
                 .map_err(|error| {
                     let code = match error {
@@ -1885,8 +1926,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                         | RuntimeCommandError::Disconnected { .. } => ErrorCode::NotRunning,
                         RuntimeCommandError::Stopping { .. } => ErrorCode::Stopping,
                         RuntimeCommandError::Backpressure { .. } => ErrorCode::Backpressure,
+                        RuntimeCommandError::Unsupported { .. } => ErrorCode::Unsupported,
                         RuntimeCommandError::InvalidCommand
-                        | RuntimeCommandError::Unsupported { .. }
                         | RuntimeCommandError::Rejected { .. } => ErrorCode::InvalidInput,
                     };
                     BackendError::new(code, format!("{error:?}"))
@@ -2341,7 +2382,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         }
         let id = &lease.session.session;
         let command = SessionIntent::Prompt {
-            text: payload.text.clone(),
+            text: payload.text.trim().to_owned(),
             images: payload.images.clone(),
             delivery: if payload.slot == minipi_domain::session::DraftMode::Steer {
                 PromptDelivery::Steer
@@ -2349,6 +2390,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 PromptDelivery::FollowUp
             },
         };
+        self.validate_intent(&command)
+            .map_err(|error| BackendError::new(ErrorCode::Unsupported, error.to_string()))?;
         let request = {
             let mut runtime = self.runtime.try_lock().map_err(|_| {
                 BackendError::new(ErrorCode::Busy, "runtime supervisor unavailable")
@@ -2363,7 +2406,16 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             runtime
                 .send(id, command)
                 .map(|receipt| receipt.0)
-                .map_err(|e| BackendError::new(ErrorCode::Rejected, format!("{e:?}")))?
+                .map_err(|error| {
+                    BackendError::new(
+                        if matches!(error, RuntimeCommandError::Unsupported { .. }) {
+                            ErrorCode::Unsupported
+                        } else {
+                            ErrorCode::Rejected
+                        },
+                        format!("{error:?}"),
+                    )
+                })?
         };
         let host = &mut self.sessions.get_mut(id).expect("validated session").host;
         host.accepted(request.clone(), "prompt".into(), false);
@@ -2862,7 +2914,9 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             return;
         };
         let command = SessionIntent::Prompt {
-            text: text.clone(),
+            // Canonical delivery is product policy; adapters need not repeat
+            // Pi's trimming to produce a matching normalized user message.
+            text: text.trim().to_owned(),
             images: images.clone(),
             delivery: if !queue {
                 PromptDelivery::Now
@@ -2878,27 +2932,32 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .expect("matching unsent prompt")
             .version;
         let generation = self.sessions[id].generation.expect("attached prompt");
-        let result = match self.runtime.try_lock() {
-            Ok(mut runtime) => match runtime.status(id) {
-                RuntimeStatus::Running {
-                    generation: current,
-                } if current == generation => runtime
-                    .send(id, command)
-                    .map(|receipt| receipt.0)
-                    .map_err(|error| PromptFailure::Feedback(error.into())),
-                RuntimeStatus::Running { .. } => Err(PromptFailure::StaleGeneration),
-                RuntimeStatus::Stopping { .. } => {
-                    Err(PromptFailure::Feedback(ExecutionFeedback::Stopping))
+        let result = self
+            .validate_intent(&command)
+            .map_err(|error| PromptFailure::Feedback(error.into()))
+            .and_then(|()| match self.runtime.try_lock() {
+                Ok(mut runtime) => match runtime.status(id) {
+                    RuntimeStatus::Running {
+                        generation: current,
+                    } if current == generation => runtime
+                        .send(id, command)
+                        .map(|receipt| receipt.0)
+                        .map_err(|error| PromptFailure::Feedback(error.into())),
+                    RuntimeStatus::Running { .. } => Err(PromptFailure::StaleGeneration),
+                    RuntimeStatus::Stopping { .. } => {
+                        Err(PromptFailure::Feedback(ExecutionFeedback::Stopping))
+                    }
+                    RuntimeStatus::NotRunning => {
+                        Err(PromptFailure::Feedback(ExecutionFeedback::Disconnected))
+                    }
+                },
+                Err(TryLockError::WouldBlock) => {
+                    Err(PromptFailure::Feedback(ExecutionFeedback::Busy))
                 }
-                RuntimeStatus::NotRunning => {
+                Err(TryLockError::Poisoned(_)) => {
                     Err(PromptFailure::Feedback(ExecutionFeedback::Disconnected))
                 }
-            },
-            Err(TryLockError::WouldBlock) => Err(PromptFailure::Feedback(ExecutionFeedback::Busy)),
-            Err(TryLockError::Poisoned(_)) => {
-                Err(PromptFailure::Feedback(ExecutionFeedback::Disconnected))
-            }
-        };
+            });
         match result {
             Ok(request_id) => {
                 let lease = self.lease(id).expect("accepted attached prompt");
@@ -2944,12 +3003,12 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 if pending.attempts >= MAX_START_RETRIES {
                     owned.host.pending_prompt = None;
                     owned.host.last_feedback = Some(ExecutionFeedback::StartFailed(
-                        "Pi prompt delivery remained busy".into(),
+                        "Agent prompt delivery remained busy".into(),
                     ));
                     owned.prompt_failure = Some((
                         version,
                         PromptFailure::Feedback(ExecutionFeedback::StartFailed(
-                            "Pi prompt delivery remained busy".into(),
+                            "Agent prompt delivery remained busy".into(),
                         )),
                     ));
                 } else {
@@ -3890,7 +3949,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             {
                 attempt.reason = "deadline_exceeded";
             }
-            self.fail_start(&id, "Pi session startup timed out".to_owned());
+            self.fail_start(&id, "Agent session startup timed out".to_owned());
         }
         let ids: Vec<_> = self.sessions.keys().cloned().collect();
         for id in ids {
@@ -3911,7 +3970,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                         .expect("session open")
                         .host
                         .start_retry = None;
-                    self.fail_start(&id, "Pi session startup remained busy".into());
+                    self.fail_start(&id, "Agent session startup remained busy".into());
                 } else {
                     let selection = self.sessions[&id]
                         .startup_selection

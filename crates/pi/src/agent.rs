@@ -143,6 +143,7 @@ mod tests;
 
 pub mod catalog;
 pub mod child;
+pub mod commands;
 pub mod runtime;
 pub mod subagents;
 

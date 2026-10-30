@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use super::context_tokens_from_usage;
+use super::{ContentBlock, ConversationState, MessageRole, NormalizedMessage, SessionEvent};
 
 #[test]
 fn non_assistant_notifications_preserve_parent_phase() {
@@ -44,21 +44,29 @@ fn non_assistant_notifications_preserve_parent_phase() {
 }
 
 #[test]
-fn context_tokens_prefer_the_prompt_over_total() {
-    // `input + cacheRead + cacheWrite` is the context the provider read.
-    assert_eq!(
-        context_tokens_from_usage(&json!({
-            "usage": {"input": 256, "cacheRead": 46976, "cacheWrite": 0, "totalTokens": 47598}
-        })),
-        Some(47232)
+fn context_tokens_consume_only_normalized_facts_not_native_usage_keys() {
+    let mut state = ConversationState::default();
+    let mut message = NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![ContentBlock::Text("reply".into())],
+        json!({"foreign":"usage-schema"}),
     );
-    // Without the split fields, the reported total is the only signal.
-    assert_eq!(
-        context_tokens_from_usage(&json!({"usage": {"totalTokens": 900}})),
-        Some(900)
+    message.context_tokens = Some(47232);
+    state.apply(SessionEvent::MessageEnd { message });
+    assert_eq!(state.context_tokens, Some(47232));
+    let message = NormalizedMessage::new(
+        MessageRole::Assistant,
+        Vec::new(),
+        json!({"usage":{"input":1,"totalTokens":2}}),
     );
-    assert_eq!(context_tokens_from_usage(&json!({"role": "user"})), None);
+    state.apply(SessionEvent::MessageEnd { message });
+    assert_eq!(
+        state.context_tokens,
+        Some(47232),
+        "opaque evidence cannot overwrite normalized occupancy"
+    );
 }
 
+mod normalized;
 mod sharing;
 mod tool_timing;

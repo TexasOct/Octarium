@@ -921,7 +921,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 response
                     .error
                     .clone()
-                    .unwrap_or_else(|| "Pi rejected queue control".into()),
+                    .unwrap_or_else(|| "Agent rejected queue control".into()),
             )
         };
         match receipt.kind.as_str() {

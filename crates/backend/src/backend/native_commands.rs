@@ -1,5 +1,5 @@
-//! Manual compaction uses the typed Pi RPC `compact` command and retains the exact
-//! lease and original completion until Pi replies.
+//! Manual compaction sends an agent intent and retains the exact lease and
+//! original completion until the adapter reports the correlated outcome.
 use std::time::{Duration, Instant};
 
 use minipi_api::identity::RuntimeLease;
@@ -92,7 +92,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         generation: u64,
         event: &minipi_domain::session::event::SessionEvent,
     ) {
-        use minipi_domain::session::event::SessionEvent as PiEvent;
+        use minipi_domain::session::event::SessionEvent;
         let Some(owner) = self.state.sessions.get(id).map(|r| r.retained_owner()) else {
             return;
         };
@@ -120,16 +120,16 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             return;
         };
         match event {
-            PiEvent::CompactionStart { .. } => pending.stream_item = stream_item,
-            PiEvent::AgentStart | PiEvent::TurnStart | PiEvent::RetryStart { .. } => {
-                pending.owns_work = false
-            }
-            PiEvent::MessageStart { message }
+            SessionEvent::CompactionStart { .. } => pending.stream_item = stream_item,
+            SessionEvent::AgentStart
+            | SessionEvent::TurnStart
+            | SessionEvent::RetryStart { .. } => pending.owns_work = false,
+            SessionEvent::MessageStart { message }
                 if message.role == minipi_domain::session::message::MessageRole::Assistant =>
             {
                 pending.owns_work = false
             }
-            PiEvent::CompactionEnd {
+            SessionEvent::CompactionEnd {
                 will_retry: false, ..
             } if pending.owns_work => {
                 let lease = pending.lease.clone();

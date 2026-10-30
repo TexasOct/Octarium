@@ -18,6 +18,42 @@ fn summary(id: &str, activity: u64) -> SessionSummary {
 }
 
 #[test]
+fn first_user_title_uses_normalized_content_and_explicit_fallback_eligibility() {
+    use crate::session::message::{ContentBlock, MessageRole, NormalizedMessage};
+    let mut message = NormalizedMessage::new(
+        MessageRole::User,
+        vec![ContentBlock::Text("  neutral title\n".into())],
+        serde_json::json!({"speaker":"human","body":"not-a-pi-record"}),
+    );
+    assert_eq!(
+        super::first_user_text(&message).as_deref(),
+        Some("  neutral title\n")
+    );
+    assert_eq!(
+        super::first_user_display_title(&message).as_deref(),
+        Some("neutral title")
+    );
+    message.title_eligible = false;
+    assert_eq!(
+        super::first_user_text(&message),
+        None,
+        "summary fallback cannot win first-turn identity"
+    );
+    message.title_eligible = true;
+    message.role = MessageRole::Assistant;
+    assert_eq!(super::first_user_text(&message), None);
+    message.role = MessageRole::User;
+    message.blocks = vec![ContentBlock::Text("\t\n".into())];
+    assert_eq!(
+        super::first_user_display_title(&message).as_deref(),
+        Some(""),
+        "whitespace-only first turns remain qualifying"
+    );
+    message.blocks.clear();
+    assert_eq!(super::first_user_text(&message), None);
+}
+
+#[test]
 fn session_catalog_merges_new_sessions_at_top_and_preserves_saved_order() {
     let mut catalog = SessionCatalog::default();
     catalog.merge_discovered([summary("a", 1), summary("b", 2)]);

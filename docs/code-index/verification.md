@@ -44,8 +44,7 @@ metadata 不编译也不运行测试；源码扫描的架构测试不等于完�
 Pi 的 Node 控制直接指向现有脚本：
 
 ```sh
-node --test crates/pi/src/process/subagents_bridge.test.mjs
-node --test crates/pi/src/offline-settings.test.mjs
+node --test crates/pi/tests/node/*.test.mjs
 ```
 
 Rust SDK discovery 同样需要 Node（PATH 或 `MINIPI_NODE_PATH`）。runner、installed producer、

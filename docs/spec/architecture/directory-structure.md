@@ -81,9 +81,21 @@ not a cross-package API.
   test modules. Do not introduce `src/**/mod.rs`, duplicate source copies,
   empty forwarding crates, or production `include!` fragments. New and
   relocated test placement follows [Test organization](../engineering/testing-guidelines.md).
-- Catalogs live in `crates/i18n/locales/`. The paired SDK `.mjs` files
-  live in `crates/pi/src/`; the Rust regression driver addresses
-  `/src/offline-settings.test.mjs` relative to that member's manifest.
+- All project-owned JavaScript uses ESM `.mjs` (no TypeScript build step).
+  Third-party packages and frozen evidence keep their original filenames.
+  Catalogs live in `crates/i18n/locales/`. Pi's embedded JavaScript helpers,
+  extensions and guarded observer assets live in `crates/pi/assets/`, with one
+  Rust inventory in `src/assets.rs`. Node regressions live in
+  `crates/pi/tests/node/`; the Rust driver addresses
+  `/tests/node/offline-settings.test.mjs` relative to that member's manifest.
+  Installed/current producer controls live in `tests/node/installed/`, historical
+  version-specific controls in `tests/node/legacy/`, and synthetic OS/process
+  controls in `tests/node/native/`. Executable helpers live in `tests/support/`,
+  native capture tools in `tools/native-fixtures/`; no scripts live under Rust
+  `src/` or data-only `tests/fixtures/`. Pi loads `assets/app-bridge.mjs` by explicit
+  path, not ambient extension discovery. `source-layout.test.mjs` guards these rules.
+  Shared agent intents/operations belong to `minipi-agent`; native command
+  names and image/prompt wire encoders belong to the implementing agent, not domain.
 - Pi/domain integration tests live in `crates/pi/tests/`, including
   the saved-entry and session-title fixtures. UI architecture checks live in
   `crates/ui-framework/tests/`; humanizer fixture data is owned by
@@ -164,7 +176,7 @@ cargo tree -p minipi-i18n -e normal,build,dev --locked --offline
 cargo test -p minipi-ui-framework --test ui_architecture --locked --offline -- --test-threads=1
 cargo test -p minipi-ui-sessions --lib controller::tests --locked --offline -- --test-threads=1
 cargo test -p minipi-pi --lib installed_sdk_discovery_regressions --locked --offline -- --test-threads=1
-node --test crates/pi/src/offline-settings.test.mjs
+node --test crates/pi/tests/node/offline-settings.test.mjs
 ```
 
 Offline checks require cached locked dependencies; SDK discovery requires Node

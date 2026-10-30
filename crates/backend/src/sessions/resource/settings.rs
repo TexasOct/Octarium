@@ -95,7 +95,7 @@ impl SessionSettings {
             };
         }
         if self.catalog_error.is_some() {
-            // Without catalog facts, Pi must resolve saved virtual routing and
+            // Without catalog facts, the agent must resolve saved virtual routing and
             // fallback parameters when it opens the actual runtime.
             return RecordedSelection::default();
         }
@@ -188,7 +188,7 @@ impl SessionSettings {
                 SettingsStage::Synchronizing => SettingsFailureKind::Sync,
                 SettingsStage::Loading => SettingsFailureKind::Read,
             };
-            self.fail(kind, "Pi runtime ended");
+            self.fail(kind, "Agent runtime ended");
         }
         self.context = self.context.wrapping_add(1).max(1);
         self.levels.clear();

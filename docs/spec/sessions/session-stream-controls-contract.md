@@ -458,7 +458,7 @@ Bad: cached parser state is treated as proof that every text leaf reuses layout,
 
 ## 6. Required tests and evidence
 
-- Rust history, discovery, saved-reopen and live-metadata tests consume the shared `crates/pi/tests/fixtures/pi-session-titles.json` corpus. Retain the pinned historical SDK `SessionManager.list`/`listAll` oracle result from the adjacent `pi-session-titles-oracle.mjs`, including expected names/fallbacks and unchanged JSONL bytes. The current acceptance driver is Cargo/Rust.
+- Rust history, discovery, saved-reopen and live-metadata tests consume the shared `crates/pi/tests/fixtures/pi-session-titles.json` corpus. Retain the pinned historical SDK `SessionManager.list`/`listAll` oracle result from `crates/pi/tests/support/pi-session-titles-oracle.mjs`, including expected names/fallbacks and unchanged JSONL bytes. The current acceptance driver is Cargo/Rust.
 - Assert dormant creation, first accepted content, rejected drafts, explicit/clear precedence, inactive updates and cached shared storage for large titles. Metadata regressions compare rows, warnings, activity, unread state and source/stream revisions before and after the event.
 - Mount real light/dark narrow/wide panels. Measure identical Log bounds before, during and after overlay visibility; use the actual button to resume the tail. Cover fade, literal Thinking, subsection anchors and offscreen grouping.
 - Dispatch actual wheel events and mouse thumb/track input. Assert same-row nonzero movement invalidates queued restore, pending grouping applies after leaving the affected span, wheel epochs are not doubled, row work remains bounded and bursts coalesce.

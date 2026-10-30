@@ -24,8 +24,17 @@ fn identical_queue_images_consume_steering_before_follow_up() {
     );
     host.prompt_response("follow", true, true);
     host.prompt_response("steer", true, true);
-    let message = crate::pi::protocol::normalize_message(
-        serde_json::json!({"role":"user", "content":[{"type":"text","text":"same"}, image.wire_value()]}),
+    let message = minipi_domain::session::message::NormalizedMessage::new(
+        minipi_domain::session::message::MessageRole::User,
+        vec![
+            minipi_domain::session::message::ContentBlock::Text("same".into()),
+            minipi_domain::session::message::ContentBlock::Image {
+                mime_type: Some(image.mime_type.clone()),
+                data: Some(image.data.to_string()),
+            },
+        ],
+        // Another adapter's native source need not have Pi's role/content shape.
+        serde_json::json!({"speaker":"human","payload":"opaque-source"}),
     );
     let request = host.matching_prompt_request(&message).unwrap();
     assert_eq!(request, "steer");
@@ -33,6 +42,69 @@ fn identical_queue_images_consume_steering_before_follow_up() {
     let returned = host.cleared_images(&[], &["same".into()]);
     assert!(returned.0.is_empty());
     assert_eq!(returned.1, vec![image]);
+}
+
+#[test]
+fn prompt_custody_uses_only_complete_normalized_user_payloads() {
+    use minipi_domain::session::message::{ContentBlock, MessageRole, NormalizedMessage};
+    let mut host = SessionRuntimeHost::<()>::default();
+    host.retain_prompt(
+        "accepted".into(),
+        " same ".into(),
+        Vec::new(),
+        true,
+        ComposerMode::Steer,
+    );
+    let forged_raw = serde_json::json!({"role":"user","content":[{"type":"text","text":"same"}]});
+    for (role, blocks) in [
+        (
+            MessageRole::Assistant,
+            vec![ContentBlock::Text("same".into())],
+        ),
+        (
+            MessageRole::User,
+            vec![ContentBlock::Text("different".into())],
+        ),
+        (
+            MessageRole::User,
+            vec![
+                ContentBlock::Text("same".into()),
+                ContentBlock::Unknown(serde_json::json!({"future":"attachment"})),
+            ],
+        ),
+        (
+            MessageRole::User,
+            vec![
+                ContentBlock::Text("same".into()),
+                ContentBlock::Image {
+                    mime_type: Some("image/png".into()),
+                    data: None,
+                },
+            ],
+        ),
+    ] {
+        let message = NormalizedMessage::new(role, blocks, forged_raw.clone());
+        assert_eq!(host.matching_prompt_request(&message), None);
+        assert_eq!(
+            host.accepted_prompts.len(),
+            1,
+            "evidence cannot retire custody"
+        );
+    }
+    let message = NormalizedMessage::new(
+        MessageRole::User,
+        vec![
+            ContentBlock::Text("sa".into()),
+            ContentBlock::Text("me".into()),
+        ],
+        serde_json::json!({"foreign":"schema"}),
+    );
+    assert_eq!(
+        host.matching_prompt_request(&message).as_deref(),
+        Some("accepted")
+    );
+    host.consume_prompt_request("accepted");
+    assert!(host.accepted_prompts.is_empty());
 }
 
 #[test]

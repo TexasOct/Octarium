@@ -16,7 +16,7 @@ GitHub、日历的候选，三条已有记录被标为重复；也可选择本�
 
 ## 模型：本地事项 + 不可变来源快照
 
-`quiet-planner.js` 拥有唯一内存事项集合与单步撤销。每条事项包含：
+`quiet-planner.mjs` 拥有唯一内存事项集合与单步撤销。每条事项包含：
 
 - 本地 ID、标题、说明、本地状态、可选工作区、可空 `schedule`、独立 `deadline`、步骤与历史。
 - schedule 为 `{ kind: "all-day" | "timed", start, end }`；前者是日期，后者是带偏移的时间戳。
@@ -27,7 +27,7 @@ GitHub、日历的候选，三条已有记录被标为重复；也可选择本�
 来源不是另一个项目分类。一个工作区可以承载多个来源的事项，也允许事项暂不关联
 工作区。只有详情工作区行中的「打开」执行原工作区切换，列表选择不打断会话草稿。
 
-`quiet-import.js` 只拥有解析、校验、导入选择状态，不拥有第二份可编辑事项集合。
+`quiet-import.mjs` 只拥有解析、校验、导入选择状态，不拥有第二份可编辑事项集合。
 确认时调用 planner 的一次 commit，整批导入可撤销。
 
 ### 时间有类型，不只是一个 dueDate
@@ -64,7 +64,7 @@ GitHub、日历的候选，三条已有记录被标为重复；也可选择本�
 空白／过长名称、同一项目内重复工作区名、新建同名项目均在 owner 校验；错误在
 创建区域内显示，不关闭弹窗。Enter 可提交名称，取消新建恢复按钮焦点。
 
-- `quiet-workspace.js::createWorkspace` 是唯一创建 owner，维护 projects、spaces、serial
+- `quiet-workspace.mjs::createWorkspace` 是唯一创建 owner，维护 projects、spaces、serial
   与两栏独立 makeTab 初始化；返回稳定 workspace ID，不负责自动切换。
 - 原 Project 导航调用同一 creator 后主动 switchSpace；planner 只提交关联 ID。
 - 关联和取消进入任务单步撤销；创建工作区不进入任务撤销范围。撤销关联不删除
@@ -80,7 +80,7 @@ GitHub、日历的候选，三条已有记录被标为重复；也可选择本�
 ## 排期配置
 
 详情中「安排…／调整排期…」打开独立短表单，新建／编辑也可以展开同一组字段。
-`quiet-schedule.js` 只持有未提交表单草稿；保存通过 planner commit 写入唯一事项集合。
+`quiet-schedule.mjs` 只持有未提交表单草稿；保存通过 planner commit 写入唯一事项集合。
 取消／Escape 不提交，保存回到详情；整个改动可单步撤销。
 
 - 方式：暂不安排、全天／跨天、具体时段；日期、时间与显示时区一起呈现。
@@ -133,7 +133,7 @@ provider `linear`，说明来源不被写死为四种服务。
 ## 进度报告与导出
 
 规划区在时间／状态切换旁增加「报告…」，详情底部提供单项「进度报告…」。
-共用 `quiet-report.js`，打开时由 planner 生成经过字段白名单筛选的深拷贝快照。
+共用 `quiet-report.mjs`，打开时由 planner 生成经过字段白名单筛选的深拷贝快照。
 报告表单的范围、内容类型、标题和说明只存在于弹窗中；不调用 commit，不触碰
 事项、历史、单步撤销、侧栏筛选和会话草稿。关闭后重新打开取得最新本地状态。
 
@@ -166,11 +166,11 @@ provider `linear`，说明来源不被写死为四种服务。
 
 ## 大尺寸周排期画布
 
-侧栏日期导航旁展开图标打开 `quiet-calendar.js`，使用共享 dialog 的显式 calendar 尺寸。
+侧栏日期导航旁展开图标打开 `quiet-calendar.mjs`，使用共享 dialog 的显式 calendar 尺寸。
 大画布接近窗口宽高，不扩大侧栏本身；其中待安排／时间参考与周网格各有滚动所有者。
 正常编辑、导入和报告重新打开时会重置 dialog 尺寸，不保留错误的大画布样式。
 
-`quiet-calendar.js` 只持有画布搜索、24 小时选择、拖动 ID 与滚动位置；所有事项、
+`quiet-calendar.mjs` 只持有画布搜索、24 小时选择、拖动 ID 与滚动位置；所有事项、
 week 和 undo 仍属于 planner。canvas 通过 snapshot 与 onPlace/onEdit/onCreate/onClear/
 onUndo 回调读写，不复制第二份事项 store。
 
@@ -230,7 +230,7 @@ onUndo 回调读写，不复制第二份事项 store。
 - 原 Quiet 主检查 87 项、边界回归 16 项属于上一轮通过记录。本轮尝试重跑时，
   `/tmp/minipi-information-bodies-20261026/check-quiet*.cjs` 已不存在，故未取得新一轮全壳证据。
 - 修改的预览脚本 `node --check`，`git diff --check`；主动 LSP 无新增错误，部分服务器
-  未确认空诊断。quiet-workspace.js 保留三个既有风格提示。
+  未确认空诊断。quiet-workspace.mjs 保留三个既有风格提示。
 
 上一版 44 项任务规划检查是历史证据，其中时间条和常驻详情断言不再适用于本版。
 没有原生 GPUI、服务授权、真实账号、读屏器或生产同步验收。本轮未改 Rust，也未运行

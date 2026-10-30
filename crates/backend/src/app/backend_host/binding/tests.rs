@@ -122,7 +122,7 @@ fn controlled_attachment_settings_initialization_requires_runtime_availability()
             ));
             assert!(!first.settings.pending);
             assert!(
-                matches!(&first.settings.failure, Some(error) if error.code == minipi_api::ErrorCode::Busy && error.detail == "Could not read Pi settings: Busy")
+                matches!(&first.settings.failure, Some(error) if error.code == minipi_api::ErrorCode::Busy && error.detail == "Could not read agent settings: Busy")
             );
             assert!(first.settings.confirmed.is_none());
             assert!(first.settings.confirmed_lease.is_none());
@@ -2011,7 +2011,7 @@ fn attach(
         {
             if snapshot.settings.failure.as_ref().is_some_and(|error| {
                 error.code == minipi_api::ErrorCode::Busy
-                    && error.detail == "Could not read Pi settings: Busy"
+                    && error.detail == "Could not read agent settings: Busy"
             }) {
                 // A real threaded poll may hold the adapter during attachment.
                 // Recover through the same public read-only protocol before

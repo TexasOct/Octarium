@@ -14,6 +14,12 @@ library uses neutral requests and requires an injected catalog.
 | [Backend](../../../crates/backend/README.md#agent-dependency-boundary) | Original receipts, exact generations, saved openings, reservations and lifecycle scheduling |
 | Domain / API / UI | Normalized product facts, public service requests and retained presentation |
 
+The Rust dependency direction is `Backend -> minipi-agent <- adapter`, with
+Desktop selecting and injecting a registration. The logical runtime path is
+Backend → agent port → the chosen implementation. Test-only adapter dependencies
+remain explicitly permitted; production neutrality does not require deleting
+native codec/process integration tests.
+
 ## Port contracts
 
 `AgentProfile` is immutable and Send + Sync. Identity/availability reads use only
@@ -40,6 +46,30 @@ requests/receipts. Typed results preserve independently validated supplemental
 identity on malformed responses. Valid typed selection supplies summary name/file
 without requiring duplicate metadata, fenced by generation and settings context.
 An absent confirmed name clears; an absent file retains prior knowledge.
+
+Backend validates declared optional capabilities before every typed-intent send
+and dedicated extension reply. Rename, attached setters and queued-prompt product
+admission also refuse unsupported work before startup or payload mutation.
+Unsupported remains a typed refusal, never a fabricated startup failure. Hosts
+without an injected profile keep legacy adapter-owned refusal and mandatory
+model/thinking bootstrap behavior; this is not advertised full support.
+
+A registered agent without ThinkingLevels skips thinking reads and completes
+that optional synchronization obligation without a synthetic value. ModelSwitch
+or ThinkingLevels still requires effective model confirmation. Dormant model
+selection is separate from live ModelSwitch and may use a catalog model without
+reasoning metadata. Identity, settings-context and exact-generation fences remain.
+
+Delivered prompt text is outer-whitespace-trimmed by Backend; original drafts and
+recovery bytes stay retained. Consumption uses normalized user text/image blocks,
+never Pi's native raw JSON. Unrecognized/incomplete content proves nothing.
+
+Domain projection consumes adapter-supplied title eligibility, context usage,
+retry numbers, streaming slot indices, direct-command identity and unknown-event
+metadata. It never decodes native keys from raw evidence. Ordinary history/live
+reconciliation defaults to exact-source equality; only source-authorized saved
+wrappers allow normalized semantic matching. Pi owns its wrapper tags and usage
+arithmetic, including tolerant absent fields and checked-overflow fallback.
 
 `QueueCustody` and `SubagentObserver` are optional host ports. None never proves
 physical drain or allows destructive queue control. Passive subagent facts stay

@@ -54,11 +54,31 @@ The controller accepts `settings_intent<C: AppContext>(&mut self, id: &SessionId
 
 ## 3. Contracts
 
+### Agent-neutral capability seam
+
+The wire shapes below describe Pi only. Backend consumes `minipi-agent` intents,
+selection values and registered capabilities; it does not require every agent
+to expose Pi's optional reasoning controls. A registered implementation without
+`ThinkingLevels` supplies no synthetic thinking value, receives no thinking-level
+read, and satisfies that optional synchronization obligation while state/history
+keep their original receipts and fences. Effective model confirmation remains
+required for implementations declaring ModelSwitch or ThinkingLevels. Minimal
+fixed/model-less implementations may omit both values.
+
+Dormant startup model choice is not live model switching: an available catalog
+model can be selected without ModelSwitch or reasoning metadata. Attached model
+setters require ModelSwitch; reasoning changes require ThinkingLevels. Static
+refusals precede startup/mutation after existing identity/lifecycle/single-flight
+guards. A direct host lacking a profile retains the historical mandatory model/
+thinking bootstrap and adapter-owned refusals; it does not advertise full support.
+Pi's registered profile declares these features, so its confirmation sequence and
+validation remain unchanged. Test-only Pi codec/process dependencies are permitted.
+
 ### Payloads and identity
 
 `get_available_models.data` is `{ "models": [...] }`. Each typed model requires string `provider`, `id`, and `name`, plus boolean `reasoning`; unrecognized metadata survives in `AvailableModel.metadata`. Identity is the exact provider/ID pair. Supplied names, provider IDs, and model IDs remain verbatim.
 
-`set_model.data` is the selected model directly. It does not contain the resulting thinking level. Successful `set_thinking_level` may omit `data` and may clamp or make no effective change. Neither acknowledgement proves the complete selection. `get_state` decodes required session identity, optional model/thinking, and optional streaming/compaction flags. Existing session-identity quarantine still runs for a stale selection context with a correlated receipt. A synchronizing response without effective model or thinking is a synchronization failure.
+`set_model.data` is the selected model directly. It does not contain the resulting thinking level. Successful `set_thinking_level` may omit `data` and may clamp or make no effective change. Neither acknowledgement proves the complete selection. `get_state` decodes required session identity, optional model/thinking, and optional streaming/compaction flags. Existing session-identity quarantine still runs for a stale selection context with a correlated receipt. For Pi (and other implementations declaring the corresponding capabilities), a synchronizing response without required effective model or thinking is a synchronization failure.
 
 `get_available_thinking_levels.data` is `{ "levels": [...] }`. Known values are `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`. Preserve future strings as `ThinkingLevel::Unknown`; label them explicitly as unknown and disable their menu choices. Query Pi instead of inferring support from model names or copying provider algorithms. A non-reasoning model exposing only `off` has a disabled thinking control with a localized explanation.
 
@@ -92,7 +112,7 @@ Do not add settings to `UiMetadata`, change global defaults, or patch Pi JSONL. 
 
 ### Installed SDK discovery
 
-`crates/pi/src/offline-settings.mjs` owns SDK discovery for both dormant catalogs and legacy history normalization. Explicit `MINIPI_PI_SDK_PATH` and `PI_PACKAGE_DIR` overrides remain authoritative: a bad explicit SDK directory fails rather than selecting another installation.
+`crates/pi/assets/offline-settings.mjs` owns SDK discovery for both dormant catalogs and legacy history normalization. Explicit `MINIPI_PI_SDK_PATH` and `PI_PACKAGE_DIR` overrides remain authoritative: a bad explicit SDK directory fails rather than selecting another installation.
 
 A selected `MINIPI_PI_PATH` or PATH executable may be a package-owned binary or a managed shell launcher. Follow the launcher's real path and read its sibling `../install/current-version`; the SDK package is `install/releases/<version>/node_modules/@earendil-works/pi-coding-agent`. Walking executable parents alone cannot discover managed releases. Also support `PI_MANAGED_INSTALL_ROOT`. Preserve workspace Node package resolution ahead of the default `~/.pi/agent/install` fallback so an unrelated home installation cannot replace a working local package.
 
@@ -158,11 +178,11 @@ Bad: use display names or filtered row indices as selection identity, infer leve
 - Backend (`backend/tests/attached_initialization.rs`): usable dormant reasoning catalog, actual first Prompt startup/delivery, automatic current-generation state/model-bound levels/history reads, stale/duplicate replies, thinking setter, and timeout/retry behind the original outstanding history receipt. Controlled host fixtures must answer the new initialization reads while preserving their original stop/join deadlines.
 - Rendered panel (`panel/tests/settings.rs`): actual pointer opening/search/click and arrow/Enter paths, originating session, settings-operation recheck, active-work model/thinking changes, unchanged drafts, confirmation focus, Escape, outside-click destination, locale/entity retention, checked thinking interaction, explicit unknown label, and all three draft slots.
 - Native review: final binary with isolated metadata/session roots; searchable provider groups, checked levels, accessible options, long/narrow/short layouts, both locales/themes, pointer/keyboard and focus behavior. Compare UI results with fixture RPC logs. Actual bundled Pi contract checks use dummy local providers and record zero provider requests.
-- SDK discovery (`crates/pi/src/offline-settings.test.mjs`, also run by `minipi_pi::offline` Cargo tests): invoke the complete embedded helper with isolated SDK/history fixtures. Cover default home and custom managed roots, direct/symlinked launchers, explicit override precedence, legacy package executables, workspace package resolution, active-version changes, malformed/missing metadata, and failure/fallback behavior. Assert the imported fixture identity and that no launcher ran. A real installed-SDK catalog smoke test must preserve configuration file contents and modification times.
+- SDK discovery (`crates/pi/tests/node/offline-settings.test.mjs`, also run by `minipi_pi::offline` Cargo tests): invoke the complete embedded helper with isolated SDK/history fixtures. Cover default home and custom managed roots, direct/symlinked launchers, explicit override precedence, legacy package executables, workspace package resolution, active-version changes, malformed/missing metadata, and failure/fallback behavior. Assert the imported fixture identity and that no launcher ran. A real installed-SDK catalog smoke test must preserve configuration file contents and modification times.
 
 Run formatter, locked all-target check/test, strict Clippy, exact Fluent catalog tests, and UI architecture tests. Source/test evidence does not substitute for native popup behavior or actual Pi persistence evidence.
 
-Run the focused discovery suite with `node --test crates/pi/src/offline-settings.test.mjs` and the locked workspace gates in [Directory Structure](../architecture/directory-structure.md).
+Run the focused discovery suite with `node --test crates/pi/tests/node/offline-settings.test.mjs` and the locked workspace gates in [Directory Structure](../architecture/directory-structure.md).
 
 ## 7. Wrong versus correct
 
@@ -577,7 +597,7 @@ provider registrations, or throw away the entire catalog for one refresh error.
 ### 6. Tests required
 
 Run `MINIPI_PI_SDK_PATH=/absolute/sdk/package node --test
-crates/pi/src/offline-settings.test.mjs`. The twelve installed-SDK controls
+crates/pi/tests/node/offline-settings.test.mjs`. The twelve installed-SDK controls
 cover async ordinary/virtual registration and default/capability projection,
 local package loading, native CLI provider discovery, trusted/untrusted
 projects, stdout/timer isolation,

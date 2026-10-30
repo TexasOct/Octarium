@@ -47,9 +47,12 @@ impl SessionResource {
                 );
                 RoutedEvent::Rejected(EventRejection::ForeignSession)
             }
-            RuntimeEventKind::Unknown { raw, .. } => {
+            RuntimeEventKind::Unknown { origin, raw } => {
                 self.apply_observed_session_event_at(
-                    SessionEvent::Unknown(raw),
+                    SessionEvent::Unknown {
+                        event_type: Some(origin),
+                        raw,
+                    },
                     std::time::Instant::now(),
                     &event.observation,
                 );
@@ -286,7 +289,7 @@ impl SessionResource {
             | SessionEvent::ExtensionError { .. }
             | SessionEvent::BashUpdate { .. }
             | SessionEvent::Diagnostic { .. }
-            | SessionEvent::Unknown(_) => {}
+            | SessionEvent::Unknown { .. } => {}
         }
         // Only completion needs the old block correspondence. Other events do
         // not clone the stream or committed payloads.
@@ -325,11 +328,9 @@ impl SessionResource {
             _ => None,
         };
         let retry_numbers = match &pi_event {
-            SessionEvent::RetryStart { raw } => Some((
-                raw.get("attempt").and_then(|v| v.as_u64()),
-                raw.get("maxAttempts").and_then(|v| v.as_u64()),
-                raw.get("delayMs").and_then(|v| v.as_u64()),
-            )),
+            SessionEvent::RetryStart { retry, .. } => {
+                Some((retry.attempt, retry.max_attempts, retry.delay_ms))
+            }
             _ => None,
         };
         let compaction = match &pi_event {

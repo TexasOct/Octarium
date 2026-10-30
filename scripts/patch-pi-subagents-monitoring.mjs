@@ -95,7 +95,7 @@ export function install(root, restore = false) {
   if (JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version !== '0.81.0') throw new Error('Only pi-subagents 0.81.0 is supported');
   const manifest = JSON.parse(readFileSync(new URL('./pi-subagents-monitoring.patch.json', import.meta.url), 'utf8'));
   const backupRoot = join(root, '.minipi-monitoring-backup');
-  const module = readFileSync(new URL('./pi-subagents-monitoring.mjs', import.meta.url), 'utf8');
+  const module = readFileSync(new URL('../crates/pi/assets/pi-subagents-monitoring.mjs', import.meta.url), 'utf8');
   const moduleTarget = join(root, 'src/minipi-monitoring.js');
   if (hash(module) !== manifest.moduleSha256) throw new Error('Repo monitoring module hash mismatch');
   if (existsSync(moduleTarget) && hash(readFileSync(moduleTarget)) !== manifest.moduleSha256) throw new Error('Unknown monitoring module hash');

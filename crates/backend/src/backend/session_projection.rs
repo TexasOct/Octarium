@@ -78,7 +78,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .send_command(id, command)
             .map(|_| ())
             .map_err(|feedback| {
-                let detail = format!("Could not read Pi settings: {feedback:?}");
+                let detail = format!("Could not read agent settings: {feedback:?}");
                 if feedback == ExecutionFeedback::Busy {
                     if let Some(resource) = self.state.sessions.get_mut(id) {
                         resource.settings.fail(SettingsFailureKind::Busy, &detail);
@@ -123,7 +123,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     SettingsStage::Synchronizing => SettingsFailureKind::Sync,
                     SettingsStage::Loading => SettingsFailureKind::Read,
                 };
-                resource.settings.fail(kind, "Pi settings timed out");
+                resource.settings.fail(kind, "Agent settings timed out");
                 // Invalidate selection replies, retaining accepted history receipts.
                 resource.settings.context = resource.settings.context.wrapping_add(1).max(1);
                 if !changed.contains(id) {
@@ -258,10 +258,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             if let Some(resource) = self.state.sessions.get_mut(id) {
                 resource.settings.invalidate_runtime();
                 resource.set_runtime_state(RuntimeState::Crashed {
-                    reason: "Pi returned a different session identity".into(),
+                    reason: "Agent returned a different session identity".into(),
                 });
             }
-            self.apply_settings_diagnostic(id, "Pi returned a different session identity".into());
+            self.apply_settings_diagnostic(
+                id,
+                "Agent returned a different session identity".into(),
+            );
             self.state.runtime.stop_generation(id.clone(), generation);
             return true;
         }
@@ -278,11 +281,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             self.apply_settings_diagnostic(
                 id,
                 format!(
-                    "Pi command {kind} failed: {}",
+                    "Agent command {kind} failed: {}",
                     response
                         .error
                         .as_deref()
-                        .unwrap_or("Pi rejected the request")
+                        .unwrap_or("Agent rejected the request")
                 ),
             );
         }
@@ -339,7 +342,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     id,
                     response
                         .error
-                        .unwrap_or_else(|| "Could not refresh Pi history".into()),
+                        .unwrap_or_else(|| "Could not refresh agent history".into()),
                 );
             } else if let ResponsePayload::History(Some(batch)) = response.payload.clone() {
                 let recovering = self.state.history_recovery.remove(id);
@@ -371,7 +374,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     resource.settings.finish_if_ready();
                 }
             } else {
-                self.fail_settings_projection(id, "Pi omitted history data");
+                self.fail_settings_projection(id, "Agent omitted history data");
             }
             if self.state.history_refresh.remove(id) {
                 self.refresh_settings_history(id);
@@ -397,7 +400,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 id,
                 response
                     .error
-                    .unwrap_or_else(|| "Pi rejected the request".into()),
+                    .unwrap_or_else(|| "Agent rejected the request".into()),
             );
             return true;
         }
@@ -424,20 +427,33 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 let _ = self.send_settings_read(id, SessionIntent::ReadSelection);
             }
             "get_state" => {
+                // Missing profile retains the direct-host compatibility contract;
+                // registered agents declare optional reasoning support explicitly.
+                let thinking_supported = self.inner.profile.as_ref().is_none_or(|profile| {
+                    profile
+                        .capabilities()
+                        .supports(minipi_agent::Capability::ThinkingLevels)
+                });
+                let model_required = self.inner.profile.as_ref().is_none_or(|profile| {
+                    let capabilities = profile.capabilities();
+                    capabilities.supports(minipi_agent::Capability::ModelSwitch)
+                        || capabilities.supports(minipi_agent::Capability::ThinkingLevels)
+                });
                 let selection = match response.payload {
                     ResponsePayload::Selection(result) => result,
                     _ => Err("missing normalized selection".into()),
                 };
                 let selection = match selection {
                     Ok(selection)
-                        if selection.model.is_some() && selection.thinking_level.is_some() =>
+                        if (!model_required || selection.model.is_some())
+                            && (!thinking_supported || selection.thinking_level.is_some()) =>
                     {
                         selection
                     }
                     Ok(_) => {
                         self.fail_settings_projection(
                             id,
-                            "Pi did not return the effective selection",
+                            "Agent did not return the effective selection",
                         );
                         return true;
                     }
@@ -465,13 +481,21 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 settings.levels_model = None;
                 if let Some(op) = settings.operation.as_mut() {
                     op.state_done = true;
+                    op.levels_done = !thinking_supported;
                 }
-                if self
-                    .send_settings_read(id, SessionIntent::ReadThinkingLevels)
-                    .is_ok()
+                if !thinking_supported
+                    || self
+                        .send_settings_read(id, SessionIntent::ReadThinkingLevels)
+                        .is_ok()
                 {
                     self.refresh_settings_history(id);
                 }
+                self.state
+                    .sessions
+                    .get_mut(id)
+                    .expect("retained")
+                    .settings
+                    .finish_if_ready();
             }
             "get_available_thinking_levels" => match match response.payload {
                 ResponsePayload::ThinkingLevels(result) => result,

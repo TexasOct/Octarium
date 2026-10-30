@@ -10,6 +10,34 @@ mod observation;
 mod split_stream;
 
 #[test]
+fn neutral_unknown_origin_survives_routing_without_decoding_native_type() {
+    let mut resource = resource("neutral-origin");
+    resource.attach_runtime(1).unwrap();
+    let raw = json!({"type":"wrong-native-type","content":"preserved"});
+    let envelope = |generation| minipi_agent::AgentEnvelope {
+        session_id: resource.session_id().clone(),
+        generation,
+        observation: minipi_agent::AgentObservation::synthetic(),
+        kind: minipi_agent::AgentEvent::Unknown {
+            origin: "adapter-declared-origin".into(),
+            raw: raw.clone(),
+        },
+    };
+    let stale = envelope(2);
+    let genuine = envelope(1);
+    assert_eq!(
+        resource.route_runtime_event(stale),
+        RoutedEvent::Rejected(EventRejection::StaleGeneration)
+    );
+    assert!(resource.conversation().timeline.is_empty());
+    assert_eq!(resource.route_runtime_event(genuine), RoutedEvent::Applied);
+    assert!(
+        matches!(&resource.conversation().timeline[0], crate::domain::TimelineItem::Unknown(item)
+        if item.label == "Unknown event: adapter-declared-origin" && item.raw == raw)
+    );
+}
+
+#[test]
 fn agent_end_and_compaction_preserve_busy_until_actual_settlement() {
     use crate::sessions::resource::routing::runtime_state_after;
 

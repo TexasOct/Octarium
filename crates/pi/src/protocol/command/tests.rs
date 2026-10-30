@@ -7,6 +7,7 @@ use crate::protocol::ThinkingLevel;
 fn commands_match_existing_wire_shapes() {
     let cases = [
         (PiCommand::GetState, json!({"type":"get_state"})),
+        (PiCommand::GetCommands, json!({"type":"get_commands"})),
         (
             PiCommand::GetEntries { since: None },
             json!({"type":"get_entries"}),
@@ -41,6 +42,7 @@ fn commands_match_existing_wire_shapes() {
         (
             PiCommand::Prompt {
                 message: "hello".into(),
+                images: Vec::new(),
                 streaming_behavior: None,
             },
             json!({"type":"prompt","message":"hello"}),
@@ -92,6 +94,7 @@ fn prompt_behavior_and_supplied_id_have_exact_spellings() {
             id: Some("supplied".into()),
             command: PiCommand::Prompt {
                 message: "hello".into(),
+                images: Vec::new(),
                 streaming_behavior: Some(behavior),
             },
         };

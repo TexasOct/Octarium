@@ -118,7 +118,7 @@ fn run_helper(workspace: &Path, arguments: &[&std::ffi::OsStr]) -> Result<Vec<u8
         .args([
             "--input-type=module",
             "--eval",
-            include_str!("offline-settings.mjs"),
+            crate::assets::OFFLINE_SETTINGS,
         ])
         .arg("--")
         .args(arguments)

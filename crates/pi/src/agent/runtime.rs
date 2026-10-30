@@ -1,14 +1,17 @@
-//! The only live-session wire adaptation. Supervisor framing, filtering and
-//! physical stop/drain custody stay in the process owner.
+//! Live-session host and response/event adaptation. Command translation lives
+//! in `commands`; physical stop/drain custody stays in the process owner.
 use std::time::Duration;
 
 use minipi_agent::{
     AgentCommandError, AgentEnvelope, AgentEvent, AgentResponse, AgentRuntimeHost, AgentStartError,
-    AgentStatus, AgentStopOutcome, ExtensionReply, HistoryAnchor, PromptDelivery, ResponsePayload,
-    SessionIntent, intent::ExtensionAnswer,
+    AgentStatus, AgentStopOutcome, ExtensionReply, ResponsePayload, SessionIntent,
+    intent::ExtensionAnswer,
 };
 use minipi_domain::SessionId;
 
+use super::commands::operation_from_wire;
+// Retained fixture paths; canonical command ownership is `agent::commands`.
+pub use super::commands::{encode_intent, intent_from_command};
 use crate::{
     process::{
         RuntimeCommandError, RuntimeEvent, RuntimeEventKind, RuntimeStatus, RuntimeStopOutcome,
@@ -16,51 +19,6 @@ use crate::{
     },
     protocol::{self, DecodedRecord, PiEvent},
 };
-
-pub fn encode_intent(intent: SessionIntent) -> Result<serde_json::Value, AgentCommandError> {
-    use serde_json::json;
-    Ok(match intent {
-        SessionIntent::Prompt {
-            text,
-            images,
-            delivery,
-        } => {
-            let mut command = minipi_domain::session::prompt::prompt_command(&text, &images);
-            match delivery {
-                PromptDelivery::Now => {}
-                PromptDelivery::Steer => command["streamingBehavior"] = "steer".into(),
-                PromptDelivery::FollowUp => command["streamingBehavior"] = "followUp".into(),
-            }
-            command
-        }
-        SessionIntent::SetModel { model } => {
-            json!({"type":"set_model","provider":model.provider,"modelId":model.id})
-        }
-        SessionIntent::SetThinking { level } => {
-            json!({"type":"set_thinking_level","level":level.as_str()})
-        }
-        SessionIntent::RenameSession { name } => {
-            json!({"type":"set_session_name","name":name.unwrap_or_default()})
-        }
-        SessionIntent::Compact { instructions } => {
-            serde_json::to_value(protocol::PiCommand::Compact {
-                custom_instructions: instructions,
-            })
-            .expect("typed command")
-        }
-        SessionIntent::ClearQueue => json!({"type":"clear_queue"}),
-        SessionIntent::Abort => json!({"type":"abort"}),
-        SessionIntent::ReadSelection => json!({"type":"get_state"}),
-        SessionIntent::ReadModels => json!({"type":"get_available_models"}),
-        SessionIntent::ReadThinkingLevels => json!({"type":"get_available_thinking_levels"}),
-        SessionIntent::DiscoverCommands => json!({"type":"get_commands"}),
-        SessionIntent::ReadHistory { anchor } => match anchor {
-            HistoryAnchor::Head => json!({"type":"get_entries"}),
-            HistoryAnchor::After(since) => json!({"type":"get_entries","since":since}),
-        },
-        SessionIntent::RunBash { command } => json!({"type":"bash","command":command}),
-    })
-}
 
 impl From<RuntimeCommandError> for AgentCommandError {
     fn from(error: RuntimeCommandError) -> Self {
@@ -242,7 +200,7 @@ pub fn normalize_event(event: RuntimeEvent, accepted: Option<&str>) -> AgentEnve
             AgentEvent::Response(Box::new(normalize_response(response, accepted)))
         }
         RuntimeEventKind::Record(DecodedRecord::Unknown(raw)) => {
-            AgentEvent::Session(minipi_domain::session::event::SessionEvent::Unknown(raw))
+            AgentEvent::Session(crate::protocol::unknown_session_event(raw))
         }
         RuntimeEventKind::MalformedRecord { line, error } => {
             AgentEvent::MalformedRecord { line, error }
@@ -346,9 +304,13 @@ impl AgentRuntimeHost for RuntimeSupervisor {
         id: &SessionId,
         intent: SessionIntent,
     ) -> Result<minipi_agent::Receipt, AgentCommandError> {
-        let kind = intent.name().to_owned();
+        let command = encode_intent(intent)?;
+        let kind = command["type"]
+            .as_str()
+            .expect("typed Pi command")
+            .to_owned();
         let generation = RuntimeSupervisor::status(self, id);
-        let request = RuntimeSupervisor::send_command(self, id, encode_intent(intent)?)?;
+        let request = RuntimeSupervisor::send_command(self, id, command)?;
         if let RuntimeStatus::Running { generation } = generation {
             self.agent_pending
                 .insert((id.clone(), generation, request.clone()), kind);
@@ -419,99 +381,6 @@ impl AgentRuntimeHost for RuntimeSupervisor {
     }
     fn queue_custody(&mut self) -> Option<&mut dyn minipi_agent::QueueCustody> {
         Some(self)
-    }
-}
-
-/// Compatibility ingress for wire fixtures and the deferred extension-control
-/// owner. Live product orchestration constructs SessionIntent directly.
-pub fn intent_from_command(command: serde_json::Value) -> Result<SessionIntent, AgentCommandError> {
-    let text = |key: &str| {
-        command
-            .get(key)
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or_default()
-            .to_owned()
-    };
-    Ok(match text("type").as_str() {
-        "get_state" => SessionIntent::ReadSelection,
-        "get_entries" => SessionIntent::ReadHistory {
-            anchor: command
-                .get("since")
-                .and_then(serde_json::Value::as_str)
-                .map(|v| HistoryAnchor::After(v.into()))
-                .unwrap_or(HistoryAnchor::Head),
-        },
-        "get_available_models" => SessionIntent::ReadModels,
-        "get_available_thinking_levels" => SessionIntent::ReadThinkingLevels,
-        "get_commands" => SessionIntent::DiscoverCommands,
-        "set_model" => SessionIntent::SetModel {
-            model: minipi_agent::ModelIdentity::new(text("provider"), text("modelId")),
-        },
-        "set_thinking_level" => SessionIntent::SetThinking {
-            level: text("level").into(),
-        },
-        "set_session_name" => SessionIntent::RenameSession {
-            name: Some(text("name")),
-        },
-        "compact" => SessionIntent::Compact {
-            instructions: command
-                .get("customInstructions")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned),
-        },
-        "clear_queue" => SessionIntent::ClearQueue,
-        "abort" => SessionIntent::Abort,
-        "bash" => SessionIntent::RunBash {
-            command: text("command"),
-        },
-        "prompt" => {
-            let images = command
-                .get("images")
-                .and_then(serde_json::Value::as_array)
-                .map(|images| {
-                    images
-                        .iter()
-                        .filter_map(|v| {
-                            Some(minipi_domain::session::PromptImage {
-                                mime_type: v.get("mimeType")?.as_str()?.to_owned(),
-                                data: v.get("data")?.as_str()?.into(),
-                                display_name: None,
-                            })
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            SessionIntent::Prompt {
-                text: text("message"),
-                images,
-                delivery: match text("streamingBehavior").as_str() {
-                    "steer" => PromptDelivery::Steer,
-                    "followUp" => PromptDelivery::FollowUp,
-                    _ => PromptDelivery::Now,
-                },
-            }
-        }
-        _ => return Err(AgentCommandError::InvalidCommand),
-    })
-}
-
-fn operation_from_wire(tag: &str) -> minipi_agent::response::SessionOperation {
-    use minipi_agent::response::SessionOperation as O;
-    match tag {
-        "prompt" => O::Prompt,
-        "bash" => O::RunBash,
-        "get_state" => O::ReadSelection,
-        "get_entries" => O::ReadHistory,
-        "get_available_models" => O::ReadModels,
-        "set_model" => O::SetModel,
-        "get_available_thinking_levels" => O::ReadThinkingLevels,
-        "set_thinking_level" => O::SetThinking,
-        "set_session_name" => O::RenameSession,
-        "compact" => O::Compact,
-        "clear_queue" => O::ClearQueue,
-        "abort" => O::Abort,
-        "get_commands" => O::DiscoverCommands,
-        other => O::Other(other.into()),
     }
 }
 

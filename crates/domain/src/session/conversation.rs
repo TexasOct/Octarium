@@ -80,10 +80,9 @@ impl TimelineItem {
                 if history.raw == live.raw {
                     return true;
                 }
-                if !matches!(
-                    history.raw.get("type").and_then(Value::as_str),
-                    Some("custom_message" | "branch_summary" | "compaction")
-                ) {
+                if history.history_reconciliation
+                    != super::message::HistoryReconciliation::NormalizedContent
+                {
                     return false;
                 }
 
@@ -149,8 +148,8 @@ pub struct UnknownTimelineItem {
 impl UnknownTimelineItem {
     pub(super) fn history(entry_type: Option<String>, raw: Value) -> Self {
         let label = entry_type
-            .map(|entry_type| format!("Unknown Pi entry: {entry_type}"))
-            .unwrap_or_else(|| "Unknown Pi entry".into());
+            .map(|entry_type| format!("Unknown entry: {entry_type}"))
+            .unwrap_or_else(|| "Unknown entry".into());
         Self {
             source_entry_id: None,
             label,
@@ -159,12 +158,10 @@ impl UnknownTimelineItem {
         }
     }
 
-    pub(super) fn live(raw: Value) -> Self {
-        let label = raw
-            .get("type")
-            .and_then(Value::as_str)
-            .map(|event_type| format!("Unknown Pi event: {event_type}"))
-            .unwrap_or_else(|| "Unknown Pi event".into());
+    pub(super) fn live(event_type: Option<String>, raw: Value) -> Self {
+        let label = event_type
+            .map(|event_type| format!("Unknown event: {event_type}"))
+            .unwrap_or_else(|| "Unknown event".into());
         Self {
             source_entry_id: None,
             label,

@@ -18,26 +18,12 @@ impl std::fmt::Debug for PromptImage {
     }
 }
 
-impl PromptImage {
-    pub fn wire_value(&self) -> serde_json::Value {
-        serde_json::json!({"type": "image", "data": &*self.data, "mimeType": self.mime_type})
-    }
-}
-
 /// Selects a retained draft independently of the runtime's current state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DraftMode {
     Prompt,
     Steer,
     FollowUp,
-}
-
-pub fn prompt_command(text: &str, images: &[PromptImage]) -> serde_json::Value {
-    let mut command = serde_json::json!({"type": "prompt", "message": text.trim()});
-    if !images.is_empty() {
-        command["images"] = images.iter().map(PromptImage::wire_value).collect();
-    }
-    command
 }
 
 #[cfg(test)]

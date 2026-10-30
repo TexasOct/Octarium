@@ -21,7 +21,7 @@ facts remain ordinary session events. Desktop captures a registered profile/cata
 | [identity](src/identity.rs) | `AgentKey`, identity/version, `Generation`, opaque `NativeSessionRef` | [Agent adapter contract](../../docs/plans/10-29-agent-adapter/design.md) |
 | [capability](src/capability.rs) | `Capability`, `AgentCapabilities` bitset, availability and refusal reasons | [Agent adapter contract](../../docs/plans/10-29-agent-adapter/design.md) |
 | [model](src/model.rs) | Model identity, thinking levels, catalog and the product's selection values | [Session settings](../../docs/spec/sessions/session-settings-contract.md) |
-| [intent](src/intent.rs) | `SessionIntent`, delivery modes, receipts and extension replies | [Queue control](../../docs/spec/sessions/queue-control-contract.md) |
+| [intent](src/intent.rs) | Shared `SessionIntent`, semantic `operation()` identity, delivery modes, receipts and extension replies | [Queue control](../../docs/spec/sessions/queue-control-contract.md) |
 | [event](src/event.rs), [response](src/response.rs), [observation](src/observation.rs) | Normalized events, correlated typed results, immutable producer logging identity | [Replay/projection boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [launch](src/launch.rs) | `AgentLaunchRequest`: workspace, captured storage root, resume handle, recorded selection/provenance | [Retained runtime owner](../../docs/spec/sessions/retained-runtime-owner-contract.md) |
 | [error](src/error.rs) | Start, command, stop and catalog refusals in product terms | [Typed Backend](../../crates/backend/README.md#typed-backend) |
@@ -83,7 +83,10 @@ The pump depends on these; they are not suggestions.
 `RuntimeDependencies::from_registration` requires the catalog needed by the local
 product. Desktop alone selects Pi; Backend and UI normal/build dependency graphs
 exclude Pi, including the shared fixture library. Explicit Pi dev dependencies
-exercise adapter fixtures. The architecture integration test checks those graphs.
+exercise adapter fixtures and remain permitted; removing test-only Pi use is not
+a goal of the production dependency contract. The architecture integration test
+checks those graphs. Dependency direction is `Backend -> agent <- adapter`;
+Desktop composes both sides, never an agent-to-concrete-implementation dependency.
 
 Catalog admission interprets native resume references through `execution_source`.
 Backend keeps shared claim exclusion and canonical file/inode checks; Pi decodes
@@ -111,12 +114,23 @@ A future adapter must establish its own documented/versioned behavior first.
 
 ## Rules
 
-- Nothing here names a wire command, event tag, JSONL shape, CLI flag, storage
-  path or product version of a specific agent.
+- Nothing here defines a wire command, event tag, JSONL shape, CLI flag, storage
+  path or product version of a specific agent. `SessionIntent::operation()`
+  supplies the shared operation identity; `name()` delegates to its stable
+  compatibility label. Those labels are not native verbs: each adapter must
+  encode its commands and retain native response correlation separately.
 - Product values come from `minipi-domain`; this crate adds transport vocabulary
   around them only.
 - Declaring a capability is a promise. Absence must be refused with
-  `AgentCommandError::Unsupported`, never silently ignored.
+  `AgentCommandError::Unsupported`, never silently ignored. Backend checks the
+  captured profile before optional intents or dedicated extension replies reach
+  transport. `ReadThinkingLevels` and `SetThinking` both require `ThinkingLevels`.
+  Direct hosts without a profile retain adapter-owned refusal and the historical
+  model/thinking bootstrap contract, not a claim of full capability support.
+- Prompt text at the Backend-to-host seam is outer-whitespace-trimmed; the
+  original draft/recovery value stays with Backend. Adapters preserve delivered
+  text and image data/MIME in normalized User/Text/Image blocks. Raw native
+  evidence must never be necessary to retire accepted attachment ownership.
 - `AgentCatalog` owns storage layout; callers retain its `NativeSessionRef`
   unchanged through discovery, hydration and launch. Explicit pathless opening
   overrides discovered handles. Captured history validates identity/workspace

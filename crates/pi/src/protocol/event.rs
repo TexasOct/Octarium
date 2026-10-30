@@ -149,6 +149,13 @@ pub(super) fn prepare_message(message: &mut NormalizedMessage) {
     }
 }
 
+pub(crate) fn unknown_session_event(raw: Value) -> SessionEvent {
+    SessionEvent::Unknown {
+        event_type: raw.get("type").and_then(Value::as_str).map(str::to_owned),
+        raw,
+    }
+}
+
 pub(super) fn into_session_event(event: PiEvent) -> SessionEvent {
     match event {
         PiEvent::SessionInfoChanged { name } => SessionEvent::SessionInfoChanged { name },
@@ -214,7 +221,14 @@ pub(super) fn into_session_event(event: PiEvent) -> SessionEvent {
             steering,
             follow_up,
         },
-        PiEvent::RetryStart { raw } => SessionEvent::RetryStart { raw },
+        PiEvent::RetryStart { raw } => SessionEvent::RetryStart {
+            retry: crate::domain::session::event::RetryInfo {
+                attempt: raw.get("attempt").and_then(Value::as_u64),
+                max_attempts: raw.get("maxAttempts").and_then(Value::as_u64),
+                delay_ms: raw.get("delayMs").and_then(Value::as_u64),
+            },
+            raw,
+        },
         PiEvent::RetryEnd { success, raw } => SessionEvent::RetryEnd { success, raw },
         PiEvent::CompactionStart { raw } => SessionEvent::CompactionStart { raw },
         PiEvent::CompactionEnd {
@@ -260,9 +274,20 @@ pub(super) fn into_session_event(event: PiEvent) -> SessionEvent {
         PiEvent::ExtensionEditorText { text, raw } => {
             SessionEvent::ExtensionEditorText { text, raw }
         }
-        PiEvent::ExtensionError { message, raw } => SessionEvent::ExtensionError { message, raw },
-        PiEvent::BashUpdate { raw } => SessionEvent::BashUpdate { raw },
+        PiEvent::ExtensionError { message, raw } => SessionEvent::ExtensionError {
+            message,
+            event_type: raw.get("type").and_then(Value::as_str).map(str::to_owned),
+            raw,
+        },
+        PiEvent::BashUpdate { raw } => SessionEvent::BashUpdate {
+            activity_id: raw
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or("direct-bash")
+                .to_owned(),
+            raw,
+        },
         PiEvent::Diagnostic { message, origin } => SessionEvent::Diagnostic { message, origin },
-        PiEvent::Unknown(raw) => SessionEvent::Unknown(raw),
+        PiEvent::Unknown(raw) => unknown_session_event(raw),
     }
 }

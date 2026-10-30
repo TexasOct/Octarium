@@ -1,4 +1,6 @@
 //! Actual Backend admission/projection with no Pi wire record in the event path.
+use std::time::Instant;
+
 use minipi_agent::{
     AgentEnvelope, AgentEvent, AgentResponse, ResponsePayload, SessionSelection,
     response::SelectionMetadata,
@@ -49,6 +51,407 @@ fn selection(request: String, id: &str) -> AgentResponse {
         }),
         output: None,
     }
+}
+
+struct ReasoningProfile(bool);
+impl minipi_agent::AgentProfile for ReasoningProfile {
+    fn identity(&self) -> minipi_agent::AgentIdentity {
+        minipi_agent::AgentIdentity {
+            key: minipi_agent::AgentKey::new("neutral-selection"),
+            display_name: "Neutral selection".into(),
+            version: Default::default(),
+        }
+    }
+    fn capabilities(&self) -> minipi_agent::AgentCapabilities {
+        let capabilities = minipi_agent::AgentCapabilities::none();
+        if self.0 {
+            capabilities.with(minipi_agent::Capability::ThinkingLevels)
+        } else {
+            capabilities
+        }
+    }
+}
+
+struct ModelOnlyProfile;
+impl minipi_agent::AgentProfile for ModelOnlyProfile {
+    fn identity(&self) -> minipi_agent::AgentIdentity {
+        ReasoningProfile(false).identity()
+    }
+    fn capabilities(&self) -> minipi_agent::AgentCapabilities {
+        minipi_agent::AgentCapabilities::none().with(minipi_agent::Capability::ModelSwitch)
+    }
+}
+
+#[test]
+fn model_switch_without_reasoning_still_requires_model_confirmation() {
+    for has_model in [false, true] {
+        let mut h = harness_with_agent_policy(None, None, None, None, Arc::new(ModelOnlyProfile));
+        let key = h.session_key("model-only-agent");
+        h.worker.open_session(key.clone()).unwrap();
+        h.worker
+            .state
+            .runtime
+            .ensure_runtime(&key.session, Default::default())
+            .unwrap();
+        h.run_jobs();
+        h.worker.inner.pump();
+        let generation = h.worker.state.runtime.generation(&key.session).unwrap();
+        let mut response = selection(h.issued("get_state"), &key.session.0);
+        let ResponsePayload::Selection(Ok(snapshot)) = &mut response.payload else {
+            unreachable!()
+        };
+        snapshot.thinking_level = None;
+        if !has_model {
+            snapshot.model = None;
+        }
+        deliver_neutral(
+            &mut h,
+            vec![envelope(
+                &key,
+                generation,
+                AgentEvent::Response(Box::new(response)),
+            )],
+        );
+        let settings = &h.worker.state.sessions[&key.session].settings;
+        assert_eq!(settings.runtime_confirmed, has_model);
+        assert_eq!(settings.failure.is_some(), !has_model);
+        assert_eq!(h.command_count("get_available_thinking_levels"), 0);
+    }
+}
+
+#[test]
+fn dormant_startup_model_choice_does_not_require_live_model_switching() {
+    use minipi_api::commands::{ModelChoice, SettingsIntent};
+    let mut h =
+        harness_with_agent_policy(None, None, None, None, Arc::new(ReasoningProfile(false)));
+    let key = h.session_key("startup-model-only");
+    h.worker.open_session(key.clone()).unwrap();
+    let model = minipi_agent::AvailableModel {
+        provider: "native".into(),
+        id: "fixed".into(),
+        name: "Fixed".into(),
+        reasoning: false,
+        metadata: Default::default(),
+    };
+    h.worker
+        .state
+        .sessions
+        .get_mut(&key.session)
+        .unwrap()
+        .settings
+        .models = vec![model.clone()];
+    h.worker
+        .settings(
+            key.clone(),
+            SettingsIntent::Model(ModelChoice {
+                provider: model.provider.clone(),
+                id: model.id.clone(),
+            }),
+        )
+        .unwrap();
+    let settings = &h.worker.state.sessions[&key.session].settings;
+    assert_eq!(
+        settings.local.as_ref().unwrap().model.as_ref(),
+        Some(&model)
+    );
+    assert_eq!(settings.local.as_ref().unwrap().thinking_level, None);
+    assert!(settings.local_explicit);
+    assert_eq!(h.trace.lock().unwrap().start_calls, 0);
+    assert!(h.trace.lock().unwrap().commands.is_empty());
+    // Once attached, the same choice requires the live switch capability.
+    h.worker
+        .state
+        .runtime
+        .ensure_runtime(&key.session, Default::default())
+        .unwrap();
+    h.run_jobs();
+    h.worker.inner.pump();
+    h.worker
+        .state
+        .sessions
+        .get_mut(&key.session)
+        .unwrap()
+        .settings
+        .operation = None;
+    let before = h.trace.lock().unwrap().commands.len();
+    let error = h
+        .worker
+        .settings(
+            key.clone(),
+            SettingsIntent::Model(ModelChoice {
+                provider: model.provider,
+                id: model.id,
+            }),
+        )
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::Unsupported);
+    assert_eq!(h.trace.lock().unwrap().commands.len(), before);
+    assert!(
+        h.worker.state.sessions[&key.session]
+            .settings
+            .operation
+            .is_none()
+    );
+}
+
+#[test]
+fn identity_and_single_flight_refusals_precede_capability_checks() {
+    use minipi_api::commands::{SettingsIntent, ThinkingChoice};
+    let mut h =
+        harness_with_agent_policy(None, None, None, None, Arc::new(ReasoningProfile(false)));
+    let key = h.session_key("precedence");
+    assert_eq!(
+        h.worker
+            .rename_session(key.clone(), "name".into())
+            .unwrap_err()
+            .code,
+        ErrorCode::NotOpen
+    );
+    assert_eq!(
+        h.worker
+            .settings(
+                key.clone(),
+                SettingsIntent::Thinking(ThinkingChoice("high".into()))
+            )
+            .unwrap_err()
+            .code,
+        ErrorCode::NotOpen
+    );
+    h.worker.open_session(key.clone()).unwrap();
+    h.worker
+        .state
+        .sessions
+        .get_mut(&key.session)
+        .unwrap()
+        .settings
+        .begin(
+            crate::sessions::SettingsStage::Synchronizing,
+            Instant::now(),
+        );
+    assert_eq!(
+        h.worker
+            .settings(
+                key.clone(),
+                SettingsIntent::Thinking(ThinkingChoice("high".into()))
+            )
+            .unwrap_err()
+            .code,
+        ErrorCode::Busy
+    );
+    assert!(
+        h.worker.state.sessions[&key.session]
+            .settings
+            .operation
+            .is_some()
+    );
+    assert_eq!(h.trace.lock().unwrap().start_calls, 0);
+}
+
+#[test]
+fn agent_without_reasoning_completes_settings_and_history_without_thinking_reads() {
+    for has_model in [false, true] {
+        let mut h =
+            harness_with_agent_policy(None, None, None, None, Arc::new(ReasoningProfile(false)));
+        let key = h.session_key("optional-reasoning");
+        h.worker.open_session(key.clone()).unwrap();
+        h.worker
+            .state
+            .runtime
+            .ensure_runtime(&key.session, Default::default())
+            .unwrap();
+        h.run_jobs();
+        h.worker.inner.pump();
+        let generation = h.worker.state.runtime.generation(&key.session).unwrap();
+        let request = h.issued("get_state");
+        let mut response = selection(request, &key.session.0);
+        response.selection_metadata = None;
+        let ResponsePayload::Selection(Ok(snapshot)) = &mut response.payload else {
+            unreachable!()
+        };
+        snapshot.thinking_level = None;
+        snapshot.is_compacting = Some(false);
+        if !has_model {
+            snapshot.model = None;
+        }
+        deliver_neutral(
+            &mut h,
+            vec![envelope(
+                &key,
+                generation,
+                AgentEvent::Response(Box::new(response)),
+            )],
+        );
+        let settings = &h.worker.state.sessions[&key.session].settings;
+        assert!(settings.runtime_confirmed);
+        assert!(settings.failure.is_none());
+        assert!(
+            settings
+                .confirmed
+                .as_ref()
+                .unwrap()
+                .thinking_level
+                .is_none()
+        );
+        assert_eq!(
+            settings.confirmed.as_ref().unwrap().model.is_some(),
+            has_model
+        );
+        assert!(
+            settings
+                .operation
+                .as_ref()
+                .is_some_and(|op| op.state_done && op.levels_done && !op.history_done)
+        );
+        assert_eq!(h.command_count("get_available_thinking_levels"), 0);
+        assert_eq!(h.command_count("get_entries"), 1);
+        let history = AgentResponse {
+            id: Some(h.issued("get_entries")),
+            command: Some(minipi_agent::SessionOperation::ReadHistory),
+            success: true,
+            error: None,
+            payload: ResponsePayload::History(Some(
+                minipi_domain::session::history::HistoryBatch {
+                    entries: Vec::new(),
+                    leaf_id: None,
+                },
+            )),
+            selection_metadata: None,
+            output: None,
+        };
+        deliver_neutral(
+            &mut h,
+            vec![envelope(
+                &key,
+                generation,
+                AgentEvent::Response(Box::new(history)),
+            )],
+        );
+        let settings = &h.worker.state.sessions[&key.session].settings;
+        assert!(
+            settings.operation.is_none(),
+            "optional levels must not strand bootstrap"
+        );
+        assert!(settings.failure.is_none());
+        assert!(settings.levels.is_empty());
+    }
+}
+
+#[test]
+fn unsupported_mutations_refuse_before_startup_draft_or_settings_changes() {
+    use minipi_api::commands::{PromptMode, SettingsIntent, ThinkingChoice};
+    let mut h =
+        harness_with_agent_policy(None, None, None, None, Arc::new(ReasoningProfile(false)));
+    let key = h.session_key("unsupported-mutations");
+    h.worker.open_session(key.clone()).unwrap();
+    h.worker
+        .state
+        .sessions
+        .get_mut(&key.session)
+        .unwrap()
+        .drafts_mut()
+        .prompt = "keep original draft".into();
+    let original = h.worker.state.sessions[&key.session].settings.local.clone();
+    assert_eq!(
+        h.worker
+            .rename_session(key.clone(), "changed".into())
+            .unwrap_err()
+            .code,
+        ErrorCode::Unsupported
+    );
+    assert_eq!(
+        h.worker
+            .settings(
+                key.clone(),
+                SettingsIntent::Thinking(ThinkingChoice("high".into()))
+            )
+            .unwrap_err()
+            .code,
+        ErrorCode::Unsupported
+    );
+    assert!(
+        h.worker.state.sessions[&key.session]
+            .settings
+            .operation
+            .is_none()
+    );
+    assert_eq!(
+        h.worker.state.sessions[&key.session].settings.local,
+        original
+    );
+    for mode in [PromptMode::Steer, PromptMode::FollowUp] {
+        let request = h
+            .backend
+            .command(Command::Prompt {
+                session: key.clone(),
+                text: "unsupported queued work".into(),
+                mode,
+            })
+            .unwrap();
+        h.worker.inner.run_once();
+        assert!(
+            matches!(request.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Unsupported)
+        );
+        assert!(
+            h.worker
+                .state
+                .runtime
+                .deferred_prompt(&key.session)
+                .is_none()
+        );
+    }
+    assert_eq!(h.trace.lock().unwrap().start_calls, 0);
+    assert!(h.trace.lock().unwrap().commands.is_empty());
+    assert!(!h.worker.state.runtime.is_starting(&key.session));
+    assert_eq!(
+        h.worker.state.sessions[&key.session].drafts().prompt,
+        "keep original draft"
+    );
+    assert!(
+        h.worker.state.sessions[&key.session]
+            .summary()
+            .name
+            .is_none()
+    );
+}
+
+#[test]
+fn reasoning_capability_still_requires_complete_effective_selection() {
+    let mut h = harness_with_agent_policy(None, None, None, None, Arc::new(ReasoningProfile(true)));
+    let key = h.session_key("reasoning-required");
+    h.worker.open_session(key.clone()).unwrap();
+    h.worker
+        .state
+        .runtime
+        .ensure_runtime(&key.session, Default::default())
+        .unwrap();
+    h.run_jobs();
+    h.worker.inner.pump();
+    let generation = h.worker.state.runtime.generation(&key.session).unwrap();
+    let mut response = selection(h.issued("get_state"), &key.session.0);
+    let ResponsePayload::Selection(Ok(snapshot)) = &mut response.payload else {
+        unreachable!()
+    };
+    snapshot.thinking_level = None;
+    deliver_neutral(
+        &mut h,
+        vec![envelope(
+            &key,
+            generation,
+            AgentEvent::Response(Box::new(response)),
+        )],
+    );
+    assert!(
+        h.worker.state.sessions[&key.session]
+            .settings
+            .failure
+            .is_some()
+    );
+    assert!(
+        !h.worker.state.sessions[&key.session]
+            .settings
+            .runtime_confirmed
+    );
+    assert_eq!(h.command_count("get_available_thinking_levels"), 0);
 }
 
 #[test]
@@ -241,9 +644,10 @@ fn normalized_malformed_unknown_and_foreign_events_respect_original_generation_a
             envelope(
                 &key,
                 generation,
-                AgentEvent::Session(minipi_domain::session::event::SessionEvent::Unknown(
-                    json!({"type":"future","payload":"retained"}),
-                )),
+                AgentEvent::Session(minipi_domain::session::event::SessionEvent::Unknown {
+                    event_type: Some("future".into()),
+                    raw: json!({"type":"future","payload":"retained"}),
+                }),
             ),
         ],
     );

@@ -2,7 +2,9 @@
 
 **唯一入口：[index.html](index.html)。** 这是从 Quiet 重新制作的独立工作区，不加载旧 M3 外壳，也没有 Graphite／Paper／Studio 或方案切换控制台。被替代的旧预览已直接删除，不提供跳转页或归档。
 
-直接打开本地 HTML 即可，不需要安装依赖、构建或连接网络。也可以从仓库根目录启动：
+脚本统一为 ESM `.mjs`，由 `quiet-workspace.mjs` 显式导入依赖，不再依靠
+`window.*` 全局变量或 HTML 中的脚本顺序。无需安装依赖或构建；从仓库根目录
+启动本地 HTTP 服务（浏览器通常不允许 `file://` 加载 ESM）：
 
 ```sh
 python3 -m http.server 4186 --bind 127.0.0.1 --directory docs/previews
@@ -165,18 +167,18 @@ JSON 文件仅在当前页面读取，最多 256 KB／100 项；刷新清除内�
 | `index.html` | 唯一 Quiet 窗口骨架和可访问入口 |
 | `quiet.css` | Quiet token、窗口／导航／Dock／输入／辅助面板与响应式布局 |
 | `quiet-results.css` | Quiet 信息体、语法示意、diff、阅读区和产物界面 |
-| `quiet-workspace.js` | 保留标签、草稿、工作区、队列、文件／子会话及键盘交互；连接项目／规划导航 |
-| `quiet-planner.js` | 内存事项、本地状态与排期、时间／状态投影、详情、拖放及撤销 |
-| `quiet-import.js` | 来源中立的标准化导入、时间校验、重复检查和导入确认；非服务商 API 适配器 |
-| `quiet-schedule.js` | 本地全天／具体时段配置、独立截止、来源采用、时长与重叠提示 |
-| `quiet-report.js` | 只读进度快照、范围／内容选择、报告预览、Markdown 复制与 Markdown／JSON 下载 |
-| `quiet-calendar.js` / `quiet-calendar.css` | 大尺寸周排期画布、全天／小时布局、重叠分列、拖放与键盘导航；复用 planner 的事项状态 |
+| `quiet-workspace.mjs` | ESM 入口；保留标签、草稿、工作区、队列、文件／子会话及键盘交互；连接项目／规划导航 |
+| `quiet-planner.mjs` | 内存事项、本地状态与排期、时间／状态投影、详情、拖放及撤销 |
+| `quiet-import.mjs` | 来源中立的标准化导入、时间校验、重复检查和导入确认；非服务商 API 适配器 |
+| `quiet-schedule.mjs` | 本地全天／具体时段配置、独立截止、来源采用、时长与重叠提示 |
+| `quiet-report.mjs` | 只读进度快照、范围／内容选择、报告预览、Markdown 复制与 Markdown／JSON 下载 |
+| `quiet-calendar.mjs` / `quiet-calendar.css` | 大尺寸周排期画布、全天／小时布局、重叠分列、拖放与键盘导航；复用 planner 的事项状态 |
 | `quiet-planner.css` | 复用 Quiet token 的紧凑规划布局与导入界面 |
 | `planner-import.example.json` | 可直接用文件选择器读取的虚构 v1 导入样例 |
 | `task-planning.md` | 简化取舍、事项与来源模型、导入边界及验证 |
-| `quiet-groups.js` | 中立信息行连续归组、来源边界与原生规则摘要；不按工具名猜语义 |
-| `information-bodies.js` | 与外壳分离的中立结果体、格式化、Copy、折行和产物 |
-| `information-fixtures.js` | 按统计结构制作的虚构信息体数据，不解释协议字段 |
+| `quiet-groups.mjs` | 中立信息行连续归组、来源边界与原生规则摘要；不按工具名猜语义 |
+| `information-bodies.mjs` | 与外壳分离的中立结果体、格式化、Copy、折行和产物 |
+| `information-fixtures.mjs` | 按统计结构制作的虚构信息体数据，不解释协议字段 |
 | `assets/tag-layout.svg` | 新制作的本地构造附件，不依赖旧截图 |
 
 旧 `workspace-m3*`、`preview-appearance.js`、`stream-m3-assets/` 和 `visual-languages-20261025/` 已删除。现有文档链接指向本页，不保留旧页面兼容层。
@@ -184,16 +186,16 @@ JSON 文件仅在当前页面读取，最多 256 KB／100 项；刷新清除内�
 ## 验证
 
 ```sh
-node --check docs/previews/quiet-workspace.js
-node --check docs/previews/quiet-planner.js
-node --check docs/previews/quiet-import.js
-node --check docs/previews/quiet-schedule.js
-node --check docs/previews/quiet-report.js
-node --check docs/previews/quiet-calendar.js
-node --check docs/previews/quiet-groups.js
-node --check docs/previews/information-bodies.js
-node --check docs/previews/information-fixtures.js
+for file in docs/previews/*.mjs; do node --check "$file" || exit; done
 ```
+
+ESM 迁移后已通过本地 HTTP + Chromium 的 43 项定向断言：9 个模块实际加载，
+浅／深色 × 1440／390px 的规划、导入、报告、日历、排期与草稿保留，信息归组、
+JSON 数字词法保留和模块无全局发布。浏览器无异常、无外部请求。
+脚本、日志和截图位于 `/tmp/minipi-esm-preview.mjs`、`/tmp/minipi-esm-preview.log`
+和 `/tmp/minipi-esm-*.png`；这些检查不代替完整旧版回归或原生验收。
+
+以下为此前版本的验证记录，不自动作为 ESM 迁移后的新验收。
 
 新版 Chromium 浏览器检查覆盖 87 项主检查＋16 项边界回归；group 阅读空间调整另有 73 项定向断言通过，自动包裹与真实场景另有 28 项检查通过。检查覆盖两种外观、六种窗口、单／双栏、原文 Copy、格式化／高亮、长结果滚动、草稿与标签保留、子会话关闭重开、键盘焦点和无自动外部请求。详细证据与限制见[Quiet 重建验证](../../.archive/10-15-extensible-information-bodies/research/quiet-preview-validation.md)。截图、日志与浏览器脚本位于仓库外，不把旧版验证计入新版结果。
 

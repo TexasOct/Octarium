@@ -244,7 +244,7 @@ fn a_response_id_is_correlated_with_the_command_that_was_actually_sent() {
     assert!(
         resource_diagnostics(&h, &key)
             .iter()
-            .any(|message| message.contains("Pi command get_state failed: nope"))
+            .any(|message| message.contains("Agent command get_state failed: nope"))
     );
     let command_types = h
         .trace
@@ -378,7 +378,7 @@ fn a_failed_command_produces_a_resource_diagnostic() {
     assert!(
         resource_diagnostics(&h, &key)
             .iter()
-            .any(|message| message.contains("Pi command get_state failed: boom"))
+            .any(|message| message.contains("Agent command get_state failed: boom"))
     );
 }
 

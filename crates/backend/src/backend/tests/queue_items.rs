@@ -259,7 +259,7 @@ fn unknown_rebuild_expiry(real_deadline: bool) {
     assert_eq!(issued[0].2["streamingBehavior"], "followUp");
     assert_eq!(
         issued[0].2["images"],
-        serde_json::json!([image_a_payload("YWJj").wire_value()])
+        serde_json::json!([{"type":"image","data":"YWJj","mimeType":"image/png"}])
     );
     let physical = h
         .worker
@@ -1040,7 +1040,10 @@ fn typed_item_public_actions_preserve_exact_duplicates_images_order_and_retained
                 .2
                 .clone();
             assert_eq!(wire["message"], "same");
-            assert_eq!(wire["images"][0], image_a_payload("YWJj").wire_value());
+            assert_eq!(
+                wire["images"][0],
+                serde_json::json!({"type":"image","data":"YWJj","mimeType":"image/png"})
+            );
             assert_eq!(
                 wire["streamingBehavior"],
                 if i == 0 || (action == QueueItemAction::Priority && i == 1) {

@@ -8,8 +8,24 @@ fn bridge_source_is_private_and_owned_until_the_last_process_lease() {
     let extension = bridge.path().to_path_buf();
     let directory = bridge.directory.clone();
     assert!(extension.is_file());
-    assert!(directory.join("liveness.ts").is_file());
-    assert!(directory.join("subagents_bridge.ts").is_file());
+    assert_eq!(
+        std::fs::read_dir(&directory).unwrap().count(),
+        crate::assets::BRIDGE.len()
+    );
+    for (name, bytes) in crate::assets::BRIDGE {
+        let file = directory.join(name);
+        assert_eq!(std::fs::read(&file).unwrap(), *bytes, "{name}");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            assert_eq!(
+                std::fs::metadata(file).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+    }
+    assert!(directory.join("liveness.mjs").is_file());
+    assert!(directory.join("subagents_bridge.mjs").is_file());
     assert!(bridge.preload().is_file());
     assert!(directory.join("pi-subagents-monitoring.mjs").is_file());
     assert!(

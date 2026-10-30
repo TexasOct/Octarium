@@ -202,7 +202,7 @@ fn saved_preview_uses_public_query_without_canonical_session() {
             ),
             TimelineItem::Unknown(UnknownTimelineItem {
                 source_entry_id: Some("future".into()),
-                label: "Unknown Pi entry: future-kind".into(),
+                label: "Unknown entry: future-kind".into(),
                 raw: raw[7].clone(),
                 source: TimelineSource::History,
             }),

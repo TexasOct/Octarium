@@ -122,6 +122,40 @@ fn realistic_history_batch_decodes_known_and_future_entries() {
 }
 
 #[test]
+fn only_saved_wrapper_branches_authorize_semantic_reconciliation() {
+    use minipi_domain::session::message::HistoryReconciliation;
+    for kind in ["custom_message", "branch_summary", "compaction"] {
+        let raw = json!({"type":kind,"id":"wrapper","content":"body","summary":"body"});
+        let entry = decode_session_entry(raw.clone());
+        let (SessionEntryKind::CustomMessage(message)
+        | SessionEntryKind::BranchSummary(message)
+        | SessionEntryKind::Compaction(message)) = entry.kind
+        else {
+            panic!("known wrapper");
+        };
+        assert_eq!(
+            message.history_reconciliation,
+            HistoryReconciliation::NormalizedContent
+        );
+        assert_eq!(entry.meta.raw, raw);
+    }
+    let payload =
+        json!({"type":"custom_message","role":"custom","content":"same","customType":"notice"});
+    let entry = decode_session_entry(json!({"type":"message","id":"ordinary","message":payload}));
+    let SessionEntryKind::Message(message) = entry.kind else {
+        panic!("ordinary");
+    };
+    assert_eq!(
+        message.history_reconciliation,
+        HistoryReconciliation::ExactSource
+    );
+    assert_eq!(
+        message.raw, payload,
+        "a convincing raw tag is evidence, not reconciliation authority"
+    );
+}
+
+#[test]
 fn malformed_entry_does_not_block_later_entries() {
     let batch = decode_history_batch(json!({
         "leafId":"user-2",
