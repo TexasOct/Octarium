@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { extname, join, relative } from 'node:path';
@@ -38,16 +37,13 @@ test('embedded bridge has one mjs entry and explicit sibling imports', async () 
   const inventory = readFileSync(join(crate, 'src/assets.rs'), 'utf8');
   assert.match(inventory, /BRIDGE_ENTRY: &str = "app-bridge\.mjs"/);
   assert.doesNotMatch(inventory, /\.ts\b|scripts\//);
-});
-
-test('both observation manifests pin the canonical runtime observer bytes', () => {
-  const bytes = readFileSync(new URL('../../assets/pi-subagents-monitoring.mjs', import.meta.url));
-  const digest = createHash('sha256').update(bytes).digest('hex');
-  for (const path of [
-    new URL('../../assets/pi-subagents-monitoring-current.patch.json', import.meta.url),
-    new URL('../../../../scripts/pi-subagents-monitoring.patch.json', import.meta.url),
-  ]) {
-    const manifest = JSON.parse(readFileSync(path, 'utf8'));
-    assert.equal(digest, manifest.moduleSha256, String(path));
+  assert.match(inventory, /observer-parent\.mjs/);
+  assert.match(inventory, /observer-child\.mjs/);
+  assert.doesNotMatch(inventory, /subagents_preload|patch-pi-subagents|pi-subagents-monitoring/);
+  for (const name of ['app-bridge.mjs', 'observer-parent.mjs', 'observer-child.mjs', 'subagents_bridge.mjs', 'subagents-registration.mjs']) {
+    const module = readFileSync(new URL(`../../assets/${name}`, import.meta.url), 'utf8');
+    assert.doesNotMatch(module, /registerHooks|chunk-[A-Z0-9]+|\.patch\.json|MINIPI_SUBAGENTS_FULL_TREE/);
+    if (name === 'observer-parent.mjs' || name === 'observer-child.mjs')
+      assert.doesNotMatch(module, /pi-subagents/);
   }
 });

@@ -53,10 +53,6 @@ impl LivenessBridge {
     pub(super) fn path(&self) -> &Path {
         &self.extension
     }
-
-    pub(super) fn preload(&self) -> PathBuf {
-        self.directory.join(crate::assets::SUBAGENTS_PRELOAD)
-    }
 }
 
 impl Drop for LivenessBridge {

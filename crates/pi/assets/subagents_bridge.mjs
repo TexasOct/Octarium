@@ -24,7 +24,7 @@ const sameTarget = (a, b) =>
   a && b && TARGET_FIELDS.every((field) => a[field] === b[field]);
 
 /** Observation remains read-only; explicit child control uses a separate exact-target method. */
-export default function subagentsBridge(pi) {
+export default function subagentsBridge(pi, observer) {
   let current,
     generation = 0,
     capable = false,
@@ -51,6 +51,14 @@ export default function subagentsBridge(pi) {
   };
   const pending = new Map();
   const subscriptions = [];
+  let publicSubscriptions = [];
+  const subscribePublicEvents = (data) => {
+    if (!Object.hasOwn(data ?? {}, "events")) return;
+    for (const off of publicSubscriptions.splice(0)) off();
+    const names = ["jobsChanged", "asyncStarted", "childStatus", "asyncComplete", "processTerminal"]
+      .map(key => data?.events?.[key]).filter(identityText);
+    for (const name of new Set(names)) publicSubscriptions.push(pi.events.on(name, refresh));
+  };
   let restoreWidget,
     publishingFull = false,
     ownsFull = false,
@@ -191,7 +199,9 @@ export default function subagentsBridge(pi) {
     const lease = generation,
       expectedOwner = owner(),
       capabilityAtRequest = capabilityRevision;
-    const operation = request("observe")
+    const operation = (observer?.available()
+      ? Promise.resolve().then(() => observer.snapshot())
+      : request("observe"))
       .then((snapshot) => {
         if (
           lease !== generation ||
@@ -331,27 +341,24 @@ export default function subagentsBridge(pi) {
   const adoptCapability = (data) => {
     if (data?.session?.sessionId && data.session.sessionId !== owner()) return;
     capabilityRevision++;
+    subscribePublicEvents(data);
     const nextEpoch = data?.capabilities?.eventMonitoring?.epoch;
     if (nextEpoch !== monitorEpoch) {
       monitorEpoch = nextEpoch;
       monitorSequence = -1;
     }
-    capable = data?.capabilities?.runObservation?.version === 1;
-    controlCapable = data?.capabilities?.observedAgentControl?.version === 1;
+    const independent = !!observer?.available();
+    capable = independent || data?.capabilities?.runObservation?.version === 1;
+    controlCapable = !independent && data?.capabilities?.observedAgentControl?.version === 1;
     nativeInventory =
-      data?.capabilities?.eventMonitoring?.inventory === "native-tree";
-    fullCapable = nativeInventory
-      ? data?.capabilities?.asyncStatusSnapshot?.version === 1
-      : data?.capabilities?.asyncStatusSnapshot?.fullTree === 1;
-    companion =
-      nativeInventory ||
+      data?.capabilities?.asyncStatusSnapshot?.version === 1 &&
+      data?.capabilities?.asyncStatusSnapshot?.fullTree !== 1;
+    fullCapable = nativeInventory || data?.capabilities?.asyncStatusSnapshot?.fullTree === 1;
+    companion = independent || nativeInventory ||
       data?.capabilities?.eventMonitoring?.inventory === "full-tree";
-    monitorNotice(
-      globalThis[Symbol.for("minipi.subagents.preload.v1")]?.error ??
-        (data?.capabilities?.eventMonitoring?.version === 1
-          ? undefined
-          : "This producer has no negotiated incremental subagent monitoring. Start a fresh MiniPi runtime with a supported producer; text-only compatibility cannot supply tool identity or live metadata."),
-    );
+    monitorNotice(independent || data?.capabilities?.eventMonitoring?.version === 1
+      ? undefined
+      : observer?.limitation?.() ?? "This producer has no negotiated incremental subagent monitoring. Native inventory remains available when supported; exact live metadata requires an observer extension.");
     if ((capable && !companion) || !fullCapable) retractFull();
     if (!capable) retract();
     if (capable || fullCapable) refresh();
@@ -364,10 +371,12 @@ export default function subagentsBridge(pi) {
         if (lease === generation) adoptCapability(data);
       })
       .catch(() => {
-        if (lease === generation)
-          monitorNotice(
+        if (lease === generation) {
+          if (observer?.available()) adoptCapability({});
+          else monitorNotice(observer?.limitation?.() ??
             "Subagent monitoring transport is unavailable. Use Refresh to reconnect.",
           );
+        }
       })
       .finally(() => {
         if (pingPending === operation) pingPending = undefined;
@@ -397,7 +406,7 @@ export default function subagentsBridge(pi) {
     monitorSequence = -1;
     lastMonitorNotice = undefined;
     capabilityRevision++;
-    for (const subscription of subscriptions.splice(0)) subscription();
+    for (const subscription of [...subscriptions.splice(0), ...publicSubscriptions.splice(0)]) subscription();
     for (const query of [...pending.values()]) query.cancel();
     observePending = undefined;
     pingPending = undefined;
@@ -414,6 +423,12 @@ export default function subagentsBridge(pi) {
     current = ctx;
     watchWidget(ctx);
     subscriptions.push(pi.events.on(READY, adoptCapability));
+    if (observer) {
+      subscriptions.push(observer.subscribe(() => {
+        if (current && observer.available()) { capable = true; companion = true; refresh(); }
+      }));
+      if (observer.available()) { capable = true; companion = true; refresh(); }
+    }
     subscriptions.push(
       pi.events.on(CHANGED, (hint) => {
         if (hint?.version !== 1 || hint.ownerSessionUuid !== owner()) return;
@@ -441,7 +456,7 @@ export default function subagentsBridge(pi) {
       await discover();
       if (!capable && !fullCapable)
         throw new Error(
-          "Event-driven subagent monitoring is unavailable; adopt the producer patch in a fresh runtime, then Refresh.",
+          "Subagent monitoring is unavailable; check extension availability, then Refresh.",
         );
       if (capable) await observe();
       if (!capable || companion) await fullStatus();
@@ -489,7 +504,9 @@ export default function subagentsBridge(pi) {
         throw new Error("Invalid inspection limit.");
       const lease = generation,
         capabilityAtRequest = capabilityRevision;
-      const detail = await request("inspect", { target: input.target, limit });
+      const detail = observer?.available() && input.target.providerId === "pi-session-observer"
+        ? observer.inspect({ requestId: input.requestId, target: input.target, limit })
+        : await request("inspect", { target: input.target, limit });
       if (
         lease !== generation ||
         capabilityAtRequest !== capabilityRevision ||

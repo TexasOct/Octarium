@@ -2,47 +2,57 @@
 
 [Crate owner and Rust module routes](../README.md)
 
-These are canonical production sources, not repository maintenance scripts.
-Rust embeds them through [`src/assets.rs`](../src/assets.rs); a distributed
-MiniPi binary does not read the checkout's `scripts/` directory.
+These are canonical production ESM `.mjs` sources. Rust embeds them through
+[`src/assets.rs`](../src/assets.rs); distributed MiniPi does not read repository
+`scripts/` or `tools/` files. No TypeScript build step is required.
 
-| Asset | Pi-specific responsibility |
+| Asset | Responsibility |
 | --- | --- |
-| [offline-settings.mjs](offline-settings.mjs) | Session-free Node/SDK discovery, read-only catalog and legacy history normalization |
-| [app-bridge.mjs](app-bridge.mjs) | Explicit Pi extension entry composing both app extensions |
-| [liveness.mjs](liveness.mjs) | Pi extension publishing owner-scoped session liveness |
-| [subagents_bridge.mjs](subagents_bridge.mjs) | Pi extension transporting subagent observation, inspection and controls |
-| [subagents_preload.mjs](subagents_preload.mjs) | Process-private loader hooks, guarded producer adaptation and durable detached-runner asset publication |
-| [pi-subagents-monitoring.mjs](pi-subagents-monitoring.mjs) | Structured observation of foreground/detached producer facts |
-| [patch-pi-subagents-monitoring-current.mjs](patch-pi-subagents-monitoring-current.mjs) | Version/hash-guarded source transformation used by the preload; optional installer for isolated copies |
-| [pi-subagents-monitoring-current.patch.json](pi-subagents-monitoring-current.patch.json) | Reviewed producer version, source hashes and observer hash |
+| [offline-settings.mjs](offline-settings.mjs) | Session-free SDK discovery and read-only catalog/history helpers |
+| [app-bridge.mjs](app-bridge.mjs) | Explicit Pi extension entry composing liveness and observation |
+| [liveness.mjs](liveness.mjs) | Existing owner-scoped liveness host; observation has no retirement authority |
+| [subagents_bridge.mjs](subagents_bridge.mjs) | Documented producer status/notification reconciliation, extension commands and widget transport |
+| [observer-parent.mjs](observer-parent.mjs) | Independent capture owner and private bounded socket; integration is injected |
+| [subagents-registration.mjs](subagents-registration.mjs) | Thin optional adapter to the documented required-child-extensions export |
+| [observer-child.mjs](observer-child.mjs) | Observe its own Pi lifecycle/messages and public persistence receipts |
 
 ## Runtime ownership
 
-`process::LivenessBridge` materializes the bridge inventory into one private
-lease directory and removes the same inventory after the last process lease.
-All owned scripts use ESM `.mjs`, without a TypeScript build step. Pi receives
-`app-bridge.mjs` by explicit absolute path: its ambient directory discovery does
-not recognize `.mjs`. The installed-SDK startup control loads this exact entry.
-Extracted basenames and sibling layout
-are part of the runtime contract: preload/patcher imports use `import.meta.url`.
-Do not split those siblings without changing extraction and detached publication
-together. Partial materialization is cleaned through the same lease owner.
+`process::LivenessBridge` materializes one private process lease and cleans the
+same inventory after its last process owner. Pi receives `app-bridge.mjs` as an
+explicit absolute extension path; ambient discovery does not recognize `.mjs`.
+Node starts the SDK directly: no `--import`, source transformation, plugin version
+hash, private Map wrapping, runner argv rewrite or observer `NODE_OPTIONS`.
 
-Detached runners can outlive the parent. Their preload points at immutable,
-content-addressed private cache assets, never the temporary parent lease or this
-source directory. Do not alter cache lifetime, permissions, hash gates, version
-refusals or runner argv as part of a source move. Observation never patches the
-user's global installation. The root
-[`scripts/patch-pi-subagents-monitoring-current.mjs`](../../../scripts/patch-pi-subagents-monitoring-current.mjs)
-only forwards the optional repository CLI and exports to this implementation.
+The optional plugin integration resolves only its documented
+`pi-subagents/required-child-extensions` export, anchored to the registered
+`subagent` tool's public `sourceInfo.path`. It does not guess a global package
+root, deep-import `src`/`bundle`, or install a package. Missing provenance/export,
+duplicate registration or transport setup failure disables this optional capture
+and leaves stock inventory/normal execution available. Required-extension load
+errors still follow the producer's own public launch policy; observer event
+handlers themselves never veto execution.
 
-The SDK helper is embedded and evaluated with the selected workspace/runtime;
-its source directory must not become a new SDK/settings resolution root.
+Child extension paths can be retained by detached/nested launches. The owner
+publishes immutable private modules/wrappers under
+`~/.cache/minipi/observer-extensions/<source-digest>/`, verified before reuse,
+with a finite 1,024-file per-source quota. Parent close revokes the socket/token,
+not the durable path; retained paths are not deleted while launch lifetime is
+unknown. Quota failure is explicit degradation, never eviction of a live grant.
+This cache does not grant execution or filesystem-read authority. Post-parent-exit
+streaming and reconnect are not implemented.
+
+The parent socket uses a private directory and token, one capture per connection,
+authentication deadline, bounded frames and retained memory. A disconnect retains
+last-known state, never invents successful completion. Inline branch history has
+no `sessionFile` or final execution boundary. Canonical IDs come from public
+`turn_end` receipts checked against actual entries; no text/name/time joins.
+
+The SDK helper resolves from the selected workspace/runtime; extraction must not
+become a new SDK/settings resolution root. See the
+[public extension contract](../../../docs/spec/sessions/subagent-observation-contract.md#public-extension-observation).
 
 ## Tests and tooling
-
-Direct resource controls live in [`tests/node/`](../tests/node/):
 
 ```sh
 node --test crates/pi/tests/node/*.test.mjs
@@ -50,24 +60,20 @@ node --test crates/pi/tests/node/installed/*.test.mjs
 TMPDIR=/tmp node --test --test-concurrency=1 crates/pi/tests/node/native/*.test.mjs
 ```
 
-Installed-producer/SDK checks require their documented installations; optional
-installed-SDK controls skip without `MINIPI_PI_SDK_PATH`. See the
-[subagent contract](../../../docs/spec/sessions/subagent-observation-contract.md)
-and [settings contract](../../../docs/spec/sessions/session-settings-contract.md).
-On macOS, use a short temporary root for Unix sockets and run native controls
-serially: they probe real PID/executable/cwd identity under fixed deadlines.
-Concurrent suites can produce transient identity-probe refusals; never weaken
-those checks to make a relocation pass.
+`observer-extension.test.mjs` covers public registration, receipts, bounded
+history, backpressure, framing, disconnects and stock notification refresh.
+The installed control exercises actual SDK extension loading and an offline
+fixture provider through an unchanged stock producer, not a real-model/native
+Desktop acceptance run. Configure `MINIPI_PI_SDK_PATH` and
+`PI_SUBAGENTS_CURRENT_ROOT` for another installed SDK/producer; absence skips that
+control. Other SDK catalog controls retain their explicit environment gates.
 
-Native capture tooling lives under [`tools/native-fixtures/`](../tools/native-fixtures/README.md);
-its synthetic unit tests are not native execution acceptance. Historical
-0.81.0 controls live under `tests/node/legacy/` and require an explicit compatible
-producer copy; do not include them in the ordinary current-producer suite.
-`source-layout.test.mjs` guards placement, ESM suffixes and observer hashes.
-The hash-pinned observer and patcher are excluded from automatic formatting by
-`.prettierignore`; changing reviewed bytes requires compatibility review, not
-merely regenerating a hash to silence a failure. Frozen capture provenance and
-historical receipts retain their original paths/hashes.
+Superseded observer source transformations, patch installers/manifests and their
+exclusive tests/helpers are deleted, not retained under a legacy directory.
+`source-layout.test.mjs` guards ESM ownership and no production source injection.
+Frozen historical receipts and provenance are not executable alternatives and
+keep their original paths/hashes.
 
-Shared agent operations belong to `minipi-agent`, not these assets. A new agent
-owns its own protocol resources rather than importing Pi extensions.
+Native capture tooling is separately owned by
+[`tools/native-fixtures/`](../tools/native-fixtures/README.md). Shared agent
+operations remain in `minipi-agent`; other agents own their own resources.

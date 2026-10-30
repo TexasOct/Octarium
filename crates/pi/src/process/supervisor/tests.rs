@@ -2483,7 +2483,7 @@ fn raw_frames_fresh_suite(attempt: usize) -> bool {
 
 #[cfg(unix)]
 #[test]
-fn shared_node_launch_injects_observer_before_sdk_entrypoint_without_touching_global_settings() {
+fn shared_node_launch_uses_only_public_extension_without_source_injection() {
     use std::{os::unix::fs::PermissionsExt as _, path::Path};
     let directory = tempfile::tempdir().unwrap();
     let node = directory.path().join("node with spaces");
@@ -2513,12 +2513,12 @@ fn shared_node_launch_injects_observer_before_sdk_entrypoint_without_touching_gl
     ));
     let argv = std::fs::read_to_string(path).unwrap();
     let args: Vec<_> = argv.lines().collect();
-    assert_eq!(args[0], "--import");
-    assert_eq!(
-        Path::new(args[1]),
-        supervisor.liveness_bridge.as_ref().unwrap().preload()
-    );
-    assert_eq!(Path::new(args[2]), entry);
+    assert_eq!(Path::new(args[0]), entry);
+    assert!(!args.contains(&"--import"));
+    assert!(args.windows(2).any(|pair| {
+        pair[0] == "--extension"
+            && Path::new(pair[1]) == supervisor.liveness_bridge.as_ref().unwrap().path()
+    }));
     assert!(args.windows(2).any(|pair| pair == ["--mode", "rpc"]));
     assert!(args.contains(&"--extension"));
     assert!(matches!(

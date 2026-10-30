@@ -22,7 +22,12 @@ pub(super) fn token(text: &str) -> Result<(), String> {
     Ok(())
 }
 pub(super) fn identity(value: &ObservationIdentity, owner: &str) -> Result<(), String> {
-    if value.owner_session_uuid != owner || value.provider_id != "pi-subagents" {
+    if value.owner_session_uuid != owner
+        || !matches!(
+            value.provider_id.as_str(),
+            "pi-subagents" | "pi-session-observer"
+        )
+    {
         return Err("foreign observation identity".into());
     }
     for text in [
@@ -118,11 +123,12 @@ fn node(
     Ok(())
 }
 pub(crate) fn snapshot(value: &ObservationSnapshot) -> Result<(), String> {
-    if value
-        .inventory_mode
-        .as_deref()
-        .is_some_and(|mode| !matches!(mode, "full-tree-companion" | "native-tree-companion"))
-    {
+    if value.inventory_mode.as_deref().is_some_and(|mode| {
+        !matches!(
+            mode,
+            "full-tree-companion" | "native-tree-companion" | "independent-companion"
+        )
+    }) {
         return Err("unsupported observation inventory mode".into());
     }
     token(&value.owner_session_uuid)?;

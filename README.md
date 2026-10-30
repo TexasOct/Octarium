@@ -75,28 +75,26 @@ manual upgrades, signing, artifact CI and outstanding native acceptance. Formal
 macOS arm64 tag builds use a separate protected workflow that creates a draft
 release only; see [release setup and native acceptance](docs/plans/desktop-distribution/macos-release.md).
 
-Keep pi-subagents on the current version; do not downgrade for a desktop patch.
-The observation adapter currently supports stock **0.83.1**. MiniPi's Node launch
-automatically preloads the hash-guarded adapter before configured extensions load.
-It transforms only the process's loaded modules: no global package patch, downgrade
-or settings rewrite is needed. Start a fresh Pi runtime from the rebuilt MiniPi;
-existing processes cannot acquire a preload retroactively.
+Subagent observation runs as MiniPi-owned Pi extensions, without rewriting a
+plugin's source, installing module-loader hooks, or pinning bundle filenames.
+The parent queries documented status/RPC notifications; the public
+`pi-subagents/required-child-extensions` export loads a session-local observer
+into native children when available. Missing integration leaves native inventory
+readable and reports partial coverage. The installed SDK/stock-producer control
+currently exercises Pi 1.4.0 and pi-subagents 0.84.0; this is evidence, not a
+version-equality gate. Start a fresh Pi runtime to load changed extensions.
 
 ```sh
 node --test crates/pi/tests/node/installed/*.test.mjs
 ```
 
-The optional `scripts/patch-pi-subagents-monitoring-current.mjs` installer remains
-for controlled standalone test copies and supports `--restore`. New releases
-require a reviewed adapter; unknown versions remain executable but observation
-reports unsupported rather than downgrading or guessing. Tests verify actual SDK
-loading and runner propagation while leaving global package bytes unchanged.
-Detached runners receive an explicit preload argv using immutable private assets
-under `~/.cache/minipi/subagent-observer`, not an inherited observer `NODE_OPTIONS`.
-Native inventory keeps its stock caps/omitted counters. See the
-[current producer contract](docs/spec/sessions/subagent-observation-contract.md#current-producer-adoption-0831).
-The older 0.81.0 full-tree/history scripts remain historical compatibility tools;
-their version-specific controls are under `crates/pi/tests/node/legacy/`.
+Independent captures use their own session/capture identities, not guessed
+plugin run/attempt links. Native inventory keeps stock caps/omitted counters.
+Exact execution outcomes, external-runner streams, delegated task attribution,
+exact fork/attempt history boundaries and post-parent-exit streaming are not
+claimed. See the [public extension contract](docs/spec/sessions/subagent-observation-contract.md#public-extension-observation).
+The superseded source-transforming observers, patch installers/manifests and
+patch-only tests have been deleted, not retained as an alternate implementation.
 All project-owned JavaScript uses ESM `.mjs`. Pi runtime assets live in
 `crates/pi/assets/`, Node controls/support in `crates/pi/tests/`, and native
 capture tools in `crates/pi/tools/`; the Rust source tree contains no scripts.

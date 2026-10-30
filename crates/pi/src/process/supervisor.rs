@@ -643,19 +643,15 @@ impl RuntimeSupervisor {
                 minipi_logging::is_valid_version(&resolved.pi_version)
                     .then_some(resolved.pi_version.clone()),
             ));
-            // Install the guarded observer before Pi loads configured extensions.
-            // Transform only this process; the user-managed package stays stock.
+            // Pi loads MiniPi through its public extension entrypoint. No
+            // module-loader hooks or producer source transformation is installed.
             let mut command = Command::new(&resolved.node);
-            command
-                .arg("--import")
-                .arg(liveness_bridge.preload())
-                .arg(&resolved.entrypoint);
+            command.arg(&resolved.entrypoint);
             command
         } else {
             Command::new(&self.pi_path)
         };
         command
-            .env("MINIPI_SUBAGENTS_FULL_TREE", "1")
             .arg("--mode")
             .arg("rpc")
             .arg("--session-dir")

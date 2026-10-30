@@ -5,14 +5,80 @@
 This records the locally implemented all-run observation boundary. Full runner,
 adverse lifecycle and native desktop acceptance remain open in
 [10-12-all-subagent-tracking](../../evidence/archive/2026-10/10-12-all-subagent-tracking/research/implementation-progress.md).
-The current adoption target is stock `pi-subagents 0.83.1` plus the guarded
-observation-only adapter `crates/pi/assets/patch-pi-subagents-monitoring-current.mjs`
-(the root `scripts/` installer is a CLI forwarding entrypoint).
-Keep the current producer version: do not downgrade to apply the historical
-`0.81.0` full-tree/history patch. The old `0.81.0` adapter and
-`0.77.0-minipi-observer.2` fork remain compatibility evidence, not current adoption
-targets. Neither an unchanged published package nor an already-running Pi process
-has the new monitoring capability merely because MiniPi was rebuilt.
+Current production uses independent MiniPi Pi extensions and documented producer
+interfaces. It does not transform plugin source or install module-loader hooks.
+The former 0.83.1/0.81.0 patch implementations and 0.77.0 fork remain historical
+compatibility evidence, not production prerequisites. Do not downgrade or patch
+a user's installation. Changed extensions require a fresh Pi runtime.
+
+## Public extension observation
+
+`app-bridge.mjs` composes the liveness host, independent observer owner and existing
+widget/command bridge. Node starts the SDK directly, with an explicit extension
+path and no observer preload, plugin hash/version gate, private source import,
+Map wrapping or runner argv/environment rewrite.
+
+The parent discovers the registered `subagent` tool's public `sourceInfo.path`
+and resolves only the documented `pi-subagents/required-child-extensions` export
+from that package. Its optional registration supplies an owned `.mjs` observer
+path to native foreground/detached/nested launches; it does not use
+`requireForAllRunners`, so external execution is not rejected for monitoring.
+Missing provenance/export, duplicate registration or setup failure disables child
+capture and reports that limitation. Existing required-extension load/bind errors
+follow the producer's own launch policy; all observer event handlers return no
+execution changes and isolate their errors.
+
+The child observes its own public Pi session/message/tool hooks. It sends bounded
+absolute snapshots over a private token-bearing local socket, without launching
+work, changing messages/drafts or granting control/keepalive authority. Only
+public `turn_end` message/result receipts supply canonical IDs; compacted result
+receipts are joined through their actual committed tool-call identity, not array
+position, text, timestamps or object equality. `getBranch()`/`getLeafId()` provide
+bounded inline active history (200 entries / 256 KiB), never an inferred delegated
+task, `sessionFile` read grant or final execution leaf. History can be incomplete
+until later turn/settlement snapshots. `agent_settled` means paused session work,
+not successful plugin execution; disconnect retains state and retracts freshness.
+
+The capture namespace is `providerId:"pi-session-observer"`, with actual child
+session ID as `runId` and an observer-allocated capture ID as `nodeId`. These are
+not plugin run/node/attempt identities. Snapshot
+`inventoryMode:"independent-companion"` keeps the producer's bounded native tree
+and all independent captures visible side by side. No inventory link, parent
+relationship, foreground/async mode or deduplication is guessed from names,
+paths, labels or tool timing. Exact owner/epoch/capture fencing still applies.
+
+Stock inventory uses the documented `ping`/`status` RPC and capability-advertised
+`jobsChanged`, `asyncStarted`, `childStatus`, `asyncComplete`, `processTerminal`
+event names. Subscribe before the first status read, coalesce events and drain
+dirty state after an in-flight query. Capability-only READY must not discard the
+last advertised event names. Stock caps/omission counters remain unchanged; no
+full-tree query is sent unless explicitly advertised. There is no bridge idle
+sampler or silent source-patch fallback.
+
+Bounds: 50 retained captures / 8 MiB per owner, 64 socket connections, two-second
+authentication deadline, 512 KiB per frame, 32 live slots and a bounded latest
+pending frame per child. Disconnected captures can yield to newer captures;
+capacity loss is explicit. Durable child extension files are private, immutable,
+verified before reuse and quota-bounded as described in the
+[asset owner](../../../crates/pi/assets/README.md). The parent socket is revoked
+on replacement/shutdown; a retained child cannot reconnect to a new owner.
+
+Coverage stays incomplete. External-runner streaming, exact execution joins and
+outcomes, delegated task/output attribution, steering of independent captures,
+exact fork/attempt boundaries, saved capture discovery and post-parent-exit
+streaming are unsupported. Session captures may appear separately from their
+unlinked inventory rows. The existing legacy/native inspection and validated
+producer observation decoders remain available; the detailed execution-owned
+identity, artifact, history handoff and control contracts below apply only when
+those producers actually supply the evidence, not automatically to the independent
+companion.
+
+`tests/node/observer-extension.test.mjs` exercises registration, transport,
+backpressure, bounds, commit receipts and partial coverage. The installed startup
+control uses the actual Pi SDK with an offline fixture provider through an
+unchanged stock producer and the public slash-command path; it verifies package
+bytes stay unchanged. Local evidence currently uses Pi 1.4.0 / pi-subagents
+0.84.0. This is not real-model, detached-outlive-parent or native Desktop acceptance.
 
 ## Owners and data flow
 
@@ -62,6 +128,9 @@ domain projection → existing service snapshot/event cursor → UI resource →
 retained surface. Saved index reading runs in existing saved-opening workers.
 
 ## Wire identity and compatibility
+
+This section describes negotiated execution-owned producer compatibility. The
+independent companion above has its own namespace and no inferred links.
 
 Discover `ping.capabilities.runObservation.version === 1`. The producer's event
 bus remains `subagents:rpc:v1:request`, `subagents:rpc:v1:ready` and
@@ -588,176 +657,31 @@ the child input calls parent Send. Correct: adopt only a correlated new reply,
 observe the child draft for button refresh, and retain exact child steering with
 its original receipt and lifecycle owners.
 
-## Desktop full async-status compatibility (pi-subagents 0.81.0)
+## Producer compatibility and acceptance limits
 
-The desktop supervisor sets `MINIPI_SUBAGENTS_FULL_TREE=1` in the Pi child
-environment before extensions load or nested events are ingested. The bridge
-does not mutate the environment when contexts change. Plain TUI launches retain
-the bounded defaults.
-The local 0.81.0 patch advertises `ping.capabilities.asyncStatusSnapshot.fullTree=1`.
-When monitoring advertises full-tree companion mode, the bridge publishes both
-the canonical full inventory and bounded observation stream/detail feed. Without
-that mode, legacy protocol negotiation remains compatible. Full status requests
-use `{projection:"full"}` and publish `asyncSnapshot` on `subagent-async` using
-`PI_SUBAGENT_ASYNC_JSON:`. These are event/explicit-command reconciliations, not
-fixed status sampling.
-Retraction and duplicate suppression are independent of observed snapshots.
-The bridge watches writes to this shared widget. After a valid full snapshot is
-published, the bridge owns publication: renderer writes cannot replace the
-complete list with the renderer's shorter list or trigger companion queries.
-The latest renderer value is retained for fallback on capability loss, query
-failure or shutdown. A renderer write racing the initial full request also cannot
-overwrite the authoritative response. The wrapper is removed when the context stops.
+Superseded 0.83.1/0.81.0 source-transforming observers, preloads, patch
+installers/manifests and dedicated controls/helpers have been deleted rather
+than archived as executable alternatives. Desktop does not set a full-tree
+patch activation environment variable. Current observation is exclusively the
+[public extension implementation](#public-extension-observation).
 
-`projectAsyncStatusSnapshot` defaults to `projection:"bounded"`; terminal limits
-remain 20 roots, 8 children, depth 3, and 32 KiB. Full ingestion retains nested steps, sibling runs, children and paths before
-projection, under the existing materialized lane identities, or rejects the
-complete snapshot. Its limits are 4 MiB of UTF-8 JSON, 100000 nodes, and depth 48 (root 0).
-Full snapshots carry `projection:"full"` and zero omission counters. String
-sanitization, host metadata validation, and serde JSON recursion checks remain.
-Nested status events and registries receive the same rejection-only byte, node
-and depth protections. Strings remain bounded; event-file cursors still retain
-1000 filenames and remove evicted immutable records after the registry is durable.
-Full events and registries carry provenance. Existing unmarked or bounded
-registries/events cannot establish completeness and explicitly reject full
-projection; the patch cannot recover facts discarded by older ingestion. A
-nested refresh failure marks the job incomplete even when its tracker catches
-the error; full projection refuses that job until ingestion succeeds again.
-Because some upstream launchers catch writer errors, a failed full event write
-also persists `.minipi-full-tree-incomplete.json` on its validated route. That
-route remains rejected: the failed write may contain facts that were never saved.
-No execution, artifact recovery, inspection, or observation limits are widened.
-RPC projection errors use the existing error reply; renderer errors publish an
-explicit `projectionError` widget. Rust reports these as malformed status data.
-Inspection and bounded snapshots retain their 64 KiB transport limit.
+Existing wire decoders still accept bounded native inventory and explicitly
+negotiated full-tree/observation messages. Compatibility decoding does not
+promise that a stock producer supplies those messages, recover already-omitted
+facts, or authorize source rewriting. Full projection is requested only when
+advertised and retains its rejection-only 4 MiB / 100,000-node / depth-48 bounds;
+ordinary inventory/inspection remains bounded by its own transport contract.
+Renderer restoration, duplicate suppression, exact identity/epoch admission and
+read cancellation remain independently tested. Native inventory retains its
+actual producer caps and omission counters.
 
-Install with `node scripts/patch-pi-subagents-full-tree.mjs [package-directory]`;
-restore with the same command plus `--restore`. The script verifies version
-0.81.0 and exact SHA-256 file hashes and replacement counts before edits, backs up
-all nine targets under `.minipi-full-tree-backup`, and supports repeated calls.
-It patches shipped JS source, declaration, and the four runtime chunks because
-the installed package lacks the TypeScript build checkout. `bundle/index.js`
-already imports those chunks. Unknown package versions or modified targets fail
-closed. Already-patched files also require a valid original backup before a
-no-op install is accepted. Recognized prior patched hashes can upgrade only via
-the validated original backup. Literal replacement preserves dollar sequences
-in shipped JavaScript. Plugin upgrades require a reviewed new patch, not bypassing these guards.
-
-The files on disk are updated immediately; already loaded Node modules remain
-cached. A fresh desktop Pi process is required to adopt the plugin and embedded
-bridge changes. Applying this patch does not restart or terminate user sessions.
-Verification imports the shipped projection and renderer exports, resolving SDK
-peers from the installed coding-agent package when plain Node cannot find them.
-
-## Current producer adoption (0.83.1)
-
-Keep the installed current producer. The shared Node launch passes the app-owned
-`subagents_preload.mjs` through `node --import` before the SDK discovers configured
-extensions. Its synchronous module hook validates the stock version, eleven
-source/bundle hashes and observer bytes, then applies the same observation adapter
-in memory. It preserves original module URLs and all unrelated extensions;
-installed producer bytes, package version and settings remain unchanged. Unknown
-releases or modified files are not transformed and report unsupported monitoring.
-
-The optional standalone installer is for controlled copies, not a production
-startup prerequisite:
-
-```sh
-node scripts/patch-pi-subagents-monitoring-current.mjs <pi-subagents-0.83.1-package-directory>
-```
-
-It never installs a package or rewrites its version. It validates the stock files
-and backups before writes; unknown releases or modified files refuse. Restore with the same script
-and `--restore`. An already patched module must be restored with its matching
-script/manifest before adopting a changed observer version. New package releases
-need their own compatibility review, not a relaxed version/hash guard.
-
-The adapter retains the current producer's launch/control/lifecycle/required-child
-extension features. Its native inventory remains bounded by stock caps (20 runs,
-8 children, depth 3, 32 KiB by default), with original omitted counters. It does
-not claim the old full-tree patch's unbounded inventory. Negotiation advertises
-`eventMonitoring.inventory="native-tree"` and
-`inventoryMode="native-tree-companion"`; the bridge requests ordinary status,
-not the historical full projection. Exact optional observation links yield to
-native inventory's byte budget; the companion never replaces uncaptured rows.
-
-The public required-child-extensions seam can inject a child extension, but does
-not provide execution-owned run/node/attempt identity. The current adapter adds
-capture at the actual child creation/subscription sites and exact message commit
-identity rather than joining sessions by labels or guessed paths. The live parent
-SessionManager registers its exact file-path-to-UUID mapping: producer ownership
-may be a session file path, whereas MiniPi observation targets always use the UUID.
-All capture, detached grants, inventory links and query ownership use that exact
-mapping; path basenames are never parsed. Inspector history contains an exact SDK
-session ID/file reference; Backend's existing verified reader hydrates the complete
-canonical file. Legacy inspections also publish a no-follow, trusted-root/header
-validated reference, preserving original tool blocks/model/usage for old runs.
-
-Capture publishes current child model/provider/thinking/context usage independently
-of history hydration. Its first *new* user event identifies the delegated task
-slot and, after commit, its actual entry ID. Those markers identify provenance,
-not visibility: the child conversation stream retains the initial delegated user
-message, inherited fork turns and later steering exactly like the main stream.
-Only the selected-task inspector omits the prompt in favour of fixed child facts.
-Fresh legacy history may mark its first user entry; unknown/fork context does not
-guess. Canonical handoff deduplicates messages by actual record ID, not by text.
-
-Detached runner argv explicitly loads the observer before its own peer preloader.
-Content-addressed private observer assets are retained under
-`~/.cache/minipi/subagent-observer` (or the explicit asset-root override), because
-runners can outlive the Desktop bridge lease. They are published atomically and
-validated before reuse; they are never deleted on parent close. Observation is
-not injected into unrelated Node tools through `NODE_OPTIONS`. Native jobs-changed drives
-inventory invalidation without adding a monitoring sampler or replacing the
-producer's own lifecycle maintenance.
-
-`node --test crates/pi/tests/node/installed/patch-pi-subagents-monitoring-current.test.mjs` tests a copy of
-the current installed package (override `PI_SUBAGENTS_CURRENT_ROOT` if needed),
-including source/bundle RPC, foreground capture, actual SDK commit identity,
-background child capture, native inventory preservation and guarded restore. It
-asserts the original package files and version remain unchanged. These scripted
-fixtures are not real-model desktop acceptance. `crates/pi/tests/node/installed/subagents-startup.test.mjs`
-additionally exercises the real SDK resource/extension loader against an unchanged
-stock package, plus actual runner argv/env construction, durable observer assets
-and exact owner mapping. Start a fresh Pi runtime from the rebuilt MiniPi;
-existing processes cannot be hot-upgraded.
-
-## Historical 0.81.0 adoption and acceptance limits
-
-The following commands are for historical compatible test copies only, not a
-reason to downgrade the current installed producer:
-
-```sh
-node scripts/patch-pi-subagents-full-tree.mjs <pi-subagents-package-directory>
-node scripts/patch-pi-subagents-monitoring.mjs <pi-subagents-package-directory>
-```
-
-The monitoring installer guards version 0.81.0, eleven source/shipped targets,
-original backups and the monitoring module hash. It adds `src/minipi-monitoring.js`;
-unknown versions, modified targets and invalid/missing backups refuse. Repeat
-adoption validates those inputs. Restore monitoring with `--restore` before
-restoring the full-tree layer. Rebuild MiniPi and start a fresh Pi process to load
-the embedded bridge and patched producer; loaded modules in existing sessions
-remain cached. These scripts do not restart user sessions. Adoption is a separate
-operation; implementation fixtures do not mean the installed runtime was patched.
-
-Source and shipped-bundle fixtures cover foreground/detached incremental text and
-tools, actual canonical commit identity, full inventory preservation, native
-registered-file replacement and event/dirty/error cleanup. Rust decoder/backend
-and virtual GPUI resource/entity tests cover admission, independent reader close,
-retained evidence and canonical/live reconciliation. Those are distinct evidence
-boundaries; no single real-model desktop end-to-end run is claimed. Ordinary
-ignored native receipt tests are not acceptance receipts.
-
-`coverage.complete` stays false: streaming captures only executions registered
-by the adopted runtime, with explicit bounds; it does not retrofit historical or
-uncaptured executions. The full inventory still exposes those executions through
-legacy routes. Native fixtures establish macOS behavior only, not Linux/Windows
-or compositor/system-input acceptance. There is no monitoring heartbeat; a totally
-silent remote writer/runner failure need not be detected immediately. Existing
-execution-owned liveness maintenance remains separate and does not provide a
-monitoring polling fallback. Independent final review, original-root merge and
-real runtime/desktop adoption acceptance remain separate gates.
+Current installed tests use an unchanged stock package and offline fixture
+provider to exercise both foreground and detached native Pi children. Detached
+verification requires a matching public runner-close proof, not completion text
+or PID disappearance, before successful fixture teardown. This does not certify
+real-model Desktop behavior, external runners, remote placement or surviving the
+parent's exit. Frozen historical receipts/provenance are unchanged; they are not
+current execution paths or acceptance claims.
 
 ### Original child message and tool-event parity
 
@@ -776,8 +700,8 @@ duration survive; canonical message commits replace temporary tool evidence.
 Legacy synthesized routing fields are not independent source metadata. Real
 unrepresented metadata remains inspectable: global Source hiding is forbidden.
 Adjacent block grouping never discards available originals because a neighbouring
-bounded block lacks one. Updating this capture module requires explicit guarded
-adoption and a fresh Pi runtime, not just rebuilding the UI.
+bounded block lacks one. Updating a loaded observer extension requires a fresh Pi
+runtime, not just rebuilding the UI.
 
 ### Structured live tool evidence compatibility
 
@@ -793,7 +717,6 @@ sources. Optional `phase` on compatibility messages preserves streaming progress
 without treating partial tool output as successful completion. Legacy producers
 without identity remain unpaired and bounded-only views show partial coverage.
 
-This requires the repository monitoring module in a **fresh Pi runtime**; a
-rebuilt UI does not upgrade an existing runtime. The guarded installer still
-rejects unknown installed module hashes. Restoring a previously installed patch
-must use its matching original patch version before adopting this version.
+Changed observer modules require a **fresh Pi runtime**; a rebuilt UI does not
+upgrade an existing runtime. No installer, private source hook or module hash
+compatibility gate participates in current observation.

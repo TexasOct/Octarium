@@ -1,4 +1,0 @@
-# Exact bytes are reviewed and pinned by the Pi observation manifests.
-# Formatting these runtime assets is a compatibility change, not a style fix.
-crates/pi/assets/pi-subagents-monitoring.mjs
-crates/pi/assets/patch-pi-subagents-monitoring-current.mjs

@@ -1,6 +1,36 @@
 use super::*;
 
 #[test]
+fn independent_observer_never_hides_or_guesses_links_to_native_inventory() {
+    let inventory: SubagentSnapshot = serde_json::from_value(serde_json::json!({
+        "kind":"pi-subagents.async-status-snapshot","version":1,"generatedAt":1,
+        "caps":{"maxRuns":20,"maxChildrenPerNode":8,"maxDepth":3,"maxStringLength":160,"maxSerializedBytes":32768},
+        "omitted":{"runs":0,"children":0,"byteLimitExceeded":false},
+        "runs":[{"id":"native-run","kind":"subagent","label":"same","state":"running","children":[]}]
+    })).unwrap();
+    let mut observed: ObservationSnapshot = serde_json::from_value(serde_json::json!({
+        "kind":"minipi.subagents.snapshot","version":1,"ownerSessionUuid":"owner","epoch":"epoch","revision":1,
+        "inventoryMode":"independent-companion", "coverage":{"complete":false,"modes":[],"limitations":[]},
+        "activeExecutions":0,"omitted":{"roots":0,"nodes":0,"history":0},
+        "roots":[{"identity":{"ownerSessionUuid":"owner","providerId":"pi-session-observer","runId":"session","nodeId":"capture"},
+            "kind":"agent","label":"same","state":"paused","freshness":"disconnected","children":[]}]
+    })).unwrap();
+    let rows = inventory_rows(Some(&inventory), Some(&observed), &HashSet::new());
+    assert_eq!(
+        rows.len(),
+        2,
+        "same labels are not execution correspondence"
+    );
+    assert!(rows[0].observation.is_none());
+    assert!(rows[1].observation.is_some());
+    observed.roots.clear();
+    assert_eq!(
+        inventory_rows(Some(&inventory), Some(&observed), &HashSet::new()).len(),
+        1
+    );
+}
+
+#[test]
 fn full_inventory_keeps_uncaptured_workflow_host_nested_and_only_unions_unique_foreground() {
     use serde_json::json;
     let identity = |run: &str| json!({"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":run,"nodeId":"child"});

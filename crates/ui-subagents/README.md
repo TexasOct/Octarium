@@ -114,9 +114,11 @@ cargo test -p minipi-ui-subagents --test subagent_stream --locked --offline -- -
 Application integration, backend admission and producer fixtures need their own
 scoped checks. The [subagent contract](../../docs/spec/sessions/subagent-observation-contract.md#verification-boundaries)
 keeps runner, adverse-lifecycle and native desktop acceptance separate from
-virtual-window results. Producer patch compatibility is routed through its
-[current 0.83.1 section](../../docs/spec/sessions/subagent-observation-contract.md#current-producer-adoption-0831);
-a patch on disk does not update an already-running Pi process.
+virtual-window results. Current observation is routed through the
+[public extension companion](../../docs/spec/sessions/subagent-observation-contract.md#public-extension-observation).
+Independent session captures coexist with native inventory without guessed links;
+legacy execution-owned observation/patch compatibility remains separately scoped.
+Changed extensions require a fresh runtime.
 
 The [child Stream plan](../../.archive/10-16-subagent-stream-window/prd.md) is archived at the
 user's request. Its [verification record](../../.archive/10-16-subagent-stream-window/research/verification.md)

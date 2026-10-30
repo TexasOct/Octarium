@@ -47,7 +47,7 @@ domain and user-facing policy in Backend/UI.
 | [process facade](src/process.rs), [supervisor](src/process/supervisor.rs) | Per-session process ownership, bounded queues, generation events and command/stop coordination | [Process lifecycle](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [event_queue](src/process/event_queue.rs) | Bounded condition-variable backpressure; production consumers receive enqueue wake and drain without waiting; reaping releases producers | [JSONL ownership](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [lifecycle](src/process/lifecycle.rs), [transport](src/process/transport.rs) | Runtime status/outcomes and subprocess I/O; unconditional `minipi.runtime` application logging is retired | [Process boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md), [diagnostic status](../../docs/spec/sessions/session-stream-controls-contract.md#capturing-streamabort-lifecycle-diagnostics) |
-| [liveness_bridge](src/process/liveness_bridge.rs), [embedded inventory](src/assets.rs), [Pi assets](assets/README.md) | Process-owned bridge lease, automatic hash-guarded observation preload (no global plugin writes), durable detached-runner assets and embedded Pi extension modules | [Observation bridge](../../docs/spec/sessions/subagent-observation-contract.md) |
+| [liveness_bridge](src/process/liveness_bridge.rs), [embedded inventory](src/assets.rs), [Pi assets](assets/README.md) | Process-owned bridge lease and independent public Pi observer extensions; no producer source rewrite or loader preload | [Observation bridge](../../docs/spec/sessions/subagent-observation-contract.md) |
 | [runtime](src/runtime.rs) | Compatibility re-export of the process facade | Use the process owner above; this is not another process driver |
 | [history facade](src/history.rs), [wire](src/history/wire.rs), [entry](src/history/entry.rs) | Saved/get_entries wire records and conversion to neutral history entries | [History boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md), [saved opening](../../docs/spec/sessions/saved-opening-history-contract.md) |
 | [history/index](src/history/index.rs), [saved](src/history/saved.rs), [saved/observation](src/history/saved/observation.rs) | Session discovery, read-only hydration, append/ancestry distinction and bounded saved observer index | [Saved opening](../../docs/spec/sessions/saved-opening-history-contract.md), [dormant observations](../../docs/spec/sessions/subagent-observation-contract.md) |
@@ -63,9 +63,9 @@ domain and user-facing policy in Backend/UI.
 | [saved history tests](src/history/saved/tests.rs), [saved observer tests](src/history/saved/observation/tests.rs), [index tests](src/history/index/tests.rs) | Ancestry, selection, saved observation hydration and discovery |
 | [process supervisor tests](src/process/supervisor/tests.rs), [stderr retirement controls](src/process/supervisor/tests/stderr.rs), [bridge tests](src/process/liveness_bridge/tests.rs) | Rust process/generation/transport controls, no legacy app-stderr output, blocked-stderr lifecycle, and bridge lease behavior |
 | [offline tests](src/offline/tests.rs), [offline-settings.test.mjs](tests/node/offline-settings.test.mjs), [runtime resolution tests](src/runtime_resolution/tests.rs) | Rust-launched Node discovery regressions, selection and runtime resolution |
-| [liveness.test.mjs](tests/node/liveness.test.mjs), [subagents_bridge.test.mjs](tests/node/subagents_bridge.test.mjs) | Direct Node controls for embedded extension boundaries |
+| [liveness.test.mjs](tests/node/liveness.test.mjs), [subagents_bridge.test.mjs](tests/node/subagents_bridge.test.mjs), [observer-extension.test.mjs](tests/node/observer-extension.test.mjs) | Embedded public extensions, child persistence receipts, socket framing/backpressure and optional integration |
 | [get_entries fixture](tests/fixtures/pi_get_entries.json), [title fixture](tests/fixtures/pi-session-titles.json), [title oracle](tests/support/pi-session-titles-oracle.mjs) | Integration inputs and retained title-comparison helper |
-| [source layout controls](tests/node/source-layout.test.mjs), [installed controls](tests/node/installed/), [legacy controls](tests/node/legacy/) | ESM/ownership/hash guards; explicit installed SDK/producer requirements, historical versions excluded from the default suite |
+| [source layout controls](tests/node/source-layout.test.mjs), [installed controls](tests/node/installed/) | ESM/ownership/no-injection guards and explicit installed SDK/producer requirements |
 | [native fixture guide](tools/native-fixtures/README.md), [native evidence](tools/native-fixtures/native-evidence.mjs), [runner tests](tests/node/native/native-evidence.test.mjs), [fixture helper tests](tests/node/native/helpers.test.mjs) | Candidate capture tooling and its unit controls; native scenario execution has separate review/acceptance gates |
 
 The native-fixture guide records an unexecuted repair candidate and preserved
@@ -85,6 +85,22 @@ boundary correspondence from validated compact results. The same message
 normalizer handles saved compaction records; UI does not interpret raw result
 keys. [Compaction integration controls](tests/domain_projection/compaction_stream.rs)
 cover live outcomes and exact saved-entry reconciliation.
+
+## Public extension observation
+
+The app entry composes independent parent/child Pi observers. Optional integration
+resolves only the documented `pi-subagents/required-child-extensions` export from
+registered tool provenance; missing integration degrades explicitly. Parent
+status/RPC notifications preserve stock inventory while independent captures use
+their own session/capture namespace. No plugin source hashes, bundle filenames,
+module-loader hooks, execution-owned identity guesses or runner argv rewrites
+participate in production. Native/external coverage and exact execution controls
+are distinct capabilities. See [current scope and limitations](../../docs/spec/sessions/subagent-observation-contract.md#public-extension-observation).
+
+Superseded source-transforming observers, patch installers/manifests and their
+exclusive controls/helpers are deleted. Existing wire decoders do not imply that
+the new observer can manufacture execution facts unavailable through public
+interfaces; there is no source-patching fallback.
 
 ## Normalized fact ownership
 

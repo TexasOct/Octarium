@@ -143,6 +143,17 @@ pub(super) fn inventory_rows_with_tree(
     collapsed: &HashSet<String>,
     full_tree: bool,
 ) -> Vec<Row> {
+    // Independent captures deliberately have no execution-owned inventory link.
+    // Preserve both evidence sets without guessing which rows describe one run.
+    if let Some(snapshot) = observed
+        && snapshot.inventory_mode.as_deref() == Some("independent-companion")
+    {
+        let mut result = inventory
+            .map(|s| legacy_rows(s, collapsed, full_tree))
+            .unwrap_or_default();
+        result.extend(observation_rows(snapshot, collapsed, full_tree));
+        return result;
+    }
     let companion = observed.is_some_and(|s| {
         matches!(
             s.inventory_mode.as_deref(),

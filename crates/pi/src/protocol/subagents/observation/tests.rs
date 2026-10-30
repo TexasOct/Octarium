@@ -5,6 +5,22 @@ use serde_json::json;
 use super::*;
 
 #[test]
+fn independent_session_observer_retains_its_namespace_and_partial_coverage() {
+    let value = json!({"kind": OBSERVATION_KIND, "version":1, "ownerSessionUuid":"owner",
+        "epoch":"epoch", "revision":1, "inventoryMode":"independent-companion",
+        "coverage":{"complete":false,"modes":["native-session"],"limitations":["No inferred run identities"]},
+        "roots":[{"identity":{"ownerSessionUuid":"owner","providerId":"pi-session-observer","runId":"session","nodeId":"capture"},
+            "kind":"agent","label":"Observed Pi session","state":"paused","freshness":"disconnected","children":[]}],
+        "activeExecutions":0,"omitted":{"roots":0,"nodes":0,"history":0}});
+    let snapshot: ObservationSnapshot = serde_json::from_value(value).unwrap();
+    super::snapshot(&snapshot).unwrap();
+    assert!(!snapshot.coverage.complete);
+    let mut foreign = snapshot;
+    foreign.roots[0].identity.provider_id = "unregistered-provider".into();
+    assert!(super::snapshot(&foreign).is_err());
+}
+
+#[test]
 fn stream_capture_decodes_exact_ids_and_rejects_unbounded_or_uncommitted_identity() {
     let value = json!({"kind": OBSERVATION_INSPECTION_KIND, "version":1,"requestId":"inspect",
         "target":{"epoch":"epoch","ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"run","nodeId":"attempt-node"},

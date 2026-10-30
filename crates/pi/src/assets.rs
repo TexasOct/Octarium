@@ -4,10 +4,9 @@
 pub(crate) const OFFLINE_SETTINGS: &str = include_str!("../assets/offline-settings.mjs");
 
 pub(crate) const BRIDGE_ENTRY: &str = "app-bridge.mjs";
-pub(crate) const SUBAGENTS_PRELOAD: &str = "subagents_preload.mjs";
 
 /// One inventory drives both materialization and cleanup of the process lease.
-/// Keep observer siblings together: the preload resolves them by import.meta.url.
+/// Extensions resolve only owned sibling modules, never a producer's internals.
 pub(crate) const BRIDGE: &[(&str, &[u8])] = &[
     ("liveness.mjs", include_bytes!("../assets/liveness.mjs")),
     (
@@ -15,20 +14,16 @@ pub(crate) const BRIDGE: &[(&str, &[u8])] = &[
         include_bytes!("../assets/subagents_bridge.mjs"),
     ),
     (
-        SUBAGENTS_PRELOAD,
-        include_bytes!("../assets/subagents_preload.mjs"),
+        "subagents-registration.mjs",
+        include_bytes!("../assets/subagents-registration.mjs"),
     ),
     (
-        "pi-subagents-monitoring.mjs",
-        include_bytes!("../assets/pi-subagents-monitoring.mjs"),
+        "observer-parent.mjs",
+        include_bytes!("../assets/observer-parent.mjs"),
     ),
     (
-        "patch-pi-subagents-monitoring-current.mjs",
-        include_bytes!("../assets/patch-pi-subagents-monitoring-current.mjs"),
-    ),
-    (
-        "pi-subagents-monitoring-current.patch.json",
-        include_bytes!("../assets/pi-subagents-monitoring-current.patch.json"),
+        "observer-child.mjs",
+        include_bytes!("../assets/observer-child.mjs"),
     ),
     (BRIDGE_ENTRY, include_bytes!("../assets/app-bridge.mjs")),
 ];

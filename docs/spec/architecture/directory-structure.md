@@ -84,14 +84,15 @@ not a cross-package API.
 - All project-owned JavaScript uses ESM `.mjs` (no TypeScript build step).
   Third-party packages and frozen evidence keep their original filenames.
   Catalogs live in `crates/i18n/locales/`. Pi's embedded JavaScript helpers,
-  extensions and guarded observer assets live in `crates/pi/assets/`, with one
+  extensions and independent observer modules live in `crates/pi/assets/`, with one
   Rust inventory in `src/assets.rs`. Node regressions live in
   `crates/pi/tests/node/`; the Rust driver addresses
   `/tests/node/offline-settings.test.mjs` relative to that member's manifest.
-  Installed/current producer controls live in `tests/node/installed/`, historical
-  version-specific controls in `tests/node/legacy/`, and synthetic OS/process
-  controls in `tests/node/native/`. Executable helpers live in `tests/support/`,
-  native capture tools in `tools/native-fixtures/`; no scripts live under Rust
+  Installed/current producer controls live in `tests/node/installed/`, and
+  synthetic OS/process controls in `tests/node/native/`. Executable helpers live
+  in `tests/support/`, native capture tools in `tools/native-fixtures/`.
+  Superseded source-transforming observer tools and their dedicated tests are
+  deleted rather than retained as legacy alternatives. No scripts live under Rust
   `src/` or data-only `tests/fixtures/`. Pi loads `assets/app-bridge.mjs` by explicit
   path, not ambient extension discovery. `source-layout.test.mjs` guards these rules.
   Shared agent intents/operations belong to `minipi-agent`; native command
