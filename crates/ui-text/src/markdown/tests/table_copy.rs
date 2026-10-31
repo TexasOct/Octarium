@@ -102,6 +102,44 @@ fn table_range_copy_is_only_selected_text_but_select_all_keeps_source(cx: &mut T
 }
 
 #[gpui_kit::test]
+fn formatted_single_cell_copy_and_document_source_survive_both_layout_paths(
+    cx: &mut TestAppContext,
+) {
+    let table = "| Header | Other |\n| --- | --- |\n| **alpha** beta | repeat |";
+    let (h, cx) = setup(cx, table, 400.);
+    production(&h, cx);
+    for appearance in [
+        crate::theme::AppearancePreference::Light,
+        crate::theme::AppearancePreference::Dark,
+    ] {
+        cx.update(|window, cx| {
+            crate::theme::apply_theme(crate::theme::ThemePreset::Teal, appearance, window, cx)
+        });
+        for source in [
+            table.to_owned(),
+            format!("{table}\n\n{}", "ordinary paragraph\n\n".repeat(48)),
+        ] {
+            replace(&h, &source, cx);
+            let cell = cells(cx)[2];
+            cx.update(|window, cx| {
+                window.drag(
+                    cell.origin + point(px(0.), cell.size.height / 2.),
+                    cell.origin + point(cell.size.width * 0.3, cell.size.height / 2.),
+                    cx,
+                )
+            });
+            draw(cx);
+            cx.simulate_keystrokes("cmd-c");
+            assert_eq!(
+                cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text())),
+                Some("alp".into())
+            );
+            assert_eq!(copy_production_at(cell.center(), cx), source);
+        }
+    }
+}
+
+#[gpui_kit::test]
 fn screenshot_magpie_table_copies_only_the_word_with_inline_code_siblings(cx: &mut TestAppContext) {
     let source = "我实际检查到了：\n\n| 工具 | 本机版本 |\n| --- | --- |\n| Magpie | `0.1.1823` |\n| CC Switch | `4.0.18` |\n| Pi | `1.4.0` |\n| Codex | `0.164.0` |\n| Claude Code | `2.1.310` |\n| OpenCode | `2.2.0` |\n\n后续说明。";
     let (h, cx) = setup(cx, source, 700.);

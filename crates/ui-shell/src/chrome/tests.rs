@@ -28,8 +28,10 @@ fn window_options_match_platform_chrome_strategy() {
             .traffic_light_position
             .expect("macOS windows place the traffic lights");
         assert_eq!(position.x, super::MACOS_TRAFFIC_LIGHT_X);
+        // AppKit's standard buttons have a 14 pt frame. Keep this independent
+        // of the production metric so an incorrect frame height cannot pass.
         assert_eq!(
-            position.y.as_f32() + super::MACOS_TRAFFIC_LIGHT_FRAME_HEIGHT.as_f32() / 2.0,
+            position.y.as_f32() + 7.,
             control_center,
             "the traffic lights must share the header control row's centre line"
         );

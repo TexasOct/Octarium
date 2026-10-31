@@ -47,8 +47,12 @@ pub(super) fn copy(
     });
     // Base's word multi-click has a Plain-text override: unlike a drag it
     // already returns the selected word, without any table envelope.
-    let text = if first_row == last_row && first_cell == last_cell && !plain.contains('\n') {
-        plain
+    let text = if first_row == last_row && first_cell == last_cell {
+        // Base 0.8.1 serializes an anchor-cell-only drag like a paragraph,
+        // with exactly two structural trailing newlines and no empty slots.
+        // Multi-click already returns the word. Strip the known terminator,
+        // never trim user-selected spaces or infer Markdown from raw bytes.
+        single_cell_text(&plain).to_owned()
     } else if let Some(text) =
         remove_envelope(&plain, &rows, first_row, first_cell, last_row, last_cell)
     {
@@ -59,6 +63,10 @@ pub(super) fn copy(
     cx.write_to_clipboard(ClipboardItem::new_string(text));
     cx.stop_propagation();
     true
+}
+
+fn single_cell_text(plain: &str) -> &str {
+    plain.strip_suffix("\n\n").unwrap_or(plain)
 }
 
 fn table_cells(node: &Node, selected: &Range<usize>) -> Option<Vec<Vec<Range<usize>>>> {
@@ -129,22 +137,4 @@ fn remove_envelope(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn envelope_removal_preserves_selected_whitespace_and_removes_unselected_slots() {
-        let rows = vec![
-            vec![0..4, 5..10],
-            vec![11..15, 16..20],
-            vec![21..25, 26..30],
-        ];
-        assert_eq!(
-            remove_envelope(" \n  data   \n \n\n", &rows, 1, 0, 1, 0),
-            Some("  data  ".into())
-        );
-        assert_eq!(
-            remove_envelope("  left \nright   \n \n\n", &rows, 0, 1, 1, 0),
-            Some(" left \nright  ".into())
-        );
-    }
-}
+mod tests;

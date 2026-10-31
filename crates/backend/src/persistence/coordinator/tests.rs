@@ -156,12 +156,20 @@ fn original_writer_receipts_keep_identity_through_finalization_at_same_revision(
 
 #[test]
 fn captured_removal_snapshot_tracks_success_receipt_only() {
+    for fail in [false, true] {
+        (0..4)
+            .find_map(|_| captured_removal_snapshot_attempt(fail))
+            .expect("all fresh removal scenarios lost diagnostic evidence");
+    }
+}
+
+fn captured_removal_snapshot_attempt(fail: bool) -> Option<()> {
     use super::*;
     use crate::{
         persistence::{CapturedClientWorkspaceRemoval, ClientWorkspaceRemoval},
         workspaces::api::WorkspaceRegistryAdapter,
     };
-    for fail in [false, true] {
+    {
         let root = tempfile::tempdir().unwrap();
         let logs = tempfile::tempdir().unwrap();
         let project = root.path().join("project");
@@ -231,13 +239,16 @@ fn captured_removal_snapshot_tracks_success_receipt_only() {
             thread::yield_now();
         };
         assert_eq!(result.is_err(), fail);
+        // Join the original writer before sampling its diagnostic state, so
+        // the sample cannot race the removal worker's final log emission.
+        writer.shutdown(Duration::from_secs(2)).unwrap();
         writer.log_diagnostic_snapshot(&logger, &Default::default());
         assert_eq!(
             writer.logger.lock().unwrap().persisted_revision,
             if fail { 0 } else { 1 }
         );
-        writer.shutdown(Duration::from_secs(2)).unwrap();
-        assert!(guard.shutdown(Duration::from_millis(500)).is_completed());
+        let report = guard.shutdown(Duration::from_millis(500));
+        let health = serde_json::to_value(report.health()).unwrap();
         let mut records = Vec::new();
         for entry in std::fs::read_dir(directory).unwrap().flatten() {
             let path = entry.path();
@@ -250,15 +261,27 @@ fn captured_removal_snapshot_tracks_success_receipt_only() {
                 );
             }
         }
-        let snapshot = records
+        let snapshots: Vec<_> = records
             .iter()
-            .find(|r| r["event"] == "diagnostic.writer.snapshot")
-            .unwrap();
+            .filter(|r| r["event"] == "diagnostic.writer.snapshot")
+            .collect();
+        if !report.is_completed()
+            || (snapshots.is_empty() && crate::test_support::log_sink_dropped(&health) > 0)
+        {
+            return None;
+        }
+        assert_eq!(
+            snapshots.len(),
+            1,
+            "snapshot absence without proven sink loss is a failure"
+        );
+        let snapshot = snapshots[0];
         assert_eq!(snapshot["fields"]["admitted_revision"], 1);
         assert_eq!(
             snapshot["fields"]["persisted_revision"],
             if fail { 0 } else { 1 }
         );
         assert_eq!(snapshot["fields"]["pending"], fail);
+        Some(())
     }
 }

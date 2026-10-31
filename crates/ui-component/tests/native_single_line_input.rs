@@ -246,5 +246,11 @@ mod native {
             "CoreText single-line: {checks} glyph-coverage checks passed; legacy clipping detected"
         );
         app.quit();
+        // Base retains a background text-layout cleanup task in App globals.
+        // Drop it after windows close but while the test dispatcher can still
+        // schedule its receiver; dropping both together can re-enter the
+        // channel's event lock during synchronous cancellation.
+        app.update(|cx| cx.clear_globals());
+        app.run_until_parked();
     }
 }

@@ -745,9 +745,10 @@ fn proportional_headings_render_all_levels_and_mapped_nested_paths(cx: &mut Test
                     let height = cx.update(|window, _| {
                         window.find("heading-scale-markdown-0").bounds().size.height
                     });
-                    // Base headings include their 0.3rem bottom padding.
+                    // Base 0.8.1's non-final heading gap follows its resolved
+                    // heading font size (0.35em), not a fixed 0.3rem inset.
                     assert!(
-                        (f32::from(height) - expected_height - 4.8).abs() < 1.1,
+                        (f32::from(height) - expected_height - expected_size * 0.35).abs() < 1.1,
                         "{kind} H{level} body={body_size}/{body_height}: {height:?} expected {expected_height}"
                     );
                 } else {

@@ -15,10 +15,10 @@ pub(crate) const MACOS_TRAFFIC_LIGHT_INSET: Pixels = px(80.);
 /// Horizontal origin kept from `TitleBar::window_options`.
 #[cfg(target_os = "macos")]
 pub(crate) const MACOS_TRAFFIC_LIGHT_X: Pixels = px(9.);
-/// AppKit's standard window-button frame; its centre must match the usable
-/// native control row, above the bottom hairline.
+/// AppKit's standard window-button frame, measured via `standardWindowButton`.
+/// GPUI adds the configured inset to half this 14 pt frame height.
 #[cfg(target_os = "macos")]
-pub(crate) const MACOS_TRAFFIC_LIGHT_FRAME_HEIGHT: Pixels = px(20.);
+pub(crate) const MACOS_TRAFFIC_LIGHT_FRAME_HEIGHT: Pixels = px(14.);
 // The dedicated spacer remains available after the brand, breadcrumb and
 // controls lay out, including with both drawers visible at minimum widths.
 pub(crate) const MACOS_DRAG_MIN_WIDTH: Pixels = px(88.);

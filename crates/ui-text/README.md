@@ -62,6 +62,14 @@ scopes. No syntax resource discovery, file I/O or network work is added here.
 
 ## Tests and scoped checks
 
+Locked Base 0.8.1 emits a two-newline structural terminator for a table-cell drag;
+`table_copy` strips that exact suffix without trimming selected whitespace.
+Formatted single-cell, word, nested-cell and whole-document Source Copy controls
+pass. Cross-cell drags remain an open failing regression: Base confines gestures
+to the anchor cell, and the public API has no opt-out. Preserve the original
+cross-row assertion until a reviewed table-selection integration restores it;
+changing the expected result to the truncated cell would hide the defect.
+
 - [Markdown tests](src/markdown/tests.rs),
   [reference tests](src/markdown/references/tests.rs),
   [HTML literal tests](src/markdown/html_literals/tests.rs)

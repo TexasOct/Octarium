@@ -136,7 +136,9 @@ commands and dismissal; no global key bindings are added.
   CoreText shaping and alpha rasters to check CJK/Latin glyph coverage across
   fonts, sizes, themes, embedded appearance and 1x/2x raster scales. Its old
   Medium-padding control must reproduce clipping. This is not a desktop
-  screenshot or OS IME acceptance test.
+  screenshot or OS IME acceptance test. The native harness explicitly clears
+  App globals after closing windows while its dispatcher is still alive, then
+  drains cleanup; it must exit normally, not rely on killing a hung process.
 - [Test setup](src/test_support.rs) is local to this
   crate. Selector behavior also needs the real adopter's retained controls;
   settings, Files and conversation pages route to those tests.
